@@ -23,21 +23,12 @@
 //! What: [`register`] wires three methods onto a shared, immutable
 //! [`SkillsCatalogState`] (an `Option<PathBuf>` project skills dir — `None`
 //! when projectless):
-//!   - `skills.list` -> `{"skills": [{name, tier, description}]}` — WHOLE-
-//!     CATALOG REPLACEMENT, mirroring `discover_skill_metadata`'s own
-//!     `if !skills.is_empty() { return skills }` threshold (see that
-//!     function's docs) exactly, at the catalog level rather than per-name:
-//!     when a project is bound and its disk skills directory has at least
-//!     one entry, the response is ONLY those disk skills (`tier:
-//!     "project"`) — the bundled catalog is entirely absent, because that
-//!     is what actually resolves at `task.run` time (`FsSkillResolver`
-//!     discards the whole bundled set the instant disk has anything).
-//!     Otherwise (projectless, or a bound project with no/empty disk
-//!     skills) the response is the full bundled catalog (`tier: "bundled"`).
-//!     A per-name bundled-∪-disk overlay would be WRONG here — it would
-//!     report bundled skills as available for a project whose real
-//!     `use_skill` catalog resolves only its own custom entries
-//!     (code-critic PR #3465 re-review, MEDIUM).
+//!   - `skills.list` -> `{"skills": [{name, tier, description}]}` — the
+//!     catalog `discover_skill_metadata` resolves at `task.run` time: the
+//!     project's disk skills (`tier: "project"`) plus every bundled skill no
+//!     disk skill shadows (`tier: "bundled"`). Since #12707 (tcode parity
+//!     S2) the resolver unions the two, so this listing does too; before it,
+//!     both replaced the bundled catalog wholesale (PR #3465).
 //!   - `skills.create{name, content}` -> writes
 //!     `<skills_dir>/<name>/SKILL.md` from the caller-supplied
 //!     Markdown+frontmatter body. Same name-validation contract as
@@ -131,28 +122,13 @@ fn entry_json(m: &SkillMetadata, tier: &str) -> Value {
 /// `skills.list` -> the catalog that will ACTUALLY resolve for this project
 /// at `task.run` time.
 ///
-/// Why: the GUI's Skills tab roster fetch. The runtime resolver
-/// (`discover_skill_metadata`, wired through `FsSkillResolver` at
-/// `task::executor::daily_driver_skills_catalog`) does WHOLE-CATALOG
-/// REPLACEMENT, not a per-name overlay: the instant a project's
-/// `.claude/skills/` has even one entry, the ENTIRE bundled catalog is
-/// discarded — every bundled name becomes unresolvable
-/// (`skills::SkillError::Unknown` on `use_skill`), disk or not. An earlier
-/// version of this handler built a bundled ∪ disk union with per-name
-/// override (disk winning only for names it actually shadowed), which made
-/// `skills.list` report every bundled skill as available for a project that
-/// had, say, one custom skill and nothing else — the catalog lied about
-/// what would actually resolve (code-critic PR #3465 re-review, MEDIUM:
-/// "half-fixed" — the agents side already mirrored its resolver correctly,
-/// this side did not). Fixed by mirroring `discover_skill_metadata`'s own
-/// `if !skills.is_empty() { return skills }` threshold exactly, at the
-/// catalog level rather than per-name.
-/// What: ignores `params`. When `state.dir` is `Some` and
-/// `discover_disk_skill_metadata` returns anything non-empty, the response
-/// is EXACTLY those disk entries (`tier: "project"`) — no bundled entries
-/// at all. Otherwise (`state.dir` is `None`, i.e. projectless, OR the
-/// project's skills dir is missing/empty) the response is the full bundled
-/// catalog (`tier: "bundled"`). Sorted by name either way.
+/// Why: the GUI's Skills tab roster fetch. It must list exactly what
+/// `use_skill` resolves (code-critic PR #3465 re-review, MEDIUM), and the
+/// runtime resolver (`discover_skill_metadata`, wired through
+/// `FsSkillResolver`) unions disk and bundled skills since #12707.
+/// What: ignores `params`. The project's disk skills (`tier: "project"`, none
+/// when projectless) plus every bundled skill whose name no disk skill takes
+/// (`tier: "bundled"`), via `skills::union_with_defaults`. Sorted by name.
 ///
 /// A FOURTH tier, `"plugin"`, is layered on top when `state.dir` is `Some`
 /// and a project root can be recovered from it (issue #3539 — Phase 1
@@ -160,36 +136,53 @@ fn entry_json(m: &SkillMetadata, tier: &str) -> Value {
 /// `<project_root>/.claude/plugins/*/skills/` is added, namespaced
 /// `<plugin>:<name>` by `plugins::skills::discover_plugin_skills`. This
 /// layer is DELIBERATELY INDEPENDENT of the bundled-vs-project threshold
-/// above — it is added identically whether the response above was the
-/// bundled catalog or the project's own disk skills, so a project with one
-/// custom skill AND a plugin still sees both its custom skill and every
-/// plugin skill (#3539's locked precedence-interaction requirement; see
+/// above — it is added identically whatever the project's disk holds, so a
+/// project with one custom skill AND a plugin still sees both its custom
+/// skill and every plugin skill (#3539's locked precedence-interaction requirement; see
 /// `tests::list_plugin_skills_are_additive_alongside_project_custom_skill`).
+///
+/// #12707: a missing or invalid default skill file is an `-32603` error naming
+/// the remedy, never a listing without the bundled catalog.
 /// Test: `tests::list_returns_bundled_when_projectless`,
 /// `tests::list_returns_bundled_when_disk_empty`,
-/// `tests::list_returns_disk_only_when_disk_non_empty_no_bundled_entries`,
-/// `tests::list_plugin_skills_are_additive_alongside_project_custom_skill`.
+/// `tests::list_unions_disk_skills_with_bundled_entries`,
+/// `tests::list_plugin_skills_are_additive_alongside_project_custom_skill`,
+/// `tests::list_fails_closed_when_a_default_skill_is_missing`.
 async fn skills_list(
     state: &SkillsCatalogState,
     _params: Value,
     _ctx: ConnectionContext,
 ) -> Result<Value, RpcError> {
+    list_catalog(state, super::try_embedded_skill_metadata())
+}
+
+/// [`skills_list`] over the default catalog `defaults` as read (#12707).
+fn list_catalog(
+    state: &SkillsCatalogState,
+    defaults: Result<Vec<SkillMetadata>, trusty_agents_common::agent_content::AgentContentError>,
+) -> Result<Value, RpcError> {
+    // #12707: fail closed; the disk skills alone are not the catalog.
+    let defaults = defaults
+        .map_err(|e| RpcError::internal(format!("tcode's default skills are unavailable: {e}")))?;
     let disk = state
         .dir
         .as_ref()
         .map(|dir| super::discover_disk_skill_metadata(dir))
         .unwrap_or_default();
 
-    let mut entries: Vec<(String, Value)> = if disk.is_empty() {
-        super::embedded_skill_metadata()
-            .iter()
-            .map(|m| (m.name.clone(), entry_json(m, "bundled")))
-            .collect()
-    } else {
-        disk.iter()
-            .map(|m| (m.name.clone(), entry_json(m, "project")))
-            .collect()
-    };
+    // #12707: disk skills add to the bundled catalog, as `use_skill` sees it.
+    let disk_names: Vec<String> = disk.iter().map(|m| m.name.clone()).collect();
+    let mut entries: Vec<(String, Value)> = super::union_with_defaults(disk, defaults)
+        .iter()
+        .map(|m| {
+            let tier = if disk_names.contains(&m.name) {
+                "project"
+            } else {
+                "bundled"
+            };
+            (m.name.clone(), entry_json(m, tier))
+        })
+        .collect();
 
     if let Some(dir) = &state.dir
         && let Some(project_root) = crate::plugins::project_root_two_levels_up(dir)
@@ -266,12 +259,13 @@ async fn skills_create(
 ///
 /// Why: the 403 guards on `skills.create`/`skills.delete` must hold with no
 /// content installed (#9013); the content-backed catalog is empty then.
-/// What: matches the static `crate::assets::DEFAULT_SKILL_NAMES` table.
+/// What: matches the static `DEFAULT_SKILL_NAMES` and `MPM_SKILL_NAMES` tables
+/// (`crate::assets::content::is_default_skill`, #12707).
 /// Test: `tests::create_rejects_bundled_name_collision`,
 /// `tests::delete_bundled_name_returns_permission_denied`, and the no-content
 /// `no_content_bundled_skill_name_guard_still_answers_403` e2e.
 fn is_bundled_skill_name(name: &str) -> bool {
-    crate::assets::DEFAULT_SKILL_NAMES.contains(&name)
+    crate::assets::content::is_default_skill(name)
 }
 
 /// `params` shape for `skills.delete`.
@@ -351,7 +345,10 @@ mod tests {
         let s = SkillsCatalogState::new(None);
         let result = skills_list(&s, Value::Null, ctx()).await.expect("list");
         let skills = result["skills"].as_array().expect("array");
-        assert_eq!(skills.len(), crate::assets::DEFAULT_SKILL_NAMES.len());
+        assert_eq!(
+            skills.len(),
+            crate::assets::DEFAULT_SKILL_NAMES.len() + crate::assets::MPM_SKILL_NAMES.len()
+        );
         assert!(skills.iter().all(|sk| sk["tier"] == "bundled"));
     }
 
@@ -368,21 +365,75 @@ mod tests {
         };
         let result = skills_list(&s, Value::Null, ctx()).await.expect("list");
         let skills = result["skills"].as_array().expect("array");
-        assert_eq!(skills.len(), crate::assets::DEFAULT_SKILL_NAMES.len());
+        assert_eq!(
+            skills.len(),
+            crate::assets::DEFAULT_SKILL_NAMES.len() + crate::assets::MPM_SKILL_NAMES.len()
+        );
         assert!(skills.iter().all(|sk| sk["tier"] == "bundled"));
     }
 
-    /// The core fix under test (code-critic PR #3465 re-review, MEDIUM): a
-    /// project with even ONE custom disk skill must see ONLY that skill —
-    /// zero bundled entries — because that is exactly what
-    /// `FsSkillResolver`/`discover_skill_metadata` will actually resolve at
-    /// `task.run` time (whole-catalog replacement, not a per-name overlay).
-    /// A prior version of `skills_list` built a bundled ∪ disk union here,
-    /// which reported every bundled skill as available even though none of
-    /// them would actually dispatch — this test pins the corrected,
-    /// resolver-matching behavior.
+    /// #12707: one trusty-mpm skill file missing from content, with a
+    /// non-empty disk skills dir, fails `skills.list` instead of listing the
+    /// disk skill alone.
+    ///
+    /// Why: before this fix `embedded_skill_metadata` turned the content error
+    /// into an empty catalog, and the union with the disk skills answered `Ok`
+    /// with one `project` row and no sign of the loss.
+    /// What: a stub checkout carrying every default skill but `tm-workflow`,
+    /// read through `default_skills_from`, fed to the handler's core.
+    /// Test: this test.
+    #[test]
+    fn list_fails_closed_when_a_default_skill_is_missing() {
+        let checkout = tempfile::tempdir().expect("checkout tempdir");
+        let root = checkout.path();
+        for (_, rel) in trusty_common::content::DEV_CLASS_SOURCES {
+            std::fs::create_dir_all(root.join(rel)).expect("class dir");
+        }
+        std::fs::create_dir_all(root.join(".git")).expect(".git");
+        std::fs::write(root.join("Cargo.toml"), "[workspace]\n").expect("Cargo.toml");
+        let missing = "tm-workflow";
+        assert!(crate::assets::MPM_SKILL_NAMES.contains(&missing));
+        for name in crate::assets::DEFAULT_SKILL_NAMES
+            .iter()
+            .chain(crate::assets::MPM_SKILL_NAMES)
+            .filter(|n| **n != missing)
+        {
+            let path = root
+                .join("content")
+                .join(crate::assets::content::skill_path(name));
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            std::fs::write(path, format!("---\nname: {name}\n---\nbody\n")).expect("skill");
+        }
+        let content =
+            trusty_agents_common::agent_content::checkout_content(root).expect("checkout");
+        let defaults = crate::assets::content::default_skills_from(&content)
+            .map(|d| crate::skills::default_skill_metadata(&d));
+
+        let disk = tempfile::tempdir().expect("disk tempdir");
+        let dir = disk.path().join("my-custom-skill");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: my-custom-skill\n---\n\nBody.\n",
+        )
+        .expect("write");
+        let s = SkillsCatalogState {
+            dir: Some(disk.path().to_path_buf()),
+        };
+
+        let err = list_catalog(&s, defaults).expect_err("a missing default skill must fail");
+        assert!(
+            err.message.contains(missing),
+            "names the file: {}",
+            err.message
+        );
+    }
+
+    /// A project's disk skills add to the bundled catalog, each row tiered by
+    /// where it resolves from (#12707, tcode parity S2). The listing still
+    /// matches the resolver (PR #3465): both union since #12707.
     #[tokio::test]
-    async fn list_returns_disk_only_when_disk_non_empty_no_bundled_entries() {
+    async fn list_unions_disk_skills_with_bundled_entries() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dir = tmp.path().join("my-custom-skill");
         std::fs::create_dir_all(&dir).expect("mkdir");
@@ -397,16 +448,18 @@ mod tests {
         };
         let result = skills_list(&s, Value::Null, ctx()).await.expect("list");
         let skills = result["skills"].as_array().expect("array");
+        let resolver = crate::skills::discover_skill_metadata(tmp.path());
+        assert_eq!(skills.len(), resolver.len(), "listing matches the resolver");
+        let tier = |name: &str| {
+            skills
+                .iter()
+                .find(|sk| sk["name"] == name)
+                .map(|sk| sk["tier"].clone())
+        };
+        assert_eq!(tier("my-custom-skill"), Some(json!("project")));
         assert_eq!(
-            skills.len(),
-            1,
-            "must be ONLY the one disk skill — no bundled entries alongside it"
-        );
-        assert_eq!(skills[0]["name"], "my-custom-skill");
-        assert_eq!(skills[0]["tier"], "project");
-        assert!(
-            skills.iter().all(|sk| sk["tier"] != "bundled"),
-            "the bundled catalog must be entirely absent once disk is non-empty"
+            tier("verification-before-completion"),
+            Some(json!("bundled"))
         );
     }
 
@@ -566,11 +619,9 @@ mod tests {
         assert!(resp.result.unwrap()["skills"].is_array());
     }
 
-    /// `skills.list`'s `plugin` tier is independent of the bundled-vs-project
-    /// whole-catalog-replacement threshold (PR #3465): a project with ONE
-    /// custom skill (which alone would suppress the bundled catalog, see
-    /// `list_returns_disk_only_when_disk_non_empty_no_bundled_entries`)
-    /// PLUS a plugin still shows both the project's custom skill and every
+    /// `skills.list`'s `plugin` tier is independent of the bundled and
+    /// project tiers (see `list_unions_disk_skills_with_bundled_entries`): a
+    /// project with ONE custom skill PLUS a plugin still shows both the project's custom skill and every
     /// namespaced plugin skill (issue #3539's locked precedence-interaction
     /// requirement).
     ///
@@ -621,9 +672,10 @@ mod tests {
             .expect("the namespaced plugin skill must be listed too");
         assert_eq!(plugin_entry["tier"], "plugin");
 
+        // #12707: the bundled catalog is unioned in beside both.
         assert!(
-            skills.iter().all(|sk| sk["tier"] != "bundled"),
-            "the bundled catalog must still be entirely absent (unrelated to the plugin tier)"
+            skills.iter().any(|sk| sk["tier"] == "bundled"),
+            "bundled skills are listed beside the project and plugin tiers"
         );
     }
 }

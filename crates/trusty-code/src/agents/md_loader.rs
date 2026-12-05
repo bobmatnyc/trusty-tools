@@ -53,8 +53,8 @@ use super::config::{AgentConfig, AgentInfo, LlmParams, SystemPrompt, ToolsConfig
 /// frontmatter) is surfaced as a descriptive `anyhow::Error` — never a panic.
 /// #8129: a disk document declaring only Claude Code's `tools:` vocabulary
 /// additionally gets that grant translated into a tcode allowlist by
-/// `agents::claude_tools::apply_claude_tools_fallback`, which the embedded
-/// projection paths below deliberately do not call.
+/// `agents::claude_tools::apply_claude_tools_fallback`; the embedded roster
+/// path below applies `apply_roster_tools_grant` instead (#12707).
 /// Test: `load_md_agent_base_case`, `load_md_agent_missing_file_errors`,
 /// `load_md_agent_with_extends_resolves_chain`,
 /// `agents::claude_tools::tests::translates_the_shared_version_control_grant`.
@@ -85,8 +85,8 @@ pub fn load_md_agent(path: &Path) -> anyhow::Result<AgentConfig> {
     // `tools: [Read, Bash, ...]`. `project_to_agent_config` ignores that
     // vocabulary (#7683), leaving `allowed: None` — every tool allowed, the
     // opposite of the author's grant. Translate it when, and only when, the
-    // document declared no `tcode_tools:`. Embedded agents never take this
-    // path, so the roster's #7683 behaviour is unchanged.
+    // document declared no `tcode_tools:`. #12707: the embedded roster
+    // translates too, through `apply_roster_tools_grant`.
     super::claude_tools::apply_claude_tools_fallback(&mut config, &metadata);
     // #7948: parse the file's OWN bytes, so a block is not inherited through
     // `extends:` (#8199: the composer re-emits the leaf's block only). A
@@ -271,7 +271,9 @@ fn project_in_memory_catalog(
     let metadata = agent_metadata_from_str(&composed);
     let body = extract_body(&composed);
 
-    let mut config = project_to_agent_config(name, metadata, body);
+    let mut config = project_to_agent_config(name, metadata.clone(), body);
+    // #12707: a roster agent's grant is its own `tools:` line, translated.
+    super::claude_tools::apply_roster_tools_grant(&mut config, &metadata);
     // #7948: the agent's own bytes, as `load_md_agent` reads the file's own.
     let own = own_catalog_source(name, entries).ok_or_else(|| {
         anyhow::anyhow!("embedded tm-catalog agent '{name}' composed but has no source entry")
@@ -848,13 +850,20 @@ mod tests {
         let scratch = tempfile::tempdir().expect("projectless scratch");
         for root in [project.path(), scratch.path()] {
             let tool = ReadFileTool::new(root).with_skill_refs(&refs_root);
+            // #12707: other roster agents point at more skills; check the ones
+            // rust-engineer's chain carries (the 5 BASE pointers).
+            let mut checked = 0;
             for (relative, content) in crate::agents::skill_refs::tests::test_refs().iter() {
                 let pointer = refs_root.join(relative).display().to_string();
-                assert!(body.contains(&format!("Read `{pointer}`")), "{pointer}");
+                if !body.contains(&format!("Read `{pointer}`")) {
+                    continue;
+                }
+                checked += 1;
                 let out = tool.execute(serde_json::json!({ "path": pointer })).await;
                 assert!(!out.is_error(), "{pointer}: {}", out.content());
                 assert_eq!(out.content(), content);
             }
+            assert!(checked >= 5, "rust-engineer carries the BASE pointers");
         }
         assert!(
             !refs_root.exists(),

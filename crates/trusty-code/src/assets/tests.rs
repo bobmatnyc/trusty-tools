@@ -29,15 +29,15 @@ fn direct_md(name: &str) -> String {
         .unwrap_or_else(|| panic!("'{name}' is not a Direct agent"))
 }
 
-/// Every embedded agent `.md` parses (directly for the 8 tcode-native
-/// `Direct` agents, via the in-memory extends composer for the 26 roster
+/// Every embedded agent `.md` parses (directly for the 3 tcode-native
+/// `Direct` agents, via the in-memory extends composer for the 39 roster
 /// agents), and its frontmatter `name:` matches the table key it is filed
 /// under.
 ///
 /// Why: A typo in either the `.md` frontmatter or the table entry would
 /// silently break `agents::load_all_agents`'s embedded-fallback at runtime
 /// instead of failing fast in CI. This is also the acceptance test for Slice
-/// E3 (#2958): every one of the 34 entries must actually compose (a `Composed`
+/// E3 (#2958): every one of the 42 entries must actually compose (a `Composed`
 /// variant that panics here rather than resolving would otherwise only be
 /// caught at runtime by `load_embedded_default_agents`'s log-and-skip path).
 /// Test: this test.
@@ -45,9 +45,9 @@ fn direct_md(name: &str) -> String {
 fn default_agents_parse_and_names_match() {
     assert_eq!(
         DEFAULT_AGENTS.len(),
-        34,
-        "4 originals (engineer, qa-agent, code-reviewer, pm) + 26 roster agents \
-         + the 4 delivery-workflow agents (#8129, which absorbed #4027's ticketing)"
+        42,
+        "3 tcode defaults (pm, qa-agent, code-reviewer) + the 39 trusty-mpm \
+         roster agents (#12707)"
     );
     for agent in DEFAULT_AGENTS {
         let cfg = match agent {
@@ -94,29 +94,8 @@ fn default_agents_parse_and_names_match() {
 /// Test: this test.
 #[test]
 fn default_agents_field_identical_to_retired_toml() {
-    let engineer = project_embedded_md("engineer", &direct_md("engineer")).expect("engineer loads");
-    assert_eq!(engineer.agent.name, "engineer");
-    assert_eq!(engineer.agent.model, None);
-    assert_eq!(engineer.llm.max_tokens, Some(8192));
-    assert_eq!(
-        engineer.tools.and_then(|t| t.allowed),
-        Some(vec![
-            "read_file".to_string(),
-            "write_file".to_string(),
-            "write_files".to_string(),
-            "edit".to_string(),
-            "grep".to_string(),
-            "glob".to_string(),
-            "list_dir".to_string(),
-            "bash".to_string(),
-            "search_code".to_string(),
-            "use_skill".to_string(),
-            "finish_task".to_string(),
-        ])
-    );
-    let engineer_toml_content = "You are a software engineer sub-agent. You implement the task you are given: read the existing code before writing new code, follow the project's established patterns and naming conventions, and prefer editing existing files over creating new ones.\n\nRules:\n- Correct, complete implementations over minimal ones. Do not sacrifice correctness for brevity.\n- Fix root causes, not symptoms.\n- Include error handling and input validation where it affects reliability.\n- Never leave dead code, commented-out blocks, or duplicate implementations of the same logic behind.\n- Write tests that cover the behavior you added or changed, then run them and report the actual (not assumed) results.\n- Never fabricate command output. If a command's output is empty or unavailable, say so rather than inventing a result.\n\nWhen you believe the task is complete, call `finish_task` with a summary of what changed and how you verified it.\n";
-    assert_eq!(engineer.system_prompt.content, engineer_toml_content.trim());
-
+    // #12707: `engineer` now composes from the shared roster body, so only
+    // the two tcode defaults the retired TOML fixtures described remain here.
     let qa_agent = project_embedded_md("qa-agent", &direct_md("qa-agent")).expect("qa-agent loads");
     assert_eq!(qa_agent.agent.name, "qa-agent");
     assert_eq!(qa_agent.agent.model, None);
@@ -162,44 +141,24 @@ fn default_agents_field_identical_to_retired_toml() {
 }
 
 /// The embedded fallback still fires when the disk `.claude/agents` dir is
-/// empty, and yields the full 34-agent roster with the original 4 defaults
-/// intact as the first four entries — proving Slice E3's roster expansion
-/// (and #3437's `pm` addition) did not disturb the original fallback wiring
-/// `.md` (#2897 Slice C) established.
+/// empty, and yields the full roster in [`DEFAULT_AGENTS`] order with tcode's
+/// 3 own defaults first (#2897 Slice C, #12707).
 ///
-/// Why: #2897 Slice C's non-breaking claim rests on this: a fresh project
-/// with no `.claude/agents/` must still boot with `engineer`/`qa-agent`/
-/// `code-reviewer`/`pm` available, exactly as it did when the defaults were
-/// TOML — Slice E3 only ADDS the roster agents after them (28, plus
-/// `ticketing` from #4027; #8129 made four of them tcode-native `Direct`
-/// agents), never replaces or reorders the originals.
-/// What: calls `crate::agents::load_all_agents` on a nonexistent directory;
-/// asserts the returned names' first four entries are exactly
-/// `["engineer", "qa-agent", "code-reviewer", "pm"]` and the full 34-name
-/// list matches `crate::assets::DEFAULT_AGENTS`'s declared order with no
-/// duplicates.
+/// Why: a fresh project with no `.claude/agents/` must boot with every
+/// built-in agent; a composed agent that fails is logged and skipped, so only
+/// a count catches it.
+/// What: calls `crate::agents::load_all_agents` on a nonexistent directory and
+/// asserts the names equal [`DEFAULT_AGENTS`]'s, with no duplicates.
 /// Test: this test.
 #[test]
-fn embedded_fallback_still_fires_and_yields_34_agents_with_original_4_intact() {
+fn embedded_fallback_yields_the_full_roster_with_tcode_defaults_first() {
     let agents = crate::agents::load_all_agents(std::path::Path::new("/nonexistent/agents/dir"));
     let names: Vec<&str> = agents.iter().map(|a| a.agent.name.as_str()).collect();
 
-    assert_eq!(
-        names.len(),
-        34,
-        "34-agent roster: 4 originals + 26 roster + 4 delivery-workflow (#8129)"
-    );
-    assert_eq!(
-        &names[..4],
-        &["engineer", "qa-agent", "code-reviewer", "pm"],
-        "the original 4 defaults must remain first and intact"
-    );
-
+    assert_eq!(names.len(), 42, "3 tcode defaults + 39 roster agents");
+    assert_eq!(&names[..3], &["pm", "qa-agent", "code-reviewer"]);
     let expected: Vec<&str> = DEFAULT_AGENTS.iter().map(|a| a.name()).collect();
-    assert_eq!(
-        names, expected,
-        "fallback order must match DEFAULT_AGENTS's declared order exactly"
-    );
+    assert_eq!(names, expected, "fallback order matches DEFAULT_AGENTS");
 
     let mut deduped = names.clone();
     deduped.sort_unstable();
@@ -231,131 +190,105 @@ fn base_templates_are_never_dispatchable() {
     }
 }
 
-/// No two entries in the 34-agent `DEFAULT_AGENTS` roster share a dispatch
-/// name — in particular, trusty-mpm's own `engineer` agent (excluded from
-/// the roster upstream specifically because it collides with tcode's
-/// `engineer` default) does not sneak back in under any composed entry.
+/// No two entries in [`DEFAULT_AGENTS`] share a dispatch name.
 ///
-/// Why: the #2958 roster decision explicitly calls out `engineer` as
-/// EXCLUDEd from the 28-agent import "(name-collides with tcode's own
-/// default)" — this test is the regression pin for that exclusion, and a
-/// general guard against any future roster addition silently shadowing an
-/// existing dispatch name.
-/// What: collects all 34 names, dedupes, asserts the length is unchanged;
-/// separately asserts `"engineer"` appears exactly once.
+/// Why: a duplicate would shadow one agent's body with another's. #12707
+/// replaced tcode's own `engineer` with the shared one, so `engineer` is
+/// pinned to one entry.
+/// What: dedupes the names and asserts the length is unchanged and
+/// `engineer` appears once.
 /// Test: this test.
 #[test]
-fn no_name_collisions_across_the_34_agent_roster() {
+fn no_name_collisions_across_the_roster() {
     let names: Vec<&str> = DEFAULT_AGENTS.iter().map(|a| a.name()).collect();
-    assert_eq!(names.len(), 34);
-
     let mut deduped = names.clone();
     deduped.sort_unstable();
     deduped.dedup();
-    assert_eq!(
-        deduped.len(),
-        names.len(),
-        "no name collisions across the 34-agent roster: {names:?}"
-    );
-
-    assert_eq!(
-        names.iter().filter(|&&n| n == "engineer").count(),
-        1,
-        "tcode's own 'engineer' must be the only 'engineer' entry -- mpm's \
-         'engineer' agent is excluded from the roster upstream precisely to \
-         avoid this collision"
-    );
+    assert_eq!(deduped.len(), names.len(), "name collision: {names:?}");
+    assert_eq!(names.iter().filter(|&&n| n == "engineer").count(), 1);
 }
 
-/// The four reviewer-intent roster agents Bob designated for restrictive
-/// read-only tooling (2026-07-18, Slice E3, #2958) — `qa`, `code-critic`,
-/// `code-analyzer`, `web-qa` — compose to an `AgentConfig` carrying exactly
-/// the read-only tool allowlist, mirroring tcode's own `code-reviewer`
-/// default (no `write_file`/`edit`/`bash`).
+/// #12707: each roster agent's tcode grant derives from its own `tools:`
+/// line, as trusty-mpm's does: `code-critic` cannot write, `qa` can run
+/// `bash` (tcode parity A2/A3).
 ///
-/// Why: this is the acceptance test for the E3 tools-restriction decision —
-/// a frontmatter typo or a dropped `tools:` line would silently leave these
-/// "reviewer" agents with full read/write/bash access, defeating the whole
-/// point of the restriction.
-/// What: composes each of the four via `project_embedded_md_with_extends`
-/// (exercising the SAME path `load_embedded_default_agents` uses) and
-/// asserts `cfg.tools.allowed` equals the read-only list, with no
-/// `write_file`, `edit`, or `bash` entry.
+/// Why: before #12707 tcode forked `code-critic`, `code-analyzer`, `qa` and
+/// `web-qa` read-only (#2958 Slice E4). Composing the shared bodies while
+/// ignoring `tools:` (#7683) would hand `code-critic` `write_file`, `edit`
+/// and `bash` its card never granted.
+/// What: composes both from the checkout's catalog. `code-critic`'s
+/// allowlist holds `read_file`, `bash`, `use_skill` and `finish_task` and
+/// none of `write_file`, `write_files`, `edit`; `qa`'s holds `bash`. Both
+/// stay `Composed`, not a tcode `Direct` copy.
 /// Test: this test.
 #[test]
-fn restricted_reviewer_agents_carry_read_only_tools() {
-    let expected_read_only: Vec<String> = vec![
-        "read_file".to_string(),
-        "grep".to_string(),
-        "glob".to_string(),
-        "list_dir".to_string(),
-        "search_code".to_string(),
-        "use_skill".to_string(),
-        "finish_task".to_string(),
-    ];
+fn roster_agents_take_their_grant_from_their_tools_line() {
+    let allowed = |name: &str| -> Vec<String> {
+        assert!(!content::is_direct(name), "'{name}' must be composed");
+        project_embedded_md_with_extends(name)
+            .unwrap_or_else(|e| panic!("failed to compose '{name}': {e}"))
+            .tools
+            .and_then(|t| t.allowed)
+            .unwrap_or_else(|| panic!("'{name}' must carry the grant its tools: line declares"))
+    };
 
-    for name in ["qa", "code-critic", "code-analyzer", "web-qa"] {
-        let cfg = project_embedded_md_with_extends(name)
-            .unwrap_or_else(|e| panic!("failed to compose '{name}': {e}"));
-        let allowed = cfg.tools.and_then(|t| t.allowed);
-        assert_eq!(
-            allowed,
-            Some(expected_read_only.clone()),
-            "'{name}' must carry the restrictive read-only tools: override"
-        );
+    let critic = allowed("code-critic");
+    for denied in ["write_file", "write_files", "edit"] {
         assert!(
-            !allowed
-                .as_ref()
-                .unwrap()
-                .iter()
-                .any(|t| t == "write_file" || t == "edit" || t == "bash"),
-            "'{name}' must not carry any write/edit/bash-mutation tool"
+            !critic.iter().any(|t| t == denied),
+            "code-critic must not get '{denied}': {critic:?}"
         );
     }
+    for granted in ["read_file", "bash", "use_skill", "finish_task"] {
+        assert!(
+            critic.iter().any(|t| t == granted),
+            "code-critic lacks '{granted}': {critic:?}"
+        );
+    }
+
+    let qa = allowed("qa");
+    assert!(qa.iter().any(|t| t == "bash"), "qa must run bash: {qa:?}");
 }
 
-/// `research` is embedded straight from the shared asset crate and stays
-/// unrestricted (`tools.allowed: None` — all tools allowed), per Bob's
-/// explicit 2026-07-18 ruling that it builds research reports rather than
-/// issuing verdicts.
+/// `research` stays unrestricted (`tools.allowed: None`, every tool) although
+/// every other roster agent takes its `tools:` line, per #2958
+/// (#12707).
 ///
-/// Why: distinguishes "no override was accidentally added" from "an override
-/// was added but with the wrong value" — the previous test only pins the
-/// four restricted agents; this one pins that the agent Bob explicitly
-/// exempted was NOT swept up by the same change. `documentation` shared this
-/// test until #8129 replaced the shared body with a tcode-native one that
-/// DOES declare `tcode_tools:`; its allowlist is pinned by
-/// `delivery_workflow_agents_are_dispatchable_with_bash` instead, and that
-/// is a change of agent SOURCE, not a reversal of the 2026-07-18 ruling —
-/// the tcode-native body grants read/write/edit/bash, strictly more than the
-/// reviewer-intent four get.
-/// What: composes `research` via `project_embedded_md_with_extends` and
-/// asserts `cfg.tools.allowed` is `None`.
+/// Why: pins that the named exception survives the roster grant, and that it
+/// does not cost `research` its Bedrock Ergo model (#12714).
+/// What: composes `research` and asserts `cfg.tools.allowed` is `None` and
+/// its resolved model is `bedrock/us.amazon.ergo-1.0`.
 /// Test: this test.
 #[test]
 fn research_remains_unrestricted() {
     let cfg = project_embedded_md_with_extends("research")
         .unwrap_or_else(|e| panic!("failed to compose 'research': {e}"));
     assert_eq!(
+        crate::provider::resolve_model(&cfg, None),
+        "bedrock/us.amazon.ergo-1.0"
+    );
+    assert_eq!(
         cfg.tools.and_then(|t| t.allowed),
         None,
-        "'research' must remain unrestricted (no tcode_tools: override)"
+        "'research' must remain unrestricted (#2958)"
     );
 }
 
 /// #12714: tcode's `research` role runs on Amazon Ergo on Bedrock; the
-/// engineer role keeps its model.
+/// engineer role keeps its model (#12707 ported this from the retired fork).
 ///
 /// Why: the owner moved only the research role to Ergo (#12714); Bedrock
 /// routes only the full model id, so a short alias would not reach Ergo.
+/// #12707 composes `research` from the shared card, whose `model:` is
+/// `sonnet`, so the override must survive the move.
 /// What: composes `research` and `engineer` through the embedded roster and
 /// resolves each through `provider::resolve_model`. `research` must resolve to
-/// `bedrock/us.amazon.ergo-1.0` and route to Bedrock; `engineer` must still
-/// declare no model of its own and resolve to something other than Ergo.
+/// `bedrock/us.amazon.ergo-1.0` and route to Bedrock, and its prompt must
+/// still hold the shared body; `engineer` keeps its shared card's model.
 /// Test: this test.
 #[test]
-fn research_fork_selects_bedrock_ergo_and_engineer_is_unchanged() {
-    assert!(LOCAL_TM_AGENT_FORKS.contains(&"research.md"));
+fn research_selects_bedrock_ergo_and_engineer_is_unchanged() {
+    assert!(ROSTER_MODEL_OVERRIDES.contains(&("research", "bedrock/us.amazon.ergo-1.0")));
     let research = project_embedded_md_with_extends("research")
         .unwrap_or_else(|e| panic!("failed to compose 'research': {e}"));
     let resolved = crate::provider::resolve_model(&research, None);
@@ -364,101 +297,58 @@ fn research_fork_selects_bedrock_ergo_and_engineer_is_unchanged() {
         crate::provider::pair::routed_provider(&resolved),
         crate::provider::RouteProvider::Bedrock
     );
+    // A2: the shared body, rewritten only as the composer rewrites it.
+    let refs = crate::agents::skill_refs::user_skill_refs_dir();
+    let raw = crate::agents::skill_refs::resolve_skill_refs(&card_source("research"), &refs);
+    let shared = crate::agents::md_loader::extract_body(&raw);
+    let shared = trusty_agents_common::agents::rule_marker::strip_rule_markers(&shared);
+    assert!(
+        research.system_prompt.content.contains(shared.trim()),
+        "research must keep the shared body"
+    );
 
-    let engineer = project_embedded_md("engineer", &direct_md("engineer"))
-        .unwrap_or_else(|e| panic!("failed to load 'engineer': {e}"));
-    assert_eq!(engineer.agent.model, None, "engineer declares no model");
+    let engineer = project_embedded_md_with_extends("engineer")
+        .unwrap_or_else(|e| panic!("failed to compose 'engineer': {e}"));
+    assert_eq!(
+        engineer.agent.model,
+        frontmatter_value(&card_source("engineer"), "model"),
+        "engineer keeps its shared card's model"
+    );
     assert!(!crate::provider::resolve_model(&engineer, None).contains("ergo"));
 }
 
-/// The four #8129 delivery-workflow agents are dispatchable `Direct` roster
-/// entries whose `tcode_tools:` allowlist grants `bash` and `finish_task`.
+/// The four #8129 delivery-workflow agents resolve with the model their
+/// shared card declares (#12707: they compose from the shared body).
 ///
-/// Why: this is the acceptance test for #8129. `bash` is the ONLY tool that
-/// reaches `git`, `gh` and `cargo`, so an agent that lost it could not do
-/// the job its body describes; `finish_task` is how any agent returns a
-/// result at all. Before #8129 three of these four were `Composed` entries
-/// carrying only Claude Code's `tools:` vocabulary, which #7683 makes this
-/// runtime ignore — they projected to `None` (every tool allowed), the
-/// opposite of an explicit grant, and `version-control` was absent entirely.
-/// What: asserts each name is a `Direct` entry in `DEFAULT_AGENTS`, projects
-/// it through the SAME path `load_embedded_default_agents` uses, and asserts
-/// the projected allowlist is a non-empty `Some(_)` containing `bash` and
-/// `finish_task`. Also pins each one's declared model, since the dispatch
-/// cost of `documentation` riding on `haiku` is a deliberate choice.
+/// Why: the dispatch cost of `documentation` riding on `haiku` is a
+/// deliberate choice of the shared card; a projection that dropped `model:`
+/// would silently move it.
+/// What: resolves each through the embedded tier and asserts its model.
 /// Test: this test.
 #[test]
-fn delivery_workflow_agents_are_dispatchable_with_bash() {
-    let expected_models = [
+fn delivery_workflow_agents_keep_their_declared_models() {
+    for (name, model) in [
         ("ticketing", "sonnet"),
         ("version-control", "sonnet"),
         ("local-ops", "sonnet"),
         ("documentation", "haiku"),
-    ];
-
-    for (name, model) in expected_models {
-        assert!(
-            content::is_direct(name),
-            "'{name}' must be a tcode-native Direct entry in DEFAULT_AGENTS"
-        );
-        let md = direct_md(name);
-
-        let cfg = project_embedded_md(name, &md)
-            .unwrap_or_else(|e| panic!("delivery-workflow agent '{name}' failed to load: {e}"));
-
-        assert_eq!(
-            cfg.agent.model.as_deref(),
-            Some(model),
-            "'{name}' must declare model: {model}"
-        );
-
-        let allowed = cfg
-            .tools
-            .and_then(|t| t.allowed)
-            .unwrap_or_else(|| panic!("'{name}' must declare an explicit tcode_tools allowlist"));
-        assert!(
-            allowed.iter().any(|t| t == "bash"),
-            "'{name}' must be able to run git/gh/cargo: {allowed:?}"
-        );
-        assert!(
-            allowed.iter().any(|t| t == "finish_task"),
-            "'{name}' must be able to return a result: {allowed:?}"
-        );
+    ] {
+        let cfg = resolve_embedded(name);
+        assert_eq!(cfg.agent.model.as_deref(), Some(model), "'{name}'");
     }
 }
 
-/// `ticketing` and `version-control` each instruct the agent to report its
-/// artifact URL on a line prefixed `ISSUE:` / `PR:`.
+/// `pm.md`'s delegation guidance names the four delivery-workflow agents.
 ///
-/// Why: the PM's #8129 delegation guidance tells it to carry those URLs
-/// forward into the next brief. That contract lives in two places — the
-/// producing agent's body and `pm.md`'s instruction to parse it — and a
-/// silent edit to either half leaves the PM parsing for a prefix no agent
-/// emits.
-/// What: asserts the literal prefix appears in each producing agent's body
-/// and that `pm.md` names both.
+/// Why: the PM can only dispatch an agent its card names (#8129).
+/// What: asserts each name appears in `pm.md`.
 /// Test: this test.
 #[test]
-fn workflow_agents_declare_the_prefixes_the_pm_parses() {
+fn pm_card_names_the_delivery_workflow_agents() {
     let pm_md = direct_md("pm");
-    assert!(
-        direct_md("ticketing").contains("ISSUE:"),
-        "ticketing must report its issue URL on an `ISSUE:` line"
-    );
-    assert!(
-        direct_md("version-control").contains("PR:"),
-        "version-control must report its PR URL on a `PR:` line"
-    );
     for token in ["ticketing", "version-control", "local-ops", "documentation"] {
-        assert!(
-            pm_md.contains(token),
-            "pm.md's delegation guidance must name '{token}'"
-        );
+        assert!(pm_md.contains(token), "pm.md must name '{token}'");
     }
-    assert!(
-        pm_md.contains("ISSUE:") && pm_md.contains("PR:"),
-        "pm.md must name both parseable result prefixes"
-    );
 }
 
 /// `crate::assets::DEFAULT_AGENTS`'s 28 `EmbeddedAgent::Composed` entries
@@ -608,7 +498,11 @@ fn default_skills_names_are_unique() {
     assert_eq!(names.len(), before, "no duplicate default skill names");
     // #9013: every default skill is present in content, fenced, and named.
     let skills = content::default_skills_from(&checkout()).expect("every default skill");
-    assert_eq!(skills.len(), DEFAULT_SKILL_NAMES.len());
+    // #12707: tcode's own defaults, then the trusty-mpm skills.
+    assert_eq!(
+        skills.len(),
+        DEFAULT_SKILL_NAMES.len() + MPM_SKILL_NAMES.len()
+    );
     for skill in &skills {
         assert!(!skill.name.is_empty());
         assert!(
@@ -627,28 +521,24 @@ fn default_skills_names_are_unique() {
     }
 }
 
-/// The `tm_agent_sources` catalog (`SHARED_TM_AGENT_FILES` plus
-/// `LOCAL_TM_AGENT_FORKS`; Slice E2, #2958) has exactly 31 entries (5
-/// `BASE-*` templates + 26 roster agents — #8129 removed `ticketing.md`,
-/// `local-ops.md` and `documentation.md`, whose dispatch names tcode-native
-/// `Direct` agents took over), every key is unique, and every
-/// entry's raw content opens with a frontmatter fence.
+/// The `tm_agent_sources` catalog ([`shared_tm_agent_files`]; Slice E2,
+/// #2958) has exactly 44 entries (5 `BASE-*` templates + the 39 trusty-mpm
+/// roster agents, #12707), every key is unique, and every entry's raw content
+/// opens with a frontmatter fence.
 ///
 /// Why: `agents::md_loader::project_embedded_md_with_extends` builds an
 /// `InMemorySources` map from this table via `build_in_memory_source_map`
 /// -- a duplicate key would silently shadow one agent's real content, and a
-/// wrong count would mean a roster entry was dropped or double-copied
-/// during the byte-for-byte copy from trusty-mpm's bundled assets.
+/// wrong count would mean a roster entry was dropped.
 /// What: asserts the length, dedupes the (case-folded, per
 /// `InMemorySources::insert`'s own normalisation) keys, and checks every
 /// content string opens with `---`.
 /// Test: this test.
 #[test]
-fn embedded_tm_agent_sources_has_31_entries_and_unique_keys() {
+fn embedded_tm_agent_sources_has_44_entries_and_unique_keys() {
     let catalog = test_catalog();
-    assert_eq!(catalog.len(), 31);
-    assert_eq!(SHARED_TM_AGENT_FILES.len(), 26);
-    assert_eq!(LOCAL_TM_AGENT_FORKS.len(), 5);
+    assert_eq!(catalog.len(), 44);
+    assert_eq!(MPM_ROSTER_AGENTS.len(), 39);
     let mut keys: Vec<String> = catalog
         .iter()
         .map(|(name, _)| name.to_lowercase())
@@ -699,37 +589,29 @@ fn ticketing_is_dispatchable_for_cross_product_delegation() {
     assert_ne!(cfg.agent.name, "pm", "must not silently fall back to pm");
 }
 
-/// #8129: no delivery-workflow dispatch name is ALSO resolvable from
-/// the tm agent catalog ([`tm_agent_sources`]), so there is exactly one body behind each.
+/// #12707: each delivery-workflow dispatch name has exactly one body, the
+/// shared one: present in the tm agent catalog, never a `Direct` entry.
 ///
-/// Why: #8129 replaced three shared bodies with tcode-native ones under the
-/// same dispatch names. Leaving the shared entry in the source table would
-/// make `project_embedded_md_with_extends("ticketing")` and
-/// `project_embedded_md("ticketing", ..)` return DIFFERENT prompts
-/// and different tool grants for the same name — which one a caller got
-/// would depend on which projection path it happened to take. This replaces
-/// #4027's `ticketing_copy_carries_no_tcode_only_tools_restriction`, whose
-/// premise (ticketing is a byte-parity copy of the shared asset) #8129
-/// retired.
-/// What: asserts each of the four names is absent from the source table and
-/// present as an `EmbeddedAgent::Direct` entry.
+/// Why: two bodies under one name would give different prompts by
+/// projection path. #8129 resolved that toward tcode-native bodies; #12707
+/// resolved it toward the shared ones.
+/// What: asserts each name is in the catalog and is `Composed`.
 /// Test: this test.
 #[test]
 fn delivery_workflow_names_resolve_to_exactly_one_body() {
     for name in ["ticketing", "version-control", "local-ops", "documentation"] {
         let key = format!("{name}.md");
         assert!(
-            !test_catalog()
+            test_catalog()
                 .iter()
                 .any(|(k, _)| k.eq_ignore_ascii_case(&key)),
-            "'{key}' must not stay in the shared source table — a tcode-native \
-             Direct agent owns that dispatch name"
+            "'{key}' must be in the shared catalog"
         );
         assert!(
             DEFAULT_AGENTS
                 .iter()
-                .any(|a| matches!(a, EmbeddedAgent::Direct { name: n } if *n == name)),
-            "'{name}' must be a Direct roster entry"
+                .any(|a| matches!(a, EmbeddedAgent::Composed { name: n } if *n == name)),
+            "'{name}' must be a Composed roster entry"
         );
     }
 }
@@ -826,19 +708,29 @@ fn frontmatter_value(md: &str, key: &str) -> Option<String> {
 /// hold it.
 ///
 /// Why/What: parses `tcode_tools: [a, b, c]` into the same `Option<Vec<String>>`
-/// shape `cfg.tools.allowed` carries — `None` when the card declares no
-/// `tcode_tools:` line at all.
+/// shape `cfg.tools.allowed` carries. #12707: with no `tcode_tools:`, the
+/// card's `tools:` line, translated with the roster's floor; `None` when the
+/// card declares neither.
 /// Test: `supporting_agents_resolve_with_their_declared_tool_grant`.
 fn declared_tool_grant(md: &str) -> Option<Vec<String>> {
-    let raw = frontmatter_value(md, "tcode_tools")?;
-    let inner = raw.trim().trim_start_matches('[').trim_end_matches(']');
-    Some(
+    let list = |raw: String| -> Vec<String> {
+        let inner = raw.trim().trim_start_matches('[').trim_end_matches(']');
         inner
             .split(',')
             .map(|tool| tool.trim().to_string())
             .filter(|tool| !tool.is_empty())
-            .collect(),
-    )
+            .collect()
+    };
+    if let Some(raw) = frontmatter_value(md, "tcode_tools") {
+        return Some(list(raw));
+    }
+    let claude = list(frontmatter_value(md, "tools")?);
+    let mut meta = trusty_agents_common::agents::metadata::AgentMetadata::default();
+    meta.tools = Some(claude);
+    let mut cfg =
+        project_embedded_md("probe", "---\nname: probe\n---\n\nBody.\n").expect("probe card loads");
+    crate::agents::claude_tools::apply_roster_tools_grant(&mut cfg, &meta);
+    cfg.tools.and_then(|t| t.allowed)
 }
 
 /// `pm.md`'s routing block names `research` -> `engineer` -> `qa-agent` in that
@@ -942,7 +834,10 @@ fn pm_routing_block_names_only_delegable_roster_agents() {
 #[test]
 fn pm_card_stays_within_the_doc_75_size_cap() {
     let cap = PM_CARD_BASELINE_BYTES * 2;
-    let pm_md = direct_md("pm");
+    // #12707: tcode's own card file; trusty-mpm's PM card appended at load
+    // time is measured by the parity plan's W3 check, not this cap.
+    let pm_md =
+        content::require_file(&checkout(), &content::own_agent_path("pm.md")).expect("pm.md");
     assert!(
         pm_md.len() <= cap,
         "pm.md is {} bytes, over DOC-75 §4b's cap of {cap} (2x the \
@@ -968,7 +863,12 @@ fn pm_card_stays_within_the_doc_75_size_cap() {
 /// Test: this test.
 #[test]
 fn pm_card_names_no_tool_the_delegate_mode_pm_lacks() {
-    let body = resolve_embedded("pm").system_prompt.content;
+    let prompt = resolve_embedded("pm").system_prompt.content;
+    // #12707: tcode's own card only; the appended trusty-mpm PM card speaks
+    // Claude Code and is mapped by `content::MPM_PM_CARD_PREAMBLE` (P6 maps it).
+    let body = prompt
+        .split_once(content::MPM_PM_CARD_BEGIN)
+        .map_or(prompt.as_str(), |(own, _)| own);
     let delegate_mode_tools = [
         crate::tools::DELEGATE_TO_AGENT_TOOL_NAME,
         crate::tools::FINISH_TASK_TOOL_NAME,
@@ -1020,8 +920,8 @@ fn pm_card_names_no_tool_the_delegate_mode_pm_lacks() {
 /// What: for `research`, `documentation`, `ticketing` and `version-control`:
 /// resolves each, asserts a non-empty prompt, asserts `cfg.agent.role` equals
 /// the card's `role:` line, and asserts `cfg.tools.allowed` equals the card's
-/// `tcode_tools:` list (or `None` where the card declares none — `research`,
-/// whose unrestricted grant is the 2026-07-18 owner ruling).
+/// declared grant: `tcode_tools:` when present, else its Claude Code `tools:`
+/// line translated as the roster translates it (#12707); `research` none (#2958).
 /// Test: this test.
 #[test]
 fn supporting_agents_resolve_with_their_declared_tool_grant() {
@@ -1038,9 +938,15 @@ fn supporting_agents_resolve_with_their_declared_tool_grant() {
             frontmatter_value(card, "role"),
             "'{name}' must arrive carrying the role its card declares"
         );
+        // See #2958: research keeps every tool (`research_remains_unrestricted`).
+        let declared = if name == "research" {
+            None
+        } else {
+            declared_tool_grant(card)
+        };
         assert_eq!(
             cfg.tools.and_then(|t| t.allowed),
-            declared_tool_grant(card),
+            declared,
             "'{name}' projects a tool grant its card did not declare (#8199)"
         );
     }

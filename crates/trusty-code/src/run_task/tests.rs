@@ -2499,15 +2499,22 @@ async fn engineer_registry_reads_embedded_agent_skill_pointers() {
         mcp: tokio::sync::OnceCell::new(),
     };
     let registry = factory.build(&agent, &RunContext::default()).await;
+    // #12707: other roster agents point at more skills; check the ones
+    // rust-engineer's chain carries (the 5 BASE pointers).
+    let mut checked = 0;
     for (relative, content) in crate::agents::skill_refs::tests::test_refs().iter() {
         let pointer = user_skill_refs_dir().join(relative).display().to_string();
-        assert!(agent.system_prompt.content.contains(&pointer), "{pointer}");
+        if !agent.system_prompt.content.contains(&pointer) {
+            continue;
+        }
+        checked += 1;
         let out = registry
             .dispatch("read_file", serde_json::json!({ "path": pointer }))
             .await;
         assert!(!out.is_error(), "{pointer}: {}", out.content());
         assert_eq!(out.content(), content);
     }
+    assert!(checked >= 5, "rust-engineer carries the BASE pointers");
 }
 
 // ── #8030 / #8128: top-level model + turn-cap overrides ─────────────────────

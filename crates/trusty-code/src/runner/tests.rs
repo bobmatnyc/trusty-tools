@@ -471,20 +471,20 @@ fn agent_config_exists_rejects_symlinked_plugin_agent() {
     assert!(!super::agent_config_exists(&agents_dir, "my-plugin:leak"));
 }
 
-/// Dispatching to an embedded, tools-restricted roster agent (`qa` — one of
-/// the four Slice E3 restricted agents) with NO disk config at all still
-/// enforces its `tools.allowed` — the embedded-fallback path in `load_agent`
-/// (#3046) feeds `run_pipeline`'s `gate_registry` exactly like a disk-loaded
-/// config does.
+/// Dispatching to an embedded, tools-restricted agent (`code-reviewer`, whose
+/// card grants no `bash`; #12707 gave the shared `qa` its card's `bash`) with NO
+/// disk config at all still enforces its `tools.allowed` — the
+/// embedded-fallback path in `load_agent` (#3046) feeds `run_pipeline`'s
+/// `gate_registry` exactly like a disk-loaded config does.
 ///
-/// Why: Slice E3's own tests (`assets::tests::restricted_reviewer_agents_carry_read_only_tools`)
-/// already prove the COMPOSED `AgentConfig` carries the restricted
+/// Why: `assets::tests::default_agents_field_identical_to_retired_toml`
+/// already proves the projected `AgentConfig` carries the restricted
 /// allowlist; this proves the DISPATCH path — the thing #3046 actually
 /// wires up — narrows the registry for a name that was NEVER on disk,
 /// mirroring `tools_allowed_is_enforced`'s existing pattern but pointed at
 /// an empty agents dir so `load_agent` must take the embedded branch.
-/// What: An empty agents dir (no `qa.md`). Factory builds both an allowed
-/// tool (`read_file`, in `qa`'s restricted allowlist) and a denied one
+/// What: An empty agents dir (no `code-reviewer.md`). Factory builds both an
+/// allowed tool (`read_file`, in its allowlist) and a denied one
 /// (`bash`, NOT in it). Script the model to call `bash`, then stop. Assert
 /// the denied tool never ran.
 /// Test: this test.
@@ -504,7 +504,7 @@ async fn embedded_restricted_agent_dispatch_preserves_tools_allowed() {
     let runner = InProcessAgentRunner::new(llm.clone(), factory, tmp.path().to_path_buf());
 
     let out = runner
-        .run("qa", "try the denied tool")
+        .run("code-reviewer", "try the denied tool")
         .await
         .expect("loop completes (denied tool surfaces a recoverable error)");
 
@@ -512,7 +512,7 @@ async fn embedded_restricted_agent_dispatch_preserves_tools_allowed() {
     let ran = invoked.lock().expect("invoked");
     assert!(
         !ran.contains(&"bash".to_string()),
-        "the embedded 'qa' agent's restricted allowlist must gate out 'bash' \
+        "the embedded 'code-reviewer' agent's restricted allowlist must gate out 'bash' \
          even though it was never loaded from disk, ran: {ran:?}"
     );
 }

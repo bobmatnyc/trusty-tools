@@ -463,7 +463,7 @@ pub fn available_agent_names(dir: &Path) -> Vec<String> {
 mod tests {
     use super::*;
 
-    /// The 34-name default embedded roster, in `crate::assets::DEFAULT_AGENTS`'s
+    /// The default embedded roster, in `crate::assets::DEFAULT_AGENTS`'s
     /// declared order (Slice E3, #2958; `pm` added for #3437, `ticketing` for
     /// #4027, `version-control` for #8129) — shared by
     /// every fallback test in this module so the expected list is written
@@ -471,53 +471,17 @@ mod tests {
     /// another.
     ///
     /// Why: three separate fallback scenarios (empty dir, all-invalid dir,
-    /// only-orphaned-toml dir) all assert the identical 34-name outcome; a
+    /// only-orphaned-toml dir) all assert the identical roster outcome; a
     /// single source avoids a silent typo in one copy passing review
     /// unnoticed.
-    /// What: tcode's original 4 (`engineer`, `qa-agent`, `code-reviewer`,
-    /// `pm`) followed by the 30 remaining roster names, alphabetical, matching
-    /// `DEFAULT_AGENTS`'s literal declaration order.
+    /// What: tcode's 3 own defaults (`pm`, `qa-agent`, `code-reviewer`)
+    /// followed by the 39 trusty-mpm roster agents, alphabetical (#12707).
     /// Test: every `load_all_agents_falls_back_*` test below.
     fn expected_default_agent_names() -> Vec<&'static str> {
-        vec![
-            "engineer",
-            "qa-agent",
-            "code-reviewer",
-            "pm",
-            "api-qa",
-            "code-analyzer",
-            "code-critic",
-            "dart-engineer",
-            "data-engineer",
-            "documentation",
-            "golang-engineer",
-            "java-engineer",
-            "javascript-engineer",
-            "local-ops",
-            "nextjs-engineer",
-            "elixir-engineer",
-            "phoenix-engineer",
-            "php-engineer",
-            "prompt-engineer",
-            "python-engineer",
-            "qa",
-            "react-engineer",
-            "refactoring-engineer",
-            "research",
-            "ruby-engineer",
-            "rust-engineer",
-            "security",
-            "svelte-engineer",
-            "tauri-engineer",
-            // #4027: non-coding ticketing specialist for the cross-product bridge.
-            // #8129 replaced the shared body with a tcode-native one.
-            "ticketing",
-            "typescript-engineer",
-            // #8129: the branch/commit/push/PR half of the delivery workflow.
-            "version-control",
-            "web-qa",
-            "web-ui-engineer",
-        ]
+        let mut names = vec!["pm", "qa-agent", "code-reviewer"];
+        names.extend(crate::assets::MPM_ROSTER_AGENTS.iter().copied());
+        assert_eq!(names.len(), 42, "3 tcode defaults + 39 roster agents");
+        names
     }
 
     /// `discover_agents` finds `.md` files and returns sorted (name, path)

@@ -27,8 +27,8 @@
 //! #9013) when the disk directory has no skills — a project with no
 //! `.claude/skills/` (or an empty one) still gets trusty-mpm's universal
 //! skill catalog. No content means no default skills, under one error naming
-//! the remedy. A disk directory with even one skill is used as-is (never
-//! merged with the embedded set) — disk always wins.
+//! the remedy. Since #12707 (tcode parity S2) disk skills ADD to the default
+//! catalog; a disk skill wins only over a default of the same name.
 //! Test: `skills::tests::*` — discovery over tempdir fixtures (happy path,
 //! missing dir, missing `SKILL.md`, malformed/no-frontmatter file), lazy body
 //! load (found + unknown-name), catalog formatting (empty + populated),
@@ -126,24 +126,35 @@ pub fn locate_skills_dir(project_root: &Path) -> PathBuf {
 /// below.
 /// What: Scans immediate subdirectories of `dir`; a subdirectory without a
 /// readable `SKILL.md` is skipped (not an error — mirrors
-/// `agents::discover_agents`'s graceful-skip convention). Returns entries
-/// sorted by `name`. If the scan yields zero entries (missing/unreadable
-/// `dir`, or an existing-but-empty one — empty is the fallback threshold; a
-/// disk directory with even one discoverable skill is used as-is, never
-/// merged with the default set), falls back to `embedded_skill_metadata`
-/// (`crate::assets::DEFAULT_SKILL_NAMES`, #2895, read from content since
-/// #9013). Disk skills always win when present.
+/// `agents::discover_agents`'s graceful-skip convention). #12707: the result
+/// is the disk skills plus every default skill (`embedded_skill_metadata`)
+/// whose name no disk skill takes, sorted by `name` — a union, so a project
+/// shipping its own skills keeps the defaults. [`load_skill_body`] already
+/// reads a default's body from content when the disk has no file for it.
 /// Test: `discover_skill_metadata_reads_name_and_description`,
 /// `discover_skill_metadata_skips_dir_without_skill_md`,
 /// `discover_skill_metadata_falls_back_to_embedded_when_disk_empty`,
-/// `discover_skill_metadata_disk_wins_when_present`,
+/// `discover_skill_metadata_unions_disk_with_defaults`,
 /// `discover_skill_metadata_falls_back_to_dirname`.
 pub fn discover_skill_metadata(dir: &Path) -> Vec<SkillMetadata> {
-    let skills = discover_disk_skill_metadata(dir);
-    if skills.is_empty() {
-        return embedded_skill_metadata();
-    }
-    skills
+    union_with_defaults(discover_disk_skill_metadata(dir), embedded_skill_metadata())
+}
+
+/// `disk` plus every `defaults` entry whose name no `disk` entry takes,
+/// sorted by name (#12707, tcode parity S2).
+///
+/// Why: one place for the disk-wins-per-name rule, shared by the tool-facing
+/// catalog and `skills.list`.
+/// Test: `discover_skill_metadata_unions_disk_with_defaults`.
+pub(crate) fn union_with_defaults(
+    disk: Vec<SkillMetadata>,
+    defaults: Vec<SkillMetadata>,
+) -> Vec<SkillMetadata> {
+    let mut out = disk;
+    let shadowed: Vec<String> = out.iter().map(|m| m.name.clone()).collect();
+    out.extend(defaults.into_iter().filter(|m| !shadowed.contains(&m.name)));
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
 }
 
 /// Scan `dir` for disk skills WITHOUT the embedded-fallback threshold —
@@ -160,7 +171,7 @@ pub fn discover_skill_metadata(dir: &Path) -> Vec<SkillMetadata> {
 /// one place; the tool-facing function above is unchanged in behavior.
 /// What: identical directory scan/sort to [`discover_skill_metadata`], minus
 /// the embedded-fallback branch.
-/// Test: `protocol::tests::list_returns_disk_only_when_disk_non_empty_no_bundled_entries`,
+/// Test: `protocol::tests::list_unions_disk_skills_with_bundled_entries`,
 /// `protocol::tests::list_returns_bundled_when_projectless`,
 /// `protocol::tests::list_returns_bundled_when_disk_empty`.
 pub(crate) fn discover_disk_skill_metadata(dir: &Path) -> Vec<SkillMetadata> {
@@ -188,17 +199,38 @@ pub(crate) fn discover_disk_skill_metadata(dir: &Path) -> Vec<SkillMetadata> {
 /// `parse_frontmatter`, sorted by name. With no content, or a content release
 /// lacking a default skill, the catalog is empty under one ERROR per process
 /// naming the remedy (ADR-0064: runtime-only, fail closed) — never a partial
-/// catalog.
+/// catalog. `skills.list` reads [`try_embedded_skill_metadata`] instead, so
+/// its caller sees the error (#12707).
 /// Test: `discover_skill_metadata_falls_back_to_embedded_when_disk_empty`.
-fn embedded_skill_metadata() -> Vec<SkillMetadata> {
+pub(crate) fn embedded_skill_metadata() -> Vec<SkillMetadata> {
+    try_embedded_skill_metadata().unwrap_or_default()
+}
+
+/// [`embedded_skill_metadata`], with the content error returned (#12707).
+///
+/// Why: `skills.list` must not answer a silently shrunk catalog when a
+/// default skill file is missing or invalid.
+/// What: the default catalog's metadata over the content resolved for this
+/// process; the error is still logged once, as before.
+/// Test: `skills::protocol::tests::list_fails_closed_when_a_default_skill_is_missing`.
+pub(crate) fn try_embedded_skill_metadata()
+-> Result<Vec<SkillMetadata>, trusty_agents_common::agent_content::AgentContentError> {
     const UNAVAILABLE: &str = "tcode's default skills are unavailable";
-    let Ok(defaults) = crate::assets::content::load_default_skills().inspect_err(|e| {
+    let defaults = crate::assets::content::load_default_skills().inspect_err(|e| {
         if !trusty_agents_common::agent_content::report_not_installed(e, UNAVAILABLE) {
             tracing::error!("{UNAVAILABLE}: {e}");
         }
-    }) else {
-        return Vec::new();
-    };
+    })?;
+    Ok(default_skill_metadata(&defaults))
+}
+
+/// The catalog entries of `defaults`, sorted by name (#12707).
+///
+/// What: each `SKILL.md`'s frontmatter `name:` (else its catalog name) and
+/// `description:`.
+pub(crate) fn default_skill_metadata(
+    defaults: &[crate::assets::content::DefaultSkill],
+) -> Vec<SkillMetadata> {
     let mut skills: Vec<SkillMetadata> = defaults
         .iter()
         .map(|embedded| {
@@ -470,7 +502,11 @@ mod tests {
             "# Alpha\nbody\n",
         );
 
-        let skills = discover_skill_metadata(tmp.path());
+        // #12707: the defaults are unioned in; keep only the disk skills.
+        let skills: Vec<SkillMetadata> = discover_skill_metadata(tmp.path())
+            .into_iter()
+            .filter(|s| !crate::assets::content::is_default_skill(&s.name))
+            .collect();
         assert_eq!(skills.len(), 2);
         assert_eq!(skills[0].name, "alpha-skill");
         assert_eq!(skills[0].description, "Does alpha things");
@@ -494,7 +530,11 @@ mod tests {
             "body\n",
         );
 
-        let skills = discover_skill_metadata(tmp.path());
+        // #12707: the defaults are unioned in; keep only the disk skills.
+        let skills: Vec<SkillMetadata> = discover_skill_metadata(tmp.path())
+            .into_iter()
+            .filter(|s| !crate::assets::content::is_default_skill(&s.name))
+            .collect();
         assert_eq!(skills.len(), 1);
         assert_eq!(skills[0].name, "real-skill");
     }
@@ -506,13 +546,16 @@ mod tests {
     /// fresh project must still see trusty-mpm's universal skill set rather
     /// than starting with zero skills.
     /// What: Discover from a nonexistent path; expect the full embedded
-    /// catalog (28 skills, sorted by name — matches
-    /// `crate::assets::tests::default_skills_names_are_unique`'s count).
+    /// catalog (tcode's defaults plus the trusty-mpm skills, sorted by name).
     /// Test: this test.
     #[test]
     fn discover_skill_metadata_falls_back_to_embedded_when_disk_empty() {
         let skills = discover_skill_metadata(Path::new("/nonexistent/skills/dir"));
-        assert_eq!(skills.len(), 28);
+        // #12707: tcode's own defaults plus the trusty-mpm skills.
+        assert_eq!(
+            skills.len(),
+            crate::assets::DEFAULT_SKILL_NAMES.len() + crate::assets::MPM_SKILL_NAMES.len()
+        );
         assert!(skills.iter().any(|s| s.name == "systematic-debugging"));
         assert!(
             skills.windows(2).all(|w| w[0].name <= w[1].name),
@@ -520,15 +563,15 @@ mod tests {
         );
     }
 
-    /// A disk directory with even one discoverable skill is used as-is; the
-    /// embedded defaults are never merged in alongside it.
+    /// Disk skills add to the defaults; a disk skill wins only over a
+    /// default of the same name (#12707, tcode parity S2).
     ///
-    /// Why: Pins the fallback threshold (empty disk scan only) so a project
-    /// that has deliberately curated its own skill catalog is not silently
-    /// joined by the 28 embedded defaults it did not ask for.
+    /// Why: trusty-tools ships `cargo-commands` on disk, and its agents still
+    /// need `verification-before-completion` from the defaults. Before #12707
+    /// one disk skill discarded every default.
     /// Test: this test.
     #[test]
-    fn discover_skill_metadata_disk_wins_when_present() {
+    fn discover_skill_metadata_unions_disk_with_defaults() {
         let tmp = tempfile::tempdir().expect("tempdir");
         write_skill(
             tmp.path(),
@@ -536,10 +579,30 @@ mod tests {
             "---\nname: only-skill\ndescription: The only one\n---\n",
             "body\n",
         );
+        write_skill(
+            tmp.path(),
+            "git-workflow",
+            "---\nname: git-workflow\ndescription: project copy\n---\n",
+            "body\n",
+        );
 
         let skills = discover_skill_metadata(tmp.path());
-        assert_eq!(skills.len(), 1);
-        assert_eq!(skills[0].name, "only-skill");
+        let defaults =
+            crate::assets::DEFAULT_SKILL_NAMES.len() + crate::assets::MPM_SKILL_NAMES.len();
+        assert_eq!(skills.len(), defaults + 1, "one new name, one shadowed");
+        assert!(skills.iter().any(|s| s.name == "only-skill"));
+        assert!(
+            skills
+                .iter()
+                .any(|s| s.name == "verification-before-completion")
+        );
+        let git = skills.iter().filter(|s| s.name == "git-workflow");
+        assert_eq!(
+            git.map(|s| s.description.as_str()).collect::<Vec<_>>(),
+            ["project copy"],
+            "the disk copy shadows the default of the same name"
+        );
+        assert!(skills.windows(2).all(|w| w[0].name <= w[1].name));
     }
 
     /// A `SKILL.md` with no frontmatter fence falls back to the directory
@@ -553,9 +616,11 @@ mod tests {
         write_skill(tmp.path(), "no-frontmatter", "", "# Just a body\n");
 
         let skills = discover_skill_metadata(tmp.path());
-        assert_eq!(skills.len(), 1);
-        assert_eq!(skills[0].name, "no-frontmatter");
-        assert_eq!(skills[0].description, "");
+        let found = skills
+            .iter()
+            .find(|s| s.name == "no-frontmatter")
+            .expect("the dirname names the skill");
+        assert_eq!(found.description, "");
     }
 
     /// `load_skill_body` returns the body with frontmatter stripped, for a
@@ -685,8 +750,14 @@ mod tests {
             "body\n",
         );
         let resolver = FsSkillResolver::new(tmp.path());
-        assert_eq!(resolver.list(), vec!["demo-skill".to_string()]);
-        assert_eq!(resolver.metadata().len(), 1);
+        let names: Vec<String> = resolver.metadata().into_iter().map(|m| m.name).collect();
+        assert_eq!(resolver.list(), names);
+        // #12707: the disk skill plus every default.
+        assert!(names.iter().any(|n| n == "demo-skill"));
+        assert_eq!(
+            names.len(),
+            1 + crate::assets::DEFAULT_SKILL_NAMES.len() + crate::assets::MPM_SKILL_NAMES.len()
+        );
     }
 
     /// `FsSkillResolver::resolve` returns `None` for an unknown skill name.
