@@ -71,13 +71,26 @@ pub async fn bounded(check: &str, row: impl Future<Output = DoctorCheck>) -> Doc
     row_within(check, ROW_BUDGET, row).await
 }
 
-/// [`blocking_row`] at [`ROW_BUDGET`] (#12403).
-/// Test: `a_panicked_blocking_row_is_unknown_not_ok`.
+/// [`blocking_row`] at [`ROW_BUDGET`] (#12403), run as a doctor row (#12689).
+///
+/// Why (#12689): the runtime's drop waits for every blocking task. A probe
+/// here that reached `git` outside a row scope (`egress_guard` and
+/// `startup_context` resolve the harness root and the owner's origin) paid
+/// [`GIT_READ_BUDGET`] per call, so its task outlived the row by about 20 s
+/// and held shutdown.
+/// What: `probe` runs inside [`unknown_on_timeout`], so each `git` read gets
+/// [`GIT_PROBE_BUDGET`], later reads after a timeout spawn nothing, and a
+/// timeout makes the row `Unknown`.
+/// Test: `a_panicked_blocking_row_is_unknown_not_ok`,
+/// `a_blocking_row_whose_git_hangs_ends_at_the_probe_budget_12689`.
 pub async fn blocking_within<F>(check: &str, probe: F) -> DoctorCheck
 where
     F: FnOnce() -> DoctorCheck + Send + 'static,
 {
-    bounded(check, blocking_row(check, probe)).await
+    let name = check.to_owned();
+    // #12689: row scope on the blocking thread itself, where `probe` runs.
+    let row = move || unknown_on_timeout(&name, probe);
+    bounded(check, blocking_row(check, row)).await
 }
 
 thread_local! {
@@ -360,6 +373,26 @@ mod tests {
         assert!(took < GIT_PROBE_BUDGET + Duration::from_secs(2), "{took:?}");
         assert!(!in_doctor_row(), "the scope must be restored");
         assert_eq!(INLINE_GIT_HUNG.with(std::cell::Cell::get), None);
+    }
+
+    /// #12689 regression: a blocking row whose `git` hangs is `Unknown`, and
+    /// its blocking task ends at [`GIT_PROBE_BUDGET`], not [`GIT_READ_BUDGET`]
+    /// per call, so the runtime's drop does not wait on it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_blocking_row_whose_git_hangs_ends_at_the_probe_budget_12689() {
+        let started = std::time::Instant::now();
+        let row = blocking_within("egress_guard", || {
+            for _ in 0..3 {
+                let mut cmd = std::process::Command::new("sleep");
+                cmd.arg("30");
+                let _ = run_git_probe(cmd);
+            }
+            DoctorCheck::new("egress_guard", CheckStatus::Ok, "fallback")
+        })
+        .await;
+        let took = started.elapsed();
+        assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+        assert!(took < GIT_PROBE_BUDGET + Duration::from_secs(2), "{took:?}");
     }
 
     /// #12689: a killed child ends its blocking task before the row times out.
