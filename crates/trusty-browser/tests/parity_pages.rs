@@ -909,6 +909,195 @@ async fn close_tab_refuses_a_selected_user_tab_and_closes_an_opened_one() {
     broker.close().await;
 }
 
+/// #12716: `agent` opens `tab` with `open_tab` and the worker answers; returns the reply.
+async fn open_tab(agent: &mut UnixStream, worker: &mut UnixStream, tab: i64, url: &str) -> Json {
+    let open = format!(r#"{{"op":"open_tab","request_id":"o{tab}","url":"{url}"}}"#);
+    send_json(agent, &open).await;
+    let opened = format!(
+        r#"{{"tab":{tab},"window":1,"access":true,"document":"d{tab}","origin":"https://example.test","title":"New"}}"#
+    );
+    let cmd = answer(worker, &opened).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_open_tab")));
+    let reply = recv_json(agent).await;
+    assert_eq!(reply.get("tab"), Some(&Json::Int(tab)), "{}", wire(&reply));
+    reply
+}
+
+/// #12716: the next worker command within 2 s, or `None`.
+async fn next_cmd(worker: &mut UnixStream) -> Option<Json> {
+    tokio::time::timeout(Duration::from_secs(2), recv_json(worker))
+        .await
+        .ok()
+}
+
+/// #12716 AC1: a session closes a tab it opened after its lease expired;
+/// ownership is by opener, not by a live lease.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_tab_closes_an_opened_tab_after_its_lease_expired() {
+    let dir = state_dir();
+    let clock = Arc::new(Settable::default());
+    clock.set(5000.0);
+    let lease_clock = Arc::clone(&clock) as Arc<dyn Monotonic>;
+    let broker = Broker::start(options(dir.path(), lease_clock)).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    open_tab(&mut a, &mut worker, 12, "https://example.test/").await;
+    clock.set(5000.0 + 60.0);
+    send_json(&mut a, r#"{"op":"close_tab","request_id":"c12","tab":12}"#).await;
+    let close = tokio::time::timeout(
+        Duration::from_secs(2),
+        answer(&mut worker, r#"{"closed":true}"#),
+    )
+    .await;
+    let reply = wire(&recv_json(&mut a).await);
+    let cmd = close.unwrap_or_else(|_| panic!("no page_close_tab reached the worker: {reply}"));
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_close_tab")));
+    assert_eq!(cmd.get("tab"), Some(&Json::Int(12)));
+    assert_eq!(reply, r#"{"ok":true,"tab":12,"closed":true}"#);
+    broker.close().await;
+}
+
+/// #12716 AC3: a tab another session opened is refused `TabNotLeased` while
+/// that lease is live and after it expired; once another session leases the
+/// opener's tab, the opener's close is refused too. No close reaches the worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_tab_refuses_a_foreign_tab_with_a_live_or_expired_lease() {
+    let dir = state_dir();
+    let clock = Arc::new(Settable::default());
+    clock.set(5000.0);
+    let lease_clock = Arc::clone(&clock) as Arc<dyn Monotonic>;
+    let broker = Broker::start(options(dir.path(), lease_clock)).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut b = conns.remove("b").expect("b");
+    let mut worker = conns.remove("worker").expect("worker");
+    open_tab(&mut a, &mut worker, 12, "https://example.test/").await;
+    let refused = r#"{"ok":false,"error":"TabNotLeased","tab":12}"#;
+    for (rid, at) in [("live", 5000.0), ("expired", 5060.0)] {
+        clock.set(at);
+        let close = format!(r#"{{"op":"close_tab","request_id":"{rid}","tab":12}}"#);
+        send_json(&mut b, &close).await;
+        assert_eq!(wire(&recv_json(&mut b).await), refused, "{rid}");
+    }
+    send_json(&mut b, r#"{"op":"select","tab":12}"#).await;
+    answer(
+        &mut worker,
+        r#"{"access":true,"document":"d12","origin":"https://example.test","title":"t"}"#,
+    )
+    .await;
+    let taken = recv_json(&mut b).await;
+    assert_eq!(taken.get("ok"), Some(&Json::Bool(true)), "{}", wire(&taken));
+    send_json(&mut a, r#"{"op":"close_tab","request_id":"c12","tab":12}"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        refused,
+        "opener under b's lease"
+    );
+    let quiet = tokio::time::timeout(Duration::from_millis(300), recv_json(&mut worker)).await;
+    assert!(quiet.is_err(), "a refused close reached the worker");
+    broker.close().await;
+}
+
+/// #12716 AC2: a session that ends closes every tab it opened, the one whose
+/// lease expired included, and never the user tab it only selected.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_end_closes_the_tabs_it_opened() {
+    let dir = state_dir();
+    let clock = Arc::new(Settable::default());
+    clock.set(5000.0);
+    let lease_clock = Arc::clone(&clock) as Arc<dyn Monotonic>;
+    let broker = Broker::start(options(dir.path(), lease_clock)).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    open_tab(&mut a, &mut worker, 12, "https://example.test/").await;
+    clock.set(5000.0 + 60.0);
+    open_tab(&mut a, &mut worker, 13, "https://example.test/").await;
+    drop(a);
+    let mut closed = Vec::new();
+    while let Some(cmd) = next_cmd(&mut worker).await {
+        assert_eq!(
+            cmd.get("op"),
+            Some(&Json::from("page_close_tab")),
+            "{}",
+            wire(&cmd)
+        );
+        closed.push(cmd.get("tab").cloned());
+        let id = cmd.get("id").and_then(Json::as_str).expect("id");
+        let email = cmd.get("email").and_then(Json::as_str).expect("email");
+        let tab = cmd.get("tab").map(wire).unwrap_or_default();
+        let reply = format!(
+            r#"{{"id":"{id}","ok":true,"email":"{email}","result":{{"closed":true}},"tab":{tab}}}"#
+        );
+        send_json(&mut worker, &reply).await;
+    }
+    assert_eq!(closed, [Some(Json::Int(12)), Some(Json::Int(13))]);
+    broker.close().await;
+}
+
+/// #12716 item 5: an owner-action tab (one the agent opened for the owner to
+/// act in, such as an approval page) carries no mark, so design (a) closes it
+/// at session end like any other opened tab.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_end_closes_an_owner_action_tab() {
+    let dir = state_dir();
+    let broker = Broker::start(options(dir.path(), Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    open_tab(&mut a, &mut worker, 21, "https://example.test/approve").await;
+    drop(a);
+    let cmd = next_cmd(&mut worker)
+        .await
+        .expect("no close at session end");
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_close_tab")));
+    assert_eq!(cmd.get("tab"), Some(&Json::Int(21)));
+    broker.close().await;
+}
+
+/// Set in the child process of `session_end_logs_a_failed_close`.
+const LOG_CHILD: &str = "TRUSTY_BROWSER_12716_LOG_CHILD";
+
+/// #12716 AC2: a close the worker refuses at session end is written to stderr
+/// with the tab id and the error. Runs [`session_end_failed_close_child`] in a
+/// child process, since the broker writes to the process's real stderr.
+#[test]
+fn session_end_logs_a_failed_close() {
+    let out = std::process::Command::new(std::env::current_exe().expect("exe"))
+        .args(["--exact", "session_end_failed_close_child", "--nocapture"])
+        .env(LOG_CHILD, "1")
+        .output()
+        .expect("child");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "child failed: {err}");
+    assert!(
+        err.contains("session end: close of tab 12 failed (TabNotFound)"),
+        "stderr: {err}"
+    );
+}
+
+/// Child half of `session_end_logs_a_failed_close`; does nothing unless [`LOG_CHILD`] is set.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_end_failed_close_child() {
+    if std::env::var_os(LOG_CHILD).is_none() {
+        return;
+    }
+    let dir = state_dir();
+    let broker = Broker::start(options(dir.path(), Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    open_tab(&mut a, &mut worker, 12, "https://example.test/").await;
+    drop(a);
+    if let Some(cmd) = next_cmd(&mut worker).await {
+        refuse_next_cmd(&mut worker, &cmd, "TabNotFound").await;
+        // Let the session task write its line before the broker stops.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    broker.close().await;
+}
+
 /// #12639: a tab opened without access names the reload and Connect, never a bare `access: false`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_opened_tab_without_access_names_the_remedy() {
