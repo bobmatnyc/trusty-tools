@@ -848,13 +848,20 @@ mod tests {
         let scratch = tempfile::tempdir().expect("projectless scratch");
         for root in [project.path(), scratch.path()] {
             let tool = ReadFileTool::new(root).with_skill_refs(&refs_root);
+            // #12707: other roster agents point at more skills; check the ones
+            // rust-engineer's chain carries (the 5 BASE pointers).
+            let mut checked = 0;
             for (relative, content) in crate::agents::skill_refs::tests::test_refs().iter() {
                 let pointer = refs_root.join(relative).display().to_string();
-                assert!(body.contains(&format!("Read `{pointer}`")), "{pointer}");
+                if !body.contains(&format!("Read `{pointer}`")) {
+                    continue;
+                }
+                checked += 1;
                 let out = tool.execute(serde_json::json!({ "path": pointer })).await;
                 assert!(!out.is_error(), "{pointer}: {}", out.content());
                 assert_eq!(out.content(), content);
             }
+            assert!(checked >= 5, "rust-engineer carries the BASE pointers");
         }
         assert!(
             !refs_root.exists(),
