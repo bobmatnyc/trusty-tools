@@ -178,3 +178,81 @@ async fn on_demand_registration_clears_a_stale_failed_mark() {
     assert!(park(&state, entry).await, "the residency park must succeed");
     assert_eq!(verdict(&state, &id).await, "ok");
 }
+
+/// A timeout must never read as success, nor as a permanent failure.
+///
+/// Why (#12810, Fail-Open Check): mapping `StillRunning` to `Ok` would hand a
+/// caller a handle that does not exist; mapping it to `Failed` is the latch.
+/// What: a `restore_fn` reporting `StillRunning` with nothing registered;
+/// asserts `Loading`, the cold entry kept, and no failed mark.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn still_running_restore_is_loading_never_ok_nor_failed() {
+    use crate::service::lazy_loader::{
+        get_or_load_index, ColdIndexStore, LazyLoadError, LazyRestoreOutcome,
+    };
+    let registry = IndexRegistry::new();
+    let cold = ColdIndexStore::new();
+    let id = IndexId::new("still-running-12810".to_string());
+    cold.register_cold_entries(vec![PersistedIndex::new(
+        id.0.clone(),
+        std::path::PathBuf::from("/tmp/ts-12810-still-running"),
+    )]);
+
+    let result = get_or_load_index(&id, &registry, &cold, Duration::from_secs(5), |_e| async {
+        LazyRestoreOutcome::StillRunning
+    })
+    .await;
+
+    assert!(
+        matches!(result, Err(LazyLoadError::Loading { .. })),
+        "a restore still running is Loading: {:?}",
+        result.as_ref().err()
+    );
+    assert!(cold.contains(&id), "the cold entry survives for the retry");
+    assert!(!cold.is_failed(&id), "a timeout must not latch failed");
+}
+
+/// The in-flight mark is exclusive and ends with its guard.
+///
+/// Why (#12810): the guard is what stops a second restore on the same corpus;
+/// a mark that outlived its restore would answer `index_loading` forever.
+/// What: claims the mark twice (second refused), drops the guard, claims again.
+/// Test: this test.
+#[test]
+fn cold_store_restore_in_flight_guard_clears_on_drop() {
+    let cold = crate::service::lazy_loader::ColdIndexStore::new();
+    let id = IndexId::new("guard-12810".to_string());
+    let guard = cold.begin_restore(&id).expect("first claim succeeds");
+    assert!(cold.is_restore_in_flight(&id));
+    assert!(cold.begin_restore(&id).is_none(), "second claim is refused");
+    drop(guard);
+    assert!(!cold.is_restore_in_flight(&id), "drop clears the mark");
+    assert!(
+        cold.begin_restore(&id).is_some(),
+        "the id can be claimed again"
+    );
+}
+
+/// A restore in flight for an id in neither store answers `index_loading`.
+///
+/// Why (#12810 item 4): during warm boot the restoring id is in neither the
+/// registry nor the cold store, which answered `unknown index` (404).
+/// What: holds the in-flight mark for an unregistered id; asserts
+/// `index_loading`; drops it; asserts the 404 verdict returns.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn warm_boot_restore_in_flight_answers_loading_not_unknown() {
+    let (state, _embedder) = mock_state().await;
+    let id = IndexId::new("warm-boot-12810".to_string());
+    let guard = state.cold_store.begin_restore(&id).expect("claim");
+    assert_eq!(verdict(&state, &id).await, "index_loading");
+    drop(guard);
+    let err = resolve_or_load_index(&state, &id)
+        .await
+        .err()
+        .expect("an unknown id must not resolve");
+    assert_eq!(err.0, axum::http::StatusCode::NOT_FOUND);
+}

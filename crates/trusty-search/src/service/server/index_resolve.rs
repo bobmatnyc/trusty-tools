@@ -23,10 +23,14 @@ use axum::http::StatusCode;
 use axum::Json;
 
 use crate::core::registry::{IndexHandle, IndexId};
-use crate::service::lazy_loader::{cold_reload_timeout, get_or_load_index, LazyLoadError};
+use crate::service::lazy_loader::{
+    cold_reload_timeout, get_or_load_index, LazyLoadError, LazyRestoreOutcome,
+};
 use crate::service::lazy_restore::restore_index_on_demand;
 use crate::service::warm_boot::reprobe::root_answers;
-use crate::service::warm_boot::{restore_one_index_bounded, volume_probe_timeout};
+use crate::service::warm_boot::{
+    restore_one_index_bounded, volume_probe_timeout, warmboot_index_timeout,
+};
 
 use super::state::SearchAppState;
 
@@ -46,7 +50,9 @@ use super::state::SearchAppState;
 /// requests drive at most one restore — the losers re-check the hot registry
 /// after the gate and get the handle the winner registered. Before (4), an
 /// index parked by a warm-boot probe stall (#12365) must answer a bounded
-/// re-probe; a still-stalled root renders `503 index_loading`.
+/// re-probe; a still-stalled root renders `503 index_loading`. #12810: an id
+/// whose restore is in flight renders `503 index_loading` before (2), and a
+/// restore that outlasts its deadline is `index_loading`, never a failure.
 ///
 /// A failed load NEVER yields `Ok`: `RestoreFailed` and `NotFound` render the
 /// residency verdict, and a load still in flight renders
@@ -57,7 +63,8 @@ use super::state::SearchAppState;
 /// Test: `cold_parked_index_accepts_a_write_by_driving_the_load`,
 /// `write_against_an_unloadable_cold_index_fails_loudly`,
 /// `concurrent_writes_on_a_cold_index_both_land_in_one_loaded_index`,
-/// `probe_skipped_index_waits_for_its_volume_then_loads`.
+/// `probe_skipped_index_waits_for_its_volume_then_loads`,
+/// `restore_outlasting_the_deadline_answers_loading_then_serves`.
 pub(super) async fn resolve_or_load_index(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
@@ -69,6 +76,14 @@ pub(super) async fn resolve_or_load_index(
     // Hot path first — a warm index never pays for the embedder check.
     if let Some(handle) = state.registry.get(index_id) {
         return Ok(handle);
+    }
+    // #12810: a restore still running (a warm-boot restore not yet parked, or
+    // one detached past its deadline) is arriving, not absent or failed.
+    if state.cold_store.is_restore_in_flight(index_id) {
+        return Err(index_loading_response(
+            index_id,
+            warmboot_index_timeout().as_secs(),
+        ));
     }
     // #1106 / #5061: permanently-failed and genuinely-unknown are the two
     // residency verdicts reachable without attempting a load. The remaining
@@ -115,16 +130,24 @@ pub(super) async fn resolve_or_load_index(
             #[cfg(test)]
             test_cold_load_delay(&entry.id).await;
             let e = Arc::clone(&embedder);
-            // #4087 review follow-up: `is_complete()` preserves the exact prior
-            // contract — anything short of a finished restore is a lazy-load
-            // failure, surfaced loudly as a 503 below.
-            restore_one_index_bounded(entry, move |en| async move {
-                #[cfg(test)]
-                test_detached_restore_delay(&en.id);
-                restore_index_on_demand(&s, &e, en).await;
-            })
-            .await
-            .is_complete()
+            // #12810: one restore per id. The guard moves into the blocking
+            // closure, so it is held until a restore detached past its
+            // deadline really ends; a caller meanwhile gets `index_loading`.
+            let id = IndexId::new(entry.id.clone());
+            let Some(in_flight) = s.cold_store.begin_restore(&id) else {
+                return LazyRestoreOutcome::StillRunning;
+            };
+            // #12810: a timeout maps to `StillRunning` (retryable), a panic to
+            // `Failed`; see `LazyRestoreOutcome`'s `From` impl.
+            LazyRestoreOutcome::from(
+                restore_one_index_bounded(entry, move |en| async move {
+                    let _in_flight = in_flight;
+                    #[cfg(test)]
+                    test_detached_restore_delay(&en.id);
+                    restore_index_on_demand(&s, &e, en).await;
+                })
+                .await,
+            )
         },
     )
     .await;
