@@ -6,8 +6,8 @@
 //! queue.
 //! What:
 //! - [`ArchitectSettings`] / [`ArchitectAuthority`] — the instance's
-//!   `[architect] authority` (default `advisory`); an unknown value is refused
-//!   when `config.toml` is loaded.
+//!   `[architect] authority`, which accepts only `advisory` (the default); any
+//!   other value is refused when `config.toml` is loaded.
 //! - [`HandoffOrigin`] — the channel and thread a request came from.
 //! - [`ArchitectEnvelope`] — origin and authority, frozen at propose time;
 //!   [`ArchitectEnvelope::message`] is the exact text sent.
@@ -38,6 +38,7 @@ pub const ASK_CHANNEL: &str = "ta-ask";
 /// for a digest.
 const SEND_KIND: &str = "question";
 
+// #12453 M22: `advisory` is the only authority; `route` was removed.
 /// How the Architect treats a handed-off request.
 /// Test: `super::tests::architect_tests::an_unknown_authority_is_refused_at_config_load`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,28 +47,22 @@ pub enum ArchitectAuthority {
     /// Information only; the Architect decides whether and where to route it.
     #[default]
     Advisory,
-    /// The owner lets the Architect route it to trusty-code or a PM unasked.
-    Route,
 }
 
 impl ArchitectAuthority {
     /// Every accepted spelling, for the refusal message.
-    pub const NAMES: &'static [&'static str] = &["advisory", "route"];
+    pub const NAMES: &'static [&'static str] = &["advisory"];
 
-    /// `advisory` or `route`.
+    /// `advisory`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Advisory => "advisory",
-            Self::Route => "route",
         }
     }
 
     fn meaning(self) -> &'static str {
         match self {
             Self::Advisory => "information only; you decide whether and where to route it",
-            Self::Route => {
-                "the owner lets you route it to trusty-code or a PM without asking first"
-            }
         }
     }
 }
@@ -84,18 +79,17 @@ pub struct ArchitectSettings {
 }
 
 impl ArchitectSettings {
-    /// The configured authority; absent is `advisory`, anything unknown is
+    /// The configured authority; absent is `advisory`, any other value is
     /// [`AssistantError::InvalidConfig`] for `path`.
     /// Test: `super::tests::architect_tests::an_unknown_authority_is_refused_at_config_load`.
     pub fn authority(&self, path: &Path) -> Result<ArchitectAuthority, AssistantError> {
         match self.authority.as_deref().map(str::trim) {
             None => Ok(ArchitectAuthority::Advisory),
             Some("advisory") => Ok(ArchitectAuthority::Advisory),
-            Some("route") => Ok(ArchitectAuthority::Route),
             Some(other) => Err(AssistantError::InvalidConfig {
                 path: path.to_path_buf(),
                 reason: format!(
-                    "[architect] authority `{other}` is not one of: {}",
+                    "[architect] authority `{other}` is refused; it accepts only: {}",
                     ArchitectAuthority::NAMES.join(", ")
                 ),
             }),
@@ -208,11 +202,25 @@ impl ArchitectClient for StdioArchitect {
         let args = json!({ "kind": SEND_KIND, "sender": sender, "text": text });
         match client.call_tool("architect_send", args).await {
             Ok(result) => decode_send(&result),
-            Err(e) if e.to_string().starts_with("JSON-RPC error") => {
-                Err(CallError::NotSent(format!("architect_send: {e:#}")))
-            }
-            Err(e) => Err(CallError::Unknown(format!("architect_send: {e:#}"))),
+            // #12453 M22: the retry decision lives in one tested function.
+            Err(e) => Err(classify_send_error(&e)),
         }
+    }
+}
+
+/// Map a failed `architect_send` call onto [`CallError`].
+///
+/// Why: `NotSent` may be approved again, `Unknown` never is; a wrong answer
+/// either sends twice or strands a request.
+/// What: a JSON-RPC error answer (the client renders it `JSON-RPC error
+/// <code>: <message>`) is `NotSent`, since the Architect answered without
+/// queuing; anything else after the write (timeout, EOF) is `Unknown`.
+/// Test: `super::tests::architect_tests::a_json_rpc_error_is_not_sent_and_a_timeout_is_unknown`.
+pub(crate) fn classify_send_error(e: &anyhow::Error) -> CallError {
+    if e.to_string().starts_with("JSON-RPC error") {
+        CallError::NotSent(format!("architect_send: {e:#}"))
+    } else {
+        CallError::Unknown(format!("architect_send: {e:#}"))
     }
 }
 

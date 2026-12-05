@@ -115,8 +115,8 @@ pub fn canonical_project_dir(raw: &Path) -> Result<PathBuf, AssistantError> {
 ///
 /// Why: a malformed config might hold a claim, so resolution must stop on it
 /// rather than skip it and pick another instance.
-/// #12453 M22: an `[architect] authority` other than `advisory` or `route`
-/// is [`AssistantError::InvalidConfig`] naming the value.
+/// #12453 M22: an `[architect] authority` other than `advisory` is
+/// [`AssistantError::InvalidConfig`] naming the value.
 /// Test: `super::tests::project_tests::a_malformed_config_stops_resolution`,
 /// `crate::handoff::tests::architect_tests::an_unknown_authority_is_refused_at_config_load`.
 pub fn read_home_config(

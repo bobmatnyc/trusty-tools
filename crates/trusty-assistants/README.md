@@ -100,7 +100,7 @@ without one, `tm` uses the instance home.
 ta handoff izzie --to tc -- "add a --dry-run flag to the export script"
 ```
 
-An assistant can also propose a handoff to the Architect (`propose_handoff` target `architect`, no `project_dir` needed); `ta approve <instance> <key> --yes` sends it once with the assistant id, thread, channel and the instance's `[architect] authority` (`advisory` by default, or `route`).
+An assistant can also propose a handoff to the Architect (`propose_handoff` target `architect`, no `project_dir` needed); `ta approve <instance> <key> --yes` sends it once with the assistant id, thread, channel and the instance's `[architect] authority` (only `advisory`, the default, is accepted; any other value is refused when `config.toml` loads).
 
 ## Where it keeps data
 
