@@ -1259,7 +1259,7 @@ gh workflow run e2e-docker.yml
 to [bobmatnyc/trusty-git-analytics](https://github.com/bobmatnyc/trusty-git-analytics)
 with the crate (owner ruling 2026-09-28).
 
-## Mutation Testing Before Release (owner ruling D27, 2026-12-05)
+## Mutation Testing Before Release
 
 Mutation testing runs on demand only. It has no schedule, no CI gate and no new stored state.
 
@@ -1267,7 +1267,7 @@ Mutation testing runs on demand only. It has no schedule, no CI gate and no new 
 
 **When.** Once per crate per release, before the release is cut. The session preparing the release runs it.
 
-**Command.** Run on EVO through the `evo` wrapper (`Skill(skill="instance-evo")`). `cargo-mutants` must be installed on EVO; the skill does not list it, so install it first.
+**Command.** Run on the shared Linux build host, through the `evo` wrapper that the Linux build-host skill describes. `cargo-mutants` must be installed on that host; the skill does not list it, so install it first.
 
 ```bash
 git diff <last-tag> HEAD -- crates/<crate>/src > <scratch>/crate.diff
