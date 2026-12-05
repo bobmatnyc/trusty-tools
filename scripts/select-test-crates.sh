@@ -373,6 +373,7 @@ trusty-mcp crates/trusty-search/src/service/socket.rs
 trusty-mpm crates/trusty-architect/src/ledger/limits.rs
 trusty-mpm crates/trusty-architect/tests/fixtures/a4
 trusty-mpm crates/trusty-architect/tests/fixtures/ledger/pm-small
+trusty-mpm crates/trusty-memory/src/engine/filter.rs
 trusty-console crates/trusty-analyze/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-console crates/trusty-memory/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-console crates/trusty-mpm/src # linux_lifecycle/tests.rs joins a bare crate name
