@@ -20,10 +20,15 @@
 //! file skips it. [`scan`] is `scan_excluding` with no list, so its callers
 //! see the walk they always saw.
 //!
+//! #12719: a dot-directory or dotfile below the root is pruned the same way,
+//! before the walk enters it; the root itself is never pruned.
+//!
 //! Test: `scan_is_deterministic_and_hashes_content`, `binary_files_are_skipped`,
 //! `edit_changes_the_fingerprint`, `large_file_chunks_deterministically`,
 //! `excluded_dirs_are_pruned_and_globs_skip_files`,
-//! `an_empty_exclude_list_scans_like_scan`, `a_bad_exclude_pattern_is_refused`.
+//! `an_empty_exclude_list_scans_like_scan`, `a_bad_exclude_pattern_is_refused`,
+//! `a_dot_directory_below_the_root_is_never_entered`,
+//! `dot_pruning_keeps_the_ingested_set`, `a_dot_named_root_is_still_walked`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -101,9 +106,12 @@ pub fn scan(
 /// it and counted in `excluded_dirs`; a matching file is counted in
 /// `excluded_files`. The root itself is never matched. An empty list is
 /// exactly [`scan`]. An invalid pattern is an [`OkfError::Parse`] before any
-/// read.
+/// read. #12719: any other entry below the root whose name starts with '.'
+/// is pruned uncounted, so the walk never enters a dot-directory.
 /// Test: `excluded_dirs_are_pruned_and_globs_skip_files`,
-/// `an_empty_exclude_list_scans_like_scan`, `a_bad_exclude_pattern_is_refused`.
+/// `an_empty_exclude_list_scans_like_scan`, `a_bad_exclude_pattern_is_refused`,
+/// `a_dot_directory_below_the_root_is_never_entered`,
+/// `dot_pruning_keeps_the_ingested_set`, `a_dot_named_root_is_still_walked`.
 pub fn scan_excluding(
     dir: &Path,
     extensions: &[String],
@@ -141,18 +149,22 @@ pub fn scan_excluding(
 
     let (mut excluded_files, mut excluded_dirs) = (0usize, 0usize);
     let keep = |entry: &DirEntry| {
-        let Some(set) = exclude.as_ref() else {
-            return true;
-        };
-        if entry.depth() == 0 || !set.is_match(Path::new(entry.file_name())) {
+        if entry.depth() == 0 {
             return true;
         }
-        if entry.file_type().is_dir() {
-            excluded_dirs += 1;
-        } else {
-            excluded_files += 1;
+        if let Some(set) = exclude.as_ref()
+            && set.is_match(Path::new(entry.file_name()))
+        {
+            if entry.file_type().is_dir() {
+                excluded_dirs += 1;
+            } else {
+                excluded_files += 1;
+            }
+            return false;
         }
-        false
+        // #12719: prune dot-directories (and dotfiles) here so the walk
+        // never enters them; the per-file rule below only filtered after.
+        !entry.file_name().to_string_lossy().starts_with('.')
     };
     for entry in walker.into_iter().filter_entry(keep).filter_map(Result::ok) {
         let path = entry.path();
@@ -163,7 +175,8 @@ pub fn scan_excluding(
             continue;
         };
         let rel = rel.to_string_lossy().replace('\\', "/");
-        // Dotfiles and dot-directories are tooling, not corpus.
+        // Dotfiles and dot-directories are tooling, not corpus. #12719: `keep`
+        // already pruned them; this stays as a guard on the relative path.
         if rel.starts_with('.') || rel.contains("/.") {
             continue;
         }
@@ -668,3 +681,7 @@ mod tests {
         assert!(validate_excludes(&names(&["node_modules", "*.lock"])).is_ok());
     }
 }
+
+#[cfg(test)]
+#[path = "docstore_dotdir_tests.rs"]
+mod dotdir_tests;
