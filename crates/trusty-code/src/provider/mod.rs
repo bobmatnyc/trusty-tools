@@ -80,5 +80,8 @@ pub use routing::{
     resolve_model_with_override, resolve_pinned_route, resolve_pm_model_override,
     resolve_routed_model,
 };
+// #12707: assets tests set `TCODE_PM_MODEL` under the same lock.
+#[cfg(test)]
+pub(crate) use routing::TOP_LEVEL_OVERRIDE_ENV_LOCK;
 pub use together::TogetherProvider;
 pub use traits::{Provider, ToolChoice};
