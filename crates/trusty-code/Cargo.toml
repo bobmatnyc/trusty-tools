@@ -63,8 +63,8 @@ path = "src/lib.rs"
 
 # ── Integration tests (#9302) ─────────────────────────────────────────────────
 # `integration` mounts every module that leaves process-global state alone.
-# The two below need a process of their own: one sets `$HOME`, the other
-# re-execs its own binary with `--exact <test>`.
+# The three below need a process of their own: one sets `$HOME`, one
+# re-execs its own binary with `--exact <test>`, one sets the search socket.
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
@@ -76,6 +76,12 @@ path = "tests/hermetic_palace_e2e.rs"
 [[test]]
 name = "logging_e2e"
 path = "tests/logging_e2e.rs"
+
+# #12813: sets the trusty-search socket and the production-state opt-in, which
+# the `integration` modules must never see.
+[[test]]
+name = "mcp_search_index_env_12813"
+path = "tests/mcp_search_index_env_12813.rs"
 
 [dependencies]
 # Core error handling and async runtime
