@@ -73,7 +73,7 @@ Sizes come from a read-only survey on 2026-12-04 (`du -sk`, `ls`, `stat`). The h
 
 | Producer | Path | Writer | Size now | Cap today | Class |
 |---|---|---|---|---|---|
-| tm daemon (trusty-mpm) | `~/.trusty-mpm/logs/trusty-mpm.log.YYYY-MM-DD` | `tracing_appender::rolling::daily` (`tracing_setup.rs:297`) | 4.45 GB, 181 files; 165 files (4.23 GB) older than 14 days | none | Closed |
+| tm daemon (trusty-mpm) | `~/.trusty-mpm/logs/trusty-mpm.log.YYYY-MM-DD` | `tracing_appender::rolling::daily` (`tracing_setup.rs:297`) | 4.45 GB, 181 files | none | Closed |
 | tm supervisor | `~/.trusty-mpm/logs/supervisor.{err,out}.log` | launchd StandardErr/OutPath | 48 MB / 0 | none | Held |
 | `com.trusty.mpm` | `~/Library/Logs/trusty-mpm/{stderr,stdout}.log` | launchd | 128 MB / 0 | none | Held |
 | `com.trusty.console` | `~/Library/Logs/trusty-console/{stderr,stdout}.log` | launchd | 161 MB | none | Held |
@@ -110,7 +110,7 @@ Existing shared code does not do this job. `trusty_common::error_capture::rotati
 
 | Parameter | Recommended default | Alternatives |
 |---|---|---|
-| `max_age` | 14 d | 30 d, 7 d |
+| `max_age` | 30 d | 14 d, 7 d |
 | `max_file_bytes` | 32 MiB | none named |
 | `max_files` | 5 | none named |
 | `max_total_bytes` | 512 MiB per target | none named |
@@ -129,13 +129,13 @@ Settings example, with the recommended defaults:
 ```yaml
 logs:
   enabled: false            # LR4: stays false until the owner enables deletes
-  defaults: {max_file_bytes: 32MiB, max_age: 14d, max_files: 5, max_total_bytes: 512MiB}
+  defaults: {max_file_bytes: 32MiB, max_age: 30d, max_files: 5, max_total_bytes: 512MiB}
   targets:
-    tm-daily: {max_age: 14d, max_total_bytes: 1GiB}
+    tm-daily: {max_age: 30d, max_total_bytes: 1GiB}
     events-ndjson: {max_age: 7d, max_total_bytes: 256MiB}
 ```
 
-With `max_age` 14 d, the first deleting run on the reference host removes about 4.2 GB of tm daily files (165 files older than 14 days). The 1 GiB `tm-daily` total may remove more. That run waits for the owner's go on the dry-run report (LR13). A 30 d `max_age` removes less on the first run; a 7 d one removes more.
+With `max_age` 30 d, the first deleting run on the reference host removes the tm daily files older than 30 days. The dry-run report's total gives the size. The 1 GiB `tm-daily` total may remove more. That run waits for the owner's go on the dry-run report (LR13). A 14 d `max_age` removes more on the first run; a 7 d one removes more still.
 
 ## 6. Architecture {#SPEC-LOGSVC-06~draft}
 
