@@ -162,17 +162,23 @@ enum Command {
         #[arg(long, conflicts_with = "project")]
         projectless: bool,
 
-        /// Run the DELEGATING PM instead of the solo agent (#8184).
+        /// Run the SOLO agent instead of the delegating PM (#12780).
         ///
-        /// An interactive session runs one agent that reads, edits and runs
-        /// commands itself; the stock `pm` card asks before `bash`,
-        /// `write_file`, `write_files` and `edit` (#3422), and reads are
-        /// unprompted. This flag restores the pre-#8184 shape: the
-        /// top-level agent gets `delegate_to_agent` and hands implementation
-        /// work to a sub-agent instead of doing it. Sent as
-        /// `session.create`'s `delegate` param.
-        #[arg(long)]
+        /// The default session is manager mode: the top-level agent gets
+        /// `delegate_to_agent` and hands implementation work to a sub-agent
+        /// (owner decision D3d). This flag asks for the solo agent, which
+        /// reads, edits and runs commands itself; the stock `pm` card asks
+        /// before `bash`, `write_file`, `write_files` and `edit` (#3422).
+        /// The parsed field is the resolved mode: `true` unless this flag is
+        /// given. Sent as `session.create`'s `delegate` param.
+        // #12780: SetFalse makes delegate mode the default.
+        #[arg(long = "no-delegate", action = clap::ArgAction::SetFalse)]
         delegate: bool,
+
+        /// Run the delegating PM. This is the default (#12780); the flag
+        /// stays so scripts that pass it keep working.
+        #[arg(long = "delegate", conflicts_with = "delegate")]
+        delegate_flag: bool,
 
         // #12707: the same model and provider flags as `run-task`, sent on
         // every `task.run` this TUI session issues.
@@ -573,11 +579,13 @@ async fn main() -> Result<()> {
         // failure.
         // #4512: that failure is now rare — a missing daemon is started, not
         // reported.
-        // #8184: `--delegate` is the ONE opt-in back to the delegating PM.
+        // #12780: `delegate` is the resolved mode — manager by default,
+        // `--no-delegate` for the solo agent.
         Command::Tui {
             project,
             projectless,
             delegate,
+            delegate_flag: _,
             models,
         } => run_thin_client(cli::tui::run(project, projectless, delegate, models), "tui").await,
 

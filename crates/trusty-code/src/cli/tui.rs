@@ -73,10 +73,10 @@ const PRODUCT_LABEL: &str = "tcode";
 ///
 /// (#8205) `projectless` is the opt-out from the cwd homing
 /// [`resolve_project`] now performs by default.
-/// (#8184) `delegate` is the `--delegate` opt-in back to the PM: `false` (the
-/// default) mints the SOLO session `session.create` now defaults to, where the
-/// agent reads and edits files itself through the permission prompt rather
-/// than handing the work to a sub-agent.
+/// (#12780) `delegate` is the resolved mode: `true` (the default) mints the
+/// delegating PM session; `false` (`--no-delegate`) mints the SOLO session,
+/// where the agent reads and edits files itself through the permission prompt
+/// rather than handing the work to a sub-agent.
 /// (#12707) `models` is the `--pm-model`/`--engineer-model`/provider set
 /// `run-task` shares; its env tiers are resolved here, in the client.
 pub async fn run(
@@ -93,8 +93,8 @@ pub async fn run(
     // torn down afterwards: the daemon outlives every client (module docs).
     // #6637: the daemon is reached on its Unix socket, not a loopback port.
     let socket = daemon_autospawn::ensure_daemon(project.as_deref()).await?;
-    // #8184: the interactive default is the solo agent; `--delegate` is the
-    // one surface that asks for the delegating PM instead.
+    // #12780: the interactive default is the delegating PM; `--no-delegate`
+    // asks for the solo agent.
     let engine = if delegate {
         CodeEngine::with_socket_delegating(socket, project)
     } else {
