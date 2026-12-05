@@ -128,6 +128,8 @@ pub fn build_llm_client() -> Result<Arc<dyn InferenceAdapter>, RpcError> {
         Some(MOCK_LLM_ECHO_SOAK) => return Ok(Arc::new(SoakEchoLlmClient::new())),
         Some(MOCK_LLM_ECHO_SOAK_LOAD) => return Ok(Arc::new(SoakLoadEchoLlmClient::new())),
         Some(MOCK_LLM_ECHO_SLOW) => return Ok(Arc::new(SlowEchoLlmClient::new())),
+        // #12453: sliced wait a `ta ask` cancel can interrupt
+        Some(MOCK_LLM_ECHO_WAIT) => return Ok(Arc::new(WaitEchoLlmClient::new())),
         _ => {}
     }
     Ok(Arc::new(DispatchingLlmClient::new()))
@@ -616,6 +618,14 @@ pub use mock_llm_soak::SoakEchoLlmClient;
 #[path = "mock_llm_soak_load.rs"]
 mod mock_llm_soak_load;
 pub use mock_llm_soak_load::SoakLoadEchoLlmClient;
+
+// #12453: `echo-wait`, split out for the 500-SLOC cap like `mock_llm_soak`.
+#[path = "mock_llm_wait.rs"]
+mod mock_llm_wait;
+pub use mock_llm_wait::{
+    MOCK_LLM_ECHO_WAIT, WAIT_ECHO_ANSWER, WAIT_SLICE, WAIT_SLICES, WAIT_TOOL_NAME,
+    WaitEchoLlmClient,
+};
 
 /// [`RecordingEchoLlmClient`] (#12655), split out for the 500-SLOC cap.
 #[path = "mock_llm_record.rs"]
