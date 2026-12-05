@@ -64,8 +64,8 @@ pub struct Redacted {
 
 /// Replaces every credential shape in `input` with `[REDACTED:<kind>]`.
 ///
-/// Test: `each_detector_redacts_its_shape`, `clean_text_is_untouched`
-/// (`trusty-delegation-guard/tests/redaction.rs`).
+/// Test: `redacts_a_shape_and_leaves_clean_text`; every detector is covered
+/// by trusty-delegation-guard's `tests/redaction.rs`.
 pub fn redact(input: &str) -> Redacted {
     let mut text = input.to_owned();
     let mut redacted = false;
@@ -90,5 +90,16 @@ mod tests {
             assert!(Regex::new(pat).is_ok(), "{kind} pattern must compile");
         }
         assert_eq!(COMPILED.len(), DETECTORS.len());
+    }
+
+    #[test]
+    fn redacts_a_shape_and_leaves_clean_text() {
+        // Split so no secret scanner matches the source literal.
+        let hit = redact(concat!("key AKIA", "ABCDEFGHIJKLMNOP here"));
+        assert_eq!(hit.text, "key [REDACTED:aws_access_key] here");
+        assert!(hit.redacted);
+        let clean = redact("the token budget is fine");
+        assert_eq!(clean.text, "the token budget is fine");
+        assert!(!clean.redacted);
     }
 }
