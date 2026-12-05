@@ -8,8 +8,8 @@
 //! not bounded, and proves an open stream outlives the bound.
 //! Test: the tests below.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use aws_sdk_bedrockruntime::Client as BedrockRuntimeClient;
