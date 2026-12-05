@@ -251,8 +251,8 @@ fn roster_agents_take_their_grant_from_their_tools_line() {
 }
 
 /// `research` stays unrestricted (`tools.allowed: None`, every tool) although
-/// every other roster agent takes its `tools:` line, per the 2026-07-18 owner
-/// ruling (#2958) the Architect kept for #12707.
+/// every other roster agent takes its `tools:` line, per #2958
+/// (#12707).
 ///
 /// Why: pins that the named exception survives the roster grant, and that it
 /// does not cost `research` its Bedrock Ergo model (#12714).

@@ -181,8 +181,8 @@ pub(crate) fn apply_roster_tools_grant(config: &mut AgentConfig, meta: &AgentMet
 
 /// Roster agents whose `tools:` line is not applied: they keep every tool.
 ///
-/// Why: owner ruling 2026-07-18 (#2958): `research` builds reports rather
-/// than issuing verdicts, so it stays unrestricted (Architect, #12707).
+/// Why: #2958: `research` builds reports rather than issuing verdicts, so it
+/// stays unrestricted (#12707).
 /// Test: `assets::tests::research_remains_unrestricted`.
 const UNRESTRICTED_ROSTER_AGENTS: &[&str] = &["research"];
 

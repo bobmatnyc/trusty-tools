@@ -287,7 +287,7 @@ pub fn shared_tm_agent_files() -> Vec<String> {
 /// Roster agents whose tcode model differs from the shared card's, as
 /// `(name, model)` (#12714).
 ///
-/// Why: the owner moved tcode's `research` role to Amazon Ergo on Bedrock.
+/// Why: tcode's `research` role runs on Amazon Ergo on Bedrock.
 /// Bedrock routes only the full model id, so a short alias would not reach
 /// Ergo. #12707 retired the `research` fork that carried the line, so the
 /// model is set here and the body stays the shared body.
