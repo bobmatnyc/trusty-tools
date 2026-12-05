@@ -289,3 +289,201 @@ fn rollback_picks_the_newest_backup_that_decodes() {
     assert_eq!(items.raw(&slot(1)).as_deref(), Some(newer.as_str()));
     assert_eq!(items.raw(&slot(2)).as_deref(), Some("corrupt"));
 }
+
+/// How long a test deadline runs (#12590).
+const SHORT: std::time::Duration = std::time::Duration::from_millis(300);
+/// How long a held Keychain call or write lock stays held (#12590).
+const HOLD: std::time::Duration = std::time::Duration::from_secs(3);
+/// How far past [`SHORT`] a bounded step may still answer (#12590); under
+/// [`HOLD`] minus [`SHORT`], so the pre-fix wait still fails.
+const SLACK: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Hold the next read of `id` for [`HOLD`]: an unanswered Keychain prompt.
+fn hold_read(items: &MemItems, id: &ItemId) {
+    *items.read_hook.lock().unwrap() = Some(crate::store::mem_items::ReadHook(
+        id.clone(),
+        Box::new(|| std::thread::sleep(HOLD)),
+    ));
+}
+
+/// Why: #12590 AC1 — a legacy item read that never answers (an unanswered
+/// Keychain prompt) held `migrate`, dry run and real, until the router gave
+/// up, and the real run then wrote its backup and blob after the reply. The
+/// read must be bounded by the request deadline, fail with a time-out, and
+/// leave no write behind: no backup, no blob, the per-item layout intact.
+/// The pre-fix migrate waited [`HOLD`], then succeeded and wrote.
+/// Test: itself.
+#[test]
+fn migrate_with_a_legacy_read_that_never_answers_fails_before_the_deadline() {
+    for dry_run in [true, false] {
+        let (items, store) = seeded();
+        hold_read(&items, &value_item(&vault(), &key("B_KEY")));
+        let started = std::time::Instant::now();
+        let result =
+            crate::store::deadline::within(started + SHORT, || migrate(&store, &legacy(), dry_run));
+        let took = started.elapsed();
+        assert!(took < SHORT + SLACK, "dry_run={dry_run}: took {took:?}");
+        assert!(
+            matches!(result, Err(SecretsError::Timeout { .. })),
+            "dry_run={dry_run}: {result:?}"
+        );
+        // #12590: wait out the held read, so a late write would show.
+        std::thread::sleep(HOLD);
+        let writes = items
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(op, _)| *op != "read")
+            .count();
+        assert_eq!(writes, 0, "dry_run={dry_run}: a timed-out migrate wrote");
+        assert!(items.raw(&ItemId::backup()).is_none(), "a backup landed");
+        still_per_item(&items, &store);
+    }
+}
+
+/// Why: #12590 AC1 — `migrate` took the blob's write lock with no bound, so
+/// a migrate stuck on a prompt made the next one wait past the deadline.
+/// Waiting for the lock must stop at the request deadline with a time-out,
+/// before any Keychain call. The pre-fix migrate waited [`HOLD`].
+/// Test: itself.
+#[test]
+fn migrate_waiting_on_a_held_write_lock_fails_before_the_deadline() {
+    let (items, store) = seeded();
+    let store = Arc::new(store);
+    let (locked, held) = std::sync::mpsc::channel();
+    let holder = {
+        let store = Arc::clone(&store);
+        std::thread::spawn(move || {
+            let _writes = store.write_lock();
+            locked.send(()).unwrap();
+            std::thread::sleep(HOLD);
+        })
+    };
+    held.recv().unwrap();
+    let started = std::time::Instant::now();
+    let result =
+        crate::store::deadline::within(started + SHORT, || migrate(&store, &legacy(), true));
+    let took = started.elapsed();
+    holder.join().unwrap();
+    assert!(took < SHORT + SLACK, "took {took:?}");
+    assert!(
+        matches!(result, Err(SecretsError::Timeout { .. })),
+        "{result:?}"
+    );
+    assert_eq!(
+        items.read_count(),
+        0,
+        "it read the Keychain without the lock"
+    );
+}
+
+/// Hold the next write or delete of `id` for [`HOLD`]: a Keychain change
+/// still under way at the deadline (#12590).
+fn hold_change(items: &MemItems, id: &ItemId) {
+    *items.change_hook.lock().unwrap() = Some(crate::store::mem_items::ReadHook(
+        id.clone(),
+        Box::new(|| std::thread::sleep(HOLD)),
+    ));
+}
+
+/// How many `op` calls the fake has logged.
+fn calls_of(items: &MemItems, op: &str) -> usize {
+    let calls = items.calls.lock().unwrap();
+    calls.iter().filter(|(logged, _)| *logged == op).count()
+}
+
+/// Why: #12590 — `finish` checked the deadline once, before its delete
+/// loop, so a step held in one delete past the deadline went on deleting
+/// every later legacy item after the reply. No delete may start past the
+/// deadline, and the stop names the step and how many items were done.
+/// The pre-fix `finish` deleted every item and answered `Ok`.
+/// Test: itself.
+#[test]
+fn finish_held_past_the_deadline_starts_no_later_delete() {
+    let (items, store) = seeded();
+    migrate(&store, &legacy(), false).unwrap();
+    let ids = legacy();
+    hold_change(&items, &ids[0]);
+    let before = calls_of(&items, "delete");
+    let progress = Progress::default();
+    let started = std::time::Instant::now();
+    let result = crate::store::deadline::within(started + SHORT, || {
+        finish_with(&store, &ids, false, &progress)
+    });
+    let Err(
+        err @ SecretsError::Timeout {
+            operation: "write", ..
+        },
+    ) = result
+    else {
+        panic!("finish went on past the deadline: {result:?}");
+    };
+    assert_eq!(
+        calls_of(&items, "delete") - before,
+        1,
+        "a delete started after the deadline"
+    );
+    let step = progress.current();
+    assert_eq!(
+        step,
+        Step::Finishing {
+            done: 1,
+            of: ids.len()
+        }
+    );
+    let text = bounds::stop_reason(step, &err, None).unwrap();
+    let want = format!("deleting the old per-item items, 1 of {} done", ids.len());
+    assert!(text.contains(&want), "{text}");
+    assert_eq!(
+        items.raw(&a()).as_deref(),
+        Some(VALUE_A),
+        "a later item went"
+    );
+}
+
+/// Why: #12590 — `rollback` checked the deadline once, before its write
+/// loop, so a step held in one write past the deadline went on writing every
+/// item and then deleted the blob after the reply. No write or delete may
+/// start past the deadline; the blob stays, so reads are unchanged. The
+/// pre-fix `rollback` wrote every item, deleted the blob and answered `Ok`.
+/// Test: itself.
+#[test]
+fn rollback_past_the_deadline_starts_no_later_write() {
+    let (items, store) = seeded();
+    migrate(&store, &legacy(), false).unwrap();
+    finish(&store, &legacy(), false).unwrap();
+    let raw = items.raw(&ItemId::blob()).unwrap();
+    let blob = Blob::decode(&ItemId::blob(), &raw).unwrap();
+    let first = blob.items().next().map(|(id, _)| id.clone()).unwrap();
+    hold_change(&items, &first);
+    let (writes, deletes) = (calls_of(&items, "write"), calls_of(&items, "delete"));
+    let progress = Progress::default();
+    let started = std::time::Instant::now();
+    let result =
+        crate::store::deadline::within(started + SHORT, || rollback_with(&store, false, &progress));
+    assert!(
+        matches!(
+            result,
+            Err(SecretsError::Timeout {
+                operation: "write",
+                ..
+            })
+        ),
+        "rollback went on past the deadline: {result:?}"
+    );
+    assert_eq!(
+        calls_of(&items, "write") - writes,
+        1,
+        "a later write started"
+    );
+    assert_eq!(calls_of(&items, "delete"), deletes, "a delete started");
+    assert_eq!(items.raw(&ItemId::blob()), Some(raw), "the blob went");
+    assert_eq!(
+        progress.current(),
+        Step::RollingBack {
+            done: 1,
+            of: blob.len()
+        }
+    );
+}

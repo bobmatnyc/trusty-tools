@@ -35,12 +35,20 @@
 //!
 //! Every step has a dry run that writes nothing. Reports carry counts and
 //! key names, never a value.
+//!
+//! #12590: each step's `_with` form reports its [`Step`] to a [`Progress`]
+//! and runs under `migrate_bounds`: the write lock, the blob read, the
+//! backup scan and every migrate read wait at most the bound and then fail
+//! with a time-out, and no write starts after the request deadline. Migrate
+//! reads every item before its first write, so a time-out there writes
+//! nothing; a new backup whose blob cannot follow is removed again.
 //! Test: `blob_migrate_tests.rs` beside this file.
 
 use super::ControlItem;
 use super::blob_keychain::{control_item_id, value_item};
 use super::blob_repin;
 use super::caller_signing::CallerSigning;
+use super::migrate_bounds::{self as bounds, Progress, Step};
 use super::vault_blob::{Blob, BlobStore, ItemId, item_error};
 use crate::api::{SecretKey, SecretsError, VaultName};
 
@@ -104,7 +112,12 @@ fn report_of(blob: &Blob) -> StepReport {
 
 /// Read item `id` back and require it to decode to exactly `expected`.
 fn verify(store: &BlobStore, id: &ItemId, expected: &Blob) -> Result<(), SecretsError> {
-    match store.read_blob_at(id)? {
+    // #12590: a bounded read; past the deadline it fails, so the caller
+    // removes what it wrote.
+    let read = bounds::read(store, id)?
+        .map(|text| Blob::decode(id, &text))
+        .transpose()?;
+    match read {
         Some(read) if read.same_as(expected) => Ok(()),
         Some(_) => Err(item_error(
             id,
@@ -125,12 +138,13 @@ fn verify(store: &BlobStore, id: &ItemId, expected: &Blob) -> Result<(), Secrets
 struct Backups(Vec<(ItemId, Option<Blob>)>);
 
 impl Backups {
-    /// Read every present slot; a read error stops it.
-    fn scan(store: &BlobStore) -> Result<Self, SecretsError> {
+    /// Read every present slot; a read error stops it. #12590: bounded.
+    fn scan(store: &BlobStore, progress: &Progress) -> Result<Self, SecretsError> {
         let mut slots = Vec::new();
         loop {
+            progress.set(Step::Backup { slot: slots.len() });
             let id = ItemId::backup_at(slots.len());
-            let Some(text) = store.items().read(&id)? else {
+            let Some(text) = bounds::read(store, &id)? else {
                 return Ok(Self(slots));
             };
             let blob = Blob::decode(&id, &text).ok();
@@ -220,6 +234,7 @@ fn restore_missing(
     store: &BlobStore,
     backup: &Blob,
     dry_run: bool,
+    progress: &Progress,
 ) -> Result<StepReport, SecretsError> {
     let mut missing = Blob::default();
     for (id, value) in backup.items() {
@@ -240,7 +255,10 @@ fn restore_missing(
     if dry_run {
         return Ok(report);
     }
+    let of = missing.len();
     for (restored, (id, value)) in missing.items().enumerate() {
+        // #12590: checked before EACH write, so none starts past the deadline.
+        bounds::may_write(progress, Step::RollingBack { done: restored, of })?;
         store.items().write(id, value)?;
         // #12479: a read error after the write is a mismatch too.
         let matches = matches!(store.items().read(id), Ok(Some(back)) if back.as_str() == value);
@@ -249,6 +267,7 @@ fn restore_missing(
         }
         // #12479: a bad item left in place reads as present, so a re-run
         // would skip it and migrate would build the blob from it.
+        // #12590: so this removal of its own write is not deadline-gated.
         let stopped = format!(
             "rollback stopped after restoring {restored} items: the item did not read \
              back as written"
@@ -283,21 +302,51 @@ fn restore_missing(
 /// `fresh_migrate_by_a_signed_binary_keeps_a_stale_backup_and_adds_one`,
 /// `migrate_with_an_existing_backup_adds_a_second_and_keeps_the_first`,
 /// `migrate_with_a_lost_blob_refuses_and_keeps_the_backup`.
+#[cfg(test)]
 pub(crate) fn migrate(
     store: &BlobStore,
     legacy: &[ItemId],
     dry_run: bool,
 ) -> Result<StepReport, SecretsError> {
-    let _writes = store.write_lock();
+    migrate_with(store, legacy, dry_run, &Progress::default())
+}
+
+/// The decoded vault blob through one bounded read (#12590): the probe,
+/// the first Keychain call a step makes.
+fn probe_blob(store: &BlobStore, progress: &Progress) -> Result<Option<Blob>, SecretsError> {
+    progress.set(Step::Probe);
+    let id = ItemId::blob();
+    bounds::read(store, &id)?
+        .map(|text| Blob::decode(&id, &text))
+        .transpose()
+}
+
+/// [`migrate`], reporting each step to `progress` (#12590).
+///
+/// What: the write lock and every read are bounded (`migrate_bounds`); a
+/// time-out on any of them comes before the first write, so it changes
+/// nothing. No write starts past the request deadline.
+/// Test: `migrate_with_a_legacy_read_that_never_answers_fails_before_the_deadline`,
+/// `migrate_waiting_on_a_held_write_lock_fails_before_the_deadline`.
+pub(crate) fn migrate_with(
+    store: &BlobStore,
+    legacy: &[ItemId],
+    dry_run: bool,
+    progress: &Progress,
+) -> Result<StepReport, SecretsError> {
+    let _writes = bounds::write_lock(store, progress)?;
     let signing = store.items().signing();
     let repin_skipped = match signing {
         CallerSigning::Designated => None,
         CallerSigning::AdHoc(reason) => Some(reason),
     };
-    if let Some(blob) = store.read_blob()? {
+    if let Some(blob) = probe_blob(store, progress)? {
         // #12479: an update keeps the old ACL; delete + add re-pins it.
         let repinned = match signing {
-            CallerSigning::Designated if !dry_run => blob_repin::owned(store.items())?,
+            CallerSigning::Designated if !dry_run => {
+                bounds::may_write(progress, Step::Repin)?;
+                blob_repin::owned(store.items())?
+            }
             _ => 0,
         };
         return Ok(StepReport {
@@ -308,14 +357,17 @@ pub(crate) fn migrate(
         });
     }
     let mut blob = Blob::default();
-    for id in legacy {
-        if let Some(value) = store.items().read(id)? {
+    let of = legacy.len();
+    for (n, id) in legacy.iter().enumerate() {
+        // #12590: each read bounded, and named in a time-out's record.
+        progress.set(Step::Legacy { n: n + 1, of });
+        if let Some(value) = bounds::read(store, id)? {
             blob.insert(id.clone(), &value);
         }
     }
     // #12479: no blob beside a backup holding more means the blob was lost
     // (a re-pin cut short); a blob built now would drop those items.
-    let backups = Backups::scan(store)?;
+    let backups = Backups::scan(store, progress)?;
     let newest = backups.newest();
     let lacking = backup_lacking(newest.map(|(_, b)| b), &blob);
     if let Some((newest_id, _)) = newest.filter(|_| lacking > 0) {
@@ -336,8 +388,16 @@ pub(crate) fn migrate(
         return Ok(report);
     }
     let text = blob.encode()?;
+    let slot = backups.next_slot();
+    bounds::may_write(progress, Step::WritingBackup)?;
     // #12479: a new slot, never an existing backup; an add pins its ACL.
-    write_new_backup(store, &backups.next_slot(), &blob, &text)?;
+    write_new_backup(store, &slot, &blob, &text)?;
+    if let Err(late) = bounds::may_write(progress, Step::WritingBlob) {
+        // #12590: no blob may follow past the deadline, so this run's own
+        // backup goes too; all or nothing.
+        let _ = store.items().delete(&slot);
+        return Err(late);
+    }
     let landed = store
         .items()
         .write(&ItemId::blob(), &text)
@@ -365,16 +425,31 @@ pub(crate) fn migrate(
 /// What: refuses, deleting nothing, without a blob or a decodable backup.
 /// Counts only items that existed. Stops at the first failure, naming the
 /// count so far. Never deletes a backup.
+#[cfg(test)]
 pub(crate) fn finish(
     store: &BlobStore,
     legacy: &[ItemId],
     dry_run: bool,
 ) -> Result<StepReport, SecretsError> {
-    let _writes = store.write_lock();
-    let Some(blob) = store.read_blob()? else {
+    finish_with(store, legacy, dry_run, &Progress::default())
+}
+
+/// [`finish`], reporting each step to `progress`; the lock, the blob read
+/// and the backup scan are bounded, and no delete starts past the deadline
+/// (#12590).
+/// Test: `finish_held_past_the_deadline_starts_no_later_delete`,
+/// `finish_stuck_in_a_delete_answers_once_and_deletes_no_more`.
+pub(crate) fn finish_with(
+    store: &BlobStore,
+    legacy: &[ItemId],
+    dry_run: bool,
+    progress: &Progress,
+) -> Result<StepReport, SecretsError> {
+    let _writes = bounds::write_lock(store, progress)?;
+    let Some(blob) = probe_blob(store, progress)? else {
         return Err(item_error(&ItemId::blob(), "not migrated: no vault blob"));
     };
-    if Backups::scan(store)?.newest().is_none() {
+    if Backups::scan(store, progress)?.newest().is_none() {
         return Err(no_backup());
     }
     let mut report = report_of(&blob);
@@ -382,8 +457,10 @@ pub(crate) fn finish(
         report.items = legacy.len();
         return Ok(report);
     }
-    let mut deleted = 0;
-    for id in legacy {
+    let (mut deleted, of) = (0, legacy.len());
+    for (done, id) in legacy.iter().enumerate() {
+        // #12590: checked before EACH delete, so none starts past the deadline.
+        bounds::may_write(progress, Step::Finishing { done, of })?;
         match store.items().delete(id) {
             Ok(existed) => deleted += usize::from(existed),
             Err(SecretsError::Backend { reason, .. }) => {
@@ -409,14 +486,32 @@ pub(crate) fn finish(
 /// Test: `rollback_restores_the_per_item_layout_with_later_writes`,
 /// `rollback_with_a_lost_blob_restores_from_the_backup`,
 /// `rollback_picks_the_newest_backup_that_decodes`.
+#[cfg(test)]
 pub(crate) fn rollback(store: &BlobStore, dry_run: bool) -> Result<StepReport, SecretsError> {
-    let _writes = store.write_lock();
-    let Some(backup) = Backups::scan(store)?.into_newest() else {
+    rollback_with(store, dry_run, &Progress::default())
+}
+
+/// [`rollback`], reporting each step to `progress`; the lock, the backup
+/// scan and the blob read are bounded, and no write or delete starts past
+/// the deadline (#12590).
+/// Test: `rollback_past_the_deadline_starts_no_later_write`.
+pub(crate) fn rollback_with(
+    store: &BlobStore,
+    dry_run: bool,
+    progress: &Progress,
+) -> Result<StepReport, SecretsError> {
+    let _writes = bounds::write_lock(store, progress)?;
+    let Some(backup) = Backups::scan(store, progress)?.into_newest() else {
         return Err(no_backup());
     };
-    let Some(raw) = store.items().read(&ItemId::blob())? else {
+    progress.set(Step::Probe);
+    let Some(raw) = bounds::read(store, &ItemId::blob())? else {
+        if !dry_run {
+            let of = backup.len();
+            bounds::may_write(progress, Step::RollingBack { done: 0, of })?;
+        }
         // #12479: a lost blob is recovered from the backup, gaps only.
-        return restore_missing(store, &backup, dry_run);
+        return restore_missing(store, &backup, dry_run, progress);
     };
     let (source, name) = match Blob::decode(&ItemId::blob(), &raw) {
         Ok(blob) => (blob, "blob"),
@@ -430,7 +525,10 @@ pub(crate) fn rollback(store: &BlobStore, dry_run: bool) -> Result<StepReport, S
     if dry_run {
         return Ok(report);
     }
-    for (id, value) in source.items() {
+    let of = source.len();
+    for (done, (id, value)) in source.items().enumerate() {
+        // #12590: checked before EACH write, so none starts past the deadline.
+        bounds::may_write(progress, Step::RollingBack { done, of })?;
         store.items().write(id, value)?;
         let back = store.items().read(id)?;
         if back.as_deref().map(String::as_str) != Some(value) {
@@ -440,6 +538,8 @@ pub(crate) fn rollback(store: &BlobStore, dry_run: bool) -> Result<StepReport, S
             ));
         }
     }
+    // #12590: past the deadline the blob stays, so reads are unchanged.
+    bounds::may_write(progress, Step::RollingBack { done: of, of })?;
     store.items().delete(&ItemId::blob())?;
     Ok(report)
 }

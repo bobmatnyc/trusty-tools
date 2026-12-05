@@ -21,9 +21,9 @@
 //! process never lose each other. Values are zeroed on drop.
 //! Test: `vault_blob_tests.rs` beside this file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -270,6 +270,8 @@ impl Blob {
 pub struct BlobStore {
     items: Arc<dyn ItemStore>,
     writes: Mutex<()>,
+    /// #12590: items with a bounded migrate read still running.
+    in_flight: Arc<Mutex<BTreeSet<ItemId>>>,
 }
 
 impl fmt::Debug for BlobStore {
@@ -284,12 +286,33 @@ impl BlobStore {
         Self {
             items,
             writes: Mutex::new(()),
+            in_flight: Arc::default(),
         }
     }
 
     /// The raw item store, for migration.
     pub(crate) fn items(&self) -> &dyn ItemStore {
         self.items.as_ref()
+    }
+
+    /// The raw item store as a handle a read thread can own (#12590).
+    pub(crate) fn items_handle(&self) -> Arc<dyn ItemStore> {
+        Arc::clone(&self.items)
+    }
+
+    /// The items a bounded migrate read is still reading (#12590).
+    pub(crate) fn in_flight(&self) -> &Arc<Mutex<BTreeSet<ItemId>>> {
+        &self.in_flight
+    }
+
+    /// The write lock if it is free now; a poisoned lock is taken as is
+    /// (#12590).
+    pub(crate) fn try_write_lock(&self) -> Option<MutexGuard<'_, ()>> {
+        match self.writes.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
     }
 
     /// The write lock. Guards no memory, only the order of Keychain writes,

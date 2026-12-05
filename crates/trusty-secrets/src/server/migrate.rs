@@ -16,9 +16,15 @@
 //! Keychain prompt, and the server does not idle-exit while one runs
 //! ([`keeps_serving`]), so a body still waiting on a prompt is never
 //! abandoned between a re-pin's delete and its add.
+//! #12590: the step runs on its own thread, bounded (`store::migrate_bounds`)
+//! and waited for at most until the deadline plus [`STEP_SLACK`]; the handler
+//! writes the call's one record either way. See [`migrate`].
 //! Test: `blob_unlock_tests.rs` (a child of `session_cache_tests.rs`).
 
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -31,21 +37,39 @@ use super::unlock::{end_for_layout_change, person_only};
 use crate::api::methods::{MigrateRequest, MigrateResponse, MigrateStep};
 use crate::api::{BackendId, SecretKey, SecretsError, VaultName};
 use crate::store::blob_migrate::{self, StepReport};
+use crate::store::deadline;
+use crate::store::migrate_bounds::{self, Progress};
+use crate::store::timeout_note;
+use crate::store::vault_blob::{BlobStore, ItemId, item_error};
 
-/// One running migrate, counted in [`State::migrating`] until dropped.
-struct InProgress<'a>(&'a State);
+/// How long past the request deadline the handler still waits for its step
+/// (#12590): under [`super::deadline::BODY_GRACE`], so the handler's answer
+/// and record always come before the router stops waiting.
+const STEP_SLACK: Duration = Duration::from_millis(500);
 
-impl<'a> InProgress<'a> {
-    fn enter(state: &'a State) -> Self {
+/// One running migrate step, counted in [`State::migrating`] until dropped.
+/// #12590: owned by the step's thread, so a step past the reply still counts.
+struct InProgress(Arc<AtomicUsize>);
+
+impl InProgress {
+    fn enter(state: &State) -> Self {
         state.migrating.fetch_add(1, Ordering::SeqCst);
-        Self(state)
+        Self(Arc::clone(&state.migrating))
     }
 }
 
-impl Drop for InProgress<'_> {
+impl Drop for InProgress {
     fn drop(&mut self) {
-        self.0.migrating.fetch_sub(1, Ordering::SeqCst);
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// Why a step gave no report.
+enum Failed {
+    /// The step returned this error.
+    Store(SecretsError),
+    /// The step was still running past the deadline and [`STEP_SLACK`].
+    Late,
 }
 
 /// Whether a migrate body is running, so an idle window must not end the
@@ -72,24 +96,111 @@ fn indexed(state: &State) -> Result<Vec<(VaultName, Vec<SecretKey>)>, SecretsErr
         .collect()
 }
 
-/// Run `step` against the Keychain's blob store.
-fn run(state: &State, request: &MigrateRequest) -> Result<StepReport, SecretsError> {
-    let backend = state.open(&BackendId::keychain())?;
-    let Some(store) = backend.blob_store() else {
-        return Err(SecretsError::Unsupported {
-            backend: BackendId::KEYCHAIN.to_string(),
-            operation: "migrate",
-        });
-    };
+/// Run `request`'s step against `store`, reporting to `progress`.
+fn step_on(
+    store: &BlobStore,
+    legacy: &[ItemId],
+    request: &MigrateRequest,
+    progress: &Progress,
+) -> Result<StepReport, SecretsError> {
     let dry = request.dry_run;
     match request.step {
-        MigrateStep::Migrate => {
-            blob_migrate::migrate(&store, &blob_migrate::legacy_items(&indexed(state)?), dry)
+        MigrateStep::Migrate => blob_migrate::migrate_with(store, legacy, dry, progress),
+        MigrateStep::Finish => blob_migrate::finish_with(store, legacy, dry, progress),
+        MigrateStep::Rollback => blob_migrate::rollback_with(store, dry, progress),
+    }
+}
+
+/// Run `request`'s step against the Keychain's blob store on its own
+/// thread, and wait for it at most until the deadline plus [`STEP_SLACK`].
+///
+/// Why: #12590 — a Keychain write is never abandoned mid-call (a late write
+/// could land after a newer one), so a step stuck in one ran past the router,
+/// which answered with no record.
+/// What: the thread runs under this request's deadline and holds the
+/// [`InProgress`] count until it ends, released before it reports. Outside
+/// a request the wait has no bound, as before. A step past the wait is
+/// [`Failed::Late`]; it keeps running, starts no write after the deadline
+/// (`migrate_bounds::may_write`), and its result is dropped unrecorded.
+/// Test: `migrate_stuck_in_a_write_answers_once_and_leaves_no_blob`.
+fn run(
+    state: &State,
+    request: &MigrateRequest,
+    progress: &Arc<Progress>,
+) -> Result<StepReport, Failed> {
+    let backend = state.open(&BackendId::keychain()).map_err(Failed::Store)?;
+    let Some(store) = backend.blob_store() else {
+        return Err(Failed::Store(SecretsError::Unsupported {
+            backend: BackendId::KEYCHAIN.to_string(),
+            operation: "migrate",
+        }));
+    };
+    let legacy = match request.step {
+        MigrateStep::Rollback => Vec::new(),
+        _ => blob_migrate::legacy_items(&indexed(state).map_err(Failed::Store)?),
+    };
+    let until = deadline::remaining().map(|left| Instant::now() + left);
+    // #12479: the server outlives the request while a migrate step runs.
+    let running = InProgress::enter(state);
+    let (tx, rx) = mpsc::sync_channel(1);
+    let (request, shared) = (request.clone(), Arc::clone(progress));
+    std::thread::Builder::new()
+        .name("trusty-secrets-migrate".to_owned())
+        .spawn(move || {
+            let step = || step_on(&store, &legacy, &request, &shared);
+            let report = match until {
+                Some(until) => deadline::within(until, step),
+                None => step(),
+            };
+            drop(running);
+            let _ = tx.send(report);
+        })
+        .map_err(|e| {
+            let reason = format!("cannot start the migrate thread: {e}");
+            Failed::Store(item_error(&ItemId::blob(), reason))
+        })?;
+    let ended = || {
+        Failed::Store(item_error(
+            &ItemId::blob(),
+            "the migrate thread ended with no result",
+        ))
+    };
+    let report = match until {
+        None => rx.recv().map_err(|_| ended())?,
+        Some(until) => {
+            match rx.recv_timeout(until.saturating_duration_since(Instant::now()) + STEP_SLACK) {
+                Ok(report) => report,
+                Err(RecvTimeoutError::Timeout) => return Err(Failed::Late),
+                Err(RecvTimeoutError::Disconnected) => return Err(ended()),
+            }
         }
-        MigrateStep::Finish => {
-            blob_migrate::finish(&store, &blob_migrate::legacy_items(&indexed(state)?), dry)
+    };
+    report.map_err(Failed::Store)
+}
+
+/// The record's failure text and the reply kind for `failed` at `step`
+/// (#12590); a bounded stop or a late step is also noted for the reply.
+fn failure_of(failed: Failed, step: migrate_bounds::Step) -> (String, ErrorKind) {
+    let err = match failed {
+        Failed::Late => {
+            let text = migrate_bounds::late_reason(step);
+            timeout_note::note_stop(Duration::ZERO, text.clone());
+            return (text, ErrorKind::DeadlineExceeded);
         }
-        MigrateStep::Rollback => blob_migrate::rollback(&store, dry),
+        Failed::Store(err) => err,
+    };
+    match migrate_bounds::stop_reason(step, &err, migrate_bounds::gui_session()) {
+        Some(text) => {
+            let waited = match &err {
+                SecretsError::Timeout { waited, .. } => *waited,
+                _ => Duration::ZERO,
+            };
+            timeout_note::note_stop(waited, text.clone());
+            (text, err.into())
+        }
+        // #10524: a fixed reason naming items; the store builds no error
+        // text from a value.
+        None => (err.to_string(), err.into()),
     }
 }
 
@@ -98,7 +209,17 @@ fn run(state: &State, request: &MigrateRequest) -> Result<StepReport, SecretsErr
 /// Why: see the module docs.
 /// What: params are `project` (ignored), `step` and `dry_run`. The audit log
 /// is opened before any Keychain call, so an unwritable log changes nothing.
-/// Test: `migrate_by_agent_descendant_is_refused_and_changes_nothing`,
+/// #12590: every call leaves exactly one record, written here and nowhere
+/// else: the router writes none when it stops waiting, and the step's thread
+/// writes none. The step's reads and lock are bounded so it names where it
+/// waited, and the handler stops waiting for a step stuck in a write by the
+/// deadline plus [`STEP_SLACK`], under the router's grace, so its record and
+/// answer come first; a step that ends later is dropped unrecorded. A stop
+/// names its step in the record and in the reply.
+/// Test: `timed_out_migrate_writes_one_record_naming_the_step`,
+/// `second_migrate_while_the_write_lock_is_held_fails_with_one_record`,
+/// `migrate_stuck_in_a_write_answers_once_and_leaves_no_blob`,
+/// `migrate_by_agent_descendant_is_refused_and_changes_nothing`,
 /// `migrate_then_unlock_reads_the_keychain_once`,
 /// `migrate_records_counts_and_names_never_values`.
 pub(crate) fn migrate(state: &State, caller: Caller, params: Value) -> Result<Value, ErrorKind> {
@@ -123,16 +244,15 @@ pub(crate) fn migrate(state: &State, caller: Caller, params: Value) -> Result<Va
                 keys: Vec::new(),
                 failure: None,
             };
-            // #12479: the server outlives the request while a migrate runs.
-            let _running = InProgress::enter(state);
-            let report = match run(state, &request) {
+            let progress = Arc::new(Progress::default());
+            let report = match run(state, &request, &progress) {
                 Ok(report) => report,
-                Err(err) => {
-                    // #10524: a fixed reason naming items; the store builds no
-                    // error text from a value.
-                    audit.failure = Some(err.to_string());
+                Err(failed) => {
+                    // #12590: the step it stopped at, named in the record.
+                    let (failure, kind) = failure_of(failed, progress.current());
+                    audit.failure = Some(failure);
                     gate.migration(audit);
-                    return Err(err.into());
+                    return Err(kind);
                 }
             };
             if !request.dry_run && !report.already {
