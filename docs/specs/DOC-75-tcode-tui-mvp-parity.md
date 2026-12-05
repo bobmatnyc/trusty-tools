@@ -23,11 +23,11 @@ spec_refs:
 
 ## 1. Purpose {#SPEC-TCMVP-01~draft}
 
-Solo run, one sentence: a user sits in a repo, launches `tcode tui`, asks for
+Solo run, one sentence: a user sits in a repo, launches `tcode tui --no-delegate`, asks for
 a code change, watches a solo engineer-class agent read, search, edit, and
 run commands with permission prompts, and resumes the session tomorrow.
 
-Delegate run, one sentence: the same user launches `tcode tui --delegate`,
+Delegate run, one sentence: the same user launches `tcode tui`,
 asks for a small change, and watches a PM that holds no filesystem tools of
 its own route the work through the shared agent roster — research, then
 engineer, then qa — ending with the real changed-file list and test output.
@@ -40,7 +40,7 @@ whose own scope note already restricts a broader closed epic
 ([#3411](https://github.com/bobmatnyc/trusty-tools/issues/3411)) to "the
 narrower slice needed for an owner-drivable PM run."
 
-## 2. Design decision: solo agent by default, delegation opt-in and implemented {#SPEC-TCMVP-02~draft}
+## 2. Design decision: manager mode by default, solo agent opt-in via `--no-delegate` {#SPEC-TCMVP-02~draft}
 
 Claude Code's interactive loop is one agent that reads, edits, runs shell
 commands, and asks permission directly — no delegation layer. Before
@@ -53,16 +53,19 @@ claimed `glob`/`grep`/`list_dir` tools it had never registered —
 [#4602](https://github.com/bobmatnyc/trusty-tools/issues/4602), closed
 2026-09-16.
 
-**Decision:** the interactive session runs the no-delegate solo agent by
-default ([#8184](https://github.com/bobmatnyc/trusty-tools/issues/8184),
-closed); PM delegation is an opt-in mode — `tcode tui --delegate`, or
-`delegate: true` on `session.create`. [#4602](https://github.com/bobmatnyc/trusty-tools/issues/4602) is the evidence for the default:
-the delegate-first default could not perform the basic read/edit loop, and
-matching Claude Code's shape needs an agent with real tools in hand, not a
-router.
+**Decision (owner decision D3d, 2026-12-05,
+[#12780](https://github.com/bobmatnyc/trusty-tools/issues/12780)):** manager
+(PM / delegate) mode is the `tcode tui` default. With no flag the session runs
+the delegating PM. `--no-delegate` runs the solo agent
+([#8184](https://github.com/bobmatnyc/trusty-tools/issues/8184), closed), which
+was the default before D3d. `--delegate` is still accepted and is the same as
+the default. Passing `--delegate` and `--no-delegate` together is rejected as a
+conflict. The solo agent exists because the delegate-first path once could not
+perform the basic read/edit loop
+([#4602](https://github.com/bobmatnyc/trusty-tools/issues/4602)).
 
-**Delegate mode is implemented, not forthcoming.** `--delegate` on
-`tcode tui` mints the pre-[#8184](https://github.com/bobmatnyc/trusty-tools/issues/8184) delegating PM
+**Delegate mode is implemented, not forthcoming.** `tcode tui` with no flag, or
+with `--delegate`, mints the pre-[#8184](https://github.com/bobmatnyc/trusty-tools/issues/8184) delegating PM
 (`crates/trusty-code/src/main.rs:163-173`,
 `crates/trusty-code/src/cli/tui.rs:79,90-92`); `session.create`'s `delegate`
 param does the same over RPC
@@ -76,8 +79,8 @@ still carries `delegate_to_agent` whenever `no_delegate` is false
 gains a second track: running a simple coding task through the trusty-mpm
 workflow shape in `tcode tui --delegate` — a PM that never codes, delegating
 to the shared agent roster. This reverses §5's prior exclusion of PM
-delegation from the MVP. The solo agent stays the interactive default;
-delegation stays opt-in. Ruling comment:
+delegation from the MVP. D3d (above) later made delegation the
+default. Ruling comment:
 [#7939 (comment)](https://github.com/bobmatnyc/trusty-tools/issues/7939#issuecomment-5741928287).
 Ordered delegation cut:
 [#7939 (comment)](https://github.com/bobmatnyc/trusty-tools/issues/7939#issuecomment-5741947036).
