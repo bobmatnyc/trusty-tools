@@ -1259,6 +1259,38 @@ gh workflow run e2e-docker.yml
 to [bobmatnyc/trusty-git-analytics](https://github.com/bobmatnyc/trusty-git-analytics)
 with the crate (owner ruling 2026-09-28).
 
+## Mutation Testing Before Release (owner ruling D27, 2026-12-05)
+
+Mutation testing runs on demand only. It has no schedule, no CI gate and no new stored state.
+
+**Scope.** `trusty-secrets` and the guard crates: `trusty-mpm` (the `pm_guard` and `egress_guard` code) and `trusty-delegation-guard`.
+
+**When.** Once per crate per release, before the release is cut. The session preparing the release runs it.
+
+**Command.** Run on EVO through the `evo` wrapper (`Skill(skill="instance-evo")`). `cargo-mutants` must be installed on EVO; the skill does not list it, so install it first.
+
+```bash
+git diff <last-tag> HEAD -- crates/<crate>/src > <scratch>/crate.diff
+cargo mutants --in-diff <scratch>/crate.diff --package <crate> --list    # count first
+cargo mutants --in-diff <scratch>/crate.diff --package <crate> -j <N> -o <scratch>/mutants
+```
+
+`<last-tag>` is the crate's latest `<crate>-v<version>` tag.
+
+**Cap.**
+- Run at most about 200 mutants. If `--list` shows more, add `--shard 0/k` and report the run as a sample.
+- Time-box the run to 90 minutes of wall time. At the box, stop your own run with SIGINT and report the results as partial.
+- Keep scratch and target directories outside the checkout, and remove them afterwards.
+- Calibration: the 2026-12 pilot took about 27 s per mutant at `-j 1`, about 108 CPU-minutes and about 395k agent tokens for 111 mutants, confirmation included.
+
+**Gap to issue.**
+1. A finder agent reads the tests nearest each MISSED mutant and proposes at most 5 candidates.
+2. A second agent reruns each candidate alone (`-f`/`-F`, one mutant) and agrees or rejects it. Exclude equivalent mutants and code a unit test cannot reach, such as real-Keychain paths.
+3. Confirmed gaps become one issue per crate per release. Search for an open one first. Each acceptance criterion names one mutant: "a test fails with mutant N applied". The fix is a tests-only PR.
+4. Anything below the fix bar goes in a comment, not an issue.
+
+Example: issue #12725 and PR #12727.
+
 ## Bundled Crates — Intentionally Skipped by `release.yml`
 
 `release.yml` only builds standalone distributable binaries. Three crates are
