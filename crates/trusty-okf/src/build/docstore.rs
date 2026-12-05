@@ -69,11 +69,30 @@ pub struct ScanOutcome {
     pub skipped_extension: usize,
     /// Files that could not be read at all, with the reason.
     pub errors: Vec<String>,
+    /// #12746: the same files as `errors`, each named by its relative path
+    /// and a reason kind, never its content.
+    pub unreadable: Vec<UnreadableFile>,
     /// #12453: files whose name matched an exclude pattern.
     pub excluded_files: usize,
     /// #12453: directories whose name matched an exclude pattern; none of
     /// their contents was walked.
     pub excluded_dirs: usize,
+}
+
+/// One file a doc-store walk could not read (#12746).
+///
+/// Why: an unreadable count alone left the operator unable to find the
+/// file; the free-text `errors` entry carries an absolute path.
+/// What: the path relative to the scanned root, and a reason kind:
+/// `too_large` (over the scan's byte limit), `permission_denied` or
+/// `io_error`.
+/// Test: `an_unreadable_file_is_named_with_its_reason_kind`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnreadableFile {
+    /// The file's path relative to the scanned root.
+    pub path: String,
+    /// `too_large`, `permission_denied` or `io_error`.
+    pub reason: String,
 }
 
 /// Walk a doc-store directory into [`SourceItem`]s.
@@ -196,7 +215,14 @@ pub fn scan_excluding(
                 texts.push((rel, text, fingerprint, timestamp));
             }
             Ok(None) => outcome.skipped_binary.push(rel),
-            Err(e) => outcome.errors.push(format!("{rel}: {e}")),
+            Err((reason, e)) => {
+                outcome.errors.push(format!("{rel}: {e}"));
+                // #12746: name the file and its reason kind for the operator.
+                outcome.unreadable.push(UnreadableFile {
+                    path: rel,
+                    reason: reason.to_string(),
+                });
+            }
         }
     }
     // #12453: a stem another file shares keeps its extension (§2.9).
@@ -250,18 +276,28 @@ fn exclude_set(patterns: &[String]) -> Result<Option<GlobSet>, OkfError> {
     crate::import::glob_set(patterns).map(Some)
 }
 
-/// Read a file as UTF-8 text plus its content hash, or `None` when binary.
-fn read_text(path: &Path) -> Result<Option<(String, String)>, OkfError> {
-    let len = std::fs::metadata(path).map_err(|e| io_err(path, e))?.len();
-    if len > MAX_FILE_BYTES {
-        return Err(io_err(
-            path,
-            std::io::Error::other(format!(
-                "file is {len} bytes, over the {MAX_FILE_BYTES}-byte scan limit"
-            )),
-        ));
+/// A read failure: its [`UnreadableFile::reason`] kind and the error.
+type ReadFailure = (&'static str, OkfError);
+
+/// The reason kind of an I/O error (#12746).
+fn io_kind(e: &std::io::Error) -> &'static str {
+    match e.kind() {
+        std::io::ErrorKind::PermissionDenied => "permission_denied",
+        _ => "io_error",
     }
-    let bytes = std::fs::read(path).map_err(|e| io_err(path, e))?;
+}
+
+/// Read a file as UTF-8 text plus its content hash, or `None` when binary.
+fn read_text(path: &Path) -> Result<Option<(String, String)>, ReadFailure> {
+    let failed = |e: std::io::Error| (io_kind(&e), io_err(path, e));
+    let len = std::fs::metadata(path).map_err(failed)?.len();
+    if len > MAX_FILE_BYTES {
+        let e = std::io::Error::other(format!(
+            "file is {len} bytes, over the {MAX_FILE_BYTES}-byte scan limit"
+        ));
+        return Err(("too_large", io_err(path, e)));
+    }
+    let bytes = std::fs::read(path).map_err(failed)?;
     // A NUL byte is the classic binary tell and catches UTF-16 too, which would
     // otherwise decode as text-with-nulls and produce an unreadable entity.
     if bytes.contains(&0) {
@@ -518,6 +554,26 @@ mod tests {
             "both binaries surfaced by name"
         );
         assert!(out.errors.is_empty(), "binary content is not an error");
+    }
+
+    /// Why (#12746): an unreadable file must be findable without its content.
+    /// What: a file over the byte limit is named by its relative path with
+    /// reason `too_large`, beside its `errors` entry; a readable file is not.
+    /// Test: self-contained.
+    #[test]
+    fn an_unreadable_file_is_named_with_its_reason_kind() {
+        let big = vec![b'x'; MAX_FILE_BYTES as usize + 1];
+        let tmp = seed(&[("good.md", b"readable"), ("sub/big.md", big.as_slice())]);
+        let out = scan(tmp.path(), &[], true, DEFAULT_CHUNK_CHARS, &policy(&tmp)).unwrap();
+        assert_eq!(out.items.len(), 1);
+        assert_eq!(
+            out.unreadable,
+            vec![UnreadableFile {
+                path: "sub/big.md".to_string(),
+                reason: "too_large".to_string(),
+            }]
+        );
+        assert_eq!(out.errors.len(), 1, "{:?}", out.errors);
     }
 
     /// Why: change detection must be content-based — the whole point of hashing

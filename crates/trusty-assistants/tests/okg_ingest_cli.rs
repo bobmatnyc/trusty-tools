@@ -203,3 +203,44 @@ fn ingest_help_names_the_copy_and_restore_undo() {
     assert!(stdout.contains("restore that copy"), "{stdout}");
     assert!(stdout.contains("--exclude"), "{stdout}");
 }
+
+/// Why (#12746): a run with failed or unreadable items exited 0 and named
+/// none of them, so the operator could not find what to fix.
+/// What: `a b.md` and `a-b.md` slug to one concept path and are both refused
+/// as `collision`; `big.md` is over the scan's byte limit and is unreadable
+/// as `too_large`. Each is named on stderr by its path relative to the root,
+/// with its reason kind and no content; the count lines keep their format;
+/// the run exits 3 because an item failed.
+/// Test: itself.
+#[test]
+fn failed_and_unreadable_items_are_named_and_the_run_exits_3() {
+    let home = fixture();
+    let root = home.path().join("mixed");
+    std::fs::create_dir_all(&root).expect("root");
+    std::fs::write(root.join("ok.md"), "KEEP-MARKER ok").expect("ok");
+    std::fs::write(root.join("a b.md"), "FAIL-MARKER one").expect("collide 1");
+    std::fs::write(root.join("a-b.md"), "FAIL-MARKER two").expect("collide 2");
+    let big = vec![b'x'; 8 * 1024 * 1024 + 1];
+    std::fs::write(root.join("big.md"), big).expect("big");
+
+    let out = ingest(&home, &root, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let context = format!("stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(out.status.code(), Some(3), "{context}");
+    assert!(
+        stdout.contains("skipped_binary=0 unreadable=1\n"),
+        "{context}"
+    );
+    assert!(stdout.contains("missing=0 failed=2"), "{context}");
+    for line in [
+        "okg ingest: failed: a b.md (collision)",
+        "okg ingest: failed: a-b.md (collision)",
+        "okg ingest: unreadable: big.md (too_large)",
+    ] {
+        assert!(stderr.lines().any(|l| l == line), "{line}\n{context}");
+    }
+    assert!(!stderr.contains("FAIL-MARKER"), "no content: {context}");
+    let root_text = root.display().to_string();
+    assert!(!stderr.contains(&root_text), "relative paths: {context}");
+}

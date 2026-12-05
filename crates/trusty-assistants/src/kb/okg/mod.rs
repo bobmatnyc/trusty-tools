@@ -223,7 +223,7 @@ impl KbStore {
         now: &str,
     ) -> anyhow::Result<IngestReport> {
         self.okg_ingest_docstore_excluding(source_id, policy, now, &[])
-            .map(|(report, _)| report)
+            .map(|(report, _, _)| report)
     }
 
     /// [`Self::okg_ingest_docstore`] with an exclude list, plus the walk's
@@ -233,8 +233,10 @@ impl KbStore {
     /// saw; the report alone counts items, not files.
     /// What: the same run, walking with
     /// [`docstore::scan_excluding`]; `exclude` is per run, never stored in
-    /// the registry. Returns the report and a [`ScanCounts`].
-    /// Test: `ingest_seeds_the_okg_then_reruns_with_nothing_new`
+    /// the registry. Returns the report, a [`ScanCounts`] and, #12746, each
+    /// unreadable file by relative path and reason kind.
+    /// Test: `ingest_seeds_the_okg_then_reruns_with_nothing_new`,
+    /// `failed_and_unreadable_items_are_named_and_the_run_exits_3`
     /// (`tests/okg_ingest_cli.rs`).
     pub fn okg_ingest_docstore_excluding(
         &self,
@@ -242,7 +244,7 @@ impl KbStore {
         policy: &policy::DocStorePolicy,
         now: &str,
         exclude: &[String],
-    ) -> anyhow::Result<(IngestReport, ScanCounts)> {
+    ) -> anyhow::Result<(IngestReport, ScanCounts, Vec<docstore::UnreadableFile>)> {
         let spec = self.okg_source(source_id)?;
         let Locator::DocStore {
             path,
@@ -276,7 +278,7 @@ impl KbStore {
                 .errors
                 .push(format!("{binary}: skipped (binary content)"));
         }
-        Ok((report, counts))
+        Ok((report, counts, scan.unreadable))
     }
 }
 

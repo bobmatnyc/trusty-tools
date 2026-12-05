@@ -71,8 +71,11 @@ const USAGE: &str = concat!(
 ///
 /// Why (#3655): see [`SHUTDOWN_GRACE`].
 /// What: builds a multi-thread runtime, blocks on [`run`], then calls
-/// `shutdown_timeout`. `run()`'s own result is returned unchanged.
-/// Test: `tests/version_provenance.rs` drives the binary through here.
+/// `shutdown_timeout`. `run()`'s own result is returned unchanged, except
+/// that #12746 an `okg ingest` run with failed items prints its error and
+/// exits with `EXIT_ITEMS_FAILED` (3) after the runtime is down.
+/// Test: `tests/version_provenance.rs` drives the binary through here;
+/// `failed_and_unreadable_items_are_named_and_the_run_exits_3`.
 pub fn run_to_completion() -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -87,6 +90,13 @@ pub fn run_to_completion() -> Result<()> {
             grace_secs = SHUTDOWN_GRACE.as_secs(),
             "background tasks did not finish within the shutdown grace; exiting anyway"
         );
+    }
+    // #12746: a distinct status for "ran, but items failed".
+    if let Err(e) = &result
+        && let Some(failed) = e.downcast_ref::<crate::okg_ingest_cli::ItemsFailed>()
+    {
+        eprintln!("{failed}");
+        std::process::exit(i32::from(crate::okg_ingest_cli::EXIT_ITEMS_FAILED));
     }
     result
 }
