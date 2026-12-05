@@ -114,7 +114,7 @@ pub fn target(host: &str, machine_id: &str) -> DrainTarget {
     let host = if safe.is_empty() {
         "unknown-host"
     } else {
-        &safe
+        safe.as_str()
     };
     DrainTarget {
         owner: KEY_VERSION.to_string(),
