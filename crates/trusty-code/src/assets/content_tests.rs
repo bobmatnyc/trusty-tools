@@ -26,22 +26,36 @@ fn card(file: &str) -> String {
     format!("---\nname: {}\n---\nbody\n", file.trim_end_matches(".md"))
 }
 
+/// A stub PM manifest: one `file` block, one `text` block, one `generated`
+/// block (#12707).
+const STUB_PM_MANIFEST: &str = r#"{"blocks": [
+  {"join_before": "rule", "body": {"kind": "file", "path": "sections/enforcement.md"}},
+  {"join_before": "rule", "body": {"kind": "generated", "generator": "agent-roster"}},
+  {"join_before": "blank", "body": {"kind": "text", "text": "STUB-TEXT-BLOCK"}}
+]}"#;
+
 /// Every file the built-in roster reads, as stubs, minus `skip`.
 fn roster_files(skip: &str) -> Vec<(String, String)> {
-    let shared = SHARED_TM_AGENT_FILES
+    let shared = shared_tm_agent_files()
+        .into_iter()
+        .map(|f| (format!("content/agents/{f}"), card(&f)));
+    let own = DEFAULT_AGENTS
         .iter()
-        .map(|f| (format!("content/agents/{f}"), card(f)));
-    let directs = DEFAULT_AGENTS.iter().filter_map(|a| match a {
-        EmbeddedAgent::Direct { name } => Some(format!("{name}.md")),
-        EmbeddedAgent::Composed { .. } => None,
-    });
-    let own = LOCAL_TM_AGENT_FORKS
-        .iter()
-        .map(|f| (*f).to_owned())
-        .chain(directs)
+        .filter_map(|a| match a {
+            EmbeddedAgent::Direct { name } => Some(format!("{name}.md")),
+            EmbeddedAgent::Composed { .. } => None,
+        })
         .map(|f| (format!("content/{}", own_agent_path(&f)), card(&f)));
+    let pm_card = [
+        (format!("content/{PM_PACKAGE_PATH}"), STUB_PM_MANIFEST.to_owned()),
+        (
+            "content/instructions/sections/enforcement.md".to_owned(),
+            "| 1 | Source Impl |\n".to_owned(),
+        ),
+    ];
     shared
         .chain(own)
+        .chain(pm_card)
         .filter(|(rel, _)| !rel.ends_with(&format!("/{skip}")))
         .collect()
 }
@@ -51,6 +65,7 @@ fn roster_files(skip: &str) -> Vec<(String, String)> {
 fn skill_files(name: &str, body: Option<&str>) -> Vec<(String, String)> {
     DEFAULT_SKILL_NAMES
         .iter()
+        .chain(MPM_SKILL_NAMES)
         .filter_map(|n| {
             let text = if *n == name {
                 body?.to_owned()
@@ -70,13 +85,35 @@ fn a_complete_roster_loads() {
     fake_checkout(tmp.path(), &roster_files("none"));
     let content = checkout_content(tmp.path()).expect("checkout");
     let sources = AgentSources::from_content(&content).expect("complete roster");
-    assert_eq!(sources.catalog().len(), 31);
-    assert_eq!(sources.directs().count(), 8);
+    assert_eq!(sources.catalog().len(), 44);
+    assert_eq!(sources.directs().count(), 3);
+    // #12707: `pm` is its own card, the marker, then the composed mpm card,
+    // with the `generated` block skipped and a `blank` join.
+    let pm = sources.direct("pm").expect("pm");
+    let (own, card) = pm.split_once(MPM_PM_CARD_BEGIN).expect("marker");
+    assert!(own.contains("name: pm"));
     assert!(
-        sources
-            .direct("pm")
-            .is_some_and(|md| md.contains("name: pm"))
+        card.ends_with(&format!(
+            "{MPM_PM_CARD_PREAMBLE}\n\n| 1 | Source Impl |\n\nSTUB-TEXT-BLOCK\n"
+        )),
+        "{card:?}"
     );
+}
+
+/// #12707: the `pm` card fails closed when trusty-mpm's PM manifest, or a
+/// section file it names, is absent.
+#[test]
+fn absent_pm_manifest_or_section_fails_pm() {
+    for skip in ["pm-instruction-package.json", "enforcement.md"] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        fake_checkout(tmp.path(), &roster_files(skip));
+        let content = checkout_content(tmp.path()).expect("checkout");
+        let err = direct_agent_from(&content, "pm").expect_err("pm must fail");
+        assert!(
+            matches!(&err, AgentContentError::Missing { path, .. } if path.ends_with(skip)),
+            "{skip}: {err:?}"
+        );
+    }
 }
 
 /// #9013: a content release without one of tcode's own agents fails the whole
@@ -84,7 +121,7 @@ fn a_complete_roster_loads() {
 /// compiled-in fallback.
 #[test]
 fn absent_own_agent_fails_closed_naming_the_file() {
-    for skip in ["pm.md", "qa.md"] {
+    for skip in ["pm.md", "qa-agent.md"] {
         let tmp = tempfile::tempdir().expect("tempdir");
         fake_checkout(tmp.path(), &roster_files(skip));
         let content = checkout_content(tmp.path()).expect("checkout");
@@ -97,9 +134,9 @@ fn absent_own_agent_fails_closed_naming_the_file() {
         assert!(err.to_string().contains(&want), "{err}");
     }
     let tmp = tempfile::tempdir().expect("tempdir");
-    fake_checkout(tmp.path(), &roster_files("engineer.md"));
+    fake_checkout(tmp.path(), &roster_files("code-reviewer.md"));
     let content = checkout_content(tmp.path()).expect("checkout");
-    assert!(direct_agent_from(&content, "engineer").is_err());
+    assert!(direct_agent_from(&content, "code-reviewer").is_err());
     assert!(
         direct_agent_from(&content, "rust-engineer")
             .expect("no read")
@@ -123,7 +160,7 @@ fn absent_default_skill_fails_closed_naming_the_file() {
         }
         assert!(default_skill_from(&content, "xlsx").is_err());
         assert!(
-            default_skill_from(&content, "tm-workflow")
+            default_skill_from(&content, "no-such-skill")
                 .expect("no read")
                 .is_none()
         );

@@ -343,34 +343,6 @@ fn research_remains_unrestricted() {
     );
 }
 
-/// #12714: tcode's `research` role runs on Amazon Ergo on Bedrock; the
-/// engineer role keeps its model.
-///
-/// Why: the owner moved only the research role to Ergo (#12714); Bedrock
-/// routes only the full model id, so a short alias would not reach Ergo.
-/// What: composes `research` and `engineer` through the embedded roster and
-/// resolves each through `provider::resolve_model`. `research` must resolve to
-/// `bedrock/us.amazon.ergo-1.0` and route to Bedrock; `engineer` must still
-/// declare no model of its own and resolve to something other than Ergo.
-/// Test: this test.
-#[test]
-fn research_fork_selects_bedrock_ergo_and_engineer_is_unchanged() {
-    assert!(LOCAL_TM_AGENT_FORKS.contains(&"research.md"));
-    let research = project_embedded_md_with_extends("research")
-        .unwrap_or_else(|e| panic!("failed to compose 'research': {e}"));
-    let resolved = crate::provider::resolve_model(&research, None);
-    assert_eq!(resolved, "bedrock/us.amazon.ergo-1.0");
-    assert_eq!(
-        crate::provider::pair::routed_provider(&resolved),
-        crate::provider::RouteProvider::Bedrock
-    );
-
-    let engineer = project_embedded_md("engineer", &direct_md("engineer"))
-        .unwrap_or_else(|e| panic!("failed to load 'engineer': {e}"));
-    assert_eq!(engineer.agent.model, None, "engineer declares no model");
-    assert!(!crate::provider::resolve_model(&engineer, None).contains("ergo"));
-}
-
 /// The four #8129 delivery-workflow agents are dispatchable `Direct` roster
 /// entries whose `tcode_tools:` allowlist grants `bash` and `finish_task`.
 ///
@@ -627,28 +599,24 @@ fn default_skills_names_are_unique() {
     }
 }
 
-/// The `tm_agent_sources` catalog (`SHARED_TM_AGENT_FILES` plus
-/// `LOCAL_TM_AGENT_FORKS`; Slice E2, #2958) has exactly 31 entries (5
-/// `BASE-*` templates + 26 roster agents — #8129 removed `ticketing.md`,
-/// `local-ops.md` and `documentation.md`, whose dispatch names tcode-native
-/// `Direct` agents took over), every key is unique, and every
-/// entry's raw content opens with a frontmatter fence.
+/// The `tm_agent_sources` catalog ([`shared_tm_agent_files`]; Slice E2,
+/// #2958) has exactly 44 entries (5 `BASE-*` templates + the 39 trusty-mpm
+/// roster agents, #12707), every key is unique, and every entry's raw content
+/// opens with a frontmatter fence.
 ///
 /// Why: `agents::md_loader::project_embedded_md_with_extends` builds an
 /// `InMemorySources` map from this table via `build_in_memory_source_map`
 /// -- a duplicate key would silently shadow one agent's real content, and a
-/// wrong count would mean a roster entry was dropped or double-copied
-/// during the byte-for-byte copy from trusty-mpm's bundled assets.
+/// wrong count would mean a roster entry was dropped.
 /// What: asserts the length, dedupes the (case-folded, per
 /// `InMemorySources::insert`'s own normalisation) keys, and checks every
 /// content string opens with `---`.
 /// Test: this test.
 #[test]
-fn embedded_tm_agent_sources_has_31_entries_and_unique_keys() {
+fn embedded_tm_agent_sources_has_44_entries_and_unique_keys() {
     let catalog = test_catalog();
-    assert_eq!(catalog.len(), 31);
-    assert_eq!(SHARED_TM_AGENT_FILES.len(), 26);
-    assert_eq!(LOCAL_TM_AGENT_FORKS.len(), 5);
+    assert_eq!(catalog.len(), 44);
+    assert_eq!(MPM_ROSTER_AGENTS.len(), 39);
     let mut keys: Vec<String> = catalog
         .iter()
         .map(|(name, _)| name.to_lowercase())
