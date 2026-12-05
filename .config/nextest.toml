@@ -36,15 +36,17 @@ slow-timeout = { period = "60s", terminate-after = 35 }
 # evidence above), credential_print 8771 one-pass 75 s, dense heredoc 9720
 # 57 s, tm_prompt timed-out run 48 s, wide_bracket 46 s. The next slowest
 # trusty-mpm test peaked at 37 s, 6x under the bound.
+# A new trusty-mpm test that legitimately runs past ~60 s in CI: add its full
+# nextest name (as printed after the binary id in a PASS line) to the list below.
 [[profile.ci.overrides]]
 filter = '''
 package(trusty-mpm) & not (
     test(=commands::fleet::tests::seed_guard_tests::every_seeded_architect_script_passes_10570)
-  | test(=tm_hook_pm_guard_seed_scripts_10599::every_seed_script_passes_pm_guard_or_is_a_listed_residual_10599)
+  | (binary_id(trusty-mpm::integration) & test(=tm_hook_pm_guard_seed_scripts_10599::every_seed_script_passes_pm_guard_or_is_a_listed_residual_10599))
   | test(=secret_source::credential_test_scan::every_credential_test_is_serial_and_sandboxed)
   | test(=commands::pm_guard_bash::credential_print::credential_print_tests::a_bound_command_keeps_the_one_pass_threshold_8771)
-  | test(=tm_hook_pm_guard_heredoc_density_9720::pm_guard_judges_the_dense_heredoc_repro_in_bounded_time_9720)
-  | test(=tm_prompt_9879::a_timed_out_run_leaves_its_record_stopped)
+  | (binary_id(trusty-mpm::integration) & test(=tm_hook_pm_guard_heredoc_density_9720::pm_guard_judges_the_dense_heredoc_repro_in_bounded_time_9720))
+  | (binary_id(trusty-mpm::env_serial) & test(=tm_prompt_9879::a_timed_out_run_leaves_its_record_stopped))
   | test(=commands::pm_guard_bash::credential_print::credential_print_tests::wide_bracket_runs_scan_in_linear_work)
 )
 '''
