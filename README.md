@@ -52,9 +52,9 @@ If you are an AI agent, read the [AI agents](#ai-agents) section first.
 **If the Architect is not available:**
 
 - **A `trusty-architect-*` binary is missing.** `trusty-architect` is an
-  optional installer member, so a host with no prebuilt binary for it still
-  gets the rest of the stack. `tm` names the missing binary and the fix:
-  run `tctl install` or `cargo install trusty-architect`.
+  optional installer member: when it fails to install, the other members still
+  install. `tm architect sched` names the missing binary and the fix: run
+  `tctl install` or `cargo install trusty-architect`.
 - **Linux.** The installer supports Linux x86_64 and Linux arm64. `tctl
   install` places no Linux service units yet
   ([#12469](https://github.com/bobmatnyc/trusty-tools/issues/12469)). See
@@ -333,7 +333,10 @@ See [AGENTS.md](AGENTS.md) for the full agent instructions.
 
 ### One-liner: `curl | sh` Bootstrap Installer
 
-Install the platform with one command. The script itself needs no Rust toolchain: it downloads the prebuilt `trusty-installer` binary. The install that binary then runs needs `cargo` (and `uv` for `trusty-mpm`); see Prerequisites below.
+Install the platform with one command. The script itself needs no Rust
+toolchain: it downloads the prebuilt `trusty-installer` binary. The install
+that binary then runs needs `cargo` (and `uv` for `trusty-mpm`); see
+Prerequisites below.
 
 ```bash
 curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
