@@ -3,10 +3,11 @@
 //! Why: the decision lives in `trusty_mpm::core::mcp_version_drift`; this
 //! module supplies the live inputs — the hook's `claude` ancestor, its tmux
 //! session name, the session's configured servers — and the `tm doctor` rows.
-//! What: [`on_session_start`] writes the launch record, [`on_session_end`]
-//! removes it, [`prompt_notice`] is the `UserPromptSubmit` notice and
-//! [`doctor_rows`] the doctor rows. Every arm is fail-open: an error is one
-//! stderr line, never a notice and never a blocked turn.
+//! What: [`on_session_start`] makes sure a launch record exists,
+//! [`on_session_end`] removes it (not on `/clear`), [`prompt_notice`] is the
+//! `UserPromptSubmit` notice and [`doctor_rows`] the doctor rows. Every arm is
+//! fail-open: an error is one stderr line, never a notice and never a blocked
+//! turn.
 //! Test: `core::mcp_version_drift` unit tests;
 //! `tests/tm_hook_mcp_drift_12715.rs` end to end through the binary.
 
@@ -37,11 +38,15 @@ fn session_name() -> Option<String> {
 
 /// The session's configured trusty-* stdio servers, for the hook's cwd.
 fn servers(cwd: &Path) -> Vec<(String, PathBuf)> {
-    let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+    // #12715 (H4): `$HOME/.claude.json` when CLAUDE_CONFIG_DIR is unset.
+    let claude_json = drift::claude_json_path(
+        std::env::var_os("CLAUDE_CONFIG_DIR"),
+        std::env::var_os("HOME"),
+    );
     let composed = trusty_mpm::core::session_mcp_scope::session_mcp_path(cwd);
     drift::session_servers(
         cwd,
-        config_dir.as_deref(),
+        claude_json.as_deref(),
         composed.as_deref().filter(|p| p.is_file()),
         drift::hook_path_env().as_deref(),
     )
@@ -55,27 +60,22 @@ fn hook_cwd(payload: Option<&Value>) -> Option<PathBuf> {
         .or_else(|| std::env::current_dir().ok())
 }
 
-/// `SessionStart`: record the versions this session's servers launch with.
+/// `SessionStart`: make sure this `claude`'s servers have a launch record.
 ///
-/// What: only for `source` `startup`/`resume` (a new `claude` process);
-/// `clear`/`compact` keep the running servers. Fail-open.
+/// What: [`drift::ensure_record`] — an existing record is kept, so a `/clear`
+/// or in-session `/resume` never re-probes running servers (#12715 H2).
+/// Fail-open.
 /// Test: `tests/tm_hook_mcp_drift_12715.rs`.
 pub(crate) fn on_session_start(session_id: &str, payload: Option<&Value>) {
-    let source = payload
-        .and_then(|p| p["source"].as_str())
-        .unwrap_or("startup");
-    if !matches!(source, "startup" | "resume") {
-        return;
-    }
     let (Some(dir), Some(cwd)) = (drift::records_dir(), hook_cwd(payload)) else {
         return;
     };
-    let result = drift::write_launch_record(
+    let result = drift::ensure_record(
         &dir,
         session_id,
         session_name(),
         current_claude(),
-        &servers(&cwd),
+        || servers(&cwd),
         drift::probe_installed_version,
     );
     if let Err(e) = result {
@@ -83,10 +83,11 @@ pub(crate) fn on_session_start(session_id: &str, payload: Option<&Value>) {
     }
 }
 
-/// `SessionEnd`: drop the session's record. Fail-open.
-pub(crate) fn on_session_end(session_id: &str) {
+/// `SessionEnd`: drop the session's record, except on `/clear`. Fail-open.
+pub(crate) fn on_session_end(session_id: &str, payload: Option<&Value>) {
+    let reason = payload.and_then(|p| p["reason"].as_str());
     if let Some(dir) = drift::records_dir()
-        && let Err(e) = drift::remove_record(&dir, session_id)
+        && let Err(e) = drift::end_session(&dir, session_id, current_claude(), reason)
     {
         eprintln!("trusty-mpm: mcp version record not removed (#12715): {e}");
     }
@@ -112,6 +113,7 @@ pub(crate) fn prompt_notice(payload: &Value) -> Option<Value> {
         current_claude(),
         || servers(&cwd),
         drift::probe_installed_version,
+        drift::running_from_installed,
     ) {
         Ok(found) => render::notice_json(event, &found),
         Err(e) => {
@@ -134,6 +136,11 @@ pub(crate) fn doctor_rows() -> Vec<DoctorCheck> {
         trusty_mpm::core::twin_arming::process_facts(c.pid)
             .is_ok_and(|f| f.start_time == c.start_time)
     };
-    let found = drift::live_drifts(&dir, is_live, drift::probe_installed_version);
+    let found = drift::live_drifts(
+        &dir,
+        is_live,
+        drift::probe_installed_version,
+        drift::running_from_installed,
+    );
     render::doctor_rows(&found)
 }

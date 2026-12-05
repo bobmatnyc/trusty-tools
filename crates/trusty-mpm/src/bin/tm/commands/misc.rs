@@ -617,7 +617,7 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
         super::mcp_drift_hook::on_session_start(&session_id, stdin_payload.as_ref());
     }
     if event == "SessionEnd" && !session_id.is_empty() {
-        super::mcp_drift_hook::on_session_end(&session_id); // #12715
+        super::mcp_drift_hook::on_session_end(&session_id, stdin_payload.as_ref()); // #12715
     }
 
     let tool_name = stdin_payload

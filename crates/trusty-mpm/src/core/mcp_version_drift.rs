@@ -5,34 +5,44 @@
 //! underneath leaves the session on the old server — a session kept
 //! trusty-browser-mcp 0.7.0 after 0.11.0 was installed, and its missing tools
 //! read as a product gap. Nothing said the server was out of date.
-//! What: a per-session launch record under
-//! `~/.trusty-tools/trusty-mpm/mcp-launch-versions/<session id>.json` holds the
-//! `--version` of every configured `trusty-*` stdio server, probed when the
-//! session's `claude` process is first seen (its `SessionStart`, else its first
-//! prompt). [`drifts`] re-probes the installed binaries and reports each server
-//! whose launch version is older. The hook notice and the `tm doctor` rows are
-//! rendered by [`super::mcp_version_drift_render`].
+//! What: a launch record under `~/.trusty-tools/trusty-mpm/mcp-launch-versions/`
+//! holds the `--version` of every configured `trusty-*` stdio server, probed
+//! when the `claude` process is first seen. It is keyed by that process
+//! (`claude-<pid>-<start>.json`), because the servers belong to the process,
+//! not to one conversation: `/clear` starts a new session id under the same
+//! servers. With no process identity it is keyed by the session id.
+//! [`on_prompt`] re-probes the installed binaries and reports each server whose
+//! launch version is older, unless its process provably started from the
+//! binary installed now (a `/mcp` Reconnect), which refreshes the record. The
+//! notice and the `tm doctor` rows are rendered by
+//! [`super::mcp_version_drift_render`].
 //!
 //! FAIL-OPEN, NEVER A FALSE NOTICE: a version that cannot be read — at launch
 //! or now — yields no drift for that server, and an unreadable record is no
-//! record. Automatic restart is out of scope: the notice names the fix.
+//! record. NEVER A HIDDEN ONE: an existing record is only ever extended, never
+//! replaced by a fresh probe, and a server process that cannot be found keeps
+//! its notice. Automatic restart is out of scope: the notice names the fix.
 //! Test: `mcp_version_drift_tests.rs`.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::core::version_staleness::parse_version_triple;
 
-/// Directory, under the tm state root, holding one launch record per session.
+/// Directory, under the tm state root, holding the launch records.
 pub const RECORDS_DIR: &str = "mcp-launch-versions";
 
 /// Budget for one `<binary> --version` probe; a hook runs several of them.
 const PROBE_BUDGET: Duration = Duration::from_millis(1500);
+
+/// Tolerance on a process start time: Linux `sysinfo` adds whole-second boot
+/// time to the start offset, so a start can read up to 1 s before the truth.
+const START_TIME_SLACK_SECS: u64 = 1;
 
 /// Install locations tried after `PATH`, which is minimal inside a hook.
 const FALLBACK_BIN_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
@@ -61,9 +71,6 @@ pub enum DriftError {
 }
 
 /// The `claude` process a record belongs to: its pid and start time.
-///
-/// Why: a restarted session relaunches every MCP server, so a record from a
-/// previous `claude` process is not this session's launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaudeIdentity {
     /// Process id.
@@ -79,15 +86,18 @@ pub struct LaunchedServer {
     pub name: String,
     /// The resolved binary the server was spawned from.
     pub binary: PathBuf,
-    /// The `x.y.z` the binary reported when the session launched.
+    /// The `x.y.z` the running server was started from.
     pub version: String,
 }
 
-/// One session's launch record.
+/// One `claude` process's launch record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaunchRecord {
-    /// Claude Code's session id (the hook payload's `session_id`).
+    /// The session id the record was first written for.
     pub session_id: String,
+    /// Every session id seen on this record's servers (`/clear` adds one).
+    #[serde(default)]
+    pub session_ids: Vec<String>,
     /// The tmux session name, when the session runs in tmux; tm names
     /// managed sessions by it.
     pub session_name: Option<String>,
@@ -95,6 +105,13 @@ pub struct LaunchRecord {
     pub claude: Option<ClaudeIdentity>,
     /// Every server whose launch version could be read.
     pub servers: Vec<LaunchedServer>,
+}
+
+impl LaunchRecord {
+    /// Whether `session_id` ran on this record's servers.
+    fn names(&self, session_id: &str) -> bool {
+        self.session_id == session_id || self.session_ids.iter().any(|s| s == session_id)
+    }
 }
 
 /// One server running an older version than the one installed.
@@ -123,8 +140,16 @@ pub fn records_dir() -> Option<PathBuf> {
         .map(|root| records_dir_at(&root))
 }
 
-/// The record file for `session_id`, refusing an id that could escape `dir`.
-fn record_path(dir: &Path, session_id: &str) -> Result<PathBuf, DriftError> {
+/// The record file for a `claude` process, else for `session_id`, refusing a
+/// session id that could escape `dir`.
+fn record_path(
+    dir: &Path,
+    session_id: &str,
+    claude: Option<&ClaudeIdentity>,
+) -> Result<PathBuf, DriftError> {
+    if let Some(c) = claude {
+        return Ok(dir.join(format!("claude-{}-{}.json", c.pid, c.start_time)));
+    }
     let ok = !session_id.is_empty()
         && !session_id.starts_with('.')
         && session_id
@@ -138,8 +163,6 @@ fn record_path(dir: &Path, session_id: &str) -> Result<PathBuf, DriftError> {
 
 /// The first `x.y.z` token of a `--version` output, a leading `v` dropped.
 ///
-/// Why: trusty binaries print `<name> <version>`; other tools print `v1.2.3`.
-/// What: `None` when no whitespace token parses as a version triple.
 /// Test: `version_output_parses_name_space_version`.
 pub fn parse_version_output(stdout: &str) -> Option<String> {
     stdout
@@ -209,24 +232,54 @@ pub fn trusty_stdio_servers(config: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The user config Claude Code reads: `$CLAUDE_CONFIG_DIR/.claude.json`, else
+/// `$HOME/.claude.json`.
+///
+/// Test: `the_default_claude_json_is_read_without_claude_config_dir`.
+// #12715 (H4): an unset CLAUDE_CONFIG_DIR means the default file, not none.
+pub fn claude_json_path(config_dir: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    match config_dir.filter(|d| !d.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir).join(".claude.json")),
+        None => home.map(|h| PathBuf::from(h).join(".claude.json")),
+    }
+}
+
+/// The server maps of one config value that apply at `cwd`: its top-level
+/// `mcpServers` and, for a `.claude.json`, `projects[<cwd>].mcpServers`.
+fn scoped_maps<'a>(config: &'a Value, cwd: &Path) -> Vec<&'a Value> {
+    let mut maps = vec![config];
+    let canonical = cwd.canonicalize().ok();
+    for key in [Some(cwd), canonical.as_deref()].into_iter().flatten() {
+        if let Some(project) = config
+            .get("projects")
+            .and_then(|p| p.get(key.to_string_lossy().as_ref()))
+        {
+            maps.push(project);
+        }
+    }
+    maps
+}
+
 /// Every trusty-* stdio server a session at `cwd` was configured with.
 ///
 /// What: the union, first name wins, of tm's composed `--mcp-config` file for
-/// `cwd`, the user scope `<config_dir>/.claude.json`, and `<cwd>/.mcp.json`;
-/// each command resolved by [`resolve_command`]. An unreadable file adds
-/// nothing.
-/// Test: `servers_are_read_from_user_scope_and_project_files`.
+/// `cwd`, the user config `claude_json` (top level and `projects[cwd]`), and
+/// `<cwd>/.mcp.json`; each command resolved by [`resolve_command`]. An
+/// unreadable file adds nothing.
+/// Test: `servers_are_read_from_user_scope_and_project_files`,
+/// `the_default_claude_json_is_read_without_claude_config_dir`.
 pub fn session_servers(
     cwd: &Path,
-    config_dir: Option<&Path>,
+    claude_json: Option<&Path>,
     composed: Option<&Path>,
     path_env: Option<&OsStr>,
 ) -> Vec<(String, PathBuf)> {
-    let mut files: Vec<PathBuf> = composed.map(Path::to_path_buf).into_iter().collect();
-    if let Some(dir) = config_dir {
-        files.push(dir.join(".claude.json"));
-    }
-    files.push(cwd.join(crate::core::mcp_config::MCP_JSON));
+    let files: Vec<PathBuf> = [composed, claude_json]
+        .into_iter()
+        .flatten()
+        .map(Path::to_path_buf)
+        .chain([cwd.join(crate::core::mcp_config::MCP_JSON)])
+        .collect();
     let mut out: Vec<(String, PathBuf)> = Vec::new();
     for file in files {
         let Some(config) = std::fs::read_to_string(&file)
@@ -235,20 +288,35 @@ pub fn session_servers(
         else {
             continue;
         };
-        for (name, command) in trusty_stdio_servers(&config) {
-            if out.iter().any(|(n, _)| *n == name) {
-                continue;
-            }
-            if let Some(binary) = resolve_command(&command, path_env) {
-                out.push((name, binary));
+        for map in scoped_maps(&config, cwd) {
+            for (name, command) in trusty_stdio_servers(map) {
+                if out.iter().any(|(n, _)| *n == name) {
+                    continue;
+                }
+                if let Some(binary) = resolve_command(&command, path_env) {
+                    out.push((name, binary));
+                }
             }
         }
     }
     out
 }
 
-/// Probe each server's version now and write `session_id`'s record, replacing
-/// any earlier one.
+/// Write `record` to the file its `claude` (else its session id) names.
+fn save(dir: &Path, record: &LaunchRecord) -> Result<(), DriftError> {
+    let path = record_path(dir, &record.session_id, record.claude.as_ref())?;
+    let io = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| DriftError::Io { path, source }
+    };
+    std::fs::create_dir_all(dir).map_err(io(dir))?;
+    let body = serde_json::to_vec_pretty(record)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, body).map_err(io(&tmp))?;
+    std::fs::rename(&tmp, &path).map_err(io(&path))
+}
+
+/// Probe each server's version now and write a fresh record.
 ///
 /// What: a server whose version cannot be read is left out, so it can never
 /// raise a notice. Errors: [`DriftError`] for a bad id or a failed write.
@@ -262,9 +330,10 @@ pub fn write_launch_record(
     servers: &[(String, PathBuf)],
     probe: impl Fn(&Path) -> Option<String>,
 ) -> Result<LaunchRecord, DriftError> {
-    let path = record_path(dir, session_id)?;
+    record_path(dir, session_id, None)?;
     let record = LaunchRecord {
         session_id: session_id.to_owned(),
+        session_ids: vec![session_id.to_owned()],
         session_name,
         claude,
         servers: servers
@@ -278,39 +347,24 @@ pub fn write_launch_record(
             })
             .collect(),
     };
-    let io = |path: &Path| {
-        let path = path.to_path_buf();
-        move |source| DriftError::Io { path, source }
-    };
-    std::fs::create_dir_all(dir).map_err(io(dir))?;
-    let body = serde_json::to_vec_pretty(&record)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, body).map_err(io(&tmp))?;
-    std::fs::rename(&tmp, &path).map_err(io(&path))?;
+    save(dir, &record)?;
     Ok(record)
 }
 
-/// `session_id`'s record. `Ok(None)` when absent or unparseable (a corrupt
-/// record is no record, never a notice).
+/// The record for `claude`'s file, `Ok(None)` when absent or unparseable (a
+/// corrupt record is no record, never a notice).
 ///
 /// Test: `a_corrupt_record_reads_as_no_record`.
-pub fn load_record(dir: &Path, session_id: &str) -> Result<Option<LaunchRecord>, DriftError> {
-    let path = record_path(dir, session_id)?;
+pub fn load_record(
+    dir: &Path,
+    session_id: &str,
+    claude: Option<&ClaudeIdentity>,
+) -> Result<Option<LaunchRecord>, DriftError> {
+    let path = record_path(dir, session_id, claude)?;
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(serde_json::from_str(&text).ok()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(DriftError::Io { path, source }),
-    }
-}
-
-/// Remove `session_id`'s record; an absent one is not an error.
-pub fn remove_record(dir: &Path, session_id: &str) -> Result<(), DriftError> {
-    let path = record_path(dir, session_id)?;
-    match std::fs::remove_file(&path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(DriftError::Io { path, source: e })
-        }
-        _ => Ok(()),
     }
 }
 
@@ -329,6 +383,64 @@ pub fn load_records(dir: &Path) -> Vec<LaunchRecord> {
     out
 }
 
+/// The existing record that covers this call, if any.
+///
+/// What: `claude`'s own record first. Then a record naming `session_id`: with
+/// no `claude` identity now, any such record (#12715 H3: an unidentified call
+/// never replaces one); with one, a record that had none (adopted). A record
+/// naming the session under ANOTHER `claude` is a restart, not a match.
+fn find_record(
+    dir: &Path,
+    session_id: &str,
+    claude: Option<&ClaudeIdentity>,
+) -> Result<Option<LaunchRecord>, DriftError> {
+    if let Some(c) = claude
+        && let Some(record) = load_record(dir, session_id, Some(c))?
+    {
+        return Ok(Some(record));
+    }
+    Ok(load_records(dir)
+        .into_iter()
+        .find(|r| r.names(session_id) && (claude.is_none() || r.claude.is_none())))
+}
+
+/// The record covering this call, written fresh only when none exists.
+///
+/// What: an existing record gains `session_id`, and a record without a
+/// `claude` identity is adopted by `claude` (its session-keyed file removed).
+/// Returns the record and whether it was just written.
+/// Test: `clear_keeps_the_launch_version`,
+/// `an_unidentified_claude_never_replaces_the_record`.
+pub fn ensure_record(
+    dir: &Path,
+    session_id: &str,
+    session_name: Option<String>,
+    claude: Option<ClaudeIdentity>,
+    servers: impl FnOnce() -> Vec<(String, PathBuf)>,
+    probe: impl Fn(&Path) -> Option<String>,
+) -> Result<(LaunchRecord, bool), DriftError> {
+    let Some(mut record) = find_record(dir, session_id, claude.as_ref())? else {
+        let record = write_launch_record(dir, session_id, session_name, claude, &servers(), probe)?;
+        return Ok((record, true));
+    };
+    let mut dirty = false;
+    if !record.names(session_id) {
+        record.session_ids.push(session_id.to_owned());
+        dirty = true;
+    }
+    if record.claude.is_none() && claude.is_some() {
+        let old = record_path(dir, &record.session_id, None)?;
+        record.claude = claude;
+        save(dir, &record)?;
+        let _ = std::fs::remove_file(old);
+        return Ok((record, false));
+    }
+    if dirty {
+        save(dir, &record)?;
+    }
+    Ok((record, false))
+}
+
 /// Whether `running` is a strictly older version than `installed`. `false`
 /// when either does not parse.
 pub fn is_older(running: &str, installed: &str) -> bool {
@@ -343,35 +455,50 @@ pub fn is_older(running: &str, installed: &str) -> bool {
 
 /// The servers in `record` whose installed binary now reports a newer version.
 ///
-/// What: `probe` is called once per recorded server; an unreadable installed
-/// version is no drift.
+/// What: `probe` reads the installed version; an unreadable one is no drift.
+/// `refreshed` says whether the server's running process started from the
+/// binary installed now; such a server's recorded version is raised to the
+/// installed one and it is no drift. Returns the drifts and whether `record`
+/// changed.
 /// Test: `a_binary_replaced_under_a_running_server_is_reported`,
-/// `equal_versions_raise_no_notice_and_no_row`.
-pub fn drifts(record: &LaunchRecord, probe: impl Fn(&Path) -> Option<String>) -> Vec<Drift> {
-    record
-        .servers
-        .iter()
-        .filter_map(|s| {
-            let installed = probe(&s.binary)?;
-            is_older(&s.version, &installed).then(|| Drift {
-                session_id: record.session_id.clone(),
-                session_name: record.session_name.clone(),
-                server: s.name.clone(),
-                running: s.version.clone(),
-                installed,
-            })
-        })
-        .collect()
+/// `a_reconnected_server_clears_the_notice_and_the_row`,
+/// `a_server_process_that_cannot_be_found_keeps_its_notice`.
+pub fn check_record(
+    record: &mut LaunchRecord,
+    probe: impl Fn(&Path) -> Option<String>,
+    refreshed: impl Fn(Option<&ClaudeIdentity>, &LaunchedServer) -> bool,
+) -> (Vec<Drift>, bool) {
+    let claude = record.claude;
+    let mut changed = false;
+    let mut found = Vec::new();
+    for server in &mut record.servers {
+        let Some(installed) = probe(&server.binary) else {
+            continue;
+        };
+        if !is_older(&server.version, &installed) {
+            continue;
+        }
+        // #12715 (H1): a Reconnect runs the installed binary; the record follows.
+        if refreshed(claude.as_ref(), server) {
+            server.version = installed;
+            changed = true;
+            continue;
+        }
+        found.push(Drift {
+            session_id: record.session_id.clone(),
+            session_name: record.session_name.clone(),
+            server: server.name.clone(),
+            running: server.version.clone(),
+            installed,
+        });
+    }
+    (found, changed)
 }
 
-/// One prompt's check: compare against this `claude`'s launch record, or
-/// write that record when there is none yet.
+/// One prompt's check against the record covering this session.
 ///
-/// Why: the record must describe the `claude` process whose servers are
-/// running. A record from another process (a restart reusing the session id)
-/// or no record at all is replaced by a fresh launch record and raises nothing.
-/// What: `Ok(drifts)` against a matching record; `Ok(vec![])` after recording.
-/// `servers` is only called when a record is written.
+/// What: [`ensure_record`]; a record written just now raises nothing.
+/// Otherwise [`check_record`], saving a refreshed version.
 /// Test: `a_binary_replaced_under_a_running_server_is_reported`,
 /// `a_record_from_another_claude_is_replaced_not_compared`.
 pub fn on_prompt(
@@ -381,32 +508,107 @@ pub fn on_prompt(
     claude: Option<ClaudeIdentity>,
     servers: impl FnOnce() -> Vec<(String, PathBuf)>,
     probe: impl Fn(&Path) -> Option<String>,
+    refreshed: impl Fn(Option<&ClaudeIdentity>, &LaunchedServer) -> bool,
 ) -> Result<Vec<Drift>, DriftError> {
-    match load_record(dir, session_id)? {
-        Some(record) if record.claude == claude => Ok(drifts(&record, probe)),
-        _ => {
-            write_launch_record(dir, session_id, session_name, claude, &servers(), probe)?;
-            Ok(Vec::new())
+    let (mut record, created) =
+        ensure_record(dir, session_id, session_name, claude, servers, &probe)?;
+    if created {
+        return Ok(Vec::new());
+    }
+    let (found, changed) = check_record(&mut record, &probe, refreshed);
+    if changed {
+        save(dir, &record)?;
+    }
+    Ok(found)
+}
+
+/// `SessionEnd`: remove the record covering this session, except on `/clear`,
+/// which keeps the same servers running (#12715 H2).
+///
+/// Test: `clear_keeps_the_launch_version`.
+pub fn end_session(
+    dir: &Path,
+    session_id: &str,
+    claude: Option<ClaudeIdentity>,
+    reason: Option<&str>,
+) -> Result<(), DriftError> {
+    if reason == Some("clear") {
+        return Ok(());
+    }
+    let Some(record) = find_record(dir, session_id, claude.as_ref())? else {
+        return Ok(());
+    };
+    let path = record_path(dir, &record.session_id, record.claude.as_ref())?;
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(DriftError::Io { path, source: e })
         }
+        _ => Ok(()),
     }
 }
 
 /// Drifts across every record whose `claude` is still running, for
-/// `tm doctor`.
+/// `tm doctor`; read-only.
 ///
-/// What: a record with no `claude` identity, or one `is_live` rejects, is
-/// skipped — its servers cannot be shown to still run.
-/// Test: `doctor_skips_a_record_whose_claude_is_gone`.
+/// Test: `doctor_skips_a_record_whose_claude_is_gone`,
+/// `a_reconnected_server_clears_the_notice_and_the_row`.
 pub fn live_drifts(
     dir: &Path,
     is_live: impl Fn(&ClaudeIdentity) -> bool,
     probe: impl Fn(&Path) -> Option<String>,
+    refreshed: impl Fn(Option<&ClaudeIdentity>, &LaunchedServer) -> bool,
 ) -> Vec<Drift> {
     load_records(dir)
-        .iter()
+        .into_iter()
         .filter(|r| r.claude.as_ref().is_some_and(&is_live))
-        .flat_map(|r| drifts(r, &probe))
+        .flat_map(|mut r| check_record(&mut r, &probe, &refreshed).0)
         .collect()
+}
+
+/// Whether `server`'s process under `claude` provably runs the installed
+/// binary: every matching child started at or after the binary's mtime,
+/// less [`START_TIME_SLACK_SECS`].
+///
+/// What: `false` — keep the notice — with no `claude`, an unreadable mtime,
+/// or no matching child process. A child matches when one of its first two
+/// argv words is the binary's path or basename (a script server runs as
+/// `sh <path>`).
+/// Test: `an_unfound_server_process_is_not_refreshed`; end to end in
+/// `tests/tm_hook_mcp_drift_12715.rs`.
+pub fn running_from_installed(claude: Option<&ClaudeIdentity>, server: &LaunchedServer) -> bool {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let Some(c) = claude else {
+        return false;
+    };
+    let Some(mtime) = std::fs::metadata(&server.binary)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+    else {
+        return false;
+    };
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+    );
+    let base = server.binary.file_name();
+    let starts: Vec<u64> = sys
+        .processes()
+        .values()
+        .filter(|p| p.parent().map(|pp| pp.as_u32()) == Some(c.pid))
+        .filter(|p| {
+            p.cmd().iter().take(2).any(|a| {
+                let arg = Path::new(a);
+                arg == server.binary || (arg.file_name().is_some() && arg.file_name() == base)
+            })
+        })
+        .map(|p| p.start_time())
+        .collect();
+    // #12715: sysinfo's start time can read up to 1 s early (truncated boot time).
+    !starts.is_empty() && starts.iter().all(|s| s + START_TIME_SLACK_SECS >= mtime)
 }
 
 /// The `PATH` a hook resolves server commands against.

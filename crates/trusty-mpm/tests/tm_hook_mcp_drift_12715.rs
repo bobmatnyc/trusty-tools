@@ -3,26 +3,32 @@
 //! Why: only the built binary proves the prompt hook records the launch
 //! version, re-probes the installed binary on the next prompt, and tells the
 //! session when the binary was replaced under its running server.
-//! What: a scratch `$HOME`, a `CLAUDE_CONFIG_DIR` whose `.claude.json` names a
-//! `trusty-browser` stdio server, and a fake `trusty-fake-mcp` on `PATH` whose
-//! `--version` the test replaces between two `tm hook --turn-task` prompts.
+//! What: a scratch `$HOME`, a `.claude.json` naming a `trusty-browser` stdio
+//! server, and a fake `trusty-fake-mcp` on `PATH` whose `--version` the test
+//! replaces between `tm hook --turn-task` prompts. The fix-round tests (H1-H4)
+//! run the hooks under a fake `claude` — `/bin/bash` linked as `claude` — so
+//! the hook identifies its `claude` and the fake server is that `claude`'s child.
 //! Test: `cargo test -p trusty-mpm --test integration tm_hook_mcp_drift_12715::`.
 
 use crate::common;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
+
+/// The `--version`/`serve` body of a fake server reporting `version`.
+fn server_script(version: &str) -> String {
+    format!(
+        "#!/bin/sh\nif [ \"$1\" = serve ]; then i=0; while [ $i -lt 120 ]; do sleep 1; \
+         i=$((i+1)); done; exit 0; fi\necho 'trusty-browser-mcp {version}'\n"
+    )
+}
 
 /// Install (by rename) a `trusty-fake-mcp` whose `--version` prints `version`.
 fn install(bin: &Path, version: &str) {
     use std::os::unix::fs::PermissionsExt as _;
     let tmp = bin.join(".new");
-    std::fs::write(
-        &tmp,
-        format!("#!/bin/sh\necho 'trusty-browser-mcp {version}'\n"),
-    )
-    .expect("write fake server");
+    std::fs::write(&tmp, server_script(version)).expect("write fake server");
     std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     std::fs::rename(&tmp, bin.join("trusty-fake-mcp")).expect("rename");
 }
@@ -55,46 +61,123 @@ fn fixture() -> Fixture {
     }
 }
 
-/// One prompt through `tm hook --turn-task`; returns stdout. Asserts exit 0.
-fn prompt(f: &Fixture) -> String {
-    let path = format!(
+/// `PATH` with the fixture's bin dir first.
+fn path_env(f: &Fixture) -> String {
+    format!(
         "{}:{}",
         f.bin.display(),
         std::env::var("PATH").unwrap_or_default()
-    );
-    let mut cmd = common::tm_command_in(f.home.path());
-    cmd.args(["hook", "--turn-task"])
-        .current_dir(&f.project)
-        .env("PATH", path)
-        .env("CLAUDE_CONFIG_DIR", &f.config)
+    )
+}
+
+/// Apply the hook environment to `cmd`; `config` false leaves
+/// `CLAUDE_CONFIG_DIR` unset.
+fn hook_env<'a>(cmd: &'a mut Command, f: &Fixture, config: bool) -> &'a mut Command {
+    common::isolate_spawned_tm(cmd, f.home.path());
+    cmd.current_dir(&f.project)
+        .env("PATH", path_env(f))
         .env("CLAUDE_PROJECT_DIR", &f.project)
+        .env("TRUSTY_MPM_SOCKET", f.home.path().join("no-daemon.sock"))
+        .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("TRUSTY_MPM_CONFIG_DIR")
         .env_remove("TMUX_PANE")
         .env_remove("DATG_SESSION")
         .env_remove("DBATG_SESSION")
         .env_remove("TRUSTY_MPM_DISABLE_HOOKS")
         .env_remove("CLAUDE_MPM_SUB_AGENT");
+    if config {
+        cmd.env("CLAUDE_CONFIG_DIR", &f.config);
+    }
+    cmd
+}
+
+/// A `UserPromptSubmit` payload for `session`.
+fn prompt_payload(f: &Fixture, session: &str) -> serde_json::Value {
+    serde_json::json!({
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": session,
+        "cwd": f.project,
+        "prompt": "open a tab",
+    })
+}
+
+/// One prompt through `tm hook --turn-task`, not under a `claude`; stdout.
+fn prompt_with(f: &Fixture, session: &str, config: bool) -> String {
+    let mut cmd = common::tm_command_in(f.home.path());
+    hook_env(&mut cmd, f, config).args(["hook", "--turn-task"]);
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn `tm hook --turn-task`");
-    let payload = serde_json::json!({
-        "hook_event_name": "UserPromptSubmit",
-        "session_id": "s-12715",
-        "cwd": f.project,
-        "prompt": "open a tab",
-    });
     child
         .stdin
         .take()
         .expect("stdin")
-        .write_all(payload.to_string().as_bytes())
+        .write_all(prompt_payload(f, session).to_string().as_bytes())
         .expect("write stdin");
     let out = child.wait_with_output().expect("wait");
     assert!(out.status.success(), "the hook exits 0: {out:?}");
     String::from_utf8(out.stdout).expect("utf-8 stdout")
+}
+
+fn prompt(f: &Fixture) -> String {
+    prompt_with(f, "s-12715", true)
+}
+
+/// Run `script` (bash) under a fake `claude` process. `$TM` is the tm binary,
+/// `$BIN` the fake server dir, `$P` a dir of payload files the caller wrote,
+/// `$OUT` where the script writes outputs. Returns `$OUT`.
+fn under_claude(f: &Fixture, payloads: &[(&str, serde_json::Value)], script: &str) -> PathBuf {
+    let dir = f.home.path().join("fake-claude");
+    let out = f.home.path().join("out");
+    let p = f.home.path().join("payloads");
+    for d in [&dir, &out, &p] {
+        std::fs::create_dir_all(d).expect("mkdir");
+    }
+    let claude = dir.join("claude");
+    std::os::unix::fs::symlink("/bin/bash", &claude).expect("symlink /bin/bash");
+    for (name, payload) in payloads {
+        std::fs::write(p.join(name), payload.to_string()).expect("payload");
+    }
+    let body = format!("{script}\nfor s in $SERVERS; do kill $s 2>/dev/null; done\nexit 0\n");
+    let script_file = f.home.path().join("run.sh");
+    std::fs::write(&script_file, body).expect("script");
+    let mut cmd = Command::new(&claude);
+    hook_env(&mut cmd, f, true)
+        .arg(&script_file)
+        .env("TM", common::tm_bin())
+        .env("BIN", &f.bin)
+        .env("P", &p)
+        .env("OUT", &out);
+    let status = cmd.status().expect("run fake claude");
+    assert!(status.success(), "fake claude exits 0");
+    out
+}
+
+/// The notice text in a hook's stdout, `None` when it printed nothing.
+fn notice(stdout: &str) -> Option<String> {
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let out: serde_json::Value =
+        serde_json::from_str(trimmed).unwrap_or_else(|e| panic!("{e}: {stdout:?}"));
+    out["systemMessage"].as_str().map(str::to_owned)
+}
+
+fn read(out: &Path, name: &str) -> String {
+    std::fs::read_to_string(out.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// Bash that installs `version` over the fake server with a fresh mtime, as
+/// `cargo install` does.
+fn reinstall_sh(version: &str) -> String {
+    format!(
+        "cp \"$P/server-{version}\" \"$BIN/.up\" && chmod 755 \"$BIN/.up\" \
+         && mv \"$BIN/.up\" \"$BIN/trusty-fake-mcp\""
+    )
 }
 
 #[test]
@@ -102,16 +185,14 @@ fn a_server_older_than_the_installed_binary_gets_a_notice_at_the_next_prompt() {
     let f = fixture();
     install(&f.bin, "0.7.0");
     assert_eq!(prompt(&f).trim(), "", "the launch prompt only records");
-    let record = f
+    let records = f
         .home
         .path()
-        .join(".trusty-tools/trusty-mpm/mcp-launch-versions/s-12715.json");
-    assert!(record.is_file(), "launch record at {}", record.display());
+        .join(".trusty-tools/trusty-mpm/mcp-launch-versions");
+    assert!(records.is_dir(), "launch records at {}", records.display());
     install(&f.bin, "0.11.0");
     let stdout = prompt(&f);
-    let out: serde_json::Value =
-        serde_json::from_str(stdout.trim()).unwrap_or_else(|e| panic!("{e}: {stdout:?}"));
-    let text = out["systemMessage"].as_str().expect("systemMessage");
+    let text = notice(&stdout).expect("a notice");
     for needle in [
         "trusty-browser",
         "running 0.7.0",
@@ -120,6 +201,7 @@ fn a_server_older_than_the_installed_binary_gets_a_notice_at_the_next_prompt() {
     ] {
         assert!(text.contains(needle), "notice lacks {needle}: {text}");
     }
+    let out: serde_json::Value = serde_json::from_str(stdout.trim()).expect("json");
     assert_eq!(out["hookSpecificOutput"]["additionalContext"], text);
 }
 
@@ -130,4 +212,103 @@ fn equal_versions_get_no_notice() {
     assert_eq!(prompt(&f).trim(), "");
     install(&f.bin, "0.11.0");
     assert_eq!(prompt(&f).trim(), "", "same version, no notice");
+}
+
+/// Write the fake server body for `version` where [`reinstall_sh`] reads it.
+fn stage(f: &Fixture, version: &str) {
+    let p = f.home.path().join("payloads");
+    std::fs::create_dir_all(&p).expect("mkdir");
+    std::fs::write(p.join(format!("server-{version}")), server_script(version)).expect("stage");
+}
+
+// #12715 H1: after the server reconnects (a new process from the installed
+// binary), the notice clears.
+#[test]
+fn a_reconnected_server_clears_the_notice() {
+    let f = fixture();
+    install(&f.bin, "0.7.0");
+    stage(&f, "0.11.0");
+    let a = prompt_payload(&f, "s-h1");
+    let script = format!(
+        "SERVERS=\n\"$BIN/trusty-fake-mcp\" serve & SERVERS=\"$SERVERS $!\"\nsleep 1\n\
+         \"$TM\" hook --turn-task < \"$P/a\" > \"$OUT/1\"\nsleep 2\n{up}\n\
+         \"$TM\" hook --turn-task < \"$P/a\" > \"$OUT/2\"\n\
+         for s in $SERVERS; do kill $s; wait $s 2>/dev/null; done\nsleep 2\n\
+         \"$BIN/trusty-fake-mcp\" serve & SERVERS=\"$!\"\nsleep 1\n\
+         \"$TM\" hook --turn-task < \"$P/a\" > \"$OUT/3\"",
+        up = reinstall_sh("0.11.0")
+    );
+    let out = under_claude(&f, &[("a", a)], &script);
+    assert_eq!(notice(&read(&out, "1")), None, "launch");
+    let stale = notice(&read(&out, "2")).expect("stale before the reconnect");
+    assert!(stale.contains("running 0.7.0"), "{stale}");
+    assert_eq!(notice(&read(&out, "3")), None, "reconnected: no notice");
+}
+
+// #12715 H2: `/clear` (SessionEnd reason clear, then a new session id on the
+// same `claude`) keeps the launch version of the servers still running.
+#[test]
+fn clear_keeps_the_launch_version_of_the_running_server() {
+    let f = fixture();
+    install(&f.bin, "0.7.0");
+    stage(&f, "0.11.0");
+    let a = prompt_payload(&f, "s-h2a");
+    let b = prompt_payload(&f, "s-h2b");
+    let end = serde_json::json!({"hook_event_name": "SessionEnd", "session_id": "s-h2a",
+        "reason": "clear", "cwd": f.project});
+    let start = serde_json::json!({"hook_event_name": "SessionStart", "session_id": "s-h2b",
+        "source": "clear", "cwd": f.project});
+    let script = format!(
+        "\"$TM\" hook --turn-task < \"$P/a\" > \"$OUT/1\"\n{up}\n\
+         \"$TM\" --url http://127.0.0.1:1 hook < \"$P/end\" > /dev/null 2>&1\n\
+         \"$TM\" --url http://127.0.0.1:1 hook < \"$P/start\" > /dev/null 2>&1\n\
+         \"$TM\" hook --turn-task < \"$P/b\" > \"$OUT/2\"",
+        up = reinstall_sh("0.11.0")
+    );
+    let out = under_claude(
+        &f,
+        &[("a", a), ("b", b), ("end", end), ("start", start)],
+        &script,
+    );
+    assert_eq!(notice(&read(&out, "1")), None, "launch");
+    let after = notice(&read(&out, "2")).expect("stale after /clear");
+    assert!(after.contains("running 0.7.0"), "{after}");
+}
+
+// #12715 H3: a prompt whose `claude` cannot be identified keeps the record
+// and still reports the stale server.
+#[test]
+fn an_unidentified_claude_keeps_the_record_and_the_notice() {
+    let f = fixture();
+    install(&f.bin, "0.7.0");
+    let a = prompt_payload(&f, "s-h3");
+    let out = under_claude(
+        &f,
+        &[("a", a)],
+        "\"$TM\" hook --turn-task < \"$P/a\" > \"$OUT/1\"",
+    );
+    assert_eq!(notice(&read(&out, "1")), None, "launch under claude");
+    install(&f.bin, "0.11.0");
+    let text = notice(&prompt_with(&f, "s-h3", true)).expect("not hidden");
+    assert!(text.contains("running 0.7.0"), "{text}");
+}
+
+// #12715 H4: with CLAUDE_CONFIG_DIR unset, `$HOME/.claude.json` and its
+// `projects[cwd].mcpServers` are read.
+#[test]
+fn the_default_claude_json_is_read_when_claude_config_dir_is_unset() {
+    let f = fixture();
+    install(&f.bin, "0.7.0");
+    let entry = serde_json::json!({"type": "stdio", "command": "trusty-fake-mcp"});
+    let mut config = serde_json::json!({"mcpServers": {"trusty-top": entry}});
+    config["projects"] = serde_json::json!({});
+    config["projects"][f.project.to_string_lossy().as_ref()] =
+        serde_json::json!({"mcpServers": {"trusty-local": entry}});
+    std::fs::write(f.home.path().join(".claude.json"), config.to_string()).expect("write");
+    assert_eq!(prompt_with(&f, "s-h4", false).trim(), "", "launch");
+    install(&f.bin, "0.11.0");
+    let text = notice(&prompt_with(&f, "s-h4", false)).expect("a notice");
+    for needle in ["`trusty-top`", "`trusty-local`"] {
+        assert!(text.contains(needle), "notice lacks {needle}: {text}");
+    }
 }
