@@ -1,335 +1,325 @@
-//! Project-context ingestion — load `CLAUDE.md` for prompt injection (#1033).
+//! Project-context ingestion — load the `CLAUDE.md` hierarchy for prompt
+//! injection (#1033, #12707).
 //!
 //! Why: A Claude-Code-compatible harness must give the PM and every sub-agent
-//! the same project-specific rules a human Claude Code session would see — the
-//! `CLAUDE.md` at the project root. The parity prompt assembler (#1032) already
-//! accepts a verbatim project-context section; this module is the missing piece
-//! that *reads* that section off disk, bounds its size so a runaway file cannot
-//! blow the model's context budget, and degrades gracefully when no file exists.
-//! What: [`load_project_context`] walks the project root for `CLAUDE.md` (and,
-//! when present, the nested `.claude/CLAUDE.md` Claude-Code convention), reads
-//! the first one found, caps it at [`MAX_CONTEXT_BYTES`], and — on truncation —
-//! appends a provenance note so the model knows the context was clipped. A
-//! missing file yields `None`, never an error.
-//! Test: `project_context::tests` cover present/oversized/missing/positioning.
+//! the same instructions a human Claude Code session sees. Claude Code loads
+//! the user file `~/.claude/CLAUDE.md` and every `CLAUDE.md` from the
+//! filesystem root down to the working directory, concatenated so the closer
+//! file comes later and wins. The parity prompt assembler (#1032) accepts one
+//! verbatim project-context section; this module builds it.
+//! What: [`load_project_context`] collects the layers in Claude Code order
+//! (user, then each ancestor directory outer to inner, then the project
+//! directory), reads them, and renders one string with a `Contents of <path>`
+//! header per file. The project directory's files are never truncated. A total
+//! budget ([`MAX_CONTEXT_BYTES`]) guards against a runaway user or parent file:
+//! over budget, the user file and the outermost parents are cut first, and each
+//! cut emits a `tracing::warn!` naming the file plus a note in the text.
+//! A missing file yields no layer, never an error.
+//! Test: `project_context::tests`.
+//!
+//! Semantics source: `docs/design/trusty-code/tui/state-and-session.md`
+//! ("Memory files") and the Claude Code row of
+//! `docs/research/trusty-code-harness-compatibility-study-2026-09-14.md` §4;
+//! the nested-worktree rule follows trusty-mpm's measured note in
+//! `crates/trusty-mpm/src/core/ancestor_claude_md.rs::nested_worktree_owner`.
+//! Not implemented here: `CLAUDE.local.md`, `@path` imports, `.claude/rules/`,
+//! the managed-policy file, and on-demand subdirectory files.
 //!
 //! [`load_project_context`]: crate::project_context::load_project_context
 //! [`MAX_CONTEXT_BYTES`]: crate::project_context::MAX_CONTEXT_BYTES
 
+mod worktree;
+
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// Maximum number of bytes of `CLAUDE.md` content injected into a prompt.
+/// Total byte budget for the user and parent-directory layers combined with
+/// the project layer.
 ///
-/// Why: `CLAUDE.md` can grow without bound (this very repo's is tens of KB).
-/// Injecting it whole would dominate the model's context window and inflate
-/// per-call cost. 16 KiB is a generous budget for project rules while keeping
-/// the injected surface bounded and comparable across runs.
-/// What: 16 * 1024 bytes. Content longer than this is truncated on a UTF-8
-/// boundary and annotated (see [`truncate_with_note`]).
-/// Test: `oversized_context_is_truncated_with_note`.
-pub const MAX_CONTEXT_BYTES: usize = 16 * 1024;
+/// Why: A stray multi-megabyte `CLAUDE.md` in `$HOME` or `/` would otherwise
+/// be prepended to every turn. #12707: the budget no longer cuts the project
+/// file, which the old 16 KiB cap truncated.
+/// What: 128 KiB. Project-directory files count against it but are kept whole;
+/// the remainder is filled innermost parent first, then outward, then the user
+/// file.
+/// Test: `over_budget_warning_names_the_truncated_file`,
+/// `project_file_over_16_kib_is_kept_whole`.
+pub const MAX_CONTEXT_BYTES: usize = 128 * 1024;
 
-/// Canonical filename for Claude-Code project context.
-///
-/// Why: Centralises the magic string so the root and nested lookups agree.
-/// What: The literal `"CLAUDE.md"`.
-/// Test: Exercised by every loader test.
+/// Canonical filename for Claude-Code memory files.
 const CLAUDE_MD: &str = "CLAUDE.md";
 
-/// Load the project's `CLAUDE.md` context, size-capped and provenance-annotated.
-///
-/// Why: The PM and sub-agents must see the project's own rules; this is the
-/// single entry point the `run-task` handler and the in-process runner use to
-/// obtain the verbatim context section for `assemble_system_prompt`.
-/// What: Resolves the first existing of `<root>/CLAUDE.md` then
-/// `<root>/.claude/CLAUDE.md`; reads it; returns `Some(content)` capped at
-/// [`MAX_CONTEXT_BYTES`] (with a truncation note appended when clipped). Returns
-/// `None` when no file exists or the file cannot be read (absence is not an
-/// error — a project simply may not define project context).
-/// Test: `loads_root_claude_md`, `loads_nested_claude_md`,
-/// `missing_file_returns_none`, `oversized_context_is_truncated_with_note`.
-pub fn load_project_context(project_root: &Path) -> Option<String> {
-    let path = locate_claude_md(project_root)?;
-    // A read failure (permissions, races) is treated as "no context" rather than
-    // a hard error: the harness must still run with just the BASE + agent prompt.
-    let raw = std::fs::read_to_string(&path).ok()?;
-    Some(truncate_with_note(&raw, MAX_CONTEXT_BYTES))
+/// Where a loaded memory file sits in the hierarchy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerScope {
+    /// `~/.claude/CLAUDE.md` — the user's instructions for all projects.
+    User,
+    /// A `CLAUDE.md` (or `.claude/CLAUDE.md`) in a directory above the project.
+    Parent,
+    /// A file in the project directory itself; never truncated.
+    Project,
 }
 
-/// Locate the project `CLAUDE.md`, preferring the root then a nested copy.
-///
-/// Why: Claude Code reads a root `CLAUDE.md`; some projects nest it under
-/// `.claude/`. Checking the root first matches what a human session sees
-/// without forcing a particular layout. #5426 adds the nested
-/// `.trusty-code/CLAUDE.md` ahead of `.claude/CLAUDE.md` so a project can hold
-/// its context entirely inside Trusty Code's own directory.
-/// What: `<root>/CLAUDE.md` if it exists; otherwise
-/// [`crate::paths::resolve_project_entry`] for `CLAUDE.md` as a file, which
-/// walks `.trusty-code/` → `.claude/` → `.open-mpm/`. `None` when none exists.
-/// Test: `loads_root_claude_md`, `loads_nested_claude_md`,
-/// `loads_trusty_code_claude_md`, `missing_file_returns_none`.
-fn locate_claude_md(project_root: &Path) -> Option<PathBuf> {
-    let root = project_root.join(CLAUDE_MD);
-    if root.is_file() {
-        return Some(root);
+impl LayerScope {
+    /// The label rendered in the `Contents of <path> (<label>)` header.
+    fn label(self) -> &'static str {
+        match self {
+            LayerScope::User => "user instructions for all projects",
+            LayerScope::Parent => "parent-directory instructions",
+            LayerScope::Project => "project instructions",
+        }
     }
-    // #5426: one resolver for every nested project-config lookup.
+}
+
+/// One memory file as it will be injected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextLayer {
+    /// The file the content came from.
+    pub path: PathBuf,
+    /// Its place in the hierarchy.
+    pub scope: LayerScope,
+    /// The injected text, possibly truncated or replaced by an omission note.
+    pub content: String,
+}
+
+/// The loaded hierarchy plus every budget warning it produced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectContext {
+    /// Layers in injection order: user, parents outer to inner, project.
+    pub layers: Vec<ContextLayer>,
+    /// One human-readable line per truncated or dropped file, naming the path.
+    pub warnings: Vec<String>,
+}
+
+impl ProjectContext {
+    /// Render the layers as one prompt section; `None` when nothing loaded.
+    ///
+    /// What: each layer as `Contents of <path> (<scope>):` + blank line + body,
+    /// layers joined by a blank line, in load order.
+    /// Test: `user_parent_and_project_files_load_in_order`.
+    pub fn render(&self) -> Option<String> {
+        if self.layers.is_empty() {
+            return None;
+        }
+        let parts: Vec<String> = self
+            .layers
+            .iter()
+            .map(|l| {
+                format!(
+                    "Contents of {} ({}):\n\n{}",
+                    l.path.display(),
+                    l.scope.label(),
+                    l.content
+                )
+            })
+            .collect();
+        Some(parts.join("\n\n"))
+    }
+}
+
+/// Inputs to [`load_project_context_with`], injectable for tests.
+#[derive(Debug, Clone)]
+pub struct LoadOptions {
+    /// The user's home directory; `None` skips the user layer.
+    pub home: Option<PathBuf>,
+    /// Highest directory the ancestor walk probes; `None` walks to `/`.
+    pub ceiling: Option<PathBuf>,
+    /// Total byte budget; see [`MAX_CONTEXT_BYTES`].
+    pub budget: usize,
+}
+
+impl LoadOptions {
+    /// The real home directory, no ceiling, and [`MAX_CONTEXT_BYTES`].
+    pub fn from_env() -> Self {
+        Self {
+            home: dirs::home_dir(),
+            ceiling: None,
+            budget: MAX_CONTEXT_BYTES,
+        }
+    }
+}
+
+/// Load the `CLAUDE.md` hierarchy for `project_root` as one prompt section.
+///
+/// Why: The single entry point the `run-task` handler and the task executor
+/// use to obtain the verbatim context section for `assemble_system_prompt`.
+/// What: [`load_project_context_with`] under [`LoadOptions::from_env`], then
+/// [`ProjectContext::render`]. `None` when no memory file exists.
+/// Test: `loaded_context_is_positioned_after_agent_prompt`.
+pub fn load_project_context(project_root: &Path) -> Option<String> {
+    load_project_context_with(project_root, &LoadOptions::from_env()).render()
+}
+
+/// Collect, read and budget every memory file for `project_root`.
+///
+/// Why: #12707 — tcode read one file and cut it at 16 KiB, so the user file,
+/// parent files and the tail of a large project file never reached the model.
+/// What: candidates in order — `<home>/.claude/CLAUDE.md`; for each ancestor
+/// of the project from the outermost down, `<dir>/CLAUDE.md` then
+/// `<dir>/.claude/CLAUDE.md`; then `<project>/CLAUDE.md` and the first of
+/// `.trusty-code/` → `.claude/` → `.open-mpm/` `CLAUDE.md` (#5426). A path is
+/// loaded once even when reachable twice (the user file under a project in
+/// `$HOME`). A linked worktree nested in its main checkout skips the checkout
+/// and the directories between, so it resolves like the checkout. Blank files
+/// add no layer; an unreadable file is skipped with a warning. Then
+/// [`apply_budget`].
+/// Test: `user_parent_and_project_files_load_in_order`,
+/// `worktree_resolves_like_main_checkout`,
+/// `user_file_is_loaded_once_when_project_is_under_home`.
+pub fn load_project_context_with(project_root: &Path, opts: &LoadOptions) -> ProjectContext {
+    let root = canonical(project_root);
+    let mut candidates: Vec<(PathBuf, LayerScope)> = Vec::new();
+
+    if let Some(home) = &opts.home {
+        candidates.push((
+            canonical(home).join(".claude").join(CLAUDE_MD),
+            LayerScope::User,
+        ));
+    }
+
+    // #12707: every ancestor, outer to inner, minus a nested worktree's checkout.
+    let skip = worktree::skipped_ancestors(&root);
+    let ceiling = opts.ceiling.as_deref().map(canonical);
+    let mut ancestors: Vec<&Path> = Vec::new();
+    let walk_from = (ceiling.as_deref() != Some(root.as_path())).then(|| root.ancestors().skip(1));
+    for dir in walk_from.into_iter().flatten() {
+        if !skip.iter().any(|s| s == dir) {
+            ancestors.push(dir);
+        }
+        if ceiling.as_deref() == Some(dir) {
+            break;
+        }
+    }
+    for dir in ancestors.into_iter().rev() {
+        candidates.push((dir.join(CLAUDE_MD), LayerScope::Parent));
+        candidates.push((dir.join(".claude").join(CLAUDE_MD), LayerScope::Parent));
+    }
+
+    candidates.push((root.join(CLAUDE_MD), LayerScope::Project));
+    // #5426: one resolver for the nested project slot.
     let nested =
-        crate::paths::resolve_project_entry(project_root, CLAUDE_MD, crate::paths::EntryKind::File);
-    (nested.source != crate::paths::ConfigSource::Default).then_some(nested.path)
+        crate::paths::resolve_project_entry(&root, CLAUDE_MD, crate::paths::EntryKind::File);
+    if nested.source != crate::paths::ConfigSource::Default {
+        candidates.push((nested.path, LayerScope::Project));
+    }
+
+    let mut ctx = ProjectContext::default();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    for (path, scope) in candidates {
+        if !path.is_file() || !seen.insert(canonical(&path)) {
+            continue;
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(content) if content.trim().is_empty() => {}
+            Ok(content) => ctx.layers.push(ContextLayer {
+                path,
+                scope,
+                content,
+            }),
+            Err(err) => warn(
+                &mut ctx.warnings,
+                format!("skipped unreadable {}: {err}", path.display()),
+            ),
+        }
+    }
+    apply_budget(&mut ctx, opts.budget);
+    ctx
+}
+
+/// Fit the non-project layers into what the project layer leaves of `budget`.
+///
+/// Why: #12707 — a runaway user or parent file must not swamp the prompt, and
+/// the project file must never be cut. The closer file wins, so the outer
+/// files are cut first.
+/// What: project layers are kept whole (a warning when they alone exceed the
+/// budget). The rest are visited innermost first; a layer that fits is kept,
+/// one that partly fits is truncated with a note, and one that does not fit is
+/// replaced by an omission note. Every cut warns with the file path.
+/// Test: `over_budget_warning_names_the_truncated_file`,
+/// `over_budget_user_file_is_dropped_first`.
+fn apply_budget(ctx: &mut ProjectContext, budget: usize) {
+    let project_bytes: usize = ctx
+        .layers
+        .iter()
+        .filter(|l| l.scope == LayerScope::Project)
+        .map(|l| l.content.len())
+        .sum();
+    if project_bytes > budget {
+        warn(
+            &mut ctx.warnings,
+            format!(
+                "project instructions are {project_bytes} bytes, over the {budget}-byte \
+                 budget; kept whole, every user and parent file dropped"
+            ),
+        );
+    }
+    let mut remaining = budget.saturating_sub(project_bytes);
+    for layer in ctx.layers.iter_mut().rev() {
+        if layer.scope == LayerScope::Project {
+            continue;
+        }
+        let total = layer.content.len();
+        if total <= remaining {
+            remaining -= total;
+            continue;
+        }
+        let path = layer.path.display().to_string();
+        if remaining > 0 {
+            layer.content = truncate_with_note(&layer.content, remaining, &path);
+            warn(
+                &mut ctx.warnings,
+                format!(
+                    "truncated {path} to {remaining} of {total} bytes: over the {budget}-byte instruction budget"
+                ),
+            );
+            remaining = 0;
+        } else {
+            layer.content = format!("[{path} omitted: over the {budget}-byte instruction budget]");
+            warn(
+                &mut ctx.warnings,
+                format!(
+                    "dropped {path} ({total} bytes): over the {budget}-byte instruction budget"
+                ),
+            );
+        }
+    }
+}
+
+/// Record a budget warning and log it, so it is visible in the run log.
+fn warn(warnings: &mut Vec<String>, message: String) {
+    tracing::warn!(target: "trusty_code::project_context", "{message}");
+    warnings.push(message);
+}
+
+/// `path` canonicalized, or unchanged when it cannot be (missing, denied).
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Truncate `content` to at most `max_bytes`, appending a provenance note when
 /// clipping occurs.
 ///
-/// Why: A bounded context must remain valid UTF-8 (the model receives a string,
-/// and slicing mid-codepoint would panic) and must tell the model it is reading
-/// a partial file so it does not assume the rules are complete.
-/// What: If `content` is within budget, returns it unchanged. Otherwise truncates
-/// at the largest UTF-8 char boundary `<= max_bytes`, then appends
-/// `"\n\n[CLAUDE.md truncated to N bytes of M total]"` where `N` is the kept byte
-/// count and `M` the original length.
+/// Why: A bounded layer must remain valid UTF-8 and must tell the model it is
+/// reading a partial file.
+/// What: Within budget, `content` unchanged. Otherwise cut at the largest
+/// UTF-8 char boundary `<= max_bytes` and append
+/// `"\n\n[<label> truncated to N bytes of M total]"`.
 /// Test: `oversized_context_is_truncated_with_note`,
 /// `within_budget_is_returned_verbatim`, `truncation_respects_utf8_boundary`.
-fn truncate_with_note(content: &str, max_bytes: usize) -> String {
+fn truncate_with_note(content: &str, max_bytes: usize, label: &str) -> String {
     if content.len() <= max_bytes {
         return content.to_string();
     }
-
-    // Find the largest char boundary at or below max_bytes so the slice is valid
-    // UTF-8 even when a multi-byte codepoint straddles the cap.
     let mut end = max_bytes;
     while end > 0 && !content.is_char_boundary(end) {
         end -= 1;
     }
-
     let kept = &content[..end];
     format!(
-        "{kept}\n\n[CLAUDE.md truncated to {end} bytes of {total} total]",
+        "{kept}\n\n[{label} truncated to {end} bytes of {total} total]",
         total = content.len()
     )
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A root `CLAUDE.md` is loaded and its content returned verbatim.
-    ///
-    /// Why: The common case — the PM must see the project's rules from the root
-    /// file exactly as written.
-    /// What: Write `<root>/CLAUDE.md`; assert `load_project_context` returns its
-    /// exact content.
-    /// Test: this test.
-    #[test]
-    fn loads_root_claude_md() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        std::fs::write(tmp.path().join("CLAUDE.md"), "PROJECT RULES: be concise.")
-            .expect("write CLAUDE.md");
-
-        let ctx = load_project_context(tmp.path()).expect("context loaded");
-        assert_eq!(ctx, "PROJECT RULES: be concise.");
-    }
-
-    /// A nested `.claude/CLAUDE.md` is loaded when no root file exists.
-    ///
-    /// Why: Some projects nest their context; the loader must find it too.
-    /// What: Write only `<root>/.claude/CLAUDE.md`; assert it is returned.
-    /// Test: this test.
-    #[test]
-    fn loads_nested_claude_md() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let nested = tmp.path().join(".claude");
-        std::fs::create_dir_all(&nested).expect("mkdir .claude");
-        std::fs::write(nested.join("CLAUDE.md"), "NESTED RULES").expect("write nested");
-
-        let ctx = load_project_context(tmp.path()).expect("nested context loaded");
-        assert_eq!(ctx, "NESTED RULES");
-    }
-
-    /// A nested `.trusty-code/CLAUDE.md` is loaded, and outranks `.claude/`.
-    ///
-    /// Why: #5426 — a project must be able to hold its context entirely inside
-    /// Trusty Code's own directory. On `origin/main` this fails: the loader
-    /// checked only `<root>/CLAUDE.md` and `<root>/.claude/CLAUDE.md`.
-    /// What: writes the `.trusty-code/` copy alone, then adds a `.claude/` one
-    /// and asserts the native copy still wins.
-    /// Test: this function IS the test.
-    #[test]
-    fn loads_trusty_code_claude_md() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let native = tmp.path().join(".trusty-code");
-        std::fs::create_dir_all(&native).expect("mkdir .trusty-code");
-        std::fs::write(native.join("CLAUDE.md"), "NATIVE RULES").expect("write native");
-
-        assert_eq!(
-            load_project_context(tmp.path()).expect("native context loaded"),
-            "NATIVE RULES"
-        );
-
-        let compat = tmp.path().join(".claude");
-        std::fs::create_dir_all(&compat).expect("mkdir .claude");
-        std::fs::write(compat.join("CLAUDE.md"), "COMPAT RULES").expect("write compat");
-
-        assert_eq!(
-            load_project_context(tmp.path()).expect("native context still wins"),
-            "NATIVE RULES"
-        );
-    }
-
-    /// The root file wins over a nested one when both exist.
-    ///
-    /// Why: Precedence must be deterministic; a human session reads the root.
-    /// What: Write both; assert the root content is returned.
-    /// Test: this test.
-    #[test]
-    fn root_takes_precedence_over_nested() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        std::fs::write(tmp.path().join("CLAUDE.md"), "ROOT").expect("write root");
-        let nested = tmp.path().join(".claude");
-        std::fs::create_dir_all(&nested).expect("mkdir .claude");
-        std::fs::write(nested.join("CLAUDE.md"), "NESTED").expect("write nested");
-
-        let ctx = load_project_context(tmp.path()).expect("loaded");
-        assert_eq!(ctx, "ROOT", "root CLAUDE.md must take precedence");
-    }
-
-    /// A project with no `CLAUDE.md` yields `None` (no error).
-    ///
-    /// Why: Absence must be handled gracefully — the harness still runs with just
-    /// the BASE + agent prompt.
-    /// What: Empty tempdir; assert `None`.
-    /// Test: this test.
-    #[test]
-    fn missing_file_returns_none() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        assert!(
-            load_project_context(tmp.path()).is_none(),
-            "missing CLAUDE.md must return None, not error"
-        );
-    }
-
-    /// Content within budget is returned verbatim (no note).
-    ///
-    /// Why: The truncation note must only appear when clipping actually happens.
-    /// What: A short file is returned byte-for-byte with no annotation.
-    /// Test: this test.
-    #[test]
-    fn within_budget_is_returned_verbatim() {
-        let small = "a".repeat(100);
-        let out = truncate_with_note(&small, MAX_CONTEXT_BYTES);
-        assert_eq!(out, small);
-        assert!(!out.contains("truncated"), "no note for in-budget content");
-    }
-
-    /// Oversized content is truncated and annotated with a provenance note.
-    ///
-    /// Why: A runaway `CLAUDE.md` must not blow the context budget, and the model
-    /// must know it received a partial file.
-    /// What: Build content larger than a tiny cap; assert the result is within the
-    /// cap-plus-note, that it carries the provenance note, and that the kept
-    /// prefix matches the original.
-    /// Test: this test.
-    #[test]
-    fn oversized_context_is_truncated_with_note() {
-        let content = "x".repeat(50);
-        let out = truncate_with_note(&content, 10);
-        assert!(
-            out.starts_with(&"x".repeat(10)),
-            "kept prefix must be the first 10 bytes"
-        );
-        assert!(
-            out.contains("[CLAUDE.md truncated to 10 bytes of 50 total]"),
-            "must carry the provenance note, got: {out}"
-        );
-    }
-
-    /// Truncation never splits a multi-byte UTF-8 codepoint.
-    ///
-    /// Why: Slicing a `&str` mid-codepoint panics; the cap must back off to a
-    /// char boundary so any content (incl. emoji / accented text) is safe.
-    /// What: Content of multi-byte chars truncated at a cap that lands mid-char;
-    /// assert the result is valid UTF-8 (it is, by construction) and the kept
-    /// length is `<= cap`.
-    /// Test: this test.
-    #[test]
-    fn truncation_respects_utf8_boundary() {
-        // "é" is 2 bytes in UTF-8; a cap of 5 lands mid-char on the 3rd "é".
-        let content = "é".repeat(10); // 20 bytes
-        let out = truncate_with_note(&content, 5);
-        // The kept portion before the note must be 4 bytes (two full "é"), not 5.
-        let note_start = out.find("\n\n[CLAUDE.md").expect("note present");
-        assert_eq!(&out[..note_start], "éé", "must back off to a char boundary");
-    }
-
-    /// Loaded context lands in the assembled prompt AFTER the agent prompt.
-    ///
-    /// Why: Parity-spec §2 fixes section order as BASE → agent prompt → project
-    /// context. This test ties `load_project_context` to `assemble_system_prompt`
-    /// to prove the injected context is positioned correctly (criterion d),
-    /// not merely present.
-    /// What: Build an `AgentConfig` with a distinctive agent-prompt marker; load a
-    /// project `CLAUDE.md` with its own marker; assemble; assert both markers are
-    /// present and the project marker appears strictly after the agent marker.
-    /// Test: this test.
-    #[test]
-    fn loaded_context_is_positioned_after_agent_prompt() {
-        use crate::agents::AgentConfig;
-        use crate::agents::config::{AgentInfo, SystemPrompt};
-        use crate::prompt::assemble_system_prompt;
-
-        let tmp = tempfile::tempdir().expect("tempdir");
-        std::fs::write(tmp.path().join("CLAUDE.md"), "PROJECT-CONTEXT-MARKER").expect("write");
-        let ctx = load_project_context(tmp.path()).expect("loaded");
-
-        let config = AgentConfig {
-            agent: AgentInfo {
-                name: "pm".into(),
-                ..Default::default()
-            },
-            system_prompt: SystemPrompt {
-                content: "AGENT-PROMPT-MARKER".into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-
-        let prompt = assemble_system_prompt(&config, Some(&ctx), None);
-        let agent_at = prompt
-            .find("AGENT-PROMPT-MARKER")
-            .expect("agent marker present");
-        let ctx_at = prompt
-            .find("PROJECT-CONTEXT-MARKER")
-            .expect("project context marker present");
-        assert!(
-            ctx_at > agent_at,
-            "project context must be positioned after the agent prompt"
-        );
-    }
-
-    /// `load_project_context` applies the byte cap end-to-end through the loader.
-    ///
-    /// Why: Guards the integration of file read + truncation, not just the helper.
-    /// What: Write a file larger than `MAX_CONTEXT_BYTES`; assert the loaded
-    /// context carries the truncation note and the kept body is within budget.
-    /// Test: this test.
-    #[test]
-    fn loader_enforces_byte_cap() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let big = "z".repeat(MAX_CONTEXT_BYTES + 4096);
-        std::fs::write(tmp.path().join("CLAUDE.md"), &big).expect("write big");
-
-        let ctx = load_project_context(tmp.path()).expect("loaded");
-        assert!(
-            ctx.contains("[CLAUDE.md truncated to"),
-            "oversized file must be truncated with a note"
-        );
-        let note_start = ctx.find("\n\n[CLAUDE.md").expect("note present");
-        assert!(
-            note_start <= MAX_CONTEXT_BYTES,
-            "kept body must be within the byte cap"
-        );
-    }
-}
+mod tests;

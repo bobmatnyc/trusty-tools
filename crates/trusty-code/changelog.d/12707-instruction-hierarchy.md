@@ -1,0 +1,3 @@
+Changed
+
+- `tcode` now loads the full `CLAUDE.md` hierarchy the way Claude Code does: `~/.claude/CLAUDE.md` first, then every `CLAUDE.md` and `.claude/CLAUDE.md` from the filesystem root down to the project, then the project's own files, so the closer file comes later. The project files are never truncated; before, tcode read one project file and cut it at 16 KiB. A 128 KiB total budget cuts the user file and the outermost parent files first, and each cut logs a warning naming the file. A linked worktree nested in its checkout loads its own `CLAUDE.md` as the project file and skips the checkout's copy (#12707).
