@@ -12,8 +12,8 @@
 //! an idempotency [`DrainManifest`](crate::log_drain::DrainManifest), the
 //! [`collect`](crate::log_drain::collect) pipeline, and
 //! [`run_once`](crate::log_drain::run_once). #12739 adds
-//! [`run_prepared`](crate::log_drain::run_prepared) for a caller that builds
-//! its own bodies. Phase 1+2 is
+//! [`upload_prepared`](crate::log_drain::upload_prepared) for a caller that builds
+//! its own bodies against a local manifest. Phase 1+2 is
 //! the core ONLY: there is no scheduler, no config plumbing, and no consumer
 //! wired up. Phase 3 adds those, plus project-identity resolution — this module
 //! deliberately does not resolve an identity, it demands one.
@@ -75,7 +75,9 @@ pub use manifest::{
     DrainManifest, MANIFEST_FILENAME, MANIFEST_VERSION, ManifestEntry, ManifestOrigin, SkipReason,
     SkipRecord, StatDecision,
 };
-pub use prepared::{ConfirmHook, gzip_body, run_prepared};
+pub use prepared::{
+    ConfirmHook, ObjectKey, gzip_body, load_local_manifest, save_local_manifest, upload_prepared,
+};
 pub use single_source::{
     DEFAULT_INTERVAL_SECS, DrainOutcome, LogDrainSetting, ResolvedLogDrain, SingleSourceError,
     SingleSourceSection, resolve_single_source, run_tick,
@@ -359,15 +361,15 @@ pub async fn run_once(
         manifest_dirty = true;
     }
 
-    // #12739: the per-file loop is shared with `run_prepared`; `run_once` has
+    // #12739: the per-file loop is shared with `upload_prepared`; `run_once` has
     // no ledger, so its confirmation hook always accepts.
     if prepared::upload_batch(
         &mut manifest,
         dest,
-        target,
         collected.files,
         &now,
         &mut report,
+        &|file: &CollectedFile| target.object_key(&file.relative_key),
         &mut |_, _| Ok(()),
     )
     .await

@@ -1,41 +1,51 @@
-//! Upload bodies the caller built itself (#12739).
+//! Upload bodies the caller built itself, against a local manifest (#12739).
 //!
 //! Why: [`super::run_once`] reads its own sources through [`super::collect`],
 //! which treats every file as line-oriented log text. `tm archive run` builds
 //! its bodies from Claude transcripts — JSON filtered down to text blocks and
 //! redacted by shape — and needs the same manifest skip, gzip and put without
-//! the collector. It also needs a hook that runs only after the destination
-//! confirmed a put, so it can record the upload in its own ledger.
-//! What: [`gzip_body`] compresses a finished body; [`run_prepared`] loads the
-//! manifest, uploads each [`CollectedFile`] the manifest does not already hold,
-//! calls the confirmation hook after each successful put, and saves the
-//! manifest. [`upload_batch`] is the per-file loop `run_once` shares.
-//! Test: `run_prepared_uploads_and_confirms_each_put`,
-//! `run_prepared_skips_an_unchanged_file`,
-//! `run_prepared_does_not_record_a_failed_confirmation` (`prepared_tests.rs`).
+//! the collector. Two more needs differ from `run_once`:
+//! - The archive's uploader may hold `s3:PutObject` only, so the manifest is
+//!   kept LOCALLY and is authoritative; nothing here ever reads the bucket.
+//! - The archive must stat-check a file against the manifest before it reads
+//!   it, so the caller owns the manifest for the whole run and names each
+//!   object's key itself (the manifest identity is a stable source id; the
+//!   object key carries a date only known after the read).
+//!
+//! What: [`load_local_manifest`] / [`save_local_manifest`] read and write the
+//! local manifest file; [`upload_prepared`] uploads each [`CollectedFile`] the
+//! manifest does not already hold, calls the confirmation hook after each
+//! successful put, and records the entry only when the hook accepts.
+//! [`upload_batch`] is the per-file loop `run_once` shares. [`gzip_body`]
+//! compresses a finished body.
+//! Test: `prepared_tests.rs`.
 
 use std::io::Write;
+use std::path::Path;
 
 use bytes::Bytes;
 
 use super::{
-    CollectedFile, DrainConfig, DrainError, DrainManifest, DrainReport, DrainTarget,
-    LogDestination, ManifestEntry, PutMeta, StatDecision,
+    CollectedFile, DrainError, DrainManifest, DrainReport, LogDestination, ManifestEntry, PutMeta,
+    StatDecision,
 };
 
 /// Called once per file, after the destination confirmed its put.
 ///
-/// Receives the file and the destination-relative key it was written under.
-/// An `Err` keeps the file out of the manifest, so the next pass uploads it
-/// again and calls the hook again.
+/// Receives the file and the destination key it was written under. An `Err`
+/// keeps the file out of the manifest, so the next pass uploads it again and
+/// calls the hook again.
 pub type ConfirmHook<'a> = dyn FnMut(&CollectedFile, &str) -> Result<(), String> + Send + 'a;
+
+/// Names the destination key a file is put under.
+pub type ObjectKey<'a> = dyn Fn(&CollectedFile) -> String + Sync + 'a;
 
 /// Gzip a finished upload body.
 ///
-/// Why: a caller of [`run_prepared`] builds its body in memory; the object
+/// Why: a caller of [`upload_prepared`] builds its body in memory; the object
 /// must carry the same encoding [`PutMeta::gzipped_text`] declares.
 /// What: default-level gzip of `plain`.
-/// Test: `tests::run_prepared_uploads_and_confirms_each_put`.
+/// Test: `tests::upload_prepared_puts_confirms_and_records`.
 ///
 /// # Errors
 /// An IO error from the encoder. Writing to a `Vec` does not fail in practice.
@@ -45,71 +55,115 @@ pub fn gzip_body(plain: &[u8]) -> std::io::Result<Bytes> {
     Ok(Bytes::from(encoder.finish()?))
 }
 
-/// Upload caller-built files once, skipping what the manifest already holds.
+/// Read the local manifest at `path`.
 ///
-/// Why: see the module docs.
-/// What: validates `target`, loads the manifest the way [`super::run_once`]
-/// does, runs [`upload_batch`], and saves the manifest when it changed. The
-/// manifest identity of each file is its `relative_key`; its digest is the
-/// caller's `sha256_plaintext`, so a caller that hashes the SOURCE bytes gets
-/// a skip exactly when the source is unchanged.
-/// Test: `tests::run_prepared_uploads_and_confirms_each_put`,
-/// `tests::run_prepared_skips_an_unchanged_file`.
+/// Why: the local copy is the authority for a write-only uploader; see the
+/// module docs.
+/// What: a missing file is an empty manifest. An unreadable or undecodable
+/// file is also treated as empty, with a warning: re-uploading is strictly
+/// safer than skipping a file that was never uploaded.
+/// Test: `tests::local_manifest_round_trips_and_tolerates_corruption`.
+pub fn load_local_manifest(path: &Path) -> DrainManifest {
+    match std::fs::read(path) {
+        Ok(raw) => DrainManifest::decode(&raw).unwrap_or_else(|reason| {
+            tracing::warn!(
+                path = %path.display(),
+                %reason,
+                "archive manifest is undecodable; treating it as empty and re-uploading"
+            );
+            DrainManifest::default()
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => DrainManifest::default(),
+        Err(e) => {
+            tracing::warn!(
+                path = %path.display(),
+                error = %e,
+                "archive manifest is unreadable; treating it as empty and re-uploading"
+            );
+            DrainManifest::default()
+        }
+    }
+}
+
+/// Write the local manifest to `path` atomically.
+///
+/// What: creates the parent at mode 0700, writes a sibling temp file, and
+/// renames it over `path`, so a crash leaves the old or the new copy, never a
+/// torn one.
+/// Test: `tests::local_manifest_round_trips_and_tolerates_corruption`.
 ///
 /// # Errors
-/// - [`DrainError::MissingIdentity`] when `target` has an empty component.
-/// - [`DrainError::Transport`] when the manifest could not be read or written.
-///   A per-file failure is collected in [`DrainReport::errors`], not raised.
-pub async fn run_prepared(
-    cfg: &DrainConfig,
-    dest: &dyn LogDestination,
-    target: &DrainTarget,
-    files: Vec<CollectedFile>,
-    on_confirmed: &mut ConfirmHook<'_>,
-) -> Result<DrainReport, DrainError> {
-    target.validate()?;
-    let manifest_key = target.manifest_key();
-    let cache_key = target.cache_key();
-    let (mut manifest, _origin) =
-        DrainManifest::load_with_origin(dest, &cfg.state_dir, &manifest_key, &cache_key).await?;
+/// [`DrainError::Io`] when the directory, the temp file or the rename fails;
+/// [`DrainError::Manifest`] when serialisation fails.
+pub fn save_local_manifest(path: &Path, manifest: &DrainManifest) -> Result<(), DrainError> {
+    let io = |source: std::io::Error| DrainError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    if let Some(parent) = path.parent() {
+        crate::private_dir::ensure_private_dir(parent, crate::private_dir::PRIVATE_DIR_MODE)
+            .map_err(|e| io(std::io::Error::other(e.to_string())))?;
+    }
+    let body = serde_json::to_vec_pretty(manifest).map_err(|e| DrainError::Manifest {
+        key: path.display().to_string(),
+        reason: format!("could not serialise: {e}"),
+    })?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, body).map_err(io)?;
+    std::fs::rename(&tmp, path).map_err(io)
+}
 
+/// Upload each file the manifest does not hold; report what happened.
+///
+/// Why: see the module docs.
+/// What: runs [`upload_batch`] with `object_key` naming each put. The second
+/// element says whether `manifest` changed, so the caller saves only then.
+/// The manifest identity of each file is its `relative_key`; its digest is
+/// the caller's `sha256_plaintext`.
+/// Test: `tests::upload_prepared_puts_confirms_and_records`,
+/// `tests::upload_prepared_skips_an_unchanged_file`,
+/// `tests::upload_prepared_does_not_record_a_failed_confirmation`,
+/// `tests::upload_prepared_never_reads_the_destination`.
+pub async fn upload_prepared(
+    manifest: &mut DrainManifest,
+    dest: &dyn LogDestination,
+    files: Vec<CollectedFile>,
+    object_key: &ObjectKey<'_>,
+    on_confirmed: &mut ConfirmHook<'_>,
+) -> (DrainReport, bool) {
     let now = chrono::Utc::now().to_rfc3339();
     let mut report = DrainReport::default();
     let dirty = upload_batch(
-        &mut manifest,
+        manifest,
         dest,
-        target,
         files,
         &now,
         &mut report,
+        object_key,
         on_confirmed,
     )
     .await;
-    if dirty {
-        manifest
-            .save(dest, &cfg.state_dir, &manifest_key, &cache_key)
-            .await?;
-    }
-    Ok(report)
+    (report, dirty)
 }
 
 /// Upload each file the manifest does not hold; return whether it changed.
 ///
-/// Why: one loop for [`super::run_once`] and [`run_prepared`], so the skip
+/// Why: one loop for [`super::run_once`] and [`upload_prepared`], so the skip
 /// rules cannot drift between them.
 /// What: drops a stale skip record; skips on the stat fast path or a matching
-/// SHA-256; otherwise puts the body. After a confirmed put it calls
-/// `on_confirmed`, and records the manifest entry only when the hook returns
-/// `Ok`. A put or hook failure lands in `report.errors` and the batch goes on.
+/// SHA-256; otherwise puts the body under `object_key(file)`. After a
+/// confirmed put it calls `on_confirmed`, and records the manifest entry only
+/// when the hook returns `Ok`. A put or hook failure lands in
+/// `report.errors` and the batch goes on.
 /// Test: `super::tests::run_once_end_to_end`,
-/// `tests::run_prepared_does_not_record_a_failed_confirmation`.
+/// `tests::upload_prepared_does_not_record_a_failed_confirmation`.
 pub(super) async fn upload_batch(
     manifest: &mut DrainManifest,
     dest: &dyn LogDestination,
-    target: &DrainTarget,
     files: Vec<CollectedFile>,
     now: &str,
     report: &mut DrainReport,
+    object_key: &ObjectKey<'_>,
     on_confirmed: &mut ConfirmHook<'_>,
 ) -> bool {
     let mut dirty = false;
@@ -137,7 +191,7 @@ pub(super) async fn upload_batch(
             continue;
         }
 
-        let key = target.object_key(&file.relative_key);
+        let key = object_key(&file);
         let wire_len = file.body.len() as u64;
         match dest
             .put(&key, file.body.clone(), PutMeta::gzipped_text())

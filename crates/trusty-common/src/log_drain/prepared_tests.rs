@@ -1,4 +1,5 @@
-//! Coverage for [`super::run_prepared`] and [`super::gzip_body`] (#12739).
+//! Coverage for [`super::upload_prepared`], the local manifest and
+//! [`super::gzip_body`] (#12739).
 //!
 //! Every test uses a real `file://` destination over a temp dir.
 
@@ -6,10 +7,13 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use bytes::Bytes;
+
 use super::super::{
-    CollectedFile, DestinationUri, DrainConfig, DrainTarget, LogDestination, ObjectStoreDestination,
+    CollectedFile, DestinationUri, DrainError, DrainManifest, LogDestination, ObjectMeta,
+    ObjectStoreDestination, PutMeta,
 };
-use super::{gzip_body, run_prepared};
+use super::{gzip_body, load_local_manifest, save_local_manifest, upload_prepared};
 
 async fn file_dest(root: &Path) -> ObjectStoreDestination {
     let uri = DestinationUri::parse(&format!("file://{}", root.display())).expect("file uri");
@@ -18,11 +22,9 @@ async fn file_dest(root: &Path) -> ObjectStoreDestination {
         .expect("local destination connects")
 }
 
-fn target() -> DrainTarget {
-    DrainTarget {
-        owner: "v1".to_string(),
-        project: "host-a".to_string(),
-    }
+/// The archive's key rule in miniature: a fixed prefix plus the relative key.
+fn key_of(file: &CollectedFile) -> String {
+    format!("v1/host-a/{}", file.relative_key)
 }
 
 fn prepared(relative_key: &str, body: &str, sha: &str) -> CollectedFile {
@@ -36,15 +38,13 @@ fn prepared(relative_key: &str, body: &str, sha: &str) -> CollectedFile {
     }
 }
 
-/// Each put lands under the target's key, the hook sees exactly those keys,
-/// and the stored object gunzips back to the body.
+/// Each put lands under the caller's key, the hook sees exactly those keys,
+/// the manifest records both files, and the object gunzips back to the body.
 #[tokio::test]
-async fn run_prepared_uploads_and_confirms_each_put() {
+async fn upload_prepared_puts_confirms_and_records() {
     let dest_root = tempfile::tempdir().expect("tempdir");
-    let state = tempfile::tempdir().expect("tempdir");
     let dest = file_dest(dest_root.path()).await;
-    let cfg = DrainConfig::new(state.path());
-    let t = target();
+    let mut manifest = DrainManifest::default();
     let seen = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = Arc::clone(&seen);
     let mut hook = move |_: &CollectedFile, key: &str| {
@@ -53,21 +53,21 @@ async fn run_prepared_uploads_and_confirms_each_put() {
     };
 
     let files = vec![
-        prepared("proj/2026/12/04/a.jsonl.gz", "{\"a\":1}\n", "aaa"),
-        prepared("proj/2026/12/04/b.jsonl.gz", "{\"b\":2}\n", "bbb"),
+        prepared("proj/a.jsonl", "{\"a\":1}\n", "aaa"),
+        prepared("proj/b.jsonl", "{\"b\":2}\n", "bbb"),
     ];
-    let report = run_prepared(&cfg, &dest, &t, files, &mut hook)
-        .await
-        .expect("run_prepared");
+    let (report, dirty) = upload_prepared(&mut manifest, &dest, files, &key_of, &mut hook).await;
 
     assert_eq!(report.uploaded, 2);
+    assert!(dirty);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(manifest.digest_matches("proj/a.jsonl", "aaa"));
     let keys = seen.lock().expect("lock").clone();
     assert_eq!(
         keys,
         vec![
-            "v1/host-a/proj/2026/12/04/a.jsonl.gz".to_string(),
-            "v1/host-a/proj/2026/12/04/b.jsonl.gz".to_string(),
+            "v1/host-a/proj/a.jsonl".to_string(),
+            "v1/host-a/proj/b.jsonl".to_string(),
         ]
     );
     let raw = dest
@@ -85,22 +85,13 @@ async fn run_prepared_uploads_and_confirms_each_put() {
 /// A second pass over the same file and digest uploads nothing and calls no
 /// hook: the manifest skip applies to prepared files too.
 #[tokio::test]
-async fn run_prepared_skips_an_unchanged_file() {
+async fn upload_prepared_skips_an_unchanged_file() {
     let dest_root = tempfile::tempdir().expect("tempdir");
-    let state = tempfile::tempdir().expect("tempdir");
     let dest = file_dest(dest_root.path()).await;
-    let cfg = DrainConfig::new(state.path());
-    let t = target();
+    let mut manifest = DrainManifest::default();
     let mut accept = |_: &CollectedFile, _: &str| Ok(());
-    let first = run_prepared(
-        &cfg,
-        &dest,
-        &t,
-        vec![prepared("p/f.jsonl.gz", "x\n", "s1")],
-        &mut accept,
-    )
-    .await
-    .expect("first pass");
+    let files = vec![prepared("p/f.jsonl", "x\n", "s1")];
+    let (first, _) = upload_prepared(&mut manifest, &dest, files, &key_of, &mut accept).await;
     assert_eq!(first.uploaded, 1);
 
     let mut calls = 0usize;
@@ -108,39 +99,24 @@ async fn run_prepared_skips_an_unchanged_file() {
         calls += 1;
         Ok(())
     };
-    let second = run_prepared(
-        &cfg,
-        &dest,
-        &t,
-        vec![prepared("p/f.jsonl.gz", "x\n", "s1")],
-        &mut count,
-    )
-    .await
-    .expect("second pass");
+    let files = vec![prepared("p/f.jsonl", "x\n", "s1")];
+    let (second, dirty) = upload_prepared(&mut manifest, &dest, files, &key_of, &mut count).await;
     assert_eq!(second.uploaded, 0);
     assert_eq!(second.skipped_unchanged, 1);
+    assert!(!dirty);
     assert_eq!(calls, 0, "no put, so no confirmation");
 }
 
 /// A hook that fails leaves the file out of the manifest, so the next pass
 /// uploads it again and calls the hook again.
 #[tokio::test]
-async fn run_prepared_does_not_record_a_failed_confirmation() {
+async fn upload_prepared_does_not_record_a_failed_confirmation() {
     let dest_root = tempfile::tempdir().expect("tempdir");
-    let state = tempfile::tempdir().expect("tempdir");
     let dest = file_dest(dest_root.path()).await;
-    let cfg = DrainConfig::new(state.path());
-    let t = target();
+    let mut manifest = DrainManifest::default();
     let mut refuse = |_: &CollectedFile, _: &str| Err("ledger unwritable".to_string());
-    let first = run_prepared(
-        &cfg,
-        &dest,
-        &t,
-        vec![prepared("p/f.jsonl.gz", "x\n", "s1")],
-        &mut refuse,
-    )
-    .await
-    .expect("first pass");
+    let files = vec![prepared("p/f.jsonl", "x\n", "s1")];
+    let (first, _) = upload_prepared(&mut manifest, &dest, files, &key_of, &mut refuse).await;
     assert_eq!(first.errors.len(), 1, "the hook failure is reported");
     assert!(first.errors[0].1.contains("ledger unwritable"));
 
@@ -149,15 +125,89 @@ async fn run_prepared_does_not_record_a_failed_confirmation() {
         calls += 1;
         Ok(())
     };
-    let second = run_prepared(
-        &cfg,
-        &dest,
-        &t,
-        vec![prepared("p/f.jsonl.gz", "x\n", "s1")],
-        &mut count,
-    )
-    .await
-    .expect("second pass");
+    let files = vec![prepared("p/f.jsonl", "x\n", "s1")];
+    let (second, _) = upload_prepared(&mut manifest, &dest, files, &key_of, &mut count).await;
     assert_eq!(second.uploaded, 1, "re-uploaded, not skipped");
     assert_eq!(calls, 1);
+}
+
+/// A destination that refuses every read, as an `s3:PutObject`-only role does.
+struct PutOnly {
+    inner: ObjectStoreDestination,
+}
+
+fn denied(op: &str, key: &str) -> DrainError {
+    DrainError::Manifest {
+        key: key.to_string(),
+        reason: format!("AccessDenied: {op} is not allowed"),
+    }
+}
+
+#[async_trait::async_trait]
+impl LogDestination for PutOnly {
+    async fn put(&self, key: &str, body: Bytes, meta: PutMeta) -> Result<(), DrainError> {
+        self.inner.put(key, body, meta).await
+    }
+    async fn head(&self, key: &str) -> Result<Option<ObjectMeta>, DrainError> {
+        Err(denied("head", key))
+    }
+    async fn get(&self, key: &str) -> Result<Option<Bytes>, DrainError> {
+        Err(denied("get", key))
+    }
+    async fn list(&self, prefix: &str) -> Result<Vec<ObjectMeta>, DrainError> {
+        Err(denied("list", prefix))
+    }
+    async fn delete(&self, key: &str) -> Result<(), DrainError> {
+        Err(denied("delete", key))
+    }
+    fn cache_namespace(&self) -> &str {
+        self.inner.cache_namespace()
+    }
+}
+
+/// F3: under a write-only uploader the upload and the confirmation still
+/// happen, because nothing on this path reads the destination.
+#[tokio::test]
+async fn upload_prepared_never_reads_the_destination() {
+    let dest_root = tempfile::tempdir().expect("tempdir");
+    let dest = PutOnly {
+        inner: file_dest(dest_root.path()).await,
+    };
+    let mut manifest = DrainManifest::default();
+    let mut confirmed = 0usize;
+    let mut hook = |_: &CollectedFile, _: &str| {
+        confirmed += 1;
+        Ok(())
+    };
+    let files = vec![prepared("p/f.jsonl", "x\n", "s1")];
+    let (report, _) = upload_prepared(&mut manifest, &dest, files, &key_of, &mut hook).await;
+    assert_eq!(report.uploaded, 1);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(confirmed, 1);
+}
+
+/// The local manifest survives a save/load round trip; a missing file and a
+/// corrupt one both load as empty, so the next pass re-uploads.
+#[test]
+fn local_manifest_round_trips_and_tolerates_corruption() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("state").join("manifest.json");
+    assert!(
+        load_local_manifest(&path).entries.is_empty(),
+        "missing → empty"
+    );
+
+    let mut manifest = DrainManifest::default();
+    manifest.record(super::entry_for(
+        &prepared("p/f.jsonl", "x\n", "s1"),
+        "2026-12-05T00:00:00Z",
+    ));
+    save_local_manifest(&path, &manifest).expect("save");
+    assert!(load_local_manifest(&path).digest_matches("p/f.jsonl", "s1"));
+
+    std::fs::write(&path, b"{ not json").expect("corrupt");
+    assert!(
+        load_local_manifest(&path).entries.is_empty(),
+        "corrupt → empty"
+    );
 }
