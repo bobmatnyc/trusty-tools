@@ -50,7 +50,7 @@ use crate::commands::pm_guard_kuzu_store::{KUZU_STORE_RULE, evaluate_kuzu_store_
 use crate::commands::pm_guard_secret_env_files::evaluate_env_plist_read;
 use crate::commands::pm_guard_secret_nested::evaluate_nested_secret_rules;
 use crate::commands::pm_guard_secret_read::evaluate_secret_file_read_in;
-use crate::commands::pm_guard_secret_script::evaluate_script_body_secret_read;
+use crate::commands::pm_guard_secret_script::evaluate_script_body_secret_read_labelled;
 use crate::commands::pm_guard_trust_anchor::HookEnv;
 use crate::commands::pm_guard_trust_anchor_paths::{Resolved, resolve};
 
@@ -151,10 +151,15 @@ pub(crate) fn evaluate_secret_file_read_gated(
             evaluate_credential_print_command(c).or_else(|| evaluate_nested_secret_rules(c))
         })
         .or_else(|| evaluate_env_plist_read(tool_name, tool_input, hook_cwd))
-        // #8879: a script the command runs is judged by its body.
-        .or_else(|| command.and_then(|c| evaluate_script_body_secret_read(c, hook_cwd)))
     {
         return Some(secret(reason));
+    }
+    // #8879: a script the command runs is judged by its body. #10567: a
+    // computed command word carries its own label (GP-056).
+    if let Some((rule, reason)) =
+        command.and_then(|c| evaluate_script_body_secret_read_labelled(c, hook_cwd))
+    {
+        return Some(FloorDeny { rule, reason });
     }
     // #8625: the kuzu-store rule. Ruling B10 binds the bypasses and the
     // Architect, so no step below lifts it; a #7266 deny of the same call
