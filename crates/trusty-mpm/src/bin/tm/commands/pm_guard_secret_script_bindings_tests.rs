@@ -39,10 +39,10 @@ fn a_same_line_literal_command_word_resolves_10567() {
         ("S=/opt/t; eval \"$S/run --help\"", "/opt/t/run"),
         ("S=/a; S=/opt/t; sh -c \"$S/run\"", "/opt/t/run"),
         ("S=/opt/t\nsh -c \"$S/run\"", "/opt/t/run"),
-        (
-            "S=/opt/t; mkdir -p /tmp/g && sh -c \"$S/run\" > /tmp/g/log 2>&1",
-            "/opt/t/run",
-        ),
+        ("S=/opt/t; sh -c \"$S/run\" > /tmp/g/log 2>&1", "/opt/t/run"),
+        // #10567: a braced use may be followed by any character.
+        ("S=/opt/t; sh -c \"${S}.d/run\"", "/opt/t.d/run"),
+        ("A=/a S=/opt/t; sh -c \"$S/run\"", "/opt/t/run"),
     ];
     for (command, program) in rows {
         let units = script_units(command).unwrap_or_else(|e| panic!("{command}: {e:?}"));
@@ -155,4 +155,92 @@ fn a_binding_that_is_not_provable_still_refuses_10567() {
             "`{command}` must refuse"
         );
     }
+}
+
+/// 🔴 REGRESSION (#10567 phase 2, code-critic round 1): shapes where zsh or
+/// bash may use another value than the literal, or a statement it cannot see
+/// runs between the binding and the use. Each refuses as a computed command.
+/// Every row resolved, and was allowed, before the fix; the failure message
+/// lists each row that did not refuse with what it parsed to.
+#[test]
+fn a_value_the_shell_may_change_still_refuses_10567() {
+    let dir = dir();
+    let rows = [
+        // F1: an unbraced use whose next character zsh reads as a subscript
+        // or modifier (`"$S[1]x"` is `/x`, `"$S:h"` is `/`).
+        "S=/ok; sh -c \"$S[1]x\"",
+        "S=/ok; sh -c \"$S:h/x\"",
+        "S=/ok; sh -c \"$S(x)\"",
+        "S=/ok; sh -c \"$S.x\"",
+        "S=/ok; sh -c \"$S-x\"",
+        "S=/ok; sh -c \"$S#x\"",
+        "S=/ok; sh -c \"$S%x\"",
+        "S=/ok; sh -c \"$S=x\"",
+        // F2: subscript arithmetic that assigns the name.
+        "S=/ok; [ -v \"a[S=1]\" ]; sh -c \"$S/x\"",
+        "S=/ok; test -v \"a[S=1]\"; sh -c \"$S/x\"",
+        "S=/ok; echo $a[S=1]; sh -c \"$S/x\"",
+        "S=/ok X=$a[S=1]; sh -c \"$S/x\"",
+        "S=/ok; X=$a[S=1]; sh -c \"$S/x\"",
+        "S=/ok; env X=$a[S=1] sh -c \"$S/x\"",
+        // F3: any command between may be a function from the shell snapshot.
+        "S=/ok; somefn; sh -c \"$S/x\"",
+        "S=/ok; true; sh -c \"$S/x\"",
+        "S=/opt/t; mkdir -p /tmp/g && sh -c \"$S/run\" > /tmp/g/log 2>&1",
+        // A function before the binding may give the name an attribute
+        // (`typeset -gu S` turns `/ok` into `/OK`).
+        "somefn; S=/ok; sh -c \"$S/x\"",
+        "cd /tmp && S=/ok; sh -c \"$S/x\"",
+        // The command word must start with the use and hold no other one.
+        "S=/ok; T=/b; sh -c \"$S$T/x\"",
+        "S=/ok; sh -c \"/bin/$S\"",
+    ];
+    let open: Vec<String> = rows
+        .iter()
+        .filter_map(|command| {
+            let parsed = script_units(command);
+            let refused = parsed.as_ref().err() == Some(&ParseFailure::ComputedCommand)
+                && evaluate_script_body_secret_read(command, dir.path()).is_some();
+            (!refused).then(|| {
+                let parsed = parsed.map(|u| u.into_iter().map(|u| u.argv).collect::<Vec<_>>());
+                let verdict = evaluate_script_body_secret_read(command, dir.path());
+                format!("`{command}` parsed {parsed:?}, verdict {verdict:?}")
+            })
+        })
+        .collect();
+    assert!(open.is_empty(), "rows not refused:\n{}", open.join("\n"));
+}
+
+/// #10567 phase 2: the 20 real same-line callers (`df-T8w@1204` scan),
+/// rewritten with neutral paths. None resolves: each has a command, a
+/// subshell, a pipeline, a loop or a computed value between the binding and
+/// the use, or a command before the binding.
+#[test]
+fn the_real_same_line_callers_do_not_resolve_10567() {
+    let gate = "$S/gate-log --tag t $S/evo cargo test -p c > /tmp/w/t.log 2>&1; echo \\$? > /tmp/w/t.rc";
+    let rows = [
+        "C=$(grep -m1 '^ssh' notes.md) && bash -c \"$C\" 2>&1 | head -24".to_string(),
+        "grep -n x notes.md | head -6; G=\"env -u GH_TOKEN GH_CONFIG_DIR=$HOME/.config/gh gh api\"; eval \"$G repos/o/r/pulls/1/files\"".to_string(),
+        "D=\"python3 /opt/tools/datg.py --project /opt/p --session s\"; eval \"$D session set --help\" 2>&1 | head -40".to_string(),
+        format!("cd /tmp/w && S=/opt/tools; nohup bash -c \"{gate}\" >/dev/null 2>&1 &"),
+        format!("W=/tmp/w; S=/opt/tools; cd $W; date +%s > /tmp/w/start; nohup sh -c \"{gate}\" >/dev/null 2>&1 & echo $!"),
+        format!("cd /tmp/w && S=/opt/tools && (nohup sh -c \"{gate}\" >/dev/null 2>&1 &) ; for i in $(seq 1 20); do test -f /tmp/w/t.rc && break; sleep 8; done"),
+        format!("cd /tmp/w && S=/opt/tools && (nohup sh -c \"{gate}\" >/dev/null 2>&1 &) ; sleep 1"),
+        format!("cd /tmp/w && S=/opt/tools && (nohup sh -c \"{gate}\" >/dev/null 2>&1 &) ; cat /tmp/w/t.rc"),
+        "cd /tmp/w && S=/tmp/copy.sh && scan=\"$(awk '/^# BEGIN/ {on=1}' \"$S\")\" && out=\"$(bash -c \"$scan\" 2>&1)\"; echo \"$out\"".to_string(),
+        "bad=\"$(printf '%s' x)\"; out=\"$(bash -c \"$bad\" 2>&1)\"; echo \"$out\"".to_string(),
+        format!("cd /tmp/w && S=/opt/tools && mkdir -p /tmp/a && (nohup sh -c \"{gate}\" >/dev/null 2>&1 &) ; sleep 2; echo started"),
+        format!("cd /tmp/w && S=/opt/tools && (nohup sh -c \"{gate}\" >/dev/null 2>&1 &) ; sleep 1; echo W=$?"),
+        format!("W=/tmp/w; S=/opt/tools; git -C $W checkout -q --detach abc123 && git -C $W rev-parse HEAD; mkdir -p /tmp/g; cd $W; nohup sh -c \"{gate}\" > /dev/null 2>&1 &"),
+        format!("W=/tmp/w; S=/opt/tools; git -C $W status --short | head -3; cd $W; rm -f /tmp/g/a.log; nohup sh -c \"{gate}\" > /dev/null 2>&1 &"),
+        format!("W=/tmp/w; S=/opt/tools; cd $W; rm -f /tmp/g/red.done; nohup sh -c \"{gate}\" >/dev/null 2>&1 &"),
+        "W=/tmp/w; S=/opt/tools; cd $W; rm -f /tmp/g/a; G=\"$S/gate-log --tag t $S/evo\"; nohup sh -c \"$G cargo check -p c > /tmp/g/check.log 2>&1\" >/dev/null 2>&1 &".to_string(),
+        format!("cd /tmp/w && git ls-remote origin refs/pull/1/head && mkdir -p /tmp/g && S=/opt/tools && (nohup sh -c \"{gate}\" >/dev/null 2>&1 & echo $!)"),
+        format!("cd /tmp/w && S=/opt/tools && (nohup sh -c \"{gate}\" >/dev/null 2>&1 & echo $!)"),
+        "for c in \"bash scripts/check_a.sh\" \"cargo fmt --check\"; do eval \"$c\" 2>&1 | tail -8; done".to_string(),
+        "for s in 'echo a' 'echo b'; do /bin/bash -c \"$s\" 2>&1 | tr '\\n' ' '; echo; done".to_string(),
+    ];
+    assert_eq!(rows.len(), 20);
+    let resolved: Vec<&String> = rows.iter().filter(|c| script_units(c).is_ok()).collect();
+    assert!(resolved.is_empty(), "resolved: {resolved:#?}");
 }
