@@ -277,6 +277,9 @@ pub mod mcp_provenance;
 // arguments injected into a workspace `.mcp.json` (ADR-0042).
 pub mod mcp_session_env;
 pub mod mcp_test;
+// #12715: a session's trusty-* MCP server older than the installed binary.
+pub mod mcp_version_drift;
+pub mod mcp_version_drift_render;
 pub mod memory;
 pub mod memory_import;
 // #7685: `tm memory import-auto-memory` — the migration that makes zeroing
