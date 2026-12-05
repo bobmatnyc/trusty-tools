@@ -11,11 +11,14 @@
 //! only what the store already records:
 //!
 //! - **stale**: a drawer that is expired or superseded. *Expired*: its
-//!   `expires_at` is at or before the scan time; the daemon purges such rows
-//!   only when it next opens the palace, so until then they sit on disk.
-//!   *Superseded*: it has an active `superseded_by` edge to another drawer of
-//!   the same palace, the rule default recall uses to leave it out
-//!   (`tools::recall_supersede`, ADR-0074). A drawer that is both counts once.
+//!   `expires_at` is strictly before the scan time (`Drawer::is_expired_at`,
+//!   recall's test); the daemon purges such rows only when it next opens the
+//!   palace, so until then they sit on disk. *Superseded*: it carries a
+//!   `superseded-by:<uuid>` retirement tag (`Drawer::retired_by`), or it has
+//!   an active `superseded_by` edge to another drawer of the same palace —
+//!   the two records default recall uses to leave it out
+//!   (`tools::recall_supersede_view`, ADR-0074). A drawer matching more than
+//!   one rule counts once.
 //! - **duplicate**: a drawer whose `content_hash` (the normalized-content
 //!   digest, `engine::content_hash`) equals that of another drawer in the same
 //!   palace. The count is the extra copies: drawers minus distinct hashes, so
@@ -69,9 +72,10 @@ pub struct PalaceHygiene {
 ///
 /// Why: the pure core, so the definitions in the module doc are tested
 /// without a store.
-/// What: `edges` maps a drawer id to its `superseded_by` replacement; an edge
-/// counts only when both ends are drawers in `drawers` (as recall's
-/// `resolved_edges` requires). `now` is the scan time expiry is judged at.
+/// What: a drawer is superseded when it carries a retirement tag or when
+/// `edges` (drawer id to its `superseded_by` replacement) holds an edge whose
+/// replacement is another drawer in `drawers` (as recall's `resolved_edges`
+/// requires). `now` is the scan time expiry is judged at.
 /// Test: `hygiene_counts_expired_superseded_and_duplicate_drawers`,
 /// `an_empty_palace_has_no_rates`.
 pub fn palace_hygiene(
@@ -88,10 +92,13 @@ pub fn palace_hygiene(
     };
     let mut by_hash: HashMap<_, usize> = HashMap::new();
     for d in drawers {
-        let expired = d.expires_at.is_some_and(|t| t <= now);
-        let superseded = edges
-            .get(&d.id)
-            .is_some_and(|r| *r != d.id && ids.contains(r));
+        // #12742 review: recall's own expiry test (strict) and both of its
+        // retirement records — the `superseded-by:` tag or a resolved edge.
+        let expired = d.is_expired_at(now);
+        let superseded = d.retired_by().is_some()
+            || edges
+                .get(&d.id)
+                .is_some_and(|r| *r != d.id && ids.contains(r));
         out.expired += usize::from(expired);
         out.superseded += usize::from(superseded);
         out.stale += usize::from(expired || superseded);

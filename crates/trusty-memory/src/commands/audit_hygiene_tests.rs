@@ -42,8 +42,9 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 /// hold. What: two whitespace-variant copies of one text (one duplicate),
 /// three copies of another (two duplicates, one group), one expired drawer,
 /// one drawer superseded by a drawer of the palace, one that is both, an edge
-/// whose replacement is not in the palace (not stale), and a future expiry
-/// (not stale).
+/// whose replacement is not in the palace (not stale), a future expiry
+/// (not stale), and one retired only by its `superseded-by:` tag, with no
+/// edge (stale, as recall hides it; #12742 review).
 #[test]
 fn hygiene_counts_expired_superseded_and_duplicate_drawers() {
     let now = Utc::now();
@@ -61,17 +62,21 @@ fn hygiene_counts_expired_superseded_and_duplicate_drawers() {
         drawer("old and expired", past),
         drawer("orphan edge", None),
         drawer("later expiry", future),
+        drawer("tag-only retiree", None),
     ];
+    let mut drawers = drawers;
+    let replacement = drawers[7].id;
+    drawers[11].mark_retired_by(replacement);
     let id = |i: usize| drawers[i].id;
     let edges = HashMap::from([(id(6), id(7)), (id(8), id(7)), (id(9), Uuid::new_v4())]);
 
     let h = palace_hygiene("p", &drawers, &edges, now);
 
-    assert_eq!(h.drawers, 11);
-    assert_eq!((h.expired, h.superseded, h.stale), (2, 2, 3), "{h:?}");
+    assert_eq!(h.drawers, 12);
+    assert_eq!((h.expired, h.superseded, h.stale), (2, 3, 4), "{h:?}");
     assert_eq!((h.duplicate, h.duplicate_groups), (3, 2), "{h:?}");
-    assert_eq!(h.stale_rate, Some(3.0 / 11.0));
-    assert_eq!(h.duplicate_rate, Some(3.0 / 11.0));
+    assert_eq!(h.stale_rate, Some(4.0 / 12.0));
+    assert_eq!(h.duplicate_rate, Some(3.0 / 12.0));
 }
 
 /// An empty palace has zero counts and no rates, never a division by zero.
