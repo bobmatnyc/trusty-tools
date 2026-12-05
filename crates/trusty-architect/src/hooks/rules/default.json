@@ -14,6 +14,20 @@
       "on_error": "fail_open"
     },
     {
+      "id": "no-local-container-engines",
+      "event": "PreToolUse",
+      "match": {
+        "tool": "Bash",
+        "os": "macos",
+        "tool_input_regex": "\"command\":\"(?:(?:[^\"\\\\]|\\\\.)*(?:[;&|(`]|\\\\n))?\\s*(?:sudo\\s+|exec\\s+|command\\s+|time\\s+|\\w+=[^\\s\"\\\\]*\\s+)*(?:rdctl\\s+start\\b|colima\\s+start\\b|limactl\\s+start\\b|kind\\s+create\\b|minikube\\s+start\\b|podman\\s+machine\\s+start\\b|docker\\b|kubectl\\b|open\\s(?:[^;&|\"\\\\]|\\\\.)*(?:Rancher|OrbStack|-a\\s+(?:\\\\\"|\\')?Docker\\b))",
+        "tool_input_unless_regex": "\"command\":\"(?:[^\"\\\\]|\\\\.)*(?:ssh\\s(?:[^;&|\"\\\\]|\\\\.)*evo-linux\\b|--context(?:=|\\s+)evo\\b|docker\\s+-c\\s+evo\\b|DOCKER_CONTEXT=evo\\b|ssh://(?:\\w+@)?evo-linux\\b)",
+        "caller": "any"
+      },
+      "action": "deny",
+      "message": "Refused: no Docker, container engine, local Kubernetes or VM on this Mac (owner ruling 2026-12-04, #12610). Run container and k8s work on EVO: `docker --context evo <args>`, or `ssh evo-linux '<command>'` (skill instance-evo).",
+      "on_error": "fail_open"
+    },
+    {
       "id": "secondary-guard-pre-tool",
       "event": "PreToolUse",
       "match": { "caller": "any" },

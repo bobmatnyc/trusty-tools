@@ -10,8 +10,11 @@
 //! rule (the secondary guard's, PR 2). [`load`] never fails: an unreadable or invalid
 //! override is skipped (fail open), the embedded set runs whole, and the
 //! error is named for stderr. Matching lives in [`eval`].
-//! Test: `src/hooks/rules/tests.rs`, `tests/hooks_rules.rs`.
+//! Test: `src/hooks/rules/tests.rs`, `src/hooks/rules/containers_tests.rs`,
+//! `tests/hooks_rules.rs`.
 
+#[cfg(test)]
+mod containers_tests;
 pub mod eval;
 #[cfg(test)]
 mod tests;
@@ -28,6 +31,8 @@ pub const DEFAULT_RULES: &str = include_str!("default.json");
 pub const OVERRIDE_PATH: &str = "config/hook-rules.json";
 /// The only schema version this build reads.
 pub const SCHEMA_VERSION: u32 = 1;
+/// The `match.os` values a rule may name (`std::env::consts::OS`).
+pub const OS_NAMES: [&str; 3] = ["macos", "linux", "windows"];
 
 /// A Claude Code hook event the router takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -157,6 +162,14 @@ pub struct Match {
     /// A pattern searched in the compact JSON of `tool_input`.
     #[serde(default)]
     pub tool_input_regex: Option<String>,
+    /// #12610: a pattern that, found in the same JSON, stops the rule
+    /// matching (an exception, such as an EVO route); no look-around.
+    #[serde(default)]
+    pub tool_input_unless_regex: Option<String>,
+    /// #12610: the host OS, as `std::env::consts::OS` spells it
+    /// (`macos`, `linux`, `windows`).
+    #[serde(default)]
+    pub os: Option<String>,
     /// The tmux session name, exactly.
     #[serde(default)]
     pub session_name: Option<String>,
@@ -196,6 +209,8 @@ pub struct Rule {
     pub when: Match,
     /// `when.tool_input_regex`, compiled.
     pub(crate) regex: Option<Pattern>,
+    /// `when.tool_input_unless_regex`, compiled.
+    pub(crate) unless: Option<Pattern>,
     /// What it does.
     pub action: Action,
     /// The built-in, for `action: run` only.
@@ -286,7 +301,15 @@ fn check(r: &RawRule) -> Result<(), String> {
     if r.action == Action::Context && r.event == Event::Stop {
         return refuse("context cannot apply to Stop");
     }
-    let tool_pred = r.when.tool.is_some() || r.when.tool_input_regex.is_some();
+    // #12610: a typo in `os` would match nowhere and switch the rule off.
+    if let Some(os) = r.when.os.as_deref()
+        && !OS_NAMES.contains(&os)
+    {
+        return Err(format!("os {os:?} is not one of {OS_NAMES:?}"));
+    }
+    let tool_pred = r.when.tool.is_some()
+        || r.when.tool_input_regex.is_some()
+        || r.when.tool_input_unless_regex.is_some();
     if tool_pred && !r.event.has_tool() {
         return refuse("tool predicates apply to PreToolUse and PostToolUse only");
     }
@@ -326,15 +349,19 @@ impl RuleSet {
             if rules.iter().any(|x| x.id == r.id) {
                 return Err(invalid("duplicate id".to_owned()));
             }
-            let regex = match r.when.tool_input_regex.as_deref() {
-                Some(src) => Some(Pattern::compile_python(src).map_err(invalid)?),
-                None => None,
+            let compile = |src: Option<&str>| {
+                src.map(Pattern::compile_python)
+                    .transpose()
+                    .map_err(invalid)
             };
+            let regex = compile(r.when.tool_input_regex.as_deref())?;
+            let unless = compile(r.when.tool_input_unless_regex.as_deref())?;
             rules.push(Rule {
                 id: r.id,
                 event: r.event,
                 when: r.when,
                 regex,
+                unless,
                 action: r.action,
                 run: r.run,
                 message: r.message,
@@ -378,10 +405,12 @@ impl RuleSet {
 /// What: true unless `old` is a deny or a `fail_closed` rule and `new`
 /// changes its event, action or built-in, turns `fail_closed` into
 /// `fail_open`, or narrows its match (adds or changes a `tool`,
-/// `tool_input_regex` or `session_name`, or a `caller` other than `old`'s
-/// or `any`). Rewording the message and widening the match are allowed.
+/// `tool_input_regex`, `tool_input_unless_regex`, `os` or `session_name`,
+/// or a `caller` other than `old`'s or `any`). Rewording the message and
+/// widening the match are allowed.
 /// Test: `a_same_id_override_cannot_weaken_a_deny_or_the_guard`,
-/// `an_override_rule_replaces_the_embedded_rule_with_its_id`.
+/// `an_override_rule_replaces_the_embedded_rule_with_its_id`,
+/// `an_override_cannot_weaken_the_container_deny`.
 fn keeps_strength(old: &Rule, new: &Rule) -> bool {
     if old.action != Action::Deny && old.on_error != OnError::FailClosed {
         return true;
@@ -393,6 +422,9 @@ fn keeps_strength(old: &Rule, new: &Rule) -> bool {
         && (old.on_error == OnError::FailOpen || new.on_error == OnError::FailClosed)
         && wider(&old.when.tool, &new.when.tool)
         && wider(&old.when.tool_input_regex, &new.when.tool_input_regex)
+        // #12610: an added exception or another host narrows a deny too.
+        && wider(&old.when.tool_input_unless_regex, &new.when.tool_input_unless_regex)
+        && wider(&old.when.os, &new.when.os)
         && wider(&old.when.session_name, &new.when.session_name)
         && (new.when.caller == old.when.caller || new.when.caller == Caller::Any)
 }

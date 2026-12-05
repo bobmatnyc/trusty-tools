@@ -131,6 +131,36 @@ fn an_override_deny_rule_denies_with_no_code_change() {
     assert!(reason.contains("D item"), "{reason}");
 }
 
+/// Why: #12610 end to end: the embedded rule refuses a local `docker` on
+/// the Mac with the EVO routes, and leaves `docker --context evo` alone.
+/// What: on macOS `docker ps` prints a deny naming `ssh evo-linux` and
+/// `docker --context evo`; on any other host it prints nothing. `docker
+/// --context evo ps` and `git status` print nothing everywhere.
+/// Test: this test.
+#[test]
+fn the_binary_refuses_local_docker_only_on_the_mac() {
+    let (_d, w) = checkout();
+    let call = |cmd: &str| {
+        json!({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+               "tool_input": {"command": cmd}})
+        .to_string()
+    };
+    let out = bin(&[], &call("docker ps"), &w);
+    if std::env::consts::OS == "macos" {
+        let (verdict, reason) = decision(&out).expect("container deny");
+        assert_eq!(verdict, "deny");
+        for route in ["ssh evo-linux", "docker --context evo"] {
+            assert!(reason.contains(route), "{route}: {reason}");
+        }
+    } else {
+        assert_eq!(text(&out.stdout), "");
+    }
+    for cmd in ["docker --context evo ps", "git status"] {
+        let out = bin(&[], &call(cmd), &w);
+        assert_eq!(text(&out.stdout), "", "{cmd}");
+    }
+}
+
 /// Why: AC3 semantics of #12599: a bad rule file is skipped (fail open)
 /// and says so, without dropping the embedded rules.
 /// What: under a malformed override the embedded AC3 deny still refuses

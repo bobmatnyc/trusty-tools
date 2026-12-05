@@ -9,6 +9,8 @@
 //! that cannot be evaluated (no session name) follows the rule's `on_error`
 //! and leaves a note for stderr. The session name is asked for at most
 //! once, and only when a rule reaches its `session_name` predicate.
+//! #12610: `os` must equal the host OS, and a found
+//! `tool_input_unless_regex` stops the rule matching.
 //! Test: `tool_regex_session_and_caller_predicates_match`,
 //! `the_first_matching_deny_wins`, `the_session_is_resolved_lazily_and_once`,
 //! `an_unknown_session_follows_on_error`.
@@ -32,6 +34,8 @@ pub struct Call<'a> {
     pub subagent: bool,
     /// `session_name` from the payload, when it is a non-empty string.
     pub session: Option<&'a str>,
+    /// #12610: the host OS (`std::env::consts::OS`); a test may set another.
+    pub os: &'a str,
 }
 
 impl<'a> Call<'a> {
@@ -45,6 +49,7 @@ impl<'a> Call<'a> {
             input: serde_json::to_string(input).unwrap_or_default(),
             subagent: payload.get("agent_id").is_some(),
             session: text("session_name").filter(|s| !s.is_empty()),
+            os: std::env::consts::OS,
         }
     }
 }
@@ -77,6 +82,9 @@ fn matches(rule: &Rule, call: &Call, session: &dyn Fn() -> Option<String>) -> Re
     if !caller_ok {
         return Ok(false);
     }
+    if rule.when.os.as_deref().is_some_and(|want| want != call.os) {
+        return Ok(false);
+    }
     if let Some(want) = &rule.when.tool
         && call.tool != Some(want.as_str())
     {
@@ -85,6 +93,9 @@ fn matches(rule: &Rule, call: &Call, session: &dyn Fn() -> Option<String>) -> Re
     if let Some(p) = &rule.regex
         && !p.search(&call.input)
     {
+        return Ok(false);
+    }
+    if rule.unless.as_ref().is_some_and(|p| p.search(&call.input)) {
         return Ok(false);
     }
     match &rule.when.session_name {
