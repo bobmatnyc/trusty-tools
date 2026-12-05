@@ -2,7 +2,7 @@
 
 Generated from `Cli::command()` (clap's command-tree introspection) — every `tm <command>` and its nested subcommands, verbatim. Source: `crates/trusty-mpm/src/bin/tm/cli/mod.rs` (top-level `Command` enum) plus one action enum per group under `cli/actions/*.rs`. Regenerate with `tm generate capabilities`.
 
-78 top-level commands.
+79 top-level commands.
 
 - `agent` — Inspect the deployed agent roster's declared skills (DOC-42, issue #2889)
   - `list` — List every deployed agent with its declared skills
@@ -33,6 +33,8 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `self-ctx` — Print the Architect's own context in tokens (`self-ctx.py`)
   - `serve` — The poll cycle as a service, run on local events (#9779)
   - `up` — Bring the Architect up from any state, then attach (#11364)
+- `archive` — Copy closed Claude transcripts and prompt logs to the S3 archive
+  - `run` — Upload closed Claude transcripts and trusty-memory prompt logs
 - `attach` — Attach to an existing session by ID, name prefix, or project path. Opens the multipane TUI focused on the matched session (#6483)
 - `auth` — Manage the tm-managed `CLAUDE_CODE_OAUTH_TOKEN` store (issue #2246)
   - `clear-token` — Remove the stored token, if present

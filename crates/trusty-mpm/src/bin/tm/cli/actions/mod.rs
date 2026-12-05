@@ -16,6 +16,8 @@
 //! still exercises these types through the same `crate::cli::<Type>` paths.
 
 mod agent;
+// #12739: `tm archive run`.
+mod archive;
 // #9822: `tm architect` — the Rust stand-ins for the Architect's scripts.
 mod architect;
 // #10063: `tm architect dashboard` — the dashboard store's verbs.
@@ -82,6 +84,7 @@ mod watch;
 pub(crate) use agent::AgentAction;
 pub(crate) use architect::{ArchitectAction, UpArgs};
 pub(crate) use architect_dashboard::{DashboardArgs, DashboardVerb};
+pub(crate) use archive::ArchiveAction;
 pub(crate) use auth::AuthAction;
 pub(crate) use catalog::CatalogAction;
 pub(crate) use channels::{ChannelsAction, RoutesAction};

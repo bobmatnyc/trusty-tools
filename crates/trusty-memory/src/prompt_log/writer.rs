@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use sha2::{Digest, Sha256};
 
+use super::archive_ledger::{ARCHIVE_LEDGER_FILENAME, Ledger, Refusal};
 use super::config::{PromptLogConfig, PromptLogEntry};
 
 /// Filename stem prefix for log files.
@@ -199,10 +200,18 @@ impl PromptLogger {
     /// we still gate by file presence to avoid spinning before the first
     /// write succeeds.
     /// What: parses the `<date>` component out of each
-    /// `enriched-prompts.YYYY-MM-DD[.n].jsonl` filename and removes files
-    /// older than `today - retention_days`. Unparseable filenames are left
-    /// alone. Errors are logged at `warn!` and ignored.
-    /// Test: `retention_prunes_old_files`.
+    /// `enriched-prompts.YYYY-MM-DD[.n].jsonl` filename and removes a file
+    /// older than `today - retention_days` ONLY when the archive ledger
+    /// confirms it (#12739): a line naming the file with the sha256 of its
+    /// current bytes. A missing, unreadable, malformed or mismatched ledger
+    /// keeps the file, and one `warn!` per pass says how many were kept and
+    /// why. Unparseable filenames are left alone. Errors are logged at
+    /// `warn!` and ignored.
+    /// Test: `retention_prunes_old_files`,
+    /// `old_file_without_ledger_line_survives`,
+    /// `old_file_with_mismatched_sha_survives`,
+    /// `old_file_survives_an_unreadable_ledger`,
+    /// `old_file_survives_a_malformed_ledger`.
     fn prune_if_needed(&self) {
         let today = Utc::now().date_naive();
         let cutoff =
@@ -214,6 +223,10 @@ impl PromptLogger {
             Ok(d) => d,
             Err(_) => return,
         };
+        // #12739: the ledger is read only when a file is old enough to prune,
+        // so the common write path does no extra IO.
+        let mut ledger: Option<Ledger> = None;
+        let mut kept: Vec<(String, Refusal)> = Vec::new();
         for entry in dir.flatten() {
             let name = entry.file_name();
             let name = match name.to_str() {
@@ -224,14 +237,32 @@ impl PromptLogger {
                 Some(d) => d,
                 None => continue,
             };
-            if date < cutoff
-                && let Err(e) = std::fs::remove_file(entry.path())
-            {
+            if date >= cutoff {
+                continue;
+            }
+            let ledger = ledger.get_or_insert_with(|| {
+                Ledger::load(&self.config.dir.join(ARCHIVE_LEDGER_FILENAME))
+            });
+            // #12739: delete only what the archive ledger confirms uploaded.
+            if let Err(refusal) = ledger.confirm(name, &entry.path()) {
+                kept.push((name.to_string(), refusal));
+                continue;
+            }
+            if let Err(e) = std::fs::remove_file(entry.path()) {
                 tracing::warn!(
                     "trusty-memory prompt log: prune {}: {e}",
                     entry.path().display()
                 );
             }
+        }
+        if let Some((first, why)) = kept.first() {
+            tracing::warn!(
+                "trusty-memory prompt log: kept {} file(s) past retention because the \
+                 archive has not confirmed them (first: {first}: {why}; malformed ledger \
+                 lines: {}). Run `tm archive run` to upload them.",
+                kept.len(),
+                ledger.as_ref().map_or(0, Ledger::malformed),
+            );
         }
     }
 }
@@ -398,8 +429,9 @@ mod tests {
     /// file with a date older than the window and assert it disappears on
     /// the next write.
     /// What: retention=2 days; pre-create `enriched-prompts.<old>.jsonl`
-    /// dated 90 days ago; write a fresh entry; assert the stale file is
-    /// gone and the new file exists.
+    /// dated 90 days ago with an archive ledger line matching its sha256
+    /// (#12739); write a fresh entry; assert the stale file is gone and the
+    /// new file exists.
     /// Test: itself.
     #[test]
     fn retention_prunes_old_files() {
@@ -421,6 +453,13 @@ mod tests {
         );
         let stale_path = logs_dir.join(&stale_name);
         std::fs::write(&stale_path, "{\"stale\": true}\n").unwrap();
+        // #12739: the archive confirmed this file's exact bytes, so it may go.
+        let sha = super::super::archive_ledger::sha256_file(&stale_path).unwrap();
+        std::fs::write(
+            logs_dir.join(ARCHIVE_LEDGER_FILENAME),
+            format!("{{\"file\":\"{stale_name}\",\"sha256\":\"{sha}\"}}\n"),
+        )
+        .unwrap();
 
         // Also forge an unrelated file that must NOT be pruned.
         let unrelated = logs_dir.join("not-our-log.txt");
@@ -633,3 +672,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "writer_prune_tests.rs"]
+mod prune_tests;

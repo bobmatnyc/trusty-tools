@@ -157,6 +157,10 @@ pub const AGENTS_SLACK: &str = agent!("agents", "slack");
 /// copy of this label (#9171 A1), so it is not in [`SERVICES`].
 pub const ARCHITECT_SCHED: &str = agent!("architect-sched");
 
+/// The daily `tm archive run` job (#12739). Not in [`SERVICES`]: a scheduled
+/// one-shot job with no daemon, whose plist `tctl` renders.
+pub const ARCHIVE: &str = agent!("archive");
+
 /// The trusty-computer desktop control service.
 pub const COMPUTER: &str = agent!("computer");
 

@@ -28,6 +28,16 @@
 /// Update this ONLY together with the guard wiring — see the failure message.
 const ALLOWLISTED_BOOTSTRAP_SITES: &[(&str, usize, &str)] = &[
     (
+        "commands/archive_plist.rs",
+        1,
+        "#12739: `install_archive_plist_for`'s `target.launchctl.bootstrap(...)` for \
+         the daily `tm archive run` job. NEEDS NO PORT GATE: the job is a one-shot \
+         upload that binds no listener (no `Sockets`, no port in the plist, no \
+         `KeepAlive`), so no foreign process can hold a port it wants; the same \
+         reasoning as the supervisor entry below. Reached only by an explicit \
+         `tctl archive-agent --install`",
+    ),
+    (
         "commands/events_plist.rs",
         1,
         "#10042: `install_events_plist_for`'s `target.launchctl.bootstrap(...)` for \

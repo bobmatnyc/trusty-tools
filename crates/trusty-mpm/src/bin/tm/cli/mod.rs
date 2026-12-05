@@ -1033,6 +1033,16 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: ContentAction,
     },
+    /// Copy closed Claude transcripts and prompt logs to the S3 archive.
+    ///
+    /// `run` uploads text only, with credentials removed; `run --dry-run`
+    /// prints what it would upload.
+    // #12739. Test: `cli_parses_archive_run_and_dry_run`.
+    Archive {
+        /// Archive action to perform.
+        #[command(subcommand)]
+        action: ArchiveAction,
+    },
     /// Inspect the session overseer.
     Overseer {
         /// Overseer action to perform.

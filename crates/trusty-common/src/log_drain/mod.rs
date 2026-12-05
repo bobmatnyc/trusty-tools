@@ -11,7 +11,9 @@
 //! [`DestinationUri`](crate::log_drain::DestinationUri) parser, the key layout,
 //! an idempotency [`DrainManifest`](crate::log_drain::DrainManifest), the
 //! [`collect`](crate::log_drain::collect) pipeline, and
-//! [`run_once`](crate::log_drain::run_once). Phase 1+2 is
+//! [`run_once`](crate::log_drain::run_once). #12739 adds
+//! [`run_prepared`](crate::log_drain::run_prepared) for a caller that builds
+//! its own bodies. Phase 1+2 is
 //! the core ONLY: there is no scheduler, no config plumbing, and no consumer
 //! wired up. Phase 3 adds those, plus project-identity resolution — this module
 //! deliberately does not resolve an identity, it demands one.
@@ -53,6 +55,7 @@ mod destination;
 mod error;
 mod manifest;
 mod pipeline;
+mod prepared;
 mod single_source;
 mod uri;
 
@@ -61,6 +64,7 @@ mod tests;
 
 use std::path::PathBuf;
 
+pub use bytes::Bytes;
 pub use collector::{
     CollectLimits, Collected, CollectedFile, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_WIRE_BYTES, Level,
     LogSource, OversizeFile, collect,
@@ -71,6 +75,7 @@ pub use manifest::{
     DrainManifest, MANIFEST_FILENAME, MANIFEST_VERSION, ManifestEntry, ManifestOrigin, SkipReason,
     SkipRecord, StatDecision,
 };
+pub use prepared::{ConfirmHook, gzip_body, run_prepared};
 pub use single_source::{
     DEFAULT_INTERVAL_SECS, DrainOutcome, LogDrainSetting, ResolvedLogDrain, SingleSourceError,
     SingleSourceSection, resolve_single_source, run_tick,
@@ -354,45 +359,20 @@ pub async fn run_once(
         manifest_dirty = true;
     }
 
-    for file in collected.files {
-        // A file the pass CAN read has no business carrying a skip record —
-        // raising a bound, or a rotation that shrank it, makes it drainable.
-        if manifest.forget_skip(&file.relative_key) {
-            manifest_dirty = true;
-        }
-
-        // Fast path: stat alone says nothing changed, so never compare digests.
-        if manifest.decide(&file.relative_key, file.plaintext_len, file.mtime_unix)
-            == StatDecision::SkipUnchanged
-        {
-            report.skipped_unchanged += 1;
-            continue;
-        }
-
-        // Slow path: the stat moved. SHA-256 decides, and it wins over mtime —
-        // identical bytes are never re-uploaded just because a timestamp moved.
-        if manifest.digest_matches(&file.relative_key, &file.sha256_plaintext) {
-            report.skipped_unchanged += 1;
-            manifest.record(entry_for(&file, &now));
-            manifest_dirty = true;
-            continue;
-        }
-
-        let key = target.object_key(&file.relative_key);
-        let wire_len = file.body.len() as u64;
-        match dest
-            .put(&key, file.body.clone(), PutMeta::gzipped_text())
-            .await
-        {
-            Ok(()) => {
-                report.uploaded += 1;
-                report.bytes_plain += file.plaintext_len;
-                report.bytes_wire += wire_len;
-                manifest.record(entry_for(&file, &now));
-                manifest_dirty = true;
-            }
-            Err(e) => report.errors.push((key, e.to_string())),
-        }
+    // #12739: the per-file loop is shared with `run_prepared`; `run_once` has
+    // no ledger, so its confirmation hook always accepts.
+    if prepared::upload_batch(
+        &mut manifest,
+        dest,
+        target,
+        collected.files,
+        &now,
+        &mut report,
+        &mut |_, _| Ok(()),
+    )
+    .await
+    {
+        manifest_dirty = true;
     }
 
     if manifest_dirty {
@@ -638,15 +618,4 @@ pub async fn prune_confirmed(
             .await?;
     }
     Ok(outcome)
-}
-
-/// Build the manifest entry recording one collected file.
-fn entry_for(file: &CollectedFile, uploaded_at: &str) -> ManifestEntry {
-    ManifestEntry {
-        relative_file: file.relative_key.clone(),
-        size: file.plaintext_len,
-        mtime_unix: file.mtime_unix,
-        sha256: file.sha256_plaintext.clone(),
-        uploaded_at: uploaded_at.to_string(),
-    }
 }
