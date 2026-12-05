@@ -7,8 +7,8 @@
 //! with a private key the same way. The executing command never named the
 //! credential, so no rule saw it. Ruling 268: a script an agent runs gets the
 //! same credential-read refusal as the inline command.
-//! What: [`evaluate_script_body_secret_read`] finds every script a segment
-//! runs — an interpreter (`bash`, `sh`, `zsh`, `dash`, `ksh`, `source`, `.`,
+//! What: [`evaluate_script_body_secret_read_labelled`] finds every script a
+//! segment runs — an interpreter (`bash`, `sh`, `zsh`, `dash`, `ksh`, `source`, `.`,
 //! `python*`, `node`, `ruby`, `perl`) given a script operand, a file it loads
 //! as code (`node -r`, `ruby -r`, `bash --rcfile`), or its stdin redirected
 //! from a file, and a first word that is a path to a file — in the segment
@@ -193,9 +193,9 @@ pub(crate) fn evaluate_script_body_secret_read(command: &str, cwd: &Path) -> Opt
     evaluate_script_body_secret_read_labelled(command, cwd).map(|(_, reason)| reason)
 }
 
-/// [`evaluate_script_body_secret_read`], with the audit label the refusal
-/// records: [`COMPUTED_COMMAND_RULE`] for a computed command word, else
-/// `SECRET_FILE_READ_RULE`.
+/// `evaluate_script_body_secret_read` (test-only, so not a doc link), with
+/// the audit label the refusal records: [`COMPUTED_COMMAND_RULE`] for a
+/// computed command word, else `SECRET_FILE_READ_RULE`.
 ///
 /// Why: #10567 phase 2 — a computed command word is a parse refusal, not a
 /// secret read, so it names its own policy (GP-056). What: the same walk.
