@@ -1050,7 +1050,7 @@ TRUSTY_INSTALL_PATH=/path/to/trusty-tools scripts/install-trusty-search-signed.s
 
 ### Install from a Git Rev
 
-Prefix `cargo install --git https://github.com/bobmatnyc/trusty-tools --rev <sha> <crate> --locked` with `CARGO_NET_GIT_FETCH_WITH_CLI=true`, set per command and not in global cargo config. A global git config `url.git@github.com:bobmatnyc/.insteadOf https://github.com/bobmatnyc/` rewrites the URL to SSH. Cargo's built-in libgit2 fetch then fails with "failed to authenticate when downloading repository" when the ssh-agent holds no key; the git CLI succeeds.
+Prefix `cargo install --git https://github.com/bobmatnyc/trusty-tools --rev <sha> <crate> --locked` with `CARGO_NET_GIT_FETCH_WITH_CLI=true`, set per command and not in global cargo config. A global git `insteadOf` rule that rewrites GitHub HTTPS URLs to SSH also applies to cargo. Cargo's built-in libgit2 fetch then fails with "failed to authenticate when downloading repository" when the ssh-agent holds no key; the git CLI succeeds.
 
 `tm build-lease` refuses a `cargo install` run from `$HOME`, because there is no git origin to key a slot. Run the lease from a repo checkout and `cd "$HOME"` inside the leased command, so no workspace `[patch]` applies.
 
