@@ -4,7 +4,7 @@ slug: factory-mode
 summary: "A factory session sweeps its own board, takes the next ready issue from a ranked list, and drives it to Done without waiting to be prompted."
 kind: feature
 status: draft
-author: Bob Matsuoka
+author: Bob
 ---
 
 Most AI coding sessions wait for you. You type a request, the session works, and then it stops until you type the next one. A factory session works differently. When a new session starts, the Architect asks you whether it is a factory session and records your answer. A factory session then looks at its own board, open issues and milestones without being prompted. It takes the next issue that is ready, works it, and drives it to Done. It files a new issue only when a finding crosses the fix bar, and it takes any doubt to the Architect, which brings it to you when the decision is yours.

@@ -8,7 +8,7 @@ hero: S1-decisions-list.png
 hero_alt: "The Architect dashboard's list of open decisions waiting on you"
 video: the-architect-720p.mp4
 video_poster: the-architect-poster.jpg
-author: Bob Matsuoka
+author: Bob
 ---
 
 I asked the Architect that coordinates my projects to review how well memory was working. It sent out a read-only investigation. The review found old session summaries outranking recent decisions, and test messages sitting in live project memory. The Architect checked those findings against the stored records and separated the new problems from work already on the roadmap. Then it brought me a recommendation.

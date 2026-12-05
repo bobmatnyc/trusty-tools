@@ -15,7 +15,7 @@ const VALID = [
 	'hero_alt: "The decisions list"',
 	'video: film.mp4',
 	'video_poster: poster.jpg',
-	'author: Bob Matsuoka',
+	'author: Ada Example',
 	'---',
 	'',
 	'Body text.'
@@ -54,7 +54,7 @@ describe('splitFrontMatter + parseArticleMeta', () => {
 			heroAlt: 'The decisions list',
 			video: 'film.mp4',
 			videoPoster: 'poster.jpg',
-			author: 'Bob Matsuoka'
+			author: 'Ada Example'
 		});
 		expect(body.trim()).toBe('Body text.');
 	});

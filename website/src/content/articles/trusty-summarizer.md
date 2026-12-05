@@ -5,7 +5,7 @@ summary: "trusty-summarizer gives coding agents a fast outline, summary and keyw
 kind: feature
 status: draft
 coming: "2.0.0"
-author: Bob Matsuoka
+author: Bob
 ---
 
 An agent that opens a 60-page PDF to answer one question has loaded 59 pages it didn't need. Every one of those pages costs tokens, and the answer is no better for them.

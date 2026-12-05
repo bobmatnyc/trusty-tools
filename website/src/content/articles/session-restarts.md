@@ -4,7 +4,7 @@ slug: session-restarts
 summary: "Checkpoint, check freshness, clear, resume from the digest, and read the first turn. One restart, step by step, and a plain list of what survives and what does not."
 kind: how-to
 status: draft
-author: Bob Matsuoka
+author: Bob
 ---
 
 Restarting a long session is the moment people dread. You are not sure what the session will remember on the other side. So you wait. The context grows, the agent gets slower and vaguer, and the restart gets made for you.

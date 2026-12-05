@@ -4,7 +4,7 @@ slug: trusty-browser
 summary: "trusty-browser lets local AI agents work in your own signed-in Chrome profile, with one Connect click per profile, a tab lease for each agent and an audit line for every grant and refusal."
 kind: feature
 status: draft
-author: Bob Matsuoka
+author: Bob
 ---
 
 The pages an agent most needs are the ones behind your login. A fresh automated browser has none of your sessions, so you either paste credentials into a script or give up on those pages. Neither is a good trade.

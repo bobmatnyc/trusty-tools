@@ -5,7 +5,7 @@ summary: "trusty-assistants (binary ta) gives each assistant its own home, memor
 kind: feature
 status: draft
 coming: "0.1.0"
-author: Bob Matsuoka
+author: Bob
 ---
 
 Most assistants live inside one chat window. Ask the same question from a script, a cron job or another agent and you start over: no instructions, no history, no memory of what you decided last week.

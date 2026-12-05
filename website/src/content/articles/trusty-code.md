@@ -4,7 +4,7 @@ slug: trusty-code
 summary: "trusty-code (tcode) is a per-project coding harness. It reads your existing .claude/ agents, skills and settings, and a PM agent delegates each task to typed sub-agents."
 kind: feature
 status: draft
-author: Bob Matsuoka
+author: Bob
 ---
 
 Every project already carries its own setup: agents, skills, MCP connections, a `CLAUDE.md`, a set of permissions. A coding agent that ignores that setup makes you rebuild it, and one that half-reads it gives different answers than the one you tuned.
