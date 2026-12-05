@@ -26,7 +26,10 @@ fn embedded() -> RuleSet {
 /// `docker` / `kubectl` against a local context.
 /// What: each AC1 command, `docker` / `kubectl` with no context flag, with
 /// an explicit local context, and in a compound or prefixed command, is
-/// denied by the rule on `macos`. Test: this test.
+/// denied by the rule on `macos`. #12610 fix round: an EVO route earlier in
+/// the same command does not clear a local call, and the wrapper prefixes,
+/// shell keywords, paths and app bundles the critic found are caught.
+/// Test: this test.
 #[test]
 fn the_container_rule_refuses_local_engines_on_macos() {
     let s = embedded();
@@ -52,6 +55,22 @@ fn the_container_rule_refuses_local_engines_on_macos() {
         "echo hi\ndocker ps",
         "FOO=1 docker ps",
         "sudo docker ps",
+        // #12610 fix round: an EVO route does not clear a local call.
+        "ssh evo-linux 'docker save app' | docker load",
+        "docker --context evo save app | docker load",
+        "docker --context evo ps; docker ps",
+        "ssh evo-linux true && colima start",
+        // #12610 fix round: prefixes and forms that hid the call.
+        "echo a | xargs docker rm",
+        "env docker ps",
+        "nohup docker ps",
+        "timeout 5 docker ps",
+        "for c in a; do docker rm $c; done",
+        "if x; then docker ps; fi",
+        "/opt/homebrew/bin/docker ps",
+        "bash -c 'docker ps'",
+        "open /Applications/Docker.app",
+        "open -b com.docker.docker",
     ] {
         assert_eq!(denied(&s, cmd, "macos").as_deref(), Some(ID), "{cmd:?}");
     }
@@ -88,6 +107,7 @@ fn evo_routes_and_unrelated_commands_pass() {
         "kubectl --context evo get pods",
         "ssh evo-linux 'docker ps'",
         r#"ssh evo-linux "cd /x && docker build .""#,
+        r#"ssh evo-linux "cd x && docker compose up""#,
         "ssh -t evo-linux 'kind create cluster'",
         "DOCKER_CONTEXT=evo docker ps",
         "docker -H ssh://evo-linux ps",
@@ -129,6 +149,23 @@ fn an_unknown_os_refuses_the_file() {
     let err = RuleSet::parse(&doc.to_string(), "t").expect_err("refused");
     assert!(
         matches!(&err, RuleError::Invalid { id, .. } if id == "x"),
+        "{err}"
+    );
+}
+
+/// Why: an exception the engine cannot compile must not load as no
+/// exception, nor silently drop the rule.
+/// What: a `tool_input_unless_regex` outside the pattern subset (look-behind)
+/// refuses the file with `Invalid` naming the rule. Test: this test.
+#[test]
+fn an_invalid_unless_regex_refuses_the_file() {
+    let doc = json!({"schema_version": 1, "rules": [{
+        "id": "y", "event": "PreToolUse",
+        "match": {"tool": "Bash", "tool_input_unless_regex": "(?<=a)b", "caller": "any"},
+        "action": "deny", "message": "m", "on_error": "fail_open"}]});
+    let err = RuleSet::parse(&doc.to_string(), "t").expect_err("refused");
+    assert!(
+        matches!(&err, RuleError::Invalid { id, .. } if id == "y"),
         "{err}"
     );
 }

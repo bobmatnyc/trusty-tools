@@ -19,8 +19,8 @@
       "match": {
         "tool": "Bash",
         "os": "macos",
-        "tool_input_regex": "\"command\":\"(?:(?:[^\"\\\\]|\\\\.)*(?:[;&|(`]|\\\\n))?\\s*(?:sudo\\s+|exec\\s+|command\\s+|time\\s+|\\w+=[^\\s\"\\\\]*\\s+)*(?:rdctl\\s+start\\b|colima\\s+start\\b|limactl\\s+start\\b|kind\\s+create\\b|minikube\\s+start\\b|podman\\s+machine\\s+start\\b|docker\\b|kubectl\\b|open\\s(?:[^;&|\"\\\\]|\\\\.)*(?:Rancher|OrbStack|-a\\s+(?:\\\\\"|\\')?Docker\\b))",
-        "tool_input_unless_regex": "\"command\":\"(?:[^\"\\\\]|\\\\.)*(?:ssh\\s(?:[^;&|\"\\\\]|\\\\.)*evo-linux\\b|--context(?:=|\\s+)evo\\b|docker\\s+-c\\s+evo\\b|DOCKER_CONTEXT=evo\\b|ssh://(?:\\w+@)?evo-linux\\b)",
+        "tool_input_regex": "\"command\":\"(?:(?:[^\"\\\\]|\\\\.)*(?:[;&|(`]|\\\\n))?\\s*(?:sudo\\s+|exec\\s+|command\\s+|time\\s+|nohup\\s+|\\w+=[^\\s\"\\\\]*\\s+|env\\s+(?:-\\S+\\s+)*|xargs\\s+(?:-\\S+\\s+)*|timeout\\s+(?:-\\S+\\s+)*[\\d.]+[smhd]?\\s+|do\\s+|then\\s+|else\\s+|if\\s+|while\\s+|until\\s+|!\\s+|(?:ba|z)?sh\\s+-\\w*c\\s+(?:\\'|\\\\\")\\s*)*(?:[\\w.~/-]*/)?(?:rdctl\\s+start\\b|colima\\s+start\\b|limactl\\s+start\\b|kind\\s+create\\b|minikube\\s+start\\b|podman\\s+machine\\s+start\\b|docker\\b|kubectl\\b|open\\s(?:[^;&|\"\\\\]|\\\\.)*(?:Rancher|OrbStack|Docker\\.app|com\\.docker\\b|-a\\s+(?:\\\\\"|\\')?Docker\\b))",
+        "tool_input_unless_regex": "\"command\":\"\\s*(?:(?:\\w+=[^\\s\"\\\\]*\\s+)*(?:docker|kubectl)\\s+(?:--context(?:=|\\s+)evo\\b|-c\\s+evo\\b|-H\\s+ssh://(?:\\w+@)?evo-linux\\b)(?:[^;&|(`\"\\\\]|\\\\[^n])*\"|(?:\\w+=[^\\s\"\\\\]*\\s+)*DOCKER_CONTEXT=evo\\s+(?:\\w+=[^\\s\"\\\\]*\\s+)*docker\\b(?:[^;&|(`\"\\\\]|\\\\[^n])*\"|(?:\\w+=[^\\s\"\\\\]*\\s+)*ssh\\s+(?:-\\S+\\s+)*(?:\\w+@)?evo-linux\\s+(?:\\'(?:[^\\'\"\\\\]|\\\\.)*\\'|\\\\\"(?:[^\"\\\\]|\\\\[^\"])*\\\\\")\\s*\")",
         "caller": "any"
       },
       "action": "deny",
