@@ -142,8 +142,9 @@ pub fn discover_skill_metadata(dir: &Path) -> Vec<SkillMetadata> {
 
 /// The process's user-tier skill directories, highest precedence first (#12707).
 ///
-/// What: `crate::paths::mpm::user_tier_dirs("skills")` — Claude Code's user
-/// skills, then trusty-mpm's managed config skills. Read-only.
+/// What: `crate::paths::mpm::user_tier_dirs("skills")` — an explicitly
+/// configured Claude Code user dir's skills (#12779), then trusty-mpm's
+/// managed config skills. Read-only.
 pub fn process_user_skill_dirs() -> Vec<PathBuf> {
     crate::paths::mpm::user_tier_dirs("skills")
 }

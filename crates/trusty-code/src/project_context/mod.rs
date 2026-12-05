@@ -180,14 +180,17 @@ pub fn load_project_context(project_root: &Path) -> ProjectContext {
 /// from the outermost down, `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`;
 /// then the project's `CLAUDE.md`, the first of `.trusty-code/` → `.claude/` →
 /// `.open-mpm/` `CLAUDE.md` (#5426), and `CLAUDE.local.md`. A path named by
-/// `claudeMdExcludes` is skipped. A path is loaded once even when reachable
+/// `claudeMdExcludes` is skipped. A nested slot candidate that exists but is
+/// unreadable is still a candidate, so it warns. A path is loaded once even when reachable
 /// twice. A linked worktree nested in its checkout skips the checkout and the
 /// directories between, and reads the checkout's settings for excludes.
 /// Blank files add no layer. Then [`apply_budget`].
 /// Test: `user_parent_and_project_files_load_in_order`,
 /// `claude_local_md_loads_after_claude_md`,
 /// `excluded_ancestor_file_is_skipped`, `worktree_resolves_like_main_checkout`,
-/// `user_file_is_loaded_once_when_project_is_under_home`.
+/// `user_file_is_loaded_once_when_project_is_under_home`,
+/// `unreadable_nested_claude_md_is_a_context_warning`,
+/// `excluded_unreadable_nested_claude_md_warns_nothing`.
 pub fn load_project_context_with(project_root: &Path, opts: &LoadOptions) -> ProjectContext {
     let root = canonical(project_root);
     let home = opts.home.as_deref().map(canonical);
@@ -220,6 +223,10 @@ pub fn load_project_context_with(project_root: &Path, opts: &LoadOptions) -> Pro
     // #5426: one resolver for the nested project slot.
     let nested =
         crate::paths::resolve_project_entry(&root, CLAUDE_MD, crate::paths::EntryKind::File);
+    // #12707: an unreadable nested file is a candidate, so `read_layer` warns.
+    for path in nested.unreadable {
+        candidates.push((path, LayerScope::Project));
+    }
     if nested.source != crate::paths::ConfigSource::Default {
         candidates.push((nested.path, LayerScope::Project));
     }

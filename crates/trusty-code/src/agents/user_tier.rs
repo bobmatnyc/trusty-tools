@@ -1,7 +1,8 @@
 //! The user-level agent tier: Claude Code's and trusty-mpm's agents (#12707).
 //!
-//! Why: an operator's `~/.claude/agents` and the roster trusty-mpm deploys
-//! into its managed config folder must reach tcode's catalog. They sit below
+//! Why: the roster trusty-mpm deploys into its managed config folder, and a
+//! Claude Code user dir named by `CLAUDE_CONFIG_DIR` or the install file
+//! (never an implicit `~/.claude`, #12779), must reach tcode's catalog. They sit below
 //! the project's own agents directory and above the bundled roster.
 //! What: [`resolve_user_agent`] finds one name across the ordered user-tier
 //! directories; [`discover_user_agents`] lists them, first directory winning a
