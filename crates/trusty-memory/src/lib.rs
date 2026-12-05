@@ -1561,3 +1561,7 @@ mod env_test_lock;
 /// #5937: every env-writing lib test holds `commands::env_test_lock()`.
 #[cfg(all(test, feature = "server"))]
 mod env_lock_ratchet_tests;
+
+/// #12757: every multi-thread `#[tokio::test]` sets `worker_threads`.
+#[cfg(test)]
+mod worker_threads_ratchet_tests;
