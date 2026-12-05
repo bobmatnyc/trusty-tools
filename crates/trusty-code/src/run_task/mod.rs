@@ -479,7 +479,8 @@ pub async fn execute_run_task(params: RunTaskParams, llm: Arc<dyn InferenceAdapt
     let stop_signal = redelegation_signal.clone();
     let mut pm_loop_config = AgentLoopConfig {
         model: pm_model.clone(),
-        max_tokens: resolve_max_tokens(&pm_config),
+        // #12738: per-route default; Bedrock turns get an agent-turn limit.
+        max_tokens: resolve_max_tokens(&pm_config, &pm_model),
         timeout_secs: deadline_secs,
         // #2308: model-aware compaction threshold — see
         // `CompactionConfig::for_context_window`'s doc for why the
