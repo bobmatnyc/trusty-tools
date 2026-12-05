@@ -940,6 +940,52 @@ async fn an_opened_tab_without_access_names_the_remedy() {
     broker.close().await;
 }
 
+/// #12639: a navigation or history op that landed without access names the remedy; one still
+/// loading (`settled:false`) stays as the worker sent it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_settled_landing_without_access_names_the_remedy() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let next = trusty_browser::refusal::ACCESS_NEXT;
+    let landed = r#"{"access":false,"document":null,"origin":null,"settled":true}"#;
+    let loading = r#"{"access":false,"document":null,"origin":null,"settled":false}"#;
+    let cases = [
+        (
+            "page_navigate",
+            r#","url":"http://127.0.0.1:8080/""#,
+            landed,
+            Some(next),
+        ),
+        ("page_back", "", landed, Some(next)),
+        ("page_reload", "", loading, None),
+    ];
+    for (i, (op, extra, answered, want)) in cases.into_iter().enumerate() {
+        let req =
+            format!(r#"{{"op":"{op}","lease":"{A_EARLY_LEASE}","request_id":"n{i}"{extra}}}"#);
+        send_json(&mut a, &req).await;
+        let cmd = answer(&mut worker, answered).await;
+        assert_eq!(cmd.get("op"), Some(&Json::from(op)));
+        let reply = recv_json(&mut a).await;
+        assert_eq!(
+            reply.get("access"),
+            Some(&Json::Bool(false)),
+            "{op}: {}",
+            wire(&reply)
+        );
+        assert_eq!(
+            reply.get("next").and_then(Json::as_str),
+            want,
+            "{op}: {}",
+            wire(&reply)
+        );
+    }
+    broker.close().await;
+}
+
 /// Refuse the already-received worker command `cmd` with `error`.
 async fn refuse_next_cmd(worker: &mut UnixStream, cmd: &Json, error: &str) {
     let id = cmd.get("id").and_then(Json::as_str).expect("id");

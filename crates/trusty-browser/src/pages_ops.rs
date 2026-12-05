@@ -304,7 +304,8 @@ pub async fn run(
         }
     };
     let (result, where_) = if op == "page_navigate" || HISTORY.contains(&op) {
-        let result = pages::shaped(&raw, pages::LANDED)?;
+        let mut result = pages::shaped(&raw, pages::LANDED)?;
+        crate::refusal::name_landed_access_next(&mut result); // #12639
         let document = opt_str(result.get("document"));
         let access = result.get("access") == Some(&Json::Bool(true));
         let origin = opt_str(result.get("origin")).filter(|_| access);

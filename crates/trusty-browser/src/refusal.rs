@@ -111,6 +111,18 @@ pub fn name_access_next(result: &mut Json) {
     }
 }
 
+/// [`name_access_next`] for a navigation or history result, only once it `settled`.
+///
+/// Why: `settled:false` is a page still loading, whose `access:false` is no missing grant;
+/// a settled one is, and a bare `access:false` there gives no remedy (#12639).
+/// Test: `no_access_names_the_reload_and_connect_remedy`,
+/// `a_settled_landing_without_access_names_the_remedy`.
+pub fn name_landed_access_next(result: &mut Json) {
+    if result.get("settled") == Some(&Json::Bool(true)) {
+        name_access_next(result);
+    }
+}
+
 /// Worker names for a command it could not finish; relayed with only
 /// [`UNFINISHED_FIELDS`] (and a well-formed `frame`).
 pub const UNFINISHED: &[&str] = &["OutcomeUnknown", "BrowserDisconnected"];
@@ -253,6 +265,14 @@ mod tests {
         let mut seen = parse(r#"{"tab":12,"access":true,"origin":"https://a.test"}"#);
         name_access_next(&mut seen);
         assert_eq!(seen.get("next"), None);
+
+        let landing = r#"{"access":false,"document":null,"origin":null,"settled":"#;
+        let mut landed = parse(&format!("{landing}true}}"));
+        name_landed_access_next(&mut landed);
+        assert_eq!(landed.get("next"), Some(&Json::from(ACCESS_NEXT)));
+        let mut loading = parse(&format!("{landing}false}}"));
+        name_landed_access_next(&mut loading);
+        assert_eq!(loading.get("next"), None);
     }
 
     #[test]
