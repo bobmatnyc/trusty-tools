@@ -216,3 +216,24 @@ fn model_override_refuses_a_card_without_front_matter() {
     assert!(with_model("no front matter\n", "m/x").is_err());
     assert!(with_model("---\nname: r\nmodel: sonnet\n", "m/x").is_err());
 }
+
+/// #12707: an output style whose frontmatter fence never closes fails closed,
+/// naming the file, instead of carrying its frontmatter keys into the prompt.
+/// Test: this test.
+#[test]
+fn unterminated_output_style_frontmatter_fails_closed() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    fake_checkout(
+        tmp.path(),
+        &[(
+            format!("content/{MPM_OUTPUT_STYLE_PATH}"),
+            "---\nname: trusty-mpm\nkeep-coding-instructions: true\n\n# Style\n".to_owned(),
+        )],
+    );
+    let content = checkout_content(tmp.path()).expect("checkout");
+    let err = mpm_output_style_from(&content).expect_err("unterminated fence must fail");
+    assert!(
+        matches!(&err, AgentContentError::Invalid { path, .. } if path == MPM_OUTPUT_STYLE_PATH),
+        "{err}"
+    );
+}

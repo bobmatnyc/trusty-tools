@@ -106,7 +106,8 @@ fn pm_card_carries_the_mpm_circuit_breakers() {
 }
 
 /// AC14: the PM prompt carries trusty-mpm's output style, read from the
-/// file `tm` deploys: its first body line appears exactly once.
+/// file `tm` deploys: its whole trimmed body appears exactly once, and its
+/// frontmatter does not (#12707).
 #[test]
 fn pm_prompt_carries_the_mpm_output_style_once() {
     let raw = std::fs::read_to_string(
@@ -115,11 +116,19 @@ fn pm_prompt_carries_the_mpm_output_style_once() {
             .join(super::content::MPM_OUTPUT_STYLE_PATH),
     )
     .expect("trusty-mpm output style");
-    let first = crate::skills::frontmatter::strip_frontmatter(&raw)
-        .lines()
-        .find(|l| !l.trim().is_empty())
-        .expect("a non-empty style body");
-    assert_eq!(prompt_of("pm").matches(first).count(), 1, "{first}");
+    assert!(raw.contains("keep-coding-instructions"), "fixture premise");
+    let (front, body) = raw
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .expect("a closed frontmatter block");
+    let body = body.trim();
+    assert!(!body.is_empty(), "a non-empty style body");
+    let pm = prompt_of("pm");
+    assert_eq!(pm.matches(body).count(), 1, "the whole style body, once");
+    assert!(
+        !pm.contains("keep-coding-instructions"),
+        "the style's frontmatter must not reach the prompt: {front}"
+    );
 }
 
 /// A4: every authored block of trusty-mpm's PM manifest is in the `pm` prompt.

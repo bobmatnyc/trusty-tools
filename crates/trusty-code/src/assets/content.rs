@@ -232,13 +232,24 @@ fn direct_body_from(content: &ResolvedContent, name: &str) -> Result<String, Age
 /// tcode's PM must too. Reading the content file `tm` deploys keeps one
 /// source; ADR-0064 rules out `include_str!` of a file outside the crate.
 /// What: the file without its frontmatter, trimmed, as Claude Code injects
-/// it. An absent or empty file is an error.
-/// Test: `assets::parity_tests::pm_prompt_carries_the_mpm_output_style_once`.
+/// it. An absent or empty file is an error, and so is an opening `---` fence
+/// with no closing one (#12707), which would put the frontmatter keys in the
+/// prompt.
+/// Test: `assets::parity_tests::pm_prompt_carries_the_mpm_output_style_once`,
+/// `assets::content::tests::unterminated_output_style_frontmatter_fails_closed`.
 pub fn mpm_output_style_from(content: &ResolvedContent) -> Result<String, AgentContentError> {
     let raw = require_file(content, MPM_OUTPUT_STYLE_PATH)?;
-    Ok(crate::skills::frontmatter::strip_frontmatter(&raw)
-        .trim()
-        .to_owned())
+    let body = crate::skills::frontmatter::strip_frontmatter(&raw);
+    // #12707: `strip_frontmatter` answers the whole input for an unterminated
+    // fence; its other callers rely on that, so the check lives here.
+    if raw.trim_start().starts_with("---") && body.len() == raw.len() {
+        return Err(AgentContentError::Invalid {
+            origin: describe_source(content.source()),
+            path: MPM_OUTPUT_STYLE_PATH.to_owned(),
+            reason: "the frontmatter has no closing `---` fence".to_owned(),
+        });
+    }
+    Ok(body.trim().to_owned())
 }
 
 /// trusty-mpm's PM card, composed from [`PM_PACKAGE_PATH`] (#12707, parity A4).
