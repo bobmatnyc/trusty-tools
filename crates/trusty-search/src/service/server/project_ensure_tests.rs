@@ -176,11 +176,16 @@ fn assert_refused_naming(err: &RpcError, overlap: &str, id: &serde_json::Value) 
     assert_eq!(&data["overlapping_index_id"], id, "{data}");
 }
 
-/// Why: two projects whose roots share a basename must not share an id.
+/// Why: two projects whose roots share a basename must not share an id, and
+/// the id the daemon mints for the second must be the id trusty-code mints for
+/// the same root (#12813). tcode's client path has no registry project, so it
+/// falls back to the path digest (`registration_falls_back_to_a_collision_resistant_id`
+/// in trusty-common); a different daemon fallback made the root's index id
+/// depend on which of tm and tcode registered it first.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
-async fn a_taken_basename_falls_back_to_the_registry_id() {
+async fn a_taken_basename_falls_back_to_the_id_trusty_code_mints() {
     let fx = fixture().await;
     let (_g1, _, a) = root_with_child("ts-10531-a-", "app");
     let (_g2, _, b) = root_with_child("ts-10531-b-", "app");
@@ -197,11 +202,9 @@ async fn a_taken_basename_falls_back_to_the_registry_id() {
     )
     .await;
     assert_eq!(first["index_id"], "app");
-    assert_eq!(
-        second["index_id"],
-        trusty_common::derive_registry_index_id("app", "p/app"),
-        "{second}"
-    );
+    let tcode_mints = trusty_common::derive_checkout_index_id(&b).expect("a basename");
+    assert_eq!(second["index_id"], tcode_mints.as_str(), "{second}");
+    assert_ne!(second["index_id"], "app", "the ids differ: {second}");
 }
 
 /// Why: a malformed request registers nothing and says why.

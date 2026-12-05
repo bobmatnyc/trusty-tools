@@ -9,8 +9,9 @@
 //! (1) answers the index already registered at that exact tree, else
 //! (2) refuses a root that contains or sits inside any registered root with the
 //! overlapping id, else (3) creates the index under the id
-//! [`trusty_common::index_id_for_root`] names (the registry-derived id when the
-//! legacy basename is taken by another tree), pins its group, and queues the
+//! [`trusty_common::index_id_for_root`] names (#12813: the path-digest
+//! [`trusty_common::collision_fallback_index_id`] when the legacy basename is
+//! taken by another tree), pins its group, and queues the
 //! first reindex. A found index queues no reindex, so a second call changes
 //! nothing. #10532: the new index's excludes come from the checkout's
 //! `.trusty-search.yaml`, else the request's `exclude` (the registry override),
@@ -97,12 +98,17 @@ fn id_in_use(
     handles.iter().any(|h| h.id.0 == id) || cold.iter().any(|e| e.id == id)
 }
 
-/// The id to create for `req`: the naming id, else the registry-derived one.
+/// The id to create for `req`: the naming id, else the collision fallback.
 ///
 /// Why: the naming id is the root basename until the registry id is adopted
-/// (D7), so two projects named `app` collide; the digest id cannot.
-/// What: `Err` carries the 409 when both are taken by other trees.
-/// Test: `a_taken_basename_falls_back_to_the_registry_id`.
+/// (D7), so two projects named `app` collide; the digest id cannot. #12813:
+/// the fallback is [`trusty_common::collision_fallback_index_id`], the id
+/// trusty-code's client mints for the same root, so the root's index id does
+/// not depend on which of tm and trusty-code registers it first. It was the
+/// registry-derived id, which trusty-code cannot compute.
+/// What: `Err` carries the 409 when both are taken by other trees, or when the
+/// root has no basename to derive a fallback from.
+/// Test: `a_taken_basename_falls_back_to_the_id_trusty_code_mints`.
 fn pick_id(
     req: &EnsureProjectRequest,
     root: &std::path::Path,
@@ -114,8 +120,9 @@ fn pick_id(
     if !naming.trim().is_empty() && !id_in_use(handles, cold, &naming) {
         return Ok(naming);
     }
-    let derived = trusty_common::registry_id_for_root(root, Some(&project));
-    if id_in_use(handles, cold, &derived) {
+    // #12813: the client's fallback rule, not the registry id.
+    let derived = trusty_common::collision_fallback_index_id(root).unwrap_or_default();
+    if derived.is_empty() || id_in_use(handles, cold, &derived) {
         return Err(refuse(
             StatusCode::CONFLICT,
             "project_id_taken",
