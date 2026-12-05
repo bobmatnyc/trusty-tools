@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { installCommand, TOOLS } from '../src/lib/tools';
 import { RELEASED_FLAGSHIPS, SITE_URL } from '../src/lib/site';
 import { AUDIENCES } from '../src/lib/install/audiences';
+import { DELIVERY_ORDER } from '../src/lib/articles/articles';
 
 /**
  * Why: every other test here reads source files. None of them prove the site
@@ -180,6 +181,24 @@ beforeAll(() => {
 	});
 	landingPage = readFileSync(path.join(STATIC, 'index.html'), 'utf8');
 });
+
+/**
+ * The newsletter article pages. This build runs without `VERCEL_ENV`, so it is
+ * a preview build and every draft renders (`$lib/articles/articles`
+ * showDrafts).
+ */
+function articlePages(): string[] {
+	return DELIVERY_ORDER.map((slug) => `articles/${slug}.html`);
+}
+
+/**
+ * Public Blob URLs the owner mapped in `media-urls.json`. Article media lives
+ * there by owner ruling, so these, and only these, may load off-site.
+ */
+function mappedMediaUrls(): Set<string> {
+	const file = path.join(WEBSITE_ROOT, 'src/content/articles/media-urls.json');
+	return new Set(Object.values(JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>));
+}
 
 const GOOGLE_TAG_SRC = 'https://www.googletagmanager.com/gtag/js?id=G-58NTDG8CNK';
 
@@ -505,7 +524,8 @@ describe('production build', () => {
 			MIGRATION_PAGE,
 			INSTALL_PAGE,
 			...docPages(),
-			...toolPages()
+			...toolPages(),
+			...articlePages()
 		]) {
 			const html = readFileSync(path.join(STATIC, name), 'utf8');
 			const linkHrefs = [...html.matchAll(/<link\b[^>]*>/g)]
@@ -517,8 +537,9 @@ describe('production build', () => {
 			].map((match) => match[1]);
 			// The Google tag (#8021) is the one sanctioned third-party script; it must
 			// appear exactly once per page, and nothing else off-site may.
-			const offSite = [...subresources, ...linkHrefs].filter((url) =>
-				/^(?:https?:)?\/\//.test(url)
+			const media = mappedMediaUrls();
+			const offSite = [...subresources, ...linkHrefs].filter(
+				(url) => /^(?:https?:)?\/\//.test(url) && !media.has(url.replaceAll('&amp;', '&'))
 			);
 			expect(offSite, `${name} loads ${offSite.join(', ')}`).toEqual([GOOGLE_TAG_SRC]);
 			expect(html).not.toContain('@import url(http');
@@ -585,6 +606,37 @@ describe('production build', () => {
 		);
 		expect(landingPage, 'link to the repository').toContain(
 			'href="https://github.com/bobmatnyc/trusty-git-analytics"'
+		);
+	});
+
+	it('prerenders every article page, drafts included, in this preview build', () => {
+		for (const name of articlePages()) {
+			const html = readFileSync(path.join(STATIC, name), 'utf8');
+			expect((html.match(/<h1\b/g) ?? []).length, name).toBe(1);
+			expect(html, name).toContain('class="doc-prose article-prose');
+			expect(html, name).toContain('href="/#articles"');
+			expect(html, name).toContain('<meta name="robots" content="noindex"');
+		}
+	});
+
+	// Owner ruling D28: no film footage on the site, so the Architect names no
+	// video and renders no video box. The video branches are pinned on a fixture
+	// in `src/lib/components/ArticleMedia.test.ts`.
+	it('renders no video box on the Architect page, and rewrites bare-slug links', () => {
+		const html = readFileSync(path.join(STATIC, 'articles/the-architect.html'), 'utf8');
+		expect(html).not.toContain('Video coming');
+		expect(html).not.toContain('<video');
+		const factory = readFileSync(path.join(STATIC, 'articles/factory-mode.html'), 'utf8');
+		expect(factory, 'a bare-slug link rewritten').toContain('href="/articles/the-architect"');
+	});
+
+	it('leads the landing page with the newsletter and keeps install one click away', () => {
+		expect(landingPage).toContain('id="articles"');
+		expect(landingPage).toContain('href="/articles/the-architect"');
+		expect(landingPage).toContain('href="#install"');
+		expect(landingPage).toContain('href="/install"');
+		expect(landingPage.indexOf('id="articles"')).toBeLessThan(
+			landingPage.indexOf('id="flagships"')
 		);
 	});
 
