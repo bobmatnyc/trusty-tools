@@ -50,7 +50,11 @@ fn the_hook_exits_0_and_counts_the_failure_with_the_daemon_down() {
     assert!(out.status.success(), "the hook exits 0: {out:?}");
     assert!(out.stdout.is_empty(), "stdout becomes context: {out:?}");
     assert!(stderr.contains("palace write failed"), "{stderr}");
-    let ledger = home.path().join(".trusty-mpm/prompt-capture.jsonl");
+    // The same install_paths resolution the hook uses, rooted at the test home.
+    let root = trusty_mpm::core::paths::FrameworkPaths::try_under_home(home.path())
+        .expect("the framework root resolves under the test home")
+        .root;
+    let ledger = trusty_mpm::core::prompt_capture::ledger_path(&root);
     let rows = std::fs::read_to_string(&ledger).expect("the failure is counted");
     assert!(rows.contains("\"outcome\":\"failed\""), "{rows}");
 }
