@@ -86,7 +86,7 @@ Today a reload of a PM session is about six separate steps, each checked before 
 5. Let the resume prompt point the session at its saved record.
 6. Read the first turn and list the scheduled jobs, as above.
 
-A reload will be one command: `tm sessions reload`, typed in the session or sent by the Architect. It is coming, with no release date yet. It also accepts `tm session reload`, and it takes an optional session; with none, it reloads the session it runs in. The planned behaviour covers the six steps:
+A reload will be one command, typed in the session or sent by the Architect. It is coming. The planned behaviour covers the six steps:
 
 - It saves the session's state to the ledger and verifies the save.
 - If the saved record is out of date or cannot be read, it stops with a clear message and clears nothing.
@@ -114,7 +114,7 @@ For the Architect itself, one command does the restart today: `tm architect rest
 
 ## What Is Coming
 
-- `tm sessions reload`, the one-command reload described above. No release date yet.
+- The one-command reload described above. Coming.
 - A Rust port of the ledger tools, in progress and partly released.
 
 ## Where to Go Next
