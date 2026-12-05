@@ -115,7 +115,10 @@ pub fn canonical_project_dir(raw: &Path) -> Result<PathBuf, AssistantError> {
 ///
 /// Why: a malformed config might hold a claim, so resolution must stop on it
 /// rather than skip it and pick another instance.
-/// Test: `super::tests::project_tests::a_malformed_config_stops_resolution`.
+/// #12453 M22: an `[architect] authority` other than `advisory` or `route`
+/// is [`AssistantError::InvalidConfig`] naming the value.
+/// Test: `super::tests::project_tests::a_malformed_config_stops_resolution`,
+/// `crate::handoff::tests::architect_tests::an_unknown_authority_is_refused_at_config_load`.
 pub fn read_home_config(
     home: &AssistantHome,
 ) -> Result<Option<AssistantHomeConfig>, AssistantError> {
@@ -130,10 +133,9 @@ pub fn read_home_config(
             });
         }
     };
-    toml::from_str(&raw)
-        .map(Some)
-        .map_err(|e| AssistantError::InvalidConfig {
-            path,
+    let config: AssistantHomeConfig =
+        toml::from_str(&raw).map_err(|e| AssistantError::InvalidConfig {
+            path: path.clone(),
             // The parser's first line names the position, never the values.
             reason: e
                 .to_string()
@@ -141,7 +143,10 @@ pub fn read_home_config(
                 .next()
                 .unwrap_or("invalid TOML")
                 .into(),
-        })
+        })?;
+    // #12453 M22: an unknown `[architect] authority` is refused at load.
+    config.architect.authority(&path)?;
+    Ok(Some(config))
 }
 
 /// Every `project_dir` declared by a home under `root`, sorted by instance id.
