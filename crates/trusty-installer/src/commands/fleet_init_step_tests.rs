@@ -519,3 +519,50 @@ fn no_browser_warn_when_the_browser_ended_up_set_up() {
         );
     }
 }
+
+/// The auto-setup rows `tm install` and `tm fleet init` print on a host with
+/// no cargo (`auto_setup`'s `Install::Missing`); both commands exit 0.
+const NO_CARGO_ROWS: &str = "Setting up trusty-browser and trusty-computer MCP servers\n  \
+     trusty-browser-mcp: skipped: no `cargo` on PATH; not registered (binary missing)\n  \
+     trusty-computer-mcp: skipped: optional, not published to crates.io; not registered \
+     (binary missing)\n";
+
+fn install_no_cargo() -> std::io::Result<RunOutput> {
+    ok(&format!(
+        "{NO_CARGO_ROWS}Framework installed. Run `trusty-mpm daemon` to start.\n"
+    ))
+}
+
+fn init_no_cargo() -> std::io::Result<RunOutput> {
+    ok(&format!("{}{NO_CARGO_ROWS}", fresh_init_steps()))
+}
+
+/// Why (#12894): with no cargo on PATH the skipped browser part printed as
+/// `error: architect setup: ...` and the install exited 2, while the
+/// summarizer's identical skip was info.
+/// What: both commands report the no-cargo row; the step stays `ok` with no
+/// retry, its browser line is `Skipped` and narrated as info, nothing is
+/// narrated as an error, and the issue's backtick-less wording reads the same.
+/// Test: This is the test.
+#[test]
+fn no_cargo_skips_the_browser_as_info_and_keeps_the_step_ok_12894() {
+    let (out, log) = ordered_log(install_no_cargo, init_no_cargo);
+    assert!(out.ok, "{out:?}");
+    assert_eq!(out.retry, None);
+    assert_eq!(out.lines.len(), 3, "{out:?}");
+    let browser = &out.lines[2];
+    assert_eq!(browser.status, SetupStatus::Skipped, "{browser:?}");
+    assert!(browser.line.contains("no `cargo` on PATH"), "{browser:?}");
+    let skipped = format!("Info {}", browser.line);
+    assert!(log.contains(&skipped), "{log:#?}");
+    assert!(!log.iter().any(|l| l.starts_with("Error ")), "{log:#?}");
+
+    // #12894: the wording the issue quotes, without backticks.
+    let plain = RunOutput {
+        success: true,
+        code: Some(0),
+        stdout: "  trusty-browser-mcp: skipped: no cargo on PATH; not registered\n".to_owned(),
+        stderr: String::new(),
+    };
+    assert!(matches!(browser_part(&plain), Browser::NoCargo(_)));
+}
