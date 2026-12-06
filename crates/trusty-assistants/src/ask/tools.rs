@@ -50,8 +50,12 @@ use crate::assistants::AssistantHome;
 /// ([`SLACK_READ_TOOLS`]); none takes a path. They are registered only through
 /// [`super::slack_read`]'s DM checks, and the server is spawned only for an
 /// instance whose `[mcp]` table lists it ([`super::mcp_scope`]).
+/// #12453 M39: `trusty-things` contributes the nine reads its staged
+/// connector proxies ([`THINGS_READ_TOOLS`]); like `slack-mcp` it is spawned
+/// only for an instance whose own `[mcp]` table defines it.
 /// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`,
-/// `super::tests::tools_tests::path_argument_tools_are_never_registered`.
+/// `super::tests::tools_tests::path_argument_tools_are_never_registered`,
+/// `super::tests::connector_scope_tests::a_trusty_things_tool_off_the_read_list_is_refused`.
 pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
     (
         "trusty-search",
@@ -110,6 +114,25 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
     ),
     // #12453: read tools only; wrapped by `slack_read`.
     (SLACK_SERVER, SLACK_READ_TOOLS),
+    // #12453 M39: home-status reads; every control or write is refused.
+    (THINGS_SERVER, THINGS_READ_TOOLS),
+];
+
+/// The home-status connector's server name (#12453 M39).
+pub const THINGS_SERVER: &str = "trusty-things";
+
+/// The home-status connector's read tools: the connector's `READS` set.
+/// Test: `super::tests::connector_scope_tests::a_trusty_things_tool_off_the_read_list_is_refused`.
+pub const THINGS_READ_TOOLS: &[&str] = &[
+    "locations_list",
+    "rooms_list",
+    "devices_list",
+    "device_get",
+    "devices_active",
+    "devices_battery",
+    "scenes_list",
+    "rules_list",
+    "routines_list",
 ];
 
 /// One loaded MCP tool the ask engine did not register, and why.

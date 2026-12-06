@@ -55,6 +55,12 @@ pub enum AskError {
         source: std::io::Error,
     },
 
+    /// #12453 M39: the instance's MCP servers (its `[mcp]` table over the
+    /// global file) could not be resolved. The ask is refused: it never
+    /// falls back to the global servers and never runs with none.
+    #[error("cannot resolve the instance's MCP servers, so the ask was refused: {0}")]
+    McpScope(String),
+
     /// The production inference client could not be built.
     #[error("cannot build the inference client: {0}")]
     Client(String),

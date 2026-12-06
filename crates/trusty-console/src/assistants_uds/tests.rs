@@ -488,3 +488,53 @@ fn a_task_title_is_cut_on_a_char_boundary() {
     assert_eq!(handoffs::task_title(&"é".repeat(70)), "é".repeat(60));
     assert_eq!(handoffs::task_title(&"x".repeat(60)), "x".repeat(60));
 }
+
+const PLAN_MOD: &str = "trusty-assistants/src/plan/mod.rs";
+const PLAN_CLI: &str = "trusty-assistants/src/plan/cli.rs";
+const PLAN_RULE: &str = "trusty-assistants/src/plan/rule.rs";
+
+/// #12865: the `ta plan` surface the plan routes run — the refusal status,
+/// the flags `add_args` emits, the rule shape `RuleBody` mirrors, and the
+/// list object the GET passes through.
+#[test]
+fn the_plan_contract_matches_the_source() {
+    declares(
+        PLAN_MOD,
+        &format!("pub const EXIT_REFUSED: u8 = {};", plans_cli::EXIT_REFUSED),
+    );
+    for flag in [
+        "\"--assistant\"",
+        "\"--instruction\"",
+        "\"--title\"",
+        "\"--once\"",
+        "\"--every\"",
+        "\"--hourly\"",
+        "\"--daily\"",
+        "\"--weekly\"",
+        "\"--monthly\"",
+        "\"--tz\"",
+        "\"--monitor\"",
+        "\"--json\"",
+    ] {
+        declares(PLAN_CLI, flag);
+    }
+    declares(PLAN_CLI, "\"pause\" | \"resume\" | \"delete\" =>");
+    declares(
+        PLAN_CLI,
+        "println!(\"{}\", serde_json::json!({ \"plans\": views }));",
+    );
+    // `cli_message` reads the reason after this prefix.
+    declares(
+        "trusty-assistants/src/cli.rs",
+        "eprintln!(\"Error: {refused}\");",
+    );
+    for shape in [
+        "#[serde(tag = \"kind\", rename_all = \"snake_case\")]\npub enum Rule {",
+        "Every { secs: u64 },",
+        "Hourly,",
+        "Monthly {\n        day: u32,",
+        "weekday: Weekday,",
+    ] {
+        declares(PLAN_RULE, shape);
+    }
+}

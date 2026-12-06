@@ -15,6 +15,7 @@
 //!   `POST /api/console/assistants/{id}/ask`, with the guards on every route;
 //! - `turns`, the tolerant tail read of `<home>/stores/ask-turns.jsonl`;
 //! - `handoffs`, the tolerant fold of `<home>/stores/handoffs.jsonl` (#12453);
+//! - `plans` and `plans_cli`, the plan routes that run `ta plan` (#12865);
 //! - `routes`, the two `GET /api/console/assistants…` handlers.
 //!
 //! Test: `tests.rs` (rules and contract) and `tests/assistants_routes.rs`
@@ -24,6 +25,9 @@ pub mod ask;
 pub mod ask_route;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.
 pub mod handoffs;
+// #12865: the plan routes, run through `ta plan`.
+pub mod plans;
+pub mod plans_cli;
 pub mod routes;
 pub mod turns;
 
@@ -31,6 +35,8 @@ pub mod turns;
 mod ask_tests;
 #[cfg(all(test, unix))]
 mod gate_tests;
+#[cfg(all(test, unix))]
+mod plans_tests;
 #[cfg(test)]
 mod tests;
 
