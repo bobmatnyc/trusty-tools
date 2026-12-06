@@ -199,15 +199,16 @@ A missing `--doc-root` folder stops the server at startup.
 
 ## Long-form writing (#12602)
 
-`/docs` (the "documents" link in the chat header, shown when a root is
-configured) edits the owner's own Markdown files under the `--doc-root`
+`/docs` (the "Artifacts" entry in the chat header's More menu, shown when
+a root is configured) edits the owner's own Markdown files under the `--doc-root`
 folders. The `.md` file is the only copy: Obsidian and other apps see the
 same file, and TA keeps no copy of the document anywhere else.
 
 - **New document** picks a folder under a root (the #12595 roots and list
   routes) and a file name ending in `.md`, and writes a one-heading stub.
   An existing file is never overwritten (409). **Open** picks an existing
-  `.md` file. A recent list (root id and relative path only) is kept in
+  `.md` file. `/docs` with no document named opens the Open picker at the
+  first root's top level (#12453). A recent list (root id and relative path only) is kept in
   `<data dir>/<writer>/docs/recent.json`, so reopening TA shows the document
   again.
 - **Blocks** (`md_blocks.py`). The file is split on blank lines into
@@ -312,7 +313,7 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   The header shows the thread title and, beneath it, "host • project".
 - Reading layout (#12453): one line on top (menu, back to the threads
   screen, the assistant selector, title, then New chat and More). More
-  holds the state, mode, connection, build label, documents link,
+  holds the Artifacts entry (`/docs`), the state, mode, connection, build label,
   instructions, project, the brief and drawer buttons, pending files and
   the status line. An answer is unframed, full column width, 17 px: blank
   lines split paragraphs, `**bold**` is bold, and a bare http(s) URL is a
@@ -474,7 +475,8 @@ Origin refusals on every write route, one test per #12602 acceptance
 criterion, and the live question to a fake console.
 `test_longform_browser.py` drives `/docs` in headless Chrome: click to
 edit and save, Esc, a conflict settled with "Keep mine", a block prompt's
-diff, Accept and Undo, and a reload on window focus.
+diff, Accept and Undo, and a reload on window focus; bare `/docs` lists
+the root's folders and `.md` files only, and a pick renders the file.
 
 `test_viz.py` checks the extraction order and bounds, the stream order
 `chunk`, `viz`, `done`, the unavailable marker with the text kept, the

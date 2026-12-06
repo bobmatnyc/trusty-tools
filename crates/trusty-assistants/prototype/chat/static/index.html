@@ -139,6 +139,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 /* Document picker (issue 12595): a modal dialog over the page; it lists and reads, nothing else. */
 #docs-btn[hidden] { display: none; }
 #docs-link[hidden] { display: none; }
+#docs-link { color: var(--trusty-accent); font-weight: 600; }
 #docs-dialog { width: min(36rem, calc(100vw - 24px)); max-height: min(36rem, calc(100dvh - 24px)); padding: 0; border: 1.5px solid var(--trusty-border-strong); border-radius: var(--trusty-radius); background: var(--trusty-card-bg); color: var(--trusty-text-primary); }
 #docs-dialog[open] { display: flex; flex-direction: column; }
 #docs-dialog::backdrop { background: color-mix(in srgb, var(--trusty-content-bg) 70%, transparent); }
@@ -223,8 +224,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   <!-- #12453: the More popover. refreshHeader and the other painters write to these ids, so they stay in the DOM.
        Pending attachments sit by the composer, not here: a user who attaches a file must see it. -->
   <div id="more" role="group" aria-label="More" hidden>
+    <a id="docs-link" href="/docs" hidden>Artifacts</a><!-- #12453: the /docs editor, shown once a --doc-root is listed -->
     <div class="more-row"><span id="state" class="badge badge-muted">idle</span><span id="build" class="badge badge-info" hidden></span></div>
-    <div class="more-row muted"><span id="conn"><span class="dot"></span>idle</span><span id="mode">(prototype · loading)</span><a id="docs-link" href="/docs" hidden>documents</a></div>
+    <div class="more-row muted"><span id="conn"><span class="dot"></span>idle</span><span id="mode">(prototype · loading)</span></div>
     <div class="muted" id="instr"></div>
     <div id="project-row" hidden><span class="muted">project</span><button type="button" id="project-btn" aria-haspopup="dialog" title="This thread's project. Tap to change it."></button></div>
     <div id="tools">

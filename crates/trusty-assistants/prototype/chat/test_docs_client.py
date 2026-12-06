@@ -142,6 +142,19 @@ class MarkupTests(unittest.TestCase):
             self.assertIn(f'id="{part}"', dialog.group(1), part)
         self.assertRegex(page, r"#docs-btn\[hidden\]\s*\{[^}]*display:\s*none")
 
+    def test_more_menu_has_one_artifacts_entry_opening_the_docs_editor(self) -> None:
+        """#12453: the header's More menu opens the one /docs editor as "Artifacts", hidden until a root is listed."""
+        page = PAGE.read_text(encoding="utf-8")
+        more = re.search(r'<div id="more"[^>]*>(.*?)\n  </div>\n</header>', page, re.S)
+        self.assertIsNotNone(more, "no More popover in the header")
+        links = re.findall(r'<a\b([^>]*)>([^<]*)</a>', more.group(1))
+        self.assertEqual([text for _, text in links], ["Artifacts"])
+        attrs = links[0][0]
+        self.assertIn('href="/docs"', attrs)
+        self.assertIn('id="docs-link"', attrs)
+        self.assertRegex(attrs, r"\shidden\b")
+        self.assertNotIn(">documents<", page)
+
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class PickerClientTests(unittest.TestCase):

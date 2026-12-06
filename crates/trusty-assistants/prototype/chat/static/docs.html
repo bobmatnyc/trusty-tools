@@ -331,6 +331,7 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
     if (!st.roots.length) say("no document folders: start the server with --doc-root");
     const p = new URLSearchParams(location.search);
     if (p.get("root") !== null && p.get("path")) openDoc(p.get("root"), p.get("path"));
+    else if (st.roots.length) openPicker("open"); // #12453: Artifacts opens on the root's folders and .md files
   })();
 })();
 </script>
