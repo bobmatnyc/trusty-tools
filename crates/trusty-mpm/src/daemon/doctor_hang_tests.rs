@@ -9,9 +9,14 @@
 //! sockets at dead paths, and puts a stub `gh` first on `PATH`. The test below
 //! starts the test binary again as a child whose own `PATH` carries warm,
 //! hanging `git`/`ps`/`tmux` stubs, and holds `run_doctor` there to 20 s.
+//! Each stub records its pid, and a stub still running once the child exited
+//! fails the test: a probe that returned on time but never killed its child.
+//! The per-site tests below run one row the same way.
 //! Test: `run_doctor_returns_timeout_rows_when_git_ps_and_tmux_hang_12689`,
 //! `run_doctor_in_a_rust_project_returns_timeout_rows_when_git_hangs_12689`,
-//! `run_doctor_produces_eighty_five_checks`.
+//! `run_doctor_produces_eighty_five_checks`, `gh_account_row_kills_a_hung_gh_12689`,
+//! `worktree_disk_row_kills_a_hung_git_12689`,
+//! `effective_remote_urls_kills_a_hung_git_12689`.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -141,24 +146,72 @@ fn run_doctor_in_a_rust_project_returns_timeout_rows_when_git_hangs_12689() {
 /// The parent's half: build the stubs and fixtures, then start the child.
 ///
 /// What: in the child, run [`hung_battery_in_this_process`]. In the parent,
-/// write warm hanging `git`/`ps`/`tmux` stubs and a failing `gh`, start this
-/// test binary on `test_name` with those stubs first on its `PATH`, a temp
-/// `$HOME` and dead sidecar sockets, and wait at most 60 s for it to pass.
+/// [`run_in_hung_child`] with a project directory and a repos root when
+/// `in_project` is set.
 fn hung_battery_test(test_name: &str, in_project: bool, rust: bool) {
-    if std::env::var_os(CHILD_ENV).is_some() {
+    if in_hung_child() {
         return hung_battery_in_this_process(in_project, rust);
     }
+    run_in_hung_child(test_name, &["git", "ps", "tmux"], |dir, child| {
+        if in_project {
+            write_project_fixture(dir, rust, child);
+        }
+    });
+}
+
+/// Whether this process is the child a hung-stub test started.
+fn in_hung_child() -> bool {
+    std::env::var_os(CHILD_ENV).is_some()
+}
+
+/// Write a project with `.git` (and a `Cargo.toml` when `rust`) and a repos
+/// root holding a base clone with five worktree directories, and name both
+/// to the child.
+fn write_project_fixture(dir: &Path, rust: bool, child: &mut std::process::Command) {
+    let project = dir.join("project");
+    std::fs::create_dir_all(project.join(".git")).expect("project .git");
+    if rust {
+        let manifest = "[package]\nname = \"x\"\nversion = \"0.1.0\"\n";
+        std::fs::write(project.join("Cargo.toml"), manifest).expect("Cargo.toml");
+    }
+    let base = dir.join("repos").join("owner").join("repo");
+    std::fs::create_dir_all(base.join(".git")).expect("base clone .git");
+    for n in 0..5 {
+        std::fs::create_dir_all(base.join(".worktrees").join(format!("w{n}"))).expect("tree");
+    }
+    child
+        .env(PROJECT_ENV, &project)
+        .env(REPOS_ENV, dir.join("repos"));
+}
+
+/// Start this test binary on `test_name` as a child whose `PATH` begins with
+/// warm stubs that hang, then require that it passed and left no stub running
+/// (#12689).
+///
+/// What: each name in `hanging` gets a stub that logs its argv, records its
+/// pid and `exec`s `sleep 30`; a `gh` not in `hanging` fails at once. The
+/// child gets a temp `$HOME`, dead sidecar sockets and whatever `fixtures`
+/// adds, and is waited on for at most 60 s. A stub pid still alive after the
+/// child exited is a child some probe started and never killed.
+fn run_in_hung_child(
+    test_name: &str,
+    hanging: &[&str],
+    fixtures: impl FnOnce(&Path, &mut std::process::Command),
+) {
     let dir = crate::test_support::hermetic_temp_dir();
     let (home, bin) = (dir.path().join("home"), dir.path().join("bin"));
     std::fs::create_dir_all(&home).expect("temp home");
     std::fs::create_dir_all(&bin).expect("stub bin dir");
-    let log = dir.path().join("calls.log");
-    write_warm_stub(&bin.join("gh"), "#!/bin/sh\nexit 1\n");
-    for name in ["git", "ps", "tmux"] {
+    let (log, pids) = (dir.path().join("calls.log"), dir.path().join("pids"));
+    if !hanging.contains(&"gh") {
+        write_warm_stub(&bin.join("gh"), "#!/bin/sh\nexit 1\n");
+    }
+    for name in hanging {
         let script = format!(
             "#!/bin/sh\n[ -n \"$TM_12689_WARM\" ] && exit 0\n\
-             echo \"{name} $*\" >> '{}'\nexec sleep 30\n",
-            log.display()
+             echo \"{name} $*\" >> '{}'\necho $$ >> '{}'\nexec sleep 30\n",
+            log.display(),
+            pids.display()
         );
         write_warm_stub(&bin.join(name), &script);
     }
@@ -181,24 +234,10 @@ fn hung_battery_test(test_name: &str, in_project: bool, rust: bool) {
             trusty_common::memory_rpc::TRUSTY_MEMORY_SOCKET_ENV,
             dir.path().join("no-memory.sock"),
         );
-    if in_project {
-        let project = dir.path().join("project");
-        std::fs::create_dir_all(project.join(".git")).expect("project .git");
-        if rust {
-            let manifest = "[package]\nname = \"x\"\nversion = \"0.1.0\"\n";
-            std::fs::write(project.join("Cargo.toml"), manifest).expect("Cargo.toml");
-        }
-        let base = dir.path().join("repos").join("owner").join("repo");
-        std::fs::create_dir_all(base.join(".git")).expect("base clone .git");
-        for n in 0..5 {
-            std::fs::create_dir_all(base.join(".worktrees").join(format!("w{n}"))).expect("tree");
-        }
-        child
-            .env(PROJECT_ENV, &project)
-            .env(REPOS_ENV, dir.path().join("repos"));
-    }
+    fixtures(dir.path(), &mut child);
     let out = crate::core::bounded_proc::run_bounded(child, Duration::from_secs(60));
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    let left = surviving_pids(&pids);
     let out = out.unwrap_or_else(|e| panic!("the doctor child {e} (60 s); calls:\n{calls}"));
     assert!(
         out.status.success(),
@@ -207,6 +246,36 @@ fn hung_battery_test(test_name: &str, in_project: bool, rust: bool) {
         out.stderr
     );
     assert!(!calls.is_empty(), "no stub ran, so nothing hung");
+    assert!(
+        left.is_empty(),
+        "stub children still running after the child exited (never killed): {left:?}\n\
+         calls:\n{calls}"
+    );
+}
+
+/// The pids recorded one per line in `file` that are still alive (#12689).
+///
+/// What: polls for up to 2 s, since a killed stub reparented to `launchd` or
+/// `init` is reaped there a moment later; every survivor is then SIGKILLed so
+/// no `sleep` outlives the test, and returned.
+pub(crate) fn surviving_pids(file: &Path) -> Vec<i32> {
+    let recorded: Vec<i32> = std::fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .collect();
+    // SAFETY: `kill(pid, 0)` sends no signal; it only asks whether the pid exists.
+    let alive = |pid: &i32| unsafe { libc::kill(*pid, 0) == 0 };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while recorded.iter().any(alive) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left: Vec<i32> = recorded.into_iter().filter(alive).collect();
+    for pid in &left {
+        // SAFETY: `pid` was written by a stub this test started.
+        unsafe { libc::kill(*pid, libc::SIGKILL) };
+    }
+    left
 }
 
 /// The child's half: run the battery with the hanging stubs on `PATH`.
@@ -249,6 +318,9 @@ fn hung_battery_in_this_process(in_project: bool, rust: bool) {
             "maintenance_config",
             "push_guard",
             "owner_config",
+            // #12689: its survey thread is a doctor row; the hung registry
+            // scan is `Unknown`, not "no worktrees".
+            "worktree_disk",
         ]);
     }
     if rust {
@@ -265,4 +337,92 @@ fn hung_battery_in_this_process(in_project: bool, rust: bool) {
             .unwrap_or_else(|| panic!("no `{name}` row"));
         assert_eq!(row.status, CheckStatus::Unknown, "{name}: {}", row.message);
     }
+}
+
+/// #12689 regression (Fail-Open Check): with a hanging `gh` first on `PATH`,
+/// the `gh_account` row is `Unknown` within its `gh` bound and the `gh` it
+/// started is killed. Red on 2b35f89176, where the probe's thread abandoned
+/// the child: the row read `Warn` and the `gh` kept running.
+#[test]
+fn gh_account_row_kills_a_hung_gh_12689() {
+    if in_hung_child() {
+        let started = Instant::now();
+        let row = block_on(super::doctor_gh_account::check_gh_account());
+        let took = started.elapsed();
+        let bound = crate::core::gh_account::GH_DOCTOR_TIMEOUT + Duration::from_secs(2);
+        assert!(took < bound, "took {took:?}");
+        assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+        return;
+    }
+    run_in_hung_child(
+        "daemon::doctor::hang_tests::gh_account_row_kills_a_hung_gh_12689",
+        &["gh"],
+        |_, _| {},
+    );
+}
+
+/// #12689 regression (Fail-Open Check): with a hanging `git` first on `PATH`,
+/// the `worktree_disk` row is `Unknown` before the row timer fires, and every
+/// `git` its survey started is killed. Red on 2b35f89176, where the survey
+/// thread was no doctor row: a hung registry scan read as "no worktrees".
+#[test]
+fn worktree_disk_row_kills_a_hung_git_12689() {
+    if in_hung_child() {
+        let repos = std::env::var_os(REPOS_ENV).map(std::path::PathBuf::from);
+        let active = crate::session_manager::worktree_reclaim::LiveClaims::default();
+        let started = Instant::now();
+        let row = block_on(super::doctor_worktree_disk::check_worktree_disk(
+            repos.as_deref(),
+            &active,
+        ));
+        let took = started.elapsed();
+        let row_budget = crate::core::doctor_bounded::ROW_BUDGET;
+        assert!(took < row_budget, "took {took:?}");
+        assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+        return;
+    }
+    run_in_hung_child(
+        "daemon::doctor::hang_tests::worktree_disk_row_kills_a_hung_git_12689",
+        &["git", "gh"],
+        |dir, child| write_project_fixture(dir, false, child),
+    );
+}
+
+/// #12689 regression: with a hanging `git` first on `PATH`,
+/// `git_origin::effective_remote_urls` run as a doctor row answers `Err`
+/// within the probe budget, the row is `Unknown`, and the `git` is killed.
+/// Red on 2b35f89176, where `git remote get-url` ran with `.output()`.
+#[test]
+fn effective_remote_urls_kills_a_hung_git_12689() {
+    if in_hung_child() {
+        let project = std::env::var_os(PROJECT_ENV).map(std::path::PathBuf::from);
+        let project = project.expect("project fixture");
+        let started = Instant::now();
+        let row = crate::core::doctor_bounded::unknown_on_timeout("session_ref", || {
+            let urls = crate::core::git_origin::effective_remote_urls(&project, false);
+            assert!(urls.is_err(), "{urls:?}");
+            crate::core::doctor::DoctorCheck::new("session_ref", CheckStatus::Ok, "read")
+        });
+        let took = started.elapsed();
+        let bound = crate::core::doctor_bounded::GIT_PROBE_BUDGET + Duration::from_secs(2);
+        assert!(took < bound, "took {took:?}");
+        assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+        return;
+    }
+    run_in_hung_child(
+        "daemon::doctor::hang_tests::effective_remote_urls_kills_a_hung_git_12689",
+        &["git"],
+        |dir, child| write_project_fixture(dir, false, child),
+    );
+}
+
+/// Drive `row` to completion on a fresh multi-thread runtime.
+fn block_on(
+    row: impl std::future::Future<Output = crate::core::doctor::DoctorCheck>,
+) -> crate::core::doctor::DoctorCheck {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(row)
 }

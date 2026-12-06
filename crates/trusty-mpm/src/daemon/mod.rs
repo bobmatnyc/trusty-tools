@@ -105,6 +105,9 @@ pub(crate) mod catchup_host;
 pub(crate) mod catchup_lean;
 #[cfg(test)]
 mod catchup_lean_tests;
+// #12689: every doctor-reachable spawn goes through `bounded_proc`.
+#[cfg(test)]
+mod doctor_spawn_scan_tests;
 pub(crate) mod resume_verify;
 pub(crate) mod resume_verify_runner;
 pub(crate) mod verify_allowlist;
