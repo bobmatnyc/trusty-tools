@@ -1,0 +1,2 @@
+Added
+- `ta plan tick` posts each due plan slot once to its assistant as a thread turn (origin `task`, key `plan_<id>@<slot>`) and records the result (`last_state` done or failed, `last_error`); a fired `once` plan becomes `complete`. `ta plan run` ticks until SIGTERM, waking at the next run and re-reading the stores at least every 30 s, and `ta plan install-agent` writes the `com.trusty.assistants.plan` launchd plist without loading it (#12836).

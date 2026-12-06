@@ -64,7 +64,7 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " okg ingest <instance> --root <dir> --source-id <id> [--ext …] [--exclude …]\n                        Ingest a document root into an assistant's OKG, no model turn\n  ",
     env!("TA_BIN_NAME"),
-    " plan add|list|pause|resume|delete …\n                        Schedule an instruction for an assistant (`plan --help`)\n\n\
+    " plan add|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n\n\
 `<verb> --help` prints that verb's usage. Instances live in ~/trusty-agents/<instance>/.\n",
 );
 

@@ -71,6 +71,27 @@ pub enum PlanRecord {
         id: String,
         at: DateTime<Utc>,
     },
+    /// #12836: `slot` was claimed and is about to be posted with thread
+    /// `key`; the plan's next run moves to `next_run`. Written before the post.
+    Fired {
+        v: u32,
+        id: String,
+        at: DateTime<Utc>,
+        slot: DateTime<Utc>,
+        key: String,
+        thread: String,
+        next_run: Option<DateTime<Utc>>,
+    },
+    /// #12836: the post for `slot` finished.
+    Settled {
+        v: u32,
+        id: String,
+        at: DateTime<Utc>,
+        slot: DateTime<Utc>,
+        state: RunState,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
 }
 
 impl PlanRecord {
@@ -80,7 +101,9 @@ impl PlanRecord {
             Self::Created { id, .. }
             | Self::Paused { id, .. }
             | Self::Resumed { id, .. }
-            | Self::Deleted { id, .. } => id,
+            | Self::Deleted { id, .. }
+            | Self::Fired { id, .. }
+            | Self::Settled { id, .. } => id,
         }
     }
 }
@@ -92,7 +115,9 @@ impl JsonlRecord for PlanRecord {
             Self::Created { v, .. }
             | Self::Paused { v, .. }
             | Self::Resumed { v, .. }
-            | Self::Deleted { v, .. } => *v,
+            | Self::Deleted { v, .. }
+            | Self::Fired { v, .. }
+            | Self::Settled { v, .. } => *v,
         }
     }
 }
@@ -104,6 +129,18 @@ pub enum PlanState {
     Active,
     Paused,
     Deleted,
+    /// #12836: a `once` plan whose one slot has fired.
+    Complete,
+}
+
+/// Where a plan's last fired slot stands (#12836).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    /// Claimed; the post has not been recorded as finished.
+    Running,
+    Done,
+    Failed,
 }
 
 /// One plan, folded from its records.
@@ -122,10 +159,15 @@ pub struct Plan {
     /// The next slot as a UTC instant; `None` while paused or when no slot is
     /// left (a past `once`).
     pub next_run: Option<DateTime<Utc>>,
-    /// #12836: the last fired slot, its state and its thread. Unset until then.
+    /// #12836: the last fired slot, its state, its thread id and, when it
+    /// failed, why. The reply itself lives in the thread file.
     pub last_slot: Option<DateTime<Utc>>,
-    pub last_state: Option<String>,
+    pub last_state: Option<RunState>,
     pub last_thread: Option<String>,
+    pub last_error: Option<String>,
+    /// #12836: when the last slot was claimed; not part of the JSON view.
+    #[serde(skip)]
+    pub fired_at: Option<DateTime<Utc>>,
     /// #12837: slots skipped by catch-up. Zero until then.
     pub misses: u32,
 }
@@ -155,8 +197,10 @@ impl PlanFold {
     /// What: `created` inserts a plan (a second `created` for a known id is
     /// ignored); `paused` sets the state and clears the next run; `resumed`
     /// sets the state and the recorded next run; `deleted` marks the plan
-    /// deleted and clears the next run. A record for an unknown or deleted
-    /// id changes nothing.
+    /// deleted and clears the next run. #12836: `fired` sets the last slot
+    /// (`running`), its thread and the next run, and completes a plan left
+    /// with none; `settled` sets the last state and error when its slot is
+    /// the last one. A record for an unknown or deleted id changes nothing.
     /// Test: `super::tests::store_tests::a_restart_reads_the_same_fold`,
     /// `super::tests::store_tests::paused_and_deleted_plans_are_never_due`.
     pub fn from_records(records: &[PlanRecord]) -> Self {
@@ -187,6 +231,8 @@ impl PlanFold {
                     last_slot: None,
                     last_state: None,
                     last_thread: None,
+                    last_error: None,
+                    fired_at: None,
                     misses: 0,
                 });
                 continue;
@@ -201,6 +247,34 @@ impl PlanFold {
                 PlanRecord::Paused { .. } => (PlanState::Paused, None),
                 PlanRecord::Resumed { next_run, .. } => (PlanState::Active, *next_run),
                 PlanRecord::Deleted { .. } => (PlanState::Deleted, None),
+                // #12836: a fired `once` has no next run and is complete.
+                PlanRecord::Fired {
+                    at,
+                    slot,
+                    thread,
+                    next_run,
+                    ..
+                } => {
+                    plan.fired_at = Some(*at);
+                    plan.last_slot = Some(*slot);
+                    plan.last_state = Some(RunState::Running);
+                    plan.last_thread = Some(thread.clone());
+                    plan.last_error = None;
+                    let state = match (plan.state, next_run) {
+                        (PlanState::Active, None) => PlanState::Complete,
+                        (state, _) => state,
+                    };
+                    (state, *next_run)
+                }
+                PlanRecord::Settled {
+                    slot, state, error, ..
+                } => {
+                    if plan.last_slot == Some(*slot) {
+                        plan.last_state = Some(*state);
+                        plan.last_error = error.clone();
+                    }
+                    continue;
+                }
                 PlanRecord::Created { .. } => continue,
             };
             plan.state = state;
@@ -345,7 +419,8 @@ impl PlanStore {
         let fold = self
             .apply(|fold| {
                 let plan = fold.get(id).ok_or_else(|| unknown(id))?;
-                if plan.state == PlanState::Active {
+                // #12836: only a paused plan resumes; a complete one stays so.
+                if plan.state != PlanState::Paused {
                     return Ok(None);
                 }
                 Ok(Some(PlanRecord::Resumed {
@@ -386,12 +461,26 @@ impl PlanStore {
     where
         F: FnOnce(&PlanFold) -> Result<Option<PlanRecord>, PlanError>,
     {
+        self.apply_many(|fold| Ok(decide(fold)?.into_iter().collect()))
+            .await
+    }
+
+    /// [`Self::apply`] with any number of records, appended in order
+    /// (#12836: one lock claims every due slot of a tick).
+    /// Test: `super::tests::tick_tests::a_due_plan_posts_once_per_slot`.
+    pub(crate) async fn apply_many<F>(&self, decide: F) -> Result<PlanFold, PlanError>
+    where
+        F: FnOnce(&PlanFold) -> Result<Vec<PlanRecord>, PlanError>,
+    {
         let mut log = LockedJsonl::<PlanRecord>::open(&self.path).await?;
         let fold = PlanFold::from_records(log.records());
-        let Some(record) = decide(&fold)? else {
+        let records = decide(&fold)?;
+        if records.is_empty() {
             return Ok(fold);
-        };
-        log.append(record)?;
+        }
+        for record in records {
+            log.append(record)?;
+        }
         Ok(PlanFold::from_records(log.records()))
     }
 }

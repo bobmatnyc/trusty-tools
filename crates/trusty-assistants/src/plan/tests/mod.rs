@@ -5,9 +5,13 @@
 //! codes and JSON are tested against the built binary in `tests/plan_cli.rs`.
 //! Test: this module IS the test surface.
 
+// #12836: the agent, the runner loop and the tick.
+mod agent_tests;
 mod cli_tests;
 mod rule_tests;
+mod run_tests;
 mod store_tests;
+mod tick_tests;
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 

@@ -25,8 +25,7 @@ use super::store::{NewPlan, Plan, PlanStore};
 use crate::assistants::AssistantHome;
 
 /// The one-line usage a refused command line prints after its reason.
-pub const PLAN_USAGE_SHORT: &str =
-    "usage: ta plan add|list|pause|resume|delete …; `ta plan --help` prints the details";
+pub const PLAN_USAGE_SHORT: &str = "usage: ta plan add|list|pause|resume|delete|tick|run|install-agent …; `ta plan --help` prints the details";
 
 /// `ta plan --help`.
 pub const PLAN_USAGE: &str = concat!(
@@ -36,7 +35,13 @@ pub const PLAN_USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " plan list [--assistant <id>] [--json]\n  ",
     env!("TA_BIN_NAME"),
-    " plan pause|resume|delete <plan_id> [--json]\n\n\
+    " plan pause|resume|delete <plan_id> [--json]\n  ",
+    env!("TA_BIN_NAME"),
+    " plan tick [--json]             Post every due plan once, then exit\n  ",
+    env!("TA_BIN_NAME"),
+    " plan run                       Tick until SIGTERM; wakes at the next run\n  ",
+    env!("TA_BIN_NAME"),
+    " plan install-agent [--dry-run] Write the macOS launchd agent for `plan run`\n\n\
 Schedule an instruction for an assistant. Exactly one rule:\n  \
 --once YYYY-MM-DDTHH:MM   One run at that local time\n  \
 --every <N>m | <N>h       Every N minutes or hours, counted from creation\n  \
@@ -48,7 +53,10 @@ Times are local to --tz, else the user profile's timezone; with neither the\n\
 plan is refused. A time skipped by a DST change runs at the end of the gap;\n\
 a repeated time runs at its first occurrence. --title defaults to the\n\
 instruction's first line. With --json each verb prints one JSON object.\n\
-A refused request (bad rule, zone or flag, unknown assistant or plan) exits 2.\n",
+A refused request (bad rule, zone or flag, unknown assistant or plan) exits 2.\n\
+A due plan posts one thread turn (origin task, key plan_<id>@<slot>) to its\n\
+assistant. install-agent writes the plist only; load it with\n\
+`launchctl bootstrap gui/$(id -u) <plist>`.\n",
 );
 
 /// Flags that take one value.
@@ -66,7 +74,7 @@ const ONE_VALUE: &[&str] = &[
 const TWO_VALUES: &[&str] = &["--weekly", "--monthly"];
 
 /// Flags that take none.
-const SWITCHES: &[&str] = &["--json", "--hourly", "--help", "-h"];
+const SWITCHES: &[&str] = &["--json", "--hourly", "--help", "-h", "--dry-run"];
 
 /// The rule flags; exactly one is required on `add`.
 const RULE_FLAGS: &[&str] = &[
@@ -94,7 +102,7 @@ impl Flags {
             .map(String::as_str)
     }
 
-    fn has(&self, flag: &str) -> bool {
+    pub(crate) fn has(&self, flag: &str) -> bool {
         self.switches.contains(flag) || self.values.contains_key(flag)
     }
 }
@@ -262,6 +270,10 @@ pub async fn run(words: &[String]) -> Result<()> {
             let plan = change(verb, &flags).await?;
             print_one(&plan, json, &format!("{verb}d"))
         }
+        // #12836: the runner verbs.
+        "tick" => super::cli_run::tick(&flags, json).await?,
+        "run" => super::cli_run::run(&flags).await?,
+        "install-agent" => super::cli_run::install_agent(&flags)?,
         other => return Err(PlanError::Usage(format!("unknown plan verb `{other}`")).into()),
     }
     Ok(())
@@ -371,18 +383,17 @@ async fn change(verb: &str, flags: &Flags) -> Result<Plan, PlanError> {
     }
 }
 
-/// Every instance home under the assistants root.
-fn all_homes() -> Result<Vec<AssistantHome>, PlanError> {
-    let root = crate::assistants::assistants_root().map_err(|e| PlanError::Homes(e.to_string()))?;
-    let ids = crate::assistants::list_instances(&root)
-        .map_err(|e| PlanError::Homes(format!("cannot read {}: {e}", root.display())))?;
-    Ok(ids
-        .into_iter()
-        .map(|id| AssistantHome::under(&root, id))
-        .collect())
+/// The assistants root.
+pub(crate) fn root() -> Result<std::path::PathBuf, PlanError> {
+    crate::assistants::assistants_root().map_err(|e| PlanError::Homes(e.to_string()))
 }
 
-fn no_positional(flags: &Flags) -> Result<(), PlanError> {
+/// Every instance home under the assistants root.
+fn all_homes() -> Result<Vec<AssistantHome>, PlanError> {
+    super::tick::homes_under(&root()?)
+}
+
+pub(crate) fn no_positional(flags: &Flags) -> Result<(), PlanError> {
     match flags.positional.first() {
         Some(word) => Err(PlanError::Usage(format!("unexpected word `{word}`"))),
         None => Ok(()),

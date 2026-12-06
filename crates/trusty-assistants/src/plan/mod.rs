@@ -8,13 +8,20 @@
 //! What: [`rule`] parses the six rule forms and computes the next run as a
 //! UTC instant in an IANA zone; [`store`] keeps `<home>/stores/plans.jsonl`,
 //! append-only and folded per plan id, with the lock taken per operation;
-//! [`cli`] is `ta plan add|list|pause|resume|delete`.
+//! [`cli`] is `ta plan add|list|pause|resume|delete`. #12836: [`tick`]
+//! posts each due slot once, [`run`] is the long-lived runner and [`agent`]
+//! its macOS launchd agent.
 //! Test: `tests` — the whole module; `tests/plan_cli.rs` drives
 //! the built binary.
 
+// #12836: the launchd agent, the runner verbs, the loop and the tick.
+pub mod agent;
 pub mod cli;
+mod cli_run;
 pub mod rule;
+pub mod run;
 pub mod store;
+pub mod tick;
 
 #[cfg(test)]
 mod tests;
@@ -22,7 +29,7 @@ mod tests;
 use thiserror::Error;
 
 pub use rule::{Rule, Schedule, next_run, parse_zone, resolve_zone};
-pub use store::{Plan, PlanFold, PlanRecord, PlanState, PlanStore};
+pub use store::{Plan, PlanFold, PlanRecord, PlanState, PlanStore, RunState};
 
 /// Exit status of a refused `ta plan` request (bad rule, zone, flag, or an
 /// unknown assistant or plan). The console maps it to a 4xx (#12865).
