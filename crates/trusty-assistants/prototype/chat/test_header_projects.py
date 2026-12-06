@@ -11,7 +11,8 @@ registry in a temp home (no real paths). ``ProjectRouteTests`` reads
 ``/api/projects`` and ``/api/threads`` from an in-process mock server with and
 without that registry. ``HeaderClientTests`` runs the page script under Node
 (the ``test_threads_client.py`` stand-in DOM) over three assistants: one with
-two threads, one whose only thread has no name yet, one with none.
+two threads, one whose only thread has no name yet, one with none; a
+project with no registry entry shows ``home directory not set``.
 Run: ``python3 -m unittest -v test_header_projects`` from this directory.
 """
 
@@ -229,7 +230,10 @@ class HeaderClientTests(unittest.TestCase):
 
     def test_projects_show_a_title_and_the_home_path(self) -> None:
         self.assertEqual(self.got["project_heads"], [["Fixture Notes Project", [["ppath", "~/work/notes"]]]])
-        self.assertEqual(self.got["dialog"], [["Fixture Notes Project", [["ppath", "~/work/notes"]]], ["Unsorted", []]])
+        self.assertEqual(self.got["dialog"][0], ["Fixture Notes Project", [["ppath", "~/work/notes"]]])
+
+    def test_a_project_with_no_registry_entry_says_its_home_directory_is_not_set(self) -> None:
+        self.assertEqual(self.got["dialog"][1:], [["Unsorted", [["ppath", "home directory not set"]]]])
 
 
 if __name__ == "__main__":

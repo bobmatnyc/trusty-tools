@@ -137,6 +137,26 @@ There is no host option: the server
 binds `127.0.0.1` only and `make_server` refuses any other host. Phone
 access goes through a tailnet-only HTTPS entry that proxies to this port.
 
+## Deploy
+
+The LaunchAgent `com.bobmatnyc.ta-chat` runs `server.py` from a copy of this
+folder under `~/Library/Application Support/trusty-assistants/src-root/`, with
+the deployed commit in its `SOURCE_SHA` file. A chat server change is
+deployed with one command, from the repo root (#12453):
+
+```bash
+scripts/deploy-ta-chat.sh --git-rev <full 40-hex sha>              # copy, write SOURCE_SHA, restart
+scripts/deploy-ta-chat.sh --git-rev <full 40-hex sha> --dry-run    # print the plan only
+```
+
+It copies that commit's folder (`git archive`, never the working tree) with
+`rsync -a --delete`, leaving out the `test_*.py` files and keeping the
+server's `.run/` state, `__pycache__/` and `*.bak-*` backups in place. Then it
+writes the sha to `SOURCE_SHA` and runs `launchctl kickstart -k` on the agent;
+`--no-restart` skips the restart. The fonts and design-system folders (see
+"Design system") are not copied by it. Self-test:
+`scripts/deploy-ta-chat_selftest.sh`.
+
 ## Document roots
 
 Name each folder with its own flag, for example:
@@ -277,7 +297,8 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   path is the root's folder; another label joins the one entry whose folder
   has that name. A joined project shows the entry's `name` and its `path`,
   home-relative (`~/...`, the absolute path is never sent); a project with no
-  entry, `Unsorted` always, shows its label and no path.
+  entry, `Unsorted` always, shows its label and, where the path would be,
+  `home directory not set`. Nothing in the registry is changed or pruned.
 - Transcript (#12615): an assistant turn folds its work into one line,
   "Worked for <duration>", closed by default; opened, it lists the steps in
   order (the text said before each tool step, then the step, its content
@@ -440,7 +461,8 @@ header, and a saved turn's fold.
 fixture registry (joined, unjoined, removed, missing, malformed, never
 written) and on `/api/projects` and `/api/threads`, and, under Node, the
 assistant selector on the top bar, a switch to the last used thread, an
-untitled thread, an assistant with no thread, and the project labels.
+untitled thread, an assistant with no thread, and the project labels
+(`home directory not set` for a project with no registry entry).
 
 `test_longform.py` checks the block split rules, that a write and a splice
 leave every other byte alone (CRLF, mixed endings, no final newline), the

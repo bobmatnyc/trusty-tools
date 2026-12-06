@@ -581,11 +581,15 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // #12616: the full-screen threads view. One list from /api/threads (newest first), shown two
   // ways: Projects (each project, then its threads) and Threads (each parent, its children nested).
   const tv = { tab: "projects", items: [], projects: new Map() };
-  // #12453: a project's formal title and home folder ("~/..."), from the server's entries; else its label.
+  // #12453: a project's formal title and home folder ("~/..."), from the server's entries. An entry
+  // with no path (no registry entry) says so; no entry at all (the server sent none) is the label alone.
+  const NO_HOME = "home directory not set";
   const entryMap = (list) => new Map((Array.isArray(list) ? list : []).map((e) => [e.name, e]));
   function projectLabel(tag, name, entry) {
     const n = line(tag, (entry && entry.title) || name);
-    if (entry && entry.path) { const p = line("span", entry.path); p.className = "ppath"; p.title = entry.path; n.append(p); }
+    if (!entry) return n;
+    const p = line("span", entry.path || NO_HOME); p.className = "ppath"; if (entry.path) p.title = entry.path;
+    n.append(p);
     return n;
   }
   const when = (t) => (typeof t === "number" ? new Date(t * 1000).toLocaleString() : "");

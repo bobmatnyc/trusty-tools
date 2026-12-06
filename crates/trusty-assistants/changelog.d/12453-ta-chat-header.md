@@ -1,3 +1,3 @@
 Changed
 - The chat page shows the assistant on screen as a selector on its top bar, beside the thread title, and switching assistant opens that assistant's last used thread (the newest by last write). A thread with no name yet shows as "Untitled thread", and an assistant with no thread opens a new untitled one instead of the console's history (#12453).
-- Each project in the chat's Projects view and project dialog shows a formal title and its home folder as `~/...`, read-only from the `ta` project registry (`~/.trusty-agents/projects.json`). A project with no registry entry shows its label and no folder (#12453).
+- Each project in the chat's Projects view and project dialog shows a formal title and its home folder as `~/...`, read-only from the `ta` project registry (`~/.trusty-agents/projects.json`). A project with no registry entry shows its label and "home directory not set" where the folder would be (#12453).
