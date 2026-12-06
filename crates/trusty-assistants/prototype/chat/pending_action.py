@@ -25,6 +25,7 @@ from typing import Any, Optional
 import thread_names
 import viz
 
+# #12453: the page repeats this rule as PENDING_HEADER / splitPending in static/index.html; change both together.
 HEADER = "Pending action "
 
 

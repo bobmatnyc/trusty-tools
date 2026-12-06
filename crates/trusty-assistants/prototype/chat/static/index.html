@@ -70,6 +70,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .ev.assistant .bubble { font-size: 17px; line-height: 1.6; }
 .bubble p { margin: 0 0 0.9em; }
 .bubble p:last-child { margin-bottom: 0; }
+.pending-block { margin: 0.9em 0 0; font-family: var(--trusty-mono); font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; }
 .bubble strong { font-weight: 700; color: var(--trusty-text-primary); }
 .bubble a.ref { color: var(--trusty-info); font-weight: 700; text-decoration: none; }
 .bubble a.ref:hover { text-decoration: underline; }
@@ -421,10 +422,20 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     }
     if (at < s.length) parent.append(document.createTextNode(s.slice(at)));
   }
+  // #12453: the same rule as pending_action.py (HEADER, split): the block starts at the FIRST line that
+  // starts with "Pending action " (case-sensitive, at the line start) and runs to the end of the reply.
+  const PENDING_HEADER = "Pending action ";
+  function splitPending(raw) {
+    const nl = raw.indexOf("\n" + PENDING_HEADER);
+    const at = raw.startsWith(PENDING_HEADER) ? 0 : nl < 0 ? -1 : nl + 1;
+    return at < 0 ? [raw, ""] : [raw.slice(0, at), raw.slice(at)];
+  }
+  // #12453: every reply draw (history, the stream's end, a viz takeaway) comes through here; the block is text in a pre.
   function renderReply(bubble, text) {
     const raw = String(text);
     bubble.rawText = raw;
-    const parts = replyParts(raw), rq = reqOf.get(bubble), n = parts.length;
+    const [head, block] = splitPending(raw);
+    const parts = replyParts(head), rq = reqOf.get(bubble), n = parts.length;
     // #12453: a stored request's form takes the place of the reply's closing ta-request fence.
     const formAt = rq && n >= 3 && parts[n - 2].lang === "ta-request" && !parts[n - 1].trim() ? n - 2 : -1;
     // #12453: closed ``` fences become code blocks; the prose between them splits into paragraphs as before.
@@ -432,6 +443,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       ? part.split(/\n[ \t]*\n/).filter((p) => p.trim()).flatMap(paragraph)
       : i === formAt ? [rq.box] : [replyBlock("code", LANG_RE.test(part.lang) ? part.lang : "code", part.body, { copy: part.body, wrap: false })]);
     if (rq && formAt < 0) kids.push(rq.box); // #12453: no closing fence in the shown text; the request still shows
+    if (block) { const pre = el("pre", "pending-block"); pre.textContent = block; kids.push(pre); } // text only: no Markdown, no form swap
     bubble.replaceChildren(...kids);
   }
   // #12453: a one-line paragraph may be a block; in a longer one, each bare-URL line is a url block
