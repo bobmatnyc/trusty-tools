@@ -127,6 +127,40 @@ fn verdict(base: &Map<String, Value>, read: Result<(Value, bool), BackendError>)
     }
 }
 
+const UNCLEAR: &str = "Google accepted the replace, but its answer did not say how many \
+                       matches changed, so the change is NOT confirmed. read_back shows the \
+                       document now. Do not repeat it; tell the owner to check the file.";
+
+/// The change count of a replace answer, or `None` when the answer carries
+/// no `replaceAllText` reply.
+///
+/// Why: #12453 — Google can accept a replace with an empty or other body;
+/// reading that as zero reported a landed replace as "nothing changed".
+/// What: only an object at `replies[0].replaceAllText` gives a count; inside
+/// it a missing `occurrencesChanged` is 0 (Google omits zero values), and a
+/// count that is not a whole number is `None`.
+/// Test: `a_replace_with_an_unreadable_answer_is_read_back_never_no_match`,
+/// `an_empty_replace_reply_is_a_genuine_no_match`.
+fn replace_count(answer: &Value) -> Option<u64> {
+    let reply = answer.pointer("/replies/0/replaceAllText")?.as_object()?;
+    match reply.get("occurrencesChanged") {
+        None => Some(0),
+        Some(count) => count.as_u64(),
+    }
+}
+
+/// The read-back answer for a replace Google accepted without a count.
+///
+/// What: `written_not_confirmed` with the read-back, whatever it shows; a
+/// failed read-back is `written_unverified`. Never `no_match`.
+/// Test: `a_replace_with_an_unreadable_answer_is_read_back_never_no_match`.
+fn unclear(base: &Map<String, Value>, read: Result<(Value, bool), BackendError>) -> ToolResult {
+    match read {
+        Ok((back, _)) => written(base, "written_not_confirmed", back, UNCLEAR),
+        Err(e) => verdict(base, Err(e)),
+    }
+}
+
 /// The document's text and whether `shows` holds for it.
 async fn doc_back(
     backend: &dyn WorkspaceBackend,
@@ -142,10 +176,12 @@ async fn doc_back(
 /// Execute one permitted write, then read it back.
 ///
 /// Why: #12453 E — the write is reported only with what the read-back shows.
-/// What: a backend error is [`used_not_written`]; a replace that matched
-/// nothing is `no_match` (nothing changed); otherwise one of
+/// What: a backend error is [`used_not_written`]; a replace whose answer
+/// reports zero matches is `no_match` (nothing changed); a replace whose
+/// answer gives no count is read back ([`unclear`]); otherwise one of
 /// `written_verified`, `written_not_confirmed`, `written_unverified`.
 /// Test: `an_approved_append_is_written_once_and_verified`,
+/// `a_replace_with_an_unreadable_answer_is_read_back_never_no_match`,
 /// `a_write_failure_after_permission_reports_the_permission_used`,
 /// `read_back_failures_are_never_plain_success`.
 pub(super) async fn execute(
@@ -178,10 +214,15 @@ pub(super) async fn execute(
                 Ok(answer) => answer,
                 Err(e) => return used_not_written(&e.to_string()),
             };
-            let changed = answer
-                .pointer("/replies/0/replaceAllText/occurrencesChanged")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
+            let gone = replace.contains(find.as_str());
+            let shows = |doc: &str| {
+                doc.contains(replace.as_str()) && (gone || !doc.contains(find.as_str()))
+            };
+            // #12453: zero is read only from an explicit replaceAllText reply.
+            let Some(changed) = replace_count(&answer) else {
+                base.insert("replacements".into(), Value::Null);
+                return unclear(&base, doc_back(backend, account, file_id, shows).await);
+            };
             base.insert("replacements".into(), json!(changed));
             if changed == 0 {
                 base.insert("status".into(), json!("no_match"));
@@ -195,10 +236,6 @@ pub(super) async fn execute(
                 );
                 return ToolResult::ok(Value::Object(base).to_string());
             }
-            let gone = replace.contains(find.as_str());
-            let shows = |doc: &str| {
-                doc.contains(replace.as_str()) && (gone || !doc.contains(find.as_str()))
-            };
             verdict(&base, doc_back(backend, account, file_id, shows).await)
         }
         WriteOp::SheetWrite {

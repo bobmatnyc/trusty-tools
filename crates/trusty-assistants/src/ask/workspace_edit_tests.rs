@@ -52,6 +52,8 @@ pub(crate) struct RecordingWorkspace {
     pub(crate) fail_read: Option<BackendError>,
     /// Accept writes and change nothing.
     pub(crate) ignore_writes: bool,
+    /// #12453: the answer to a replace, when set, after the replace is applied.
+    pub(crate) replace_answer: Option<Value>,
 }
 
 impl RecordingWorkspace {
@@ -149,6 +151,9 @@ impl WorkspaceBackend for RecordingWorkspace {
         let count = doc.matches(find).count();
         if !self.ignore_writes {
             self.set_text(doc.replace(find, replace));
+        }
+        if let Some(answer) = &self.replace_answer {
+            return Ok(answer.clone());
         }
         Ok(json!({"replies": [{"replaceAllText": {"occurrencesChanged": count}}]}))
     }
@@ -738,6 +743,66 @@ async fn a_replace_reports_its_count_and_no_match_is_not_written() {
         (done["status"].clone(), done["written"].clone()),
         (json!("no_match"), json!(false))
     );
+}
+
+/// E, #12453: a replace Google accepted with an answer that gives no count
+/// (an empty body reads as `Null`) is read back and reported not confirmed,
+/// never as no match.
+#[tokio::test]
+async fn a_replace_with_an_unreadable_answer_is_read_back_never_no_match() {
+    for answer in [Value::Null, json!({"replies": [{}]})] {
+        let fake = Arc::new(RecordingWorkspace {
+            replace_answer: Some(answer.clone()),
+            ..RecordingWorkspace::with_doc("Draft one.\n")
+        });
+        let rig = rig(fake.clone());
+        let args =
+            json!({"action": "replace_doc", "file": DOC, "find": "Draft", "replace": "Final"});
+        let id = draft(&rig, args.clone()).await;
+        let done = ok_json(&yes(&rig, args, &id).await);
+        assert_eq!(
+            (
+                done["status"].clone(),
+                done["written"].clone(),
+                done["verified"].clone()
+            ),
+            (json!("written_not_confirmed"), json!(true), json!(false)),
+            "{answer}: {done}"
+        );
+        assert_eq!(done["replacements"], Value::Null, "{done}");
+        assert_eq!(
+            done["read_back"]["document_text"]["text"], "Final one.\n",
+            "{done}"
+        );
+        let note = done["note"].as_str().expect("note");
+        assert!(!note.contains("nothing was changed"), "{done}");
+        let ops: Vec<&str> = fake.calls().into_iter().map(|c| c.op).collect();
+        assert_eq!(ops, ["replace", "get_document"], "{answer}");
+    }
+}
+
+/// E, #12453: an explicit `replaceAllText` reply without a count is Google's
+/// zero (it omits zero values): `no_match`, with no read-back.
+#[tokio::test]
+async fn an_empty_replace_reply_is_a_genuine_no_match() {
+    let fake = Arc::new(RecordingWorkspace {
+        replace_answer: Some(json!({"replies": [{"replaceAllText": {}}]})),
+        ..RecordingWorkspace::with_doc("Hello\n")
+    });
+    let rig = rig(fake.clone());
+    let args = json!({"action": "replace_doc", "file": DOC, "find": "Absent", "replace": "X"});
+    let id = draft(&rig, args.clone()).await;
+    let done = ok_json(&yes(&rig, args, &id).await);
+    assert_eq!(
+        (
+            done["status"].clone(),
+            done["written"].clone(),
+            done["replacements"].clone()
+        ),
+        (json!("no_match"), json!(false), json!(0))
+    );
+    let ops: Vec<&str> = fake.calls().into_iter().map(|c| c.op).collect();
+    assert_eq!(ops, ["replace"]);
 }
 
 /// C, E, F: a sheet write goes to the canonical range from the approved
