@@ -14,12 +14,12 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only it
   columns) is refused, never skipped, and so is a tutorial with no step to run on
   --platform. The run stops at the first step that exits non-zero, that ends the shell,
   or that outlives --step-timeout.
-  Environment: a fresh root from mkdtemp, HOME <root>/h. On macOS the root is
-  /private/tmp/t.XXXXXXXX, so HOME's length never depends on the user's home; tm calls
-  /tmp ephemeral (is_ephemeral_build_path, trusty-common bin_resolve.rs) and will not
-  persist a hook command for a tm installed there. On Linux it is ~/.tsb/t.XXXXXXXX (~ is
-  the password-database home). The longest daemon socket under HOME must fit sun_path
-  with 8 bytes spare, else the run is refused before any step (socket_budget_error). The
+  Environment: a fresh root from mkdtemp, HOME <root>/h: /Users/Shared/.tsb/t.XXXXXXXX on
+  macOS (HOME's length never depends on the user's home), ~/.tsb/t.XXXXXXXX on Linux (~ is
+  the password-database home). .tsb is made 0700 and must be this user's own directory.
+  Neither is a temp root tm calls ephemeral (is_ephemeral_build_path), so a tm a step
+  installs keeps its hooks. The longest daemon socket under HOME must fit sun_path with 8
+  bytes spare. Both refusals come before any step (private_dir, socket_budget_error). The
   session gets a clean environment (the env -i set, passed as the exec environment so a
   passed value never reaches an argv): HOME, CARGO_HOME, RUSTUP_HOME, XDG_*, TMPDIR and
   TMUX_TMPDIR inside the root, a minimal PATH, and TUTORIAL_TMUX_SOCKET, a unique `tmux -L`
@@ -189,10 +189,9 @@ def real_home() -> Path:
 
 
 def sandbox_parent() -> Path:
-    """The one directory roots are made in, physical path: /private/tmp on macOS, else ~/.tsb."""
-    if sys.platform == "darwin":  # ar-Te5: HOME length independent of the user's home
-        return Path(os.path.realpath("/tmp"))
-    return Path(os.path.realpath(real_home())) / SANDBOX_DIR
+    """The one directory roots are made in: /Users/Shared/.tsb on macOS, else ~/.tsb (physical)."""
+    base = "/Users/Shared" if sys.platform == "darwin" else os.path.realpath(real_home())  # df-D6n
+    return Path(base) / SANDBOX_DIR
 
 
 def make_sandbox(platform: str, pass_env: list[str], settings: dict[str, str]) -> Sandbox:
@@ -201,7 +200,8 @@ def make_sandbox(platform: str, pass_env: list[str], settings: dict[str, str]) -
     The root is removed again if anything after mkdtemp fails.
     """
     parent = sandbox_parent()
-    parent.mkdir(mode=0o700, exist_ok=True)
+    if err := steps.private_dir(parent):  # df-D6n: 0700, this user's own
+        raise Refusal(err)
     root = Path(os.path.realpath(tempfile.mkdtemp(prefix=ROOT_PREFIX, dir=parent)))
     try:
         sb = Sandbox(root, platform)

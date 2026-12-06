@@ -42,7 +42,11 @@
 #     keychain-denied      `security list-keychains` and find-generic-password
 #                          cannot reach securityd; launchctl cannot run; the
 #                          sandbox denies job-creation
-#     root-under-private-tmp  the mac-mode root is /private/tmp/t.XXXXXXXX
+#     root-not-ephemeral   tm's is_ephemeral_build_path rule, read from
+#                          bin_resolve.rs, does not flag a tm under the root
+#     root-under-users-shared  the mac-mode root is /Users/Shared/.tsb/t.XXXXXXXX
+#                          and .tsb is a 0700 directory this user owns
+#     sandbox-parent-private  a symlinked or foreign-owned parent is refused
 #     long-home-runs       a /Users/<30-char name> home still runs: the root
 #                          does not sit under the user's home on macOS
 #     home-fits-socket-limit  the trusty-analyze socket path under the run's
@@ -58,8 +62,8 @@
 #                          --pass-env, a --set-env that conflicts with --pass-env,
 #                          names a secret, or is malformed
 #     socket-budget-paths  the HOME that overflowed sun_path on Linux is refused;
-#                          ~/.tsb/t.XXXXXXXX/h (Linux) and /private/tmp/t.XXXXXXXX/h
-#                          (macOS, 88-byte socket path) fit
+#                          ~/.tsb/t.XXXXXXXX/h (Linux) and /Users/Shared/.tsb/t.XXXXXXXX/h
+#                          (macOS, 94-byte socket path) fit
 #   On a host other than macOS only the plan, host-change and socket-budget cases run.
 # Usage: ./scripts/tutorial_sandbox_selftest.sh
 # Exit: 0 when every case matches; 1 otherwise, printing each mismatch.
@@ -103,8 +107,8 @@ tjv() {
 rc() { cat "$WORK/$1.rc"; }
 # The password-database home, physical path: a transcript records host paths as ~/..., never this.
 REALHOME="$(python3 -c 'import os,pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))')"
-# The parent of every mac-mode sandbox root (ar-Te5: /private/tmp; ~/.tsb on Linux).
-SBPARENT=/private/tmp
+# The parent of every mac-mode sandbox root (df-D6n: /Users/Shared/.tsb; ~/.tsb on Linux).
+SBPARENT=/Users/Shared/.tsb
 
 mkdir -p "$WORK/watched"
 
@@ -140,19 +144,42 @@ if [ "$HC_RC" -eq 0 ]; then ok host-change-detected; else bad host-change-detect
 
 # ------------------------------------------------------------------ socket budget (any host)
 # ar-Te5: the EVO HOME that failed the install (109-byte socket) is refused;
-# ~/.tsb/t.XXXXXXXX/h fits in the container; /private/tmp/t.XXXXXXXX/h gives an
-# 88-byte macOS socket path whatever the user's home.
+# ~/.tsb/t.XXXXXXXX/h fits in the container; /Users/Shared/.tsb/t.XXXXXXXX/h
+# (df-D6n) gives a 94-byte macOS socket path whatever the user's home.
 python3 -c '
 import sys; sys.path.insert(0, sys.argv[1]); import tutorial_steps as s
 old = s.socket_budget_error("/home/reader/.tutorial-sandbox/tutorial-sandbox.abcdefgh/home", "linux")
 print(old)
 assert old and "trusty-analyze.sock is 109 bytes, over the 99-byte budget" in old, old
-for home, plat in (("/home/reader/.tsb/t.abcdefgh/h", "linux"), ("/private/tmp/t.abcdefgh/h", "mac")):
+mac_home = "/Users/Shared/.tsb/t.abcdefgh/h"
+for home, plat in (("/home/reader/.tsb/t.abcdefgh/h", "linux"), (mac_home, "mac")):
     assert s.socket_budget_error(home, plat) is None, (home, plat)
-mac = s.longest_socket("/private/tmp/t.abcdefgh/h", "mac")
-assert len(mac) == 88, (mac, len(mac))
+mac = s.longest_socket(mac_home, "mac")
+assert len(mac) == 94, (mac, len(mac))
 ' "$REPO_ROOT/scripts/lib" >"$WORK/budget.out" 2>&1
 if [ $? -eq 0 ]; then ok socket-budget-paths; else bad socket-budget-paths "$WORK/budget.out"; fi
+
+# ------------------------------------------------------------------ sandbox parent (any host)
+# df-D6n: the parent must be a real directory this user owns; it is left 0700.
+# A symlink is refused, never followed; a root-owned temp dir stands in for a
+# folder another user owns (skipped when the selftest runs as root).
+ln -s "$WORK/watched" "$WORK/parent-link"
+mkdir -m 0755 "$WORK/parent-own"
+python3 -c '
+import os, sys; sys.path.insert(0, sys.argv[1]); import tutorial_steps as s
+from pathlib import Path
+work = Path(sys.argv[2])
+link = s.private_dir(work / "parent-link")
+print(link)
+assert link and "is not a directory" in link, link
+assert s.private_dir(work / "parent-own") is None and (work / "parent-own").stat().st_mode & 0o777 == 0o700
+assert s.private_dir(work / "parent-new") is None and (work / "parent-new").stat().st_mode & 0o777 == 0o700
+if os.getuid() != 0:
+    other = s.private_dir(Path(os.path.realpath("/tmp")))
+    print(other)
+    assert other and "is owned by uid 0, not this user" in other, other
+' "$REPO_ROOT/scripts/lib" "$WORK" >"$WORK/parent.out" 2>&1
+if [ $? -eq 0 ]; then ok sandbox-parent-private; else bad sandbox-parent-private "$WORK/parent.out"; fi
 
 if [ "$(uname -s)" != Darwin ]; then
   echo "  skip mac-mode cases: not macOS"
@@ -185,19 +212,40 @@ if grep -Eq '^Checked on tm n/a, macOS [0-9.]+ (arm64|x86_64)$' "$WORK/pass.stdo
 else
   bad summary-line "$WORK/pass.stdout"
 fi
-if ! grep -qF "$REALHOME" "$T" && tj "$T" 't["root"].startswith("/private/tmp/t.")'; then
+if ! grep -qF "$REALHOME" "$T" && tj "$T" 't["root"].startswith("/Users/Shared/.tsb/t.")'; then
   ok transcript-no-home-path
 else
-  bad "transcript-no-home-path: $REALHOME found, or root not under /private/tmp" "$T"
+  bad "transcript-no-home-path: $REALHOME found, or root not under /Users/Shared/.tsb" "$T"
 fi
 ROOT="$(tjv "$T" 't["root"]')"
 ROOT="${ROOT/#\~/$REALHOME}"
 if [ -n "$ROOT" ] && [ ! -e "$ROOT" ]; then ok root-removed; else bad "root-removed: $ROOT"; fi
-# ar-Te5 (Architect ruling): the macOS root is /private/tmp/t.XXXXXXXX, the
-# physical path sandbox-exec matches, never the user's home.
+# df-D6n: tm's is_ephemeral_build_path (crates/trusty-common/src/bin_resolve.rs,
+# called by crates/trusty-mpm/src/core/standalone/hooks/mod.rs) must not call a
+# tm installed under the root temporary. SYSTEM_TEMP_ROOTS (component prefixes)
+# and EPHEMERAL_PATH_SEGMENTS (substrings) are read from that source.
+python3 - "$REPO_ROOT/crates/trusty-common/src/bin_resolve.rs" "$ROOT" >"$WORK/eph.out" 2>&1 <<'PY'
+import re, sys
+from pathlib import PurePosixPath as P
+src, root = open(sys.argv[1]).read(), sys.argv[2]
+def consts(name):
+    body = re.search(r"const " + name + r": &\[&str\] = &\[(.*?)\];", src, re.S).group(1)
+    return re.findall(r'"([^"]+)"', body)
+temp, segs = consts("SYSTEM_TEMP_ROOTS"), consts("EPHEMERAL_PATH_SEGMENTS")
+tm = P(root) / "h/.cargo/bin/tm"
+hits = [t for t in temp if tm.is_relative_to(t)] + [s for s in segs if s in str(tm)]
+hits += [c for c in tm.parts if c == "target" or c.startswith("target-")]
+print(tm, "temp roots", temp, "segments", segs, "hits", hits)
+sys.exit(1 if hits or not temp or not segs else 0)
+PY
+if [ $? -eq 0 ]; then ok root-not-ephemeral; else bad root-not-ephemeral "$WORK/eph.out"; fi
+# df-D6n: the macOS root is /Users/Shared/.tsb/t.XXXXXXXX, never under the
+# user's home, and its parent is a 0700 directory this user owns.
+PARENT_OK="$(python3 -c 'import os,sys; st=os.lstat(sys.argv[1]); print(int(st.st_uid == os.getuid() and st.st_mode & 0o7777 == 0o700 and not os.path.islink(sys.argv[1])))' "$SBPARENT" 2>&1)"
 case "$ROOT" in
-  "$SBPARENT"/t.????????) ok root-under-private-tmp ;;
-  *) bad "root-under-private-tmp: unexpected root path $ROOT" ;;
+  "$SBPARENT"/t.????????)
+    if [ "$PARENT_OK" = 1 ]; then ok root-under-users-shared; else bad "root-under-users-shared: $SBPARENT is not a 0700 own-user directory ($PARENT_OK)"; fi ;;
+  *) bad "root-under-users-shared: unexpected root path $ROOT" ;;
 esac
 if tj "$T" '"~/.trusty-mpm/config.toml" in t["host_check"]["watched"] and "~/.cargo/bin" in t["host_check"]["watched"] and t["host_check"]["changed_count"] == 0'; then # path-literal: allow (assertion string)
   ok default-host-check
@@ -427,7 +475,7 @@ if case == "long-home":
     ts.real_home = lambda: home
     rc = ts.main(args)
     print("rc", rc, "roots", made)
-    sys.exit(0 if rc == 0 and made and made[0].parent == Path("/private/tmp")
+    sys.exit(0 if rc == 0 and made and made[0].parent == Path("/Users/Shared/.tsb")
              and not made[0].exists() else 1)
 tutorial_steps.LSOF = "/nonexistent/lsof" if case == "lsof-missing" else os.path.join(work, "slow-lsof")
 tutorial_steps.LSOF_TIMEOUT = 0.5
@@ -449,7 +497,7 @@ if harness long-root >"$WORK/h-long.out" 2>&1 && grep -Eq "$LONG_RE" "$WORK/h-lo
 else
   bad long-root-refused "$WORK/h-long.out"
 fi
-# ar-Te5: on macOS the root is under /private/tmp, so a long user home still runs.
+# df-D6n: on macOS the root is under /Users/Shared/.tsb, so a long user home still runs.
 if harness long-home >"$WORK/h-home.out" 2>&1; then ok long-home-runs; else bad long-home-runs "$WORK/h-home.out"; fi
 if harness lsof-missing >"$WORK/h-lm.out" 2>&1 && harness lsof-slow >"$WORK/h-ls.out" 2>&1; then
   ok lsof-fails-closed

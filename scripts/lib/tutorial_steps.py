@@ -10,7 +10,8 @@ What: the tutorial fence parser (parse_blocks, which rejects a fence it cannot
   env-dump reader, the host
   snapshot and diff used by the macOS host check, the OS label, the lsof
   check for processes still holding files under the root (root_holders) and
-  the daemon socket-path budget for the sandbox HOME (socket_budget_error).
+  the daemon socket-path budget for the sandbox HOME (socket_budget_error) and
+  the 0700, own-user check of the sandbox parent (private_dir).
 Test: scripts/tutorial_sandbox_selftest.sh
 """
 
@@ -20,6 +21,7 @@ import glob
 import os
 import platform as pyplatform
 import re
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -284,6 +286,28 @@ def socket_budget_error(home: str, platform: str) -> str | None:
     return (f"sandbox HOME is too long for a daemon socket: {path} is {size} bytes, over the "
             f"{budget}-byte budget ({cap}-byte {label} sun_path, less the NUL and an "
             f"{SOCKET_MARGIN}-byte margin)")
+
+
+def private_dir(path: Path) -> str | None:
+    """Make `path` a 0700 directory this user owns; else one line saying why not.
+
+    df-D6n: on macOS the parent is /Users/Shared/.tsb, in a folder every local user
+    can write. lstat, not stat: a symlink planted there is refused, never followed.
+    """
+    try:
+        path.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        return f"cannot create the sandbox parent {path}: {exc}"
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode):
+        return f"the sandbox parent {path} is not a directory (a symlink or file); remove it"
+    if st.st_uid != os.getuid():
+        return (f"the sandbox parent {path} is owned by uid {st.st_uid}, not this user "
+                f"(uid {os.getuid()}); another user's folder is never used")
+    os.chmod(path, 0o700)
+    return None
 
 
 def os_label(platform: str) -> str:
