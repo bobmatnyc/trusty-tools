@@ -47,8 +47,11 @@
 #     startup-cleanup      a session that fails to start leaves no root
 #     lsof-fails-closed    a missing or hanging lsof fails the run
 #     host-change-detected snapshot/diff flags an added and a changed path
+#     set-env-*            --set-env TRUSTY_YES=1 reaches the step, is listed in
+#                          the transcript and is not redacted
 #     refuse-*             linux mode outside a container, an unset or short
-#                          --pass-env
+#                          --pass-env, a --set-env that conflicts with --pass-env,
+#                          names a secret, or is malformed
 #   On a host other than macOS only the plan and host-change cases run.
 # Usage: ./scripts/tutorial_sandbox_selftest.sh
 # Exit: 0 when every case matches; 1 otherwise, printing each mismatch.
@@ -410,6 +413,50 @@ if [ "$(rc short)" = 2 ] && grep -q 'TS_SELFTEST_SHORT: a value under 4 characte
   ok refuse-short-pass-env
 else
   bad refuse-short-pass-env "$WORK/short.stderr"
+fi
+
+# ------------------------------------------------------------------ --set-env: non-secret settings
+runit setenv "$FIX/setenv.md" --platform mac --out "$WORK/setenv" --watch "$WORK/watched" \
+  --set-env TRUSTY_YES=1
+T="$WORK/setenv/transcript.json"
+if [ "$(rc setenv)" = 0 ] && tj "$T" 't["steps"][0]["output"] == "1\n"'; then
+  ok set-env-reaches-step
+else
+  bad set-env-reaches-step "$T"
+fi
+if [ "$(rc setenv)" = 0 ] && tj "$T" 't["settings"] == {"TRUSTY_YES": "1"} and "REDACTED" not in json.dumps(t)'; then
+  ok set-env-not-redacted
+else
+  bad set-env-not-redacted "$T"
+fi
+FAKE_API_TOKEN=fake-token-abc123 runit seconf "$FIX/setenv.md" --platform mac --out "$WORK/seconf" \
+  --pass-env FAKE_API_TOKEN --set-env FAKE_API_TOKEN=1
+if [ "$(rc seconf)" = 2 ] && grep -q 'FAKE_API_TOKEN: also named by --pass-env' "$WORK/seconf.stderr" \
+  && [ ! -e "$WORK/seconf/transcript.json" ]; then
+  ok refuse-set-env-pass-env-conflict
+else
+  bad refuse-set-env-pass-env-conflict "$WORK/seconf.stderr"
+fi
+runit sesec "$FIX/setenv.md" --platform mac --out "$WORK/sesec" --set-env GH_TOKEN=1
+if [ "$(rc sesec)" = 2 ] && grep -q 'GH_TOKEN: a secret-shaped name' "$WORK/sesec.stderr" \
+  && [ ! -e "$WORK/sesec/transcript.json" ]; then
+  ok refuse-set-env-secret-name
+else
+  bad refuse-set-env-secret-name "$WORK/sesec.stderr"
+fi
+bad_ok=1
+for arg in NOEQUALS =1 1BAD=1 'BAD-NAME=1'; do
+  runit semal "$FIX/setenv.md" --platform mac --out "$WORK/semal" --set-env "$arg"
+  if [ "$(rc semal)" != 2 ] || ! grep -q 'expected NAME=VALUE' "$WORK/semal.stderr" \
+    || [ -e "$WORK/semal/transcript.json" ]; then
+    bad_ok=0
+    cat "$WORK/semal.stderr" >&2
+  fi
+done
+if [ "$bad_ok" = 1 ]; then
+  ok refuse-set-env-malformed
+else
+  bad refuse-set-env-malformed "$WORK/semal.stderr"
 fi
 
 echo "tutorial_sandbox_selftest: ${CASES} cases, ${FAILURES} failures"

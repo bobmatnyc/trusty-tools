@@ -59,11 +59,16 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only
       -v "$PWD/lib/tutorial_steps.py:/work/lib/tutorial_steps.py:ro" \\
       [-e GH_TOKEN] <image> sh -c \\
       'python3 /work/tutorial_sandbox.py /work/tutorial.md --platform linux \\
-         --out "$HOME/out" [--pass-env GH_TOKEN]; rc=$?;
+         --out "$HOME/out" --set-env TRUSTY_YES=1 [--pass-env GH_TOKEN]; rc=$?;
        cat "$HOME/out/transcript.json" >&2; exit $rc'
   Never add --network host, -p/-P, --privileged, the docker socket or any
   credential mount; GH_TOKEN goes in by name with `-e GH_TOKEN`, and only for
   a tutorial that needs it.
+  --set-env NAME=VALUE (repeatable) puts a non-secret setting, such as
+  TRUSTY_YES=1 for an unattended install, into the step environment as given.
+  Its value is never redacted and the transcript lists it under "settings".
+  A NAME that --pass-env also names, a malformed argument, or a NAME matching
+  TOKEN|SECRET|KEY|PASSWORD is refused (exit 2): secrets go through --pass-env.
   Teardown: tmux servers under TMUX_TMPDIR are killed by socket path, the
   session's process group gets TERM and then, always, KILL; processes still
   holding files in the root (macOS, lsof) are named and sent TERM by pid, and
@@ -84,7 +89,7 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only
   where the version is `tm --version` of a `tm` installed inside the root.
   --plan prints which fences would run on --platform and runs nothing.
 Usage: tutorial_sandbox.py TUTORIAL.md --platform mac|linux --out DIR
-         [--pass-env NAME]... [--watch PATH]... [--step-timeout S]
+         [--pass-env NAME]... [--set-env NAME=VALUE]... [--watch PATH]... [--step-timeout S]
          [--max-output BYTES] [--keep] [--plan]
 Exit: 0 every step passed; 1 a step failed, a watched host path changed, or
   a process outlived the run; 2 usage, tutorial or environment refusal.
@@ -114,8 +119,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import tutorial_steps as steps  # noqa: E402
 from tutorial_steps import (  # noqa: E402
-    MIN_SECRET_LEN, PROFILE, Block, FenceError, diff_snapshots, home_relative, os_label,
-    parse_blocks, read_envdump, redact, scrub_runner, secret_values, snapshot, step_output,
+    MIN_SECRET_LEN, PRELUDE, PROFILE, Block, FenceError, diff_snapshots, home_relative, os_label,
+    parse_blocks, parse_set_env, read_envdump, redact, scrub_runner, secret_values, snapshot, step_output,
 )
 
 DONE = "__TS_DONE__"
@@ -144,26 +149,6 @@ def default_watch() -> list[str]:
 
 SANDBOX_DIR = ".tutorial-sandbox"
 ROOT_PREFIX = "tutorial-sandbox."
-
-# The session prelude. __ts_step sources one step file under set -e: a failing
-# command ends the shell with its status, which the runner reads as the step's
-# exit code. A step that turns set -e off still reports its last status.
-PRELUDE = """__ts_envdump() {
-  local n
-  for n in $(compgen -e); do printf '%s=%s\\0' "$n" "${!n}"; done > "$1"
-}
-__ts_step() {
-  set -e
-  . "$1" >"$2" 2>&1 </dev/null
-  __ts_rc=$?
-  set +e
-  __ts_envdump "$3"
-  printf '__TS_DONE__ %s\\n' "$__ts_rc"
-}
-trap '__ts_envdump "RUNNER/env-exit"' EXIT
-printf '__TS_DONE__ 0\\n'
-"""
-
 
 class Refusal(Exception):
     """A usage or environment problem: exit 2."""
@@ -211,7 +196,7 @@ def sandbox_parent() -> Path:
     return Path(os.path.realpath(real_home())) / SANDBOX_DIR
 
 
-def make_sandbox(platform: str, pass_env: list[str]) -> Sandbox:
+def make_sandbox(platform: str, pass_env: list[str], settings: dict[str, str]) -> Sandbox:
     """Create the root, its directories, the session environment and files.
 
     The root is removed again if anything after mkdtemp fails.
@@ -220,13 +205,13 @@ def make_sandbox(platform: str, pass_env: list[str]) -> Sandbox:
     parent.mkdir(mode=0o700, exist_ok=True)
     root = Path(os.path.realpath(tempfile.mkdtemp(prefix=ROOT_PREFIX, dir=parent)))
     try:
-        return populate(Sandbox(root, platform), pass_env)
+        return populate(Sandbox(root, platform), pass_env, settings)
     except BaseException:
         remove_root(root)
         raise
 
 
-def populate(sb: Sandbox, pass_env: list[str]) -> Sandbox:
+def populate(sb: Sandbox, pass_env: list[str], settings: dict[str, str]) -> Sandbox:
     home, root = sb.home, sb.root
     dirs = {"HOME": home, "CARGO_HOME": home / ".cargo", "RUSTUP_HOME": home / ".rustup",
             "XDG_CONFIG_HOME": home / ".config", "XDG_DATA_HOME": home / ".local/share",
@@ -247,6 +232,7 @@ def populate(sb: Sandbox, pass_env: list[str]) -> Sandbox:
                    "TUTORIAL_TMUX_SOCKET": "tutorial-" + secrets.token_hex(6)})
     for name in pass_env:
         sb.env[name] = os.environ[name]
+    sb.env.update(settings)
     (sb.runner / "prelude.sh").write_text(PRELUDE.replace("RUNNER", str(sb.runner)))
     if sb.platform == "mac":
         (sb.runner / "sandbox.sb").write_text(PROFILE)
@@ -437,6 +423,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--platform", choices=["mac", "linux"], required=True)
     p.add_argument("--out", type=Path)
     p.add_argument("--pass-env", action="append", default=[], metavar="NAME")
+    p.add_argument("--set-env", action="append", default=[], metavar="NAME=VALUE",
+                   help="non-secret setting for the steps, e.g. TRUSTY_YES=1; never redacted "
+                        "(secrets go through --pass-env)")
     p.add_argument("--watch", action="append", metavar="PATH")
     p.add_argument("--step-timeout", type=float, default=900.0)
     p.add_argument("--max-output", type=int, default=16384)
@@ -478,8 +467,12 @@ def run(args: argparse.Namespace) -> int:
             print(f"{verdict} step {b.index} line {b.line} [{b.platform or 'all'}] {b.heading}")
         return 0
     check_host(args)
+    try:
+        args.settings = parse_set_env(args.set_env, args.pass_env)
+    except ValueError as exc:
+        raise Refusal(str(exc)) from exc
     args.out.mkdir(parents=True, exist_ok=True)
-    sb = make_sandbox(args.platform, args.pass_env)
+    sb = make_sandbox(args.platform, args.pass_env, args.settings)
     try:
         return check_steps(args, blocks, len(runnable), sb)
     finally:
@@ -531,6 +524,7 @@ def check_steps(args: argparse.Namespace, blocks: list[Block], expected: int,
     scrub_runner(sb.runner, secrets_seen)
     transcript = {
         "tutorial": str(args.tutorial), "platform": args.platform,
+        "settings": args.settings,
         "summary": summary if ok else None, "result": "pass" if ok else "fail",
         "tm_version": version, "steps_expected": expected, "steps_passed": passed,
         "failed_step": None if failed is None else {"index": failed.index, "heading": failed.heading,
