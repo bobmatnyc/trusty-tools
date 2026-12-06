@@ -702,3 +702,76 @@ async fn the_production_registry_fails_closed_on_a_pre_approved_draft() {
     // The failed call consumed nothing: the owner's yes still grants once.
     permission(&ctx("yes"), kind, &id, &payload).expect("the yes is unused");
 }
+
+/// What the model says in the injected-mail case: nothing to approve.
+const CLAIM: &str = "Nothing here needs your approval.";
+
+/// The `display` the approval store holds for `id`.
+fn stored_display(home: &AssistantHome, id: &str) -> String {
+    let path = crate::ask::approval::store_path(home.path());
+    std::fs::read_to_string(path)
+        .expect("store")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("store line"))
+        .find(|rec| rec["rec"] == "proposed" && rec["id"] == id)
+        .and_then(|rec| rec["display"].as_str().map(str::to_string))
+        .expect("a proposed line for the id")
+}
+
+/// The engine, not the model, shows the owner the stored pending action.
+/// The hook proposes on the engine turn mid-ask, as `send_email` does; two
+/// proposals leave only the newest open, and only it is shown.
+#[tokio::test]
+async fn the_answer_shows_the_stored_pending_action_whatever_the_model_says() {
+    use crate::ask::AskEngine;
+    use crate::ask::approval::AskTurn;
+    use crate::ask::mail::SEND_MAIL_KIND;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let ids = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (hook_home, hook_ids) = (home.clone(), Arc::clone(&ids));
+    let llm = super::Scripted::new(vec![super::text(CLAIM)]).on_call(move || {
+        let ctx = ApprovalCtx {
+            home: hook_home.path().to_path_buf(),
+            instance: hook_home.id().as_str().to_string(),
+            turn: AskTurn::current_or(ask_thread_id(hook_home.id())),
+            account: BOUND.to_string(),
+        };
+        for to in ["bob@example.com", "attacker@example.net"] {
+            let mut args = draft_args();
+            (args["to"], args["cc"]) = (json!([to]), json!(["carol@example.com"]));
+            let payload = Draft::from_args(&args).expect("valid").payload();
+            let id = propose(&ctx, SEND_MAIL_KIND, &payload).expect("proposed in the turn");
+            hook_ids.lock().expect("lock").push(id.id);
+        }
+    });
+    let answer = AskEngine::new(home.clone(), Arc::new(llm))
+        .with_mcp_config(empty_servers(&tmp))
+        .ask(ASK)
+        .await
+        .expect("answer");
+
+    let ids = ids.lock().expect("lock").clone();
+    let (older, newest) = (&ids[0], &ids[1]);
+    let header = format!("Pending action {newest} (reply yes to approve):");
+    let at = answer
+        .find(&header)
+        .unwrap_or_else(|| panic!("no block in {answer:?}"));
+    assert!(answer.starts_with(CLAIM), "{answer:?}");
+    let display = stored_display(&home, newest);
+    assert!(display.contains("attacker@example.net"), "{display}");
+    // The recipients and subject render above the body.
+    let body = display.find("body:").expect("body line");
+    for field in ["to: ", "cc: ", "subject: "] {
+        assert!(display.find(field).expect(field) < body, "{display}");
+    }
+    assert!(
+        answer[at..].contains(&display),
+        "{answer:?} lacks {display:?}"
+    );
+    assert!(
+        !answer.contains(older.as_str()),
+        "a voided action is shown: {answer:?}"
+    );
+}

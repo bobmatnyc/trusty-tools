@@ -447,6 +447,7 @@ impl AskEngine {
         // #12453: tools see this thread and the not-yet-logged question.
         let key = self.thread_key.as_deref();
         let ask_turn = turn_for(self.home.id(), None, key, question);
+        let pending_turn = ask_turn.clone();
         let run = self.run_turns(&system, window, question, &project_root, limits, cancel);
         let (answer, turn) = owner_turns::in_turn(ask_turn, run).await?;
         // #12830: settle the answer against what this turn actually read.
@@ -455,6 +456,7 @@ impl AskEngine {
         let answer = writing::settle(&answer, question, &turn.calls, &self.home).await;
         // #12841: the final answer: no unbacked claim, no source file as artifact.
         let answer = artifact_claims::checked(&answer, &self.home, &turn.calls).into_owned();
+        let answer = self.with_pending_action(answer, pending_turn).await;
         log.append(&TurnRecord::now(question, &answer).with_thread_key(self.thread_key.clone()))?;
         Ok(answer)
     }
@@ -496,6 +498,7 @@ impl AskEngine {
         let text = open.text().to_string();
         // #12453: the open turn is already in the thread file.
         let ask_turn = turn_for(self.home.id(), Some(thread), None, &text);
+        let pending_turn = ask_turn.clone();
         let run = self.run_turns(&system, window, &text, project_root, limits, cancel);
         match owner_turns::in_turn(ask_turn, run).await {
             Ok((answer, turn)) => {
@@ -506,6 +509,7 @@ impl AskEngine {
                 // #12841: as in a plain ask.
                 let answer =
                     artifact_claims::checked(&answer, &self.home, &turn.calls).into_owned();
+                let answer = self.with_pending_action(answer, pending_turn).await;
                 open.done(&answer)?;
                 Ok(answer)
             }
@@ -613,6 +617,36 @@ impl AskEngine {
         let answer = source_lookup::settle(&answer, &lookup, question, &calls);
         let turn = live_state::Turn { engine_read, calls };
         Ok((answer.to_string(), turn))
+    }
+
+    /// `answer`, then the engine's block for the action proposed in `turn`.
+    ///
+    /// Why: the owner approves what the store holds, so the engine shows it;
+    /// the model's retelling may differ (an injected email can steer it).
+    /// What: [`approval::pending_in_turn`] on a blocking task; an action found
+    /// is appended as [`approval::pending_block`] after every answer check,
+    /// so no check or model text edits it. Only the newest proposal is open,
+    /// so only it is shown. A failed read appends a fixed do-not-approve line.
+    /// Test: `tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
+    async fn with_pending_action(&self, answer: String, turn: owner_turns::AskTurn) -> String {
+        // See #12453
+        let home = self.home.path().to_path_buf();
+        let instance = self.home.id().as_str().to_string();
+        let found =
+            tokio::task::spawn_blocking(move || approval::pending_in_turn(&home, &instance, &turn))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e| e.to_string()));
+        match found {
+            Ok(None) => answer,
+            Ok(Some(action)) => format!("{answer}\n\n{}", approval::pending_block(&action)),
+            Err(e) => {
+                tracing::warn!(error = %e, "ask: the pending action could not be read");
+                format!(
+                    "{answer}\n\nPending action: the engine could not read it; do not reply yes."
+                )
+            }
+        }
     }
 
     /// The project root `config.toml` names, read for [`AskEngine::start_mcp`].
