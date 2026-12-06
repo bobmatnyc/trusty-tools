@@ -50,10 +50,11 @@ order: 1
 1. **Checked-on line.** The first line of the body names the version the
    steps were run against, for example `Checked on tm 1.15.0.` Update it each
    time the steps are re-run.
-2. **Before you start.** What the reader needs first: installed tools and
-   their versions, an earlier tutorial, a folder to work in.
+2. **Before You Start.** A `## Before You Start` section: what the reader
+   needs first, such as installed tools and their versions, an earlier
+   tutorial, or a folder to work in.
 3. **Numbered steps.** One `##` heading per step, numbered, for example
-   `## 1. Create the project`. Each step gives the exact command in a fenced
+   `## 1. Create the Project`. Each step gives the exact command in a fenced
    block with a language tag:
 
    ````markdown
@@ -63,11 +64,13 @@ order: 1
    ```
    ````
 
-4. **What you see.** After each step, a `What you see` line and the expected
-   output in a fenced block, trimmed to the lines that matter.
+4. **What you see.** After each step, a plain `What you see` line (not a
+   heading) and the expected output in a fenced block, trimmed to the lines
+   that matter.
 5. **Next.** The last line links to the following tutorial by its bare slug:
    `Next: [Search your notes](search-your-notes)`. The last tutorial links
-   back to `/tutorials` instead.
+   back to `/tutorials` instead. The following tutorial's file must already
+   be in the folder, even as a draft; until it is, link to `/tutorials`.
 
 Rendering rules that fail the build:
 
@@ -75,7 +78,9 @@ Rendering rules that fail the build:
 - Raw HTML.
 - A relative link that names no article. A link to an article that is still
   a draft renders as plain text on production.
-- A `[CONFIRM ...]` note in a `ready` file. Notes are for drafts only.
+- A `[CONFIRM ...]` note in a `ready` file. Notes are for drafts only. Put a
+  note in its own paragraph, never inside a fenced block: there it is not
+  highlighted in a preview, and the production check does not see it.
 
 ## Voice
 

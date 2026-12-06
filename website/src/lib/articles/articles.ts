@@ -31,7 +31,8 @@ export const DELIVERY_ORDER: readonly string[] = [
 	'trusty-browser',
 	'trusty-code',
 	'trusty-assistants',
-	'using-chatgpt-with-the-architect'
+	'using-chatgpt-with-the-architect',
+	'install-trusty-tools'
 ];
 
 export interface ArticleSource {
