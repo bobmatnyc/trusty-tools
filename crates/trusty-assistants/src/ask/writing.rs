@@ -74,9 +74,12 @@ async fn documents(home: &AssistantHome) -> Vec<Document> {
 ///
 /// What: see the module docs. A search that fails or passes `bound` is
 /// logged and leaves the transcript alone; the model then runs as before and
-/// [`settle`] still names the document. Returns the title searched for.
+/// [`settle`] still names the document. Returns the title searched for,
+/// whether or not the search succeeded (#12841: the source lookup classifies
+/// a failed title read too).
 /// Test: `super::tests::writing_tests::a_title_question_is_answered_with_the_source_path`,
-/// `super::tests::writing_tests::a_failed_title_read_still_names_the_source`.
+/// `super::tests::writing_tests::a_failed_title_read_still_names_the_source`,
+/// `super::tests::source_lookup_tests::a_failed_read_of_an_unparsed_title_gives_the_not_found_reply`.
 pub async fn read_titled(
     question: &str,
     home: &AssistantHome,
@@ -92,11 +95,12 @@ pub async fn read_titled(
         Ok(ToolResult::Success { text, .. }) => text,
         Ok(other) => {
             tracing::warn!(error = %other.content(), "ask: title read failed; the model runs without it");
-            return None;
+            // #12841: the title is returned so the failure is classified.
+            return Some(title.to_string());
         }
         Err(_) => {
             tracing::warn!("ask: title read timed out; the model runs without it");
-            return None;
+            return Some(title.to_string());
         }
     };
     tracing::info!("ask: engine read tool={OKG_SEARCH_TOOL_NAME} result=ok (title)");

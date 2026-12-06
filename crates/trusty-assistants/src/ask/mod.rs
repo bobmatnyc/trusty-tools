@@ -12,12 +12,16 @@
 //!   injectable; [`AskEngine::ask_with_cancel`] takes a per-ask cancel flag.
 //! - [`SharedMcp`] — the MCP set one daemon starts once for all its asks
 //!   (#12655).
+//! - `artifact_claims` — no unbacked creation claim and no link offering an
+//!   ingested source as an artifact (#12841).
 //! - `cited_sources` — every file an answer cites must exist (#12831).
 //! - `config` — the `[ask]` table ([`AskSettings`]).
 //! - `tools` — the read-only registry ([`build_registry`]).
 //! - `okg_search` — [`OkgSearchTool`].
 //! - `mcp_scope` — the instance's `[mcp]` table over the global MCP servers
 //!   (#12453).
+//! - `source_lookup` — a request naming a document searches the OKG before
+//!   the model, and its answer is settled against the result (#12841).
 //! - `slack_read` — the seven `slack-mcp` read tools with direct messages kept
 //!   out (#12453).
 //! - `propose_handoff` — [`ProposeHandoffTool`], which only records a pending
@@ -41,6 +45,8 @@
 //!
 //! Test: `tests` — the submodules under `ask/tests/`.
 
+// #12841: no unbacked "I created" and no link into the OKG's `sources/`.
+pub mod artifact_claims;
 // #12831: a cited file that does not exist is not presented as a source.
 pub mod cited_sources;
 pub mod config;
@@ -65,6 +71,8 @@ pub mod recall_concepts;
 pub mod request_usage;
 // #12453: Slack read tools without direct messages.
 pub mod slack_read;
+// #12841: a request built on a named document searches the OKG first.
+pub mod source_lookup;
 // #12453 M23: origin-labelled threads.
 pub mod threads;
 pub mod tools;
@@ -405,6 +413,8 @@ impl AskEngine {
         let answer = live_state::guard_answer(&answer, &turn, question, &instructions);
         // #12832: the found document and the approvals ledger settle it too.
         let answer = writing::settle(&answer, question, &turn.calls, &self.home).await;
+        // #12841: the final answer: no unbacked claim, no source file as artifact.
+        let answer = artifact_claims::checked(&answer, &self.home, &turn.calls).into_owned();
         log.append(&TurnRecord::now(question, &answer))?;
         Ok(answer)
     }
@@ -453,6 +463,9 @@ impl AskEngine {
                 let answer = live_state::guard_answer(&answer, &turn, &text, instructions);
                 // #12832: as in a plain ask.
                 let answer = writing::settle(&answer, &text, &turn.calls, &self.home).await;
+                // #12841: as in a plain ask.
+                let answer =
+                    artifact_claims::checked(&answer, &self.home, &turn.calls).into_owned();
                 open.done(&answer)?;
                 Ok(answer)
             }
@@ -472,10 +485,12 @@ impl AskEngine {
     /// engine-read tool gets [`live_state::read_named`] before the model runs;
     /// a named tool that is unavailable or fails ends the ask with a plain
     /// reply and no model request. #12832: a question naming a document title
-    /// gets [`writing::read_titled`] too.
+    /// gets [`writing::read_titled`] too. #12841: a request naming a document
+    /// gets [`source_lookup::read`], and its answer [`source_lookup::settle`].
     /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,
     /// `tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
-    /// `tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`.
+    /// `tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`,
+    /// `tests::artifact_claims_tests::a_thread_ask_gets_the_same_check` (#12841).
     async fn run_turns(
         &self,
         system: &str,
@@ -527,7 +542,18 @@ impl AskEngine {
                 }
             };
         // #12832: a question naming a document title gets the engine's search.
-        writing::read_titled(question, &self.home, &registry, &mut transcript, bound).await;
+        let titled =
+            writing::read_titled(question, &self.home, &registry, &mut transcript, bound).await;
+        // #12841: a request built on a named document searches the OKG first.
+        let lookup = source_lookup::read(
+            question,
+            titled.as_deref(),
+            &calls.snapshot(),
+            &registry,
+            &mut transcript,
+            bound,
+        )
+        .await;
         let agent = AgentLoop::new(loop_config, Arc::clone(&self.llm), Arc::new(registry))
             .with_cancel_flag(cancel)
             // #12453 M22: the same thread id an Architect handoff carries.
@@ -542,6 +568,8 @@ impl AskEngine {
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }
+        // #12841: an answer ignoring the looked-up source never stands as built on it.
+        let answer = source_lookup::settle(&answer, &lookup, question, &calls);
         let turn = live_state::Turn { engine_read, calls };
         Ok((answer.to_string(), turn))
     }
@@ -640,8 +668,10 @@ pub fn ask_log_line(
 /// requests to the Architect. #12832: the reply says the request is proposed
 /// and awaiting approval, with the approve command, never "handed off".
 /// #12830: it says replayed turns are not live state and a live-state answer
-/// needs a tool call in this turn.
+/// needs a tool call in this turn. #12841: it asks for a requested outline
+/// inline, with a plain statement that it cannot be saved.
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
+/// `tests::artifact_claims_tests::the_system_prompt_asks_for_the_outline_inline`,
 /// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`.
 pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
     let id = home.id();
@@ -658,7 +688,10 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          was handed off.\n\
          Earlier turns are a record of what was said then, not current state. To report anything \
          a tool reads (tasks, messages, files, calendars), call that tool in this turn and quote \
-         only what it returns; if you cannot call it, say you cannot read live state.\n",
+         only what it returns; if you cannot call it, say you cannot read live state.\n\
+         You cannot create, save or edit canvases, documents or files. Asked for one, give its \
+         content (for example an outline) inline in your reply and say you cannot save it. Never \
+         link a file under the OKG's `sources/` as the result: those are read-only ingested copies.\n",
         instructions = instructions.trim_end(),
         okg = home.okg_dir().display(),
         index = own_index_id(id),
