@@ -851,6 +851,42 @@ async fn an_unknown_click_naming_its_reason_keeps_the_lease() {
     broker.close().await;
 }
 
+/// #12660: only a click keeps its lease on a worker-answered `OutcomeUnknown`.
+/// A navigate answered the same way may have changed the tab's document and
+/// origin, so its lease is dropped and the next navigate is `StaleLease`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_navigate_naming_its_reason_drops_the_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let navigate = |id: &str| {
+        format!(
+            r#"{{"op":"page_navigate","lease":"{A_LEASE}","request_id":"{id}","url":"https://next.example.test/p"}}"#
+        )
+    };
+    send_json(&mut a, &navigate("n1")).await;
+    let fields = r#","reason":"timed_out","site":"act.bound""#;
+    refuse_next(&mut worker, "OutcomeUnknown", fields).await;
+    let reply = recv_json(&mut a).await;
+    assert_eq!(
+        reply.get("error").and_then(Json::as_str),
+        Some("OutcomeUnknown"),
+        "{}",
+        wire(&reply)
+    );
+    // A kept lease would forward n2 to the worker and leave the agent unanswered.
+    send_json(&mut a, &navigate("n2")).await;
+    let next = tokio::time::timeout(Duration::from_secs(5), recv_json(&mut a)).await;
+    assert_eq!(
+        next.map(|r| wire(&r)).ok().as_deref(),
+        Some(r#"{"ok":false,"error":"StaleLease"}"#)
+    );
+    broker.close().await;
+}
+
 /// #11211 AC2: `page_screenshot` on a tab this session does not lease (another
 /// session's live lease, or no lease) is refused `StaleLease` by `leased` and
 /// sends the worker no capture; the holder's own lease does reach the worker.
