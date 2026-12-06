@@ -6,7 +6,8 @@
 //! fake saw no write (or only the expected one), so a branch that fell open
 //! would show a call and the test would fail. The gate is the real
 //! `propose` / `permission` on a temporary home; the owner's permission is
-//! given through the gate's public `owner_step`. Synthetic names only.
+//! the owner's typed yes as the latest owner turn, reached through
+//! `crate::ask::owner_turns::test_support`. Synthetic names only.
 //! Test: this module IS the test.
 
 use std::sync::{Arc, Mutex};
@@ -15,13 +16,19 @@ use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::*;
-use crate::ask::approval::{owner_step, store_path};
+use crate::ask::approval::store_path;
 use crate::ask::gw_backend::BackendError;
 use crate::ask::gw_backend::tests::{ALPHA_ACCOUNT, alpha_row, alpha_source};
+use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
+use crate::ask::owner_turns::{in_turn, plain_thread_id};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
 const DOC: &str = "doc-synthetic-01";
 const SHEET: &str = "sheet-synthetic-01";
+/// The owner's message in the turn that asks for an edit.
+const ASK: &str = "Please edit the synthetic file";
+/// A `config.toml` with no `[gworkspace]` table.
+const UNBOUND: &str = "id = \"alpha\"\n";
 
 /// One call the fake received.
 #[derive(Debug, Clone, PartialEq)]
@@ -205,7 +212,7 @@ fn rig_with(
     let scope = GateScope {
         home: gate.path().join("alpha"),
         instance: "alpha".into(),
-        thread_id: "t1".into(),
+        fallback_thread: thread(None),
     };
     let tool = WorkspaceEditTool::new(source, fake, scope.clone());
     Rig {
@@ -220,19 +227,43 @@ fn rig(fake: Arc<RecordingWorkspace>) -> Rig {
     rig_with(&alpha_row(""), Ok(true), fake)
 }
 
-/// The same rig's gate home and accounts, seen from another thread.
-/// The tempdir is returned so the accounts file outlives the tool.
-fn in_thread(
-    rig: &Rig,
+/// The plain-ask thread of instance `alpha`, under window key `key`.
+fn thread(key: Option<&str>) -> String {
+    plain_thread_id(&AssistantInstanceId::new("alpha").expect("id"), key)
+}
+
+/// Run `args` in the engine turn of `thread` whose current owner message is
+/// `text` (`None`: every owner message is already stored).
+async fn say_in(
+    tool: &WorkspaceEditTool,
     thread: &str,
-    fake: Arc<RecordingWorkspace>,
-) -> (tempfile::TempDir, WorkspaceEditTool) {
-    let (dir, source) = alpha_source(&alpha_row(""), Ok(true));
-    let scope = GateScope {
-        thread_id: thread.into(),
-        ..rig.scope.clone()
-    };
-    (dir, WorkspaceEditTool::new(source, fake, scope))
+    text: Option<&str>,
+    args: Value,
+) -> ToolResult {
+    in_turn(engine_turn(thread, text), tool.execute(args)).await
+}
+
+/// [`say_in`] in the instance's plain-ask thread.
+async fn say(tool: &WorkspaceEditTool, text: Option<&str>, args: Value) -> ToolResult {
+    say_in(tool, &thread(None), text, args).await
+}
+
+/// The draft turn: propose `args` in the turn asking for the edit, then log
+/// that turn as the engine does after the answer; the approval id.
+async fn draft(rig: &Rig, args: Value) -> String {
+    let answer = ok_json(&say(&rig.tool, Some(ASK), args).await);
+    assert_eq!(answer["status"], "permission_needed", "{answer}");
+    let id = answer["approval_id"].as_str().expect("id").to_string();
+    log_owner_turn(&rig.scope.home, None, ASK, "Reply yes to make this edit.");
+    id
+}
+
+/// The yes turn: `args` with `id`, run while the owner's bare yes is the
+/// latest owner turn; then the turn is logged as the engine logs it.
+async fn yes(rig: &Rig, args: Value, id: &str) -> ToolResult {
+    let result = say(&rig.tool, Some("yes"), with_id(args, id)).await;
+    log_owner_turn(&rig.scope.home, None, "yes", result.content());
+    result
 }
 
 fn error_text(result: &ToolResult) -> String {
@@ -254,20 +285,6 @@ fn with_id(mut args: Value, id: &str) -> Value {
     args
 }
 
-/// Call 1: propose, and return the approval id.
-async fn propose_id(tool: &WorkspaceEditTool, args: Value) -> String {
-    let answer = ok_json(&tool.execute(args).await);
-    assert_eq!(answer["status"], "permission_needed", "{answer}");
-    answer["approval_id"].as_str().expect("id").to_string()
-}
-
-/// The owner's permission, given through the gate's own public step.
-fn approve(scope: &GateScope, id: &str) {
-    owner_step(&scope.home, &scope.instance, id, true)
-        .expect("approve")
-        .expect("a write action");
-}
-
 /// I: the tool registers under its const name and nothing else.
 #[test]
 fn register_workspace_edit_adds_exactly_the_named_tools() {
@@ -275,7 +292,7 @@ fn register_workspace_edit_adds_exactly_the_named_tools() {
     let id = AssistantInstanceId::new("alpha").expect("id");
     let home = AssistantHome::under(root.path().join("trusty-agents"), id);
     let mut registry = ToolRegistry::new();
-    register_workspace_edit(&mut registry, &home, "t1");
+    register_workspace_edit(&mut registry, &home);
     for name in WORKSPACE_EDIT_TOOLS {
         assert!(registry.contains(name), "{name}");
     }
@@ -328,7 +345,7 @@ fn ranges_and_ids_have_one_canonical_form() {
 async fn invalid_arguments_refuse_before_any_account_gate_or_google_call() {
     let fake = Arc::new(RecordingWorkspace::default());
     // An unbound account: a call that got past validation would say so.
-    let rig = rig_with("[]", Ok(true), fake.clone());
+    let rig = rig_with(UNBOUND, Ok(true), fake.clone());
     let long = "x".repeat(args::MAX_TEXT_CHARS + 1);
     let cases = [
         json!({}),
@@ -352,7 +369,8 @@ async fn invalid_arguments_refuse_before_any_account_gate_or_google_call() {
         json!({"action": "write_sheet", "file": DOC, "range": "A1"}),
     ];
     for args in cases {
-        let text = error_text(&rig.tool.execute(args.clone()).await);
+        // Inside an ask turn, so a call that reached the gate would record.
+        let text = error_text(&say(&rig.tool, Some(ASK), args.clone()).await);
         assert!(
             text.starts_with(WORKSPACE_EDIT_TOOL_NAME),
             "{args} -> {text}"
@@ -374,23 +392,26 @@ async fn a_model_supplied_account_is_refused_and_never_sent() {
     for key in ["account", "calendar_id"] {
         let mut args = append_args();
         args[key] = json!("owner@example.com");
-        let text = error_text(&rig.tool.execute(args).await);
+        let text = error_text(&say(&rig.tool, Some(ASK), args).await);
         assert!(text.contains("is not an argument"), "{text}");
     }
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
     assert!(!store_path(&rig.scope.home).exists());
 }
 
-/// D, fail-closed: unbound, ambiguous, signed-out or unavailable refuses
-/// before any gate or Google call.
+/// D, fail-closed: an unbound, blank, malformed, signed-out or unavailable
+/// `[gworkspace]` binding refuses before any gate or Google call.
 #[tokio::test]
 async fn an_unusable_account_refuses_before_any_gate_or_google_call() {
-    let two = r#"[{"provider":"gworkspace","identity":"alpha-one"},
-                  {"provider":"gworkspace","identity":"alpha-two"}]"#;
     let one = alpha_row("");
     let cases = [
-        ("[]", Ok(true), "no `gworkspace` account"),
-        (two, Ok(true), "more than one"),
+        (UNBOUND, Ok(true), "no gworkspace account bound"),
+        (
+            "[gworkspace]\naccount = \"  \"\n",
+            Ok(true),
+            "empty account",
+        ),
+        ("[gworkspace\n", Ok(true), "malformed"),
         (one.as_str(), Ok(false), "sign-in needed"),
         (
             one.as_str(),
@@ -402,7 +423,7 @@ async fn an_unusable_account_refuses_before_any_gate_or_google_call() {
         let fake = Arc::new(RecordingWorkspace::with_doc("Hello\n"));
         let rig = rig_with(accounts, probe, fake.clone());
         for args in [append_args(), json!({"action": "read_doc", "file": DOC})] {
-            let text = error_text(&rig.tool.execute(args).await);
+            let text = error_text(&say(&rig.tool, Some(ASK), args).await);
             assert!(text.contains(cause), "{accounts}: {text}");
         }
         assert!(fake.calls().is_empty(), "{accounts}: {:?}", fake.calls());
@@ -450,7 +471,7 @@ fn the_payload_round_trips_and_is_stable() {
 async fn a_write_without_an_id_proposes_and_writes_nothing() {
     let fake = Arc::new(RecordingWorkspace::with_doc("Hello\n"));
     let rig = rig(fake.clone());
-    let answer = ok_json(&rig.tool.execute(append_args()).await);
+    let answer = ok_json(&say(&rig.tool, Some(ASK), append_args()).await);
     assert_eq!(answer["written"], false);
     assert_eq!(answer["kind"], KIND_DOC_APPEND);
     let display = answer["owner_display"].as_str().expect("display");
@@ -466,7 +487,7 @@ async fn a_write_without_an_id_proposes_and_writes_nothing() {
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
     let long = "y".repeat(5_000);
     let args = json!({"action": "append_doc", "file": DOC, "text": long});
-    let answer = ok_json(&rig.tool.execute(args).await);
+    let answer = ok_json(&say(&rig.tool, Some(ASK), args).await);
     let display = answer["owner_display"].as_str().expect("display");
     assert!(
         display.contains("5000 characters; the first 2000 shown"),
@@ -475,9 +496,12 @@ async fn a_write_without_an_id_proposes_and_writes_nothing() {
     // B: a read makes no gate call.
     let gate_before = std::fs::read(store_path(&rig.scope.home)).expect("store");
     let read = ok_json(
-        &rig.tool
-            .execute(json!({"action": "read_doc", "file": DOC}))
-            .await,
+        &say(
+            &rig.tool,
+            Some(ASK),
+            json!({"action": "read_doc", "file": DOC}),
+        )
+        .await,
     );
     assert_eq!(read["document_text"]["text"], "Hello\n");
     assert_eq!(
@@ -492,11 +516,8 @@ async fn a_write_without_an_id_proposes_and_writes_nothing() {
 async fn an_approved_append_is_written_once_and_verified() {
     let fake = Arc::new(RecordingWorkspace::with_doc("Hello\n"));
     let rig = rig(fake.clone());
-    let id = propose_id(&rig.tool, append_args()).await;
-    let early = error_text(&rig.tool.execute(with_id(append_args(), &id)).await);
-    assert!(early.contains("has not approved"), "{early}");
-    approve(&rig.scope, &id);
-    let done = ok_json(&rig.tool.execute(with_id(append_args(), &id)).await);
+    let id = draft(&rig, append_args()).await;
+    let done = ok_json(&yes(&rig, append_args(), &id).await);
     assert_eq!(done["status"], "written_verified", "{done}");
     assert_eq!(done["verified"], true);
     assert_eq!(
@@ -510,8 +531,58 @@ async fn an_approved_append_is_written_once_and_verified() {
         (ALPHA_ACCOUNT, DOC)
     );
     assert_eq!(writes[0].body, json!({"text": "Synthetic line.\n"}));
-    let again = error_text(&rig.tool.execute(with_id(append_args(), &id)).await);
+    let again = error_text(&say(&rig.tool, None, with_id(append_args(), &id)).await);
     assert!(again.contains("already used"), "{again}");
+    assert_eq!(fake.writes().len(), 1);
+}
+
+/// G, fail-closed: with no yes as the latest owner turn — none yet, another
+/// message instead, or a message after the yes — the write is refused, no
+/// backend write happens, and the permission is still unused.
+#[tokio::test]
+async fn a_write_without_the_owners_yes_is_refused_and_writes_nothing() {
+    let fake = Arc::new(RecordingWorkspace::with_doc("Hello\n"));
+    let rig = rig(fake.clone());
+    let id = draft(&rig, append_args()).await;
+    // No owner turn since the draft.
+    let early = error_text(&say(&rig.tool, None, with_id(append_args(), &id)).await);
+    assert!(early.contains("has not replied `yes`"), "{early}");
+    // A turn that is not a yes.
+    let other = error_text(&say(&rig.tool, Some("not yet"), with_id(append_args(), &id)).await);
+    assert!(other.contains("not a single yes"), "{other}");
+    assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+    // An owner turn after the yes revokes it.
+    log_owner_turn(
+        &rig.scope.home,
+        None,
+        "yes",
+        "Writing failed before the gate.",
+    );
+    let late = say(&rig.tool, Some("wait"), with_id(append_args(), &id)).await;
+    assert!(error_text(&late).contains("not a single yes"), "{late:?}");
+    assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+}
+
+/// G, fail-closed: a call outside an ask turn gets the fallback thread, which
+/// the gate refuses on both calls; nothing is recorded or written. The same
+/// call in the owner's yes turn then writes once, so the turn read reaches
+/// the gate.
+#[tokio::test]
+async fn a_call_outside_an_ask_turn_proposes_and_writes_nothing() {
+    let fake = Arc::new(RecordingWorkspace::with_doc("Hello\n"));
+    let rig = rig(fake.clone());
+    let proposed = error_text(&rig.tool.execute(append_args()).await);
+    assert!(proposed.contains("not part of an ask turn"), "{proposed}");
+    assert!(!store_path(&rig.scope.home).exists());
+    let id = draft(&rig, append_args()).await;
+    let outside = error_text(&rig.tool.execute(with_id(append_args(), &id)).await);
+    assert!(
+        outside.contains("permission refused") && outside.contains("not part of an ask turn"),
+        "{outside}"
+    );
+    assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+    let done = ok_json(&yes(&rig, append_args(), &id).await);
+    assert_eq!(done["status"], "written_verified", "{done}");
     assert_eq!(fake.writes().len(), 1);
 }
 
@@ -520,29 +591,38 @@ async fn an_approved_append_is_written_once_and_verified() {
 async fn refused_permissions_write_nothing() {
     let fake = Arc::new(RecordingWorkspace::with_doc("Hello\n"));
     let rig = rig(fake.clone());
-    let id = propose_id(&rig.tool, append_args()).await;
-    approve(&rig.scope, &id);
+    let id = draft(&rig, append_args()).await;
     let one_char = json!({"action": "append_doc", "file": DOC, "text": "Synthetic line!\n"});
     let replace = json!({"action": "replace_doc", "file": DOC, "find": "Hello", "replace": "Hi"});
     let cases = [
         (with_id(append_args(), "wa-0000000000"), "no write action"),
-        (with_id(one_char, &id), "differs from the one approved"),
+        (with_id(one_char, &id), "differs from the one proposed"),
         (with_id(replace, &id), "another kind of action"),
     ];
+    // Each call runs in the owner's yes turn, which is not logged yet.
     for (args, cause) in cases {
-        let text = error_text(&rig.tool.execute(args.clone()).await);
+        let text = error_text(&say(&rig.tool, Some("yes"), args.clone()).await);
         assert!(
             text.contains("not written") && text.contains(cause),
             "{args} -> {text}"
         );
     }
-    let (_other_dir, other) = in_thread(&rig, "t2", fake.clone());
-    let text = error_text(&other.execute(with_id(append_args(), &id)).await);
+    let other_thread = thread(Some("other"));
+    let text = error_text(
+        &say_in(
+            &rig.tool,
+            &other_thread,
+            Some("yes"),
+            with_id(append_args(), &id),
+        )
+        .await,
+    );
     assert!(text.contains("another thread"), "{text}");
     assert!(fake.writes().is_empty(), "{:?}", fake.writes());
     // The refusals consumed nothing: the right call still runs once.
-    let done = ok_json(&rig.tool.execute(with_id(append_args(), &id)).await);
+    let done = ok_json(&yes(&rig, append_args(), &id).await);
     assert_eq!(done["status"], "written_verified");
+    assert_eq!(fake.writes().len(), 1);
 }
 
 /// G, fail-closed: an unreadable gate store refuses both calls, and a failed
@@ -552,16 +632,18 @@ async fn gate_failures_write_nothing() {
     let fake = Arc::new(RecordingWorkspace::with_doc("Hello\n"));
     let rig = rig(fake.clone());
     std::fs::create_dir_all(store_path(&rig.scope.home)).expect("a directory at the store path");
-    let proposed = error_text(&rig.tool.execute(append_args()).await);
+    let proposed = error_text(&say(&rig.tool, Some(ASK), append_args()).await);
     assert!(proposed.contains("could not be recorded"), "{proposed}");
     let permitted = error_text(
-        &rig.tool
-            .execute(with_id(append_args(), "wa-0000000000"))
-            .await,
+        &say(
+            &rig.tool,
+            Some("yes"),
+            with_id(append_args(), "wa-0000000000"),
+        )
+        .await,
     );
     assert!(permitted.contains("permission refused"), "{permitted}");
-    let (_blank_dir, blank) = in_thread(&rig, " ", fake.clone());
-    let text = error_text(&blank.execute(append_args()).await);
+    let text = error_text(&say_in(&rig.tool, " ", Some(ASK), append_args()).await);
     assert!(text.contains("thread id is empty"), "{text}");
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }
@@ -579,9 +661,8 @@ async fn a_write_failure_after_permission_reports_the_permission_used() {
             ..RecordingWorkspace::with_doc("Hello\n")
         });
         let rig = rig(fake.clone());
-        let id = propose_id(&rig.tool, append_args()).await;
-        approve(&rig.scope, &id);
-        let text = error_text(&rig.tool.execute(with_id(append_args(), &id)).await);
+        let id = draft(&rig, append_args()).await;
+        let text = error_text(&yes(&rig, append_args(), &id).await);
         for part in [
             "not written",
             cause,
@@ -617,9 +698,8 @@ async fn read_back_failures_are_never_plain_success() {
     for (fake, status) in cases {
         let fake = Arc::new(fake);
         let rig = rig(fake.clone());
-        let id = propose_id(&rig.tool, append_args()).await;
-        approve(&rig.scope, &id);
-        let done = ok_json(&rig.tool.execute(with_id(append_args(), &id)).await);
+        let id = draft(&rig, append_args()).await;
+        let done = ok_json(&yes(&rig, append_args(), &id).await);
         assert_eq!(done["status"], status, "{done}");
         assert_eq!(
             (done["written"].clone(), done["verified"].clone()),
@@ -641,9 +721,8 @@ async fn a_replace_reports_its_count_and_no_match_is_not_written() {
     let fake = Arc::new(RecordingWorkspace::with_doc("Draft one. Draft two.\n"));
     let rig = rig(fake.clone());
     let args = json!({"action": "replace_doc", "file": DOC, "find": "Draft", "replace": "Final"});
-    let id = propose_id(&rig.tool, args.clone()).await;
-    approve(&rig.scope, &id);
-    let done = ok_json(&rig.tool.execute(with_id(args, &id)).await);
+    let id = draft(&rig, args.clone()).await;
+    let done = ok_json(&yes(&rig, args, &id).await);
     assert_eq!(
         (done["status"].clone(), done["replacements"].clone()),
         (json!("written_verified"), json!(2))
@@ -653,9 +732,8 @@ async fn a_replace_reports_its_count_and_no_match_is_not_written() {
         json!({"find": "Draft", "replace": "Final"})
     );
     let none = json!({"action": "replace_doc", "file": DOC, "find": "Absent", "replace": "X"});
-    let id = propose_id(&rig.tool, none.clone()).await;
-    approve(&rig.scope, &id);
-    let done = ok_json(&rig.tool.execute(with_id(none, &id)).await);
+    let id = draft(&rig, none.clone()).await;
+    let done = ok_json(&yes(&rig, none, &id).await);
     assert_eq!(
         (done["status"].clone(), done["written"].clone()),
         (json!("no_match"), json!(false))
@@ -671,10 +749,9 @@ async fn a_sheet_write_is_gated_rebuilt_from_the_payload_and_verified() {
     let args = json!({"action": "write_sheet", "file": format!(
         "https://docs.google.com/spreadsheets/d/{SHEET}/edit"), "range": "Data!b2",
         "values": [["=1+1", 2.5], [true, ""]]});
-    let id = propose_id(&rig.tool, args.clone()).await;
+    let id = draft(&rig, args.clone()).await;
     assert!(fake.calls().is_empty());
-    approve(&rig.scope, &id);
-    let done = ok_json(&rig.tool.execute(with_id(args, &id)).await);
+    let done = ok_json(&yes(&rig, args, &id).await);
     assert_eq!(done["status"], "written_verified", "{done}");
     let writes = fake.writes();
     assert_eq!(writes.len(), 1);

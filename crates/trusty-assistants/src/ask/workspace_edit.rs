@@ -7,11 +7,12 @@
 //! permission source, on the account bound to the assistant.
 //! What: [`WorkspaceEditTool`] validates every argument, then takes the
 //! account through `forced_account` over a [`SourceBinding`]. A read
-//! calls the backend at once. A write builds ONE canonical payload
-//! ([`WriteOp::payload`]); with no `approval_id` it calls `propose` and writes
-//! nothing; with one it calls `permission` with the same payload and kind and,
-//! only on `Ok`, executes [`WriteOp::from_payload`] of that payload, then
-//! reads the change back. Document and sheet content is returned as JSON
+//! calls the backend at once. A write reads the ask turn
+//! ([`AskTurn::current_or`]) on the calling task, then builds ONE canonical
+//! payload ([`WriteOp::payload`]); with no `approval_id` it calls `propose` and
+//! writes nothing; with one it calls `permission` with the same payload and
+//! kind and, only on `Ok`, executes [`WriteOp::from_payload`] of that payload,
+//! then reads the change back. Document and sheet content is returned as JSON
 //! data fields only.
 //! Test: `crate::ask::workspace_edit::tests` — the whole module.
 
@@ -22,11 +23,12 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::approval::{ApprovalCtx, permission, propose};
+use super::approval::{ApprovalCtx, AskTurn, permission, propose};
 use super::bound_account::{AccountBinding, AccountError as GateAccountError, forced_account};
 use super::calendar::STEERING_KEYS;
 use super::gw_backend::{AccountSource, BackendError, GWORKSPACE_PROVIDER, backend_refusal};
 use crate::assistants::AssistantHome;
+use crate::handoff::architect::ask_thread_id;
 
 #[path = "workspace_edit/args.rs"]
 mod args;
@@ -67,18 +69,19 @@ const MAX_RETURN_CHARS: usize = 50_000;
 /// Characters of each new-content field the owner display shows in full.
 const DISPLAY_CHARS: usize = 2_000;
 
-/// Register the Doc and Sheet edit tool for `home`, gated in `thread_id`.
+/// Register the Doc and Sheet edit tool for `home`.
 ///
-/// Why: the gate needs the thread a write is proposed in, and neither
-/// `AssistantHome` nor `build_registry` carries it, so the caller passes it.
-/// An empty `thread_id` makes every write refuse at `propose`.
+/// Why: each write is gated in the chat turn it runs in, which the ask engine
+/// sets per turn, so registration names no thread.
+/// What: the fallback thread is the instance's plain-ask thread; a call
+/// outside an ask turn gets it with `from_engine` false and the gate refuses.
 /// Test: `register_workspace_edit_adds_exactly_the_named_tools`.
-pub fn register_workspace_edit(registry: &mut ToolRegistry, home: &AssistantHome, thread_id: &str) {
+pub fn register_workspace_edit(registry: &mut ToolRegistry, home: &AssistantHome) {
     // #12453: the account is resolved per call from `home`'s own channels file.
     let scope = GateScope {
         home: home.path().to_path_buf(),
         instance: home.id().as_str().to_string(),
-        thread_id: thread_id.to_string(),
+        fallback_thread: ask_thread_id(home.id()),
     };
     registry.register(Arc::new(WorkspaceEditTool::new(
         AccountSource::for_home(home),
@@ -134,13 +137,15 @@ impl AccountBinding for SourceBinding {
 }
 
 /// Where the gate records and checks permissions: the `ApprovalCtx` minus
-/// the account, which is resolved per call. `instance` is also the assistant
-/// whose bound account the tool acts as.
+/// the turn and the account, both read per call. `instance` is also the
+/// assistant whose bound account the tool acts as; `fallback_thread` is the
+/// thread [`AskTurn::current_or`] names outside an ask turn, which the gate
+/// refuses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateScope {
     pub home: PathBuf,
     pub instance: String,
-    pub thread_id: String,
+    pub fallback_thread: String,
 }
 
 /// The Doc and Sheet edit tool. Test: `crate::ask::workspace_edit::tests`.
@@ -466,12 +471,12 @@ impl ToolExecutor for WorkspaceEditTool {
 }
 
 impl WorkspaceEditTool {
-    /// The gate context for `account` in this tool's thread.
-    fn ctx(&self, account: String) -> ApprovalCtx {
+    /// The gate context for `account` in chat turn `turn`.
+    fn ctx(&self, turn: AskTurn, account: String) -> ApprovalCtx {
         ApprovalCtx {
             home: self.scope.home.clone(),
             instance: self.scope.instance.clone(),
-            thread_id: self.scope.thread_id.clone(),
+            turn,
             account,
         }
     }
@@ -497,10 +502,20 @@ impl WorkspaceEditTool {
     }
 
     /// A gated write: propose without an id; with one, permission then execute.
+    ///
+    /// Why: #12453 — the owner's yes in the same chat thread is the only grant.
+    /// What: reads the ask turn here, on the calling task, before any
+    /// `spawn_blocking` (a blocking task does not see it); outside a turn the
+    /// gate refuses both calls.
+    /// Test: `a_call_outside_an_ask_turn_proposes_and_writes_nothing`,
+    /// `a_write_without_the_owners_yes_is_refused_and_writes_nothing`,
+    /// `an_approved_append_is_written_once_and_verified`.
     async fn write(&self, account: String, op: WriteOp, approval_id: Option<String>) -> ToolResult {
+        // #12453: the task-local turn is read before the blocking hop.
+        let turn = AskTurn::current_or(self.scope.fallback_thread.clone());
         let kind = op.kind();
         let payload = op.payload(&account);
-        let ctx = self.ctx(account.clone());
+        let ctx = self.ctx(turn, account.clone());
         let Some(id) = approval_id else {
             let display = owner_display(&op, &account);
             let gate = tokio::task::spawn_blocking(move || propose(&ctx, kind, &payload)).await;
