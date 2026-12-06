@@ -59,7 +59,11 @@ pub(crate) fn with_git_ceiling<T>(ceiling: Duration, f: impl FnOnce() -> T) -> T
 
 /// `cmd.output()`, killed with its whole process group past [`git_ceiling`].
 ///
-/// Test: `a_wedged_git_is_killed_within_the_ceiling`.
+/// #12689: inside a doctor row, a call killed at its full ceiling is noted for
+/// [`crate::core::doctor_bounded::unknown_on_timeout`]; one a deadline cut
+/// short is the survey's own cutoff and is not.
+/// Test: `a_wedged_git_is_killed_within_the_ceiling`,
+/// `worktree_disk_row_kills_a_hung_git_12689`.
 pub(crate) fn bounded_git_output(cmd: Command) -> io::Result<Output> {
     run(cmd, None)
 }
@@ -82,7 +86,8 @@ pub(crate) fn is_timed_out(error: &str) -> bool {
 fn run(cmd: Command, input: Option<Vec<u8>>) -> io::Result<Output> {
     // #8301: a survey deadline can cut the call shorter than the ceiling; the
     // timeout line then names the budget the call really had.
-    let ceiling = clamp_to_deadline(git_ceiling()).unwrap_or(Duration::ZERO);
+    let full = git_ceiling();
+    let ceiling = clamp_to_deadline(full).unwrap_or(Duration::ZERO);
     let described = describe(&cmd);
     match run_bounded_with_input(cmd, input, ceiling) {
         Ok(out) => Ok(Output {
@@ -97,6 +102,11 @@ fn run(cmd: Command, input: Option<Vec<u8>>) -> io::Result<Output> {
                 "worktree sweep: git call timed out and its process group was killed; \
                  the answer is unknown, so the worktree is kept (#8306)"
             );
+            // #12689: killed at its own ceiling, not cut short by a survey
+            // deadline, is a hung git the doctor row must report as not known.
+            if ceiling == full && crate::core::doctor_bounded::in_doctor_row() {
+                crate::core::doctor_bounded::note_child_timeout();
+            }
             Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 format!("{TIMED_OUT} {ceiling:?}; its process group was killed (#8306)"),

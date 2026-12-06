@@ -55,7 +55,7 @@ use std::time::Duration;
 
 use trusty_common::github_path::GithubPath;
 
-use crate::core::gh_account::run_bounded;
+use crate::core::gh_account::run_on_thread_within;
 use crate::core::policy_labels::{self, PolicyLabel};
 use crate::core::trusty_tools_config::{ResolvedTicketing, TrustyToolsConfig, resolve_ticketing};
 
@@ -386,7 +386,7 @@ impl GhLabelRunner for RealGhRunner {
         // #6914: the argv comes from the crate's single `gh label create`
         // builder, not from a second copy spelled out here.
         let argv = policy_labels::create_label_argv(label, Some(repo), force);
-        run_bounded(GH_LABEL_TIMEOUT, move || {
+        run_on_thread_within(GH_LABEL_TIMEOUT, move || {
             // #5475: single `gh` entry point.
             let borrowed: Vec<&str> = argv.iter().map(String::as_str).collect();
             trusty_common::gh::GhCommand::new(borrowed)

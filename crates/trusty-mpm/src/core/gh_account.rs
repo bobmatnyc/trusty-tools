@@ -285,17 +285,15 @@ pub fn gh_account_status_local() -> Option<GhAccountStatus> {
 
 /// Run `f` on a detached thread and return its result within `timeout`.
 ///
-/// Why: `gh` subprocesses (or even a slow network-filesystem read) must never
-/// block the statusline or doctor; a bounded thread turns "hung" into "omitted".
-/// The pattern mirrors the statusline's `git_branch` bounded-thread probe.
-/// `pub(crate)` (rather than private) so other bounded-`gh`-subprocess callers
-/// in the crate — e.g. `session_launch::workstream_label`'s launch-time label
-/// ensure — reuse this one implementation instead of re-deriving the same
-/// thread+mpsc-timeout pattern.
+/// Why: a slow call (an HTTPS request, a launch-time `gh` write) must not
+/// block its caller; a bounded thread turns "hung" into "omitted".
 /// What: spawns `f` on a new thread, waits up to `timeout` on an mpsc channel,
-/// and returns `None` on timeout (the thread is abandoned, not joined).
+/// and returns `None` on timeout (the thread is abandoned, not joined). It
+/// cannot kill a child `f` started. #12689: renamed from `run_bounded`, which
+/// shadowed [`crate::core::bounded_proc::run_bounded`]; a `gh` read the doctor
+/// reaches goes through [`run_gh_within`] instead, which kills its child.
 /// Test: side-effect timing; covered by the callers' fail-soft behaviour.
-pub(crate) fn run_bounded<T, F>(timeout: Duration, f: F) -> Option<T>
+pub(crate) fn run_on_thread_within<T, F>(timeout: Duration, f: F) -> Option<T>
 where
     T: Send + 'static,
     F: FnOnce() -> Option<T> + Send + 'static,
@@ -356,47 +354,75 @@ pub enum GhAuthProbe {
     Inconclusive(String),
 }
 
-/// Probe `gh`'s github.com auth state with an injectable runner (#5032).
+/// Run one `gh` command, killing its process group past `timeout` (#12689).
+///
+/// Why: the thread [`run_on_thread_within`] gives a `gh` call can only abandon
+/// it; the child kept running after the doctor row that started it had
+/// answered, and the doctor's own row timer could not stop it either.
+/// What: [`crate::core::bounded_proc::run_bounded`] with stdin closed, as
+/// `output()` had it, so no `gh` prompt can wait on a terminal. `args` names
+/// the call in the output and in every error. A timeout is an `Err` saying the
+/// child was killed; inside a doctor row it is also noted, so
+/// [`crate::core::doctor_bounded::unknown_on_timeout`] reports the row as not
+/// known. A missing `gh` is its own message.
+/// Test: `probe_beyond_bound_is_inconclusive`, `probe_missing_gh_is_inconclusive`,
+/// `gh_account_row_kills_a_hung_gh_12689`.
+pub(crate) fn run_gh_within(
+    mut cmd: std::process::Command,
+    args: &str,
+    timeout: Duration,
+) -> Result<trusty_common::gh::GhOutput, String> {
+    use crate::core::bounded_proc::{BoundedError, run_bounded};
+    cmd.stdin(std::process::Stdio::null());
+    match run_bounded(cmd, timeout) {
+        Ok(out) => Ok(trusty_common::gh::GhOutput::from_parts(
+            args,
+            out.status.code(),
+            out.stdout,
+            out.stderr,
+        )),
+        Err(BoundedError::TimedOut) => {
+            if crate::core::doctor_bounded::in_doctor_row() {
+                crate::core::doctor_bounded::note_child_timeout();
+            }
+            Err(format!(
+                "`gh {args}` did not answer within {timeout:?} and was killed"
+            ))
+        }
+        Err(BoundedError::Spawn(e)) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
+            "`gh` is not installed or not on PATH. {}",
+            trusty_common::gh::GH_MISSING_HINT
+        )),
+        Err(e) => Err(format!("`gh {args}` {e}")),
+    }
+}
+
+/// Probe `gh`'s github.com auth state by running `cmd` (#5032).
 ///
 /// Why: the seam lets the timeout arm — the one that produced the false
-/// "not authenticated" — be tested hermetically, with no live `gh` and no
+/// "not authenticated" — be tested with a stub child, no live `gh` and no
 /// network.
-/// What: runs `run` on a bounded thread and classifies its result with
-/// [`crate::core::gh_login_probe::classify_auth_status`]; `Err` means `gh`
-/// could not be executed, and an elapsed bound yields
-/// [`GhAuthProbe::Inconclusive`].
+/// What: runs `cmd` through [`run_gh_within`] and classifies the result with
+/// [`crate::core::gh_login_probe::classify_auth_status`]; a `gh` that could
+/// not run or was killed at `timeout` yields [`GhAuthProbe::Inconclusive`].
 /// Test: `doctor_probe_tolerates_token_auth_latency`,
 /// `probe_beyond_bound_is_inconclusive`, `probe_missing_gh_is_inconclusive`.
-pub fn probe_gh_auth_with<F>(timeout: Duration, run: F) -> GhAuthProbe
-where
-    F: FnOnce() -> Result<trusty_common::gh::GhOutput, String> + Send + 'static,
-{
+pub fn probe_gh_auth_with(timeout: Duration, cmd: std::process::Command) -> GhAuthProbe {
     // #9091: one classifier for every `gh auth status` run, which keeps
     // "could not run gh" apart from "gh reports no logged-in account".
-    run_bounded(timeout, move || {
-        Some(crate::core::gh_login_probe::classify_auth_status(run()))
-    })
-    .unwrap_or_else(|| {
-        GhAuthProbe::Inconclusive(format!(
-            "`gh auth status` did not answer within {timeout:?}"
-        ))
-    })
+    crate::core::gh_login_probe::classify_auth_status(run_gh_within(cmd, "auth status", timeout))
 }
 
 /// Probe `gh`'s github.com auth state by running the real `gh auth status`.
 ///
 /// Why: the single entry point every caller that needs an authoritative,
 /// all-auth-modes answer uses — `hosts.yml` alone cannot see env-token auth.
-/// What: delegates to [`probe_gh_auth_with`] with a runner that returns
-/// `gh auth status`'s full output, or the spawn failure's reason.
-/// Test: covered via [`probe_gh_auth_with`]'s fake-runner tests.
+/// What: [`probe_gh_auth_with`] over `gh auth status`, built by the single
+/// `gh` entry point (#5475); #12689: the child is killed at `timeout`.
+/// Test: covered via [`probe_gh_auth_with`]'s stub-child tests.
 pub fn probe_gh_auth(timeout: Duration) -> GhAuthProbe {
-    probe_gh_auth_with(timeout, || {
-        // #5475: single `gh` entry point.
-        trusty_common::gh::GhCommand::new(["auth", "status"])
-            .output_blocking()
-            .map_err(|e| e.to_string())
-    })
+    let cmd = trusty_common::gh::GhCommand::new(["auth", "status"]).to_std_command();
+    probe_gh_auth_with(timeout, cmd)
 }
 
 /// Bound for the `gh auth status` / `gh auth switch` calls the [`enforce`]
@@ -468,26 +494,19 @@ pub const GH_USER_ENV_VAR: &str = "GH_USER";
 pub fn gh_token_via_cli(account: &str) -> Result<String, String> {
     // #5851: `-u` does not discriminate on a keyring-backed machine — this is
     // the fallback for a project with no `config_dir`, not the selector.
-    let owned = account.to_string();
-    run_bounded(GH_ENFORCE_TIMEOUT, move || {
-        // #5475: the non-zero and empty-output arms are the entry point's
-        // `nonempty_stdout_blocking`; the failure message stays local because
-        // it names the pinned account.
-        Some(
-            // #9750: `-u` names the account; the session's shim must not answer.
-            crate::core::gh_shim_path::bypass_session_shim(trusty_common::gh::GhCommand::new([
-                "auth", "token", "-u", &owned,
-            ]))
-            .nonempty_stdout_blocking()
-            .map_err(|e| format!("`gh auth token -u {owned}` failed: {e}")),
-        )
-    })
-    .unwrap_or_else(|| {
-        Err(format!(
-            "`gh auth token -u {account}` did not respond within {GH_ENFORCE_TIMEOUT:?} \
-             (is `gh` installed and on PATH?)"
-        ))
-    })
+    // #9750: `-u` names the account; the session's shim must not answer.
+    let gh = crate::core::gh_shim_path::bypass_session_shim(trusty_common::gh::GhCommand::new([
+        "auth", "token", "-u", account,
+    ]));
+    // #12689: killed at the bound, never left running behind a timeout.
+    let args = format!("auth token -u {account}");
+    let out = run_gh_within(gh.to_std_command(), &args, GH_ENFORCE_TIMEOUT)?;
+    // #5475: the non-zero and blank-output arms of `nonempty_stdout_blocking`.
+    let out = out.ok().map_err(|e| format!("`gh {args}` failed: {e}"))?;
+    match out.stdout_trimmed() {
+        "" => Err(format!("`gh {args}` failed: it returned empty output")),
+        token => Ok(token.to_string()),
+    }
 }
 
 /// The spawn-env overrides resolved for one project, plus any diagnostic the
@@ -1094,9 +1113,12 @@ github.com
   - Token scopes: 'gist', 'read:org', 'repo', 'workflow'
 ";
 
-    /// A successful `gh auth status` run: gh writes a logged-in report to stdout.
-    fn gh_stdout(text: &str) -> trusty_common::gh::GhOutput {
-        trusty_common::gh::GhOutput::from_parts("auth status", Some(0), text, "")
+    /// A stub `gh auth status` child: waits `delay`, then writes `text` to
+    /// stdout and exits 0 (#12689: the probe now runs a real child).
+    fn stub_gh(delay: &str, text: &str) -> std::process::Command {
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.args(["-c", "sleep \"$1\"; printf '%s' \"$2\"", "sh", delay, text]);
+        cmd
     }
 
     /// Single-account `gh auth status` output.
@@ -1297,10 +1319,7 @@ github.com
     /// [`GH_DOCTOR_TIMEOUT`] is ever lowered below the simulated 400 ms probe.
     #[test]
     fn doctor_probe_tolerates_token_auth_latency() {
-        let probe = probe_gh_auth_with(GH_DOCTOR_TIMEOUT, || {
-            std::thread::sleep(Duration::from_millis(400));
-            Ok(gh_stdout(TOKEN_AUTH_STATUS))
-        });
+        let probe = probe_gh_auth_with(GH_DOCTOR_TIMEOUT, stub_gh("0.4", TOKEN_AUTH_STATUS));
         let GhAuthProbe::Answered(status) = probe else {
             panic!("token-auth probe must answer under GH_DOCTOR_TIMEOUT, got {probe:?}");
         };
@@ -1308,16 +1327,23 @@ github.com
     }
 
     /// Why: a probe that outruns its bound must report UNKNOWN, never an empty
-    /// (i.e. "unauthenticated") answer (#5032).
+    /// (i.e. "unauthenticated") answer (#5032). #12689: the call returns at the
+    /// bound because the child is killed, not abandoned.
     /// Test: itself.
     #[test]
     fn probe_beyond_bound_is_inconclusive() {
-        let probe = probe_gh_auth_with(Duration::from_millis(50), || {
-            std::thread::sleep(Duration::from_millis(500));
-            Ok(gh_stdout(TOKEN_AUTH_STATUS))
-        });
+        let started = std::time::Instant::now();
+        let probe = probe_gh_auth_with(Duration::from_millis(50), stub_gh("30", ""));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
         match probe {
-            GhAuthProbe::Inconclusive(reason) => assert!(reason.contains("did not answer")),
+            GhAuthProbe::Inconclusive(reason) => {
+                assert!(reason.contains("did not answer"), "{reason}");
+                assert!(reason.contains("was killed"), "{reason}");
+            }
             other => panic!("expected Inconclusive, got {other:?}"),
         }
     }
@@ -1327,7 +1353,8 @@ github.com
     /// Test: itself.
     #[test]
     fn probe_missing_gh_is_inconclusive() {
-        match probe_gh_auth_with(GH_DOCTOR_TIMEOUT, || Err("no such file".to_string())) {
+        let missing = std::process::Command::new("/nonexistent/trusty-12689-gh");
+        match probe_gh_auth_with(GH_DOCTOR_TIMEOUT, missing) {
             GhAuthProbe::Inconclusive(reason) => assert!(reason.contains("could not run gh")),
             other => panic!("expected Inconclusive, got {other:?}"),
         }
@@ -1337,7 +1364,7 @@ github.com
     /// Test: itself.
     #[test]
     fn probe_answered_parses_accounts() {
-        let probe = probe_gh_auth_with(GH_DOCTOR_TIMEOUT, || Ok(gh_stdout(MULTI_AUTH_STATUS)));
+        let probe = probe_gh_auth_with(GH_DOCTOR_TIMEOUT, stub_gh("0", MULTI_AUTH_STATUS));
         assert_eq!(
             probe,
             GhAuthProbe::Answered(parse_gh_account_status_from_auth_status(MULTI_AUTH_STATUS))

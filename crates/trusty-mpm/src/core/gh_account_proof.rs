@@ -108,9 +108,10 @@ impl GhUserCheck for HttpUserCheck {
         let url = format!("{api_base}/user");
         let token = token.to_string();
         let shown = url.clone();
-        crate::core::gh_account::run_bounded(GH_USER_CHECK_TIMEOUT + Duration::from_secs(1), {
-            move || Some(fetch_user_login(&url, &token))
-        })
+        crate::core::gh_account::run_on_thread_within(
+            GH_USER_CHECK_TIMEOUT + Duration::from_secs(1),
+            { move || Some(fetch_user_login(&url, &token)) },
+        )
         .unwrap_or_else(|| Err(format!("GET {shown} did not answer in time")))
     }
 }

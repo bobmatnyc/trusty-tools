@@ -32,6 +32,8 @@
 use std::path::Path;
 
 use crate::core::doctor::{CheckStatus, DoctorCheck};
+use crate::core::doctor_bounded::{CHILD_BUDGET, GIT_PROBE_BUDGET, unknown_on_timeout};
+use crate::session_manager::git_ceiling::with_git_ceiling;
 use crate::session_manager::worktree_ownership::AgentDelegationState;
 use crate::session_manager::worktree_reclaim::{LiveClaims, PrIndex, ReclaimSurvey};
 use crate::session_manager::worktree_reclaim_sweep::{SurveyBudget, survey_with_index};
@@ -276,9 +278,12 @@ pub(super) async fn check_worktree_disk(
 /// [`build_worktree_disk_check`]. A missing or absent `repos_root` is `Ok` —
 /// an operator who runs no managed sessions has no worktrees to account for. A
 /// panicked or timed-out survey is `Unknown`, never `Ok`: a probe that learned
-/// nothing must not read healthy.
+/// nothing must not read healthy. #12689: the blocking thread runs as a doctor
+/// row, its children die at [`CHILD_BUDGET`] and each `git` at
+/// [`GIT_PROBE_BUDGET`]; a `git` killed at that ceiling makes the row `Unknown`.
 /// Test: `a_dead_sessions_org_level_claim_no_longer_hides_orphaned_disk`,
-/// `an_unobservable_tmux_still_hides_the_same_worktree`.
+/// `an_unobservable_tmux_still_hides_the_same_worktree`,
+/// `worktree_disk_row_kills_a_hung_git_12689`.
 async fn check_worktree_disk_with_index<F>(
     repos_root: Option<&Path>,
     active: &LiveClaims,
@@ -332,9 +337,9 @@ where
     // the probe discloses the truncation instead, and the operator-invoked
     // reclaim path does the per-branch work.
     let outer = SURVEY_TIMEOUT + SURVEY_TIMEOUT + SURVEY_TIMEOUT_GRACE;
-    // #12689: every `git`/`gh` child the survey starts is killed by the time
-    // the outer timeout fires, so no child holds the blocking task past it.
-    let child_deadline = std::time::Instant::now() + outer;
+    // #12689: every `git`/`gh` child the survey starts is killed at the child
+    // budget, before the row timer, so no child holds the blocking task past it.
+    let child_deadline = std::time::Instant::now() + CHILD_BUDGET.min(outer);
     let joined = tokio::time::timeout(
         outer,
         // #5661: a REPORT-only probe with no delegation registry to consult, so
@@ -349,23 +354,30 @@ where
             // it advertises — and a config that will not parse reports nothing
             // reclaimable rather than everything.
             let keep_list = crate::core::trusty_tools_config::load_disk_keep_list();
-            crate::core::bounded_proc::with_deadline(child_deadline, || {
-                survey_with_index(
-                    &root,
-                    &active,
-                    &index_for,
-                    &|_| AgentDelegationState::Unknown,
-                    budget,
-                    false,
-                    &keep_list,
-                    &adopted,
-                )
+            // #12689: this thread is the row. Its `git` reads get the probe
+            // ceiling, and one killed at it makes the row `Unknown`.
+            unknown_on_timeout("worktree_disk", || {
+                let survey = with_git_ceiling(GIT_PROBE_BUDGET, || {
+                    crate::core::bounded_proc::with_deadline(child_deadline, || {
+                        survey_with_index(
+                            &root,
+                            &active,
+                            &index_for,
+                            &|_| AgentDelegationState::Unknown,
+                            budget,
+                            false,
+                            &keep_list,
+                            &adopted,
+                        )
+                    })
+                });
+                build_worktree_disk_check(&survey)
             })
         }),
     )
     .await;
     match joined {
-        Ok(Ok(result)) => build_worktree_disk_check(&result),
+        Ok(Ok(check)) => check,
         Ok(Err(e)) => {
             tracing::error!("doctor: worktree disk survey panicked: {e}");
             DoctorCheck::new(

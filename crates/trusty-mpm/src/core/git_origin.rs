@@ -179,31 +179,32 @@ pub fn origin_github_path(
 /// origin that git reaches over ssh for a gh-pinnable one (#9160).
 /// What: `git remote get-url origin` (fetch) or `git remote get-url --push
 /// origin`; one URL per line, since `pushurl` may repeat. A git failure or an
-/// empty answer is `Err` so the caller fails closed.
+/// empty answer is `Err` so the caller fails closed. #12689: bounded through
+/// [`crate::core::doctor_bounded::run_git_probe`]; a timeout is `Err` too.
 /// Test: `an_insteadof_ssh_rewrite_is_never_pinned`,
 /// `a_push_url_rewritten_to_ssh_is_never_pinned_for_publish`,
-/// `an_unreadable_origin_refuses_without_proving`.
+/// `an_unreadable_origin_refuses_without_proving`,
+/// `effective_remote_urls_kills_a_hung_git_12689`.
 pub(crate) fn effective_remote_urls(path: &Path, push: bool) -> Result<Vec<String>, String> {
+    let call = if push {
+        "remote get-url --push origin"
+    } else {
+        "remote get-url origin"
+    };
     let mut cmd = trusty_common::git::command();
-    cmd.arg("-C").arg(path).args(["remote", "get-url"]);
-    if push {
-        cmd.arg("--push");
-    }
-    let out = cmd.arg("origin").output().map_err(|e| {
-        format!(
-            "could not run `git remote get-url` in '{}': {e}",
-            path.display()
-        )
-    })?;
+    cmd.arg("-C").arg(path).args(call.split(' '));
+    // #12689: killed at its budget, never waited on.
+    let out =
+        crate::core::doctor_bounded::run_git_probe(cmd).map_err(|e| probe_error(call, path, &e))?;
     if !out.status.success() {
         return Err(format!(
-            "`git remote get-url{}` failed in '{}': {}",
-            if push { " --push" } else { "" },
+            "`git {call}` failed in '{}': {}",
             path.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
+            out.stderr.trim()
         ));
     }
-    let urls: Vec<String> = String::from_utf8_lossy(&out.stdout)
+    let urls: Vec<String> = out
+        .stdout
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())

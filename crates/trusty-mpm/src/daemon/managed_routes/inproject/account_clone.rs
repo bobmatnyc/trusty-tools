@@ -270,12 +270,12 @@ fn verify_token_login(token: &str) -> Result<String, String> {
 /// ([`crate::core::gh_account::gh_token_via_cli`], `gh_account_enforce`'s
 /// `api_login_scoped`), which all run under
 /// [`crate::core::gh_account::GH_ENFORCE_TIMEOUT`] via
-/// [`crate::core::gh_account::run_bounded`]. Splitting the timeout wrapper
+/// [`crate::core::gh_account::run_on_thread_within`]. Splitting the timeout wrapper
 /// from the `gh`-invoking closure — the SAME seam
 /// [`crate::core::gh_account::probe_gh_auth_with`] uses for its own
 /// hermetically-tested timeout arm — lets the timeout branch be asserted
 /// with a `std::thread::sleep`, no live `gh`, no network, no PATH mutation.
-/// What: runs `run` on `run_bounded`'s detached thread; a stall past
+/// What: runs `run` on `run_on_thread_within`'s detached thread; a stall past
 /// `timeout` returns `Err` naming the timeout explicitly (distinct from a
 /// `run` failure, which propagates verbatim) — [`account_clone_env_with`]
 /// wraps whichever `Err` reaches it with the account name, so either shape
@@ -286,11 +286,13 @@ fn verify_token_login_with<F>(timeout: std::time::Duration, run: F) -> Result<St
 where
     F: FnOnce() -> Result<String, String> + Send + 'static,
 {
-    crate::core::gh_account::run_bounded(timeout, move || Some(run())).unwrap_or_else(|| {
-        Err(format!(
-            "`gh api user` verification timed out after {timeout:?}"
-        ))
-    })
+    crate::core::gh_account::run_on_thread_within(timeout, move || Some(run())).unwrap_or_else(
+        || {
+            Err(format!(
+                "`gh api user` verification timed out after {timeout:?}"
+            ))
+        },
+    )
 }
 
 #[cfg(test)]

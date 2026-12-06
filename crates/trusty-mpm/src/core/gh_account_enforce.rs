@@ -93,7 +93,7 @@ use anyhow::Context;
 
 use crate::core::trusty_tools_config::GithubConfig;
 
-use super::{GH_ENFORCE_TIMEOUT, extract_login_token, run_bounded};
+use super::{GH_ENFORCE_TIMEOUT, extract_login_token, run_on_thread_within};
 
 /// Environment variable that scopes every `gh` invocation to a private config
 /// home — the project-isolation primitive [`ensure_gh_account_for_project`]
@@ -248,7 +248,7 @@ pub(crate) fn api_login_scoped(config_dir: &str, host: &str) -> Result<String, S
     }
     let dir = config_dir.to_string();
     let host = host.to_string();
-    run_bounded(GH_ENFORCE_TIMEOUT, move || {
+    run_on_thread_within(GH_ENFORCE_TIMEOUT, move || {
         // #5475: single `gh` entry point. `nonempty_stdout_blocking` folds a
         // non-zero exit and a blank login into the same `Err`.
         Some(
@@ -375,7 +375,7 @@ fn run_gh_scoped(config_dir: &str, host: &str, args: [&'static str; 2]) -> anyho
     }
     let config_dir = config_dir.to_string();
     let host = host.to_string();
-    run_bounded(GH_ENFORCE_TIMEOUT, move || {
+    run_on_thread_within(GH_ENFORCE_TIMEOUT, move || {
         // #5475: single `gh` entry point. A non-zero exit still yields text —
         // only a spawn failure is an error here.
         Some(

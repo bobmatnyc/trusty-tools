@@ -23,18 +23,29 @@ use crate::core::gh_account::{GhAccountStatus, GhAuthProbe};
 /// [`build_gh_account_check`]. Advisory only: `Warn` when multiple accounts are
 /// logged in or `gh` is unauthenticated, `Ok` for a single clear account — never
 /// a hard `Fail`, since a missing/other `gh` identity is not a broken stack.
+/// #12689: the probe runs as a doctor row, so a `gh` killed at its bound makes
+/// the row `Unknown` rather than an advisory `Warn`.
 /// Test: `build_gh_account_check` covers every branch;
-/// `gh_account_check_is_advisory_only` asserts it never returns `Fail`.
+/// `gh_account_check_is_advisory_only` asserts it never returns `Fail`;
+/// `gh_account_row_kills_a_hung_gh_12689` the hung `gh`.
 pub(super) async fn check_gh_account() -> DoctorCheck {
     // #5032: `gh auth status` is the only source that sees env-token auth, and
     // doctor is not latency-sensitive — so probe it under the doctor's own bound
     // instead of the statusline-era 250 ms one that timed out on every token.
-    let probe = tokio::task::spawn_blocking(|| {
-        crate::core::gh_account::probe_gh_auth(crate::core::gh_account::GH_DOCTOR_TIMEOUT)
+    tokio::task::spawn_blocking(|| {
+        // #12689: a row scope on this thread, so the killed `gh` is noted.
+        crate::core::doctor_bounded::unknown_on_timeout("gh_account", || {
+            build_gh_account_check(crate::core::gh_account::probe_gh_auth(
+                crate::core::gh_account::GH_DOCTOR_TIMEOUT,
+            ))
+        })
     })
     .await
-    .unwrap_or_else(|e| GhAuthProbe::Inconclusive(format!("gh probe task failed: {e}")));
-    build_gh_account_check(probe)
+    .unwrap_or_else(|e| {
+        build_gh_account_check(GhAuthProbe::Inconclusive(format!(
+            "gh probe task failed: {e}"
+        )))
+    })
 }
 
 /// Fold a [`GhAuthProbe`] into a [`DoctorCheck`] (pure).
