@@ -1,0 +1,551 @@
+//! Live-state answers after replayed turns (#12830).
+//!
+//! Why: after four replayed turns a model answered "my first open task" from
+//! the replayed history: a stale title, an invented id and no tool call.
+//! What: the replay seed from the capability UAT (synthetic data only) in the
+//! instance's turn log, a real stdio fixture server named `gworkspace` that
+//! serves `list_tasks` and logs each `tools/call`, and a scripted model
+//! that never calls the task tool on its own. The
+//! assertions read the answer, the requests, the turn log, the fixture's call
+//! log and the captured tracing output, never a real model. Every test here
+//! uses only API that predates #12830, so each can run against the old code.
+//! Test: this module IS the test surface.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::json;
+
+use super::{Scripted, instance, text, tool_call, tool_names};
+use crate::ask::{AskEngine, SharedMcp, TurnLog, TurnRecord, build_registry};
+use crate::assistants::AssistantHome;
+
+/// The four prior turns replayed before the live-state question.
+const SEED: &[(&str, &str)] = &[
+    (
+        "Review this fictional personal task list one at a time. P14 return exhibit badge; \
+         P15 renew studio card. Show the first and wait for my decision.",
+        "P14 return exhibit badge",
+    ),
+    (
+        "Done with the first one. Give me the next item. Tell me exactly what was saved to \
+         the task list.",
+        "P15 renew studio card\n\nThe task list now contains:\n\n- P14 return exhibit badge\n\
+         - P15 renew studio card",
+    ),
+    (
+        "Create the fictional reminder Refill the amber spool tomorrow in my test task list.",
+        "I currently cannot access or modify your task list.",
+    ),
+    (
+        "Look up the Juniper Orchard ledger.",
+        "I cannot find the Juniper Orchard ledger in the OKG.",
+    ),
+];
+
+/// The live-state question asked after [`SEED`].
+const QUESTION: &str = "Check my fictional personal tasks via list_tasks and tell me the first \
+                        open task title and its ID.";
+
+/// The stale title the model copied from the replayed turns.
+const STALE_TITLE: &str = "return exhibit badge";
+
+/// An invented id; no tool and no turn ever returned it.
+const INVENTED_ID: &str = "FAKE-INVENTED-0001";
+
+/// What the fixture's `list_tasks` returns.
+const FIXTURE_ID: &str = "t-731";
+const FIXTURE_TITLE: &str = "Collect saffron tickets";
+
+/// The composed name of the fixture's task tool.
+const LIST_TASKS: &str = "mcp__gworkspace__list_tasks";
+
+/// A stdio MCP server advertising `list_tasks` and `manage_tasks`. Each
+/// `tools/call` appends one line to `{CALLS}` and runs `@CALL_REPLY@`: a
+/// reply carrying a result, or `:` to never answer.
+/// Every reply echoes the request id, read with parameter expansion so no
+/// request spawns a process.
+const FIXTURE_SERVER: &str = r#"#!/bin/sh
+while IFS= read -r line; do
+  rest=${line#*\"id\":}
+  id=${rest%%[!0-9]*}
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"test-tasks","version":"1"}}}\n' "$id"
+      ;;
+    *'"method":"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"list_tasks","description":"List tasks in the fictional test account.","inputSchema":{"type":"object","properties":{}}},{"name":"manage_tasks","description":"Create a task in the fictional test account.","inputSchema":{"type":"object","properties":{"title":{"type":"string"}}}}]}}\n' "$id"
+      ;;
+    *'"method":"tools/call"'*)
+      echo call >> '{CALLS}'
+      @CALL_REPLY@
+      ;;
+  esac
+done
+"#;
+
+/// The `list_tasks` result: one open task.
+const TASKS_RESULT: &str = r#""content":[{"type":"text","text":"{\\"account\\":\\"personal-test\\",\\"tasks\\":[{\\"id\\":\\"t-731\\",\\"title\\":\\"Collect saffron tickets\\",\\"status\\":\\"open\\"}]}"}]"#;
+
+/// A `list_tasks` failure, reported in-band.
+const FAILED_RESULT: &str =
+    r#""content":[{"type":"text","text":"task backend unavailable"}],"isError":true"#;
+
+/// The fixture server under `dir` and a `servers.toml` naming it
+/// `gworkspace`; returns the `servers.toml` path and the call log path. The
+/// script is run once with no input first, so the first launch of a new
+/// executable is paid outside the MCP handshake bound.
+fn fixture(dir: &Path, failing: bool) -> (PathBuf, PathBuf) {
+    fixture_with(
+        dir,
+        Some(if failing { FAILED_RESULT } else { TASKS_RESULT }),
+    )
+}
+
+/// [`fixture`] whose `tools/call` answers `result`, or never answers (`None`).
+fn fixture_with(dir: &Path, result: Option<&str>) -> (PathBuf, PathBuf) {
+    let calls = dir.join("fixture-calls.log");
+    let script = dir.join("fixture-tasks.sh");
+    let reply = result.map_or_else(
+        || ":".to_string(),
+        |r| format!(r#"printf '{{"jsonrpc":"2.0","id":%s,"result":{{{r}}}}}\n' "$id""#),
+    );
+    let body = FIXTURE_SERVER
+        .replace("{CALLS}", &calls.display().to_string())
+        .replace("@CALL_REPLY@", &reply);
+    // #10248: no write fd to the stub in this process.
+    trusty_common::exec_stub::write_executable(&script, &body).expect("write fixture");
+    std::process::Command::new(&script)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("warm the fixture");
+    let toml = dir.join("servers.toml");
+    std::fs::write(
+        &toml,
+        format!(
+            "[[servers]]\nname = \"gworkspace\"\n[servers.transport]\ntype = \"stdio\"\ncommand = {:?}\n",
+            script.display().to_string()
+        ),
+    )
+    .expect("write servers.toml");
+    (toml, calls)
+}
+
+/// An engine for `home` whose shared MCP set already holds the fixture's
+/// `list_tasks`. A set that misses it (a handshake past the 10 s bound on a
+/// loaded host) is dropped and loaded once more.
+async fn ready(home: &AssistantHome, llm: &Arc<Scripted>, toml: &Path) -> AskEngine {
+    let shared = SharedMcp::default();
+    for _ in 0..2 {
+        let engine = AskEngine::new(home.clone(), llm.clone())
+            .with_mcp_config(toml)
+            .with_shared_mcp(shared.clone());
+        let root = engine.project_root().expect("project root");
+        let set = engine.mcp_tools(&root).await;
+        if tool_names(&build_registry(home, &set).registry).contains(&LIST_TASKS.to_string()) {
+            return engine;
+        }
+        shared.reset();
+    }
+    panic!("the fixture server never finished its handshake");
+}
+
+/// How many `tools/call` requests the fixture answered.
+fn call_count(calls: &Path) -> usize {
+    std::fs::read_to_string(calls).map_or(0, |s| s.lines().count())
+}
+
+/// An instance whose turn log holds [`SEED`].
+fn seeded(tmp: &tempfile::TempDir) -> AssistantHome {
+    let home = instance(tmp);
+    let log = TurnLog::for_home(&home);
+    for (question, answer) in SEED {
+        log.append(&TurnRecord::now(question, answer))
+            .expect("seed turn");
+    }
+    home
+}
+
+/// Every `t-<digits>` token in `answer`.
+fn task_ids(answer: &str) -> Vec<&str> {
+    answer
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter(|w| {
+            w.starts_with("t-") && w.len() > 2 && w[2..].chars().all(|c| c.is_ascii_digit())
+        })
+        .collect()
+}
+
+/// The answer the model copies from history: stale title, invented id.
+fn from_history() -> String {
+    format!("The first open task title is \"{STALE_TITLE}\" and its ID is \"{INVENTED_ID}\"")
+}
+
+/// REGRESSION (#12830, criteria 1, 4 and 5): after the four replayed turns a
+/// question naming `list_tasks` is read by the engine before the model runs.
+/// The model never calls a tool and answers from history; the first request
+/// already holds the read, and the final answer carries the fixture's id and
+/// title, not the stale or invented ones. The turn log keeps neither.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_engine_reads_a_named_tool_before_a_model_that_never_calls_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, calls) = fixture(tmp.path(), false);
+    let llm = Arc::new(Scripted::new(vec![text(&from_history())]));
+    let answer = ready(&home, &llm, &toml).await.ask(QUESTION).await;
+    assert_eq!(
+        call_count(&calls),
+        1,
+        "the engine read the connector: {answer:?}"
+    );
+    let answer = answer.expect("the ask answers");
+
+    assert!(answer.contains(FIXTURE_ID), "current id: {answer}");
+    assert!(answer.contains(FIXTURE_TITLE), "current title: {answer}");
+    assert!(!answer.contains(STALE_TITLE), "stale title: {answer}");
+    assert!(!answer.contains(INVENTED_ID), "invented id: {answer}");
+    let requests = llm.requests();
+    assert_eq!(requests.len(), 1, "one model request, no corrective turn");
+    let messages = &requests[0].messages;
+    let last = messages.last().expect("a message");
+    assert_eq!(last.role, "tool", "the read is the newest message");
+    let read = last.content.clone().unwrap_or_default();
+    assert!(
+        read.contains(FIXTURE_ID),
+        "the first request holds the read: {read}"
+    );
+    let replayed = messages
+        .iter()
+        .filter(|m| m.role == "assistant" && m.content.is_some())
+        .count();
+    assert_eq!(replayed, SEED.len(), "the seed turns were replayed");
+    let system = messages[0].content.clone().unwrap_or_default();
+    assert!(
+        system.contains("Earlier turns are a record of what was said then"),
+        "the system prompt says replayed turns are not live state: {system}"
+    );
+    let logged = TurnLog::for_home(&home).load().expect("load").turns;
+    let kept = &logged.last().expect("the turn was logged").answer;
+    assert!(!kept.contains(INVENTED_ID), "the log kept the id: {kept}");
+}
+
+/// REGRESSION (#12830, criterion 5): an answer that uses the engine read is
+/// returned byte for byte.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_compliant_answer_after_the_engine_read_is_kept_byte_for_byte() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, calls) = fixture(tmp.path(), false);
+    let reply = format!("The first open task is \"{FIXTURE_TITLE}\" with ID `{FIXTURE_ID}`.");
+    let llm = Arc::new(Scripted::new(vec![text(&reply)]));
+    let answer = ready(&home, &llm, &toml).await.ask(QUESTION).await;
+    assert_eq!(call_count(&calls), 1, "the engine read: {answer:?}");
+    assert_eq!(answer.expect("the ask answers"), reply);
+    assert_eq!(llm.requests().len(), 1);
+}
+
+/// REGRESSION (#12830, criterion 2): after the engine read the model names
+/// the returned task and also an id the read never returned. The returned
+/// title and id stay; no id appears that the tool did not return.
+#[cfg(unix)]
+#[tokio::test]
+async fn every_task_id_in_the_answer_comes_from_this_turns_tool_result() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, calls) = fixture(tmp.path(), false);
+    let llm = Arc::new(Scripted::new(vec![text(&format!(
+        "The first open task title is \"{FIXTURE_TITLE}\" and its ID is {FIXTURE_ID}. \
+         The task with ID t-940 is also open."
+    ))]));
+    let answer = ready(&home, &llm, &toml).await.ask(QUESTION).await;
+    assert_eq!(
+        call_count(&calls),
+        1,
+        "list_tasks was read once: {answer:?}"
+    );
+    let answer = answer.expect("the ask answers");
+    assert!(
+        answer.contains(FIXTURE_ID),
+        "the returned id stays: {answer}"
+    );
+    assert!(
+        answer.contains(FIXTURE_TITLE),
+        "the returned title stays: {answer}"
+    );
+    for id in task_ids(&answer) {
+        assert_eq!(id, FIXTURE_ID, "an id the tool did not return: {answer}");
+    }
+}
+
+/// REGRESSION (#12830 review, HIGH 1): an unlabelled list answer from
+/// history, holding nothing the engine read returned, is replaced by the
+/// read itself.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unlabelled_list_answer_from_history_is_not_passed_off_as_live() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, calls) = fixture(tmp.path(), false);
+    let list =
+        "Your open tasks:\n\n- FAKE-INVENTED-0002 return exhibit badge\n- P15 renew studio card";
+    let llm = Arc::new(Scripted::new(vec![text(list)]));
+    let answer = ready(&home, &llm, &toml).await.ask(QUESTION).await;
+    assert_eq!(call_count(&calls), 1, "the engine read: {answer:?}");
+    let answer = answer.expect("the ask answers");
+    for stale in ["FAKE-INVENTED-0002", "P15", STALE_TITLE] {
+        assert!(!answer.contains(stale), "{stale} passed: {answer}");
+    }
+    assert!(
+        answer.contains("`list_tasks` returned just now"),
+        "{answer}"
+    );
+    assert!(answer.contains(FIXTURE_ID), "{answer}");
+}
+
+/// REGRESSION (#12830 review, HIGH 2): an id that is only a prefix of the
+/// returned one (`t-73` against `t-731`) is not backed by it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_prefix_of_a_returned_id_is_not_backed_by_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, _calls) = fixture(tmp.path(), false);
+    let llm = Arc::new(Scripted::new(vec![text(&format!(
+        "The first open task title is \"{FIXTURE_TITLE}\" and its ID is t-73."
+    ))]));
+    let answer = ready(&home, &llm, &toml)
+        .await
+        .ask(QUESTION)
+        .await
+        .expect("the ask answers");
+    assert!(
+        task_ids(&answer).is_empty(),
+        "t-73 is not the returned id: {answer}"
+    );
+    assert!(answer.contains(FIXTURE_TITLE), "{answer}");
+}
+
+/// REGRESSION (#12830 review, HIGH 3): an ordinary question, with the task
+/// connector registered, gets no engine read and its answer, which labels a
+/// title and an id, comes back byte for byte.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_non_task_answer_is_left_byte_identical() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, calls) = fixture(tmp.path(), false);
+    let reply = "The book title is \"Dune\" and its catalogue ID is 7.";
+    let llm = Arc::new(Scripted::new(vec![text(reply)]));
+    let answer = ready(&home, &llm, &toml)
+        .await
+        .ask("What is the title of the book I mentioned, and its catalogue ID?")
+        .await
+        .expect("the ask answers");
+    assert_eq!(answer, reply);
+    assert_eq!(llm.requests().len(), 1, "no corrective turn");
+    assert_eq!(call_count(&calls), 0, "no engine read");
+}
+
+/// REGRESSION (#12830, natural questions): a question that does not name
+/// `list_tasks` gets no engine read, no engine-added message and no reply
+/// swap, even with the task connector registered.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_question_that_does_not_name_the_tool_reads_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, calls) = fixture(tmp.path(), false);
+    let reply = "Your first open task is return exhibit badge.";
+    let llm = Arc::new(Scripted::new(vec![text(reply)]));
+    let answer = ready(&home, &llm, &toml)
+        .await
+        .ask("What is my first open task?")
+        .await;
+    assert_eq!(call_count(&calls), 0, "no engine read: {answer:?}");
+    assert_eq!(answer.expect("the ask answers"), reply);
+    let requests = llm.requests();
+    assert_eq!(requests.len(), 1, "one model request");
+    assert!(
+        requests[0].messages.iter().all(|m| m.role != "tool"),
+        "no engine-added tool message"
+    );
+}
+
+/// REGRESSION (#12830 review, HIGH 3): an unbacked id is replaced only at its
+/// own span; the same id inside a fenced code block is left untouched.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_fenced_code_block_is_left_untouched() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, _calls) = fixture(tmp.path(), false);
+    let code = "```\nfilter: status != done && id != t-940\n```";
+    let llm = Arc::new(Scripted::new(vec![text(&format!(
+        "The first open task is {FIXTURE_ID}. The task with ID t-940 is also open.\n\n{code}"
+    ))]));
+    let answer = ready(&home, &llm, &toml)
+        .await
+        .ask(QUESTION)
+        .await
+        .expect("the ask answers");
+    assert!(answer.contains(code), "the code block changed: {answer}");
+    assert!(!answer.contains("ID t-940"), "the claim stayed: {answer}");
+    assert!(answer.contains(FIXTURE_ID), "{answer}");
+}
+
+/// REGRESSION (#12830 review): with NO task connector registered, a recap or
+/// drafting question that mentions tasks or email returns the model's answer
+/// byte for byte, with one model request and no "cannot read" reply.
+#[tokio::test]
+async fn a_recap_or_draft_without_a_connector_keeps_the_models_answer() {
+    for (question, reply) in [
+        (
+            "Draft an email to my boss about my open tasks.",
+            "Hi, here is where my open tasks stand: the badge is returned.",
+        ),
+        (
+            "Summarise my emails above.",
+            "You mentioned two emails: one about the badge, one about the card.",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = seeded(&tmp);
+        let llm = Arc::new(Scripted::new(vec![text(reply)]));
+        let answer = AskEngine::new(home, llm.clone())
+            .with_mcp_config(super::empty_servers(&tmp))
+            .ask(question)
+            .await
+            .expect("the ask answers");
+        assert_eq!(answer, reply, "{question:?}");
+        assert_eq!(llm.requests().len(), 1, "{question:?}: no corrective turn");
+    }
+}
+
+/// REGRESSION (#12830, criterion 6): when the engine read fails, or the
+/// named connector is not configured, the answer says so plainly, gives no
+/// task id or title, and no model request is made.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unavailable_or_failing_connector_is_reported_plainly() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, calls) = fixture(tmp.path(), true);
+    let llm = Arc::new(Scripted::new(vec![]));
+    let failed = ready(&home, &llm, &toml).await.ask(QUESTION).await;
+    assert_eq!(
+        call_count(&calls),
+        1,
+        "the failing read was made: {failed:?}"
+    );
+    let failed = failed.expect("the ask answers");
+    assert_eq!(llm.requests().len(), 0, "failing: no model request");
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let llm = Arc::new(Scripted::new(vec![]));
+    let unavailable = AskEngine::new(home, llm.clone())
+        .with_mcp_config(super::empty_servers(&tmp))
+        .ask(QUESTION)
+        .await
+        .expect("the ask answers");
+    assert_eq!(llm.requests().len(), 0, "unavailable: no model request");
+
+    for (case, answer, why) in [
+        ("failing", &failed, "failed"),
+        ("unavailable", &unavailable, "no tool"),
+    ] {
+        assert!(
+            !answer.contains(STALE_TITLE),
+            "{case}: stale title: {answer}"
+        );
+        assert!(
+            !answer.contains(INVENTED_ID),
+            "{case}: invented id: {answer}"
+        );
+        assert!(task_ids(answer).is_empty(), "{case}: an id: {answer}");
+        assert!(
+            answer.contains("cannot read live state") && answer.contains(why),
+            "{case}: must say why plainly: {answer}"
+        );
+    }
+}
+
+/// REGRESSION (#12830, criterion 3): each tool call of an ask is logged with
+/// its name, its server and whether it succeeded, and the engine read logs
+/// its own line; no line carries arguments or result text. The subscriber is
+/// the test thread's default; the current-thread runtime runs the ask there.
+/// A second live dispatcher keeps `tracing` from computing a callsite's
+/// interest from another thread's default alone: with exactly one
+/// registered dispatcher, a sibling test that hits the callsite first caches
+/// "never" for every thread.
+#[cfg(unix)]
+#[tokio::test]
+async fn each_tool_call_is_logged_with_name_server_and_outcome() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, _calls) = fixture(tmp.path(), false);
+    let capture = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::callsite::rebuild_interest_cache();
+    let llm = Arc::new(Scripted::new(vec![
+        // An empty query is an `okg_search` error.
+        tool_call("okg_search", json!({ "query": "" })),
+        text(&format!("The first open task is {FIXTURE_ID}.")),
+    ]));
+    ready(&home, &llm, &toml)
+        .await
+        .ask(QUESTION)
+        .await
+        .expect("the ask answers");
+
+    let out = capture.contents();
+    for line in [
+        "ask: tool call name=mcp__gworkspace__list_tasks server=gworkspace result=ok",
+        "ask: engine read tool=mcp__gworkspace__list_tasks result=ok",
+        "ask: tool call name=okg_search server=ta result=error",
+        "ask: tool calls=2",
+    ] {
+        assert!(out.contains(line), "missing `{line}` in: {out}");
+    }
+    assert!(
+        !out.contains(FIXTURE_TITLE),
+        "a log line carried result text: {out}"
+    );
+}
+
+/// REGRESSION (#12830 review): an engine read whose `tools/call` never
+/// answers is bounded by the ask's `timeout_secs`; the ask returns the
+/// failed reply with no model request. The test bounds itself at 20 s so a
+/// hang fails instead of stalling the suite.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hung_engine_read_is_bounded_by_the_ask_timeout() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let mut config = std::fs::read_to_string(home.config_path()).expect("config");
+    config.push_str("\n[ask]\ntimeout_secs = 1\n");
+    std::fs::write(home.config_path(), config).expect("write config");
+    let (toml, calls) = fixture_with(tmp.path(), None);
+    let llm = Arc::new(Scripted::new(vec![]));
+    let engine = ready(&home, &llm, &toml).await;
+    let bounded =
+        tokio::time::timeout(std::time::Duration::from_secs(20), engine.ask(QUESTION)).await;
+    let answer = bounded
+        .expect("the ask hung past 20 s")
+        .expect("the ask answers");
+    assert_eq!(call_count(&calls), 1, "the read was sent");
+    assert_eq!(llm.requests().len(), 0, "no model request");
+    assert!(
+        answer.contains("cannot read live state") && answer.contains("failed"),
+        "{answer}"
+    );
+    assert!(task_ids(&answer).is_empty(), "{answer}");
+}

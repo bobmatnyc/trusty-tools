@@ -310,6 +310,63 @@ async fn a_stopped_holder_of_unknown_project_is_refused_10101() {
     }
 }
 
+/// #12839: a `Stopped` holder recorded for the launch's own directory is
+/// resumed when neither side has an identity; a live holder there, and a
+/// known other `owner/repo` there, still refuse.
+#[tokio::test]
+async fn a_stopped_holder_of_the_same_directory_is_resumed_12839() {
+    let no_origin = crate::test_support::hermetic_temp_dir();
+    let with_origin = crate::test_support::hermetic_temp_dir();
+    git_repo_with_origin(with_origin.path(), "https://github.com/acme/proj.git");
+    let bare = no_origin.path().to_string_lossy().into_owned();
+    let other = with_origin.path().to_string_lossy().into_owned();
+    let cases = [
+        (
+            no_origin.path(),
+            "stopped",
+            serde_json::json!({ "workspace_path": bare }),
+            true,
+        ),
+        (
+            no_origin.path(),
+            "errored",
+            serde_json::json!({ "workspace_path": format!("{bare}/") }),
+            true,
+        ),
+        (
+            no_origin.path(),
+            "stopped",
+            serde_json::json!({ "cwd": bare }),
+            true,
+        ),
+        (
+            no_origin.path(),
+            "active",
+            serde_json::json!({ "workspace_path": bare }),
+            false,
+        ),
+        (
+            with_origin.path(),
+            "stopped",
+            serde_json::json!({ "source_id": "other-owner/proj", "workspace_path": other }),
+            false,
+        ),
+    ];
+    for (dir, state, extra, resumes) in cases {
+        let holder = holder_with(state, extra.clone());
+        let (seen, url) = spawn_stub(vec![holder], vec![], resumed("tm-proj", "active")).await;
+        let claim = DaemonClient::new(url)
+            .claim_launch_name("tm-proj", dir)
+            .await;
+        match (resumes, claim) {
+            (true, Ok(LaunchClaim::Resume(h))) => assert_eq!(h.id, "held-id-10101"),
+            (false, Err(e)) => assert!(e.to_string().contains("held-id-10101"), "{e}"),
+            (_, other) => panic!("{state} {extra}: {other:?}"),
+        }
+        assert!(seen.lock().expect("seen").resumes.is_empty(), "{extra}");
+    }
+}
+
 /// #10101 D3c: an unreachable daemon refuses the claim and the probe.
 #[tokio::test]
 async fn an_unreachable_daemon_refuses_the_claim_10101() {

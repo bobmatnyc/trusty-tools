@@ -152,21 +152,26 @@ fn launch_identity(workdir: &Path) -> Option<String> {
 /// Whether `holder` belongs to the same project as a launch in `workdir`
 /// (owner ruling D58, 2026-11-08 21:49Z): both `owner/repo` identities are
 /// known and equal. Either one unknown answers `false` (fail closed).
+/// An unknown identity still matches a holder recorded for `workdir` itself (#12839).
 /// Test: `a_stopped_holder_of_another_project_is_refused_10101`,
-/// `a_stopped_holder_of_unknown_project_is_refused_10101`.
+/// `a_stopped_holder_of_unknown_project_is_refused_10101`,
+/// `a_stopped_holder_of_the_same_directory_is_resumed_12839`.
 fn same_project(holder: &ManagedSessionSummary, workdir: &Path) -> bool {
     match (holder_identity(holder), launch_identity(workdir)) {
         (Some(a), Some(b)) => a == b,
-        _ => false,
+        // #12839: a record of this very directory is this project's own PM.
+        _ => holder_path(holder).is_some_and(|dir| same_dir(dir, workdir)),
     }
+}
+
+/// The directory a managed record runs in, if it records one.
+fn holder_path(s: &ManagedSessionSummary) -> Option<&str> {
+    s.workspace_path.as_deref().or(s.cwd.as_deref())
 }
 
 /// The directory a managed record runs in, as an operator reads it.
 fn holder_dir(s: &ManagedSessionSummary) -> &str {
-    s.workspace_path
-        .as_deref()
-        .or(s.cwd.as_deref())
-        .unwrap_or("an unknown directory")
+    holder_path(s).unwrap_or("an unknown directory")
 }
 
 /// Whether two directory strings name the same directory, trailing `/` aside.
@@ -344,7 +349,8 @@ impl DaemonClient {
     /// What: reads `GET /api/v1/sessions/managed` and `GET /sessions`. A
     /// non-terminal managed holder in any other state, or in a state this
     /// build does not know, refuses; so does a `Stopped`/`Errored` holder of
-    /// another or an unknown `owner/repo` (D58). A legacy holder ([`legacy_name_holder`])
+    /// another `owner/repo`, or of an unknown one recorded for another
+    /// directory (D58, #12839). A legacy holder ([`legacy_name_holder`])
     /// refuses ([`legacy_refusal`], worded by its [`liveness`]), unless it is
     /// this same directory's session and runs on its server, which answers
     /// [`LaunchClaim::Running`]. A resumable managed

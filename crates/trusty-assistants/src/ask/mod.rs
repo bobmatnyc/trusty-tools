@@ -29,6 +29,8 @@
 //! - `recall_concepts` — the concept groups that let recall match a
 //!   paraphrase (#12453 M2).
 //! - `error` — [`AskError`].
+//! - `live_state` — tool-call logging, the engine read of a named task
+//!   connector, and the answer check (#12830).
 //! - `request_usage` — the per-request usage log, `TA_ASK_USAGE_LOG` (#12518).
 //! - `threads` — [`ThreadStore`], origin-labelled threads, one file each
 //!   (#12453 M23).
@@ -42,6 +44,8 @@ pub mod config;
 // #11650: slice 3b, the per-instance daemon and the `ta ask` client.
 pub mod daemon;
 pub mod error;
+// #12830: tool-call logging and the live-state answer check.
+pub mod live_state;
 // #12453: per-instance `[mcp]` scope for the ask engine.
 pub mod mcp_scope;
 pub mod okg_search;
@@ -385,9 +389,11 @@ impl AskEngine {
                 "ask: older turns left out of the replay window",
             );
         }
-        let answer = self
+        let (answer, turn) = self
             .run_turns(&system, window, question, &project_root, limits, cancel)
             .await?;
+        // #12830: settle the answer against what this turn actually read.
+        let answer = live_state::guard_answer(&answer, &turn, question, &instructions);
         log.append(&TurnRecord::now(question, &answer))?;
         Ok(answer)
     }
@@ -431,7 +437,9 @@ impl AskEngine {
             .run_turns(&system, window, &text, project_root, limits, cancel)
             .await
         {
-            Ok(answer) => {
+            Ok((answer, turn)) => {
+                // #12830: as in a plain ask.
+                let answer = live_state::guard_answer(&answer, &turn, &text, instructions);
                 open.done(&answer)?;
                 Ok(answer)
             }
@@ -445,7 +453,15 @@ impl AskEngine {
     }
 
     /// Run the loop over `window` and `question` under `system`; the trimmed,
-    /// non-empty answer or the error. Writes no log.
+    /// non-empty answer and what the turn read, or the error. Writes no log.
+    /// #12830: every tool is wrapped by [`live_state::logged`], so each call is
+    /// logged and one line gives the turn's call count. A question naming an
+    /// engine-read tool gets [`live_state::read_named`] before the model runs;
+    /// a named tool that is unavailable or fails ends the ask with a plain
+    /// reply and no model request.
+    /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,
+    /// `tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
+    /// `tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`.
     async fn run_turns(
         &self,
         system: &str,
@@ -454,7 +470,7 @@ impl AskEngine {
         project_root: &Path,
         limits: AskLimits,
         cancel: Arc<AtomicBool>,
-    ) -> Result<String, AskError> {
+    ) -> Result<(String, live_state::Turn), AskError> {
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
         let mcp = self.mcp_tools(project_root).await;
@@ -478,18 +494,40 @@ impl AskEngine {
             model: limits.model,
             ..AgentLoopConfig::default()
         };
-        let agent = AgentLoop::new(loop_config, Arc::clone(&self.llm), Arc::new(tools.registry))
+        let (registry, calls) = live_state::logged(tools.registry);
+        // #12830: the engine reads a named connector itself, before the model.
+        let bound = std::time::Duration::from_secs(loop_config.timeout_secs);
+        let engine_read =
+            match live_state::read_named(question, &registry, &mut transcript, bound).await {
+                live_state::Read::NotNamed => None,
+                live_state::Read::Done(tool) => Some(tool),
+                live_state::Read::Unavailable => {
+                    return Ok((live_state::unavailable_reply(), live_state::Turn::default()));
+                }
+                live_state::Read::Failed(tool) => {
+                    let turn = live_state::Turn {
+                        engine_read: None,
+                        calls: calls.snapshot(),
+                    };
+                    return Ok((live_state::failed_reply(&tool), turn));
+                }
+            };
+        let agent = AgentLoop::new(loop_config, Arc::clone(&self.llm), Arc::new(registry))
             .with_cancel_flag(cancel)
             // #12453 M22: the same thread id an Architect handoff carries.
             .with_session_id(crate::handoff::architect::ask_thread_id(self.home.id()));
         let output = agent.run_with_transcript(&mut transcript, question).await?;
+        let calls = calls.snapshot();
+        // #12830: a run shows whether any tool was used, zero included.
+        tracing::info!("ask: tool calls={}", calls.len());
 
         // #12831: a cited file this ask could not read is not a source.
         let answer = cited_sources::checked(output.content.trim(), &self.home, &transcript);
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }
-        Ok(answer.to_string())
+        let turn = live_state::Turn { engine_read, calls };
+        Ok((answer.to_string(), turn))
     }
 
     /// The project root `config.toml` names, read for [`AskEngine::start_mcp`].
@@ -584,6 +622,8 @@ pub fn ask_log_line(
 /// The system prompt: the instance's instructions, then a note naming its
 /// primary OKG and the read-only tool scope. #12453 M22: it steers coding
 /// requests to the Architect and has the reply say the work was handed off.
+/// #12830: it says replayed turns are not live state and a live-state answer
+/// needs a tool call in this turn.
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
 /// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`.
 pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
@@ -596,7 +636,10 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
          Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
          reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
-         the call, tell the user you handed the request off and did not do the work yourself.\n",
+         the call, tell the user you handed the request off and did not do the work yourself.\n\
+         Earlier turns are a record of what was said then, not current state. To report anything \
+         a tool reads (tasks, messages, files, calendars), call that tool in this turn and quote \
+         only what it returns; if you cannot call it, say you cannot read live state.\n",
         instructions = instructions.trim_end(),
         okg = home.okg_dir().display(),
         index = own_index_id(id),

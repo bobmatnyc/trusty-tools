@@ -344,7 +344,12 @@ pub async fn spawn_script(path: &std::path::Path) -> std::io::Result<tokio::proc
 /// channel-migration alarms (#7609) log and then drop, so the formatted output
 /// is the assertion surface. Install it with
 /// `tracing::subscriber::set_default`, which is thread-local, so a test using
-/// it stays independent of its siblings.
+/// it stays independent of its siblings — unless the logged line is one that
+/// sibling tests also hit. #12830: with exactly one registered dispatcher,
+/// `tracing` computes a callsite's interest from the hitting thread's own
+/// default, so a sibling that hits it first caches "never" for every thread.
+/// Keep a second `tracing::Dispatch` alive and call
+/// `tracing::callsite::rebuild_interest_cache()` after installing.
 /// What: `contents()` returns everything written so far. `Clone` shares one
 /// buffer, which is what `MakeWriter` needs.
 /// Test: `crate::channels::migrate_tests::a_daemon_start_survives_a_malformed_global_config`.
