@@ -211,3 +211,63 @@ pub(crate) fn write_unloadable_chunk_row(store: &CorpusStore, id: &str) -> Resul
     txn.commit().context("commit unloadable row txn")?;
     Ok(())
 }
+
+/// Leave at `target` the bytes a SIGTERM stop leaves for a corpus it could not
+/// close: committed `chunks`, a write transaction still open, no `Drop` (#12819).
+///
+/// Why: a stop that exits with a corpus still referenced writes no allocator
+/// state, so the next open runs redb's repair. A copy taken while the store is
+/// open, mid-write, is that file without killing a process.
+/// What: opens a store beside `target`, upserts `chunks`, begins a write
+/// transaction, copies the file to `target`, then drops everything. Fails
+/// unless a read-only open of `target` refuses it, which proves it needs repair.
+/// Test: `unclean_stop_corpus_reopens_through_its_repair_without_timing_out`,
+/// `repairing_open_registers_the_index_once_it_finishes`.
+pub(crate) fn write_unclean_corpus(
+    target: &std::path::Path,
+    chunks: &[crate::core::chunker::RawChunk],
+) -> Result<()> {
+    let source = target.with_extension("unclean-source.redb");
+    let store = CorpusStore::open(&source)?;
+    store.upsert_chunks(chunks)?;
+    let open_write = store
+        .db
+        .begin_write()
+        .context("begin the in-flight write")?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).context("create target parent")?;
+    }
+    std::fs::copy(&source, target).context("copy the open corpus")?;
+    drop(open_write);
+    drop(store);
+    std::fs::remove_file(&source).context("remove the source corpus")?;
+    match redb::Builder::new().open_read_only(target) {
+        Ok(_) => anyhow::bail!(
+            "{} opened read-only: it does not need repair",
+            target.display()
+        ),
+        Err(_) => Ok(()),
+    }
+}
+
+/// One small Rust chunk with id `id`, for corpus fixtures (#12819).
+pub(crate) fn sample_chunk(id: &str) -> crate::core::chunker::RawChunk {
+    crate::core::chunker::RawChunk {
+        id: id.to_string(),
+        file: "src/lib.rs".to_string(),
+        start_line: 1,
+        end_line: 1,
+        content: "fn unclean_stop_marker() {}".to_string(),
+        function_name: None,
+        language: Some("rust".to_string()),
+        chunk_type: crate::core::chunker::ChunkType::Code,
+        calls: Vec::new(),
+        inherits_from: Vec::new(),
+        chunk_depth: 0,
+        parent_chunk_id: None,
+        child_chunk_ids: Vec::new(),
+        nlp_keywords: Vec::new(),
+        nlp_code_refs: Vec::new(),
+        virtual_terms: Vec::new(),
+    }
+}

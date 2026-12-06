@@ -413,9 +413,15 @@ where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
 {
-    let join_result =
-        tokio::task::spawn_blocking(move || std::panic::catch_unwind(AssertUnwindSafe(open_fn)))
-            .await;
+    #[cfg(test)]
+    let hook_path = path_display.clone();
+    let join_result = tokio::task::spawn_blocking(move || {
+        let opened = std::panic::catch_unwind(AssertUnwindSafe(open_fn));
+        #[cfg(test)]
+        test_open_delay(&hook_path);
+        opened
+    })
+    .await;
 
     match join_result {
         Ok(Ok(inner)) => inner,
@@ -443,6 +449,30 @@ where
         }
     }
 }
+
+/// #12819 test hook: a blocking cost after the open of any path containing the
+/// armed fragment, inside the attempt, so a test can make one open outlast
+/// `TRUSTY_CORPUS_OPEN_TIMEOUT_SECS` without a slow fixture.
+#[cfg(test)]
+pub(crate) static TEST_OPEN_DELAY: StdMutex<Option<(String, Duration)>> = StdMutex::new(None);
+
+/// Runs on the blocking-pool thread, so it blocks with `std::thread::sleep`.
+#[cfg(test)]
+fn test_open_delay(path_display: &str) {
+    let delay = TEST_OPEN_DELAY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|(fragment, _)| path_display.contains(fragment.as_str()))
+        .map(|(_, d)| *d);
+    if let Some(d) = delay {
+        std::thread::sleep(d);
+    }
+}
+
+#[cfg(test)]
+#[path = "open_guard_12819_tests.rs"]
+mod tests_12819;
 
 #[cfg(test)]
 mod tests {

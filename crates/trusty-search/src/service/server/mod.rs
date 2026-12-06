@@ -231,6 +231,9 @@ mod tests_12365;
 // #12810: a lazy load that outlasts the deadline never latches failed.
 #[cfg(test)]
 mod tests_12810;
+// #12819: a corpus open past its timeout gives the index back when it returns.
+#[cfg(test)]
+mod tests_12819;
 // #4289: the create-index-time root-containment guard.
 #[cfg(test)]
 mod tests_4289;
