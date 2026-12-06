@@ -224,19 +224,35 @@ pub struct LookupFailure {
     pub reason: String,
 }
 
+/// Exit code of `tctl upgrade` and `tctl updates` when a member was skipped
+/// because crates.io has no release of it, and nothing else failed (#12846).
+///
+/// Why: a skip must never read as success (0); 1 is "could not check", 2
+/// "applied with failures", 3 "needs confirmation / unknown member", 4
+/// "declined".
+/// Test: `an_upgrade_with_a_skip_warns_once_and_exits_five_12846`.
+pub const EXIT_SKIPPED_UNPUBLISHED: i32 = 5;
+
+/// The reason a skipped member carries (#12846).
+pub const UNPUBLISHED_REASON: &str = "no release on crates.io (crates.io answered 404)";
+
 /// What a read-only update check found (#12474).
 ///
 /// Why: [`gather_candidates`] folds a failed lookup into "no update"; the
 /// check keeps the two apart.
-/// What: members with a newer release, plus members that could not be checked.
+/// What: members with a newer release, members that could not be checked,
+/// and members crates.io has no release of (#12846).
 /// Test: `tests::check_reports_every_failed_lookup`,
-/// `tests::check_splits_successes_from_failures`.
+/// `tests::check_splits_successes_from_failures`,
+/// `a_crates_io_404_skips_the_member_and_upgrades_the_rest_12846`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CheckOutcome {
     /// Members with a strictly newer release on crates.io.
     pub candidates: Vec<UpdateCandidate>,
     /// Members whose lookup failed.
     pub failures: Vec<LookupFailure>,
+    /// #12846: members crates.io answered 404 for — skipped, not failed.
+    pub skipped: Vec<LookupFailure>,
 }
 
 /// Probe crates.io for each member, keeping failed lookups (#12474).
@@ -258,8 +274,9 @@ pub async fn check_candidates(members: &[StableMember]) -> CheckOutcome {
 /// [`check_candidates`] with the installed-version probe and the crates.io
 /// lookup injected (test seam). `lookup` returns the newest stable version,
 /// `Ok(None)` when crates.io has no such crate.
-/// Test: `tests::check_splits_successes_from_failures`.
-async fn check_candidates_with<I, L, F>(
+/// Test: `tests::check_splits_successes_from_failures`,
+/// `a_crates_io_404_skips_the_member_and_upgrades_the_rest_12846`.
+pub(super) async fn check_candidates_with<I, L, F>(
     members: &[StableMember],
     installed: I,
     lookup: L,
@@ -272,7 +289,20 @@ where
     let mut out = CheckOutcome::default();
     for m in lookup_targets(members) {
         let installed = installed(&m.binary);
-        match classify(m, installed, lookup(m.crate_name.clone()).await) {
+        let latest = match lookup(m.crate_name.clone()).await {
+            Ok(Some(v)) => Ok(v),
+            // #12846: `Ok(None)` is the typed crates.io 404 (no such crate):
+            // skip this member; every other lookup error stays a failure.
+            Ok(None) => {
+                out.skipped.push(LookupFailure {
+                    crate_name: m.crate_name.clone(),
+                    reason: UNPUBLISHED_REASON.to_owned(),
+                });
+                continue;
+            }
+            Err(e) => Err(e),
+        };
+        match classify(m, installed, latest) {
             Ok(Some(c)) => out.candidates.push(c),
             Ok(None) => {}
             Err(f) => out.failures.push(f),
@@ -285,16 +315,16 @@ where
 ///
 /// Why (#12474): the one place a lookup result becomes a verdict, so a failure
 /// can never become "current".
-/// What: an `Err` lookup, a crates.io 404 or an unparseable version is a
-/// [`LookupFailure`]. Otherwise compares `MAJOR.MINOR.PATCH` (pre-release
-/// stripped, as `trusty_common::update` does) against the installed version,
-/// or `0.0.0` when absent.
+/// What: an `Err` lookup or an unparseable version is a [`LookupFailure`].
+/// Otherwise compares `MAJOR.MINOR.PATCH` (pre-release stripped, as
+/// `trusty_common::update` does) against the installed version, or `0.0.0`
+/// when absent. A crates.io 404 never reaches here (#12846).
 /// Test: `tests::check_splits_successes_from_failures`,
 /// `tests::check_reports_every_failed_lookup`.
 fn classify(
     m: &StableMember,
     installed: Option<String>,
-    lookup: anyhow::Result<Option<String>>,
+    lookup: anyhow::Result<String>,
 ) -> Result<Option<UpdateCandidate>, LookupFailure> {
     let fail = |reason: String| LookupFailure {
         crate_name: m.crate_name.clone(),
@@ -302,8 +332,7 @@ fn classify(
     };
     // #12474: a failed lookup is a failure, never "up to date".
     let latest = match lookup {
-        Ok(Some(v)) => v,
-        Ok(None) => return Err(fail("not found on crates.io".to_owned())),
+        Ok(v) => v,
         Err(e) => return Err(fail(format!("{e:#}"))),
     };
     let baseline = installed.as_deref().unwrap_or("0.0.0");
