@@ -18,9 +18,11 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::core::bounded_proc::with_deadline;
 use crate::core::doctor::{CheckStatus, DoctorCheck};
+use crate::core::doctor_bounded::{CHILD_BUDGET, in_row_scope, timeout_row};
 use crate::core::process::PaneClaude;
 use crate::core::tmux_server::{PROBE_BUDGET, bounded_probe};
 use crate::runtime::remote_name::{self, RemoteNameDrift};
@@ -42,42 +44,66 @@ pub(crate) const NAME: &str = "session_names";
 /// a workspace server is probed on that server, within
 /// [`crate::core::tmux_server::PROBE_BUDGET`] and one probe at a time per
 /// server (#10101). The probe and the bounded registry read run off the
-/// async executor.
+/// async executor, as a doctor row whose children share one
+/// [`CHILD_BUDGET`] deadline: a `tmux` or `ps` child past its bound is killed
+/// and reaped, and the row is the `Unknown` [`timeout_row`] (#12689).
 /// Test: `the_doctor_row_flags_a_live_pane_under_another_name`,
 /// `a_pane_the_probe_could_not_read_is_reported_unchecked`,
 /// `the_doctor_probes_each_record_on_its_own_server`,
 /// `same_named_records_are_probed_on_their_own_servers`,
-/// `a_hung_workspace_server_bounds_the_doctor_row_and_reads_unknown`.
+/// `a_hung_workspace_server_bounds_the_doctor_row_and_reads_unknown`,
+/// `session_names_row_kills_a_hung_default_server_tmux_12689`,
+/// `session_names_row_kills_a_hung_ps_12689`.
 pub(crate) async fn check_session_names(mgr: &SessionManager) -> DoctorCheck {
     let drifts = mgr.name_drifts().await;
     let sessions = managed_sessions(mgr, drifts.as_deref().unwrap_or_default()).await;
     let tmux = mgr.tmux.clone();
-    // #9025: the name each managed `claude` shows peers. A pane whose
-    // `pane_claude` answer is neither Present nor Absent is collected, not
-    // skipped, so the row can say it was not checked.
-    let (remote, unchecked) = tokio::task::spawn_blocking(move || {
-        let mut unchecked = Vec::new();
-        // #10101: each record on its own socket, so two records sharing a
-        // name on different servers are each probed on their own server.
-        let mut running = Vec::new();
-        for (name, socket) in &sessions {
-            match claude_pid_on_own_server(tmux.as_ref(), name, socket.as_deref(), PROBE_BUDGET) {
-                Ok(Some(pid)) => running.push((name.clone(), pid)),
-                Ok(None) => {}
-                Err(entry) => unchecked.push(entry),
-            }
-        }
-        let remote = remote_name::remote_name_drifts_of(running, remote_name::read_registry);
-        (remote, unchecked)
+    // #12689: a doctor row under one child budget, so each default-server
+    // `tmux` and `ps` child is killed at its bound and the task ends with it.
+    let probed = tokio::task::spawn_blocking(move || {
+        in_row_scope(|| {
+            with_deadline(Instant::now() + CHILD_BUDGET, || {
+                remote_names(tmux.as_ref(), &sessions)
+            })
+        })
     })
-    .await
-    .unwrap_or_else(|e| {
-        (
+    .await;
+    let (remote, unchecked) = match probed {
+        // #12689 (Fail-Open Check): a killed child learned nothing.
+        Ok((_, true)) => return timeout_row(NAME, CHILD_BUDGET),
+        Ok((probed, false)) => probed,
+        Err(e) => (
             Err(format!("the remote-name probe did not finish: {e}")),
             Vec::new(),
-        )
-    });
+        ),
+    };
     session_names_row(drifts, remote, &unchecked)
+}
+
+/// The #9025 remote-name drifts of `sessions`, and the panes it could not
+/// probe for a `claude`.
+///
+/// What: each record probed on its own server ([`claude_pid_on_own_server`],
+/// #10101), then the running `claude`s matched against the registry. A pane
+/// whose answer is neither Present nor Absent is collected, not skipped, so
+/// the row can say it was not checked.
+/// Test: `the_doctor_probes_each_record_on_its_own_server`,
+/// `a_pane_the_probe_could_not_read_is_reported_unchecked`.
+fn remote_names(
+    tmux: &dyn ManagedTmuxDriver,
+    sessions: &[(String, Option<PathBuf>)],
+) -> (Result<Vec<RemoteNameDrift>, String>, Vec<String>) {
+    let mut unchecked = Vec::new();
+    let mut running = Vec::new();
+    for (name, socket) in sessions {
+        match claude_pid_on_own_server(tmux, name, socket.as_deref(), PROBE_BUDGET) {
+            Ok(Some(pid)) => running.push((name.clone(), pid)),
+            Ok(None) => {}
+            Err(entry) => unchecked.push(entry),
+        }
+    }
+    let remote = remote_name::remote_name_drifts_of(running, remote_name::read_registry);
+    (remote, unchecked)
 }
 
 /// The live tmux name of every non-terminal record — the drifted name when
@@ -108,14 +134,17 @@ async fn managed_sessions(
 /// must not hang `tm doctor`.
 /// What: no `socket` keeps the pre-#10101 default-server probe:
 /// [`ManagedTmuxDriver::pane_claude`], then
-/// [`crate::core::process::find_claude_pid_in_tmux`]. A socket routes through
+/// [`crate::core::process::find_claude_pid_in_tmux`]; their `tmux` and `ps`
+/// children are bounded and killed by the row scope the caller runs this in
+/// (#12689). A socket routes through
 /// [`tmux_route::route_to`]; the pane probe and the pid read then run on that
 /// server's driver through [`crate::core::tmux_server::bounded_probe`] keyed
 /// on the socket, so they finish within `budget` and never run twice at once
 /// against one server. `Ok(None)` is no `claude`; `Err` is the unchecked
 /// entry the row lists, naming the server when it was the server that failed.
 /// Test: `the_doctor_probes_each_record_on_its_own_server`,
-/// `a_hung_workspace_server_bounds_the_doctor_row_and_reads_unknown`.
+/// `a_hung_workspace_server_bounds_the_doctor_row_and_reads_unknown`,
+/// `session_names_row_kills_a_hung_default_server_tmux_12689`.
 pub(crate) fn claude_pid_on_own_server(
     tmux: &dyn ManagedTmuxDriver,
     name: &str,

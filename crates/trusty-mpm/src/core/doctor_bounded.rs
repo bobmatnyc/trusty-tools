@@ -170,16 +170,28 @@ impl Drop for RowMarks {
 /// Test: `a_row_whose_child_timed_out_is_unknown`,
 /// `a_hung_git_probe_is_unobserved_within_its_budget_12689`.
 pub fn unknown_on_timeout(check: &str, row: impl FnOnce() -> DoctorCheck) -> DoctorCheck {
+    match in_row_scope(row) {
+        (_, true) => timeout_row(check, CHILD_BUDGET),
+        (out, false) => out,
+    }
+}
+
+/// Run `row` as a doctor row: its output, and whether a child it started was
+/// killed at its budget (#12689).
+///
+/// Why: a row that builds its answer after the probe (`session_names`) needs
+/// the timeout mark without wrapping its probe in a `DoctorCheck`.
+/// What: the scope [`unknown_on_timeout`] runs a row in; the caller turns a
+/// `true` into the [`timeout_row`]. The previous marks are restored on exit.
+/// Test: `a_row_whose_child_timed_out_is_unknown`,
+/// `session_names_row_kills_a_hung_default_server_tmux_12689`.
+pub fn in_row_scope<T>(row: impl FnOnce() -> T) -> (T, bool) {
     // #12689: restored by `Drop`, so a panicking row leaves no marks behind.
     let marks = RowMarks::enter(None);
     let out = row();
-    let this_row_timed_out = row_timed_out();
+    let timed_out = row_timed_out();
     drop(marks);
-    if this_row_timed_out {
-        timeout_row(check, CHILD_BUDGET)
-    } else {
-        out
-    }
+    (out, timed_out)
 }
 
 /// Whether this thread is inside [`unknown_on_timeout`] (#12689).
@@ -240,7 +252,8 @@ pub fn git_probe_budget() -> Duration {
 ///
 /// Why: `harness_root`, `push_guard` and `git_origin` each ran `git` with
 /// `.output()` and no bound, so a hung `git` held `tm doctor` and every caller
-/// sharing the helper.
+/// sharing the helper. The `tmux` pane-pid read and the `ps` name reads in
+/// [`crate::core::process`] had the same shape and take this bound too.
 /// What: [`crate::core::bounded_proc::run_bounded`] with stdin closed, as
 /// `.output()` had it, at [`GIT_PROBE_BUDGET`] inside a doctor row and
 /// [`GIT_READ_BUDGET`] outside one. Inside a row, a timeout is noted for
@@ -248,7 +261,8 @@ pub fn git_probe_budget() -> Duration {
 /// spawns: each answers `TimedOut` at once. A caller must treat every `Err` as
 /// "not known", never as "unset".
 /// Test: `a_hung_git_probe_is_unobserved_within_its_budget_12689`,
-/// `run_doctor_in_a_project_returns_timeout_rows_when_git_hangs_12689`.
+/// `run_doctor_in_a_project_returns_timeout_rows_when_git_hangs_12689`,
+/// `session_names_row_kills_a_hung_ps_12689`.
 pub fn run_git_probe(
     mut cmd: std::process::Command,
 ) -> Result<crate::core::bounded_proc::BoundedOutput, crate::core::bounded_proc::BoundedError> {

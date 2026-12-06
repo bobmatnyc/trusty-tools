@@ -1,3 +1,4 @@
 Fixed
 - `tm doctor` now kills a `gh`, `git` or `tmux` child that outlives its budget instead of leaving it running: the `gh_account` row's `gh auth status`, the `tmux_options` row's `show-options` reads and the `worktree_disk` survey's `git` calls are killed and reaped, and each such row reads `Unknown` rather than `Warn` or a clean "no worktrees" (#12689).
 - `git remote get-url origin` behind the session-ref identity check is bounded; a hung `git` is an error the check refuses on, not a wait (#12689).
+- The `session_names` row's probe of a session on the default tmux server is bounded too: its `tmux display-message` and `ps` children are killed and reaped at the row's child budget, and a timeout reads `Unknown`. Every other caller of the pane-pid and process-name reads (`claude` pid lookup, runtime-ready probe, stop paths) now has them killed after 10 s instead of waiting without bound (#12689).

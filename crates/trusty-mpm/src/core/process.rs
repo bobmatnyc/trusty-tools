@@ -79,10 +79,10 @@ pub fn find_claude_pid_in_pane(session_name: &str, pane_id: &str) -> Option<u32>
 ///
 /// Why: the `claude` process is a child of this shell; it is the root we walk
 /// the process tree from.
-/// What: runs `tmux display-message -t <session> -p '#{pane_pid}'` (via
-/// `core::tmux::display_message_argv`/`run_tmux_argv_with_bin` — #2414) and
-/// parses the single integer it prints. Returns `None` when tmux is absent or
-/// the session does not exist.
+/// What: runs `tmux display-message -t <session> -p '#{pane_pid}'` through
+/// [`tmux_target_pid_on`] (bounded, #12689) and parses the single integer it
+/// prints. Returns `None` when tmux is absent, the session does not exist or
+/// the read timed out.
 /// Test: exercised via `find_claude_pid_returns_none_for_nonexistent_session`.
 fn tmux_pane_pid(session_name: &str) -> Option<u32> {
     // `TmuxTarget::session` renders the BARE session name (never a
@@ -98,21 +98,50 @@ fn tmux_target_pid(target: &crate::core::tmux::TmuxTarget) -> Option<u32> {
 
 /// [`tmux_target_pid`] on the named (`-L`) `server` (#10101).
 /// #11090: crate-visible so the daemon's capture can wait for a session to exist.
+///
+/// What: the tmux host-state gate (#5784, #9557), then `display-message` on the
+/// resolved binary (#2414) through
+/// [`crate::core::doctor_bounded::run_git_probe`], so a client past its budget
+/// is killed with its process group and reaped (#12689). Not TCC-disclaimed: a
+/// `display-message` never starts a server, so the disclaim (#2819) has
+/// nothing to cover. `None` when refused, failed, timed out or unparsable.
+/// Test: `find_claude_pid_returns_none_for_nonexistent_session`,
+/// `session_names_row_kills_a_hung_default_server_tmux_12689`.
 pub(crate) fn tmux_target_pid_on(
     server: Option<&str>,
     target: &crate::core::tmux::TmuxTarget,
 ) -> Option<u32> {
-    // #2414: routes through the shared tmux binary-resolution + TCC-disclaim
-    // spawn primitive instead of a bare, unresolved `Command::new("tmux")`.
-    let tmux_bin = crate::core::tmux::resolve_tmux_binary_or_bare();
+    if crate::core::tmux_access::tmux_access()
+        .skip_reason()
+        .is_some()
+    {
+        return None;
+    }
     let argv = crate::core::tmux::display_message_argv(Some(target), "#{pane_pid}");
-    let argv = crate::core::tmux_server::server_argv(server, argv);
-    let output = crate::core::tmux::run_tmux_argv_with_bin(&tmux_bin, &argv).ok()?;
+    let mut cmd = Command::new(crate::core::tmux::resolve_tmux_binary_or_bare());
+    cmd.args(crate::core::tmux_server::server_argv(server, argv));
+    // #12689: bounded and killed at its budget; was the unbounded `disclaimed_output`.
+    let output = crate::core::doctor_bounded::run_git_probe(cmd).ok()?;
     if !output.status.success() {
         return None;
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.trim().parse::<u32>().ok()
+    output.stdout.trim().parse::<u32>().ok()
+}
+
+/// One `ps -p <pid> -o <field>` read, killed at its budget (#12689).
+///
+/// Why: `ps` ran with `.output()` and no bound, so a hung `ps` held the
+/// `session_names` doctor row's blocking task, and `tm doctor` at runtime
+/// shutdown, with the child never killed.
+/// What: [`crate::core::doctor_bounded::run_git_probe`]: the probe budget
+/// inside a doctor row (a timeout there makes the row `Unknown`), the read
+/// budget elsewhere. Stdout on a zero exit; `None` on any other outcome.
+/// Test: `session_names_row_kills_a_hung_ps_12689`.
+fn ps_field(pid: u32, field: &str) -> Option<String> {
+    let mut cmd = Command::new("ps");
+    cmd.args(["-p", &pid.to_string(), "-o", field]);
+    let out = crate::core::doctor_bounded::run_git_probe(cmd).ok()?;
+    out.status.success().then_some(out.stdout)
 }
 
 /// Find the `claude` process under `shell_pid`, one hop through the #2997
@@ -310,14 +339,8 @@ fn process_args(pid: u32) -> Option<String> {
             return Some(cmdline.replace('\0', " "));
         }
     }
-    let output = Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "args="])
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    // #12689: bounded; was `.output()` with no bound.
+    ps_field(pid, "args=")
 }
 
 /// Check whether process `pid`'s command name contains `claude`.
@@ -343,17 +366,8 @@ fn process_name_matches(pid: u32, needle: &str) -> Option<bool> {
             return Some(comm.to_ascii_lowercase().contains(&needle));
         }
     }
-    let output = Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "comm="])
-        .output();
-    match output {
-        Ok(out) if out.status.success() => Some(
-            String::from_utf8_lossy(&out.stdout)
-                .to_ascii_lowercase()
-                .contains(&needle),
-        ),
-        _ => None,
-    }
+    // #12689: bounded; was `.output()` with no bound.
+    ps_field(pid, "comm=").map(|comm| comm.to_ascii_lowercase().contains(&needle))
 }
 
 /// Check whether the process at `pid` is (still) a `claude` process.
