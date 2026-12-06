@@ -1,6 +1,6 @@
 //! Source lookup: a request built on a named document searches the OKG
-//! before the model answers, and the answer is settled against what the
-//! search found (#12841).
+//! before the model answers, and an answer with no source behind it says so
+//! (#12841).
 //!
 //! Why: asked "Use the Birch meeting brief. Prepare an all-hands outline …",
 //! a local model made no tool call and returned a generic outline without the
@@ -21,20 +21,17 @@
 //!   result in the transcript after the question, before the model. When an
 //!   `okg_search` already ran this turn (the #12832 title read), its record
 //!   is classified instead, failed or not; no second search runs.
-//! - [`settle`]: replaces an answer only on a build-from-source request
-//!   ([`BUILD`]: use, prepare, outline, create, draft, summarise … as the
-//!   imperative) with no
-//!   other successful tool call this turn. Then, after a lookup that found
-//!   the source (a hit line holding a name word), an answer sharing no
-//!   three-word run with the hit lines (outside the question's own runs) is
-//!   replaced by [`render_found`]; after one that found nothing or failed,
-//!   by [`not_found_reply`]. Otherwise a found source leaves the answer
-//!   alone, and a missing or failed one appends [`not_found_note`].
+//! - [`settle`]: a lookup that found the source (a hit line holding a name
+//!   word) leaves the answer alone: the source reached the model before it
+//!   answered (#12841 option (b)). After a lookup that found nothing or
+//!   failed, a build-from-source request ([`BUILD`]: use, prepare, outline,
+//!   create, draft, summarise … as the imperative) with no other successful
+//!   tool call this turn gets [`not_found_reply`] in place of its answer;
+//!   any other ask keeps its answer with [`not_found_note`] appended.
 //!
 //! Test: `super::tests::source_lookup_tests` — the whole module.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -70,9 +67,6 @@ pub const DOC_NOUNS: &[&str] = &[
     "transcript",
 ];
 
-/// Most hit lines [`render_found`] quotes.
-const RENDER_LINES: usize = 12;
-
 /// A determiner, one to three capitalised name words (1), then one or two
 /// lowercase words (2), the last of which must be a [`DOC_NOUNS`] entry.
 static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
@@ -106,12 +100,12 @@ const TIME_WORDS: &[&str] = &[
 ];
 
 /// A request to build something from a source: a build verb as the
-/// imperative (at a sentence start, or after `please`, `to`, `you`, `and`,
+/// imperative (at a sentence start, or after `please`, `you`, `and`,
 /// `then`), or "based on". "Open my draft …" is no build request: `draft`
-/// there is a noun.
+/// there is a noun; nor is "… ready to use?".
 static BUILD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(?:^|[.!?;:\n]\s*|\b(?:please|to|you|and|then)\s+)(?:use|prepare|outline|create|draft|make|build|write|turn|summari[sz]e)\b|\bbased\s+on\b",
+        r"(?i)(?:^|[.!?;:\n]\s*|\b(?:please|you|and|then)\s+)(?:use|prepare|outline|create|draft|make|build|write|turn|summari[sz]e)\b|\bbased\s+on\b",
     )
     .expect("static regex")
 });
@@ -119,10 +113,6 @@ static BUILD: LazyLock<Regex> = LazyLock::new(|| {
 /// One `okg_search` hit line: `path:line: text`; group 1 is the text.
 static HIT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^\S+:\d+: (.+)$").expect("static regex"));
-
-/// A word for the three-word runs.
-static WORD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[\p{L}\p{N}']+").expect("static regex"));
 
 /// What the engine's source lookup did this turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,7 +192,7 @@ pub fn named_source(question: &str) -> Option<(String, Vec<String>)> {
 /// Test: `super::tests::source_lookup_tests::the_birch_prompt_is_looked_up_before_a_model_that_never_searches`,
 /// `super::tests::source_lookup_tests::a_turn_that_already_searched_gets_no_second_lookup`,
 /// `super::tests::source_lookup_tests::a_failed_title_read_gives_the_not_found_reply`,
-/// `super::tests::source_lookup_tests::a_found_title_read_settles_the_answer`.
+/// `super::tests::source_lookup_tests::a_failed_read_of_an_unparsed_title_gives_the_not_found_reply`.
 pub async fn read(
     question: &str,
     titled: Option<&str>,
@@ -284,14 +274,14 @@ fn title_names(title: &str) -> (String, Vec<String>) {
 
 /// `answer` settled against `lookup`; borrowed when it stands.
 ///
-/// What: see the module docs. `question`'s own three-word runs are not
-/// evidence that the answer used the source; an `okg_search` call is not an
-/// "other" tool call.
+/// What: see the module docs; an `okg_search` call is not an "other" tool
+/// call.
 /// Test: `super::tests::source_lookup_tests::the_birch_prompt_is_looked_up_before_a_model_that_never_searches`,
+/// `super::tests::source_lookup_tests::a_paraphrase_of_a_found_source_is_kept`,
 /// `super::tests::source_lookup_tests::a_failed_or_empty_lookup_never_passes_a_generic_outline`,
-/// `super::tests::source_lookup_tests::an_answer_that_uses_the_source_is_kept`,
 /// `super::tests::source_lookup_tests::an_ordinary_ask_keeps_its_answer`,
-/// `super::tests::source_lookup_tests::an_ordinary_ask_gets_no_lookup`.
+/// `super::tests::source_lookup_tests::an_ordinary_ask_gets_no_lookup`,
+/// `super::tests::source_lookup_tests::a_readiness_question_is_not_a_build_request`.
 pub fn settle<'a>(
     answer: &'a str,
     lookup: &Lookup,
@@ -301,23 +291,10 @@ pub fn settle<'a>(
     let build =
         BUILD.is_match(question) && !calls.iter().any(|c| c.ok && c.name != OKG_SEARCH_TOOL_NAME);
     match lookup {
-        Lookup::None => Cow::Borrowed(answer),
-        Lookup::Found { .. } if !build => Cow::Borrowed(answer),
+        // #12841 option (b): a found source never replaces the answer.
+        Lookup::None | Lookup::Found { .. } => Cow::Borrowed(answer),
         Lookup::NotFound { query } if !build => noted(answer, query, None),
         Lookup::Failed { query, error } if !build => noted(answer, query, Some(error)),
-        Lookup::Found { query, hits, .. } => {
-            let asked = runs(question);
-            let source: HashSet<String> = hits
-                .iter()
-                .flat_map(|h| runs(h))
-                .filter(|r| !asked.contains(r))
-                .collect();
-            if runs(answer).iter().any(|r| source.contains(r)) {
-                return Cow::Borrowed(answer);
-            }
-            tracing::warn!("ask: the answer used nothing the source lookup found; source quoted");
-            Cow::Owned(render_found(query, hits))
-        }
         Lookup::NotFound { query } => {
             tracing::warn!("ask: the source lookup found nothing; answer replaced");
             Cow::Owned(not_found_reply(query, None))
@@ -327,19 +304,6 @@ pub fn settle<'a>(
             Cow::Owned(not_found_reply(query, Some(error)))
         }
     }
-}
-
-/// The reply that replaces an answer ignoring the found source: the hit
-/// lines, quoted as read-only source text.
-/// Test: `super::tests::source_lookup_tests::the_birch_prompt_is_looked_up_before_a_model_that_never_searches`.
-pub fn render_found(query: &str, hits: &[String]) -> String {
-    let quoted: Vec<&str> = hits.iter().take(RENDER_LINES).map(String::as_str).collect();
-    format!(
-        "I searched my knowledge base for \"{query}\" before answering, and my draft did not \
-         use what it found, so here is the source itself (read-only; I cannot create or save \
-         files):\n\n```text\n{}\n```",
-        quoted.join("\n")
-    )
 }
 
 /// The reply when the lookup for `query` found nothing, or failed with
@@ -371,13 +335,4 @@ pub fn not_found_note(query: &str, error: Option<&str>) -> String {
     format!(
         "Note: my knowledge-base search for \"{query}\" {what}; this answer does not come from that source."
     )
-}
-
-/// Every run of three consecutive lowercase words in `text`.
-fn runs(text: &str) -> HashSet<String> {
-    let words: Vec<String> = WORD
-        .find_iter(text)
-        .map(|w| w.as_str().to_lowercase())
-        .collect();
-    words.windows(3).map(|w| w.join(" ")).collect()
 }

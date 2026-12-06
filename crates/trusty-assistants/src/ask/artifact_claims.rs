@@ -8,30 +8,30 @@
 //! result. Prompt wording does not bind a model, so the engine checks the
 //! answer itself.
 //!
-//! What, the whole rule (fenced code blocks are never changed):
-//! - A link into the instance's `okg/sources/` stays a citation unless the
-//!   answer presents it as the produced or editable artifact: its context
-//!   (its sentence, plus the line before when that line ends in `:` and the
-//!   link opens its line) or a markdown link's text carries a creation, save
-//!   or edit claim,
-//!   or it names an artifact (canvas, outline, draft, document, "your file",
-//!   "edit here", "editable"). Such a markdown
-//!   link keeps its text, loses its target and gets [`source_label`]; such a
-//!   bare or `<…>` `file://` URL becomes [`bare_source_label`]. Targets are
-//!   read as `file://` URLs, absolute paths, OKG-rooted `/sources/…` paths,
-//!   paths relative to the OKG or the home, `okg://<id>/sources/…`, and the
-//!   decoded `file=` value of the same-origin editor route (`/docs?file=…`). A `file://`
+//! What, the whole rule (Architect ruling, option (b)). Fenced code, inline
+//! code and quoted text are never changed and never count as a claim.
+//! - A claim ([`CLAIM`]) is first-person only: `I` or `we`, optional
+//!   `have`/`'ve`, `created` or `saved`, then `the`/`your`/`a`, then up to
+//!   three words and an artifact noun (canvas, outline, draft, document, doc,
+//!   file, page, note, agenda, brief, plan, report, summary). Nothing else is
+//!   a claim. A claim is kept only when the turn's tool-call log
+//!   ([`ToolCallRecord`], #12830) holds a successful call of a tool that
+//!   writes ([`writes`]). Otherwise the first claim's sentence becomes
+//!   [`CANNOT_SAVE`] and later claim sentences are dropped; the rest of the
+//!   answer, an outline included, is kept.
+//! - An editor route (`/docs?file=…`, markdown link or bare) whose decoded
+//!   `file=` value is under the instance's `okg/sources/` is always
+//!   relabelled: the editor would open a read-only ingest copy.
+//! - Any other link into `okg/sources/` (markdown, bare or `<…>` `file://`)
+//!   is relabelled only when a markdown link's text names an artifact
+//!   ([`ARTIFACT`]) or the link sits in a claim sentence (its sentence, plus
+//!   the line before when that line ends in `:` and the link opens its line).
+//!   Otherwise it stays a citation. Targets are read as `file://` URLs,
+//!   absolute paths, OKG-rooted `/sources/…` paths, paths relative to the OKG
+//!   or the home, and `okg://<id>/sources/…`.
+//! - A relabelled markdown link keeps its text, loses its target and gets
+//!   [`source_label`]; a bare URL or route becomes [`bare_source_label`]. A
 //!   URL inside a markdown link is left to the link rule.
-//! - A creation or save claim is the assistant's own: "I"/"we" with a
-//!   create/save verb and an artifact object or `it`/`this` ([`CLAIM_SELF`]:
-//!   "I created the canvas", "I've saved it"). On a create/save request
-//!   ([`CREATE_REQUEST`]) object-led, passive and reopen-offer forms count
-//!   too ([`CLAIM_ON_REQUEST`]: "Created the canvas", "the file has been
-//!   saved", "you can reopen this in your editor"). A claim is kept only when
-//!   the turn's tool-call log ([`ToolCallRecord`], #12830) holds a successful
-//!   call of a tool that writes ([`writes`]). Otherwise the first claim's
-//!   sentence becomes [`CANNOT_SAVE`] and later claim sentences are dropped;
-//!   the rest of the answer, an outline included, is kept.
 //! - Neither replacement matches the rule again, so checking a checked answer
 //!   changes nothing.
 //!
@@ -60,46 +60,18 @@ const WRITE_VERBS: &[&str] = &[
     "create", "write", "save", "upload", "insert", "append", "put", "make", "copy",
 ];
 
-/// The artifact nouns a claim names (see [`claim_pattern`]).
-const NOUNS: &str = r"canvas(?:es)?|files?|docs?|documents?|pages?|cop(?:y|ies)|spreadsheets?|sheets?|decks?|outlines?|drafts?|notes?|versions?";
-
-/// #12841 review: the assistant's own claim — "I"/"we", a create/save verb,
-/// then an artifact or `it`/`this`/`that`/`them` ("I've created the canvas").
-static CLAIM_SELF: LazyLock<Regex> = LazyLock::new(|| {
-    claim_pattern(
-        r"\b(?:I|we)(?:['’]ve|\s+have)?(?:\s+(?:now|just|already|also|successfully|gone\s+ahead\s+and|went\s+ahead\s+and))*\s+(?:created|saved|stored|uploaded|made)\s+(?:you\s+)?(?:it|this|that|them|(?:a|an|the|your|this|that|my|our)\s+(?:[\w'-]+\s+){0,3}?(?:NOUNS))\b",
-    )
-});
-
-/// Forms that count only on a create/save request: object-led ("Created the
-/// canvas"), passive ("the file has been saved") and an offer to reopen,
-/// find or continue a saved item ("You can reopen this in your editor").
-static CLAIM_ON_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
-    claim_pattern(
-        r"\b(?:created|saved|made)\s+(?:the|a|an|your|this|that)\s+(?:[\w'-]+\s+){0,2}?(?:NOUNS)\b|\b(?:NOUNS)\s+(?:has|have)\s+(?:now\s+)?been\s+(?:created|saved|made|stored|uploaded)\b|\byou(?:\s+can|['’]ll\s+be\s+able\s+to|\s+will\s+be\s+able\s+to)\s+(?:now\s+|later\s+|always\s+|also\s+)?(?:re-?open\b|(?:find|continue(?:\s+editing)?|access|pick\s+up)\s+(?:it|this|that|them|the\s+[\w-]+)\s+(?:later|anytime|again|in\s+(?:your|the)\s+[\w-]+))",
-    )
-});
-
-/// A question asking to create, build or save an artifact.
-pub static CREATE_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
-    claim_pattern(
-        r"\b(?:create|make|build|prepare|draft|save|write|generate|set\s+up|give\s+me|turn)\b[^.?!\n]{0,80}?\b(?:NOUNS)\b|\b(?:save|reopen)\b",
-    )
-});
-
-/// `pattern`, case-insensitive, with `NOUNS` replaced by [`NOUNS`].
-fn claim_pattern(pattern: &str) -> Regex {
-    Regex::new(&format!("(?i){}", pattern.replace("NOUNS", NOUNS))).expect("static regex")
-}
-
-/// An edit claim or an offer to edit: "I've updated", "you can edit",
-/// "edit it here", "editable".
-static EDIT: LazyLock<Regex> = LazyLock::new(|| {
+/// #12841 option (b): the assistant's own claim, and nothing else: "I
+/// created the review canvas", "We've saved your outline".
+static CLAIM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(?:I|we)(?:['’]ve|\s+have)?\s+(?:edited|updated|revised|changed)\b|\byou\s+can\s+(?:now\s+)?(?:edit|open\s+and\s+edit|reopen|update)\b|\bedit\s+(?:it\s+)?here\b|\beditable\b",
+        r"(?i)\b(?:I|we)(?:['’]ve|\s+have)?\s+(?:created|saved)\s+(?:the|your|a)\s+(?:[\w'-]+\s+){0,3}?(?:canvas(?:es)?|outlines?|drafts?|documents?|docs?|files?|pages?|notes?|agendas?|briefs?|plans?|reports?|summary|summaries)\b",
     )
     .expect("static regex")
 });
+
+/// Inline code and quoted text: not the assistant's own words.
+static QUOTED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"`[^`\n]*`|"[^"\n]*"|“[^”\n]*”"#).expect("static regex"));
 
 /// Link text naming an artifact the reply could claim it produced.
 static ARTIFACT: LazyLock<Regex> = LazyLock::new(|| {
@@ -120,6 +92,15 @@ static FILE_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"<?(file://[^\s<>()\[\]"'`]*[^\s<>()\[\]"'`.,;:!?])>?"#).expect("static regex")
 });
 
+/// A bare or angle-bracketed editor route, without trailing punctuation.
+static ROUTE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r#"<?({}[^\s<>()\[\]"'`]*[^\s<>()\[\]"'`.,;:!?])>?"#,
+        regex::escape(EDITOR_ROUTE)
+    ))
+    .expect("static regex")
+});
+
 /// Leading indentation and a list marker, kept when a sentence is replaced.
 static LINE_LEAD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[ \t]*(?:(?:[-*+]|\d+[.)]|>)[ \t]+)?").expect("static regex"));
@@ -131,49 +112,52 @@ static LINE_SUFFIX: LazyLock<Regex> =
 /// `answer` with source links relabelled and unbacked claims replaced;
 /// borrowed when nothing changed.
 ///
-/// Why: the one call site in the ask engine, after the turn has run, so a
-/// plain ask and a thread ask both get it (#12841).
-/// What: relabels links into `okg/sources/` ([`source_label`]), then, unless
-/// `calls` holds a successful [`writes`] call, replaces claim sentences with
-/// [`CANNOT_SAVE`]. Logs the counts, never the answer.
+/// Why: runs on the final answer, after `writing::settle`, on a plain ask
+/// and a thread ask (#12841).
+/// What: relabels source links and editor routes (see the module docs), then,
+/// unless `calls` holds a successful [`writes`] call, replaces claim
+/// sentences with [`CANNOT_SAVE`]. Logs the counts, never the answer.
 /// Test: `super::tests::artifact_claims_tests::a_creation_claim_without_a_write_call_is_replaced`,
 /// `super::tests::artifact_claims_tests::a_link_into_the_okg_sources_is_not_presented_as_an_artifact`,
 /// `super::tests::artifact_claims_tests::a_claim_is_kept_only_when_a_write_call_succeeded`,
 /// `super::tests::artifact_claims_tests::claim_variants_are_caught_and_plain_text_is_not`,
 /// `super::tests::artifact_claims_tests::ordinary_prose_is_not_a_claim`,
-/// `super::tests::artifact_claims_tests::a_link_after_a_canvas_intro_is_relabelled`,
+/// `super::tests::artifact_claims_tests::an_editor_route_to_a_source_file_is_always_relabelled`,
+/// `super::tests::artifact_claims_tests::a_neutral_source_citation_stays_a_link`,
 /// `super::tests::artifact_claims_tests::a_file_url_inside_a_markdown_link_is_left_to_the_link_rule`,
 /// `super::tests::artifact_claims_tests::the_final_answer_after_writing_settle_is_checked`.
 pub fn checked<'a>(
     answer: &'a str,
     home: &AssistantHome,
-    question: &str,
     calls: &[ToolCallRecord],
 ) -> Cow<'a, str> {
-    let request = CREATE_REQUEST.is_match(question);
     let mut links = 0;
-    // #12841 round 2: a source link is relabelled only where it is presented
-    // as the artifact; a plain citation stays a link.
     let text = rewrite(answer, &LINK, |c, at, all| {
-        // #12841 review: the same context check as a bare URL, plus the text.
-        let context = format!("{} {}", context(all, at), &c[2]);
-        if !(claims_or_offers(&context, request) || ARTIFACT.is_match(&context)) {
+        let rel = source_rel(&c[3], home)?;
+        // #12841 option (b): a route always; another link only when presented.
+        let presented =
+            c[3].starts_with(EDITOR_ROUTE) || ARTIFACT.is_match(&c[2]) || claims(&context(all, at));
+        if !presented {
             return None;
         }
-        let rel = source_rel(&c[3], home)?;
         links += 1;
         Some(format!("{} {}", &c[2], source_label(&rel)))
     });
     let text = rewrite(&text, &FILE_URL, |c, at, all| {
-        // #12841 review: a URL inside a markdown link is the link rule's.
-        if LINK
-            .find_iter(all)
-            .any(|l| l.start() <= at.start && at.end <= l.end())
-        {
+        if in_link(all, &at) || !claims(&context(all, at.clone())) {
             return None;
         }
-        let context = context(all, at);
-        if !(claims_or_offers(&context, request) || ARTIFACT.is_match(&context)) {
+        let rel = source_rel(&c[1], home)?;
+        links += 1;
+        Some(bare_source_label(&rel))
+    });
+    let text = rewrite(&text, &ROUTE, |c, at, all| {
+        // #12841 option (b): a bare route opens the file in the editor.
+        let glued = all[..at.start]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_alphanumeric() || "/:.-_".contains(ch));
+        if glued || in_link(all, &at) {
             return None;
         }
         let rel = source_rel(&c[1], home)?;
@@ -184,7 +168,7 @@ pub fn checked<'a>(
     let (text, claims) = if backed {
         (text, 0)
     } else {
-        replace_claims(&text, request)
+        replace_claims(&text)
     };
     if links == 0 && claims == 0 {
         return Cow::Borrowed(answer);
@@ -204,8 +188,8 @@ pub fn source_label(rel: &str) -> String {
     format!("(the ingested source `{rel}`, read-only)")
 }
 
-/// What replaces a bare `file://` URL into the source `rel`.
-/// Test: `super::tests::artifact_claims_tests::a_link_into_the_okg_sources_is_not_presented_as_an_artifact`.
+/// What replaces a bare `file://` URL or editor route into the source `rel`.
+/// Test: `super::tests::artifact_claims_tests::an_editor_route_to_a_source_file_is_always_relabelled`.
 pub fn bare_source_label(rel: &str) -> String {
     format!("the ingested source `{rel}` (read-only)")
 }
@@ -254,23 +238,27 @@ fn rewrite<'a>(
     Cow::Owned(out)
 }
 
-/// Whether `context` carries a creation or save claim (the request-only
-/// forms on a create/save `request`), or an edit claim or offer.
-fn claims_or_offers(context: &str, request: bool) -> bool {
-    CLAIM_SELF.is_match(context)
-        || (request && CLAIM_ON_REQUEST.is_match(context))
-        || EDIT.is_match(context)
+/// Whether `at` lies inside a markdown link of `text`.
+fn in_link(text: &str, at: &Range<usize>) -> bool {
+    LINK.find_iter(text)
+        .any(|l| l.start() <= at.start && at.end <= l.end())
 }
 
-/// The claim spans of `text`, sorted: [`CLAIM_SELF`], and on a create/save
-/// `request` [`CLAIM_ON_REQUEST`] too.
-fn claim_spans(text: &str, request: bool) -> Vec<Range<usize>> {
-    let mut spans: Vec<Range<usize>> = CLAIM_SELF.find_iter(text).map(|m| m.range()).collect();
-    if request {
-        spans.extend(CLAIM_ON_REQUEST.find_iter(text).map(|m| m.range()));
-    }
-    spans.sort_by_key(|s| s.start);
-    spans
+/// Whether `text` holds a [`CLAIM`] outside quotes and code.
+fn claims(text: &str) -> bool {
+    !claim_spans(text).is_empty()
+}
+
+/// The [`CLAIM`] spans of `text` outside fenced code, inline code and quoted
+/// text.
+fn claim_spans(text: &str) -> Vec<Range<usize>> {
+    let mut skip = fenced(text);
+    skip.extend(QUOTED.find_iter(text).map(|m| m.range()));
+    CLAIM
+        .find_iter(text)
+        .map(|m| m.range())
+        .filter(|m| !overlaps(&skip, m))
+        .collect()
 }
 
 /// The words around the link at `link` that present it, the link removed:
@@ -304,13 +292,12 @@ fn context(text: &str, link: Range<usize>) -> String {
     out
 }
 
-/// `text` with each claim sentence outside fenced code replaced: the first
-/// by [`CANNOT_SAVE`] (unless `text` already says it), the rest dropped.
-fn replace_claims(text: &str, request: bool) -> (Cow<'_, str>, usize) {
-    let fences = fenced(text);
+/// `text` with each claim sentence replaced: the first by [`CANNOT_SAVE`]
+/// (unless `text` already says it), the rest dropped.
+fn replace_claims(text: &str) -> (Cow<'_, str>, usize) {
     let mut sentences: Vec<Range<usize>> = Vec::new();
-    for m in claim_spans(text, request) {
-        if overlaps(&fences, &m) || sentences.last().is_some_and(|s| m.start < s.end) {
+    for m in claim_spans(text) {
+        if sentences.last().is_some_and(|s| m.start < s.end) {
             continue;
         }
         sentences.push(sentence_of(text, m));
@@ -379,11 +366,10 @@ fn overlaps(fences: &[Range<usize>], span: &Range<usize>) -> bool {
 
 /// The `sources/…` path `target` names under `home`'s OKG, or `None` when it
 /// names nothing there (another URL scheme, another directory).
-/// Test: `super::tests::artifact_claims_tests::an_editor_route_to_a_source_file_is_relabelled`.
+/// Test: `super::tests::artifact_claims_tests::an_editor_route_to_a_source_file_is_always_relabelled`.
 fn source_rel(target: &str, home: &AssistantHome) -> Option<String> {
     let okg = home.okg_dir();
     // #12841 review: an editor route opens the path in its `file=` value.
-    // Only the same-origin route opens it; `writing::settle` makes a hosted one relative.
     let routed = target
         .strip_prefix(EDITOR_ROUTE)
         .map(|value| percent_decode(value.split(['&', '#']).next().unwrap_or(value)));

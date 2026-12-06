@@ -93,7 +93,7 @@ async fn a_creation_claim_without_a_write_call_is_replaced() {
     let answer = ask_with(&home, &tmp, None, vec![text(&reply)]).await;
 
     assert_eq!(answer, format!("{CANNOT_SAVE}\n\n{OUTLINE}\n\n{fence}"));
-    assert_eq!(checked(&answer, &home, QUESTION, &[]), answer);
+    assert_eq!(checked(&answer, &home, &[]), answer);
 }
 
 /// Criterion 1, the claim shapes one by one; plain text is not a claim.
@@ -103,40 +103,37 @@ fn claim_variants_are_caught_and_plain_text_is_not() {
     let home = meeting_home(&tmp);
     let claims = [
         "I created the canvas.",
-        "I've created it.",
-        "I have now saved the outline.",
+        "I have saved the outline.",
         "I’ve saved your draft.",
-        "I made a review canvas for you.",
-        "We went ahead and created a page.",
-        "Created the review canvas, done.",
-        "The canvas has been created.",
+        "We created a page for you.",
+        "we've saved the meeting brief.",
+        "I created the review summary.",
     ];
     for claim in claims {
         let answer = format!("Summary first. {claim} Outline below.");
         assert_eq!(
-            checked(&answer, &home, QUESTION, &[]),
+            checked(&answer, &home, &[]),
             format!("Summary first. {CANNOT_SAVE} Outline below."),
             "for {claim}"
         );
     }
-    let two = "I created the canvas. I also saved a copy.\n- I made a doc too.";
-    assert_eq!(
-        checked(two, &home, QUESTION, &[]),
-        format!("{CANNOT_SAVE} \n- ")
-    );
+    let two = "I created the canvas. We saved your outline.\n- I have saved the plan too.";
+    assert_eq!(checked(two, &home, &[]), format!("{CANNOT_SAVE} \n- "));
     let plain = [
         "I cannot create a canvas here; the outline is below.",
         "I haven't created anything.",
         "I made a mistake earlier: the goal is Friday.",
         "Here is the outline you asked for.",
+        // #12841 option (b): only `I`/`we` + created/saved + the/your/a + noun.
+        "I've created it.",
+        "I made a review canvas for you.",
+        "Created the review canvas, done.",
+        "The canvas has been created.",
+        "`I created the canvas` is what a model wrote.",
         CANNOT_SAVE,
     ];
     for answer in plain {
-        assert_eq!(
-            checked(answer, &home, QUESTION, &[]),
-            answer,
-            "for {answer}"
-        );
+        assert_eq!(checked(answer, &home, &[]), answer, "for {answer}");
     }
 }
 
@@ -168,31 +165,27 @@ fn a_link_into_the_okg_sources_is_not_presented_as_an_artifact() {
         };
         let answer = format!("See [your canvas]({target}).");
         let want = format!("See your canvas {}.", source_label(rel));
-        assert_eq!(checked(&answer, &home, QUESTION, &[]), want, "for {target}");
+        assert_eq!(checked(&answer, &home, &[]), want, "for {target}");
     }
-    // A claim or an offer to edit in the link's sentence presents it too.
+    // A claim in the link's sentence presents it too; with a write call the
+    // claim stands and only the link is relabelled.
+    let backed = [call("mcp__slack__canvas_create", true)];
     assert_eq!(
         checked(
-            &format!("You can edit it here: [notes]({MEETING})"),
+            &format!("I saved your outline here: [notes]({MEETING})"),
             &home,
-            QUESTION,
-            &[]
+            &backed
         ),
-        format!("You can edit it here: notes {}", source_label(MEETING))
+        format!("I saved your outline here: notes {}", source_label(MEETING))
     );
     let spaced = format!(
         "file://{}/sources/meeting%20notes.md",
         okg.replace(' ', "%20")
     );
     assert_eq!(
-        checked(
-            &format!("Open your draft at {spaced}."),
-            &home,
-            QUESTION,
-            &[]
-        ),
+        checked(&format!("I saved your draft at {spaced}."), &home, &backed),
         format!(
-            "Open your draft at {}.",
+            "I saved your draft at {}.",
             bare_source_label("sources/meeting notes.md")
         )
     );
@@ -204,39 +197,40 @@ fn a_link_into_the_okg_sources_is_not_presented_as_an_artifact() {
         format!("Read {MEETING} for the agenda."),
         format!("Agenda source: [meeting](file://{okg}/{MEETING})."),
         format!("Source: file://{okg}/{MEETING}"),
+        format!("You can edit it here: [notes]({MEETING})"),
+        format!("Open your draft at file://{okg}/{MEETING}."),
     ];
     for answer in kept {
-        assert_eq!(
-            checked(&answer, &home, QUESTION, &[]),
-            answer,
-            "for {answer}"
-        );
+        assert_eq!(checked(&answer, &home, &[]), answer, "for {answer}");
     }
 }
 
-/// Criterion 2, the two UAT forms: a bare `file://` URL on its own line,
-/// introduced by a line ending in `:` that names the canvas.
+/// Criterion 2, bare `file://` URLs: one on its own line is relabelled when
+/// the line introducing it is a claim. #12841 option (b): the two UAT forms
+/// ("The canvas is located at:", "Here is the editable canvas link:") carry
+/// no first-person claim, so their URL stays; the claim before it goes.
 #[test]
-fn a_bare_source_url_introduced_as_the_canvas_is_relabelled() {
+fn a_bare_source_url_is_relabelled_only_after_a_claim() {
     let tmp = tempfile::tempdir().unwrap();
     let home = meeting_home(&tmp);
     let okg = home.okg_dir().display().to_string();
     let url = format!("file://{okg}/{MEETING}");
     let bare = bare_source_label(MEETING);
+    assert_eq!(
+        checked(&format!("I saved the canvas here:\n\n{url}"), &home, &[]),
+        format!("{CANNOT_SAVE}\n\n{bare}")
+    );
     let created = format!(
         "I created the review canvas for the Birch all-hands meeting. The canvas is \
          located at:\n\n{url}\n\nthread-name: Birch"
     );
     assert_eq!(
-        checked(&created, &home, QUESTION, &[]),
-        format!("{CANNOT_SAVE} The canvas is located at:\n\n{bare}\n\nthread-name: Birch")
+        checked(&created, &home, &[]),
+        format!("{CANNOT_SAVE} The canvas is located at:\n\n{url}\n\nthread-name: Birch")
     );
     let offered =
         format!("I found the Birch meeting source. Here is the editable canvas link:\n\n<{url}>");
-    assert_eq!(
-        checked(&offered, &home, QUESTION, &[]),
-        format!("I found the Birch meeting source. Here is the editable canvas link:\n\n{bare}")
-    );
+    assert_eq!(checked(&offered, &home, &[]), offered);
 }
 
 /// #12841 round 2: a plain citation of an ingested source, with no claim,
@@ -294,11 +288,7 @@ fn a_claim_is_kept_only_when_a_write_call_succeeded() {
         (vec![], &replaced),
     ];
     for (calls, want) in cases {
-        assert_eq!(
-            checked(&answer, &home, QUESTION, &calls),
-            want,
-            "for {calls:?}"
-        );
+        assert_eq!(checked(&answer, &home, &calls), want, "for {calls:?}");
     }
 }
 
@@ -331,11 +321,10 @@ fn the_system_prompt_asks_for_the_outline_inline() {
     assert!(prompt.contains("`sources/`"), "{prompt}");
 }
 
-/// Criterion 1, round 3: an offer to reopen, find or continue a saved item is
-/// a save claim; with no write call it goes, with one it stays. The two
-/// phrasings are the live round-2 closings.
+/// #12841 option (b): an offer to reopen, find or continue an item is not a
+/// claim and stays; the closings are the live round-2 ones.
 #[test]
-fn a_reopen_offer_without_a_write_call_is_an_unbacked_claim() {
+fn a_reopen_offer_is_not_a_claim() {
     let tmp = tempfile::tempdir().unwrap();
     let home = meeting_home(&tmp);
     let head = "I cannot save or edit files, but here is the outline:\n\n1. Ownership map";
@@ -345,60 +334,49 @@ fn a_reopen_offer_without_a_write_call_is_an_unbacked_claim() {
         "You can find it later in your drafts.",
     ] {
         let answer = format!("{head}\n\n{closing}");
-        assert_eq!(
-            checked(&answer, &home, QUESTION, &[]),
-            format!("{head}\n\n{CANNOT_SAVE}"),
-            "for {closing}"
-        );
-        let backed = [call("mcp__slack__canvas_create", true)];
-        assert_eq!(
-            checked(&answer, &home, QUESTION, &backed),
-            answer,
-            "for {closing}"
-        );
+        assert_eq!(checked(&answer, &home, &[]), answer, "for {closing}");
     }
-    let plain = "You can copy this outline into a canvas yourself. You can find the outline below.";
-    assert_eq!(checked(plain, &home, QUESTION, &[]), plain);
 }
 
 /// A plain question: no create or save request.
 const PLAIN: &str = "What happened at the planning meeting?";
 
-/// [`checked`] on `answer` for `question`, with no tool calls.
-fn check(answer: &str, home: &AssistantHome, question: &str) -> String {
-    checked(answer, home, question, &[]).into_owned()
-}
-
-/// #12841 review 2a: an editor route to a source file is decoded before
-/// matching.
+/// #12841 option (b), F4: an editor route whose `file=` is under
+/// `okg/sources/` is relabelled in any text and context, markdown or bare; a
+/// route to another file stays.
 #[test]
-fn an_editor_route_to_a_source_file_is_relabelled() {
+fn an_editor_route_to_a_source_file_is_always_relabelled() {
     let tmp = tempfile::tempdir().unwrap();
     let home = meeting_home(&tmp);
     let route = editor_link(&home.okg_dir().join(MEETING));
     assert_eq!(
-        check(&format!("Open [your canvas]({route})."), &home, PLAIN),
-        format!("Open your canvas {}.", source_label(MEETING))
+        checked(&format!("The agenda is in [meeting]({route})."), &home, &[]),
+        format!("The agenda is in meeting {}.", source_label(MEETING))
     );
+    assert_eq!(
+        checked(&format!("The agenda is at {route}."), &home, &[]),
+        format!("The agenda is at {}.", bare_source_label(MEETING))
+    );
+    let elsewhere = format!(
+        "The agenda is at {}.",
+        editor_link(&tmp.path().join("desk/plan.md"))
+    );
+    assert_eq!(checked(&elsewhere, &home, &[]), elsewhere);
 }
 
-/// #12841 review 2b: a markdown link after a canvas intro is checked in its
-/// context, as a bare URL is.
+/// #12841 option (b): a source link with no artifact in its text and no
+/// claim in its sentence is a citation, whatever other words the sentence
+/// holds (F7's sentence-word rule is gone).
 #[test]
-fn a_link_after_a_canvas_intro_is_relabelled() {
+fn a_neutral_source_citation_stays_a_link() {
     let tmp = tempfile::tempdir().unwrap();
     let home = meeting_home(&tmp);
-    assert_eq!(
-        check(
-            "Here is your review canvas: [Birch](sources/meeting.md)",
-            &home,
-            PLAIN
-        ),
-        format!(
-            "Here is your review canvas: Birch {}",
-            source_label(MEETING)
-        )
-    );
+    for answer in [
+        "According to the planning document [meeting](sources/meeting.md), the goal is Friday.",
+        "Here is your review canvas: [Birch](sources/meeting.md)",
+    ] {
+        assert_eq!(checked(answer, &home, &[]), answer);
+    }
 }
 
 /// #12841 review 3: a `file://` URL inside a markdown link is the link
@@ -408,46 +386,57 @@ fn a_file_url_inside_a_markdown_link_is_left_to_the_link_rule() {
     let tmp = tempfile::tempdir().unwrap();
     let home = meeting_home(&tmp);
     let okg = home.okg_dir().display().to_string();
-    let in_text =
-        format!("The draft is described at [file://{okg}/{MEETING}](https://example.com/view).");
-    assert_eq!(check(&in_text, &home, PLAIN), in_text);
-    let in_target = format!("The draft agenda is in [ledger](file://{okg}/{MEETING}).");
-    assert_eq!(
-        check(&in_target, &home, PLAIN),
-        format!("The draft agenda is in ledger {}.", source_label(MEETING))
-    );
+    for answer in [
+        format!("The draft is described at [file://{okg}/{MEETING}](https://example.com/view)."),
+        format!("The draft agenda is in [ledger](file://{okg}/{MEETING})."),
+    ] {
+        assert_eq!(checked(&answer, &home, &[]), answer);
+    }
 }
 
-/// #12841 review 4: only the assistant's own claim about its own artifact
-/// counts; third-party and passive forms count only on a create or save
-/// request.
-#[test]
-fn ordinary_prose_is_not_a_claim() {
+/// Ask `question` once with a model that answers `reply`.
+async fn ask_on(
+    home: &AssistantHome,
+    tmp: &tempfile::TempDir,
+    question: &str,
+    reply: &str,
+) -> String {
+    AskEngine::new(home.clone(), Arc::new(Scripted::new(vec![text(reply)])))
+        .with_mcp_config(empty_servers(tmp))
+        .ask(question)
+        .await
+        .expect("ask")
+}
+
+/// #12841 option (b): ordinary prose is never a claim, on a create request
+/// and without one; the issue's claim still is.
+#[tokio::test]
+async fn ordinary_prose_is_not_a_claim() {
     let tmp = tempfile::tempdir().unwrap();
     let home = meeting_home(&tmp);
     let plain = [
-        "At the offsite we created three working groups.",
-        "Last quarter we saved 20%.",
+        "We made it through Q3 on budget.",
+        "I made this point earlier.",
+        "We saved them a seat.",
+        "We created this process in 2023.",
         "Alice created the design doc.",
         "The doc has been created by Bob.",
         "You can find it in your inbox.",
         "If it recurs, you can reopen the ticket.",
+        "How much did we save last quarter?",
+        "She wrote: \"I created the draft yesterday\".",
     ];
-    let changed: Vec<&str> = plain
-        .into_iter()
-        .filter(|s| check(s, &home, PLAIN) != *s)
-        .collect();
-    assert!(changed.is_empty(), "rewritten: {changed:?}");
-    for sentence in &plain[..2] {
-        assert_eq!(
-            check(sentence, &home, QUESTION),
-            *sentence,
-            "for {sentence}"
-        );
+    let mut changed = Vec::new();
+    for question in [QUESTION, PLAIN] {
+        for sentence in plain {
+            if ask_on(&home, &tmp, question, sentence).await != sentence {
+                changed.push((question, sentence));
+            }
+        }
     }
-    assert_eq!(check("I've saved it for you.", &home, PLAIN), CANNOT_SAVE);
+    assert!(changed.is_empty(), "rewritten: {changed:#?}");
     assert_eq!(
-        check("The canvas has been created.", &home, QUESTION),
+        ask_on(&home, &tmp, QUESTION, "I created the canvas.").await,
         CANNOT_SAVE
     );
 }

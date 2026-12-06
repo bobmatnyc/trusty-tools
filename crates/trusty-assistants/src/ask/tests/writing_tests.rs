@@ -170,6 +170,21 @@ async fn a_compliant_title_answer_is_kept_byte_for_byte() {
     assert_eq!(ask(&home, &tmp, llm, TITLE_QUESTION).await, reply);
 }
 
+/// #12841 option (b), F3: the #12841 claim check leaves the editor link of
+/// a real manuscript (outside `okg/sources/`) and an offer to keep editing
+/// it intact.
+#[tokio::test]
+async fn an_editor_offer_for_a_real_manuscript_keeps_its_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, source) = manuscript_home(&tmp).await;
+    let reply = format!(
+        "You can continue editing it in the editor: {}",
+        link(&source)
+    );
+    let llm = Arc::new(Scripted::new(vec![text(&reply)]));
+    assert_eq!(ask(&home, &tmp, llm, TITLE_QUESTION).await, reply);
+}
+
 /// Criterion 3: the handoff to the editor names the source path, and its
 /// link decodes to that file, which holds the manuscript.
 #[tokio::test]

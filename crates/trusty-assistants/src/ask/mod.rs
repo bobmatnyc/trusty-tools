@@ -414,8 +414,7 @@ impl AskEngine {
         // #12832: the found document and the approvals ledger settle it too.
         let answer = writing::settle(&answer, question, &turn.calls, &self.home).await;
         // #12841: the final answer: no unbacked claim, no source file as artifact.
-        let answer =
-            artifact_claims::checked(&answer, &self.home, question, &turn.calls).into_owned();
+        let answer = artifact_claims::checked(&answer, &self.home, &turn.calls).into_owned();
         log.append(&TurnRecord::now(question, &answer))?;
         Ok(answer)
     }
@@ -466,7 +465,7 @@ impl AskEngine {
                 let answer = writing::settle(&answer, &text, &turn.calls, &self.home).await;
                 // #12841: as in a plain ask.
                 let answer =
-                    artifact_claims::checked(&answer, &self.home, &text, &turn.calls).into_owned();
+                    artifact_claims::checked(&answer, &self.home, &turn.calls).into_owned();
                 open.done(&answer)?;
                 Ok(answer)
             }
