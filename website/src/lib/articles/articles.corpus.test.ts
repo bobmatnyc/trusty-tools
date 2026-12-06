@@ -51,7 +51,10 @@ describe('the real article collection', () => {
 			'trusty-summarizer',
 			'trusty-assistants'
 		]);
-		expect(sections.howTos.map((article) => article.slug)).toEqual(['session-restarts']);
+		expect(sections.howTos.map((article) => article.slug)).toEqual([
+			'session-restarts',
+			'using-chatgpt-with-the-architect'
+		]);
 	});
 
 	it('resolves the Architect screenshots through the map, or shows a placeholder for each', () => {
