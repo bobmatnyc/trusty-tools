@@ -180,7 +180,8 @@ const out = {};
   await tick(); await tick();
   out.options = sel.children.map((o) => [o.value, o.textContent]);
   out.load = snap();
-  await pick("other"); out.other = snap();
+  out.placeholders = [byId.text.placeholder];
+  await pick("other"); out.other = snap(); out.placeholders.push(byId.text.placeholder);
   await pick("empty"); out.empty = { ...snap(), turns: threadOf("empty").children.length };
   byId.text.value = "hello there"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   out.empty_send = calls.find((c) => /chat\/turn$/.test(c.url)).body;
@@ -231,6 +232,10 @@ class HeaderClientTests(unittest.TestCase):
     def test_the_header_names_the_assistant_and_lists_the_others(self) -> None:
         self.assertEqual(self.got["options"], [["uat", "UAT Helper"], ["other", "Other One"], ["empty", "Empty One"]])
         self.assertEqual(self.got["load"]["value"], "uat")
+
+    def test_the_message_box_names_the_selected_assistant_not_the_host(self) -> None:
+        # #12453: the display name the page already has; the harness host is host.example.com.
+        self.assertEqual(self.got["placeholders"], ["Message UAT Helper\u2026", "Message Other One\u2026"])
 
     def test_a_switch_opens_the_last_used_thread_and_keeps_it_on_return(self) -> None:
         self.assertEqual(self.got["load"]["title"], "Newest plan")

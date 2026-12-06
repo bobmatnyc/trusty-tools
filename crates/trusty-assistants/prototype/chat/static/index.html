@@ -539,8 +539,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     $("conn").append(d, document.createTextNode(v && v.inflight ? "streaming" : "idle"));
     $("instr").textContent = v && v.info ? v.info.instructions : "";
     paintThread();
-    const host = $("hdr-host").textContent; // #12453: "Work on <host>"; no host, the assistant's name
-    $("text").placeholder = host ? "Work on " + host : "Message " + (v && v.info ? v.info.name : "the assistant") + "\u2026";
+    // #12453: the selected assistant's display name, never the machine's host name.
+    $("text").placeholder = "Message " + (v && v.info ? v.info.name : "the assistant") + "\u2026";
   }
 
   // #12617: the open thread's name and project. The name is the model's, else the start of the

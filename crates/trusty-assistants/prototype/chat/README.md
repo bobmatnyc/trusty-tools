@@ -78,8 +78,9 @@ Four actions sit inside the same chat screen:
   the preview's `copy_text` field. Copy has not been tested in a real browser.
 - **Composer.** A pill the width of the text column, about 24 px above the
   bottom edge (#12453; #12594 before it). It holds the "+" attach icon, the
-  field (placeholder "Work on <host>") and a round Send button at its right
-  edge. There is no mic or voice button. The field grows with its text up
+  field (placeholder "Message <assistant>…", the selected assistant's name,
+  never the host name) and a round Send button at its right edge. There is
+  no mic or voice button. The field grows with its text up
   to 8 lines, then scrolls; Enter sends and Shift+Enter inserts a newline. A
   file dragged over the composer shows a dashed drop-target box. The
   placeholder stays on one line and ends in an ellipsis when it does not

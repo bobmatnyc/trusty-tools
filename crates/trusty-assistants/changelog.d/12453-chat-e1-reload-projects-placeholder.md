@@ -1,3 +1,4 @@
 Added
 - Chat page: after a chat deploy or restart that changed the served files, the open page shows a bar with Reload and Later. The server computes a build id at start (`GET /api/build`, also stamped into the page) and the page checks it every 30 seconds. The page never reloads without a click; Later hides the bar for that build and leaves a small reload button; with typed text the bar says it will be lost and the first Reload click only asks to confirm (#12453).
 - Chat page: the Projects tab lists every live project in the project registry, one with no thread yet included, each with its title and `~/` home path; `Unsorted` no longer shows "home directory not set" (#12453).
+- Chat page: the message box placeholder reads `Message <assistant>…`, the selected assistant's display name, instead of `Work on <host>` (#12453).
