@@ -11,7 +11,7 @@
 //! text) or `source` (a document title or OKG path, matched only against
 //! [`okg_docs::documents`], whose source file's bytes are copied unchanged),
 //! and an optional `title`; any other argument (`path`, `file_name`, …) is
-//! refused, not ignored. It calls [`AttachmentStore::save_markdown`] for the
+//! ignored, never used (Dc4 UAT at 553b75d7e3). It calls [`AttachmentStore::save_markdown`] for the
 //! session the engine bound it to, logs the stored file name, and returns the
 //! name and path. [`settle_files`] then names every saved file in the reply,
 //! so the turn log records it, and corrects a reply that claims a file this
@@ -50,6 +50,17 @@ pub const SAVED_FILES_HEAD: &str = "Saved to this conversation's files:";
 pub const ASSISTANT_WRITTEN: &str =
     "> Written by the assistant; not an export of a saved document.";
 
+/// The steer to two short saves, in the tool description and the system
+/// prompt (#12832, Dc4 UAT at 553b75d7e3: one long save ran out the ask's
+/// time, then the reply claimed both files).
+/// Test: `super::tests::save_markdown_tests::the_prompt_and_tool_steer_to_two_short_saves`.
+pub const TWO_SAVES: &str = "Save an article and its teaser as two separate `save_markdown` \
+     calls, each short. Call `save_markdown` before you say any file was saved; if no call \
+     succeeded, say no file was saved.";
+
+/// The statement that replaces a reply paragraph claiming a save no call made.
+pub const NO_FILE_SAVED: &str = "No file was saved this turn.";
+
 /// A markdown link labelled `Notebook`; group 1 is its URL.
 static NOTEBOOK_LINK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\[\s*notebook[^\]]*\]\((https?://[^)\s]+)\)").expect("static regex")
@@ -70,9 +81,27 @@ static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[A-Za-z0-9_./~:-]*[A-Za-z0-9_-]\.([A-Za-z0-9]{1,5})\b").expect("static regex")
 });
 
-/// A first-person "I saved", with or without a file name.
-static FIRST_PERSON_SAVE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\bi(?:'ve| have)?\s+saved\b").expect("static regex"));
+/// A first-person "I saved", with or without a file name; #12832 also
+/// "I have stored/delivered".
+static FIRST_PERSON_SAVE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:i|we)(?:'ve| have)?\s+(?:(?:now|just|also|already)\s+)?(?:saved|stored|delivered)\b")
+        .expect("static regex")
+});
+
+/// A passive "has been saved/stored/delivered"; a claim only beside a
+/// [`FILE_NOUN`], so an article's own prose is left alone.
+static PASSIVE_SAVE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:has|have|is|are|was|were)(?:\s+been)?\s+(?:\w+\s+)?(?:saved|stored|delivered)\b",
+    )
+    .expect("static regex")
+});
+
+/// A word naming a saved artifact.
+static FILE_NOUN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:files?|markdown|documents?|article|teaser|attachments?)\b")
+        .expect("static regex")
+});
 
 /// A UI thread id naming the file store an ask saves into (#12832, Dc4).
 ///
@@ -179,18 +208,25 @@ fn text_arg(args: &Map<String, Value>, key: &str) -> Result<Option<String>, Stri
 }
 
 /// The body and title `args` name; exactly one of `content` or `source`.
+///
+/// #12832 (Dc4 UAT at 553b75d7e3): a key other than `content`, `source` or
+/// `title` (`path`, `filename`, …) is ignored and never used; only its name is
+/// logged.
+/// Test: `super::tests::save_markdown_tests::an_unknown_key_is_ignored_and_never_a_path`.
 fn parse_args(args: &Value) -> Result<(Body, Option<String>), String> {
     let Some(args) = args.as_object() else {
         return Err("arguments must be an object with `content` or `source`".into());
     };
-    if let Some(key) = args
+    let ignored: Vec<&str> = args
         .keys()
-        .find(|k| !matches!(k.as_str(), "content" | "source" | "title"))
-    {
-        return Err(format!(
-            "`{key}` is not accepted; give `content` or `source`, and an optional `title`. \
-             The file name and folder are chosen for you."
-        ));
+        .map(String::as_str)
+        .filter(|k| !matches!(*k, "content" | "source" | "title"))
+        .collect();
+    if !ignored.is_empty() {
+        tracing::info!(
+            ?ignored,
+            "ask: {SAVE_MARKDOWN_TOOL_NAME} ignored unknown argument keys"
+        );
     }
     let title = text_arg(args, "title")?;
     // #12832 criterion 7: a document is exported by `source`, never retyped.
@@ -371,13 +407,15 @@ impl ToolExecutor for SaveMarkdownTool {
             "type": "function",
             "function": {
                 "name": SAVE_MARKDOWN_TOOL_NAME,
-                "description": "Save markdown as a file in this conversation's files. Give \
-                                exactly one of `content` (markdown you wrote) or `source` (an \
-                                existing document's title or OKG path: its own text is copied \
-                                unchanged; use this to export a document, never retype it), and \
-                                an optional short title; the file name and folder are chosen for \
-                                you. Text only: no images or other file types. Returns the saved \
-                                file's name and path.",
+                // #12832 (Dc4 UAT at 553b75d7e3): steer to two short saves.
+                "description": format!(
+                    "Save markdown as a file in this conversation's files. Give exactly one of \
+                     `content` (markdown you wrote) or `source` (an existing document's title or \
+                     OKG path: its own text is copied unchanged; use this to export a document, \
+                     never retype it), and an optional short title; the file name and folder are \
+                     chosen for you. Text only: no images or other file types. Returns the saved \
+                     file's name and path. {TWO_SAVES}"
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -390,8 +428,7 @@ impl ToolExecutor for SaveMarkdownTool {
                             "type": "string",
                             "description": "Optional short title; the file name is made from it."
                         }
-                    },
-                    "additionalProperties": false
+                    }
                 }
             }
         })
@@ -499,15 +536,21 @@ pub fn saved_names(calls: &[ToolCallRecord]) -> Vec<String> {
 /// the thread file record, so each write is logged there by name.
 /// What: typographic apostrophes are read as `'`. Every file name of any
 /// extension in a sentence after "saved", "written", "wrote" or "stored",
-/// with or without a subject, is a claim; each claimed name no
-/// `save_markdown` call of this turn wrote gets a "Not saved" note. With no
-/// file saved, a first-person "I saved" gets "No file was saved this turn".
-/// Then, when any file was saved, a [`SAVED_FILES_HEAD`] note
-/// lists each as `` `file` at `path` ``. Any other answer is unchanged.
+/// with or without a subject, is a claim. With no file saved, each paragraph
+/// holding a claim ([`claims_a_save`]) is replaced by [`NO_FILE_SAVED`], once
+/// (#12832, Dc4 UAT at 553b75d7e3: an appended note left the false claim
+/// standing). With a file saved, each claimed name no `save_markdown` call of
+/// this turn wrote gets a "Not saved" note, then a [`SAVED_FILES_HEAD`] note
+/// lists each saved file as `` `file` at `path` ``. Any other answer is
+/// unchanged.
 /// Test: `super::tests::save_markdown_tests::the_reply_names_each_saved_file_and_path`,
-/// `super::tests::save_markdown_tests::a_claimed_file_that_was_not_written_is_corrected`.
+/// `super::tests::save_markdown_tests::a_claimed_file_that_was_not_written_is_corrected`,
+/// `super::tests::save_markdown_tests::a_false_save_claim_paragraph_is_replaced_not_appended_to`.
 pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
     let saved = saved_files(calls);
+    if saved.is_empty() {
+        return replace_claims(answer);
+    }
     let mut out = answer.to_string();
     let folded = answer.replace(['\u{2019}', '\u{2018}'], "'");
     let unsaved: Vec<String> = claimed_files(&folded)
@@ -527,21 +570,50 @@ pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
             claimed = unsaved.len(),
             "ask: the reply claimed files this turn did not save"
         );
-    } else if saved.is_empty() && FIRST_PERSON_SAVE.is_match(&folded) {
-        append_note(&mut out, "No file was saved this turn.");
-        tracing::warn!("ask: the reply claimed a save this turn did not make");
     }
-    if !saved.is_empty() {
-        let list: Vec<String> = saved
-            .iter()
-            .map(|(file, path)| format!("`{file}` at `{path}`"))
-            .collect();
-        append_note(
-            &mut out,
-            &format!("{SAVED_FILES_HEAD} {}.", list.join("; ")),
-        );
-    }
+    let list: Vec<String> = saved
+        .iter()
+        .map(|(file, path)| format!("`{file}` at `{path}`"))
+        .collect();
+    append_note(
+        &mut out,
+        &format!("{SAVED_FILES_HEAD} {}.", list.join("; ")),
+    );
     out
+}
+
+/// `answer` with each paragraph claiming a save replaced by one
+/// [`NO_FILE_SAVED`]; for a turn that saved no file (#12832 crit 9).
+fn replace_claims(answer: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut replaced = 0usize;
+    for paragraph in answer.split("\n\n") {
+        if !claims_a_save(paragraph) {
+            kept.push(paragraph);
+            continue;
+        }
+        if replaced == 0 {
+            kept.push(NO_FILE_SAVED);
+        }
+        replaced += 1;
+    }
+    if replaced == 0 {
+        return answer.to_string();
+    }
+    tracing::warn!(
+        paragraphs = replaced,
+        "ask: the reply claimed a save this turn did not make; the claim was replaced"
+    );
+    kept.join("\n\n")
+}
+
+/// Whether `paragraph` says a file was saved: a first-person save, a passive
+/// save beside a [`FILE_NOUN`], or a file name after a save verb.
+fn claims_a_save(paragraph: &str) -> bool {
+    let folded = paragraph.replace(['\u{2019}', '\u{2018}'], "'");
+    FIRST_PERSON_SAVE.is_match(&folded)
+        || (PASSIVE_SAVE.is_match(&folded) && FILE_NOUN.is_match(&folded))
+        || !claimed_files(&folded).is_empty()
 }
 
 /// The base name of every file a save sentence in `text` names, first

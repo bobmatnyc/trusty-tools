@@ -83,7 +83,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use trusty_code::agent_loop::{AgentLoop, AgentLoopConfig, CompactionConfig, Transcript};
+use trusty_code::agent_loop::{
+    AgentLoop, AgentLoopConfig, AgentLoopError, CompactionConfig, Transcript,
+};
 use trusty_code::llm::InferenceAdapter;
 use trusty_code::mcp::McpToolSet;
 use trusty_code::provider::resolve_context_window;
@@ -509,8 +511,10 @@ impl AskEngine {
     /// engine-read tool gets [`live_state::read_named`] before the model runs;
     /// a named tool that is unavailable or fails ends the ask with a plain
     /// reply and no model request. #12832: a question naming a document title
-    /// gets [`writing::read_titled`] too.
+    /// gets [`writing::read_titled`] too. A loop timeout logs
+    /// [`timeout_log_line`] (#12832).
     /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,
+    /// `tests::engine_tests::a_timed_out_ask_logs_one_line_with_rounds_and_calls`,
     /// `tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
     /// `tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`.
     async fn run_turns(
@@ -572,7 +576,25 @@ impl AskEngine {
             .with_cancel_flag(cancel)
             // #12453 M22: the same thread id an Architect handoff carries.
             .with_session_id(crate::handoff::architect::ask_thread_id(self.home.id()));
-        let output = agent.run_with_transcript(&mut transcript, question).await?;
+        // #12832 (Dc4 UAT at 553b75d7e3): a timed-out ask logs one line.
+        let rounds_before = assistant_rounds(&transcript);
+        let started = tokio::time::Instant::now();
+        let output = match agent.run_with_transcript(&mut transcript, question).await {
+            Ok(output) => output,
+            Err(error) => {
+                if matches!(error, AgentLoopError::Timeout { .. }) {
+                    let rounds = assistant_rounds(&transcript).saturating_sub(rounds_before);
+                    let line = timeout_log_line(
+                        self.home.id(),
+                        started.elapsed(),
+                        rounds,
+                        calls.snapshot().len(),
+                    );
+                    tracing::warn!("{line}");
+                }
+                return Err(error.into());
+            }
+        };
         let calls = calls.snapshot();
         // #12830: a run shows whether any tool was used, zero included.
         tracing::info!("ask: tool calls={}", calls.len());
@@ -690,6 +712,30 @@ pub fn ask_log_line(
     format!("ask: instance={instance} kind={kind} model={model}")
 }
 
+/// The warn line a timed-out ask logs: instance, elapsed time, model rounds
+/// completed and tool calls made (#12832, Dc4 UAT at 553b75d7e3). No content.
+/// Test: `tests::engine_tests::a_timed_out_ask_logs_one_line_with_rounds_and_calls`.
+pub fn timeout_log_line(
+    instance: &crate::assistants::AssistantInstanceId,
+    elapsed: std::time::Duration,
+    rounds: usize,
+    tool_calls: usize,
+) -> String {
+    format!(
+        "ask: timed out instance={instance} elapsed_ms={} rounds={rounds} tool_calls={tool_calls}",
+        elapsed.as_millis()
+    )
+}
+
+/// The assistant messages in `transcript`: one per model round.
+fn assistant_rounds(transcript: &Transcript) -> usize {
+    transcript
+        .messages()
+        .iter()
+        .filter(|m| m.role == "assistant")
+        .count()
+}
+
 /// The system prompt: the instance's instructions, then a note naming its
 /// primary OKG and the read-only tool scope. #12453 M22: it steers coding
 /// requests to the Architect. #12832: the reply says the request is proposed
@@ -697,10 +743,11 @@ pub fn ask_log_line(
 /// #12830: it says replayed turns are not live state and a live-state answer
 /// needs a tool call in this turn. #12832: it names `save_markdown`, the one
 /// write, and when to use it; criterion 7: a document is exported by
-/// `source`, never retyped.
+/// `source`, never retyped; Dc4: two short saves ([`save_markdown::TWO_SAVES`]).
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
 /// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`,
-/// `tests::save_markdown_tests::the_system_prompt_says_when_to_save_markdown`.
+/// `tests::save_markdown_tests::the_system_prompt_says_when_to_save_markdown`,
+/// `tests::save_markdown_tests::the_prompt_and_tool_steer_to_two_short_saves`.
 pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
     let id = home.id();
     format!(
@@ -710,7 +757,7 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          Your tools are read-only: you cannot run commands, change files or send messages. \
          The one exception is `{SAVE_MARKDOWN_TOOL_NAME}`: when the user asks you to write, \
          draft or save a document, save it with that tool (markdown text only, never a \
-         filesystem path) and name the saved file in your reply. To export or save an existing \
+         filesystem path) and name the saved file in your reply. {two_saves} To export or save an existing \
          document, pass its title or OKG path as `source`: the tool copies the document's own \
          text. Never retype or paraphrase a document into `content`; `content` is only for \
          text you wrote.\n\
@@ -724,6 +771,8 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          a tool reads (tasks, messages, files, calendars), call that tool in this turn and quote \
          only what it returns; if you cannot call it, say you cannot read live state.\n",
         instructions = instructions.trim_end(),
+        // #12832 (Dc4 UAT at 553b75d7e3): two short saves, a save before a claim.
+        two_saves = save_markdown::TWO_SAVES,
         okg = home.okg_dir().display(),
         index = own_index_id(id),
     )

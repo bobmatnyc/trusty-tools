@@ -7,7 +7,8 @@ Added
   (`<title slug>.md`) and places it in `<home>/attachments/<thread>/`. It is
   the only write on the read-only ask path. It saves text only: binary data,
   images (including SVG markup anywhere in the text), other file types and
-  files over 256 KiB are refused. A `path` argument is refused. One ask saves
+  files over 256 KiB are refused. Any argument other than `content`, `source`
+  and `title` (such as `path` or `filename`) is ignored and never used. One ask saves
   at most 8 files; a ninth save is refused. Each write goes to a temp file
   that is renamed into place, never through a symlink and never over an
   existing file; a save that fails on a corrupt manifest leaves no file
@@ -34,3 +35,13 @@ Added
   document's OKG path and its Notebook link, when it has one, followed by the
   document's bytes unchanged; a `content` file starts with a line saying the
   assistant wrote it.
+- A reply that says files were saved, stored or delivered when no
+  `save_markdown` call of the ask succeeded has each such paragraph replaced
+  by "No file was saved this turn." The false claim is no longer left in
+  place with a note after it. A claim that matches a real save is unchanged.
+- An ask that hits its timeout logs one warning line with the instance, the
+  elapsed time, the model rounds completed and the tool calls made, and no
+  content.
+- The system prompt and the `save_markdown` description ask the model to save
+  an article and its teaser as two separate short saves, and to save before
+  it says any file was saved.

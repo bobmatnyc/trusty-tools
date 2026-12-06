@@ -26,6 +26,8 @@ use crate::handoff::architect::ask_thread_id;
 
 const ARTICLE: &str = "# The Blue Shelf\n\nAn article with the author's saved edit.\n";
 const TEASER: &str = "A shelf, a letter, and a summer that would not end.\n";
+/// `save_markdown::NO_FILE_SAVED`, spelled out so a pre-fix build compiles.
+const NO_FILE: &str = "No file was saved this turn.";
 
 /// Why: #12832 criteria 7–9 — a writing ask saves its article and teaser
 /// into its own thread store; listing returns those files, each reads back by
@@ -109,30 +111,49 @@ async fn a_thread_ask_saves_into_that_threads_store() {
     assert!(reply.contains("`teaser.md`"), "{reply}");
 }
 
-/// Why: #12832 — the model cannot choose a path: a `path` or `file_name`
-/// argument is refused and nothing is written; a hostile title stays a plain
-/// name in the thread's folder; an image is refused.
+/// Why: #12832 (Dc4 UAT at 553b75d7e3) — the model added `filename`, the
+/// loop's argument check refused the call before dispatch, and nothing was
+/// saved. Through the ask loop, a save with an unknown key saves, and the key
+/// is never a path: each file lands in the thread's folder under its title.
+#[tokio::test]
+async fn an_unknown_key_is_ignored_and_never_a_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let outside = tmp.path().join("outside");
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(
+            SAVE_MARKDOWN_TOOL_NAME,
+            json!({ "content": ARTICLE, "title": "article", "filename": outside.join("a.md") }),
+        ),
+        tool_call(
+            SAVE_MARKDOWN_TOOL_NAME,
+            json!({ "content": TEASER, "title": "teaser", "path": outside.join("t.md") }),
+        ),
+        text("Here are your article and teaser."),
+    ]));
+    let answer = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .ask("write the article and teaser and deliver them")
+        .await
+        .unwrap();
+
+    let session = ask_thread_id(home.id());
+    let dir = home.attachments_dir().join(&session);
+    let listed = AttachmentStore::for_home(&home).list(&session).unwrap();
+    let paths: Vec<_> = listed.iter().map(|r| r.stored_path.clone()).collect();
+    assert_eq!(paths, [dir.join("article.md"), dir.join("teaser.md")]);
+    assert!(!outside.exists(), "an unknown key was used as a path");
+    assert!(answer.contains(SAVED_FILES_HEAD), "{answer}");
+    assert!(!answer.contains(NO_FILE), "{answer}");
+}
+
+/// Why: #12832 — the model cannot choose a path: a hostile title stays a
+/// plain name in the thread's folder; an image is refused.
 #[tokio::test]
 async fn the_tool_refuses_a_model_chosen_path_and_an_image() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let tool = SaveMarkdownTool::new(&home, "thr_00000000000000aa");
-    for extra in [
-        json!({ "path": "/tmp/x.md" }),
-        json!({ "file_name": "../x.md" }),
-    ] {
-        let mut args = json!({ "content": "# x\n" });
-        args.as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        let result = tool.execute(args).await;
-        assert!(result.is_error(), "{}", result.content());
-        assert!(
-            result.content().contains("is not accepted"),
-            "{}",
-            result.content()
-        );
-    }
     let image = json!({ "content": "![a](data:image/png;base64,iVBORw0KGgo=)" });
     assert!(tool.execute(image).await.is_error());
     assert!(!home.attachments_dir().join("thr_00000000000000aa").exists());
@@ -233,17 +254,15 @@ fn the_reply_names_each_saved_file_and_path() {
 /// write.
 #[test]
 fn a_claimed_file_that_was_not_written_is_corrected() {
+    // #12832 (Dc4 UAT at 553b75d7e3): with no save, the claim is replaced.
     let out = settle_files("I saved the teaser to `teaser.md`.", &[]);
-    assert!(
-        out.ends_with("Not saved: `teaser.md`. No such file was written this turn."),
-        "{out}"
-    );
+    assert_eq!(out, NO_FILE);
     let out = settle_files("I've saved it for you.", &[]);
-    assert!(out.ends_with("No file was saved this turn."), "{out}");
+    assert_eq!(out, NO_FILE);
     let mut failed = saved("article.md", "/p/article.md");
     failed.ok = false;
     let out = settle_files("The article has been saved as article.md.", &[failed]);
-    assert!(out.contains("Not saved: `article.md`"), "{out}");
+    assert_eq!(out, NO_FILE);
     // A real save is not corrected.
     let calls = [saved("article.md", "/p/article.md")];
     let out = settle_files("I saved it to article.md.", &calls);
@@ -251,9 +270,9 @@ fn a_claimed_file_that_was_not_written_is_corrected() {
 
     // Code-critic round: a typographic apostrophe, no save made.
     let out = settle_files("I\u{2019}ve saved the teaser to teaser.md.", &[]);
-    assert!(out.contains("Not saved: `teaser.md`"), "{out}");
+    assert_eq!(out, NO_FILE);
     let out = settle_files("I\u{2019}ve saved it for you.", &[]);
-    assert!(out.ends_with("No file was saved this turn."), "{out}");
+    assert_eq!(out, NO_FILE);
     // A non-.md claim next to a real save.
     let out = settle_files(
         "I saved the article to article.md and the hero image to hero.png.",
@@ -263,7 +282,59 @@ fn a_claimed_file_that_was_not_written_is_corrected() {
     assert!(!out.contains("`article.md`. No such"), "{out}");
     // No subject.
     let out = settle_files("Here it is, saved as draft.md.", &[]);
-    assert!(out.contains("Not saved: `draft.md`"), "{out}");
+    assert_eq!(out, NO_FILE);
+}
+
+/// Why: #12832 criterion 9 (Dc4 UAT at 553b75d7e3) — with no save made, the
+/// reply said "I have saved the article and teaser" and kept saying it, with
+/// "No file was saved" appended. Each claim paragraph is replaced by one
+/// plain statement; the other paragraphs, and an article's own "delivered",
+/// stay as written.
+#[test]
+fn a_false_save_claim_paragraph_is_replaced_not_appended_to() {
+    let reply = "Here is the article.\n\n\
+                 The letter was delivered at noon.\n\n\
+                 I saved the article and the teaser. Open them below.\n\n\
+                 - article.md\n\n\
+                 Both files have been saved to this conversation.\n\n\
+                 thread-name: Lantern";
+    let out = settle_files(reply, &[]);
+    assert_eq!(
+        out,
+        format!(
+            "Here is the article.\n\n\
+             The letter was delivered at noon.\n\n\
+             {NO_FILE}\n\n\
+             - article.md\n\n\
+             thread-name: Lantern"
+        )
+    );
+    // A claim matching a real save is not touched.
+    let calls = [saved("article.md", "/p/article.md")];
+    let out = settle_files("I saved the article and the teaser.", &calls);
+    assert!(
+        out.starts_with("I saved the article and the teaser."),
+        "{out}"
+    );
+    assert!(!out.contains(NO_FILE), "{out}");
+}
+
+/// Why: #12832 (Dc4 UAT at 553b75d7e3) — one long save ran out the ask's
+/// time. The prompt and the tool description steer to two short saves, and
+/// to a save before any claim.
+#[test]
+fn the_prompt_and_tool_steer_to_two_short_saves() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let steer = "Save an article and its teaser as two separate `save_markdown` calls, each short.";
+    let before = "Call `save_markdown` before you say any file was saved";
+    let prompt = system_prompt(&home, "x");
+    let tool = SaveMarkdownTool::new(&home, "thr_00000000000000aa").schema();
+    let description = tool["function"]["description"].as_str().unwrap_or_default();
+    for text in [prompt.as_str(), description] {
+        assert!(text.contains(steer), "{text}");
+        assert!(text.contains(before), "{text}");
+    }
 }
 
 /// Why: #12832 — at most `MAX_ATTACHMENTS_PER_TURN` saves per ask; the next
