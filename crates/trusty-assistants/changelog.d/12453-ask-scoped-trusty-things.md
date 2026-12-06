@@ -1,0 +1,3 @@
+Security
+- `ta ask` offers the `trusty-things` connector's nine read tools only to an instance whose own `[mcp]` table defines it; a global entry reaches no instance, and any other `trusty-things` tool is refused. An instance whose MCP scope cannot be resolved (a malformed `[mcp]` table, an unparsable global server file, no shared file path, a scoped file that cannot be written) now has its ask refused with an error instead of running on the global servers or with no MCP tools. An instance with no `[mcp]` table is unchanged (#12453).
+- The refusal names the file and the parse position only; it never quotes a line of the servers file or a value from the `[mcp]` table, so no `env` or `headers` value reaches the ask error or a thread's `failed` record (#12453).
