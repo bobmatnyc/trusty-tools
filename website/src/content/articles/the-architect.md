@@ -4,18 +4,14 @@ slug: the-architect
 summary: "The Architect is an AI session that represents you across your project sessions, carries your decisions into them, and checks the results."
 kind: feature
 status: draft
-hero: S1-decisions-list.png
-hero_alt: "The Architect dashboard's list of open decisions waiting on you"
+hero: S3-goals-directed.png
+hero_alt: "The Architect dashboard's directed goals in rank order, each with a progress bar"
 author: Bob
 ---
 
 I asked the Architect that coordinates my projects to review how well memory was working. It sent out a read-only investigation. The review found old session summaries outranking recent decisions, and test messages sitting in live project memory. The Architect checked those findings against the stored records and separated the new problems from work already on the roadmap. Then it brought me a recommendation.
 
 I approved it. The Architect passed my decision to the project manager responsible (the agent that runs delivery for one project), confirmed that the new issues existed, and queued the most urgent one for the next free builder, the coding agent that does the implementation. I had asked one broad question. I never had to carry the answer from one session to another.
-
-![The open decisions list in the Architect dashboard](S1-decisions-list.png)
-
-*The open decisions: each row is a call waiting on you, tagged with the project it belongs to. The decision titles and project names shown are sample text.*
 
 ## Why It Matters
 
