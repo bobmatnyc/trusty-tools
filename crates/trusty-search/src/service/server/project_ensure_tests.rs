@@ -204,6 +204,55 @@ async fn a_taken_basename_falls_back_to_the_registry_id() {
     );
 }
 
+/// #12813 criterion 1, trusty-code first: `search.project.ensure` adopts the
+/// path-digest index trusty-code registered for a root whose basename names
+/// another tree.
+///
+/// Why: trusty-code's client cannot compute the registry id, so for a taken
+/// basename it registers `derive_checkout_index_id`. tm's later ensure must
+/// answer that index, not create its registry-id index over the same root.
+/// What: on the real `search.index.create` and `search.project.ensure`
+/// handlers, `svc12813` is registered at tree A; trusty-code's basename create at
+/// tree B is refused and its digest create lands. The ensure for B must return
+/// the digest id with `created: false`, and the registry holds two indexes.
+/// The basename is unique to this test: index stores are keyed by id, so a
+/// parallel test registering `app` would contend for the same store.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn ensure_adopts_the_digest_index_trusty_code_registered_first() {
+    use crate::service::rpc::writes::{self, METHOD_INDEX_CREATE};
+    let fx = fixture().await;
+    let router = writes::register(
+        project_ensure::register(RpcRouter::new(), &fx.state),
+        &fx.state,
+    );
+    let (_g1, _, a) = root_with_child("ts-12813-a-", "svc12813");
+    let (_g2, _, b) = root_with_child("ts-12813-b-", "svc12813");
+    rpc_ok(
+        &router,
+        METHOD_PROJECT_ENSURE,
+        params("o/svc", "svc12813", &a),
+    )
+    .await;
+    // trusty-code's path: the basename create is refused, the digest lands.
+    let taken = serde_json::json!({ "id": "svc12813", "root_path": b });
+    rpc_err(&router, METHOD_INDEX_CREATE, taken).await;
+    let digest = trusty_common::derive_checkout_index_id(&b).expect("a basename");
+    let create = serde_json::json!({ "id": digest, "root_path": b });
+    rpc_ok(&router, METHOD_INDEX_CREATE, create).await;
+
+    let out = rpc_ok(
+        &router,
+        METHOD_PROJECT_ENSURE,
+        params("p/svc", "svc12813", &b),
+    )
+    .await;
+    assert_eq!(out["index_id"], digest.as_str(), "{out}");
+    assert_eq!(out["created"], false, "{out}");
+    assert_eq!(fx.state.registry.list().len(), 2, "no second index for B");
+}
+
 /// Why: a malformed request registers nothing and says why.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread")]
