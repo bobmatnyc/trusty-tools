@@ -38,7 +38,7 @@ origins to the POST check; ``--label`` is a build label for the page header.
 - ``GET|POST <prefix>/clips``, ``POST <prefix>/briefs`` and
   ``POST <prefix>/briefs/<id>/share``: see ``workspace.py``. Share answers a
   preview only; nothing is sent.
-- ``GET <prefix>/briefs``, ``<prefix>/briefs/<id>``, ``<prefix>/tasks``, the brief page: ``drawer_routes.py``.
+- ``GET <prefix>/briefs``, ``<prefix>/briefs/<id>``, ``<prefix>/tasks``, ``<prefix>/plans``, the brief page: ``drawer_routes.py``.
 - ``GET /api/docs/roots|list|read``, read-only, under ``--doc-root`` folders only: ``doc_routes.py``.
 - ``GET /docs``, ``GET /api/docs/blocks|recent``, ``POST /api/docs/create|block|append|undo|ask``: ``doc_write_routes.py``.
 - ``GET /api/threads``, ``<prefix>/projects``, ``POST <prefix>/threads/<id>/project``: ``thread_routes.py`` (#12617).
