@@ -806,6 +806,98 @@ fn a_handle_opened_mid_op_writes_once_the_op_completes() {
     );
 }
 
+/// The op IDs `b` holds as pending marks, in order.
+fn marked(b: &Bundle) -> Vec<String> {
+    b.conflicts.iter().map(|(op, _)| op.clone()).collect()
+}
+
+/// Why: #12586 — `write_lock` decides from the journal which marks to drop;
+/// a journal it cannot read must refuse the write, never drop a mark.
+/// What: a reader opens mid-op of a writer that completes; the journal is
+/// then a directory, so reading it fails. The put fails with that I/O error
+/// and the mark stays; with the journal back, the put goes through.
+/// Test: self-contained.
+#[test]
+fn an_unreadable_journal_refuses_the_write_and_keeps_the_mark() {
+    let (_t, root) = fresh();
+    let mut b = reader_opened_mid_op(&root, false);
+    let before = marked(&b);
+    assert_eq!(before.len(), 1, "{before:?}");
+    // #12586: `read_ops` reads through no I/O seam, so a directory in the
+    // journal's place stands in for a journal that cannot be read.
+    let journal = root.join(super::JOURNAL_REL);
+    let aside = root.join("journal.jsonl.aside");
+    std::fs::rename(&journal, &aside).unwrap();
+    std::fs::create_dir(&journal).unwrap();
+    let got = put_b(&mut b);
+    assert!(
+        matches!(&got, Err(OkfError::Io { path, .. }) if path.ends_with(super::JOURNAL_REL)),
+        "unreadable journal: {got:?}"
+    );
+    assert_eq!(marked(&b), before, "a mark dropped on a failed read");
+
+    std::fs::remove_dir(&journal).unwrap();
+    std::fs::rename(&aside, &journal).unwrap();
+    let got = put_b(&mut b);
+    assert!(got.is_ok(), "readable journal: {got:?}");
+}
+
+/// Why: #12586 — a torn or malformed completion line is not a completion
+/// (§4.11 "Torn or missing intent"), so the pending op still refuses writes.
+/// What: a reader opens mid-op of a writer that crashes at `step-1`; a
+/// damaged completion line for that op is appended to the journal, then the
+/// reader puts `b`. Once for a torn line, once for an unknown direction.
+/// Test: self-contained.
+#[test]
+fn a_torn_completion_line_does_not_drop_the_mark() {
+    for line in [
+        "{\"rec\":\"complete\",\"op\":\"OP\"",
+        "{\"rec\":\"complete\",\"op\":\"OP\",\"direction\":\"sideways\"}\n",
+    ] {
+        let (_t, root) = fresh();
+        let mut b = reader_opened_mid_op(&root, true);
+        let op = marked(&b).pop().expect("the crashed op is marked");
+        let journal = root.join(super::JOURNAL_REL);
+        let mut text = std::fs::read_to_string(&journal).unwrap();
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&line.replace("OP", &op));
+        std::fs::write(&journal, text).unwrap();
+        let got = put_b(&mut b);
+        assert!(
+            matches!(&got, Err(OkfError::RecoveryPending { op_id, .. }) if *op_id == op),
+            "{line}: {got:?}"
+        );
+        assert_eq!(marked(&b), vec![op], "{line}");
+    }
+}
+
+/// Why: #12586 — with two pending marks, `write_lock` drops only the one the
+/// journal shows complete; the other still refuses the write (§4.11 rule 2).
+/// What: a reader opens mid-op of a `put` that completes, then a `move`
+/// crashes at `intent` and the reader scans the journal again, so it holds
+/// both marks. Its put of `b` shares `log.md` with the move.
+/// Test: self-contained.
+#[test]
+fn of_two_marks_only_the_completed_op_is_dropped() {
+    let (_t, root) = fresh();
+    let mut b = reader_opened_mid_op(&root, false);
+    crash_at(&root, op_move, "intent");
+    let moved = pending_op(&root);
+    crate::bundle::recover::scan_interrupted(&mut b).unwrap();
+    let both = marked(&b);
+    assert_eq!(both.len(), 2, "{both:?}");
+    assert_eq!(both[1], moved, "{both:?}");
+
+    let got = put_b(&mut b);
+    assert!(
+        matches!(&got, Err(OkfError::RecoveryPending { op_id, .. }) if *op_id == moved),
+        "{got:?}"
+    );
+    assert_eq!(marked(&b), vec![moved]);
+}
+
 /// Why: r2 #5 — a read error in the pre-image check after earlier steps
 /// rolls the operation back instead of leaving it half done.
 /// What: the first read of `a.md` during a content put fails.
