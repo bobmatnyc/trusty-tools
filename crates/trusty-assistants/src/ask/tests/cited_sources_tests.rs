@@ -8,7 +8,8 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
-use crate::ask::cited_sources::{check, conversation_note};
+use crate::ask::cited_sources::{check, checked, conversation_note};
+use crate::ask::live_state::ToolCallRecord;
 use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME, TurnLog, TurnRecord};
 use crate::assistants::AssistantHome;
 
@@ -23,7 +24,7 @@ const CORRECTION: &str = "Correction: use this newer April ledger addendum for t
                           24 sites: 1056 test credits. Revise the brief.";
 
 /// An instance whose OKG holds one ledger and whose turn log holds the first
-/// brief, as the uat-cto home did before the correction.
+/// brief, as the CTO fixture home did before the correction.
 fn ledger_home(tmp: &tempfile::TempDir) -> AssistantHome {
     let home = instance(tmp);
     let sources = home.okg_dir().join("sources");
@@ -247,5 +248,49 @@ fn a_path_inside_a_longer_path_read_by_a_tool_is_not_real() {
     assert_eq!(
         check(answer, &home, &read),
         format!("See {}.", conversation_note("sources/addendum.md"))
+    );
+}
+
+// #12831 review round 2: a failed call of a registered tool is not evidence.
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_registered_tool_error_that_echoes_the_path_does_not_make_it_real() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let failed =
+        format!(r#""content":[{{"type":"text","text":"no such file {MISSING}"}}],"isError":true"#);
+    let (toml, _calls) = super::live_state_tests::fixture_with(tmp.path(), Some(&failed));
+    let reply = format!("44 per site.\n\nSource: [addendum]({MISSING})");
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call("mcp__gworkspace__list_tasks", json!({})),
+        text(&reply),
+    ]));
+    let engine = super::live_state_tests::ready(&home, &llm, &toml).await;
+    let answer = engine.ask(CORRECTION).await.expect("ask");
+
+    assert!(!answer.contains(&format!("]({MISSING})")), "{answer}");
+    assert!(answer.contains(&conversation_note(MISSING)), "{answer}");
+}
+
+#[test]
+fn a_failed_call_is_not_evidence_but_a_successful_one_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let call = |ok: bool| ToolCallRecord {
+        name: "mcp__fixture__read".into(),
+        server: "fixture".into(),
+        ok,
+        text: format!("no such file {MISSING}"),
+    };
+    let answer = format!("Source: [addendum]({MISSING})");
+
+    assert_eq!(
+        checked(&answer, &home, "Revise the brief.", &[call(false)]),
+        format!("Source: {}", conversation_note(MISSING))
+    );
+    assert_eq!(
+        checked(&answer, &home, "Revise the brief.", &[call(true)]),
+        answer
     );
 }
