@@ -146,10 +146,10 @@ pub(crate) fn resolve_credential(
 /// owner has not signed this account in" from "the store could not answer".
 /// [`resolve_credential`] flattens both into one string.
 /// What: confines the reference as [`validate_credential_ref`] does, then asks
-/// the same authority. `Missing` is `Ok(false)`; a resolved value is dropped at
-/// once and answers `Ok(true)`; every other authority answer is an `Err`, never
-/// a quiet `Ok(false)`.
-/// Test: `credential_presence_tells_missing_from_present`.
+/// the same authority. A resolved value is dropped at once and answers
+/// `Ok(true)`; `Missing` is `Ok(false)`; any other authority error is an `Err`.
+/// Test: `credential_presence_tells_missing_from_present`,
+/// `the_host_probe_never_reads_a_failed_store_as_signed_in`.
 pub(crate) fn credential_present(
     reference: &str,
     allowed: &[&'static str],
@@ -161,6 +161,8 @@ pub(crate) fn credential_present(
     })?;
     match trusty_common::credentials::authority::resolve(&parsed, &principal(), &Scope::write()) {
         Ok(_value) => Ok(true),
+        // #12453: `KeyStore::get` answers `None` for a keystore it cannot read
+        // too, so an unreadable Slack/Telegram keystore lands here as `Ok(false)`.
         Err(trusty_common::credentials::CredentialError::Missing { .. }) => Ok(false),
         Err(e) => Err(ChannelError::Credential(e.to_string())),
     }

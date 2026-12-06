@@ -26,7 +26,8 @@
 use crate::operations::agent_channels::Binding;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 /// One provider account an assistant is bound to.
 ///
@@ -123,16 +124,39 @@ pub trait SignInProbe: Send + Sync {
 }
 
 /// The probe over this host's real stores. Reads only; never signs in.
+///
+/// Test: `the_host_probe_never_reads_a_failed_store_as_signed_in`.
 pub struct HostProbe;
+
+/// Read the gworkspace user store strictly; a missing file holds no account.
+///
+/// Why: `TokenStorage::load` serves an unreadable or unparseable user store
+/// as empty, which would show `sign_in_needed` for a store that cannot answer.
+/// What: the parse `trusty-gworkspace` applies to the file, with every
+/// failure an `Err` naming its cause.
+/// Test: `the_host_probe_never_reads_a_failed_store_as_signed_in`.
+fn check_account_store(path: &Path) -> Result<(), &'static str> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("the account store could not be read"),
+    };
+    serde_json::from_str::<HashMap<String, trusty_gworkspace::api::auth::StoredToken>>(&raw)
+        .map(|_| ())
+        .map_err(|_| "the account store could not be parsed")
+}
 
 impl SignInProbe for HostProbe {
     fn signed_in(&self, check: &SignInCheck<'_>) -> Result<bool, &'static str> {
         match check {
             SignInCheck::AccountStore { identity } => {
-                let client = trusty_gworkspace::api::client::BaseClient::new()
-                    .map_err(|_| "the account store could not be opened")?;
-                let accounts = client
-                    .storage()
+                // #12453: the user-store path `TokenStorage::new` reads.
+                let user_store = dirs::home_dir()
+                    .unwrap_or_else(|| PathBuf::from("."))
+                    .join(".gworkspace-mcp")
+                    .join("tokens.json");
+                check_account_store(&user_store)?;
+                let accounts = trusty_gworkspace::api::auth::TokenStorage::new()
                     .list_accounts()
                     .map_err(|_| "the account store could not be read")?;
                 Ok(accounts
@@ -177,19 +201,20 @@ struct TabledOut<'a> {
 /// Why: an existing file is a bare array and must load unchanged; a file the
 /// owner added accounts to is an object.
 /// What: an array is the bindings with no accounts table. An object must hold
-/// only `bindings` and `accounts`. Anything else is an error, never an empty
-/// file.
+/// only `bindings` and `accounts`. Anything else, a duplicated key included,
+/// is an error, never an empty file.
 /// Test: `a_legacy_array_file_loads_with_no_accounts_table`,
-/// `a_tabled_file_round_trips_its_accounts`.
+/// `a_tabled_file_round_trips_its_accounts`,
+/// `a_duplicated_key_is_a_parse_error`.
 pub(crate) fn parse_file(raw: &str) -> Result<ChannelsFile, serde_json::Error> {
-    let value: Value = serde_json::from_str(raw)?;
-    if value.is_array() {
+    // #12453: typed parse from the text; a `Value` pass keeps a duplicate key.
+    if raw.trim_start().starts_with('[') {
         return Ok(ChannelsFile {
-            bindings: serde_json::from_value(value)?,
+            bindings: serde_json::from_str(raw)?,
             accounts: None,
         });
     }
-    let tabled: TabledIn = serde_json::from_value(value)?;
+    let tabled: TabledIn = serde_json::from_str(raw)?;
     Ok(ChannelsFile {
         bindings: tabled.bindings,
         accounts: tabled.accounts,
@@ -356,7 +381,8 @@ async fn load_accounts(
 /// [`resolve_in`]. It never prompts, never signs in, and never holds a
 /// credential value.
 /// Test: `an_identity_bound_only_to_another_assistant_is_refused_unprobed`,
-/// `an_unreadable_or_malformed_file_refuses`.
+/// `an_unreadable_or_malformed_file_refuses`,
+/// `a_path_shaped_assistant_name_cannot_read_another_file`.
 pub async fn resolve_for_event(
     dirs: &[PathBuf],
     assistant: &str,
@@ -376,7 +402,8 @@ pub async fn resolve_for_event(
 /// (`signed_in`, `sign_in_needed` or `unavailable`) and `cause` (null when
 /// signed in). No credential reference and no value is rendered. No table
 /// renders an empty list.
-/// Test: `the_view_reports_each_state_and_never_a_credential`.
+/// Test: `the_view_reports_each_state_and_never_a_credential`,
+/// `the_view_reports_a_doubly_bound_identity_unavailable`.
 pub fn accounts_view(accounts: Option<&[AccountEntry]>, probe: &dyn SignInProbe) -> Value {
     let Some(accounts) = accounts else {
         return json!([]);

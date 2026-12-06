@@ -203,6 +203,37 @@ async fn an_unreadable_or_malformed_file_refuses() {
     assert_eq!(probe.calls(), 0);
 }
 
+/// D: a path-shaped name cannot reach a channels file outside the dirs.
+///
+/// Why: `inner/../other/beta.toml` is a real manifest, so only the name guard
+/// stops `../other/beta` from resolving the signed-in account beside it.
+#[tokio::test]
+async fn a_path_shaped_assistant_name_cannot_read_another_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inner = dir.path().join("inner");
+    let other = dir.path().join("other");
+    for sub in [&inner, &other] {
+        std::fs::create_dir(sub).expect("dir");
+    }
+    std::fs::write(other.join("beta.toml"), "[agent]\nname='beta'\n").expect("manifest");
+    std::fs::write(
+        other.join("beta.channels.json"),
+        tabled(&[slack("beta-team")]),
+    )
+    .expect("channels");
+    let dirs = vec![inner];
+    let probe = FakeProbe::new(Ok(true));
+    assert_eq!(
+        resolve_for_event(&dirs, "../other/beta", "slack", "beta-team", &probe).await,
+        Err(AccountError::UnknownAssistant("../other/beta".into()))
+    );
+    assert_eq!(
+        probe.calls(),
+        0,
+        "the other file's account was never probed"
+    );
+}
+
 /// D: every misconfigured row refuses before any store is read.
 #[test]
 fn a_misconfigured_entry_refuses_before_any_lookup() {
@@ -381,6 +412,29 @@ fn the_view_reports_each_state_and_never_a_credential() {
     assert_eq!(accounts_view(None, &ByIdentity), json!([]));
 }
 
+/// F: a doubly bound identity shows unavailable on both rows, unprobed.
+#[test]
+fn the_view_reports_a_doubly_bound_identity_unavailable() {
+    let probe = FakeProbe::new(Ok(true));
+    let rows = [
+        slack("alpha-team"),
+        slack("alpha-team"),
+        slack("alpha-solo"),
+    ];
+    let view = accounts_view(Some(&rows[..]), &probe);
+    for row in &view.as_array().expect("rows")[..2] {
+        assert_eq!(row["state"], "unavailable", "{view}");
+        assert!(
+            row["cause"]
+                .as_str()
+                .is_some_and(|cause| cause.contains("bound more than once")),
+            "{view}"
+        );
+    }
+    assert_eq!(view[2]["state"], "signed_in", "{view}");
+    assert_eq!(probe.calls(), 1, "only the singly bound row is probed");
+}
+
 /// E: a legacy array parses with no table and renders back byte-for-byte.
 #[test]
 fn a_legacy_array_file_loads_with_no_accounts_table() {
@@ -397,6 +451,38 @@ fn a_legacy_array_file_loads_with_no_accounts_table() {
         assert!(
             parse_file(bad).is_err(),
             "{bad} must not read as an empty file"
+        );
+    }
+}
+
+/// E: a duplicated key is a parse error in either shape (#12453).
+///
+/// Why: a last-wins parse would load the file and the next save would drop the
+/// shadowed value. Each clean twin parses, so only the duplicate is at fault.
+#[test]
+fn a_duplicated_key_is_a_parse_error() {
+    let account = r#"{"provider":"slack","identity":"alpha-team"}"#;
+    let row = r#""name":"Mail","provider":"gworkspace","target":"label:INBOX""#;
+    let cases = [
+        (
+            format!(r#"{{"accounts":[{account}],"bindings":[],"accounts":[]}}"#),
+            format!(r#"{{"accounts":[{account}],"bindings":[]}}"#),
+        ),
+        (
+            format!(r#"[{{"id":"mail","id":"other",{row}}}]"#),
+            format!(r#"[{{"id":"mail",{row}}}]"#),
+        ),
+        (
+            r#"{"accounts":[{"provider":"slack","identity":"alpha-team","identity":"beta-team"}]}"#
+                .to_string(),
+            format!(r#"{{"accounts":[{account}]}}"#),
+        ),
+    ];
+    for (duplicated, clean) in &cases {
+        assert!(parse_file(clean).is_ok(), "{clean} must load");
+        assert!(
+            parse_file(duplicated).is_err(),
+            "{duplicated} must not load"
         );
     }
 }
@@ -430,4 +516,47 @@ fn credential_presence_tells_missing_from_present() {
         Some(false)
     );
     assert!(crate::channels::credentials::credential_present("github", slack, "SLACK_").is_err());
+}
+
+/// D: the real host probe answers a failed store with `Err`, never signed in.
+///
+/// Why: every other test uses a fake probe. This one drives `HostProbe` over a
+/// sandboxed `$HOME`, so a failure arm that fell open would fail an assert.
+#[test]
+#[serial_test::serial]
+fn the_host_probe_never_reads_a_failed_store_as_signed_in() {
+    let _home_guard = crate::test_env::lock_home();
+    let mut sandbox = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    sandbox.set("SLACK_APP_TOKEN", "xapp-12453-not-a-real-token");
+    let credential = |reference: &'static str| SignInCheck::Credential {
+        reference,
+        allowed: crate::channels::slack::SLACK_CREDENTIALS,
+        env_prefix: "SLACK_",
+    };
+    assert_eq!(HostProbe.signed_in(&credential("slack-app")), Ok(true));
+    assert_eq!(HostProbe.signed_in(&credential("slack-user")), Ok(false));
+    assert_eq!(
+        HostProbe.signed_in(&credential("github")),
+        Err("the credential store could not answer for this account")
+    );
+    let mailbox = SignInCheck::AccountStore {
+        identity: "fixture-mail",
+    };
+    assert_eq!(HostProbe.signed_in(&mailbox), Ok(false), "no store file");
+    let store_dir = sandbox.home().join(".gworkspace-mcp");
+    std::fs::create_dir_all(&store_dir).expect("store dir");
+    let store = store_dir.join("tokens.json");
+    std::fs::write(&store, "{}").expect("empty store");
+    assert_eq!(HostProbe.signed_in(&mailbox), Ok(false), "no such profile");
+    std::fs::write(&store, "{not json").expect("corrupt store");
+    assert_eq!(
+        HostProbe.signed_in(&mailbox),
+        Err("the account store could not be parsed")
+    );
+    std::fs::remove_file(&store).expect("remove");
+    std::fs::create_dir(&store).expect("a directory where the store belongs");
+    assert_eq!(
+        HostProbe.signed_in(&mailbox),
+        Err("the account store could not be read")
+    );
 }
