@@ -331,9 +331,9 @@ async fn quarantined(state: &SearchAppState, id: &IndexId) -> bool {
 /// query answers at one tick after its repair shows. Then, started together
 /// with the sweep, a second quarantined index (B) re-opened by it and a cold
 /// index (C) restored by a query must both finish while A is still
-/// quarantined; once A's repair shows, a tick past the sweep's wait must
-/// return the sweep while A is still quarantined. Ends when both repairs have
-/// returned, about 7 s in.
+/// quarantined, and C while A2's open is still held; once A's repair shows, a
+/// tick past the sweep's wait must return the sweep while A is still
+/// quarantined. Ends when both repairs have returned, about 7 s in.
 /// Test: this test.
 // #12819: paused clock, and "A still quarantined" in place of wall-clock bounds.
 #[tokio::test(start_paused = true)]
@@ -388,6 +388,11 @@ async fn a_repair_on_one_index_delays_no_other_reopen_or_restore() {
     assert!(
         quarantined(&state, &a).await,
         "index C's restore waited behind a repair"
+    );
+    // #12819: A2's open, and so its restore, is held 6 s; C must not wait for either.
+    assert!(
+        open_refused(&a2_redb).await && state.cold_store.is_restore_in_flight(&a2),
+        "index C's restore waited behind index A2's open or restore"
     );
 
     wait_for_repair(&a_redb, "index A").await;
