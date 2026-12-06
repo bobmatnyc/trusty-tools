@@ -50,9 +50,11 @@ use super::state::SearchAppState;
 /// requests drive at most one restore — the losers re-check the hot registry
 /// after the gate and get the handle the winner registered. Before (4), an
 /// index parked by a warm-boot probe stall (#12365) must answer a bounded
-/// re-probe; a still-stalled root renders `503 index_loading`. #12810: an id
-/// whose restore is in flight renders `503 index_loading` before (2), and a
-/// restore that outlasts its deadline is `index_loading`, never a failure.
+/// re-probe; a still-stalled root renders `503 index_loading`. #12810: a
+/// failed or unknown id whose restore is in flight renders `503 index_loading`
+/// in place of (2), and a restore that outlasts its deadline is
+/// `index_loading`, never a failure. #12827: a cold, not-failed id with a
+/// restore in flight waits on the gate in (4) instead.
 ///
 /// A failed load NEVER yields `Ok`: `RestoreFailed` and `NotFound` render the
 /// residency verdict, and a load still in flight renders
@@ -64,7 +66,8 @@ use super::state::SearchAppState;
 /// `write_against_an_unloadable_cold_index_fails_loudly`,
 /// `concurrent_writes_on_a_cold_index_both_land_in_one_loaded_index`,
 /// `probe_skipped_index_waits_for_its_volume_then_loads`,
-/// `restore_outlasting_the_deadline_answers_loading_then_serves`.
+/// `restore_outlasting_the_deadline_answers_loading_then_serves`,
+/// `concurrent_caller_waits_on_gate_while_restore_in_flight_12827`.
 pub(super) async fn resolve_or_load_index(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
@@ -77,19 +80,21 @@ pub(super) async fn resolve_or_load_index(
     if let Some(handle) = state.registry.get(index_id) {
         return Ok(handle);
     }
-    // #12810: a restore still running (a warm-boot restore not yet parked, or
-    // one detached past its deadline) is arriving, not absent or failed.
-    if state.cold_store.is_restore_in_flight(index_id) {
-        return Err(index_loading_response(
-            index_id,
-            warmboot_index_timeout().as_secs(),
-        ));
-    }
     // #1106 / #5061: permanently-failed and genuinely-unknown are the two
     // residency verdicts reachable without attempting a load. The remaining
     // verdict (`index_not_resident`) is unreachable from here by construction:
     // a cold-but-not-failed index falls through to the lazy load below.
     if state.cold_store.is_failed(index_id) || !state.cold_store.contains(index_id) {
+        // #12810: a restore still running (a warm-boot restore not yet parked,
+        // or one detached past its deadline) is arriving, not absent or failed.
+        // #12827: checked only here; a cold, not-failed id waits on the loading
+        // gate below and takes the in-flight restore's handle.
+        if state.cold_store.is_restore_in_flight(index_id) {
+            return Err(index_loading_response(
+                index_id,
+                warmboot_index_timeout().as_secs(),
+            ));
+        }
         return Err(super::degraded::residency_miss_response(
             &state.cold_store,
             index_id,
