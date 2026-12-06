@@ -4,8 +4,8 @@ Why: issue 12453 renders an assistant answer as paragraphs with **bold** and
 bare http(s) links, and puts copy, branch and clip under it. The renderer must
 build DOM only, so text that looks like markup stays text.
 What: runs the page's own script under Node against a stand-in DOM (the
-``test_viz_client.py`` approach) that counts ``innerHTML`` writes. A history
-turn and a live streamed turn carry bold runs, blank-line paragraphs, a URL
+``test_viz_client.py`` approach) that counts ``innerHTML`` writes. A saved
+thread turn and a live streamed turn carry bold runs, blank-line paragraphs, a URL
 and script-like text; the test reads back the built nodes, clicks the copy
 icon against a stubbed clipboard, and checks the action order. A static check
 reads the script for any HTML-string API. Three failed asks follow: a 503 on
@@ -70,8 +70,11 @@ let turnFail = null; // #12453: set to answer chat/turn with an HTTP error
 global.fetch = async (url) => {
   if (turnFail && /chat\/turn$/.test(url)) return { ok: false, status: turnFail.status, json: async () => ({ error: turnFail.error }) };
   let body = { mode: "console", backend: "console", default: "uat", assistants: [{ id: "uat", name: "Uat", instructions: "", answering: 0 }] };
-  if (/chat\/history/.test(url)) body = { backend: "fixture", turns: [{ turn_id: "h1", at: "09:00", question: "q", answer: ANSWER }] };
-  if (/\/api\/threads/.test(url)) body = { threads: [] };
+  // #12453: uat's last used thread holds one saved answer; the page opens it on load.
+  const saved = { id: "thr_" + "1".repeat(16), assistant: "uat", name: "Saved", name_source: "model", project: "p", updated: 1,
+    turns: [{ turn_id: "h1", at: "09:00", text: "q", attachments: [], reply: ANSWER, state: "done" }] };
+  if (/\/api\/threads/.test(url)) body = { threads: [saved] };
+  if (url === "/api/assistants/uat/threads/" + saved.id) body = saved;
   if (/chat\/turn$/.test(url)) body = { turn_id: "T1", attachments: [], thread: { id: "thr_1", name: "n", project: "p" } };
   return { ok: true, status: 200, json: async () => body };
 };
@@ -169,7 +172,7 @@ class ReplyRenderTests(unittest.TestCase):
         self.assertIn("function renderReply(", code)
 
     def test_copy_branch_clip_then_time_under_the_answer_and_copy_takes_the_raw_text(self) -> None:
-        self.assertEqual(self.got["history_actions"], ["Copy reply", "Clip selection", "act-time:09:00"])
+        self.assertEqual(self.got["history_actions"], ["Copy reply", "Branch from here", "Clip selection", "act-time:09:00"])
         self.assertEqual(self.got["copied"], [ANSWER])
         self.assertEqual(self.got["live_actions"], ["Copy reply", "Branch from here", "Clip selection", "act-time"])
 
