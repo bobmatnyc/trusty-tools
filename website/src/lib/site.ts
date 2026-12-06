@@ -40,6 +40,9 @@ export const SITE_URL = 'https://trustytools.dev';
 export const NAV_LINKS: { href: string; label: string }[] = [
 	{ href: '/', label: 'Home' },
 	{ href: '/docs', label: 'Docs' },
+	// Tutorial pages render at `/articles/<slug>`; this is their list. The
+	// label is short because "Tutorials" overflowed the 768px header row.
+	{ href: '/tutorials', label: 'Learn' },
 	// The roadmap is a `/docs` page (`docs/public-manifest.tsv`, route
 	// `/roadmap`); `site.corpus.test.ts` fails if that entry goes away.
 	{ href: '/docs/roadmap', label: 'Roadmap' },
