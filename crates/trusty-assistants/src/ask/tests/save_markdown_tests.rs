@@ -21,10 +21,11 @@ use crate::attachments::AttachmentStore;
 use crate::handoff::architect::ask_thread_id;
 
 const ARTICLE: &str = "# The Blue Shelf\n\nAn article with the author's saved edit.\n";
+const TEASER: &str = "A shelf, a letter, and a summer that would not end.\n";
 
-/// Why: #12832 criteria 7–9 — a writing ask saves markdown into its own
-/// thread store; listing returns that file, the reply names it with its
-/// path, and the turn log records the file name.
+/// Why: #12832 criteria 7–9 — a writing ask saves its article and teaser
+/// into its own thread store; listing returns those files, each reads back by
+/// path, the reply names each with its path, and the turn log records them.
 #[tokio::test]
 async fn an_ask_saves_markdown_into_its_thread_store() {
     let tmp = tempfile::tempdir().unwrap();
@@ -34,34 +35,35 @@ async fn an_ask_saves_markdown_into_its_thread_store() {
             SAVE_MARKDOWN_TOOL_NAME,
             json!({ "content": ARTICLE, "title": "Blue Shelf article" }),
         ),
-        text("Here is your article."),
+        tool_call(
+            SAVE_MARKDOWN_TOOL_NAME,
+            json!({ "content": TEASER, "title": "Blue Shelf teaser" }),
+        ),
+        text("Here are your article and teaser."),
     ]));
     let answer = AskEngine::new(home.clone(), llm.clone())
         .with_mcp_config(empty_servers(&tmp))
-        .ask("write the Blue Shelf article and save it")
+        .ask("write the Blue Shelf article and a teaser, and save them")
         .await
         .unwrap();
 
     let session = ask_thread_id(home.id());
     let listed = AttachmentStore::for_home(&home).list(&session).unwrap();
-    assert_eq!(listed.len(), 1);
-    let path = &listed[0].stored_path;
-    assert_eq!(
-        path,
-        &home
-            .attachments_dir()
-            .join(&session)
-            .join("blue-shelf-article.md")
-    );
-    assert_eq!(std::fs::read_to_string(path).unwrap(), ARTICLE);
-
-    let named = format!(
-        "{SAVED_FILES_HEAD} `blue-shelf-article.md` at `{}`.",
-        path.display()
-    );
-    assert!(answer.contains(&named), "{answer}");
+    let dir = home.attachments_dir().join(&session);
+    let expected = [
+        ("blue-shelf-article.md", ARTICLE),
+        ("blue-shelf-teaser.md", TEASER),
+    ];
+    assert_eq!(listed.len(), expected.len());
     let logged = TurnLog::for_home(&home).read().unwrap();
-    assert!(logged[0].answer.contains(&named), "{:?}", logged[0].answer);
+    for (row, (file, body)) in listed.iter().zip(expected) {
+        assert_eq!(row.stored_path, dir.join(file));
+        assert_eq!(std::fs::read_to_string(&row.stored_path).unwrap(), body);
+        let named = format!("`{file}` at `{}`", row.stored_path.display());
+        assert!(answer.contains(&named), "{answer}");
+        assert!(logged[0].answer.contains(&named), "{:?}", logged[0].answer);
+    }
+    assert!(answer.contains(SAVED_FILES_HEAD), "{answer}");
 }
 
 /// Why: #12832 — a thread ask saves into that thread's own folder, and the
