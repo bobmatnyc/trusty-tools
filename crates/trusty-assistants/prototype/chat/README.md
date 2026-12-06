@@ -534,6 +534,51 @@ above and in `POST /api/chat/turn`) carries `waiting`: the number of `open`
 requests on that thread's turns, `0` for a thread with none. The server sends
 no per-project count; the page sums `waiting` over a project's threads.
 
+### On the page
+
+The page builds the form only from the `request` stored on a turn, never
+from the reply's fence. A reply whose fence the server did not record shows
+the fence as an ordinary `ta-request` code block. A stored request whose `id`
+or any field `name` fails `^[A-Za-z0-9_-]{1,64}$` (or that is otherwise not
+the stored shape) shows no form either. The form is one block (kind `form`,
+label `request`) in the place of the reply's closing `ta-request` fence; the
+rest of the reply renders as any reply. The question, labels, choices, values
+and every server reason are set as text. Element ids carry a page-wide
+counter, so two requests never share one, even with one request id.
+
+The block has three states, read from the stored `status`, so a reload shows
+the same one:
+
+- Open: the question, then one control per field in the request's order: a
+  text input for `text`, a radio group listing exactly the choices for
+  `choice` (none picked), a checkbox for `bool`. A required field reads
+  "(required)". Every control has a label; the form is a native form, so Tab,
+  Space and Enter fill and send it. "Send answer" first checks that each
+  required text has more than whitespace and each required choice is picked;
+  a gap names the field (`<label> is required`) and sends nothing. Otherwise
+  the page posts the answer and leaves every other check to the server. A
+  refusal or a network error keeps the form and the owner's values and shows
+  the reason (`Not sent: <status> <reason>`). "Dismiss" posts the dismissal;
+  a refusal shows `Not dismissed: ...` the same way.
+- Answered: the question, "Answered" and each field with its value, read-only
+  (`Yes`/`No` for a `bool`, `(left blank)` for a field left out); no control.
+  After an answer the page shows the owner turn and streams it as any turn
+  the owner types: the composer waits while it streams, as for every turn.
+- Dismissed: the question and "Dismissed"; no control, and no turn is added.
+
+When any turn's stream ends, the page reads the thread again: a request the
+turn raised appears as an open form, and an answer turn that ended `failed`
+or `interrupted` puts its request back to the open form with the owner's
+values. An open request disables nothing: the composer and every other turn
+and thread work as before.
+
+Waiting badges: in the threads screen, a thread row shows "N waiting" when
+its `waiting` is above 0, and a project heading shows the sum over the
+threads listed under it (its threads and their nested children); at 0 neither
+shows anything. An answer, a dismissal, a reopened request and a newly
+raised one update the open list in place, without a reload. Page test:
+`test_request_form.py`.
+
 ## Directories
 
 Derived files (attachments, briefs, the tool record, the pid file) never go
@@ -669,6 +714,11 @@ for byte (mock and live) and a failed or interrupted one records none, the
 answer and dismiss routes with one test per refusal, that a failed answer
 turn reopens its request, reused ids, `waiting`, an old thread file read
 unchanged, and that an open request blocks no turn.
+`test_request_form.py` runs the page under Node against a stand-in server
+for the request form: its fields and labels, the fence with no stored
+request, the page's required check, the answer and its stream, each refusal,
+dismiss, the three stored states, a reopened request, element ids, and the
+waiting badges per thread and per project.
 `test_threads_view.py` checks child threads, the cross-assistant list, a
 transcript reopened after a restart of the server and of a fake console,
 and, under Node, the menu, both views, the filter, opening a thread, "New
@@ -882,6 +932,6 @@ the files are written only. No route serves it.
 - `doc_roots.py`: the document-root guard (`DocRoots.resolve`, `listdir`, `read`, the fd walk `walk_dirs` with `open_folder` and `open_parent`, `DocRootError`).
 - `doc_routes.py`: the read-only `/api/docs/` routes and the `--doc-root` flag.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
-- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_requests.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
+- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_requests.py`, `test_request_form.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.
