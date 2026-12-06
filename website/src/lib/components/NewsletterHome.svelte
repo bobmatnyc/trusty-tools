@@ -63,9 +63,9 @@
 				</div>
 			{/if}
 
-			<div class="mt-12 grid gap-10 md:grid-cols-2">
+			<div class="mt-12 flex flex-wrap gap-10">
 				{#each lists as list (list.id)}
-					<div class="min-w-0">
+					<div class="min-w-0 grow basis-72">
 						<h2 id={list.id} class="scroll-mt-24 font-display text-2xl font-bold">{list.title}</h2>
 						<ul class="mt-4 space-y-4">
 							{#each list.items as article (article.slug)}
