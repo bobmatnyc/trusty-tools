@@ -176,7 +176,7 @@ case "$ROOT" in
   "$SBPARENT"/tutorial-sandbox.*) ok root-not-ephemeral ;;
   *) bad "root-not-ephemeral: unexpected root path $ROOT" ;;
 esac
-if tj "$T" '"~/.trusty-mpm/config.toml" in t["host_check"]["watched"] and "~/.cargo/bin" in t["host_check"]["watched"] and t["host_check"]["changed_count"] == 0'; then
+if tj "$T" '"~/.trusty-mpm/config.toml" in t["host_check"]["watched"] and "~/.cargo/bin" in t["host_check"]["watched"] and t["host_check"]["changed_count"] == 0'; then # path-literal: allow (assertion string)
   ok default-host-check
 else
   bad default-host-check "$T"
@@ -215,9 +215,16 @@ else
 fi
 
 # ------------------------------------------------------------------ real tm state folder
-PROBE="$HOME/.trusty-mpm/tutorial-sandbox-selftest-probe"
-if [ ! -d "$HOME/.trusty-mpm" ]; then
-  echo "  skip tm-state-denied: no ~/.trusty-mpm on this host"
+# The real tm state folder comes from the install resolver, against the real home.
+MPM_DIR="$(HOME="$REALHOME" python3 -I "${REPO_ROOT}/scripts/lib/install_paths.py" \
+  | awk -F'\t' '$1 == "config_dir" && $2 ~ /^\// { print $2 "/.trusty-mpm" }')" || MPM_DIR=""
+if [ -z "$MPM_DIR" ]; then
+  echo "tutorial_sandbox_selftest: cannot resolve the tm state folder via scripts/lib/install_paths.py" >&2
+  exit 2
+fi
+PROBE="$MPM_DIR/tutorial-sandbox-selftest-probe"
+if [ ! -d "$MPM_DIR" ]; then
+  echo "  skip tm-state-denied: no tm state folder on this host"
 else
   TS_SELFTEST_REAL_HOME="$HOME" runit tmstate "$FIX/daemon-state.md" --platform mac \
     --out "$WORK/tmstate" --watch "$WORK/watched" --pass-env TS_SELFTEST_REAL_HOME

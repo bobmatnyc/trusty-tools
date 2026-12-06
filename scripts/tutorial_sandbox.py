@@ -34,12 +34,13 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only
   denies launchd job creation (job-creation: launchd refuses a job from any
   client in this sandbox) and exec of /bin/launchctl. Network is allowed. That
   write denial is the guard; the host check is its backstop. The watched host
-  paths (DEFAULT_WATCH, plus each --watch; `~/` is the password-database home)
+  paths (default_watch(), plus each --watch; `~/` is the password-database home)
   are listed with size and mtime before and after; any difference fails the
-  run. DEFAULT_WATCH holds the install and config paths a leaked step would
-  write, and in ~/.trusty-mpm only the config and project-registry files: a
-  live host daemon rewrites its logs, sockets, pid files and session state
-  every few seconds, so watching all of ~/.trusty-mpm failed every run.
+  run. default_watch() holds the install and config paths a leaked step would
+  write, and in tm's state folder (the install resolver's mpm_dir, resolved
+  against the real home) only the config and project-registry files: a live
+  host daemon rewrites its logs, sockets, pid files and session state every
+  few seconds, so watching the whole folder failed every run.
   --platform linux: Linux only, and only inside a container (/.dockerenv or
   /run/.containerenv). Same session and environment, no sandbox-exec, no host
   check: the container is the sandbox. Run it on the Linux build host,
@@ -118,14 +119,29 @@ from tutorial_steps import (  # noqa: E402
 )
 
 DONE = "__TS_DONE__"
-# The ~/.trusty-mpm files are tm's config (core/config.rs), the project
+# The tm state files are tm's config (core/config.rs), the project
 # registry (project/worktree_policy.rs REGISTRY_DIR_NAME), the alias store
 # (core/project_aliases.rs) and the standalone registry (core/standalone/registry.rs).
-DEFAULT_WATCH = [
-    "~/.cargo/bin", "~/.local/bin", "/usr/local/bin", "~/.config/trusty*",
-    "~/.trusty-mpm/config.toml", "~/.trusty-mpm/project-registry/projects.json",
-    "~/.trusty-mpm/project-paths.json", "~/.trusty-mpm/registry.json",
-]
+MPM_WATCH_FILES = ("config.toml", "project-registry/projects.json", "project-paths.json", "registry.json")
+STATIC_WATCH = ["~/.cargo/bin", "~/.local/bin", "/usr/local/bin", "~/.config/trusty*"]
+
+
+def default_watch() -> list[str]:
+    """The default host-check watch list; tm's state files come from install_paths.
+
+    Resolved against the real (password-database) home, not the session HOME.
+    install_paths is imported here: the Linux container ships only
+    tutorial_steps.py and never reaches this (--platform linux has no host check).
+    A path under the real home is listed as `~/...`, as the static entries are.
+    """
+    import install_paths  # scripts/lib, on sys.path above
+    home = str(real_home())
+    mpm = install_paths.resolve_with(os.environ.get, home).mpm_dir()
+    if mpm == home or mpm.startswith(home + os.sep):
+        mpm = "~" + mpm[len(home):]
+    return STATIC_WATCH + [mpm + "/" + f for f in MPM_WATCH_FILES]
+
+
 SANDBOX_DIR = ".tutorial-sandbox"
 ROOT_PREFIX = "tutorial-sandbox."
 
@@ -479,7 +495,7 @@ def run(args: argparse.Namespace) -> int:
 def check_steps(args: argparse.Namespace, blocks: list[Block], expected: int,
                 sb: Sandbox) -> int:
     """Run the steps in sb, write the transcript, and print the verdict."""
-    watch = DEFAULT_WATCH + (args.watch or []) if args.platform == "mac" else []
+    watch = default_watch() + (args.watch or []) if args.platform == "mac" else []
     before = snapshot(watch, real_home())
     results: list[StepResult] = []
     failed: StepResult | None = None
