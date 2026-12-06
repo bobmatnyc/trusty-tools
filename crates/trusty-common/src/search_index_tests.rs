@@ -2221,3 +2221,242 @@ fn unregistered_root_keeps_the_legacy_basename_id() {
 
     assert_eq!(report.index_id, Some(expected));
 }
+
+// ── #12813: tm and trusty-code register one index, with one vector setting ───
+
+/// One index a stateful fake daemon holds: its tree and its vector setting.
+type FakeIndexes = Arc<Mutex<std::collections::HashMap<String, (String, bool)>>>;
+
+/// A fake daemon whose `search.index.create` is find-or-create, like the real
+/// one: the FIRST create of an id decides its root and its `skip_vector`, and
+/// a later create of that id gets `created: false` with the stored root.
+fn find_or_create_daemon(
+    indexes: FakeIndexes,
+) -> impl Fn(&str, serde_json::Value) -> uds_mock::MockFuture + Send + Sync + 'static {
+    move |method, params| {
+        let answer = if method == METHOD_INDEX_CREATE {
+            let id = params["id"].as_str().unwrap_or_default().to_string();
+            let root = params["root_path"].as_str().unwrap_or_default().to_string();
+            let skip = params["skip_vector"].as_bool().unwrap_or(false);
+            let mut held = indexes.lock().unwrap_or_else(|e| e.into_inner());
+            match held.get(&id) {
+                Some((stored, _)) => Ok(serde_json::json!({
+                    "id": id, "created": false, "root_path": stored,
+                })),
+                None => {
+                    held.insert(id.clone(), (root, skip));
+                    Ok(serde_json::json!({ "id": id, "created": true }))
+                }
+            }
+        } else {
+            reindex_lane(method)
+        };
+        Box::pin(async move { answer })
+    }
+}
+
+/// Turn the rig's `<scratch>/<name>` clone into a linked worktree: `.git` is a
+/// FILE holding a `gitdir:` pointer, as `git worktree add` writes it.
+fn make_worktree(project: &Path) {
+    fs::remove_dir_all(project.join(".git")).expect("drop the clone's .git dir");
+    fs::write(
+        project.join(".git"),
+        "gitdir: /nonexistent/.git/worktrees/wt\n",
+    )
+    .expect("write the worktree .git file");
+}
+
+/// What one registration order produced: tm's id, trusty-code's id, and
+/// whether every index the fake daemon holds is BM25-only.
+type OrderOutcome = (Option<String>, Option<String>, bool);
+
+/// Register a worktree root once as tm does and once as trusty-code does, in
+/// the given order, against a find-or-create fake daemon.
+fn register_worktree_in_order(tag: &str, tm_first: bool) -> OrderOutcome {
+    let indexes: FakeIndexes = Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let held = Arc::clone(&indexes);
+    let (tm, code) = with_socket_daemon(tag, "wt-12813", find_or_create_daemon(held), |project| {
+        make_worktree(project);
+        // What tm sends for a worktree: `worktree_skip_vector` is true.
+        let tm = || {
+            ensure_project_indexed_with_as(
+                project,
+                None,
+                IndexOptions::default().with_skip_vector(true),
+            )
+        };
+        // What trusty-code sends: the plain task-start entry point.
+        let code = || ensure_project_indexed(project, true);
+        if tm_first {
+            let t = tm();
+            (t, code())
+        } else {
+            let c = code();
+            (tm(), c)
+        }
+    });
+    let held = indexes.lock().unwrap_or_else(|e| e.into_inner());
+    assert_eq!(held.len(), 1, "one index for one root: {held:?}");
+    let skip = held.values().all(|(_, skip)| *skip);
+    (tm, code, skip)
+}
+
+/// #12813 criterion 2: a worktree gets one id and one vector setting whichever
+/// of tm and trusty-code registers it first.
+///
+/// Why: tm registers a worktree BM25-only (`worktree_skip_vector`), trusty-code
+/// sent no `skip_vector`, and the daemon's create is find-or-create. So when
+/// trusty-code got there first the worktree kept a vector lane tm had decided
+/// against, and the setting depended on launch order.
+/// What: a find-or-create fake daemon; both orders; asserts the two ids match
+/// and the one stored index is `skip_vector: true` in both orders.
+/// Test: this test.
+#[test]
+fn a_worktree_gets_one_id_and_no_vector_lane_in_either_order() {
+    for (tag, tm_first) in [("12813-tm-first", true), ("12813-code-first", false)] {
+        let (tm, code, skip) = register_worktree_in_order(tag, tm_first);
+        assert!(tm.is_some(), "{tag}: tm's registration is confirmed");
+        assert_eq!(tm, code, "{tag}: tm and trusty-code name one index");
+        assert!(
+            skip,
+            "{tag}: the worktree index must be BM25-only whoever registers it first"
+        );
+    }
+}
+
+/// #12813 fail-open check: a registry read that fails ends the collision
+/// recovery instead of minting a fallback id.
+///
+/// Why: when the derived id names another tree, the registry read is the only
+/// way to learn which index already serves this root. A failed read says
+/// nothing about that, so minting the fallback id and reporting `Confirmed`
+/// could pin a second index for a root tm already registered under another id.
+/// What: the create conflicts and `search.indexes.list` is refused; the report
+/// must be `NotConfirmed`, the pinnable id withheld, and no second create sent.
+/// Test: this test.
+#[test]
+fn a_failed_registry_read_mints_no_fallback_id() {
+    let other = scratch_dir("12813-list-fails-other");
+    fs::create_dir_all(&other).unwrap();
+    let elsewhere = other.clone();
+    let log = call_log();
+    let seen = Arc::clone(&log);
+
+    let report = with_socket_daemon(
+        "list-fails",
+        "trusty-tools",
+        recording(seen, move |method, _nth| {
+            if method == METHOD_INDEX_CREATE {
+                return Err(RpcError::new(
+                    CODE_CONFLICT,
+                    root_mismatch_message("trusty-tools", &elsewhere),
+                ));
+            }
+            if method == METHOD_INDEXES_LIST {
+                return Err(RpcError::new(-32603, "registry unavailable"));
+            }
+            reindex_lane(method)
+        }),
+        |project| ensure_project_indexed_reporting(project, IndexOptions::default()),
+    );
+
+    assert_eq!(report.registration, IndexRegistration::NotConfirmed);
+    assert_eq!(pinnable_index_id(report), None, "nothing to pin");
+    assert_eq!(
+        calls(&log)
+            .iter()
+            .filter(|(m, _)| m == METHOD_INDEX_CREATE)
+            .count(),
+        1,
+        "no fallback create after a failed registry read: {:?}",
+        methods(&log)
+    );
+    let _ = fs::remove_dir_all(&other);
+}
+
+// ── #12813 criterion 1: trusty-code adopts the index tm registered ───────────
+
+/// The `(id, root_path)` pairs a stateful fake daemon holds.
+type HeldIndexes = Arc<Mutex<Vec<(String, String)>>>;
+
+/// A fake daemon that checks a create in the real `create_index_report` order.
+///
+/// An id held at another tree gets the root-mismatch refusal, a root held
+/// under another id gets the root-collision refusal, anything else registers.
+/// `search.indexes.list` reports what it holds.
+fn held_indexes_daemon(
+    held: HeldIndexes,
+) -> impl Fn(&str, serde_json::Value) -> uds_mock::MockFuture + Send + Sync + 'static {
+    move |method, params| {
+        let mut idx = held.lock().unwrap_or_else(|e| e.into_inner());
+        let answer = if method == METHOD_INDEX_CREATE {
+            let id = params["id"].as_str().unwrap_or_default().to_string();
+            let root = params["root_path"].as_str().unwrap_or_default().to_string();
+            let same = |r: &str| crate::identifies_same_path(Path::new(r), Path::new(&root));
+            if let Some((_, at)) = idx.iter().find(|(i, _)| *i == id) {
+                if same(at) {
+                    Ok(serde_json::json!({ "id": id, "created": false, "root_path": at }))
+                } else {
+                    let msg = root_mismatch_message(&id, Path::new(at));
+                    Err(RpcError::new(CODE_CONFLICT, msg))
+                }
+            } else if let Some((owner, _)) = idx.iter().find(|(_, at)| same(at)) {
+                let msg = root_collision_message(Path::new(&root), owner);
+                Err(RpcError::new(CODE_CONFLICT, msg))
+            } else {
+                idx.push((id.clone(), root));
+                Ok(serde_json::json!({ "id": id, "created": true }))
+            }
+        } else if method == METHOD_INDEXES_LIST {
+            let list: Vec<_> = idx
+                .iter()
+                .map(|(i, r)| serde_json::json!({ "id": i, "root_path": r }))
+                .collect();
+            Ok(serde_json::json!({ "indexes": list }))
+        } else {
+            reindex_lane(method)
+        };
+        Box::pin(async move { answer })
+    }
+}
+
+/// #12813 criterion 1, tm first: trusty-code resolves the registry id tm's
+/// `search.project.ensure` registered when the basename names another tree.
+///
+/// Why: the daemon falls back to `registry_id_for_root` (`<slug>-<hash>`) for
+/// a taken basename and trusty-code cannot compute that id. trusty-code must
+/// adopt the index already serving the root, not mint its path-digest id.
+/// What: the fake daemon holds `app` at another tree and the registry id at
+/// this root. `ensure_project_indexed` must return the registry id, and the
+/// daemon must still hold two indexes.
+/// Test: this test.
+#[test]
+fn trusty_code_adopts_the_registry_id_tm_registered_for_a_taken_basename() {
+    let other = scratch_dir("12813-basename-owner");
+    fs::create_dir_all(&other).unwrap();
+    let held: HeldIndexes = Arc::new(Mutex::new(Vec::new()));
+    let seed = Arc::clone(&held);
+    let (tm_id, code_id) = with_socket_daemon(
+        "12813-tm-first",
+        "app",
+        held_indexes_daemon(Arc::clone(&held)),
+        |project| {
+            let reg = crate::RegisteredProject::new("app", "acme/app");
+            let tm_id = crate::registry_id_for_root(project, Some(&reg));
+            {
+                let mut idx = seed.lock().unwrap_or_else(|e| e.into_inner());
+                idx.push(("app".into(), other.to_string_lossy().into_owned()));
+                idx.push((tm_id.clone(), project.to_string_lossy().into_owned()));
+            }
+            (tm_id, ensure_project_indexed(project, false))
+        },
+    );
+    let held = held.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let _ = fs::remove_dir_all(&other);
+    assert_ne!(
+        tm_id, "app",
+        "the precondition: tm's id is not the basename"
+    );
+    assert_eq!(code_id, Some(tm_id), "trusty-code names tm's index");
+    assert_eq!(held.len(), 2, "no second index for the root: {held:?}");
+}
