@@ -284,7 +284,8 @@ class FailingAsk(ConsoleBackend):
     def turns(self, limit: int = 50, instance: str = "uat") -> list[dict[str, str]]:
         return []
 
-    def ask(self, question: str, instance: str = "uat", key: str | None = None) -> str:
+    def ask(self, question: str, instance: str = "uat", key: str | None = None,
+            thread_key: str | None = None) -> str:  # #12453: the real ask's signature
         raise BackendError("console ask: fixture failure")
 
 

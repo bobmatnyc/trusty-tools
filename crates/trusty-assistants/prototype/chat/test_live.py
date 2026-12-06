@@ -134,6 +134,8 @@ class LiveTurnTests(LiveCase):
         # #12890: the ask may also carry thread_id.
         sent = json.loads(posts[0]["body"])
         sent.pop("thread_id", None)
+        # #12453: the ask also carries the window's thread id as thread_key (``test_thread_key.py``).
+        self.assertRegex(sent.pop("thread_key"), r"^thr_[0-9a-f]{16}$")
         self.assertEqual(sent, {"question": asked})
         self.assertEqual(posts[0]["origin"], "http://127.0.0.1:%d" % self.fake_port)
         self.assertEqual(events, [("chunk", {"text": FAKE_ANSWER}), ("done", {})])
