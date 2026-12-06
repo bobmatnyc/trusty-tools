@@ -33,15 +33,31 @@
 		class="mx-auto flex max-w-content flex-nowrap items-center gap-x-2 px-4 py-3 sm:gap-x-3 sm:px-6 lg:gap-x-4"
 	>
 		<a href="/" class="flex shrink-0 items-center gap-2 rounded-sm">
-			<!-- Four-plate Foundry mark, recoloured from tokens. #7590 moved
-			     static/favicon.svg to the shared robot mark every trusty-* page now
-			     carries, so the two are deliberately no longer the same drawing:
-			     the tab identifies the suite, this identifies the site. -->
-			<svg viewBox="0 0 32 32" aria-hidden="true" class="h-6 w-6 shrink-0">
-				<rect x="0" y="0" width="14" height="14" class="fill-foundry-primary" />
-				<rect x="18" y="0" width="14" height="14" class="fill-foundry-primary/35" />
-				<rect x="0" y="18" width="14" height="14" class="fill-foundry-primary/35" />
-				<rect x="18" y="18" width="14" height="14" class="fill-foundry-primary" />
+			<!-- The Architect dashboard's header mark (`svg.mark` in its brand
+			     block), geometry copied unchanged (owner request 2026-12-06). The
+			     dashboard paints `chassis` in its accent and `face` in the page
+			     surface; here those are foundry-primary and foundry-bg, so the
+			     mark follows the theme. static/favicon.svg stays the separate
+			     robot-head favicon. Decorative; the wordmark names the link. -->
+			<svg viewBox="0 0 64 64" aria-hidden="true" class="h-6 w-6 shrink-0">
+				<path d="M32 13V6" fill="none" stroke-width="3" class="stroke-foundry-primary" />
+				<rect x="29" y="1" width="6" height="6" rx="1.5" class="fill-foundry-primary" />
+				<rect x="12" y="13" width="40" height="30" rx="6" class="fill-foundry-primary" />
+				<rect x="20" y="23" width="7" height="7" rx="1" class="fill-foundry-bg" />
+				<rect x="37" y="23" width="7" height="7" rx="1" class="fill-foundry-bg" />
+				<path
+					d="M25 35h14"
+					fill="none"
+					stroke-width="3"
+					stroke-linecap="square"
+					class="stroke-foundry-bg"
+				/>
+				<rect x="15" y="41" width="5" height="8" rx="2" class="fill-foundry-primary" />
+				<rect x="44" y="41" width="5" height="8" rx="2" class="fill-foundry-primary" />
+				<rect x="4" y="47" width="56" height="13" rx="4" class="fill-foundry-primary" />
+				<rect x="10" y="51" width="12" height="5" rx="1" class="fill-foundry-bg" />
+				<rect x="26" y="51" width="12" height="5" rx="1" class="fill-foundry-bg" />
+				<rect x="42" y="51" width="12" height="5" rx="1" class="fill-foundry-bg" />
 			</svg>
 			<span class="font-display text-lg font-bold tracking-tight">trusty-tools</span>
 		</a>
