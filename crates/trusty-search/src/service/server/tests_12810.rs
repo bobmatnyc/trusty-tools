@@ -40,6 +40,15 @@ impl HookGuard {
         TEST_DETACHED_RESTORE_STARTS.store(0, Ordering::SeqCst);
         Self
     }
+
+    /// Arms only the detached-restore delay, leaving the default deadline.
+    fn arm_delay_only(id: &str, delay: Duration) -> Self {
+        *TEST_DETACHED_RESTORE_DELAY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some((id.to_string(), delay));
+        TEST_DETACHED_RESTORE_STARTS.store(0, Ordering::SeqCst);
+        Self
+    }
 }
 
 impl Drop for HookGuard {
@@ -256,4 +265,66 @@ async fn warm_boot_restore_in_flight_answers_loading_not_unknown() {
         .err()
         .expect("an unknown id must not resolve");
     assert_eq!(err.0, axum::http::StatusCode::NOT_FOUND);
+}
+
+/// A second caller arriving while the first holds the in-flight mark waits on
+/// the loading gate and gets the first caller's handle.
+///
+/// Why (#12827): the #12810 in-flight check ran before the loading gate, so a
+/// concurrent caller on a cold-parked, not-failed index answered
+/// `index_loading` instead of waiting, breaking the #5349 contract. Fails on
+/// the pre-fix commit: the second call returns `Err(index_loading)`.
+/// What: arms a 1 s detached delay under the default deadline, starts the
+/// first resolve, waits until its restore holds the in-flight mark, then
+/// resolves again; asserts both `Ok`, one handle, one restore started.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn concurrent_caller_waits_on_gate_while_restore_in_flight_12827() {
+    let (state, _embedder) = mock_state().await;
+    let (_dir, root) = super::test_support::allowlisted_index_root("ts-12827-gate-");
+    let name = "inflight-gate-12827";
+    let id = IndexId::new(name.to_string());
+    state
+        .cold_store
+        .register_cold_entries(vec![colocated_entry(name, root)]);
+
+    let _guard = HookGuard::arm_delay_only(name, Duration::from_secs(1));
+    let first = tokio::spawn({
+        let state = Arc::clone(&state);
+        let id = id.clone();
+        async move { resolve_or_load_index(&state, &id).await }
+    });
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while TEST_DETACHED_RESTORE_STARTS.load(Ordering::SeqCst) == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the first caller's restore never started"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        state.cold_store.is_restore_in_flight(&id),
+        "the first caller must hold the in-flight mark when the second arrives"
+    );
+
+    let second = resolve_or_load_index(&state, &id).await;
+    let first = first.await.expect("first task");
+    let (first, second) = match (first, second) {
+        (Ok(a), Ok(b)) => (a, b),
+        (a, b) => panic!(
+            "both callers must resolve: first={:?} second={:?}",
+            a.err().map(|e| e.1 .0),
+            b.err().map(|e| e.1 .0)
+        ),
+    };
+    assert!(Arc::ptr_eq(&first, &second), "one loaded index, not two");
+    assert_eq!(state.registry.list().len(), 1);
+    assert_eq!(
+        TEST_DETACHED_RESTORE_STARTS.load(Ordering::SeqCst),
+        1,
+        "the second caller must reuse the first restore, not start its own"
+    );
+    assert!(!state.cold_store.is_failed(&id));
 }
