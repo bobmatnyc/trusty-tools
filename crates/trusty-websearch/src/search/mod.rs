@@ -8,11 +8,14 @@
 //! `merge::merge`; cuts to `limit` (default 8, at most 20); cleans snippets to
 //! 500 characters; reads the snippet date. An engine that failed is skipped
 //! for a while (`skip`), unless `SearchOptions::skip_failed_engines` is off.
+//! [`search_with_brave`] adds the keyed Brave engine to the same fan-out when
+//! the caller passes one; its results rank first (`merge`).
 //! Test: `resolve_reports_all_failed_and_empty`, `ranks_and_cleans_results`,
 //! `skipped_engine_is_not_asked`, `skip_off_asks_a_skipped_engine`,
 //! `expired_skip_asks_again`;
 //! network: `tests/queries.rs` (`all_queries_return_results`).
 
+mod brave;
 mod cse;
 pub mod date;
 mod duckduckgo;
@@ -24,6 +27,7 @@ mod yahoo;
 use std::sync::Mutex;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use futures::future::BoxFuture;
 use tokio::time::Instant;
 
 use crate::config::{
@@ -31,8 +35,10 @@ use crate::config::{
     YAHOO,
 };
 use crate::error::{EngineFailure, SearchError};
-use engine::{EngineError, Hit};
+use engine::{Adapter, EngineError, Hit};
 use skip::{Failure, SKIPS, Skips};
+
+pub use brave::Brave;
 
 /// One ranked search result.
 #[derive(Debug, Clone, PartialEq)]
@@ -108,27 +114,71 @@ pub async fn search_report(query: &str, limit: Option<usize>) -> Result<SearchRe
 /// What: see the module docs.
 /// Test: `all_queries_return_results` (network, ignored).
 pub async fn search_with(query: &str, options: SearchOptions) -> Result<SearchReport, SearchError> {
+    search_with_brave(query, options, None).await
+}
+
+/// Why: an owner with a paid Brave key gets Brave's results on top of the
+/// keyless engines, which stay the default.
+/// What: [`search_with`], plus `brave` in the same fan-out when it is `Some`.
+/// Brave runs under the same timeout and skip rules; its results merge with
+/// the others and rank first. A Brave failure is one more entry in
+/// [`SearchReport::failed`], so the keyless results still return.
+/// Test: `brave_ranks_first_and_merges_with_keyless`,
+/// `a_brave_failure_keeps_the_keyless_results`.
+pub async fn search_with_brave(
+    query: &str,
+    options: SearchOptions,
+    brave: Option<&Brave>,
+) -> Result<SearchReport, SearchError> {
+    let keyless = ENGINES.map(Keyless);
+    let adapters: Vec<&dyn Adapter> = brave
+        .into_iter()
+        .map(|brave| brave as &dyn Adapter)
+        .chain(keyless.iter().map(|engine| engine as &dyn Adapter))
+        .collect();
+    search_adapters(query, options, &adapters).await
+}
+
+/// Fans `query` out to `adapters`, then merges and ranks.
+async fn search_adapters(
+    query: &str,
+    options: SearchOptions,
+    adapters: &[&dyn Adapter],
+) -> Result<SearchReport, SearchError> {
     let query = query.trim();
     if query.is_empty() {
         return Err(SearchError::EmptyQuery);
     }
     let limit = options.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let skips = options.skip_failed_engines.then_some(&SKIPS);
-    let answers =
-        futures::future::join_all(ENGINES.iter().map(|engine| ask(*engine, query, skips))).await;
+    let answers = futures::future::join_all(
+        adapters
+            .iter()
+            .map(|adapter| run(adapter.engine(), adapter.search(query, limit), skips)),
+    )
+    .await;
     resolve(answers, limit, Utc::now())
 }
 
-/// Sends `query` to one engine from `config::ENGINES`.
-async fn ask(engine: Engine, query: &str, skips: Option<&Mutex<Skips>>) -> Answer {
-    match engine.name {
-        name if name == DUCKDUCKGO.name => run(engine, duckduckgo::search(query), skips).await,
-        name if name == YAHOO.name => run(engine, yahoo::search(query), skips).await,
-        name if name == GOOGLE_CSE.name => run(engine, cse::search(query), skips).await,
-        _ => (
-            engine,
-            Err(EngineError::failed("no client for this engine")),
-        ),
+/// A keyless engine from `config::ENGINES`, dispatched by name.
+struct Keyless(Engine);
+
+impl Adapter for Keyless {
+    fn engine(&self) -> Engine {
+        self.0
+    }
+
+    fn search<'a>(
+        &'a self,
+        query: &'a str,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Hit>, EngineError>> {
+        match self.0.name {
+            name if name == DUCKDUCKGO.name => Box::pin(duckduckgo::search(query)),
+            name if name == YAHOO.name => Box::pin(yahoo::search(query)),
+            name if name == GOOGLE_CSE.name => Box::pin(cse::search(query)),
+            _ => Box::pin(async { Err(EngineError::failed("no client for this engine")) }),
+        }
     }
 }
 

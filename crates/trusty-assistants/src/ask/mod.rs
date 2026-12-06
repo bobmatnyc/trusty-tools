@@ -81,7 +81,7 @@ pub mod turn_log;
 pub mod writing;
 // #12453: read-only live web search, key by reference.
 pub mod web_search;
-// #12453: the default, keyless web search provider (trusty-websearch).
+// #12453: the web search provider over trusty-websearch (keyless, plus Brave).
 pub mod web_search_internal;
 
 #[cfg(test)]
@@ -114,7 +114,7 @@ pub use tools::{
     AskTools, Exclusion, READ_ONLY_MCP_TOOLS, build_registry, classify, serves_read_only_tools,
 };
 pub use turn_log::{LoadedLog, Recovery, TURN_LOG_FILE, TurnLog, TurnRecord, replay_window};
-pub use web_search::{NO_SEARCH_KEY, WEB_SEARCH_TOOL_NAME, WebSearchTool};
+pub use web_search::{WEB_SEARCH_TOOL_NAME, WebSearchTool};
 
 /// Answer `question` as the instance whose home is `home`.
 ///

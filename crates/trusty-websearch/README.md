@@ -39,6 +39,13 @@ Search scrapes three services, each queried with the search text only:
   `partner-pub-8993703457585266:4862972284`. That identifier belongs to a
   third party; it is borrowed, not issued to this project.
 
+`search_with_brave` also asks the Brave Search API (`api.search.brave.com`)
+when the caller passes a `Brave` built from its own paid key. The key goes
+only in the `X-Subscription-Token` header, through a plain client with no
+browser profile and no redirects. The crate never reads a key from the
+environment or a store. Brave's results rank first; a Brave failure is listed
+with the other failed engines and the keyless results still return.
+
 Fetch requests the URL the caller gives, and its redirects, and nothing else.
 Before every request it resolves the host and refuses it when any address is
 not public (loopback, private, link-local, shared, reserved, multicast,

@@ -282,8 +282,8 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #12453 M10: proposes only; `ta approve` dispatches.
     registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
-    // #12453: read-only; Brave with a `brave` key, else trusty-websearch.
-    registry.register(Arc::new(WebSearchTool::picked()));
+    // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
+    registry.register(Arc::new(WebSearchTool::live()));
     AskTools {
         registry,
         excluded,
