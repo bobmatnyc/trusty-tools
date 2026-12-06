@@ -13,11 +13,17 @@ LaunchAgent `com.bobmatnyc.ta-chat` in front of `com.bobmatnyc.ta-console`.
 - Installed path: `~/Applications/Trusty Assistants.app`
 - LaunchAgent: `com.bobmatnyc.ta-app`, template
   [`launchd/com.bobmatnyc.ta-app.plist.in`](../../crates/trusty-assistants-app/launchd/com.bobmatnyc.ta-app.plist.in)
-  (RunAtLoad, KeepAlive, `LimitLoadToSessionType` Aqua, `ProcessType` Interactive)
+  (RunAtLoad, KeepAlive `SuccessfulExit` false, `LimitLoadToSessionType` Aqua,
+  `ProcessType` Interactive)
 - Logs: `~/Library/Logs/trusty-assistants-app/stdout.log` and `stderr.log`
 
 When the server is down at launch, the window shows a short waiting page and
 probes the port every 2 seconds. It opens the chat when a TCP connect succeeds.
+After that first navigation it does not probe again, so a chat server restart
+leaves a stale page until the window restarts too.
+
+launchd relaunches the window after a crash. When the owner quits it (exit 0),
+it stays closed until the next login or a `launchctl kickstart`.
 
 ## Install
 
@@ -29,7 +35,11 @@ scripts/install-trusty-assistants-app-signed.sh --git-rev <sha> --launch-agent
 
 The script fetches that commit into a temp directory, runs
 `cargo tauri build --bundles app -- --locked` there with a fresh target
-directory, and checks the Developer ID signature. It installs with `ditto` to a
+directory, and checks the signature: the `codesign -dvv` authority must be a
+Developer ID Application certificate. Tauri signs with the name-free identity
+`Developer ID Application` from `tauri.conf.json`, which codesign matches to the
+one such certificate in the keychain; set `APPLE_SIGNING_IDENTITY` to the
+certificate's SHA-1 hash when the keychain holds more than one. It installs with `ditto` to a
 staging name and a rename, never `cp`. `--launch-agent` writes
 `~/Library/LaunchAgents/com.bobmatnyc.ta-app.plist`, creates the log directory
 and bootstraps the job. Omit it to install the bundle only. `--dry-run` prints
@@ -38,11 +48,11 @@ The mechanics and exit codes are in the script header.
 
 ## Reload and restart
 
-Both commands run without a click from the owner.
+Every command runs without a click from the owner.
 
 | Change | Command |
 |---|---|
-| Chat server change (reload) | `launchctl kickstart -k gui/$(id -u)/com.bobmatnyc.ta-chat` |
+| Chat server change (reload) | `launchctl kickstart -k gui/$(id -u)/com.bobmatnyc.ta-chat`, then `launchctl kickstart -k gui/$(id -u)/com.bobmatnyc.ta-app` |
 | Window reload | `launchctl kickstart -k gui/$(id -u)/com.bobmatnyc.ta-app` |
 | New app build (restart) | `scripts/install-trusty-assistants-app-signed.sh --git-rev <new-sha>`, then `launchctl kickstart -k gui/$(id -u)/com.bobmatnyc.ta-app` |
 
