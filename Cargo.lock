@@ -11908,7 +11908,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-embedderd"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -11926,7 +11926,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-embedderd-py"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "flate2",
