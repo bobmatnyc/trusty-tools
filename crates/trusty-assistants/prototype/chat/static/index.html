@@ -70,6 +70,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .ev.assistant .bubble { font-size: 17px; line-height: 1.6; }
 .bubble p { margin: 0 0 0.9em; }
 .bubble p:last-child { margin-bottom: 0; }
+.pending-block { margin: 0.9em 0 0; font-family: var(--trusty-mono); font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; }
 .bubble strong { font-weight: 700; color: var(--trusty-text-primary); }
 .bubble a.ref { color: var(--trusty-info); font-weight: 700; text-decoration: none; }
 .bubble a.ref:hover { text-decoration: underline; }
@@ -83,6 +84,26 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .rb-head button:hover, .rb-head button[aria-pressed="true"] { color: var(--trusty-text-primary); }
 .rb-body { margin: 0; padding: var(--trusty-space-2); font-family: var(--trusty-mono); font-size: 13px; line-height: 1.45; white-space: pre; overflow-x: auto; }
 .rblock[data-wrap="1"] .rb-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* issue 12453 Part F: an assistant's request as a form block, and the waiting badges */
+.rblock.rb-form[data-wrap] .rb-body { font-family: var(--trusty-font); font-size: 15px; white-space: normal; overflow-wrap: anywhere; }
+.rq-question { margin: 0 0 var(--trusty-space-2); white-space: pre-wrap; }
+.rq-form fieldset { margin: 0 0 var(--trusty-space-2); padding: 0; border: 0; }
+.rq-form legend { padding: 0; margin-bottom: var(--trusty-space-1); }
+.rq-field { display: flex; flex-wrap: wrap; align-items: center; gap: var(--trusty-space-1); margin: 0 0 var(--trusty-space-2); }
+.rq-field input[type="text"] { flex: 1 1 100%; font: inherit; padding: var(--trusty-space-1) var(--trusty-space-2); border: 1px solid var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); background: var(--trusty-card-bg); color: var(--trusty-text-primary); }
+.rq-req { color: var(--trusty-text-muted); font-size: 13px; }
+.rq-note { margin: 0 0 var(--trusty-space-2); color: var(--trusty-danger); }
+.rq-actions { display: flex; gap: var(--trusty-space-2); }
+/* issue 12453: Check again on an unconfirmed answer looks like the form's own buttons */
+.rq-actions button, .rq-check { font: inherit; padding: var(--trusty-space-1) var(--trusty-space-3); border: 1px solid var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); background: var(--trusty-card-bg); color: var(--trusty-text-primary); cursor: pointer; }
+.rq-actions .rq-submit { background: var(--trusty-accent); border-color: var(--trusty-accent); color: var(--trusty-card-bg); }
+.rq-check { margin: 0 0 var(--trusty-space-2); }
+.rq-form :focus-visible, .rq-check:focus-visible { outline: 2px solid var(--trusty-accent); outline-offset: 2px; }
+.rq-state { margin: 0 0 var(--trusty-space-1); font-weight: 600; color: var(--trusty-text-secondary); }
+.rq-values { margin: 0; }
+.rq-values dt { color: var(--trusty-text-muted); font-size: 13px; }
+.rq-values dd { margin: 0 0 var(--trusty-space-1); white-space: pre-wrap; }
+.wait-badge { display: inline-block; margin-left: var(--trusty-space-1); padding: 0 6px; border-radius: var(--trusty-radius-sm); background: var(--trusty-accent-soft); color: var(--trusty-text-primary); font-family: var(--trusty-font); font-size: 11px; font-weight: 600; }
 .ev.assistant.streaming .bubble::after { content: "\258D"; animation: blink 1s steps(1) infinite; color: var(--trusty-text-muted); }
 @keyframes blink { 50% { opacity: 0; } }
 /* issue 12453: copy, branch and clip as icons under each message, then the time. */
@@ -344,7 +365,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       thread.className = "thread"; thread.dataset.assistant = aid; thread.hidden = aid !== current;
       $("events").append(thread);
       v = { thread, pending: [], inflight: 0, loaded: false, unread: false, info: null, status: "", activity: null,
-        threadId: null, threadInfo: null }; // #12617: the open thread and its summary (name, project, source)
+        threadId: null, threadInfo: null, // #12617: the open thread and its summary (name, project, source)
+        bubbles: new Map() }; // #12453: the open thread's reply bubbles by turn id, for its requests
       views.set(aid, v);
     }
     return v;
@@ -400,13 +422,29 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     }
     if (at < s.length) parent.append(document.createTextNode(s.slice(at)));
   }
+  // #12453: the same rule as pending_action.py (HEADER, split): the block starts at the FIRST line that
+  // starts with "Pending action " (case-sensitive, at the line start) and runs to the end of the reply.
+  const PENDING_HEADER = "Pending action ";
+  function splitPending(raw) {
+    const nl = raw.indexOf("\n" + PENDING_HEADER);
+    const at = raw.startsWith(PENDING_HEADER) ? 0 : nl < 0 ? -1 : nl + 1;
+    return at < 0 ? [raw, ""] : [raw.slice(0, at), raw.slice(at)];
+  }
+  // #12453: every reply draw (history, the stream's end, a viz takeaway) comes through here; the block is text in a pre.
   function renderReply(bubble, text) {
     const raw = String(text);
     bubble.rawText = raw;
+    const [head, block] = splitPending(raw);
+    const parts = replyParts(head), rq = reqOf.get(bubble), n = parts.length;
+    // #12453: a stored request's form takes the place of the reply's closing ta-request fence.
+    const formAt = rq && n >= 3 && parts[n - 2].lang === "ta-request" && !parts[n - 1].trim() ? n - 2 : -1;
     // #12453: closed ``` fences become code blocks; the prose between them splits into paragraphs as before.
-    bubble.replaceChildren(...replyParts(raw).flatMap((part) => typeof part === "string"
+    const kids = parts.flatMap((part, i) => typeof part === "string"
       ? part.split(/\n[ \t]*\n/).filter((p) => p.trim()).flatMap(paragraph)
-      : [replyBlock("code", LANG_RE.test(part.lang) ? part.lang : "code", part.body, { copy: part.body, wrap: false })]));
+      : i === formAt ? [rq.box] : [replyBlock("code", LANG_RE.test(part.lang) ? part.lang : "code", part.body, { copy: part.body, wrap: false })]);
+    if (rq && formAt < 0) kids.push(rq.box); // #12453: no closing fence in the shown text; the request still shows
+    if (block) { const pre = el("pre", "pending-block"); pre.textContent = block; kids.push(pre); } // text only: no Markdown, no form swap
+    bubble.replaceChildren(...kids);
   }
   // #12453: a one-line paragraph may be a block; in a longer one, each bare-URL line is a url block
   // between paragraphs holding the lines before and after it.
@@ -500,6 +538,194 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     }
     box.append(head, main);
     return box;
+  }
+
+  // #12453 Part F: an assistant's request, built only from the request the server stored on the turn
+  // (README "Requests for a response"). Element ids, names and for come from the page's own counters,
+  // never from a field name; a stored request that fails any check shows no form.
+  const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/, REQ_STATES = ["open", "answered", "dismissed"];
+  const safeId = (s) => typeof s === "string" && SAFE_ID.test(s);
+  const ownValue = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined); // #12453: a field named constructor reads nothing inherited
+  const reqOf = new WeakMap(); // #12453: reply bubble -> its request block state
+  const answerTurns = new Map(); // #12453: answer turn id -> its request block, while the turn streams
+  const lostTurns = new WeakMap(); // #12453: a lost answer turn's bubble -> the step that shows its saved state
+  let reqSeq = 0; // #12453: page-wide, so two requests (one request id on two turns too) never share an element id
+  function storedRequest(r) {
+    if (!r || typeof r !== "object" || !safeId(r.id) || typeof r.question !== "string" || !REQ_STATES.includes(r.status)) return null;
+    if (!Array.isArray(r.fields) || !r.fields.length || r.fields.length > 12) return null;
+    const names = new Set();
+    for (const f of r.fields) {
+      if (!f || !safeId(f.name) || names.has(f.name) || typeof f.label !== "string" || !["text", "choice", "bool"].includes(f.kind)) return null;
+      if (f.kind === "choice" && (!Array.isArray(f.choices) || !f.choices.length || !f.choices.every((c) => typeof c === "string"))) return null;
+      names.add(f.name);
+    }
+    return r;
+  }
+  function requestBlock(aid, tid, turnId, req) {
+    const pre = "rq" + (++reqSeq) + "-", body = el("div", "rq");
+    const rq = { aid, tid, turnId, req, body, busy: false, question: el("p", "rq-question") };
+    rq.question.id = pre + "q"; rq.question.textContent = req.question;
+    rq.form = requestForm(rq, pre);
+    rq.box = replyBlock("form", "request", body, { wrap: true });
+    paintRequest(rq);
+    return rq;
+  }
+  function requestForm(rq, pre) {
+    const form = el("form", "rq-form");
+    form.noValidate = true; // #12453: the page's own check names the field; the server stays the authority
+    form.setAttribute("aria-labelledby", rq.question.id);
+    const mark = () => { const s = el("span", "rq-req"); s.textContent = " (required)"; return s; };
+    rq.inputs = rq.req.fields.map((f, n) => {
+      const id = pre + "f" + n; // #12453: ids from the field's position, never its name, so no name can repeat an id
+      if (f.kind === "choice") { // a radio group: exactly the choices, none picked until the owner picks
+        const set = el("fieldset", "rq-field"), legend = el("legend");
+        legend.textContent = f.label; if (f.required) legend.append(mark());
+        set.append(legend);
+        const radios = f.choices.map((c, i) => {
+          const input = el("input"), label = el("label"), opt = el("span", "rq-choice");
+          input.type = "radio"; input.name = id; input.id = id + "-" + i; input.value = c; input.required = !!f.required;
+          label.htmlFor = input.id; label.textContent = c;
+          opt.append(input, label); set.append(opt);
+          return input;
+        });
+        return { f, radios, node: set, first: radios[0] };
+      }
+      const row = el("div", "rq-field"), input = el("input"), label = el("label");
+      input.id = id; input.name = id; input.type = f.kind === "bool" ? "checkbox" : "text";
+      if (f.kind === "text" && f.required) input.required = true; // a required bool is sent either way
+      label.htmlFor = id; label.textContent = f.label; if (f.required) label.append(mark());
+      if (f.kind === "bool") row.append(input, label); else row.append(label, input);
+      return { f, input, node: row, first: input };
+    });
+    rq.note = el("p", "rq-note"); rq.note.setAttribute("role", "alert"); rq.note.hidden = true;
+    rq.submit = el("button", "rq-submit"); rq.submit.type = "submit"; rq.submit.textContent = "Send answer";
+    rq.dismiss = el("button", "rq-dismiss"); rq.dismiss.type = "button"; rq.dismiss.textContent = "Dismiss";
+    const actions = el("div", "rq-actions"); actions.append(rq.submit, rq.dismiss);
+    form.append(...rq.inputs.map((x) => x.node), rq.note, actions);
+    form.onsubmit = (e) => { e.preventDefault(); answerRequest(rq); };
+    rq.dismiss.onclick = () => dismissRequest(rq);
+    return form;
+  }
+  // #12453: open shows the form (the same node, so the owner's values survive a refusal or a reopen);
+  // answered shows the stored values read-only; dismissed says so. Neither has a form control; an
+  // unconfirmed answer (rq.lost) has Check again, which only re-reads.
+  function paintRequest(rq) {
+    const r = rq.req;
+    rq.box.dataset.state = r.status === "answered" && rq.lost ? "unconfirmed" : r.status;
+    if (r.status === "open") { rq.body.replaceChildren(rq.question, rq.form); return; }
+    const state = el("p", "rq-state");
+    state.textContent = r.status === "answered" ? rq.lost || "Answered" : "Dismissed"; // #12453: an answer whose turn was lost is not shown as delivered
+    if (rq.lost && r.status === "answered") state.setAttribute("role", "alert");
+    if (r.status !== "answered") { rq.body.replaceChildren(rq.question, state); return; }
+    const values = r.values && typeof r.values === "object" ? r.values : {}, dl = el("dl", "rq-values");
+    r.fields.forEach((f) => {
+      const dt = el("dt"), dd = el("dd"), v = ownValue(values, f.name); // #12453: own values only
+      dt.textContent = f.label;
+      dd.textContent = v === undefined || v === null ? "(left blank)" : f.kind === "bool" ? (v ? "Yes" : "No") : String(v);
+      dl.append(dt, dd);
+    });
+    rq.body.replaceChildren(rq.question, state, ...(rq.lost ? [checkButton(rq)] : []), dl);
+  }
+  // #12453: an unconfirmed answer is re-checked on the owner's click, never on a timer; it re-reads the thread only.
+  function checkButton(rq) {
+    const b = el("button", "rq-check");
+    b.type = "button"; b.textContent = "Check again";
+    b.onclick = () => { b.disabled = true; return syncRequests(rq.aid, rq.tid).finally(() => { b.disabled = false; }); };
+    return b;
+  }
+  const tellRequest = (rq, msg) => { rq.note.textContent = msg; rq.note.hidden = !msg; };
+  const holdRequest = (rq, on) => { rq.busy = on; rq.submit.disabled = on; rq.dismiss.disabled = on; };
+  const requestPath = (rq, action) => "/api/threads/" + encodeURIComponent(rq.tid) + "/turns/" + encodeURIComponent(rq.turnId) + "/request/" + action;
+  function requestValues(rq) {
+    const values = Object.create(null); // #12453: a field named __proto__ is an own key, sent like any other
+    rq.inputs.forEach(({ f, input, radios }) => {
+      if (f.kind === "bool") values[f.name] = !!input.checked;
+      else if (f.kind === "choice") { const i = radios.findIndex((x) => x.checked); values[f.name] = i < 0 ? null : f.choices[i]; }
+      else values[f.name] = input.value === "" ? null : String(input.value);
+    });
+    return values;
+  }
+  async function answerRequest(rq) {
+    if (rq.busy || rq.req.status !== "open") return;
+    const gap = rq.inputs.find(({ f, input, radios }) => f.required
+      && (f.kind === "text" ? !String(input.value).trim() : f.kind === "choice" && !radios.some((x) => x.checked)));
+    if (gap) { tellRequest(rq, gap.f.label + " is required"); gap.first.focus(); return; } // nothing is sent
+    const values = requestValues(rq);
+    tellRequest(rq, ""); holdRequest(rq, true);
+    let d;
+    try { d = await api(rq.aid, requestPath(rq, "answer"), { id: rq.req.id, values }); }
+    catch (e) { holdRequest(rq, false); tellRequest(rq, "Not sent: " + e.message); return; }
+    holdRequest(rq, false);
+    rq.lost = ""; rq.req = storedRequest(d.request) || Object.assign({}, rq.req, { status: "answered", values });
+    paintRequest(rq); noteWaiting(rq.aid, d.thread);
+    // #12453: the answer is an owner turn; the assistant reads it only when the page streams it.
+    const v = view(rq.aid);
+    v.inflight += 1; refreshHeader(); renderSelector(); setActivity(rq.aid, "waiting");
+    addOwnerTurn(rq.aid, v.thread, "you", answerText(rq.req, values), []);
+    answerTurns.set(d.turn_id, rq); // #12453: a lost stream on this turn is settled with the server
+    streamTurn(rq.aid, d.turn_id, rq.tid, Date.now());
+  }
+  // #12453: the server's answer-turn text (README), shown until the thread is next read from its file.
+  const answerText = (r, values) => ["Answer to request " + r.id + ":"]
+    .concat(r.fields.map((f) => { const x = ownValue(values, f.name); return f.name + ": " + JSON.stringify(x === undefined ? null : x); })).join("\n"); // #12453: own values only
+  async function dismissRequest(rq) {
+    if (rq.busy || rq.req.status !== "open") return;
+    tellRequest(rq, ""); holdRequest(rq, true);
+    let d;
+    try { d = await api(rq.aid, requestPath(rq, "dismiss"), { id: rq.req.id }); }
+    catch (e) { holdRequest(rq, false); tellRequest(rq, "Not dismissed: " + e.message); return; }
+    holdRequest(rq, false);
+    rq.req = storedRequest(d.request) || Object.assign({}, rq.req, { status: "dismissed" });
+    paintRequest(rq); noteWaiting(rq.aid, d.thread);
+  }
+  // #12453: a turn's request into its bubble: a new one is placed where its fence was, a known one repainted.
+  function placeRequest(aid, tid, turnId, bubble, raw, delivered) {
+    const req = storedRequest(raw);
+    if (!req) return;
+    const known = reqOf.get(bubble);
+    if (known && known.req.id === req.id) {
+      // #12453: the server's state ends a lost answer: reopened, or answered by a turn saved done
+      if (!known.busy) { if (req.status !== "answered" || delivered) known.lost = ""; known.req = req; paintRequest(known); }
+      return;
+    }
+    reqOf.set(bubble, requestBlock(aid, tid, turnId, req));
+    if (typeof bubble.rawText === "string") renderReply(bubble, bubble.rawText); // else the pending render places it
+  }
+  // #12453: after a turn ends, re-read the thread: a new request appears, a failed answer turn reopens its request.
+  async function syncRequests(aid, tid) {
+    if (!tid) return;
+    let t;
+    try { t = await getJson(route(aid, "/api/threads/" + encodeURIComponent(tid))); }
+    catch (e) { say("request refresh failed: " + e.message, aid); return; }
+    const turns = Array.isArray(t.turns) ? t.turns : [], v = view(aid);
+    noteWaiting(aid, { id: tid, waiting: turns.filter((x) => x && storedRequest(x.request) && x.request.status === "open").length });
+    if (v.threadId !== tid) return;
+    const done = new Set(turns.filter((x) => x && x.state === "done").map((x) => x.turn_id));
+    // #12453: a lost answer turn's saved state first, so a reply it raised a request in is rendered before the form is placed
+    turns.forEach((x) => { const b = x && v.bubbles.get(x.turn_id), s = b && lostTurns.get(b); if (s && s(x)) lostTurns.delete(b); });
+    turns.forEach((x) => { const b = x && v.bubbles.get(x.turn_id); if (b) placeRequest(aid, tid, x.turn_id, b, x.request, !!(x.request && done.has(x.request.answer_turn))); });
+  }
+  // #12453: the server saved the reopen (a cancel reply of interrupted or failed); shown now, with no read behind it.
+  function reopenRequest(rq) {
+    rq.lost = ""; rq.req = Object.assign({}, rq.req, { status: "open" });
+    ["values", "answer_turn", "answered_at"].forEach((k) => delete rq.req[k]);
+    paintRequest(rq);
+    const row = tv.items.find((x) => x.id === rq.tid), info = view(rq.aid).threadInfo;
+    const was = row ? waitingOf(row) : info && info.id === rq.tid ? waitingOf(info) : 0;
+    noteWaiting(rq.aid, { id: rq.tid, waiting: was + 1 });
+  }
+  // #12453: a thread's new waiting count into the open thread and the threads list, repainted in place.
+  function noteWaiting(aid, t) {
+    if (!t || typeof t.id !== "string" || typeof t.waiting !== "number") return;
+    updateThread(aid, t);
+    const row = tv.items.find((x) => x.id === t.id);
+    if (row) { row.waiting = t.waiting; paintThreads(); }
+  }
+  const waitingOf = (t) => (Number.isInteger(t.waiting) && t.waiting > 0 ? t.waiting : 0);
+  function waitBadge(n) {
+    const b = el("span", "wait-badge");
+    b.textContent = n + " waiting"; b.title = n + (n === 1 ? " request waits" : " requests wait") + " for your answer";
+    return b;
   }
 
   const ICONS = { copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"], branch: ["M6 3v12", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 9a9 9 0 0 1-9 9"],
@@ -703,8 +929,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // Unsorted is never a folder, so it has no path line.
   const NO_HOME = "home directory not set", UNSORTED = "Unsorted";
   const entryMap = (list) => new Map((Array.isArray(list) ? list : []).map((e) => [e.name, e]));
-  function projectLabel(tag, name, entry) {
+  function projectLabel(tag, name, entry, extra) {
     const n = line(tag, (entry && entry.title) || name);
+    if (extra) n.append(extra); // #12453: the waiting badge, beside the title and above the path
     if (!entry) return n;
     if (!entry.path && name === UNSORTED) return n;
     const p = line("span", entry.path || NO_HOME); p.className = "ppath"; if (entry.path) p.title = entry.path;
@@ -718,7 +945,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const name = document.createElement("span"); name.className = "tname"; name.textContent = threadName(t);
     const sub = document.createElement("span"); sub.className = "tsub";
     sub.textContent = [t.assistant, t.project, when(t.updated)].filter(Boolean).join(" \u00b7 ");
-    b.append(name, sub);
+    b.append(name, ...(waitingOf(t) ? [waitBadge(waitingOf(t))] : []), sub); // #12453: nothing at 0
     b.onclick = () => openThread(t.assistant, t.id);
     const li = document.createElement("li"); li.append(b);
     return li;
@@ -737,6 +964,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (under.length) { const ul = document.createElement("ul"); ul.append(...under.map((c) => nest(c, new Set([...seen, c.id])))); row.append(ul); }
       return row;
     };
+    // #12453: a thread's waiting count plus its nested children's, walked as nest walks them.
+    const under = (t, seen) => waitingOf(t) + (kids.get(t.id) || []).filter((c) => !seen.has(c.id)).reduce((n, c) => n + under(c, new Set([...seen, c.id])), 0);
     const tree = (ts) => { const ul = document.createElement("ul"); ul.append(...ts.map((t) => nest(t, new Set([t.id])))); return ul; };
     const roots = items.filter((t) => !t.parent || !ids.has(t.parent));
     if (tv.tab === "projects") {
@@ -747,7 +976,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       items.forEach((t) => { const p = rootOf(t).project; if (!groups.has(p)) groups.set(p, []); });
       roots.forEach((t) => groups.get(t.project).push(t));
       const secs = [...groups.entries()].map(([project, ts]) => {
-        const sec = document.createElement("section"); sec.append(projectLabel("h3", project, tv.projects.get(project)), tree(ts));
+        const sum = ts.reduce((n, t) => n + under(t, new Set([t.id])), 0); // #12453: the rows shown in this group
+        const sec = document.createElement("section"); sec.append(projectLabel("h3", project, tv.projects.get(project), sum ? waitBadge(sum) : null), tree(ts));
         return sec;
       });
       // #12453: then every other project the server lists (the registry's too), with no thread yet.
@@ -787,7 +1017,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   function showThread(aid, t) {
     const v = view(aid);
     v.thread.replaceChildren();
-    v.threadId = null; v.threadInfo = null;
+    v.threadId = null; v.threadInfo = null; v.bubbles = new Map(); // #12453
     setThread(aid, t);
     (t.turns || []).forEach((turn) => renderTurn(aid, t.id, turn));
     if (aid === current) { paintThread(); scrollEnd(v.thread); }
@@ -802,6 +1032,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     let n = 0;
     work.forEach((st) => { if (st.kind === "tool") { n += 1; addStep(a, "Tool step " + n + " \u00b7 done" + (typeof st.ms === "number" ? " \u00b7 " + took(st.ms) : "")); } else addStep(a, String(st.text || "")); });
     (Array.isArray(turn.files) ? turn.files : []).forEach((f) => addFile(a, f));
+    v.bubbles.set(turn.turn_id, a.bubble);
+    const req = storedRequest(turn.request); // #12453: the stored request only, never the reply's fence
+    if (req) reqOf.set(a.bubble, requestBlock(aid, tid, turn.turn_id, req));
     renderReply(a.bubble, typeof turn.result === "string" ? turn.result : (turn.reply || ""));
     settleFold(a, turn.worked_ms);
     if (turn.state === "failed") failureIn(a.bubble, "failed: " + (turn.error || "backend failure"));
@@ -1325,18 +1558,24 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       failNote(v.thread, "send failed: " + e.message); // #12453: in the transcript, not only in More
       v.inflight -= 1; refreshHeader(); renderSelector(); return;
     }
+    streamTurn(aid, turnId, turnThread, started);
+  }
+  // #12453: the one stream path for an owner turn, typed or a request's answer; the caller counted it in flight.
+  function streamTurn(aid, turnId, turnThread, started) {
+    const v = view(aid);
     turnOwner.set(turnId, aid);
     // Every write below resolves the thread through turnOwner, so a reply that arrives
     // after a switch lands in its own assistant's (hidden) thread, not the visible one.
     const owner = () => views.get(turnOwner.get(turnId));
     const turnView = foldTurn(addEvent(owner().thread, "assistant streaming", v.info ? v.info.name : aid, "")); // #12615: fold + files + result
     const { ev, bubble } = turnView;
+    if (owner().threadId === turnThread) owner().bubbles.set(turnId, bubble); // #12453: for a request it may raise
     let marker = null, toolStart = 0;
-    let failed = false;
+    let failed = false, opened = false, noted = false;
     const es = new EventSource(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
     const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
     const actState = () => owner().activity && owner().activity.state;
-    es.onopen = () => { if (actState() === "waiting") act("working"); };
+    es.onopen = () => { opened = true; if (actState() === "waiting") act("working"); }; // #12453: the server claimed the turn before this
     const chunks = [], segment = []; // segment: this turn's text since its last tool step
     es.addEventListener("chunk", (e) => {
       if (actState() !== "replying") act("replying");
@@ -1371,13 +1610,14 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       scrollEnd(owner().thread);
     });
     const finish = (msg) => {
-      es.close(); ev.classList.remove("streaming");
+      es.close(); ev.classList.remove("streaming"); answerTurns.delete(turnId); // #12453
       settleFold(turnView, Date.now() - started); // #12615
       const o = owner();
       o.inflight -= 1;
       if (turnOwner.get(turnId) !== current) { o.unread = true; say("reply landed in this thread", turnOwner.get(turnId)); }
       else { say(msg, turnOwner.get(turnId)); $("text").focus(); }
       refreshHeader(); renderSelector();
+      syncRequests(turnOwner.get(turnId), turnThread); // #12453: a new request, or an answer turn's reopened one
     };
     // Live mode: a backend failure is shown as is; there is never a mock reply.
     es.addEventListener("failure", (e) => {
@@ -1399,10 +1639,56 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     });
     es.onerror = () => {
       addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId, "reply"); // #12616
+      const answer = answerTurns.get(turnId);
+      if (answer && !failed) { // #12453: an opened stream's ask is live, so it is never cancelled; its saved state is read
+        es.close(); lostTurns.set(bubble, settleLost);
+        if (opened) unconfirmed(answer); else lostAnswer(answer);
+        return;
+      }
       act("failed", "failed · stream closed early");
       if (!failed) failNote(owner().thread, "failed: stream closed early"); // #12453: a failure event already shows its own text
       finish("stream closed early for " + turnId);
     };
+    // #12453: a lost answer turn's saved state, from a thread read: done shows the stored reply as a finished
+    // one; failed or interrupted is said once; anything else is still running and stays unsettled.
+    function settleLost(x) {
+      const idle = !owner().inflight; // a later turn's activity is not overwritten
+      if (x.state === "done") {
+        renderReply(bubble, typeof x.result === "string" ? x.result : (x.reply || ""));
+        if (x.reply) { addCopyButton(turnOwner.get(turnId), ev, bubble); addClipButton(turnOwner.get(turnId), ev, bubble, turnId); }
+        if (idle) act("finished");
+        return true;
+      }
+      if (x.state !== "failed" && x.state !== "interrupted") return false;
+      if (idle) act("failed", "failed · stream closed early");
+      if (!noted) failNote(owner().thread, "failed: stream closed early");
+      noted = true;
+      return true;
+    }
+    // #12453: the opened stream dropped; finish's thread read shows where the turn stands, else the block says not confirmed.
+    function unconfirmed(rq) {
+      act("failed", "failed · stream closed early; answer not confirmed");
+      rq.lost = "Not confirmed: the answer's stream closed early while its turn ran. Check again to see where it stands.";
+      paintRequest(rq);
+      finish("stream closed early for " + turnId + "; answer not confirmed");
+    }
+    // #12453: the cancel route saves an unstarted or running answer turn interrupted, which reopens its
+    // request; a turn the server already finished keeps its stored state. Until the server says which,
+    // the answer is never shown as delivered.
+    async function lostAnswer(rq) {
+      let lost = "";
+      try {
+        const d = await api(turnOwner.get(turnId), "/api/chat/cancel/" + encodeURIComponent(turnId), {});
+        // #12453: the turn completed; finish's thread read renders its stored reply and any request it raised
+        if (d && d.state === "done") { act("finished"); finish("stream closed early for " + turnId + "; the turn completed"); return; }
+        if (!d || (d.state !== "interrupted" && d.state !== "failed")) lost = "its turn is still stopping";
+      } catch (e) { lost = "stopping its turn failed (" + e.message + ")"; }
+      if (!lost) { lostTurns.delete(bubble); reopenRequest(rq); } // #12453: the reopen is saved; shown before the failure note
+      act("failed", "failed · stream closed early");
+      failNote(owner().thread, "failed: stream closed early"); noted = true;
+      if (lost) { rq.lost = "Not confirmed: the answer's stream closed early and " + lost + ". Check again to see where it stands."; paintRequest(rq); }
+      finish("stream closed early for " + turnId);
+    }
   }
 
   $("compose").onsubmit = (ev) => {
