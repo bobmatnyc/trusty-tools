@@ -1,2 +1,0 @@
-Fixed
-- `tm doctor` no longer hangs on a hung `git`, `ps`, `sysctl`, `launchctl` or `tmux`. Every subprocess a doctor row starts is killed at its budget, and those rows run concurrently. The default tmux server's option probe is bounded like a workspace server's. Inside a doctor row the harness-root `git rev-parse` probe is killed after 3 s, and after 10 s for every other caller. A row whose child ran out of time reads Unknown, never Ok or Warn (#12689).

@@ -1,2 +1,0 @@
-Fixed
-- `tm fleet init` now exits 1 when no `claude` appears after the Architect launch and the launch shim's record note cannot be read, or when no note was written and no running process holds the shim's launch record for the session. It warned and exited 0, though the shim may have stopped an unrecorded `claude`. A `claude` the shim recorded normally but the pane probe cannot name still only warns. The error says the Architect was started but NOT bound and names the cause (#12378).

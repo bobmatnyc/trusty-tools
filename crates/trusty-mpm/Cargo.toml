@@ -162,7 +162,7 @@ name = "trusty-mpm"
 # Version-only commit.
 # 1.13.0 (Refs #11047): minor — 1.12.2 is published on crates.io and this PR
 # adds a feature (Architect dashboard Decisions sort by project) under `src/**`.
-version = "1.15.1"
+version = "1.16.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -376,7 +376,7 @@ trusty-agents-common = { workspace = true }
 # `memory_rpc` did NOT move — it arrives through `trusty-common/catchup` below.
 # #12707: `config` for `claude_approval`, the `.mcp.json` approval resolver
 # trusty-code shares.
-trusty-mcp = { path = "../trusty-mcp", version = "0.2.3", features = ["config"] }
+trusty-mcp = { path = "../trusty-mcp", version = "0.2.5", features = ["config"] }
 trusty-common = { workspace = true, features = [
     "cli-help",
     # #5811: the single palace-resolution entry point. Session launch exports

@@ -9,6 +9,12 @@ This crate has not cut a release yet — everything written so far is pending in
 
 ---
 
+## [0.2.5] — 2026-12-06
+
+### Added
+
+- `config::claude_approval` (behind the `config` feature): the Claude Code `.mcp.json` approval resolver moved here from trusty-mpm so trusty-mpm and trusty-code share it. `project_mcp_state` keeps trusty-mpm's diagnostic read unchanged; the new `operator_approval_tiers` reads only the operator-owned `settings.json` and `.claude.json` (the `projects` record matched on the literal and the canonical cwd) and reports a file it cannot read or parse as an error. The new `resolve_operator_approval` refuses a server that any tier lists in `disabledMcpjsonServers`, whatever another tier enables (#12707).
+
 ## [0.2.4] — 2026-11-27
 
 ### Changed

@@ -1,2 +1,0 @@
-Fixed
-- `tm build-lease -- cargo install --git <url> --rev <sha> <crate> --locked`, run outside any checkout with the shared `CARGO_TARGET_DIR` inherited, no longer exits 75. A git or registry install with no slot pool now builds in a private directory the lease makes and removes, so it needs no private `CARGO_TARGET_DIR` grant. A refusal that still applies names the allowed next step instead of an ungranted private directory (#12656).

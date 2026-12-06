@@ -1,4 +1,0 @@
-Fixed
-
-- The daemon's post-merge cleanup sweep runs `gh` under the same per-repo identity the PR watch binds (registry pin, then the static `github:` binding), instead of the empty launchd environment that failed `gh` authentication on every run. A repo with no bound identity is skipped without spawning `gh`, with one info line per daemon start (#12409).
-- The cleanup sweep bounds its GitHub reads: at most 15 `gh pr view` calls per tick and 180 per hour, least recently read first; a pull request still open is re-read after 15 minutes, doubling to 6 hours; a GitHub rate-limit answer stops the tick and suspends reads for 15 minutes, doubling to 2 hours. An entry whose checkout no longer exists is not read at all (one info line when the count changes), and a repeated read error is logged once per wording per hour (#12409).

@@ -1,2 +1,0 @@
-Fixed
-- The hook-ingest failure sidecar (`worktrees.ingest-failure.json`) now takes an exclusive lock on `worktrees.ingest-failure.lock` across its read and write, so concurrent failure records from the daemon and `tm` processes no longer lose a `failures` increment or drop the `sticky` flag; a lock that cannot be taken fails the record instead of writing unlocked ([#12408](https://github.com/bobmatnyc/trusty-tools/issues/12408))

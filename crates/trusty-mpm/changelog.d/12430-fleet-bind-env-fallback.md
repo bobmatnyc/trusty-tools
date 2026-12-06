@@ -1,2 +1,0 @@
-Fixed
-- `tm fleet bind` now works from the Architect's own Bash tool. That shell has no `CLAUDE_PROJECT_DIR`, so the command used to refuse before the presence prompt. It now uses the one Architect recorded in `[architect] projects` when `CLAUDE_PROJECT_DIR` is unset or empty. When none or several are recorded, it refuses and says to run `CLAUDE_PROJECT_DIR=<architect dir> tm fleet bind`; it never guesses a directory (#12430).

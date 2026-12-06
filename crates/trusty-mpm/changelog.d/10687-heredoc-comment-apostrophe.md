@@ -1,2 +1,0 @@
-Fixed
-- `tm hook --pm-guard` no longer refuses a command whose quoted data here-document is followed by a line with an apostrophe in a trailing comment (`./x.sh # don't`). The apostrophe made the guard read the body's backticks as a nested script run. The guard now keeps the body as data only when every operator line hands its body to a data reader and the command holds no substitution, arithmetic, `${…}`, ANSI-C string or backslash; every other shape still claims nothing (#10687).

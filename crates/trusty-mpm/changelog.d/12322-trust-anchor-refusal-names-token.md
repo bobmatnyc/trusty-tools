@@ -1,2 +1,0 @@
-Changed
-- The pm-guard trust-anchor refusal for a write whose file name holds a shell expansion or glob (`cp x /tmp/ppscan/$f`, `> /tmp/leakscan/$f.out`, `$(date +%s).log`) now names the unevaluated token as written, the target it sits in, and one form that passes: a literal file name, one write per file, with a loop unrolled into literal absolute paths. Which writes are allowed or denied is unchanged (#12322).

@@ -1,2 +1,0 @@
-Security
-- `tm hook --pm-guard` now resolves a write destination spelled through a variable assigned earlier in the same command, including inside a `bash -c` string, before it runs the protected-path and secret-name checks, so the write is judged as the literal path is. A command that assigns a variable and writes where the guard cannot place the write is refused by the secret-name check as well. An ordinary variable destination is judged as before.
