@@ -10,40 +10,68 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only
   exported variables carry from step to step. Each step runs under `set -e`
   with stdin from /dev/null. A ```bash fence whose preceding non-blank line is
   exactly `On macOS:` or `On Linux:` runs on that platform only; every other
-  fence (```text, ```markdown, ...) never runs. The run stops at the first
-  step that exits non-zero, that ends the shell, or that outlives
-  --step-timeout.
-  Environment: a fresh root from mkdtemp under /tmp. The session gets a clean
-  environment (the env -i set, passed as the exec environment so a passed
-  value never reaches an argv): HOME, CARGO_HOME, RUSTUP_HOME, XDG_*, TMPDIR
-  and TMUX_TMPDIR inside the root, a minimal PATH, and TUTORIAL_TMUX_SOCKET,
-  a unique `tmux -L` name. --pass-env NAME copies NAME from the caller's
-  environment by name.
+  fence (```text, ```markdown, ...) never runs. A fence the parser cannot
+  classify (```bash{1}, ```bash title=x, a ```bash fence indented 4+ columns)
+  is refused, never skipped, and so is a tutorial with no step to run on
+  --platform. The run stops at the first step that exits non-zero, that ends
+  the shell, or that outlives --step-timeout.
+  Environment: a fresh root from mkdtemp under ~/.tutorial-sandbox (the
+  password-database home). Not under /tmp or /var/folders: tm refuses to
+  persist a hook command for a binary under a system temp root
+  (is_ephemeral_build_path, crates/trusty-common/src/bin_resolve.rs), so a tm
+  installed by a step under /tmp would not behave as installed. The session
+  gets a clean environment (the env -i set, passed as the exec environment so
+  a passed value never reaches an argv): HOME, CARGO_HOME, RUSTUP_HOME, XDG_*,
+  TMPDIR and TMUX_TMPDIR inside the root, a minimal PATH, and
+  TUTORIAL_TMUX_SOCKET, a unique `tmux -L` name. --pass-env NAME copies NAME
+  from the caller's environment by name; its value must be 4+ characters.
   --platform mac: macOS only. The session runs under sandbox-exec with a
   profile that denies file writes outside the root, /dev and this user's
-  Darwin temp dir (macOS mktemp writes there and ignores TMPDIR), denies reads of
-  ~/Library/Keychains and of any ".env.local" file, and denies exec of
-  /bin/launchctl (a step must not register a job in the real user's launchd
-  domain). Network is allowed. That write denial is the guard; the host
-  check is its backstop. The watched host paths (DEFAULT_WATCH, plus each
-  --watch; `~/` is the password-database home) are listed with size and
-  mtime before and after; any difference fails the run. DEFAULT_WATCH holds
-  the install and config paths a leaked step would write, and in
-  ~/.trusty-mpm only the config and project-registry files: a live host
-  daemon rewrites its logs, sockets, pid files and session state every few
-  seconds, so watching all of ~/.trusty-mpm failed every run.
+  Darwin temp dir (macOS mktemp writes there and ignores TMPDIR); denies reads
+  of ~/Library/Keychains and of any ".env.local" file; denies the Mach
+  services securityd (com.apple.SecurityServer) and secd
+  (com.apple.securityd.xpc), which read the keychain files for their caller;
+  denies launchd job creation (job-creation: launchd refuses a job from any
+  client in this sandbox) and exec of /bin/launchctl. Network is allowed. That
+  write denial is the guard; the host check is its backstop. The watched host
+  paths (DEFAULT_WATCH, plus each --watch; `~/` is the password-database home)
+  are listed with size and mtime before and after; any difference fails the
+  run. DEFAULT_WATCH holds the install and config paths a leaked step would
+  write, and in ~/.trusty-mpm only the config and project-registry files: a
+  live host daemon rewrites its logs, sockets, pid files and session state
+  every few seconds, so watching all of ~/.trusty-mpm failed every run.
   --platform linux: Linux only, and only inside a container (/.dockerenv or
   /run/.containerenv). Same session and environment, no sandbox-exec, no host
-  check: the container is the sandbox.
+  check: the container is the sandbox. Run it on the Linux build host, never
+  on the Mac, from a directory holding the tutorial and the two runner files:
+    docker run --rm --name tm-dogfood-tut-<run> --cpus 4 --memory 8g \\
+      --network bridge --user ubuntu \\
+      -v "$PWD/tutorial.md:/work/tutorial.md:ro" \\
+      -v "$PWD/tutorial_sandbox.py:/work/tutorial_sandbox.py:ro" \\
+      -v "$PWD/lib/tutorial_steps.py:/work/lib/tutorial_steps.py:ro" \\
+      [-e GH_TOKEN] ubuntu:24.04@sha256:<digest> sh -c \\
+      'python3 /work/tutorial_sandbox.py /work/tutorial.md --platform linux \\
+         --out "$HOME/out" [--pass-env GH_TOKEN]; rc=$?;
+       cat "$HOME/out/transcript.json" >&2; exit $rc'
+  Never add --network host, -p/-P, --privileged, the docker socket or any
+  credential mount; GH_TOKEN goes in by name with `-e GH_TOKEN`, and only for
+  a tutorial that needs it. The image must provide python3 3.9+ and the
+  tutorial's prerequisites; stock ubuntu:24.04 has neither python3 nor curl.
   Teardown: tmux servers under TMUX_TMPDIR are killed by socket path, the
-  session's process group is killed, processes still holding files in the
-  root (macOS, lsof) are named and sent TERM by pid, and the root is removed
-  by its recorded literal path unless --keep.
+  session's process group gets TERM and then, always, KILL; processes still
+  holding files in the root (macOS, lsof) are named and sent TERM by pid, and
+  an lsof that fails or times out fails the run. The root is removed by its
+  recorded literal path unless --keep, also when startup fails; a root that
+  cannot be removed is reported with its path.
   Output: <out>/transcript.json with, per step, the heading, command, exit
   code, combined stdout+stderr (head and tail kept, --max-output bytes), and
-  duration. The value of every environment variable whose name matches
-  TOKEN|SECRET|KEY|PASSWORD (any case, value of 4+ chars) is replaced with
-  [REDACTED:<name>] everywhere in the transcript. stdout gets one line:
+  duration. Every --pass-env value, whatever its name, and the value of every
+  variable whose name matches TOKEN|SECRET|KEY|PASSWORD (any case, value of 4+
+  chars) is replaced with [REDACTED:<name>] in the full output BEFORE it is
+  cut to --max-output; the runner's env dumps are deleted and its step output
+  files rewritten redacted, so --keep leaves no unredacted copy of either.
+  Only when every step for --platform ran and passed, no watched path changed
+  and no process outlived the run does stdout get its one line:
     Checked on tm <version|n/a>, <OS name> <OS version> <arch>
   where the version is `tm --version` of a `tm` installed inside the root.
   --plan prints which fences would run on --platform and runs nothing.
@@ -51,7 +79,7 @@ Usage: tutorial_sandbox.py TUTORIAL.md --platform mac|linux --out DIR
          [--pass-env NAME]... [--watch PATH]... [--step-timeout S]
          [--max-output BYTES] [--keep] [--plan]
 Exit: 0 every step passed; 1 a step failed, a watched host path changed, or
-  a process outlived the run; 2 usage or environment refusal.
+  a process outlived the run; 2 usage, tutorial or environment refusal.
   The fence parser, redaction and host snapshot live in
   scripts/lib/tutorial_steps.py; copy both files to run the runner elsewhere.
 Test: scripts/tutorial_sandbox_selftest.sh
@@ -62,7 +90,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import platform as pyplatform
 import pwd
 import re
 import secrets
@@ -77,9 +104,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import tutorial_steps as steps  # noqa: E402
 from tutorial_steps import (  # noqa: E402
-    Block, diff_snapshots, parse_blocks, read_bounded, read_envdump, redact,
-    secret_values, snapshot,
+    MIN_SECRET_LEN, PROFILE, Block, FenceError, diff_snapshots, os_label, parse_blocks,
+    read_envdump, redact, scrub_runner, secret_values, snapshot, step_output,
 )
 
 DONE = "__TS_DONE__"
@@ -91,20 +119,8 @@ DEFAULT_WATCH = [
     "~/.trusty-mpm/config.toml", "~/.trusty-mpm/project-registry/projects.json",
     "~/.trusty-mpm/project-paths.json", "~/.trusty-mpm/registry.json",
 ]
+SANDBOX_DIR = ".tutorial-sandbox"
 ROOT_PREFIX = "tutorial-sandbox."
-
-PROFILE = """(version 1)
-(allow default)
-(deny file-write*)
-(allow file-write* (subpath (param "ROOT")) (subpath "/dev"))
-; USER_TEMP is this user's Darwin temp dir (getconf DARWIN_USER_TEMP_DIR),
-; the one .../T folder, not /var/folders. macOS mktemp writes there and
-; reads TMPDIR only as a fallback, so the install.sh mktemp calls fail
-; without it.
-(allow file-write* (subpath (param "USER_TEMP")))
-(deny file-read* (subpath (param "KEYCHAINS")) (regex #"/\\.env\\.local$"))
-(deny process-exec (literal "/bin/launchctl"))
-"""
 
 # The session prelude. __ts_step sources one step file under set -e: a failing
 # command ends the shell with its status, which the runner reads as the step's
@@ -167,29 +183,28 @@ def real_home() -> Path:
     return Path(pwd.getpwuid(os.getuid()).pw_dir)
 
 
-def os_label(platform: str) -> str:
-    """`macOS 26.6.2 arm64` or `Ubuntu 24.04 x86_64`."""
-    arch = pyplatform.machine()
-    if platform == "mac":
-        ver = subprocess.run(["sw_vers", "-productVersion"], capture_output=True,
-                             text=True, check=False).stdout.strip() or "unknown"
-        return f"macOS {ver} {arch}"
-    fields: dict[str, str] = {}
-    try:
-        for line in Path("/etc/os-release").read_text().splitlines():
-            if "=" in line:
-                k, v = line.split("=", 1)
-                fields[k] = v.strip().strip('"')
-    except OSError:
-        pass
-    return f"{fields.get('NAME', 'Linux')} {fields.get('VERSION_ID', 'unknown')} {arch}"
+def sandbox_parent() -> Path:
+    """~/.tutorial-sandbox, physical path: the one directory roots are made in."""
+    return Path(os.path.realpath(real_home())) / SANDBOX_DIR
 
 
 def make_sandbox(platform: str, pass_env: list[str]) -> Sandbox:
-    """Create the root, its directories, the session environment and files."""
-    root = Path(os.path.realpath(tempfile.mkdtemp(prefix=ROOT_PREFIX, dir="/tmp")))
-    sb = Sandbox(root, platform)
-    home = sb.home
+    """Create the root, its directories, the session environment and files.
+
+    The root is removed again if anything after mkdtemp fails.
+    """
+    parent = sandbox_parent()
+    parent.mkdir(mode=0o700, exist_ok=True)
+    root = Path(os.path.realpath(tempfile.mkdtemp(prefix=ROOT_PREFIX, dir=parent)))
+    try:
+        return populate(Sandbox(root, platform), pass_env)
+    except BaseException:
+        remove_root(root)
+        raise
+
+
+def populate(sb: Sandbox, pass_env: list[str]) -> Sandbox:
+    home, root = sb.home, sb.root
     dirs = {"HOME": home, "CARGO_HOME": home / ".cargo", "RUSTUP_HOME": home / ".rustup",
             "XDG_CONFIG_HOME": home / ".config", "XDG_DATA_HOME": home / ".local/share",
             "XDG_CACHE_HOME": home / ".cache", "XDG_STATE_HOME": home / ".local/state",
@@ -198,19 +213,19 @@ def make_sandbox(platform: str, pass_env: list[str]) -> Sandbox:
     for d in list(dirs.values()) + [sb.runner]:
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = [str(home / ".cargo/bin"), str(home / ".local/bin")]
-    if platform == "mac":
+    if sb.platform == "mac":
         path += ["/opt/homebrew/bin", "/usr/local/bin"]
     path += ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     user = pwd.getpwuid(os.getuid()).pw_name
     sb.env = {k: str(v) for k, v in dirs.items()}
     sb.env.update({"PATH": ":".join(path), "USER": user, "LOGNAME": user,
                    "SHELL": "/bin/bash", "TERM": "dumb",
-                   "LANG": "en_US.UTF-8" if platform == "mac" else "C.UTF-8",
+                   "LANG": "en_US.UTF-8" if sb.platform == "mac" else "C.UTF-8",
                    "TUTORIAL_TMUX_SOCKET": "tutorial-" + secrets.token_hex(6)})
     for name in pass_env:
         sb.env[name] = os.environ[name]
     (sb.runner / "prelude.sh").write_text(PRELUDE.replace("RUNNER", str(sb.runner)))
-    if platform == "mac":
+    if sb.platform == "mac":
         (sb.runner / "sandbox.sb").write_text(PROFILE)
     return sb
 
@@ -246,9 +261,15 @@ class Session:
                                      stdout=subprocess.PIPE, stderr=self.log,
                                      env=sb.env, cwd=sb.home, start_new_session=True)
         self.buf = b""
-        self._send(f". {sb.runner / 'prelude.sh'}\n")
-        if self._wait_done(30.0) != 0:
-            raise Refusal("the sandboxed shell did not start; see runner/shell.log")
+        try:
+            self._send(f". {sb.runner / 'prelude.sh'}\n")
+            started = self._wait_done(30.0) == 0
+        except (TimeoutError, BrokenPipeError):
+            started = False
+        if not started:
+            self.close()
+            log = (sb.runner / "shell.log").read_text(errors="replace")[-500:]
+            raise Refusal(f"the sandboxed shell did not start: {log.strip()!r}")
 
     def _send(self, line: str) -> None:
         assert self.proc.stdin is not None
@@ -273,7 +294,8 @@ class Session:
             return int(parts[1])
         return self._wait_done(max(deadline - time.monotonic(), 0.01))
 
-    def run(self, block: Block, timeout: float, limit: int) -> StepResult:
+    def run(self, block: Block, timeout: float) -> StepResult:
+        """Run one step; its output stays in runner/step-N.out until redaction."""
         n = block.index
         script, out, envf = (self.sb.runner / f"step-{n}.{s}" for s in ("sh", "out", "env"))
         script.write_text(block.code)
@@ -297,22 +319,35 @@ class Session:
         res.duration_s = round(time.monotonic() - start, 3)
         if res.exit_code != 0:
             res.status = "fail"
-        res.output, res.output_truncated_bytes = read_bounded(out, limit)
         return res
 
     def kill(self) -> None:
-        """Kill the session's process group (its leader pid was recorded at start)."""
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            if self.proc.poll() is not None and sig == signal.SIGKILL:
-                break
+        """TERM the session's process group, wait up to 3s, then KILL it, always.
+
+        The group outlives its leader: a background child that ignores TERM is
+        still in it after the shell exits, so KILL never depends on the leader.
+        """
+        pgid = self.proc.pid  # start_new_session: the leader's pid is the group id
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            self.proc.poll()  # reap the leader so a zombie does not hold the group
             try:
-                os.killpg(self.proc.pid, sig)
+                os.killpg(pgid, 0)
             except ProcessLookupError:
                 break
-            try:
-                self.proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                continue
+            time.sleep(0.05)
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
 
     def close(self) -> None:
         if self.proc.poll() is None and self.proc.stdin is not None:
@@ -341,7 +376,7 @@ def tm_version(sb: Sandbox) -> str:
 
 
 def teardown(sb: Sandbox) -> list[str]:
-    """Stop the root's tmux servers and stray holders; return a note per pid."""
+    """Stop the root's tmux servers and stray holders; return a failure note each."""
     notes: list[str] = []
     tmux = shutil.which("tmux", path=sb.env["PATH"])
     for sock in sorted(Path(sb.env["TMUX_TMPDIR"]).glob("tmux-*/*")):
@@ -349,9 +384,10 @@ def teardown(sb: Sandbox) -> list[str]:
             subprocess.run([tmux, "-S", str(sock), "kill-server"], env={"PATH": sb.env["PATH"]},
                            capture_output=True, timeout=10, check=False)
     if sb.platform == "mac":
-        r = subprocess.run(["/usr/sbin/lsof", "-t", "+D", str(sb.root)],
-                           capture_output=True, text=True, timeout=120, check=False)
-        for pid in sorted({int(p) for p in r.stdout.split() if p.isdigit()} - {os.getpid()}):
+        pids, error = steps.root_holders(sb.root)
+        if error:
+            notes.append(error)
+        for pid in sorted(pids):
             notes.append(f"pid {pid} still held files under the root; sent TERM")
             try:
                 os.kill(pid, signal.SIGTERM)
@@ -362,7 +398,7 @@ def teardown(sb: Sandbox) -> list[str]:
 
 def remove_root(root: Path) -> None:
     """Remove the recorded root by its literal path, after checking its shape."""
-    if root.parent != Path(os.path.realpath("/tmp")) or not root.name.startswith(ROOT_PREFIX):
+    if root.parent != sandbox_parent() or not root.name.startswith(ROOT_PREFIX):
         raise Refusal(f"refusing to remove unexpected root {root}")
 
     def unlock(func, path, _exc):  # type: ignore[no-untyped-def]
@@ -399,23 +435,49 @@ def check_host(args: argparse.Namespace) -> None:
     for name in args.pass_env:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or name not in os.environ:
             raise Refusal(f"--pass-env {name}: not a set environment variable")
+        if len(os.environ[name]) < MIN_SECRET_LEN:
+            raise Refusal(f"--pass-env {name}: a value under {MIN_SECRET_LEN} characters "
+                          "cannot be redacted safely")
 
 
 def run(args: argparse.Namespace) -> int:
-    blocks = parse_blocks(args.tutorial.read_text())
+    try:
+        blocks = parse_blocks(args.tutorial.read_text())
+    except FenceError as exc:
+        raise Refusal(f"{args.tutorial}: {exc}") from exc
+    runnable = [b for b in blocks if b.platform in (None, args.platform)]
+    if not runnable:
+        raise Refusal(f"{args.tutorial}: no ```bash step to run on --platform "
+                      f"{args.platform}; nothing would be checked")
     if args.plan:
         for b in blocks:
-            verdict = "run" if b.platform in (None, args.platform) else "skip"
+            verdict = "run" if b in runnable else "skip"
             print(f"{verdict} step {b.index} line {b.line} [{b.platform or 'all'}] {b.heading}")
         return 0
     check_host(args)
     args.out.mkdir(parents=True, exist_ok=True)
+    sb = make_sandbox(args.platform, args.pass_env)
+    try:
+        return check_steps(args, blocks, len(runnable), sb)
+    finally:
+        if args.keep:
+            print(f"kept root: {sb.root}", file=sys.stderr)
+        else:
+            try:
+                remove_root(sb.root)
+            except (OSError, Refusal) as exc:
+                print(f"FAIL: could not remove root {sb.root}: {exc}", file=sys.stderr)
+
+
+def check_steps(args: argparse.Namespace, blocks: list[Block], expected: int,
+                sb: Sandbox) -> int:
+    """Run the steps in sb, write the transcript, and print the verdict."""
     watch = DEFAULT_WATCH + (args.watch or []) if args.platform == "mac" else []
     before = snapshot(watch, real_home())
-    sb = make_sandbox(args.platform, args.pass_env)
     results: list[StepResult] = []
     failed: StepResult | None = None
     secrets_seen = secret_values(sb.env)
+    secrets_seen.update({sb.env[n]: n for n in args.pass_env})  # any name: redacted
     session = Session(sb)
     try:
         for b in blocks:
@@ -425,7 +487,7 @@ def run(args: argparse.Namespace) -> int:
             elif failed is not None:
                 base.status = "not-run"
             else:
-                base = session.run(b, args.step_timeout, args.max_output)
+                base = session.run(b, args.step_timeout)
                 secrets_seen.update(secret_values(read_envdump(sb.runner / f"step-{b.index}.env")))
                 failed = base if base.status == "fail" else None
             results.append(base)
@@ -435,13 +497,19 @@ def run(args: argparse.Namespace) -> int:
     version = tm_version(sb)
     leftovers = teardown(sb)
     changed = diff_snapshots(before, snapshot(watch, real_home())) if watch else []
+    passed = sum(r.status == "pass" for r in results)
+    ok = failed is None and not changed and not leftovers and passed == expected > 0
     summary = f"Checked on tm {version}, {os_label(args.platform)}"
-    ok = failed is None and not changed and not leftovers
     for r in results:
-        r.command, r.output = redact(r.command, secrets_seen), redact(r.output, secrets_seen)
+        r.command = redact(r.command, secrets_seen)
+        if r.status in ("pass", "fail"):
+            r.output, r.output_truncated_bytes = step_output(
+                sb.runner / f"step-{r.index}.out", secrets_seen, args.max_output)
+    scrub_runner(sb.runner, secrets_seen)
     transcript = {
-        "tutorial": str(args.tutorial), "platform": args.platform, "summary": summary,
-        "result": "pass" if ok else "fail", "tm_version": version,
+        "tutorial": str(args.tutorial), "platform": args.platform,
+        "summary": summary if ok else None, "result": "pass" if ok else "fail",
+        "tm_version": version, "steps_expected": expected, "steps_passed": passed,
         "failed_step": None if failed is None else {"index": failed.index, "heading": failed.heading,
                                                     "exit_code": failed.exit_code},
         "host_check": {"watched": watch, "changed": changed[:200], "changed_count": len(changed)},
@@ -457,12 +525,12 @@ def run(args: argparse.Namespace) -> int:
               file=sys.stderr)
     for note in leftovers:
         print(f"FAIL: {note}", file=sys.stderr)
-    if args.keep:
-        print(f"kept root: {sb.root}", file=sys.stderr)
-    else:
-        remove_root(sb.root)
+    if not ok:
+        print(f"NOT CHECKED: {passed} of {expected} step(s) passed; no 'Checked on' line. "
+              f"See {args.out / 'transcript.json'}", file=sys.stderr)
+        return 1
     print(summary)
-    return 0 if ok else 1
+    return 0
 
 
 def main(argv: list[str]) -> int:

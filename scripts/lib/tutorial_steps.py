@@ -1,10 +1,14 @@
-"""tutorial_steps.py — the pure parts of scripts/tutorial_sandbox.py.
+"""tutorial_steps.py — the parts of scripts/tutorial_sandbox.py that run no step.
 
-Why: keeps the runner under the 500-SLOC cap; these functions touch no
-  process, sandbox or environment, so the selftest can drive them directly.
-What: the tutorial fence parser (parse_blocks), secret redaction
-  (secret_values, redact), bounded output and env-dump readers, and the host
-  snapshot and diff used by the macOS host check.
+Why: keeps the runner under the 500-SLOC cap; nothing here starts the session
+  or the sandbox, so the selftest can drive these functions directly.
+What: the tutorial fence parser (parse_blocks, which rejects a fence it cannot
+  classify), secret redaction (secret_values, redact) and the redact-then-
+  truncate step output reader (step_output), the --keep scrub of the
+  runner's files (scrub_runner), the macOS sandbox profile (PROFILE), the
+  env-dump reader, the host
+  snapshot and diff used by the macOS host check, the OS label and the lsof
+  check for processes still holding files under the root (root_holders).
 Test: scripts/tutorial_sandbox_selftest.sh
 """
 
@@ -12,14 +16,46 @@ from __future__ import annotations
 
 import glob
 import os
+import platform as pyplatform
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 SECRET_NAME = re.compile(r"TOKEN|SECRET|KEY|PASSWORD", re.IGNORECASE)
 MIN_SECRET_LEN = 4
-FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)")
+# CommonMark: an opening fence is indented 0-3 spaces; 4+ is an indented code
+# block at the margin, but a fence inside a list item (rendered as code).
+FENCE_OPEN = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
+BASH_LIKE = re.compile(r"^\s*(`{3,}|~{3,})\s*bash", re.IGNORECASE)
 PLATFORM_MARKERS = {"On macOS:": "mac", "On Linux:": "linux"}
+LSOF = "/usr/sbin/lsof"
+LSOF_TIMEOUT = 120.0
+
+# The macOS sandbox-exec profile; the runner passes ROOT, USER_TEMP and KEYCHAINS.
+PROFILE = """(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write* (subpath (param "ROOT")) (subpath "/dev"))
+; USER_TEMP is this user's Darwin temp dir (getconf DARWIN_USER_TEMP_DIR),
+; the one .../T folder, not /var/folders. macOS mktemp writes there and
+; reads TMPDIR only as a fallback, so the install.sh mktemp calls fail
+; without it.
+(allow file-write* (subpath (param "USER_TEMP")))
+(deny file-read* (subpath (param "KEYCHAINS")) (regex #"/\\.env\\.local$"))
+; securityd and secd read the keychain files for their caller, so the file
+; deny above does not keep a step out of the Keychain on its own.
+(deny mach-lookup (global-name "com.apple.SecurityServer")
+                  (global-name "com.apple.securityd.xpc"))
+; launchd refuses to create a job for a client whose sandbox denies this,
+; whatever binary asks; the exec deny stops /bin/launchctl itself.
+(deny job-creation)
+(deny process-exec (literal "/bin/launchctl"))
+"""
+
+
+class FenceError(ValueError):
+    """A ```bash-like fence the runner cannot run as written: never skipped silently."""
 
 
 @dataclass
@@ -37,8 +73,12 @@ def parse_blocks(text: str) -> list[Block]:
     """Return every ```bash fence in document order, with heading and platform.
 
     Front matter, other fence languages and fences nested in a longer fence are
-    skipped. The platform is set when the last non-blank line before the fence
-    is exactly a PLATFORM_MARKERS key.
+    skipped. An opening fence indented 1-3 spaces is a fence; up to that many
+    spaces are removed from each body line, as CommonMark does. Raises
+    FenceError for a fence whose info string starts with `bash` but is not
+    exactly `bash` (```bash{1}, ```bash title=x) and for a ```bash fence
+    indented 4+ columns. The platform is set when the last non-blank line
+    before the fence is exactly a PLATFORM_MARKERS key.
     """
     lines = text.splitlines()
     i, blocks, heading, prev = 0, [], "", ""
@@ -47,19 +87,29 @@ def parse_blocks(text: str) -> list[Block]:
     while i < len(lines):
         line = lines[i]
         m = FENCE_OPEN.match(line)
+        if m and m.group(2)[0] == "`" and "`" in m.group(3):
+            m = None  # a backtick fence's info string cannot hold a backtick
         if not m:
+            if BASH_LIKE.match(line):
+                raise FenceError(f"line {i + 1}: a ```bash fence indented 4+ columns (or by a "
+                                 "tab) cannot be classified; indent it 0-3 spaces")
             if line.startswith("## "):
                 heading = line[3:].strip()
             if line.strip():
                 prev = line.strip()
             i += 1
             continue
-        fence, lang, start = m.group(1), m.group(2).lower(), i + 1
+        indent, fence, info = len(m.group(1)), m.group(2), m.group(3).strip()
+        lang, start = info.lower(), i + 1
+        if lang.startswith("bash") and lang != "bash":
+            raise FenceError(f"line {start}: fence info string {info!r} is not exactly 'bash'; "
+                             "the runner runs only ```bash fences")
         close = re.compile(r"^ {0,3}" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*$")
+        dedent = re.compile(r"^ {0,%d}" % indent)
         i += 1
         body = []
         while i < len(lines) and not close.match(lines[i]):
-            body.append(lines[i])
+            body.append(dedent.sub("", lines[i], count=1))
             i += 1
         i += 1
         if lang == "bash":
@@ -81,20 +131,33 @@ def redact(text: str, values: dict[str, str]) -> str:
     return text
 
 
-def read_bounded(path: Path, limit: int) -> tuple[str, int]:
-    """Return (text, bytes dropped): the whole file, or its head and tail."""
+def step_output(path: Path, values: dict[str, str], limit: int) -> tuple[str, int]:
+    """Return (text, bytes dropped): the file redacted in full, THEN cut to head and tail.
+
+    Redacting first means a cut can never leave part of a secret behind.
+    """
     try:
-        data = path.read_bytes()
+        text = redact(path.read_bytes().decode("utf-8", "replace"), values)
     except FileNotFoundError:
         return "", 0
+    data = text.encode("utf-8")
     if len(data) <= limit:
-        return data.decode("utf-8", "replace"), 0
+        return text, 0
     half = limit // 2
     dropped = len(data) - 2 * half
-    text = (data[:half].decode("utf-8", "replace")
+    return (data[:half].decode("utf-8", "replace")
             + f"\n[... {dropped} bytes truncated ...]\n"
-            + data[-half:].decode("utf-8", "replace"))
-    return text, dropped
+            + data[-half:].decode("utf-8", "replace")), dropped
+
+
+def scrub_runner(runner: Path, values: dict[str, str]) -> None:
+    """Delete the env dumps and rewrite step output and shell.log redacted (for --keep)."""
+    for f in runner.glob("step-*.env"):
+        f.unlink()
+    (runner / "env-exit").unlink(missing_ok=True)
+    for f in [*runner.glob("step-*.out"), runner / "shell.log"]:
+        if f.exists():
+            f.write_text(redact(f.read_bytes().decode("utf-8", "replace"), values))
 
 
 def read_envdump(path: Path) -> dict[str, str]:
@@ -140,3 +203,40 @@ def diff_snapshots(before: dict, after: dict) -> list[str]:
     changes += [f"+ {p}" for p in after if p not in before]
     changes += [f"~ {p}" for p in before if p in after and before[p] != after[p]]
     return sorted(changes, key=lambda c: c[2:])
+
+
+def os_label(platform: str) -> str:
+    """`macOS 26.6.2 arm64` or `Ubuntu 24.04 x86_64`."""
+    arch = pyplatform.machine()
+    if platform == "mac":
+        ver = subprocess.run(["sw_vers", "-productVersion"], capture_output=True,
+                             text=True, check=False).stdout.strip() or "unknown"
+        return f"macOS {ver} {arch}"
+    fields: dict[str, str] = {}
+    try:
+        for line in Path("/etc/os-release").read_text().splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                fields[k] = v.strip().strip('"')
+    except OSError:
+        pass
+    return f"{fields.get('NAME', 'Linux')} {fields.get('VERSION_ID', 'unknown')} {arch}"
+
+
+def root_holders(root: Path) -> tuple[set[int], str | None]:
+    """Return (pids holding files under root, None) or (pids, why lsof could not answer).
+
+    lsof exits 1 both when nothing holds a file and on an error; an error is
+    told apart by a stderr line that is not a WARNING. A missing lsof, a
+    timeout or any other error is returned as text so the caller fails closed.
+    """
+    try:
+        r = subprocess.run([LSOF, "-t", "+D", str(root)], capture_output=True, text=True,
+                           timeout=LSOF_TIMEOUT, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return set(), f"lsof could not check the root: {exc}"
+    pids = {int(p) for p in r.stdout.split() if p.isdigit()} - {os.getpid()}
+    errors = [ln for ln in r.stderr.splitlines() if ln.strip() and "WARNING" not in ln]
+    if r.returncode not in (0, 1) or errors:
+        return pids, f"lsof exited {r.returncode}: {'; '.join(errors)[:300]}"
+    return pids, None

@@ -28,8 +28,27 @@
 #                          writes to the Darwin user temp dir, not $TMPDIR
 #     redact               a --pass-env token and a step-exported secret never
 #                          appear in the transcript
+#     redact-pass-env-any-name  a --pass-env GH_PAT value is redacted although
+#                          its name is not secret-shaped
+#     redact-before-truncate  a value echoed across the --max-output cut leaves
+#                          no 8-character piece of itself behind
+#     keep-no-env-dump     a --keep root holds no unredacted value
+#     no-summary-on-fail   a failing run prints no `Checked on` line
+#     fence-indented-run   fences indented 2-3 spaces run, body de-indented
+#     fence-*-refused      ```bash{1}, ```bash title=x and a 4-space ```bash
+#                          fence are refused (exit 2), never skipped
+#     zero-steps-refused   a tutorial with no step for the platform exits 2
+#     bg-child-killed      a background child that ignores TERM is KILLed
+#     keychain-denied      `security list-keychains` and find-generic-password
+#                          cannot reach securityd; launchctl cannot run; the
+#                          sandbox denies job-creation
+#     root-not-ephemeral   the root is under ~/.tutorial-sandbox, outside
+#                          every temp root tm calls ephemeral
+#     startup-cleanup      a session that fails to start leaves no root
+#     lsof-fails-closed    a missing or hanging lsof fails the run
 #     host-change-detected snapshot/diff flags an added and a changed path
-#     refuse-*             linux mode outside a container, an unset --pass-env
+#     refuse-*             linux mode outside a container, an unset or short
+#                          --pass-env
 #   On a host other than macOS only the plan and host-change cases run.
 # Usage: ./scripts/tutorial_sandbox_selftest.sh
 # Exit: 0 when every case matches; 1 otherwise, printing each mismatch.
@@ -66,7 +85,13 @@ runit() {
   python3 "$RUNNER" "$@" >"$WORK/$name.stdout" 2>"$WORK/$name.stderr"
   echo $? >"$WORK/$name.rc"
 }
+# tjv <transcript> <python expression over t>: print the expression's value.
+tjv() {
+  python3 -c 'import json,sys; t=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$1" "$2"
+}
 rc() { cat "$WORK/$1.rc"; }
+# The parent of every sandbox root: the password-database home, physical path.
+SBPARENT="$(python3 -c 'import os,pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))')/.tutorial-sandbox"
 
 mkdir -p "$WORK/watched"
 
@@ -131,10 +156,16 @@ if grep -Eq '^Checked on tm n/a, macOS [0-9.]+ (arm64|x86_64)$' "$WORK/pass.stdo
 else
   bad summary-line "$WORK/pass.stdout"
 fi
-ROOT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["root"])' "$T")"
+ROOT="$(tjv "$T" 't["root"]')"
+if [ -n "$ROOT" ] && [ ! -e "$ROOT" ]; then ok root-removed; else bad "root-removed: $ROOT"; fi
+# tm's is_ephemeral_build_path (crates/trusty-common/src/bin_resolve.rs):
+# the SYSTEM_TEMP_ROOTS prefixes and the EPHEMERAL_PATH_SEGMENTS substrings.
 case "$ROOT" in
-  /private/tmp/tutorial-sandbox.*) if [ ! -e "$ROOT" ]; then ok root-removed; else bad root-removed; fi ;;
-  *) bad "root-removed: unexpected root path $ROOT" ;;
+  /tmp/* | /private/tmp/* | /var/tmp/* | /private/var/tmp/* | /var/folders/* | /private/var/folders/* \
+    | *target/debug* | *target/release* | *.claude/worktrees/* | *.base/.worktrees/*)
+    bad "root-not-ephemeral: $ROOT" ;;
+  "$SBPARENT"/tutorial-sandbox.*) ok root-not-ephemeral ;;
+  *) bad "root-not-ephemeral: unexpected root path $ROOT" ;;
 esac
 if tj "$T" '"~/.trusty-mpm/config.toml" in t["host_check"]["watched"] and "~/.cargo/bin" in t["host_check"]["watched"] and t["host_check"]["changed_count"] == 0'; then
   ok default-host-check
@@ -150,6 +181,11 @@ if [ "$(rc fail)" = 1 ] && grep -q "^FAIL: step 2 (line 18, '2. Fail') exited 3"
   ok fail-stops
 else
   bad fail-stops "$WORK/fail.stderr"
+fi
+if [ "$(rc fail)" = 1 ] && [ ! -s "$WORK/fail.stdout" ] && grep -q '^NOT CHECKED: 1 of 3' "$WORK/fail.stderr"; then
+  ok no-summary-on-fail
+else
+  bad no-summary-on-fail "$WORK/fail.stdout"
 fi
 
 # ------------------------------------------------------------------ escape attempts
@@ -206,6 +242,139 @@ else
   bad redact "$T"
 fi
 
+# ------------------------------------------------------------------ redaction: any name, before the cut, --keep
+GH_PAT=pat-Qz7Wv3Lm2Rx8Kd4 FAKE_API_TOKEN=fake-token-abc123 runit rb "$FIX/redact-boundary.md" \
+  --platform mac --out "$WORK/rb" --watch "$WORK/watched" --max-output 200 --keep \
+  --pass-env GH_PAT --pass-env FAKE_API_TOKEN
+T="$WORK/rb/transcript.json"
+# no8 <file> <value>: true when no 8-character piece of value appears in file.
+no8() {
+  python3 -c 'import sys; t=open(sys.argv[1], errors="replace").read(); v=sys.argv[2]; sys.exit(1 if any(v[i:i+8] in t for i in range(len(v)-7)) else 0)' "$1" "$2"
+}
+if [ "$(rc rb)" = 0 ] && grep -q 'REDACTED:GH_PAT' "$T" && no8 "$T" pat-Qz7Wv3Lm2Rx8Kd4; then
+  ok redact-pass-env-any-name
+else
+  bad redact-pass-env-any-name "$T"
+fi
+if [ "$(rc rb)" = 0 ] && tj "$T" 't["steps"][1]["output_truncated_bytes"] > 0' \
+  && no8 "$T" fake-token-abc123 && no8 "$T" pat-Qz7Wv3Lm2Rx8Kd4; then
+  ok redact-before-truncate
+else
+  bad redact-before-truncate "$T"
+fi
+KEPT="$(tjv "$T" 't["root"]')"
+case "$KEPT" in
+  "$SBPARENT"/tutorial-sandbox.* | /private/tmp/tutorial-sandbox.*)
+    if [ -d "$KEPT" ] && ! grep -rqa -e pat-Qz7Wv3Lm2Rx8Kd4 -e fake-token-abc123 "$KEPT"; then
+      ok keep-no-env-dump
+    else
+      grep -rla -e pat-Qz7Wv3Lm2Rx8Kd4 -e fake-token-abc123 "$KEPT" >"$WORK/kept.hits" 2>&1
+      bad keep-no-env-dump "$WORK/kept.hits"
+    fi
+    rm -rf -- "$KEPT" ;;
+  *) bad "keep-no-env-dump: unexpected kept root $KEPT" ;;
+esac
+
+# ------------------------------------------------------------------ fences
+runit indented "$FIX/indented.md" --platform mac --out "$WORK/indented" --watch "$WORK/watched"
+T="$WORK/indented/transcript.json"
+if [ "$(rc indented)" = 0 ] \
+  && tj "$T" 't["steps"][0]["output"] == "heredoc-line\nindented-ok\n" and t["steps"][1]["output"] == "two-space-ok\n"'; then
+  ok fence-indented-run
+else
+  bad fence-indented-run "$T"
+fi
+# fence_case <name> <opening fence line>: a one-fence tutorial must be refused.
+fence_case() {
+  printf '## 1. Step\n\n%s\necho fence-ran\n```\n' "$2" >"$WORK/$1.md"
+  runit "$1" "$WORK/$1.md" --platform mac --out "$WORK/$1" --watch "$WORK/watched"
+  if [ "$(rc "$1")" = 2 ] && grep -q 'refused: .*line 3' "$WORK/$1.stderr" && [ ! -s "$WORK/$1.stdout" ]; then
+    ok "$1"
+  else
+    bad "$1" "$WORK/$1.stderr"
+  fi
+}
+fence_case fence-brace-refused '```bash{1}'
+fence_case fence-title-refused '```bash title=x'
+fence_case fence-4space-refused '    ```bash'
+runit none "$FIX/none.md" --platform mac --out "$WORK/none" --watch "$WORK/watched"
+if [ "$(rc none)" = 2 ] && grep -q 'no ```bash step to run on --platform mac' "$WORK/none.stderr" \
+  && [ ! -s "$WORK/none.stdout" ]; then
+  ok zero-steps-refused
+else
+  bad zero-steps-refused "$WORK/none.stderr"
+fi
+
+# ------------------------------------------------------------------ process group
+MARKER="tsbg-selftest-$$-$RANDOM"
+TS_SELFTEST_MARKER="$MARKER" runit bg "$FIX/bg-child.md" --platform mac --out "$WORK/bg" \
+  --watch "$WORK/watched" --pass-env TS_SELFTEST_MARKER
+LEFT="$(pgrep -f "$MARKER" || true)"
+if [ "$(rc bg)" = 0 ] && [ -z "$LEFT" ]; then
+  ok bg-child-killed
+else
+  bad "bg-child-killed: rc $(rc bg), pids left: ${LEFT:-none}" "$WORK/bg.stderr"
+  # Only reached on a regression: stop the children this run started, by pid.
+  for pid in $LEFT; do kill -9 "$pid" 2>/dev/null; done
+fi
+
+# ------------------------------------------------------------------ Keychain and launchd
+runit keychain "$FIX/keychain.md" --platform mac --out "$WORK/keychain" --watch "$WORK/watched"
+T="$WORK/keychain/transcript.json"
+if [ "$(rc keychain)" = 0 ] && tj "$T" '(lambda o: "keychain-list-reachable" not in o
+    and "SecKeychainSearchCreateFromAttributes" in o and "find-generic-password-failed" in o
+    and "launchctl-ran" not in o and "job-creation-denied" in o)(t["steps"][0]["output"])'; then
+  ok keychain-denied
+else
+  bad keychain-denied "$T"
+fi
+
+# ------------------------------------------------------------------ startup failure and lsof
+printf '#!/bin/sh\nexec sleep 5\n' >"$WORK/slow-lsof"
+chmod +x "$WORK/slow-lsof"
+# harness <case>: drive the runner in-process with one part replaced.
+harness() {
+  python3 - "$REPO_ROOT/scripts" "$FIX/pass.md" "$WORK" "$1" <<'PY'
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import tutorial_sandbox as ts
+import tutorial_steps
+fix, work, case = sys.argv[2], sys.argv[3], sys.argv[4]
+made = []
+real_make = ts.make_sandbox
+def spy(*a, **k):
+    sb = real_make(*a, **k)
+    made.append(sb.root)
+    return sb
+ts.make_sandbox = spy
+out = os.path.join(work, "h-" + case)
+args = [fix, "--platform", "mac", "--out", out, "--watch", os.path.join(work, "watched")]
+if case == "startup":
+    def boom(sb):
+        raise RuntimeError("selftest: the shell failed to start")
+    ts.Session = boom
+    try:
+        rc = ts.main(args)
+    except RuntimeError:
+        rc = "raised"
+    print("rc", rc, "roots", made)
+    sys.exit(0 if made and not made[0].exists() else 1)
+tutorial_steps.LSOF = "/nonexistent/lsof" if case == "lsof-missing" else os.path.join(work, "slow-lsof")
+tutorial_steps.LSOF_TIMEOUT = 0.5
+rc = ts.main(args)
+notes = json.load(open(os.path.join(out, "transcript.json")))["leftover_processes"]
+print("rc", rc, "notes", notes, "roots", made)
+sys.exit(0 if rc == 1 and any("lsof" in n for n in notes) and not made[0].exists() else 1)
+PY
+}
+if harness startup >"$WORK/h-startup.out" 2>&1; then ok startup-cleanup; else bad startup-cleanup "$WORK/h-startup.out"; fi
+if harness lsof-missing >"$WORK/h-lm.out" 2>&1 && harness lsof-slow >"$WORK/h-ls.out" 2>&1; then
+  ok lsof-fails-closed
+else
+  cat "$WORK/h-lm.out" "$WORK/h-ls.out" >"$WORK/h-lsof.out" 2>/dev/null
+  bad lsof-fails-closed "$WORK/h-lsof.out"
+fi
+
 # ------------------------------------------------------------------ refusals
 runit linux "$FIX/pass.md" --platform linux --out "$WORK/linux"
 if [ "$(rc linux)" = 2 ] && grep -q 'runs on Linux only' "$WORK/linux.stderr"; then
@@ -218,6 +387,12 @@ if [ "$(rc unset)" = 2 ] && grep -q 'TS_SELFTEST_NOT_SET: not a set environment 
   ok refuse-unset-pass-env
 else
   bad refuse-unset-pass-env "$WORK/unset.stderr"
+fi
+TS_SELFTEST_SHORT=abc runit short "$FIX/pass.md" --platform mac --out "$WORK/short" --pass-env TS_SELFTEST_SHORT
+if [ "$(rc short)" = 2 ] && grep -q 'TS_SELFTEST_SHORT: a value under 4 characters' "$WORK/short.stderr"; then
+  ok refuse-short-pass-env
+else
+  bad refuse-short-pass-env "$WORK/short.stderr"
 fi
 
 echo "tutorial_sandbox_selftest: ${CASES} cases, ${FAILURES} failures"
