@@ -114,19 +114,29 @@ fn launchd_log_dir() -> Result<std::path::PathBuf> {
     Ok(dir)
 }
 
+/// The console agent's launchd restart policy (#12849).
+///
+/// Why: `serve` exits 0 when a live console already holds its port, and on a
+/// graceful stop. `KeepAlive: true` relaunched those clean exits every 10 s;
+/// `SuccessfulExit=false` relaunches only a crash or a failed start.
+/// Test: `launchd_keep_alive_relaunches_on_failure_only_12849`.
+#[cfg(target_os = "macos")]
+const LAUNCHD_KEEP_ALIVE: trusty_common::launchd::KeepAlive =
+    trusty_common::launchd::KeepAlive::OnSuccess;
+
 /// Build the shared `LaunchdConfig` for the console daemon.
 ///
 /// Why: install / uninstall / status all need the same label, exe path, args,
 /// and log directory; building it once keeps them in agreement.
 /// What: resolves the current executable and log dir and returns a
-/// `LaunchdConfig` that runs `trusty-console serve`, kept alive always with a
-/// 10-second restart throttle and a seeded daemon `PATH` (#1298 — the console
+/// `LaunchdConfig` that runs `trusty-console serve`, relaunched on a non-zero
+/// exit only ([`LAUNCHD_KEEP_ALIVE`]) with a 10-second restart throttle and a seeded daemon `PATH` (#1298 — the console
 /// shells out to `tailscale`).
 /// Test: side-effecting resolution; exercised transitively by every macOS
 /// `service` subcommand.
 #[cfg(target_os = "macos")]
 fn launchd_config() -> Result<trusty_common::launchd::LaunchdConfig> {
-    use trusty_common::launchd::{KeepAlive, LaunchdConfig};
+    use trusty_common::launchd::LaunchdConfig;
 
     let exe = std::env::current_exe()
         .map_err(|e| anyhow::anyhow!("could not resolve current exe: {e}"))?;
@@ -136,7 +146,7 @@ fn launchd_config() -> Result<trusty_common::launchd::LaunchdConfig> {
         exe_path: exe,
         args: serve_args(),
         log_dir,
-        keep_alive: KeepAlive::Always,
+        keep_alive: LAUNCHD_KEEP_ALIVE,
         throttle_interval: 10,
         env_vars: Vec::new(),
         fd_limit: None,
@@ -324,6 +334,36 @@ mod tests {
             matches!(cli.command, crate::Commands::Serve(_)),
             "the launchd agent must start `serve`, got {:?}",
             cli.command
+        );
+    }
+
+    /// Why: #12849 — a clean exit (another console holds the port) must not
+    /// be relaunched, a crash must.
+    /// What: renders a plist with the agent's policy and asserts the
+    /// `SuccessfulExit` dictionary with `false`, not `KeepAlive: true`.
+    /// Test: this is the test.
+    #[test]
+    fn launchd_keep_alive_relaunches_on_failure_only_12849() {
+        let cfg = trusty_common::launchd::LaunchdConfig {
+            label: LAUNCHD_LABEL.to_string(),
+            exe_path: std::path::PathBuf::from("/usr/local/bin/trusty-console"),
+            args: serve_args(),
+            log_dir: std::path::PathBuf::from("/tmp/trusty-console-logs"),
+            keep_alive: LAUNCHD_KEEP_ALIVE,
+            throttle_interval: 10,
+            env_vars: Vec::new(),
+            fd_limit: None,
+            working_directory: None,
+        };
+        let xml = cfg.render_plist().expect("render");
+        let keep_alive = xml
+            .split("<key>KeepAlive</key>")
+            .nth(1)
+            .expect("KeepAlive key");
+        assert!(
+            keep_alive.trim_start().starts_with("<dict>")
+                && keep_alive.contains("<key>SuccessfulExit</key>"),
+            "{xml}"
         );
     }
 

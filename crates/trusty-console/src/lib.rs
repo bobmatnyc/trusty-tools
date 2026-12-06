@@ -73,9 +73,13 @@ pub mod metrics_poller;
 #[cfg(unix)]
 pub mod nofile;
 pub mod poller;
+// #12849: bind-address preflight that replaces the exit-1 crash loop.
+pub mod port_guard;
 pub mod proxy;
 // #10907: the console's own request counters behind `console.console_metrics`.
 pub mod request_metrics;
+// #12849: poll backoff and WARN-once log edges.
+pub mod retry;
 pub mod routes;
 // #6285: the console's client to trusty-search, which no longer serves HTTP.
 // #6155: the trusty-memory and trusty-analyze bridges, siblings of
@@ -367,6 +371,7 @@ pub fn run_port(args: PortArgs) -> Result<()> {
 /// `TRUSTY_CONSOLE_BIND`), builds the router, binds TCP listener(s), writes
 /// the discovery file, starts the background health-poll task, optionally opens
 /// a browser, then serves until SIGTERM/SIGINT with graceful shutdown.
+/// #12849: a port preflight runs first (`port_guard::await_free_port`).
 /// Every address is served by `tailnet_peer::serve_listeners`, which gates
 /// each non-loopback listener behind the tailnet peer gate (#7524) and each
 /// loopback listener behind its own Host/Origin check (#9792); all run until
@@ -375,7 +380,8 @@ pub fn run_port(args: PortArgs) -> Result<()> {
 /// Test: Server integration tests in `server.rs` cover the router directly
 /// without exercising this function (to avoid real TCP binding in unit tests);
 /// the listener wiring is `explicit_non_loopback_listener_is_gated_7524`;
-/// `run_serve_refuses_a_bad_token_file_before_binding_11074`.
+/// `run_serve_refuses_a_bad_token_file_before_binding_11074`;
+/// `serve_exits_ok_when_a_live_console_holds_the_port_12849`.
 pub async fn run_serve(args: ServeArgs) -> Result<()> {
     // #12717: raise the open-file soft limit first; fail-soft, never blocks startup.
     #[cfg(unix)]
@@ -386,6 +392,25 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
     let mode = bind::BindMode::from_env_and_flags(&args.http, DEFAULT_HTTP, args.tailscale);
     let port = bind::port_from_addr(&args.http, DEFAULT_PORT);
     let addrs = bind::resolve_bind_addrs(&mode, port, bind::detect_tailscale_ipv4);
+
+    // #12849: before anything is built — a live console holder ends this run
+    // with exit 0; a foreign holder is reported once and waited out in-process.
+    let recorded = || {
+        trusty_common::read_daemon_addr("trusty-console")
+            .ok()
+            .flatten()
+            .and_then(|a| a.parse().ok())
+    };
+    let preflight = port_guard::await_free_port(
+        &addrs,
+        recorded,
+        port_guard::RETRY_BASE,
+        port_guard::RETRY_CAP,
+    )
+    .await;
+    if let port_guard::Preflight::AlreadyServed { .. } = preflight {
+        return Ok(());
+    }
 
     // ── service setup ───────────────────────────────────────────────────────
     let connectors = detect::all_connectors();
@@ -664,6 +689,10 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
 // #11074: the one global tracing capture tests share.
 #[cfg(all(test, unix))]
 mod test_log_capture;
+
+// #12849: serve preflight and poller backoff, end to end.
+#[cfg(all(test, unix))]
+mod serve_lifecycle_tests;
 
 #[cfg(test)]
 mod tests {
