@@ -45,6 +45,8 @@ mod graph_refresh_ticker;
 mod health;
 pub(crate) mod helpers;
 mod index_config;
+// #12819: `index_resolve`'s check for a corpus open that is still running.
+mod corpus_refusal;
 // #5349: the single resolve-or-lazy-load path every index-scoped endpoint that
 // can restore a cold-parked index routes through.
 mod index_resolve;
@@ -231,6 +233,9 @@ mod tests_12365;
 // #12810: a lazy load that outlasts the deadline never latches failed.
 #[cfg(test)]
 mod tests_12810;
+// #12819: a corpus open past its timeout gives the index back when it returns.
+#[cfg(test)]
+mod tests_12819;
 // #4289: the create-index-time root-containment guard.
 #[cfg(test)]
 mod tests_4289;

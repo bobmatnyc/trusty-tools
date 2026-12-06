@@ -100,6 +100,10 @@ pub(super) async fn resolve_or_load_index(
             index_id,
         ));
     }
+    // #12819: answer before running a restore whose corpus open is refused.
+    if let Some(retry_after) = super::corpus_refusal::corpus_open_refused(state, index_id).await {
+        return Err(index_loading_response(index_id, retry_after));
+    }
     let Some(embedder) = state.current_embedder().await else {
         return Err((
             StatusCode::SERVICE_UNAVAILABLE,
