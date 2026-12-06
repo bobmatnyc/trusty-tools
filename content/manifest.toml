@@ -220,7 +220,7 @@ version = "0.1.0"
 
 [[member]]
 path = "agents/trusty-code/pm.md"
-version = "0.1.0"
+version = "0.1.1"
 
 [[member]]
 path = "agents/trusty-code/qa-agent.md"

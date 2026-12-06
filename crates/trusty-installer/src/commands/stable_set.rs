@@ -496,7 +496,8 @@ pub fn stable_set() -> Vec<StableMember> {
         // Its sched CLI rejects `config`, so no contract verb is forwarded.
         StableMember::new("trusty-architect", "trusty-architect-sched", false, false)
             .without_contract_verbs(),
-        // #12262: 2.0.0 ships the summarizer the agents call. A CLI, not a
+        // #12262: the trusty-mpm 2.0.0 release ships the summarizer the agents
+        // call (crate 0.2.0, tag `trusty-summarizer-v0.2.0`). A CLI, not a
         // daemon; OPTIONAL like tga; before trusty-mpm, whose agents use it.
         // #12262: its CLI has no `config` verb, so no contract verb is forwarded.
         StableMember::new("trusty-summarizer", "trusty-summarizer", false, false)
@@ -793,7 +794,7 @@ mod tests {
         );
     }
 
-    /// Why (#12262): a fresh 2.0.0 install placed no `trusty-summarizer`,
+    /// Why (#12262): a fresh trusty-mpm 2.0.0 install placed no `trusty-summarizer`,
     /// though the shipped agent instructions call it. A bare `tctl install`
     /// installs exactly [`stable_set`] minus internal members, so the
     /// summarizer must be a published, non-internal row.

@@ -1048,6 +1048,12 @@ TRUSTY_INSTALL_VERSION=0.24.10 scripts/install-trusty-search-signed.sh
 TRUSTY_INSTALL_PATH=/path/to/trusty-tools scripts/install-trusty-search-signed.sh
 ```
 
+### Install from a Git Rev
+
+Prefix `cargo install --git https://github.com/bobmatnyc/trusty-tools --rev <sha> <crate> --locked` with `CARGO_NET_GIT_FETCH_WITH_CLI=true`, set per command and not in global cargo config. A global git `insteadOf` rule that rewrites GitHub HTTPS URLs to SSH also applies to cargo. Cargo's built-in libgit2 fetch then fails with "failed to authenticate when downloading repository" when the ssh-agent holds no key; the git CLI succeeds.
+
+`tm build-lease` refuses a `cargo install` run from `$HOME`, because there is no git origin to key a slot. Run the lease from a repo checkout and `cd "$HOME"` inside the leased command, so no workspace `[patch]` applies.
+
 ### One-Time FDA Grant (after first signed install)
 
 After the first signed install, grant Full Disk Access once:
@@ -1258,6 +1264,38 @@ gh workflow run e2e-docker.yml
 `trusty-audit`, its live acceptance script and its engagement-pin refresh moved
 to [bobmatnyc/trusty-git-analytics](https://github.com/bobmatnyc/trusty-git-analytics)
 with the crate (owner ruling 2026-09-28).
+
+## Mutation Testing Before Release
+
+Mutation testing runs on demand only. It has no schedule, no CI gate and no new stored state.
+
+**Scope.** `trusty-secrets` and the guard crates: `trusty-mpm` (the `pm_guard` and `egress_guard` code) and `trusty-delegation-guard`.
+
+**When.** Once per crate per release, before the release is cut. The session preparing the release runs it.
+
+**Command.** Run on the shared Linux build host, through the `evo` wrapper that the Linux build-host skill describes. `cargo-mutants` must be installed on that host; the skill does not list it, so install it first.
+
+```bash
+git diff <last-tag> HEAD -- crates/<crate>/src > <scratch>/crate.diff
+cargo mutants --in-diff <scratch>/crate.diff --package <crate> --list    # count first
+cargo mutants --in-diff <scratch>/crate.diff --package <crate> -j <N> -o <scratch>/mutants
+```
+
+`<last-tag>` is the crate's latest `<crate>-v<version>` tag.
+
+**Cap.**
+- Run at most about 200 mutants. If `--list` shows more, add `--shard 0/k` and report the run as a sample.
+- Time-box the run to 90 minutes of wall time. At the box, stop your own run with SIGINT and report the results as partial.
+- Keep scratch and target directories outside the checkout, and remove them afterwards.
+- Calibration: the 2026-12 pilot took about 27 s per mutant at `-j 1`, about 108 CPU-minutes and about 395k agent tokens for 111 mutants, confirmation included.
+
+**Gap to issue.**
+1. A finder agent reads the tests nearest each MISSED mutant and proposes at most 5 candidates.
+2. A second agent reruns each candidate alone (`-f`/`-F`, one mutant) and agrees or rejects it. Exclude equivalent mutants and code a unit test cannot reach, such as real-Keychain paths.
+3. Confirmed gaps become one issue per crate per release. Search for an open one first. Each acceptance criterion names one mutant: "a test fails with mutant N applied". The fix is a tests-only PR.
+4. Anything below the fix bar goes in a comment, not an issue.
+
+Example: issue #12725 and PR #12727.
 
 ## Bundled Crates — Intentionally Skipped by `release.yml`
 

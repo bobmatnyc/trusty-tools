@@ -643,6 +643,12 @@ fn permission_answer_for_key(key: KeyInput) -> Option<PermissionAnswer> {
     }
 }
 
+/// Whether `key` is Ctrl-C, matched the same way as [`apply_key`]'s `'c'` arm
+/// (#12453 I2-f1).
+fn is_ctrl_c(key: KeyInput) -> bool {
+    key.modifiers.ctrl && key.code == KeyCode::Char('c')
+}
+
 /// Dispatch one translated key press to the appropriate `ReplApp` mutator.
 ///
 /// Why: split out of [`apply`] so the (long, mechanical) key-by-key match
@@ -659,8 +665,12 @@ fn permission_answer_for_key(key: KeyInput) -> Option<PermissionAnswer> {
 /// invention — see [`apply_up`] and [`apply_ctrl_e`] for why they're pulled
 /// into their own functions. Any other key (Tab, Esc, Delete,
 /// `KeyCode::Other`) is a no-op — those are slash-completion/picker-
-/// navigation concerns this slice doesn't own.
-/// Test: [`tests`] below, one per binding.
+/// navigation concerns this slice doesn't own. While a permission prompt is
+/// open, Ctrl-C denies it AND stages the cancel (#12453 I2-f1); every other
+/// key goes to [`permission_answer_for_key`].
+/// Test: [`tests`] below, one per binding;
+/// [`tests::ctrl_c_in_a_permission_prompt_denies_and_cancels`],
+/// [`tests::ctrl_c_without_a_prompt_only_stages_the_cancel`].
 fn apply_key(app: &mut ReplApp, key: KeyInput) {
     // #3422: the prompt is modal. While a tool call is suspended on the
     // backend, every key either answers it or does nothing — routing a
@@ -669,6 +679,15 @@ fn apply_key(app: &mut ReplApp, key: KeyInput) {
     // vanished. Deny is always one key away (`n` or Esc), so this can never
     // trap the keyboard.
     if app.pending_permission.is_some() {
+        // #12453 (I2-f1): Ctrl-C keeps its one meaning — cancel the turn. It
+        // denies the held call first, so the daemon sees a denial rather than
+        // a request dropped by the cancel; `dispatch_pending` sends the deny
+        // before the cancel.
+        if is_ctrl_c(key) {
+            app.answer_permission(PermissionAnswer::Deny);
+            app.pending_cancel = true;
+            return;
+        }
         if let Some(answer) = permission_answer_for_key(key) {
             app.answer_permission(answer);
         }

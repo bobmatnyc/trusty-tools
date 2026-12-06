@@ -390,3 +390,48 @@ fn double_fault_restore_then_rollback_and_migrate_keep_the_original_backup() {
     );
     assert!(items.raw(&backup_slot_1()).is_some(), "no new backup slot");
 }
+
+/// Why: a dry run must not re-pin an already-migrated blob; only real runs do.
+/// Test: itself.
+// #12725: kills the `!dry_run` guard mutant in `migrate_with`.
+#[test]
+fn dry_run_migrate_of_a_migrated_blob_by_a_signed_binary_rewrites_nothing() {
+    let (items, store) = migrated_by_ad_hoc("aaaa");
+    items.act_as(signed());
+    items.calls.lock().unwrap().clear();
+
+    let report = migrate(&store, &legacy(), true).unwrap();
+    assert!(report.already);
+    assert_eq!(report.repinned, 0, "a dry run re-pinned");
+    assert_eq!(report.repin_skipped, None);
+    let calls = items.calls.lock().unwrap().clone();
+    assert!(
+        calls.iter().all(|(op, _)| *op == "read"),
+        "a dry-run migrate wrote or deleted: {calls:?}"
+    );
+    assert_eq!(
+        items.trusted_by(&ItemId::blob()).as_deref(),
+        Some("cdhash aaaa")
+    );
+}
+
+/// Why: a fresh migrate must report why an ad-hoc build pinned nothing.
+/// Test: itself.
+// #12725: kills the mutant that drops `repin_skipped` from the fresh report.
+#[test]
+fn fresh_migrate_reports_the_ad_hoc_skip_and_the_signed_repin_count() {
+    for (caller, skipped, repinned) in [
+        (FakeCaller::AdHoc("aaaa".to_owned()), Some(AD_HOC_REASON), 0),
+        (signed(), None, 2),
+    ] {
+        let items = Arc::new(MemItems::default());
+        items.act_as(caller);
+        items.put_raw(&value_item(&vault(), &key()), VALUE);
+        let store = BlobStore::new(Arc::clone(&items) as Arc<dyn ItemStore>);
+
+        let report = migrate(&store, &legacy(), false).unwrap();
+        assert!(!report.already);
+        assert_eq!(report.repin_skipped, skipped);
+        assert_eq!(report.repinned, repinned);
+    }
+}

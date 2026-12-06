@@ -9,6 +9,8 @@
 
 // #12453: approval-gated handoffs.
 mod approval_tests;
+// #12453 M22: the Architect target.
+mod architect_tests;
 mod args_tests;
 mod client_tests;
 mod flow_tests;
@@ -21,7 +23,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use super::{CallError, TcClient, TmClient, TmSessionState};
+use super::{ArchitectClient, CallError, TcClient, TmClient, TmSessionState};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
 /// One call a fake saw, with its exact arguments.
@@ -147,6 +149,39 @@ impl TcClient for FakeTc {
         match self.fail.lock().expect("fail").pop_front() {
             Some(e) => Err(e),
             None => Ok(format!("tc-{n}")),
+        }
+    }
+}
+
+/// An Architect that answers `arch-<n>`, or a queued failure; it records
+/// every `(sender, text)` it was sent, failed or not.
+#[derive(Default)]
+pub(super) struct FakeArchitect {
+    pub seen: Mutex<Vec<(String, String)>>,
+    pub fail: Mutex<VecDeque<CallError>>,
+}
+
+impl FakeArchitect {
+    pub fn seen(&self) -> Vec<(String, String)> {
+        self.seen.lock().expect("seen").clone()
+    }
+
+    pub fn fail_next(&self, e: CallError) {
+        self.fail.lock().expect("fail").push_back(e);
+    }
+}
+
+#[async_trait]
+impl ArchitectClient for FakeArchitect {
+    async fn send(&self, sender: &str, text: &str) -> Result<String, CallError> {
+        let n = {
+            let mut seen = self.seen.lock().expect("seen");
+            seen.push((sender.to_string(), text.to_string()));
+            seen.len()
+        };
+        match self.fail.lock().expect("fail").pop_front() {
+            Some(e) => Err(e),
+            None => Ok(format!("arch-{n}")),
         }
     }
 }

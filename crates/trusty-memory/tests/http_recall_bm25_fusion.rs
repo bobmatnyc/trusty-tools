@@ -66,7 +66,8 @@ fn armed_state() -> (AppState, tempfile::TempDir) {
 /// but exact and cannot arise from noise — both calls run the same deterministic
 /// mock embedder over the same drawer.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_service_recall_path_runs_the_lexical_lane() {
     let (state, _tmp) = armed_state();
     let palace = "fusion-test";

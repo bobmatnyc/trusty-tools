@@ -46,6 +46,8 @@ mod compaction;
 mod compaction_control;
 mod error;
 mod goals;
+// #12738: a reply cut off at max_tokens is retried once, then an error.
+mod output_cap;
 mod sink;
 // #4425: token-level streaming for one turn (epic #3696 Gap B), kept out of
 // this file so the loop's control flow stays readable and the 500-SLOC cap
@@ -621,7 +623,8 @@ impl AgentLoop {
     /// Exhausting the turn budget returns `TurnCapExceeded`; an observed
     /// cancellation returns `Cancelled`; an observed (#2265 fix #5) external
     /// stop signal returns `StoppedBySignal` — all three with the partial
-    /// transcript.
+    /// transcript. (#12738) A reply cut off at its output-token limit is
+    /// retried once and then fails the turn (`output_cap`).
     /// Test: Same tests as `run`, plus `cancel_flag_aborts_before_next_turn`,
     /// `stop_signal_aborts_before_next_turn`,
     /// `explicit_finish_task_terminates_loop_with_structured_summary`,
@@ -696,9 +699,8 @@ impl AgentLoop {
             // doc), which a per-agent-local counter restarting from 0 in each
             // `AgentLoop` instance would NOT guarantee.
             let turn_id = uuid::Uuid::new_v4().to_string();
-            let response = self.chat_turn(&request, &turn_id).await?;
-
-            accrue_usage(perf, &self.config.model, &response);
+            // #12738: a reply cut off at max_tokens is retried once, then an error.
+            let response = self.chat_turn_capped(request, &turn_id, perf).await?;
             transcript.push_response(&response);
 
             let tool_calls = response.first_tool_calls().to_vec();

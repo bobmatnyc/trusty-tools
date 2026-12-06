@@ -32,6 +32,27 @@ use std::time::{Duration, Instant};
 /// lets the unlink and log flush run. One second covers process teardown.
 pub const EXIT_MARGIN: Duration = Duration::from_secs(1);
 
+/// Most blocking-pool threads the binary's runtime may run at once (#12757).
+///
+/// Why: tokio's default is 512, and this crate has about 160 `spawn_blocking`
+/// sites, mostly redb reads and writes. Writes to one palace serialise on
+/// redb's write lock, so threads past a few dozen add memory and scheduler load
+/// without throughput; a write stuck behind an unfinished transaction (#8314)
+/// parks one more thread per request, up to 512. 64 is four per core on the
+/// 16-core reference host and well above the nested blocking waits (one
+/// rulings search per palace); work past it queues.
+/// Trade-off: a parked thread is not freed by the cap. `begin_write` waits
+/// without a bound for a live writer (`engine::store::write_deadline` starts
+/// its clock only once the lock is granted), so 64 requests stuck behind one
+/// stalled write hold every thread, and all other blocking work, including
+/// every other palace's redb reads and the deep health probe, waits in the
+/// queue until that write ends. Without the cap the same stall grows to 512
+/// threads first. No code path may hold a pool thread while it waits on other
+/// pool work; that would deadlock a full pool (#12757).
+/// What: passed to `Builder::max_blocking_threads` in [`block_on_bounded`].
+/// Test: `the_runtime_caps_concurrent_blocking_threads_at_max_blocking_threads`.
+pub const MAX_BLOCKING_THREADS: usize = 64;
+
 /// When the shutdown signal arrived, if it has.
 static SHUTDOWN_REQUESTED: OnceLock<Instant> = OnceLock::new();
 
@@ -78,13 +99,17 @@ where
 /// Why/What: see the module doc. The budget is computed after `fut` returns,
 /// because the time the drain spent is part of what it must subtract. Returns
 /// the future's output; a build failure of the runtime itself is returned as
-/// an error, as `#[tokio::main]` would have panicked.
-/// Test: `a_parked_blocking_task_does_not_hold_the_process_open`.
+/// an error, as `#[tokio::main]` would have panicked. The blocking pool is
+/// capped at [`MAX_BLOCKING_THREADS`] (#12757).
+/// Test: `a_parked_blocking_task_does_not_hold_the_process_open`,
+/// `the_runtime_caps_concurrent_blocking_threads_at_max_blocking_threads`.
 pub fn block_on_bounded<F, T>(fut: F, budget: impl FnOnce() -> Duration) -> anyhow::Result<T>
 where
     F: Future<Output = T>,
 {
     let rt = tokio::runtime::Builder::new_multi_thread()
+        // #12757: bound the blocking pool; tokio's default is 512 threads.
+        .max_blocking_threads(MAX_BLOCKING_THREADS)
         .enable_all()
         .build()?;
     let out = rt.block_on(fut);
@@ -181,5 +206,59 @@ mod tests {
                 "requested={requested:?} elapsed={elapsed:?}"
             );
         }
+    }
+
+    /// #12757: the daemon runtime runs at most [`MAX_BLOCKING_THREADS`]
+    /// blocking tasks at once; the rest queue instead of each starting a thread.
+    ///
+    /// What: spawns 8 more parked blocking tasks than the cap through
+    /// [`block_on_bounded`], waits until the cap's worth have started, gives
+    /// any extra a moment to start too, and checks the peak equals the cap.
+    #[test]
+    fn the_runtime_caps_concurrent_blocking_threads_at_max_blocking_threads() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let running = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(AtomicBool::new(false));
+        let observed = block_on_bounded(
+            {
+                let (running, peak, release) = (running.clone(), peak.clone(), release.clone());
+                async move {
+                    let mut tasks = Vec::new();
+                    for _ in 0..MAX_BLOCKING_THREADS + 8 {
+                        let (running, peak, release) =
+                            (running.clone(), peak.clone(), release.clone());
+                        tasks.push(tokio::task::spawn_blocking(move || {
+                            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                            peak.fetch_max(now, Ordering::SeqCst);
+                            while !release.load(Ordering::SeqCst) {
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                            running.fetch_sub(1, Ordering::SeqCst);
+                        }));
+                    }
+                    let deadline = Instant::now() + Duration::from_secs(10);
+                    while running.load(Ordering::SeqCst) < MAX_BLOCKING_THREADS
+                        && Instant::now() < deadline
+                    {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    let observed = peak.load(Ordering::SeqCst);
+                    release.store(true, Ordering::SeqCst);
+                    for task in tasks {
+                        task.await.expect("blocking task completes");
+                    }
+                    observed
+                }
+            },
+            || Duration::from_secs(5),
+        )
+        .expect("runtime builds");
+        assert_eq!(
+            observed, MAX_BLOCKING_THREADS,
+            "blocking pool ran {observed} tasks at once; cap is {MAX_BLOCKING_THREADS} (#12757)"
+        );
     }
 }

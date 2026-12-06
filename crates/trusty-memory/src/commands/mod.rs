@@ -14,6 +14,8 @@
 
 // #8645: `audit secrets --count-only` — read-only re-screen of stored drawers.
 pub mod audit_secrets;
+// #12742: `audit hygiene` — stale and duplicate drawer counts for the checkup.
+pub mod audit_hygiene;
 // #4891: ADR-0028 Migration step 3 — the read-only backfill triage report.
 pub mod backfill_report;
 pub mod daemon_guard;

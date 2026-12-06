@@ -40,6 +40,23 @@ pub fn composed_name(server: &str, tool: &str) -> String {
     format!("mcp__{server}__{tool}")
 }
 
+/// Whether `segment` can sit in a composed `mcp__<server>__<tool>` name
+/// without making it ambiguous.
+///
+/// Why: #12707: with server `a_` or `a__b` configured, `mcp__a___x` and
+/// `mcp__a__b__x` also read as server `a`'s tools, so a grant of `mcp__a`
+/// would reach them.
+/// What: `true` when `segment` is non-empty, holds no `__`, and neither starts
+/// nor ends with `_`.
+/// Test: `super::tests::config_tests::an_ambiguous_server_name_is_reported_not_usable`,
+/// `crate::tools::registry::tests::allowlist_permits_bare_server_prefix_only`.
+pub fn is_unambiguous_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && !segment.contains("__")
+        && !segment.starts_with('_')
+        && !segment.ends_with('_')
+}
+
 /// Build the OpenAI-shape function descriptor for one discovered tool.
 ///
 /// Why: the server told us the real argument shape, so passing its

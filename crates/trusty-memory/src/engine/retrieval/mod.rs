@@ -140,7 +140,10 @@ pub(crate) use embed_store::{ChunkPlanner, embed_chunks_within, embed_planned_wi
 
 // Recall scoping (ADR-0027 T9)
 #[cfg(any(test, feature = "server"))]
-pub(crate) use scope::{RecallScope, list_drawers_in_wing, scope_admits};
+pub(crate) use scope::{RecallScope, list_drawers_in_wing};
+// #9389: no production caller left outside `scope`; the scope tests read it.
+#[cfg(test)]
+pub(crate) use scope::scope_admits;
 // #9719: L0 + L1 under a recall scope; the BM25 warming lane uses it.
 #[cfg(any(test, feature = "server"))]
 pub(crate) use l1::retrieve_l0_l1_scoped;
@@ -165,7 +168,10 @@ pub(crate) use tier_c::{TierCAdmission, admit_tier_c};
 #[cfg(feature = "server")]
 pub(crate) use layers::{dedup_extend, recall_deep_scoped, recall_scoped};
 #[cfg(any(test, feature = "server"))]
-pub(crate) use layers::{expand_query, recall_across_palaces_reporting, retrieve_l2_scoped};
+pub(crate) use layers::{expand_query, recall_across_palaces_reporting};
+// #12757: gated like its only caller, `tools::recall_rulings`.
+#[cfg(feature = "server")]
+pub(crate) use layers::retrieve_l2_pooled;
 #[cfg(test)]
 pub(crate) use layers::{
     recall, recall_across_palaces_with_default_embedder, recall_deep, recall_deep_in_room,

@@ -57,6 +57,28 @@ pub use report::{ExitCode, RunReport, aggregate_usage_per_role};
 /// Default bash timeout for the engineer's tools, in seconds.
 const ENGINEER_BASH_TIMEOUT_SECS: u64 = 120;
 
+/// The default timeout of a delegate's `bash` call under a run deadline.
+///
+/// Why: #12707: a fixed 120 s default killed a delegate's long gate (a cargo
+/// test run) although the run's own deadline allowed it to finish.
+/// What: `max(ENGINEER_BASH_TIMEOUT_SECS, deadline_secs - BASH_DEADLINE_MARGIN_SECS)`.
+/// A call's explicit `timeout_secs` argument still overrides it inside
+/// `BashTool`.
+/// Test: `run_task::tests::delegate_bash_timeout_follows_a_long_deadline`.
+pub(crate) fn delegate_bash_timeout(deadline_secs: u64) -> Duration {
+    let under_deadline = deadline_secs.saturating_sub(BASH_DEADLINE_MARGIN_SECS);
+    Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS.max(under_deadline))
+}
+
+/// How far a delegate's default `bash` timeout stays below the run deadline.
+///
+/// Why: #12707: the tool's own timeout must be able to fire before the agent
+/// loop's deadline drops the call, so its "timed out" result reaches the model.
+/// 60 s leaves room for that result plus one inference turn to report or
+/// recover. A call started later than 60 s into the delegation is still cut by
+/// the loop deadline; `BashTool`'s drop guard then kills its process group.
+const BASH_DEADLINE_MARGIN_SECS: u64 = 60;
+
 /// The delegated engineer's agent name (matches
 /// `task::executor::ENGINEER_AGENT_NAME`, the daemon path's own copy of this
 /// same literal — kept as two constants, not one shared item, since neither
@@ -293,6 +315,19 @@ pub struct RunTaskParams {
 /// `no_delegate_run_registers_the_agents_own_tools`,
 /// `default_run_registers_delegate_tool`.
 pub async fn execute_run_task(params: RunTaskParams, llm: Arc<dyn InferenceAdapter>) -> RunReport {
+    // #12707: load once here so every report path carries the warnings.
+    let loaded = load_project_context(&params.project);
+    let mut report = execute_run_task_with_context(params, llm, loaded.render()).await;
+    report.context_warnings = loaded.warnings;
+    report
+}
+
+/// [`execute_run_task`] with the project context already loaded (#12707).
+async fn execute_run_task_with_context(
+    params: RunTaskParams,
+    llm: Arc<dyn InferenceAdapter>,
+    project_context: Option<String>,
+) -> RunReport {
     // Trusty-search-first discovery (PR B): at task START, best-effort/detached,
     // ensure the working project is indexed so `search`/`grep` are useful while
     // the loop below proceeds. Fail-open, git-optional — see the helper's docs.
@@ -323,9 +358,6 @@ pub async fn execute_run_task(params: RunTaskParams, llm: Arc<dyn InferenceAdapt
         Ok(cfg) => cfg,
         Err(e) => return config_error_report(&params, &transcript, &format!("{e}")),
     };
-
-    // Load project context (#1033) — absent file is fine.
-    let project_context = load_project_context(&params.project);
 
     // #8030: the PM's own model, with the `--pm-model`/`TCODE_PM_MODEL`
     // override ahead of the agent's front matter.
@@ -479,7 +511,8 @@ pub async fn execute_run_task(params: RunTaskParams, llm: Arc<dyn InferenceAdapt
     let stop_signal = redelegation_signal.clone();
     let mut pm_loop_config = AgentLoopConfig {
         model: pm_model.clone(),
-        max_tokens: resolve_max_tokens(&pm_config),
+        // #12738: per-route default; Bedrock turns get an agent-turn limit.
+        max_tokens: resolve_max_tokens(&pm_config, &pm_model),
         timeout_secs: deadline_secs,
         // #2308: model-aware compaction threshold — see
         // `CompactionConfig::for_context_window`'s doc for why the
@@ -671,6 +704,8 @@ fn project_tool_factory(
             .as_ref()
             .map(|(_, resolver)| Arc::clone(resolver)),
         mcp: tokio::sync::OnceCell::new(),
+        // #12707: a long run deadline lifts the delegate's bash default.
+        bash_timeout: delegate_bash_timeout(resolve_deadline_secs(params.deadline_secs)),
     }
 }
 
@@ -705,6 +740,8 @@ struct ProjectToolFactory {
     /// a sync helper; the first `build` pays for it, before the agent loop, and
     /// no turn ever does.
     mcp: tokio::sync::OnceCell<crate::mcp::McpToolSet>,
+    /// #12707: `bash`'s default timeout, from [`delegate_bash_timeout`].
+    bash_timeout: Duration,
 }
 
 #[async_trait]
@@ -747,7 +784,7 @@ impl RegistryFactory for ProjectToolFactory {
         crate::mcp::register_configured_tools(&mut reg, mcp).log();
         reg.register(Arc::new(BashTool::new(
             Some(self.project.clone()),
-            Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS),
+            self.bash_timeout,
         )));
         reg.register(Arc::new(FinishTaskTool::new()));
         // Experimental (refs #2892): mirrors the PM's own conditional
@@ -832,6 +869,7 @@ fn config_error_report(
         usage: crate::perf::TokenUsage::default(),
         cost_usd: None,
         exit: ExitCode::ConfigError,
+        context_warnings: Vec::new(),
     }
 }
 
@@ -930,6 +968,7 @@ fn assemble_report(
             usage,
             cost_usd: Some(cost),
             exit,
+            context_warnings: Vec::new(),
         };
     }
 
@@ -951,6 +990,7 @@ fn assemble_report(
                 usage,
                 cost_usd: Some(cost),
                 exit: ExitCode::DeadlineExceeded,
+                context_warnings: Vec::new(),
             };
         }
 
@@ -1004,6 +1044,7 @@ fn assemble_report(
                 usage,
                 cost_usd: Some(cost),
                 exit: ExitCode::Partial,
+                context_warnings: Vec::new(),
             };
         }
 
@@ -1038,6 +1079,7 @@ fn assemble_report(
             usage,
             cost_usd: Some(cost),
             exit: ExitCode::RunFailure,
+            context_warnings: Vec::new(),
         };
     }
 
@@ -1063,5 +1105,6 @@ fn assemble_report(
         usage: total_usage,
         cost_usd: Some(cost),
         exit,
+        context_warnings: Vec::new(),
     }
 }

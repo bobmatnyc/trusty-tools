@@ -487,3 +487,60 @@ fn rollback_past_the_deadline_starts_no_later_write() {
         }
     );
 }
+
+/// Why: past the deadline a lost-blob rollback must write nothing, and its dry run must stay `Ok` without entering a write step.
+/// Test: itself.
+// #12725: kills the mutant that deletes `!` before `dry_run` in `rollback_with`.
+#[test]
+fn lost_blob_rollback_past_the_deadline_writes_nothing_and_its_dry_run_stays_ok() {
+    for dry_run in [false, true] {
+        let (items, store) = seeded();
+        migrate(&store, &legacy(), false).unwrap();
+        finish(&store, &legacy(), false).unwrap();
+        items.delete(&ItemId::blob()).unwrap();
+        // The first per-item read inside the restore outlasts the deadline.
+        hold_read(&items, &a());
+        let (writes, deletes) = (calls_of(&items, "write"), calls_of(&items, "delete"));
+        let progress = Progress::default();
+        let started = std::time::Instant::now();
+        let result = crate::store::deadline::within(started + SHORT, || {
+            rollback_with(&store, dry_run, &progress)
+        });
+        if dry_run {
+            let report = result.unwrap();
+            assert_eq!(report.source, Some("backup"));
+            // A dry run never enters a write step.
+            assert_eq!(
+                progress.current(),
+                Step::Probe,
+                "dry run entered a write step"
+            );
+        } else {
+            assert!(
+                matches!(
+                    result,
+                    Err(SecretsError::Timeout {
+                        operation: "write",
+                        ..
+                    })
+                ),
+                "rollback went on past the deadline: {result:?}"
+            );
+        }
+        assert_eq!(
+            calls_of(&items, "write"),
+            writes,
+            "dry_run={dry_run}: a write started"
+        );
+        assert_eq!(
+            calls_of(&items, "delete"),
+            deletes,
+            "dry_run={dry_run}: a delete started"
+        );
+        assert!(
+            items.raw(&a()).is_none(),
+            "dry_run={dry_run}: an item came back"
+        );
+        assert!(items.raw(&ItemId::blob()).is_none(), "a blob appeared");
+    }
+}

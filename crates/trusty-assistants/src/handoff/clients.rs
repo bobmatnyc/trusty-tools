@@ -9,6 +9,7 @@
 //! - [`StdioTm`] — trusty-mpm through `tm serve --stdio`, the MCP bridge the
 //!   `dispatch_task` tool already drives with [`StdioMcpClient`]
 //!   (`session_new`, `session_activity`, `session_send`).
+//! - [`connect_stdio`] — spawn and handshake one stdio MCP server (#12453 M22).
 //! - [`UdsTc`] — trusty-code's `task.run` on the running `tcode serve`
 //!   daemon's socket, with trusty-code's own [`UdsRpcClient`]. No daemon is
 //!   started here; a missing daemon is a `NotSent` failure.
@@ -88,20 +89,7 @@ impl StdioTm {
     async fn call(&self, tool: &str, args: Value) -> Result<ToolAnswer, CallError> {
         let mut guard = self.client.lock().await;
         if guard.is_none() {
-            let mut client =
-                StdioMcpClient::spawn(&self.program, &["serve", "--stdio"], env!("CARGO_PKG_NAME"))
-                    .await
-                    .map_err(|e| {
-                        CallError::NotSent(format!(
-                            "cannot start `{} serve --stdio`: {e:#}",
-                            self.program
-                        ))
-                    })?;
-            client
-                .initialize()
-                .await
-                .map_err(|e| CallError::NotSent(format!("tm MCP handshake failed: {e:#}")))?;
-            *guard = Some(client);
+            *guard = Some(connect_stdio(&self.program, &["serve", "--stdio"], "tm").await?);
         }
         let Some(client) = guard.as_mut() else {
             return Err(CallError::NotSent("tm client unavailable".into()));
@@ -115,6 +103,29 @@ impl StdioTm {
             Err(e) => Err(CallError::Unknown(format!("tm {tool}: {e:#}"))),
         }
     }
+}
+
+/// Spawn `program args…` and complete the MCP handshake; every failure is
+/// `NotSent`, since no tool call was written.
+// #12453 M22: shared by the tm and Architect clients.
+pub(crate) async fn connect_stdio(
+    program: &str,
+    args: &[&str],
+    label: &str,
+) -> Result<StdioMcpClient, CallError> {
+    let mut client = StdioMcpClient::spawn(program, args, env!("CARGO_PKG_NAME"))
+        .await
+        .map_err(|e| {
+            CallError::NotSent(format!(
+                "cannot start `{program} {}`: {e:#}",
+                args.join(" ")
+            ))
+        })?;
+    client
+        .initialize()
+        .await
+        .map_err(|e| CallError::NotSent(format!("{label} MCP handshake failed: {e:#}")))?;
+    Ok(client)
 }
 
 #[async_trait]

@@ -1247,6 +1247,9 @@ mod permission_gate;
 // #12518 deterministic request tool-order guards (prompt-cache prefix).
 mod tool_order;
 
+// #12738 a reply cut off at max_tokens is retried once, then an error.
+mod output_cap;
+
 /// Live OpenRouter test: trivial task through the real client + a real tool.
 ///
 /// Why: End-to-end confidence that the loop drives a real model to a final

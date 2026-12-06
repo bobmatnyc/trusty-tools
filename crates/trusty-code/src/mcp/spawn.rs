@@ -85,7 +85,9 @@ pub async fn connect_within(
     // dies with the client.
     let mut client = StdioMcpClient::spawn_grouped_with_env(command, &arg_refs, CLIENT_NAME, &envs)
         .await
-        .map_err(|e| format!("could not start {command:?}: {e}"))?;
+        // #12707: never the command — it may carry an expanded `${VAR}` — and
+        // only the root cause, because the outer context names the binary.
+        .map_err(|e| format!("could not start the server's command: {}", e.root_cause()))?;
 
     let tools = match timeout(budget, handshake(&mut client)).await {
         Ok(Ok(tools)) => tools,
@@ -100,9 +102,9 @@ pub async fn connect_within(
         }
     };
 
+    // #12707: the server name only; the command may carry an expanded value.
     tracing::info!(
         server = %server.name,
-        command = %command,
         tools = tools.len(),
         "mcp: server connected",
     );

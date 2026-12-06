@@ -54,7 +54,8 @@ pub const FIRST_LOOK_BYTES: u64 = 256 * 1024;
 /// The most one read takes from one transcript; the rest waits a tick.
 pub const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
 
-const OPEN_TAG: &str = "<cross-session-message";
+// #9389: one definition, shared with `tm hook --capture-prompt`.
+use crate::core::prompt_shape::CROSS_SESSION_OPEN_TAG as OPEN_TAG;
 const CLOSE_TAG: &str = "\n</cross-session-message>";
 
 /// One cross-session message as the receiving transcript recorded it.

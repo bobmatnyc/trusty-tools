@@ -20,10 +20,15 @@
 //! file skips it. [`scan`] is `scan_excluding` with no list, so its callers
 //! see the walk they always saw.
 //!
+//! #12719: a dot-directory or dotfile below the root is pruned the same way,
+//! before the walk enters it; the root itself is never pruned.
+//!
 //! Test: `scan_is_deterministic_and_hashes_content`, `binary_files_are_skipped`,
 //! `edit_changes_the_fingerprint`, `large_file_chunks_deterministically`,
 //! `excluded_dirs_are_pruned_and_globs_skip_files`,
-//! `an_empty_exclude_list_scans_like_scan`, `a_bad_exclude_pattern_is_refused`.
+//! `an_empty_exclude_list_scans_like_scan`, `a_bad_exclude_pattern_is_refused`,
+//! `a_dot_directory_below_the_root_is_never_entered`,
+//! `dot_pruning_keeps_the_ingested_set`, `a_dot_named_root_is_still_walked`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -64,11 +69,30 @@ pub struct ScanOutcome {
     pub skipped_extension: usize,
     /// Files that could not be read at all, with the reason.
     pub errors: Vec<String>,
+    /// #12746: the same files as `errors`, each named by its relative path
+    /// and a reason kind, never its content.
+    pub unreadable: Vec<UnreadableFile>,
     /// #12453: files whose name matched an exclude pattern.
     pub excluded_files: usize,
     /// #12453: directories whose name matched an exclude pattern; none of
     /// their contents was walked.
     pub excluded_dirs: usize,
+}
+
+/// One file a doc-store walk could not read (#12746).
+///
+/// Why: an unreadable count alone left the operator unable to find the
+/// file; the free-text `errors` entry carries an absolute path.
+/// What: the path relative to the scanned root, and a reason kind:
+/// `too_large` (over the scan's byte limit), `permission_denied` or
+/// `io_error`.
+/// Test: `an_unreadable_file_is_named_with_its_reason_kind`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnreadableFile {
+    /// The file's path relative to the scanned root.
+    pub path: String,
+    /// `too_large`, `permission_denied` or `io_error`.
+    pub reason: String,
 }
 
 /// Walk a doc-store directory into [`SourceItem`]s.
@@ -101,9 +125,12 @@ pub fn scan(
 /// it and counted in `excluded_dirs`; a matching file is counted in
 /// `excluded_files`. The root itself is never matched. An empty list is
 /// exactly [`scan`]. An invalid pattern is an [`OkfError::Parse`] before any
-/// read.
+/// read. #12719: any other entry below the root whose name starts with '.'
+/// is pruned uncounted, so the walk never enters a dot-directory.
 /// Test: `excluded_dirs_are_pruned_and_globs_skip_files`,
-/// `an_empty_exclude_list_scans_like_scan`, `a_bad_exclude_pattern_is_refused`.
+/// `an_empty_exclude_list_scans_like_scan`, `a_bad_exclude_pattern_is_refused`,
+/// `a_dot_directory_below_the_root_is_never_entered`,
+/// `dot_pruning_keeps_the_ingested_set`, `a_dot_named_root_is_still_walked`.
 pub fn scan_excluding(
     dir: &Path,
     extensions: &[String],
@@ -141,18 +168,22 @@ pub fn scan_excluding(
 
     let (mut excluded_files, mut excluded_dirs) = (0usize, 0usize);
     let keep = |entry: &DirEntry| {
-        let Some(set) = exclude.as_ref() else {
-            return true;
-        };
-        if entry.depth() == 0 || !set.is_match(Path::new(entry.file_name())) {
+        if entry.depth() == 0 {
             return true;
         }
-        if entry.file_type().is_dir() {
-            excluded_dirs += 1;
-        } else {
-            excluded_files += 1;
+        if let Some(set) = exclude.as_ref()
+            && set.is_match(Path::new(entry.file_name()))
+        {
+            if entry.file_type().is_dir() {
+                excluded_dirs += 1;
+            } else {
+                excluded_files += 1;
+            }
+            return false;
         }
-        false
+        // #12719: prune dot-directories (and dotfiles) here so the walk
+        // never enters them; the per-file rule below only filtered after.
+        !entry.file_name().to_string_lossy().starts_with('.')
     };
     for entry in walker.into_iter().filter_entry(keep).filter_map(Result::ok) {
         let path = entry.path();
@@ -163,7 +194,8 @@ pub fn scan_excluding(
             continue;
         };
         let rel = rel.to_string_lossy().replace('\\', "/");
-        // Dotfiles and dot-directories are tooling, not corpus.
+        // Dotfiles and dot-directories are tooling, not corpus. #12719: `keep`
+        // already pruned them; this stays as a guard on the relative path.
         if rel.starts_with('.') || rel.contains("/.") {
             continue;
         }
@@ -183,7 +215,14 @@ pub fn scan_excluding(
                 texts.push((rel, text, fingerprint, timestamp));
             }
             Ok(None) => outcome.skipped_binary.push(rel),
-            Err(e) => outcome.errors.push(format!("{rel}: {e}")),
+            Err((reason, e)) => {
+                outcome.errors.push(format!("{rel}: {e}"));
+                // #12746: name the file and its reason kind for the operator.
+                outcome.unreadable.push(UnreadableFile {
+                    path: rel,
+                    reason: reason.to_string(),
+                });
+            }
         }
     }
     // #12453: a stem another file shares keeps its extension (§2.9).
@@ -237,18 +276,28 @@ fn exclude_set(patterns: &[String]) -> Result<Option<GlobSet>, OkfError> {
     crate::import::glob_set(patterns).map(Some)
 }
 
-/// Read a file as UTF-8 text plus its content hash, or `None` when binary.
-fn read_text(path: &Path) -> Result<Option<(String, String)>, OkfError> {
-    let len = std::fs::metadata(path).map_err(|e| io_err(path, e))?.len();
-    if len > MAX_FILE_BYTES {
-        return Err(io_err(
-            path,
-            std::io::Error::other(format!(
-                "file is {len} bytes, over the {MAX_FILE_BYTES}-byte scan limit"
-            )),
-        ));
+/// A read failure: its [`UnreadableFile::reason`] kind and the error.
+type ReadFailure = (&'static str, OkfError);
+
+/// The reason kind of an I/O error (#12746).
+fn io_kind(e: &std::io::Error) -> &'static str {
+    match e.kind() {
+        std::io::ErrorKind::PermissionDenied => "permission_denied",
+        _ => "io_error",
     }
-    let bytes = std::fs::read(path).map_err(|e| io_err(path, e))?;
+}
+
+/// Read a file as UTF-8 text plus its content hash, or `None` when binary.
+fn read_text(path: &Path) -> Result<Option<(String, String)>, ReadFailure> {
+    let failed = |e: std::io::Error| (io_kind(&e), io_err(path, e));
+    let len = std::fs::metadata(path).map_err(failed)?.len();
+    if len > MAX_FILE_BYTES {
+        let e = std::io::Error::other(format!(
+            "file is {len} bytes, over the {MAX_FILE_BYTES}-byte scan limit"
+        ));
+        return Err(("too_large", io_err(path, e)));
+    }
+    let bytes = std::fs::read(path).map_err(failed)?;
     // A NUL byte is the classic binary tell and catches UTF-16 too, which would
     // otherwise decode as text-with-nulls and produce an unreadable entity.
     if bytes.contains(&0) {
@@ -507,6 +556,26 @@ mod tests {
         assert!(out.errors.is_empty(), "binary content is not an error");
     }
 
+    /// Why (#12746): an unreadable file must be findable without its content.
+    /// What: a file over the byte limit is named by its relative path with
+    /// reason `too_large`, beside its `errors` entry; a readable file is not.
+    /// Test: self-contained.
+    #[test]
+    fn an_unreadable_file_is_named_with_its_reason_kind() {
+        let big = vec![b'x'; MAX_FILE_BYTES as usize + 1];
+        let tmp = seed(&[("good.md", b"readable"), ("sub/big.md", big.as_slice())]);
+        let out = scan(tmp.path(), &[], true, DEFAULT_CHUNK_CHARS, &policy(&tmp)).unwrap();
+        assert_eq!(out.items.len(), 1);
+        assert_eq!(
+            out.unreadable,
+            vec![UnreadableFile {
+                path: "sub/big.md".to_string(),
+                reason: "too_large".to_string(),
+            }]
+        );
+        assert_eq!(out.errors.len(), 1, "{:?}", out.errors);
+    }
+
     /// Why: change detection must be content-based — the whole point of hashing
     /// rather than trusting a path or an mtime.
     /// What: scans, edits one file, rescans, and asserts only that file's
@@ -668,3 +737,7 @@ mod tests {
         assert!(validate_excludes(&names(&["node_modules", "*.lock"])).is_ok());
     }
 }
+
+#[cfg(test)]
+#[path = "docstore_dotdir_tests.rs"]
+mod dotdir_tests;

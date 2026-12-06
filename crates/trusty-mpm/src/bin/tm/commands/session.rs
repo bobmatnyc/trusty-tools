@@ -330,6 +330,19 @@ pub(crate) async fn session(
                 }
             }
         }
+        // #12715: one command relaunches a managed session's stale MCP servers.
+        SessionAction::Restart { id_or_name } => {
+            let Some(managed_id) =
+                crate::commands::managed_route::resolve_managed_match(daemon, &id_or_name).await
+            else {
+                anyhow::bail!(
+                    "'{id_or_name}' is not a tm-managed session; in that session run `/mcp`, \
+                     select the server and choose Reconnect"
+                );
+            };
+            crate::commands::managed::session_stop(daemon, managed_id.clone()).await?;
+            crate::commands::managed::session_resume(daemon, managed_id).await?;
+        }
         SessionAction::Run {
             id_or_name,
             command,

@@ -17,10 +17,7 @@
 //! [`envelope`] makes the event a child of the one its record projected to.
 //! Test: `message_tests.rs`.
 
-use std::sync::LazyLock;
-
 use chrono::{DateTime, Utc};
-use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use trusty_common::control_bus::{
@@ -29,7 +26,9 @@ use trusty_common::control_bus::{
 };
 
 use super::tmux_send::send_keys_calls;
+// #9389: one relay-marker definition, shared with `tm hook --capture-prompt`.
 use crate::core::hook::{HookEvent, HookEventRecord};
+use crate::core::prompt_shape::RELAY_MARKER;
 use crate::core::standalone::hooks::notification::PUSHED_MESSAGE_FIELD;
 use crate::daemon::bug_report::scrubber::scrub_credentials;
 
@@ -47,14 +46,6 @@ const SEND_MESSAGE_TOOL: &str = "SendMessage";
 
 /// `SendMessage` input keys that may name the recipient, in precedence order.
 const RECIPIENT_KEYS: [&str; 3] = ["to", "agent_id", "agentId"];
-
-/// `[<Name> Architect HH:MMZ]`, or the older `supervisor` form; the last
-/// minute digit may be `x` (the Architect's `relay-marker.py` grammar).
-/// Anchored: a relay starts with its marker (`relay.sh`'s `MARKER_RE`).
-static RELAY_MARKER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\[(?:[A-Za-z][A-Za-z -]{0,40}? )?(?:Architect|supervisor) \d{2}:\d[\dx]Z\]")
-        .expect("a literal pattern compiles")
-});
 
 /// Whether [`MESSAGE_BODY_ENV`] asks for bodies.
 pub fn bodies_from_env() -> bool {

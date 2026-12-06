@@ -957,3 +957,43 @@ fn any_other_refusal_stays_an_error() {
         );
     }
 }
+
+/// Why (#12707): a TUI turn sent only the line and the session, so the PM ran
+/// the card default whatever `--pm-model` said.
+/// What: an engine built with a model choice puts `pm_model` and the
+/// engineer's `model_override` (plus the providers) on the `task.run`
+/// params; the default engine omits every one of those keys.
+/// Test: this test.
+#[test]
+fn chat_turn_params_carry_the_model_choice_only_when_set() {
+    use crate::provider::{ModelSelection, RouteProvider};
+    use crate::tui_client::engine_state::chat_turn_params;
+
+    let plain = CodeEngine::with_socket("/nonexistent/tcode.sock", None);
+    let unset = chat_turn_params("hi", "s-1", &plain.state.models);
+    assert_eq!(
+        unset,
+        serde_json::json!({"task_description": "hi", "session_id": "s-1"}),
+        "an unset choice must leave task.run unchanged"
+    );
+
+    let chosen = CodeEngine::with_socket_delegating("/nonexistent/tcode.sock", None).with_models(
+        ModelSelection {
+            pm_model: Some("bedrock/us.anthropic.claude-opus".into()),
+            engineer_model: Some("sonnet".into()),
+            pm_provider: Some(RouteProvider::Bedrock),
+            engineer_provider: Some(RouteProvider::Bedrock),
+        },
+    );
+    assert!(
+        chosen.state.delegate,
+        "with_models keeps the delegate choice"
+    );
+    let set = chat_turn_params("hi", "s-1", &chosen.state.models);
+    assert_eq!(set["pm_model"], "bedrock/us.anthropic.claude-opus");
+    assert_eq!(set["model_override"], "sonnet");
+    assert_eq!(set["pm_provider"], "bedrock");
+    assert_eq!(set["provider_override"], "bedrock");
+    assert_eq!(set["task_description"], "hi");
+    assert_eq!(set["session_id"], "s-1");
+}
