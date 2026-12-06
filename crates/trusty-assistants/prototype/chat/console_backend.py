@@ -5,8 +5,8 @@ Architect GO 2026-12-03). The console already fronts each instance's ask
 daemon, so the prototype talks to the console and never to a provider.
 What: ``ConsoleBackend.list_ids`` reads ``GET /api/console/assistants`` (the
 instances the console serves); ``ask`` makes one
-``POST /api/console/assistants/<id>/ask`` with ``{"question": ...}`` and the
-console's own ``Origin``; ``turns`` reads
+``POST /api/console/assistants/<id>/ask`` with ``{"question": ...,
+"thread_id"?: ...}`` and the console's own ``Origin``; ``turns`` reads
 ``GET /api/console/assistants/<id>/turns``. The id defaults to ``uat``.
 #12453 I7: an ask made with a ``key`` (the chat turn id) can be stopped from
 another thread with ``cancel(key)``: its socket is shut down, the console
@@ -28,7 +28,7 @@ import json
 import re
 import socket
 import threading
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 CONSOLE_HOST = "127.0.0.1"
 CONSOLE_PORT = 17954
@@ -45,6 +45,17 @@ class BackendError(Exception):
 
 class Cancelled(BackendError):
     """#12453 I7: the ask was stopped by ``ConsoleBackend.cancel``."""
+
+
+class Answer(str):
+    """An ask's answer text; ``files`` names what the ask saved for its thread (#12832 Dc4)."""
+
+    files: tuple[str, ...]
+
+    def __new__(cls, text: str, files: Iterable[str] = ()) -> "Answer":
+        self = super().__new__(cls, text)
+        self.files = tuple(files)
+        return self
 
 
 class _PinnedConnection(http.client.HTTPConnection):
@@ -191,17 +202,28 @@ class ConsoleBackend:
             out.append(check_instance(item["id"]))
         return out
 
-    def ask(self, question: str, instance: str = INSTANCE, key: Optional[str] = None) -> str:
+    def ask(self, question: str, instance: str = INSTANCE, key: Optional[str] = None,
+            thread: Optional[str] = None) -> Answer:
         """One question to ``instance``; the final answer text, or ``BackendError``.
 
         With ``key``, ``cancel(key)`` from another thread stops it: ``Cancelled`` (#12453 I7).
+        #12832 Dc4: with ``thread``, the body carries it as ``thread_id``, so
+        the ask saves its files into that thread's folder; the answer's
+        ``files`` names them.
+        Test: ``test_threads.AskFilesTests``.
         """
         path = f"/api/console/assistants/{check_instance(instance)}/ask"
-        body = self._call("POST", path, {"question": question}, ASK_TIMEOUT, key)
+        sent: dict[str, Any] = {"question": question}
+        if thread is not None:
+            sent["thread_id"] = thread
+        body = self._call("POST", path, sent, ASK_TIMEOUT, key)
         answer = body.get("answer")
+        files = body.get("files", [])
         if "error" in body or not isinstance(answer, str) or not answer.strip():
             raise BackendError(f"console ask: malformed answer body: {json.dumps(body)[:300]}")
-        return answer
+        if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
+            raise BackendError(f"console ask: files is not a list of names: {json.dumps(body)[:300]}")
+        return Answer(answer, files)
 
     def turns(self, limit: int = 50, instance: str = INSTANCE) -> list[dict[str, str]]:
         """The newest turns of ``instance``, oldest first, as ``{at, question, answer}``."""
