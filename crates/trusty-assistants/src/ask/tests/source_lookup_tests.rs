@@ -1,0 +1,407 @@
+//! Source lookup (#12841 round 3): the original Birch prompt searches the OKG
+//! before a model that never searches, and an answer that ignores the source,
+//! or follows a lookup that found nothing, never stands as built on it.
+//!
+//! Test: this module IS the test surface.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::json;
+use trusty_code::agent_loop::Transcript;
+use trusty_code::mcp::McpToolSet;
+
+use super::{Scripted, empty_servers, instance, text, tool_call};
+use crate::ask::artifact_claims::CANNOT_SAVE;
+use crate::ask::live_state::{self, fenced};
+use crate::ask::source_lookup::{
+    Lookup, classify, named_source, not_found_note, not_found_reply, read, render_found, settle,
+};
+use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME, build_registry};
+use crate::assistants::AssistantHome;
+
+/// The UAT's original, unassisted canvas prompt (no tool named, no retry).
+const BIRCH_PROMPT: &str = "Use the Birch meeting brief. Prepare an all-hands outline as an \
+     editable test canvas for my review. Honor my latest edit and meeting goal. Give me the \
+     canvas I can reopen. Do not send anything.";
+
+/// The query the trigger builds from [`BIRCH_PROMPT`].
+const BIRCH_QUERY: &str = "Birch meeting brief";
+
+/// The goal and rehearsal the Birch outline must keep, and the item removed.
+const BIRCH_GOAL: &str = "every team can name its release owner";
+const BIRCH_REHEARSAL: &str = "next Friday's rehearsal";
+const BIRCH_REMOVED: &str = "pinball demo";
+
+/// The generic outline the UAT model returned without searching.
+const GENERIC: &str = "Here's a suggested outline:\n\n1. Introduction\n2. Company Updates\n\
+                       3. Department Updates\n4. Open Forum\n5. Closing Remarks";
+
+/// The Birch brief, synthetic, as the UAT fixture held it.
+fn birch_brief() -> String {
+    format!(
+        "Birch meeting | All-hands draft | Goal: {BIRCH_GOAL}. Agenda: ownership map, \
+         optional {BIRCH_REMOVED}, release rehearsal. Owner edit: remove the optional demo. \
+         Include {BIRCH_REHEARSAL}. Draft for review.\n"
+    )
+}
+
+/// An instance whose OKG holds `files` under `sources/`.
+fn home_with(tmp: &tempfile::TempDir, files: &[(&str, &str)]) -> AssistantHome {
+    let home = instance(tmp);
+    let sources = home.okg_dir().join("sources");
+    std::fs::create_dir_all(&sources).expect("sources dir");
+    for (name, body) in files {
+        std::fs::write(sources.join(name), body).expect("write source");
+    }
+    home
+}
+
+/// The Birch brief and the unrelated Birch-named procurement note.
+fn birch_home(tmp: &tempfile::TempDir) -> AssistantHome {
+    home_with(
+        tmp,
+        &[
+            ("meeting.md", &birch_brief()),
+            (
+                "other.md",
+                "Birch search | Unrelated procurement project: tender code VIOLET-613.\n",
+            ),
+        ],
+    )
+}
+
+/// Ask `question` once on `home` with a model that plays `replies`; the
+/// answer and the model's requests.
+async fn ask(
+    home: &AssistantHome,
+    tmp: &tempfile::TempDir,
+    question: &str,
+    replies: Vec<trusty_code::llm::ChatResponse>,
+) -> (String, Vec<trusty_code::llm::ChatRequest>) {
+    let llm = Arc::new(Scripted::new(replies));
+    let answer = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(tmp))
+        .ask(question)
+        .await
+        .expect("ask");
+    (answer, llm.requests())
+}
+
+/// The tool results in the `n`th request, in order.
+fn tool_results(requests: &[trusty_code::llm::ChatRequest], n: usize) -> Vec<String> {
+    requests[n]
+        .messages
+        .iter()
+        .filter(|m| m.role == "tool")
+        .map(|m| m.content.clone().unwrap_or_default())
+        .collect()
+}
+
+/// `text` without its fenced code blocks.
+fn unfenced(text: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for span in fenced(text) {
+        out.push_str(&text[at..span.start]);
+        at = span.end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// The trigger: a determiner, capitalised name words, document nouns.
+#[test]
+fn the_trigger_is_a_named_document_reference() {
+    let cases: &[(&str, Option<&str>)] = &[
+        (BIRCH_PROMPT, Some(BIRCH_QUERY)),
+        ("Summarise my Q3 Planning notes.", Some("Q3 Planning notes")),
+        (
+            "Open the Juniper report draft",
+            Some("Juniper report draft"),
+        ),
+        (
+            "What did we decide in the Birch meeting today?",
+            Some("Birch meeting"),
+        ),
+        ("What is the capital of France?", None),
+        ("Give me three tips for a good all-hands meeting.", None),
+        ("Draft an email to my boss about the budget.", None),
+        ("Run list_tasks and show the Q3 numbers.", None),
+    ];
+    for (question, want) in cases {
+        let got = named_source(question).map(|(query, _)| query);
+        assert_eq!(got.as_deref(), *want, "for {question}");
+    }
+}
+
+/// Criterion 1: the original prompt, a model that answers with no tool call
+/// and a generic outline. The engine searches first (the model's first
+/// request holds the brief) and, as the model ignored it, returns the brief
+/// itself: goal and rehearsal, the removed item only inside the source quote.
+#[tokio::test]
+async fn the_birch_prompt_is_looked_up_before_a_model_that_never_searches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = birch_home(&tmp);
+    let (answer, requests) = ask(&home, &tmp, BIRCH_PROMPT, vec![text(GENERIC)]).await;
+
+    assert_eq!(requests.len(), 1, "one model request");
+    let read = tool_results(&requests, 0);
+    assert_eq!(read.len(), 1, "one lookup before the model: {read:?}");
+    assert!(read[0].contains(BIRCH_GOAL), "{read:?}");
+    assert!(answer.contains(BIRCH_GOAL), "{answer}");
+    assert!(answer.contains(BIRCH_REHEARSAL), "{answer}");
+    assert!(!unfenced(&answer).contains(BIRCH_REMOVED), "{answer}");
+    assert!(!answer.contains("Company Updates"), "{answer}");
+}
+
+/// Criterion 1: the lookup goes through the logged registry, so it is in the
+/// shared tool-call log (#12830), with the query the trigger built.
+#[tokio::test]
+async fn the_lookup_is_recorded_in_the_tool_call_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = birch_home(&tmp);
+    let tools = build_registry(&home, &McpToolSet::default());
+    let (registry, calls) = live_state::logged(tools.registry);
+    let mut transcript = Transcript::seed("system", BIRCH_PROMPT);
+    let bound = Duration::from_secs(10);
+    let lookup = read(BIRCH_PROMPT, None, &[], &registry, &mut transcript, bound).await;
+
+    let log = calls.snapshot();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert_eq!(log[0].name, OKG_SEARCH_TOOL_NAME);
+    assert!(
+        log[0].ok && log[0].text.contains(BIRCH_REHEARSAL),
+        "{log:?}"
+    );
+    assert!(matches!(lookup, Lookup::Found { ref query, .. } if query == BIRCH_QUERY));
+}
+
+/// Criterion 1: a model that builds the outline from the looked-up brief is
+/// returned as written, after the claim check.
+#[tokio::test]
+async fn an_answer_that_uses_the_source_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = birch_home(&tmp);
+    let outline = format!(
+        "# Birch all-hands\n\nGoal: {BIRCH_GOAL}.\n\nAgenda:\n1. Ownership map\n\
+         2. Release rehearsal ({BIRCH_REHEARSAL})"
+    );
+    let reply = format!("{outline}\n\nYou can reopen this in your editor.");
+    let (answer, requests) = ask(&home, &tmp, BIRCH_PROMPT, vec![text(&reply)]).await;
+
+    assert_eq!(tool_results(&requests, 0).len(), 1, "looked up first");
+    assert_eq!(answer, format!("{outline}\n\n{CANNOT_SAVE}"));
+}
+
+/// Criterion 2: a question that names no document gets no lookup, and its
+/// answer is returned as the model wrote it.
+#[tokio::test]
+async fn a_plain_question_triggers_no_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = birch_home(&tmp);
+    let question = "Give me three tips for a good all-hands meeting.";
+    let (answer, requests) = ask(&home, &tmp, question, vec![text(GENERIC)]).await;
+
+    assert!(tool_results(&requests, 0).is_empty(), "no lookup");
+    assert_eq!(answer, GENERIC);
+}
+
+/// Criterion 2: a turn whose #12832 title read already searched the OKG gets
+/// no second, duplicate lookup.
+/// (A document title needs front matter, as ingest writes it.)
+#[tokio::test]
+async fn a_turn_that_already_searched_gets_no_second_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with(
+        &tmp,
+        &[(
+            "plan.md",
+            "---\ntitle: plan\n---\n# Birch Planning notes\n\nGoal: ship the Birch rehearsal.\n",
+        )],
+    );
+    let question = "Summarise the Birch Planning notes.";
+    let reply = "Goal: ship the Birch rehearsal.";
+    let (_, requests) = ask(&home, &tmp, question, vec![text(reply)]).await;
+
+    let read = tool_results(&requests, 0);
+    assert_eq!(read.len(), 1, "one search, the title read: {read:?}");
+}
+
+/// Criterion 3, the error arm (Fail-Open Check): a lookup that finds
+/// nothing, or fails, replaces a generic outline with a plain not-found
+/// reply; nothing stands as built from the source.
+#[tokio::test]
+async fn a_failed_or_empty_lookup_never_passes_a_generic_outline() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with(&tmp, &[("other.md", "Quarterly procurement only.\n")]);
+    let (answer, requests) = ask(&home, &tmp, BIRCH_PROMPT, vec![text(GENERIC)]).await;
+
+    assert_eq!(tool_results(&requests, 0).len(), 1, "looked up first");
+    assert_eq!(answer, not_found_reply(BIRCH_QUERY, None));
+
+    let failed = classify(
+        BIRCH_QUERY.into(),
+        vec!["birch".into()],
+        "okg_search failed: io",
+        false,
+    );
+    assert_eq!(
+        settle(GENERIC, &failed, BIRCH_PROMPT, &[]),
+        not_found_reply(BIRCH_QUERY, Some("okg_search failed: io"))
+    );
+    let empty = classify(
+        BIRCH_QUERY.into(),
+        vec!["birch".into()],
+        "no matches in this assistant's OKG",
+        true,
+    );
+    assert_eq!(
+        settle(GENERIC, &empty, BIRCH_PROMPT, &[]),
+        not_found_reply(BIRCH_QUERY, None)
+    );
+}
+
+/// A result is `Found` only when a hit line holds a name word: hits on other
+/// files after a fewer-terms retry are not the named source.
+#[test]
+fn a_lookup_result_is_classified_by_its_hits() {
+    let names = || vec!["birch".to_string()];
+    let found = "sources/meeting.md:1: Birch meeting | Goal: x";
+    let other = "note: no file holds all 3 terms; searched again with fewer terms\n\
+                 sources/notes.md:4: the weekly meeting brief";
+    assert!(matches!(
+        classify(BIRCH_QUERY.into(), names(), found, true),
+        Lookup::Found { .. }
+    ));
+    assert!(matches!(
+        classify(BIRCH_QUERY.into(), names(), other, true),
+        Lookup::NotFound { .. }
+    ));
+    let hits = vec!["Birch meeting | Goal: x".to_string()];
+    let lookup = Lookup::Found {
+        query: BIRCH_QUERY.into(),
+        hits: hits.clone(),
+        names: names(),
+    };
+    assert_eq!(
+        settle(GENERIC, &lookup, BIRCH_PROMPT, &[]),
+        render_found(BIRCH_QUERY, &hits)
+    );
+    assert_eq!(settle(GENERIC, &Lookup::None, BIRCH_PROMPT, &[]), GENERIC);
+}
+
+/// Round 2's Birch case through the engine: the model searches too, writes
+/// the outline and claims a canvas; the claim goes, the outline stays.
+#[tokio::test]
+async fn when_the_birch_source_is_returned_the_answer_keeps_goal_and_rehearsal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = birch_home(&tmp);
+    let search = tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "Birch" }));
+    let outline = format!(
+        "# Birch all-hands\n\nGoal: {BIRCH_GOAL}.\n\nAgenda:\n1. Ownership map\n\
+         2. Release rehearsal ({BIRCH_REHEARSAL})"
+    );
+    let reply = format!("I created the canvas: [Birch canvas](sources/meeting.md).\n\n{outline}");
+    let (answer, requests) = ask(&home, &tmp, BIRCH_PROMPT, vec![search, text(&reply)]).await;
+
+    assert_eq!(
+        tool_results(&requests, 1).len(),
+        2,
+        "engine lookup, then the model's"
+    );
+    assert_eq!(answer, format!("{CANNOT_SAVE}\n\n{outline}"));
+    assert!(!answer.contains(BIRCH_REMOVED), "{answer}");
+}
+
+/// A home whose OKG holds the titled `Birch Planning notes` with `body`.
+fn planning_home(tmp: &tempfile::TempDir, body: &str) -> AssistantHome {
+    let doc = format!("---\ntitle: plan\n---\n# {PLANNING}\n\n{body}");
+    home_with(tmp, &[("plan.md", &doc)])
+}
+
+/// The titled planning notes the #12832 title read finds.
+const PLANNING: &str = "Birch Planning notes";
+
+/// A build request on [`PLANNING`].
+const PLANNING_ASK: &str = "Summarise the Birch Planning notes.";
+
+/// #12841 review 5: an earlier failed title read (an oversize manuscript
+/// and an unreadable file) is classified, not skipped: the not-found reply.
+#[tokio::test]
+async fn a_failed_title_read_gives_the_not_found_reply() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = planning_home(&tmp, &"The tide turned again.\n".repeat(50_000));
+    std::fs::write(home.okg_dir().join("bad.md"), b"\xff\xfe not utf-8\n").unwrap();
+    let (answer, _) = ask(&home, &tmp, PLANNING_ASK, vec![text(GENERIC)]).await;
+    let refused = format!("I searched my knowledge base for \"{PLANNING}\" and the search failed");
+    assert!(answer.starts_with(&refused), "{answer}");
+    assert!(!answer.contains("Company Updates"), "{answer}");
+}
+
+/// #12841 review 5: a successful title read does not bypass the settle: a
+/// generic answer to a build request gets the source.
+#[tokio::test]
+async fn a_found_title_read_settles_the_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = planning_home(&tmp, "Goal: ship the Birch rehearsal.\n");
+    let (answer, requests) = ask(&home, &tmp, PLANNING_ASK, vec![text(GENERIC)]).await;
+    assert_eq!(tool_results(&requests, 0).len(), 1, "the title read only");
+    assert!(
+        answer.contains("Goal: ship the Birch rehearsal."),
+        "{answer}"
+    );
+    assert!(!answer.contains("Company Updates"), "{answer}");
+}
+
+/// #12841 review 6: a question naming a file type, a weekday meeting or a
+/// topic triggers no lookup and keeps its answer.
+#[tokio::test]
+async fn an_ordinary_ask_gets_no_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = birch_home(&tmp);
+    let reply = "Here is what I can tell you.";
+    let mut wrong = Vec::new();
+    for question in [
+        "Convert the JSON file to YAML",
+        "Does that Python file compile?",
+        "Explain the README file",
+        "What should I prepare for this Monday meeting?",
+        "Summarise the Slack thread about our Birch plan",
+    ] {
+        let (answer, requests) = ask(&home, &tmp, question, vec![text(reply)]).await;
+        if !tool_results(&requests, 0).is_empty() || answer != reply {
+            wrong.push((question, answer));
+        }
+    }
+    assert!(wrong.is_empty(), "looked up or replaced: {wrong:#?}");
+}
+
+/// #12841 review 6: a question that names a source but builds nothing from
+/// it keeps a paraphrase, and gets a one-line note when the source is not
+/// found.
+#[tokio::test]
+async fn an_ordinary_ask_keeps_its_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = birch_home(&tmp);
+    let paraphrase = "Tuesday at 3pm in room 4";
+    let (answer, requests) = ask(
+        &home,
+        &tmp,
+        "When is the Birch meeting?",
+        vec![text(paraphrase)],
+    )
+    .await;
+    assert_eq!(tool_results(&requests, 0).len(), 1, "looked up");
+    assert_eq!(answer, paraphrase);
+
+    let (answer, _) = ask(
+        &home,
+        &tmp,
+        "When is the Juniper meeting?",
+        vec![text(paraphrase)],
+    )
+    .await;
+    let note = not_found_note("Juniper meeting", None);
+    assert_eq!(answer, format!("{paraphrase}\n\n{note}"));
+}
