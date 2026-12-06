@@ -378,9 +378,12 @@ fn an_opted_in_connect_off_the_workspace_server_is_refused_12077() {
 /// #12077 AC3, `tm meta run`: refused naming the workspace server before it
 /// deploys the session files, creates its tmux session or writes a record.
 /// Its create passes no sandbox opt-in, so without the refusal the pane would
-/// land on the default tmux server.
+/// land on the default tmux server. #9123: a launch test, so `#[serial]`
+/// inside `CredentialSandbox`; the child `tm` inherits the sandboxed env.
 #[test]
+#[serial_test::serial]
 fn an_opted_in_meta_run_off_the_workspace_server_is_refused_12077() {
+    let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
     let s = Scratch::new();
     let project = s.project_arg();
     let (_daemon, ok, stderr) =
