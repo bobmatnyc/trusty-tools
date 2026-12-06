@@ -319,10 +319,13 @@ pub(super) fn create_and_reconcile(
 /// all. A collision on the ID instead needs the registry read, which is the one
 /// extra round trip this fix costs. Only when neither finds an index for this
 /// tree is a second create justified — and it uses
-/// [`crate::collision_fallback_index_id`], the path-digest form #6149 defined
-/// and #12813 made the daemon's fallback too, rather than a new scheme.
+/// [`crate::derive_checkout_index_id`], the path-digest form #6149 defined for
+/// exactly this, rather than a new scheme. #12813: an index tm registered
+/// through `search.project.ensure` under its registry id is found by the
+/// registry read and adopted, so no id is minted for a root that has one.
 /// What: returns the id to pin, or `None` when nothing serves this root and the
-/// fallback create did not land, or when the registry read failed (#12813). Registering under the digest id can itself
+/// fallback create did not land, or when the registry read failed (#12813).
+/// Registering under the digest id can itself
 /// conflict — a COLD registry entry for this tree is not listed by
 /// `search.indexes.list` but is still checked by the daemon's root-collision
 /// guard — so that answer's `existing_id` is honoured too.
@@ -364,9 +367,7 @@ fn resolve_colliding_id(
         return Some(id);
     }
 
-    // #12813: the fallback rule `search.project.ensure` uses too, so tm and
-    // trusty-code mint one id whichever registers the root first.
-    let fresh = crate::collision_fallback_index_id(root)?;
+    let fresh = crate::derive_checkout_index_id(root)?;
     tracing::info!(
         "no trusty-search index is registered for {}; registering it under the \
          collision-resistant id '{fresh}' because '{derived}' names another tree (#6864)",

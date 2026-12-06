@@ -1930,8 +1930,7 @@ fn registration_falls_back_to_a_collision_resistant_id() {
         |project| {
             (
                 ensure_project_indexed_reporting(project, IndexOptions::default()),
-                // #12813: the fallback the daemon's `search.project.ensure` mints too.
-                crate::collision_fallback_index_id(project),
+                crate::derive_checkout_index_id(project),
             )
         },
     );

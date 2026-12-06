@@ -1240,13 +1240,7 @@ fn accepted_ids_include_legacy_and_registry_forms() {
     let ids = accepted_ids_for(root, Some(&reg));
     assert_eq!(ids[0], "cto", "current form first");
     assert!(ids.contains(&trusty_common::derive_registry_index_id("cto", "acme/cto")));
-    // #12813: the id `search.project.ensure` and trusty-code mint for a taken basename.
-    let fallback = trusty_common::collision_fallback_index_id(root).expect("a basename");
-    assert!(ids.contains(&fallback), "{ids:?}");
-    assert_eq!(
-        accepted_ids_for(root, None),
-        vec!["cto".to_string(), fallback]
-    );
+    assert_eq!(accepted_ids_for(root, None), vec!["cto".to_string()]);
 }
 
 /// Why (#10530 review): a root with no file name (`/`, a launchd daemon with no

@@ -75,22 +75,3 @@ fn index_id_for_root_stays_legacy_until_adoption() {
     );
     assert_eq!(index_id_for_root(Path::new("/x/widget"), None), "widget");
 }
-
-/// Why (#12813): the daemon and the client mint one fallback id, and it takes
-/// nothing the client lacks — no registry key — so two projects with the same
-/// key at different roots still differ, and one root gives one id.
-/// Test: itself.
-#[test]
-fn collision_fallback_is_the_checkout_digest() {
-    let a = Path::new("/nonexistent-12813/a/app");
-    let b = Path::new("/nonexistent-12813/b/app");
-    assert_eq!(
-        collision_fallback_index_id(a),
-        crate::derive_checkout_index_id(a)
-    );
-    assert_ne!(
-        collision_fallback_index_id(a),
-        collision_fallback_index_id(b)
-    );
-    assert_eq!(collision_fallback_index_id(Path::new("/")), None);
-}
