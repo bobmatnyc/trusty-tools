@@ -81,6 +81,10 @@ class DocRoots:
         """``[{"id", "name"}]`` per root; the name is the folder's own name, never its path."""
         return [{"id": str(i), "name": os.path.basename(r) or r} for i, r in enumerate(self._roots)]
 
+    def folders(self) -> list[tuple[str, str]]:
+        """``(name, realpath)`` per root, for the server's own registry lookup; never sent as is (#12453)."""
+        return [(os.path.basename(r) or r, r) for r in self._roots]
+
     def contains(self, path: Union[str, os.PathLike[str]]) -> bool:
         """True when ``path`` is a configured root or sits inside one (#12617: no state under a root)."""
         real = os.path.realpath(os.fspath(path))

@@ -5,8 +5,9 @@ issue #12453 (brief MB1796). It shows one thread, a composer, the assistant's
 replies, and (mock mode only) a marker while a tool call runs. The marker
 never shows the tool's name, arguments or result.
 
-An assistant selector in the header's More menu lists the assistants the backend
-serves. Each assistant keeps its own instructions label, state, history,
+The assistant on screen heads the chat: its name is a selector on the top
+bar, beside the thread title, that lists the assistants the backend serves
+and switches to another (#12453). Each assistant keeps its own instructions label, state, history,
 clips, files and briefs: the server keys all of it by assistant id
 (`assistants.py`), and every per-assistant route sits under
 `/api/assistants/<id>/`. A reply that arrives after the owner switched
@@ -30,8 +31,9 @@ Two backends:
   `done`. There are no simulated tokens and no tool markers. A failure
   (connection refused, non-2xx, timeout, malformed body, a daemon error) is
   one `failure` event whose text the page shows in red; there is never a mock
-  fallback. On selecting an assistant the page shows its history from
-  `GET /api/console/assistants/<id>/turns`. `uat` is the default, and
+  fallback. The server still answers an assistant's console history from
+  `GET /api/console/assistants/<id>/turns` (`/api/chat/history`); the page
+  opens threads instead (#12453). `uat` is the default, and
   `console_backend.py` opens sockets to `127.0.0.1:<console port>` only: the
   connection class refuses any other address. `--console-port N` (1-65535,
   default 17954) picks the console, for example a second console on the same
@@ -262,7 +264,20 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   `reply`), holds the transcript up to and including that message, and
   opens; a thread an assistant starts for
   a task is posted with `origin: "task"`. On first visit an assistant opens
-  its newest thread; with none, the console's history shows as before.
+  its last used thread, the newest by `updated` (the thread file's last
+  write), and a later switch back keeps the thread it showed. With no thread,
+  it opens a new untitled one: an empty view the first message turns into a
+  thread file (#12453). A thread with no name of its own yet (`name_source`
+  `new`) shows as "Untitled thread".
+- Project titles (#12453): each project in the Projects view and in the
+  project dialog shows a formal title and, under it, its home folder. Both
+  come from the `ta` project registry, `~/.trusty-agents/projects.json`,
+  read-only on each list request (`project_registry.py`); the chat keeps no
+  project record of its own. A document-root project joins the entry whose
+  path is the root's folder; another label joins the one entry whose folder
+  has that name. A joined project shows the entry's `name` and its `path`,
+  home-relative (`~/...`, the absolute path is never sent); a project with no
+  entry, `Unsorted` always, shows its label and no path.
 - Transcript (#12615): an assistant turn folds its work into one line,
   "Worked for <duration>", closed by default; opened, it lists the steps in
   order (the text said before each tool step, then the step, its content
@@ -275,8 +290,8 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   right-aligned bubble with thumbnails of its image attachments above it.
   The header shows the thread title and, beneath it, "host • project".
 - Reading layout (#12453): one line on top (menu, back to the threads
-  screen, title, then New chat and More). More holds the assistant
-  selector, state, mode, connection, build label, documents link,
+  screen, the assistant selector, title, then New chat and More). More
+  holds the state, mode, connection, build label, documents link,
   instructions, project, the brief and drawer buttons, pending files and
   the status line. An answer is unframed, full column width, 17 px: blank
   lines split paragraphs, `**bold**` is bold, and a bare http(s) URL is a
@@ -421,6 +436,11 @@ text and image files and their routes (escapes, symlinks and other
 assistants refused), the attachment route after a restart, and, under Node,
 the closed fold, the file links and previews, the owner's thumbnails, the
 header, and a saved turn's fold.
+`test_header_projects.py` checks project titles and home folders from a
+fixture registry (joined, unjoined, removed, missing, malformed, never
+written) and on `/api/projects` and `/api/threads`, and, under Node, the
+assistant selector on the top bar, a switch to the last used thread, an
+untitled thread, an assistant with no thread, and the project labels.
 
 `test_longform.py` checks the block split rules, that a write and a splice
 leave every other byte alone (CRLF, mixed endings, no final newline), the
@@ -509,8 +529,8 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /api/chat/stream/<turn_id>` | Server-Sent Events. Mock: `chunk` `{"text"}`, `tool` `{"state": "running"\|"done"}`, then `done`. Live: one `chunk` or one `failure` `{"error"}`, then `done`. Mock: one `file` `{"name", "size", "kind", "url", "preview"?}` after a tool step that produced a file. Either mode: at most one `viz` after the text, before `done`, and one `thread` `{"id", "name", "project", "project_source"}` when the reply named the thread. One read per turn; a second read answers 410. |
 | `GET /api/chat/history` | `{"mode": "mock"\|"console", "backend", "turns": [{"at", "question", "answer", "viz", "turn_id"}]}`; `502` with `{"error"}` when the console fails |
 | `POST /api/chat/attach?name=<file>` (raw body, 5 MB cap; header `X-Doc-Root: <root id>` for a picked file) | `{"id", "name", "size", "root"?}`; pass the ids as `"attachments"` on the next turn |
-| `GET /api/threads?assistant=<id>` | `{"threads": [summary], "assistants"}`, every registered assistant's threads (or one's), newest first, no turns |
-| `GET /api/projects` | `{"projects": [...]}`: the document roots, the assistant's default, `Unsorted` and the projects in use |
+| `GET /api/threads?assistant=<id>` | `{"threads": [summary], "assistants", "projects": [entry]}`, every registered assistant's threads (or one's), newest first, no turns; `projects` has one `{"name", "title", "path"}` per document root and per project the threads use |
+| `GET /api/projects` | `{"projects": [...], "entries": [{"name", "title", "path"}]}`: the document roots, the assistant's default, `Unsorted` and the projects in use; `path` is `~/...` or null |
 | `POST /api/threads/<id>/project` `{"project"}` | the thread's summary, project chosen `manual`; 400 for a project not in the list |
 | `POST /api/threads` `{"parent"?, "from_turn"?, "from_part"?, "origin"?}` | a new thread's summary; a parent makes it a child (`branch` by default, or `task`); a branch with `from_turn` holds the parent's turns up to and including it (`from_part` `reply`, the default, or `message`: the owner's message only, state `unanswered`); 404 for another assistant's parent or a turn it lacks, 400 for another `from_part` |
 | `GET /api/threads/<id>` | the whole thread with its turns, from its file; 404 for an unknown or another assistant's thread |
@@ -559,7 +579,8 @@ the files are written only. No route serves it.
 | SSE streaming into the page, the tool marker, turn id per reply | real prototype behaviour |
 | Route shapes `POST /api/chat/turn`, `GET /api/chat/stream/<id>` | proposed, not the console's routes yet |
 | Reply text, live mode | real: instance `uat` through the console ask route |
-| Thread history, live mode | real: the console's `/turns` for the selected instance |
+| Thread history, live mode | real: the thread files; the console's `/turns` stays readable at `/api/chat/history` |
+| Project titles and home folders | real: the `ta` project registry, read-only |
 | Reply text and tool calls, mock mode (`mock_stream.py`) | fixture, synthetic content, tests only |
 | Tool markers and `ToolLedger` entries, live mode | absent: the console ask returns the final answer only |
 | `ToolLedger` | fixture standing in for the Intent Ledger |
@@ -596,6 +617,7 @@ the files are written only. No route serves it.
 - `threads.py`: `ThreadStore`, the per-assistant thread files, names and projects.
 - `thread_names.py`: the `thread-name:` request and the filter that strips the line.
 - `thread_routes.py`: the thread and project routes, `--default-project`.
+- `project_registry.py`: project titles and home folders from the `ta` project registry, read-only.
 - `turn_stream.py`: the mock and live turn streams and each turn's work record.
 - `turn_files.py`: produced files and the attachment and produced-file routes.
 - `static/index.html`: the page (HTML, CSS and JavaScript in one file).
