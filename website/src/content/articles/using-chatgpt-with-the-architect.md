@@ -3,7 +3,7 @@ title: "Using ChatGPT with the Architect"
 slug: using-chatgpt-with-the-architect
 summary: "Connect a local Codex chat to your running Architect. See what needs your decision, ask a project question, and pick up the reply in the same conversation."
 kind: how-to
-status: draft
+status: ready
 author: Bob
 ---
 
@@ -44,4 +44,4 @@ For a standard fleet, the plugin asks Trusty MPM which supervisor is registered,
 
 An independently launched Architect can advertise a compatible Unix socket in the per-user directory described in the ZIP’s README. If several instances are available, Codex lists them so you can choose. It keeps that instance ID with the message ID when checking for a reply. If discovery returns nothing, ask Codex to show the discovery notes and compare them with the output of `tm fleet status --json`.
 
-For more on how the supervisor prioritizes work and handles owner decisions, read [The Architect](the-architect).
+For more on how the supervisor prioritizes work and brings decisions to you, read [The Architect](the-architect).
