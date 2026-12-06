@@ -1,3 +1,0 @@
-Fixed
-- A `tm launch` refused by a leftover session record whose tmux session is gone now prints a delete command that runs as printed: `tm sessions delete <record id> --force`. It used to print the tmux name, which the delete rejected with `invalid session id` ([#12210](https://github.com/bobmatnyc/trusty-tools/issues/12210))
-- When that record's tmux session is running, or tm cannot tell, the refusal says so first, names its directory and an attach command, and states that `--force` kills that session and anything running in it ([#12210](https://github.com/bobmatnyc/trusty-tools/issues/12210))

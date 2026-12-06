@@ -1,2 +1,0 @@
-Fixed
-- `tm hook --pm-guard` now judges a here-document body fed to `sudo -s` or `sudo -i` as shell source, as it does for `bash <<'E'`. A force-push to the default branch in such a body was allowed. The guard reads sudo's options up to its command word, so `-si`, `-Es`, `-u root -s`, `--shell` and `--login` count too; `sudo cat` and `sudo tee` bodies stay data. A shell function wrapper or `xargs … env` feeding a shell is still not recognised, by owner ruling (#12410).

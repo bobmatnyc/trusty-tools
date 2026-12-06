@@ -1,0 +1,267 @@
+//! The writing flow's engine steps: a document asked for by title, and the
+//! answer settled against what the turn found (#12832).
+//!
+//! Why: in the writing acceptance run a model asked to open a manuscript by its title
+//! proposed a handoff and never searched, and a reply may name a path no
+//! search returned. A prompt does not make a local model comply.
+//! What:
+//! - [`read_titled`]: when the question holds a document title of two or
+//!   more words ([`okg_docs::named_title`]), the engine runs `okg_search`
+//!   for that title before the model, through the logged registry, and puts
+//!   the call and its result in the transcript after the question.
+//! - [`settle`]: an editor link the model put under a host
+//!   (`http://localhost:8080/docs?file=…`) loses the host, so only the
+//!   relative `/docs?file=…` link shows. A question naming a title gets that
+//!   document's source file and editor link appended when the answer lacks
+//!   them; the link is never added twice. When no
+//!   `okg_search` of the turn found a file holding every term (each found
+//!   nothing, or only retried with fewer terms), an answer naming a `.md`,
+//!   `.markdown` or `.txt` path that no tool result or the question holds,
+//!   and that does not exist, is replaced by [`no_match_reply`]. Then
+//!   [`handoff_claims::guard`] runs.
+//!   Any other answer is returned byte for byte.
+//!
+//! Test: `super::tests::writing_tests`.
+
+use std::path::{Component, Path};
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use regex::Regex;
+use serde_json::json;
+use trusty_code::agent_loop::Transcript;
+use trusty_code::llm::{FunctionCall, ToolCall};
+use trusty_code::tools::{ToolRegistry, ToolResult};
+
+use super::handoff_claims;
+use super::live_state::ToolCallRecord;
+use super::okg_docs::{self, Document};
+use super::okg_search::{
+    CLOSEST_TITLES, FEWER_TERMS, MAX_FILES_SCANNED, NO_MATCHES, OKG_SEARCH_TOOL_NAME,
+};
+use crate::assistants::AssistantHome;
+
+/// The tool call id the title read carries in the transcript.
+const TITLE_READ_CALL_ID: &str = "engine-read-title";
+
+/// The line a reply ends with in the chat prototype (#12617).
+const THREAD_NAME_TAG: &str = "thread-name:";
+
+/// A file path ending in a text extension.
+static PATH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[A-Za-z0-9_~./-]*[A-Za-z0-9_-]\.(?:md|markdown|txt)\b").expect("static regex")
+});
+
+/// #12832: an editor link under a host: `<scheme>://<host>` right before
+/// `/docs?file=`. Group 1 is the relative link's start.
+static HOSTED_LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\b[a-z][a-z0-9+.-]*://[^\s/?#<>()\[\]`'"]+(/docs\?file=)"#)
+        .expect("static regex")
+});
+
+/// The documents under `home`'s OKG, read off the async runtime.
+async fn documents(home: &AssistantHome) -> Vec<Document> {
+    let okg = home.okg_dir();
+    tokio::task::spawn_blocking(move || okg_docs::documents(&okg, MAX_FILES_SCANNED))
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "ask: OKG document titles not read");
+            Vec::new()
+        })
+}
+
+/// The engine's own title search, before the model runs.
+///
+/// What: see the module docs. A search that fails or passes `bound` is
+/// logged and leaves the transcript alone; the model then runs as before and
+/// [`settle`] still names the document. Returns the title searched for.
+/// Test: `super::tests::writing_tests::a_title_question_is_answered_with_the_source_path`,
+/// `super::tests::writing_tests::a_failed_title_read_still_names_the_source`.
+pub async fn read_titled(
+    question: &str,
+    home: &AssistantHome,
+    registry: &ToolRegistry,
+    transcript: &mut Transcript,
+    bound: Duration,
+) -> Option<String> {
+    let docs = documents(home).await;
+    let (_, title) = okg_docs::named_title(question, &docs)?;
+    let args = json!({ "query": title });
+    let dispatch = registry.dispatch(OKG_SEARCH_TOOL_NAME, args.clone());
+    let result = match tokio::time::timeout(bound, dispatch).await {
+        Ok(ToolResult::Success { text, .. }) => text,
+        Ok(other) => {
+            tracing::warn!(error = %other.content(), "ask: title read failed; the model runs without it");
+            return None;
+        }
+        Err(_) => {
+            tracing::warn!("ask: title read timed out; the model runs without it");
+            return None;
+        }
+    };
+    tracing::info!("ask: engine read tool={OKG_SEARCH_TOOL_NAME} result=ok (title)");
+    let call = ToolCall {
+        id: TITLE_READ_CALL_ID.into(),
+        kind: "function".into(),
+        function: FunctionCall {
+            name: OKG_SEARCH_TOOL_NAME.into(),
+            arguments: args.to_string(),
+        },
+    };
+    transcript.push_assistant(None, std::slice::from_ref(&call));
+    transcript.push_tool_result(TITLE_READ_CALL_ID, OKG_SEARCH_TOOL_NAME, &result);
+    Some(title.to_string())
+}
+
+/// Add `note` as a paragraph, before a closing `thread-name:` line if any.
+/// Test: `super::tests::writing_unit_tests::a_note_goes_before_the_thread_name_line`.
+pub fn append_note(answer: &mut String, note: &str) {
+    let body = answer.trim_end();
+    if let Some(i) = body.rfind('\n') {
+        let last = &body[i + 1..];
+        if last
+            .trim_start()
+            .to_lowercase()
+            .starts_with(THREAD_NAME_TAG)
+        {
+            *answer = format!("{}\n\n{note}\n\n{last}", body[..i].trim_end());
+            return;
+        }
+    }
+    *answer = format!("{body}\n\n{note}");
+}
+
+/// The reply that replaces an answer naming a path after a turn whose
+/// searches matched no file: no path, and the closest titles they named.
+/// Test: `super::tests::writing_tests::a_no_match_answer_never_invents_a_path`.
+pub fn no_match_reply(closest: Option<&str>) -> String {
+    let mut reply =
+        "No document in my OKG matched that, so I am not giving a path for it.".to_string();
+    match closest {
+        Some(line) => reply.push_str(&format!(
+            " The closest document titles are: {}.",
+            line.trim_start_matches(CLOSEST_TITLES).trim()
+        )),
+        None => reply.push_str(" No document title is close to it."),
+    }
+    reply
+}
+
+/// Whether `text` holds `path`'s display form.
+fn names(text: &str, path: &Path) -> bool {
+    text.contains(&path.display().to_string())
+}
+
+/// Whether `text` holds the same-origin `link` on its own, not as the tail
+/// of a longer path.
+/// Test: `super::tests::writing_tests::a_link_under_an_invented_host_gets_the_real_one`.
+fn has_link(text: &str, link: &str) -> bool {
+    text.match_indices(link).any(|(i, _)| {
+        !text[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || "/:.-_".contains(c))
+    })
+}
+
+/// The answer the ask returns, settled against what the turn found.
+///
+/// Why: #12832 criteria 1, 3, 4 and 6 — the source path of a manuscript
+/// asked for by title, its editor link, no invented path after no match,
+/// and no "handed off" without a done record.
+/// What: see the module docs; `calls` are this turn's tool calls.
+/// Test: `super::tests::writing_tests` — the whole module.
+pub async fn settle(
+    answer: &str,
+    question: &str,
+    calls: &[ToolCallRecord],
+    home: &AssistantHome,
+) -> String {
+    let mut out = relative_links(answer);
+    let docs = documents(home).await;
+    if let Some((doc, title)) = okg_docs::named_title(question, &docs) {
+        let link = okg_docs::editor_link(&doc.source);
+        let linked = has_link(&out, &link);
+        if !names(&out, &doc.source) {
+            let mut note = format!("The document \"{title}\" is at `{}`.", doc.source.display());
+            if !linked {
+                note.push_str(&format!(" Open it in the editor: {link}"));
+            }
+            append_note(&mut out, &note);
+        } else if !linked {
+            append_note(&mut out, &format!("Open it in the editor: {link}"));
+        }
+    } else if let Some(reply) = unmatched_path(&out, question, calls, &home.okg_dir()) {
+        out = reply;
+    }
+    handoff_claims::guard(&out, calls, home)
+}
+
+/// `answer` with every editor link under a host made relative: only the
+/// same-origin `/docs?file=…` link may show (#12832, Architect ruling).
+/// Test: `super::tests::writing_tests::a_link_under_an_invented_host_gets_the_real_one`.
+fn relative_links(answer: &str) -> String {
+    let out = HOSTED_LINK.replace_all(answer, "$1");
+    if out != answer {
+        tracing::info!("ask: an editor link under a host was made relative");
+    }
+    out.into_owned()
+}
+
+/// Whether `path` names a file or folder: absolute, or relative to `okg`
+/// with plain components only.
+fn exists(okg: &Path, path: &str) -> bool {
+    let path = Path::new(path);
+    if path.is_absolute() {
+        return path.exists();
+    }
+    path.components().all(|c| matches!(c, Component::Normal(_))) && okg.join(path).exists()
+}
+
+/// The [`no_match_reply`] for `answer` when no search of the turn matched a
+/// file and `answer` names a path that no tool result or `question` holds
+/// and that does not exist under `okg` or as an absolute path; `None`
+/// otherwise. A closing `thread-name:` line is kept. #12831 has already
+/// marked such a path as from the conversation; this reply also says no
+/// document matched and names the closest titles.
+fn unmatched_path(
+    answer: &str,
+    question: &str,
+    calls: &[ToolCallRecord],
+    okg: &Path,
+) -> Option<String> {
+    let searches: Vec<&ToolCallRecord> = calls
+        .iter()
+        .filter(|c| c.name == OKG_SEARCH_TOOL_NAME)
+        .collect();
+    let unmatched = |c: &&ToolCallRecord| {
+        c.ok && (c.text.starts_with(NO_MATCHES) || c.text.starts_with(FEWER_TERMS))
+    };
+    if searches.is_empty() || !searches.iter().all(unmatched) {
+        return None;
+    }
+    let mut evidence = question.to_lowercase();
+    for call in calls {
+        evidence.push('\n');
+        evidence.push_str(&call.text.to_lowercase());
+    }
+    let invented = PATH
+        .find_iter(answer)
+        .any(|m| !evidence.contains(&m.as_str().to_lowercase()) && !exists(okg, m.as_str()));
+    if !invented {
+        return None;
+    }
+    tracing::warn!("ask: the answer named a path after searches that matched no file; replaced");
+    let closest = searches
+        .iter()
+        .flat_map(|c| c.text.lines())
+        .find(|l| l.starts_with(CLOSEST_TITLES));
+    let mut reply = no_match_reply(closest);
+    for line in answer
+        .lines()
+        .filter(|l| l.trim_start().to_lowercase().starts_with(THREAD_NAME_TAG))
+    {
+        reply.push_str(&format!("\n\n{line}"));
+    }
+    Some(reply)
+}

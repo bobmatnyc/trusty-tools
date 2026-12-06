@@ -22,12 +22,19 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import doc_roots  # noqa: E402
+
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
-ANSWER = ("Intro with **a bold run** here.\n\nSee https://example.com/a?b=1. Then stop.\n \n"
+ANSWER = ("Intro with **a bold run** here.\n\nSee https://example.com/a?b=1. Then stop. "
+          "Open /docs?file=/d/a%20b.md now, not x/docs?file=y.\n \n"
           "<script>alert(1)</script> and <b>not bold</b> and **https://example.org/x**")
 
 HARNESS = r"""
@@ -123,16 +130,21 @@ const out = {};
 """
 
 
+def render(answer: str) -> dict:
+    """Run the page's script under the stand-in DOM with ``answer`` as the saved reply."""
+    with tempfile.TemporaryDirectory() as d:
+        script = Path(d) / "harness.js"
+        script.write_text(HARNESS, encoding="utf-8")
+        run = subprocess.run(["node", str(script), str(PAGE), answer], capture_output=True, text=True, timeout=30, check=False)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout.strip().splitlines()[-1])
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class ReplyRenderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        with tempfile.TemporaryDirectory() as d:
-            script = Path(d) / "harness.js"
-            script.write_text(HARNESS, encoding="utf-8")
-            run = subprocess.run(["node", str(script), str(PAGE), ANSWER], capture_output=True, text=True, timeout=30, check=False)
-        assert run.returncode == 0, run.stderr
-        cls.got = json.loads(run.stdout.strip().splitlines()[-1])
+        cls.got = render(ANSWER)
 
     def test_blank_lines_split_paragraphs(self) -> None:
         self.assertEqual([p["tag"] for p in self.got["history"]], ["p", "p", "p"])
@@ -150,7 +162,11 @@ class ReplyRenderTests(unittest.TestCase):
         self.assertEqual((link["tag"], link["cls"], link["href"], link["kids"]), ("a", "ref", "https://example.com/a?b=1", ["https://example.com/a?b=1"]))
         self.assertEqual((link["target"], link["rel"]), ("_blank", "noopener noreferrer"))
         self.assertTrue(link["svg"], "no globe icon")
-        self.assertEqual(kids[2], ". Then stop.")
+        self.assertEqual(kids[2], ". Then stop. Open ")
+        # #12832: a same-origin editor link at a word start is a link too; one inside a word is text.
+        editor = kids[3]
+        self.assertEqual((editor["tag"], editor["href"], editor["kids"]), ("a", "/docs?file=/d/a%20b.md", ["/docs?file=/d/a%20b.md"]))
+        self.assertEqual(kids[4], " now, not x/docs?file=y.")
         bold_link = self.got["history"][2]["kids"][-1]
         self.assertEqual((bold_link["tag"], bold_link["kids"][0]["href"]), ("strong", "https://example.org/x"))
 
@@ -197,6 +213,38 @@ class ReplyRenderTests(unittest.TestCase):
         self.assertNotRegex(fail, r"mono|display|#[0-9a-fA-F]{3}")
         link = re.search(r"\.bubble a\.ref \{([^}]*)\}", page).group(1)
         self.assertIn("color: var(--trusty-info)", link)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class MarkdownDocsLinkTests(unittest.TestCase):
+    """#12832: a model reply writes the editor link as ``[URL](URL)``; it must open the file."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        doc = Path(cls.tmp.name) / "draft one.md"
+        doc.write_text("# Draft\n", encoding="utf-8")
+        cls.url = "/docs?file=" + urllib.parse.quote(str(doc))
+        cls.roots = doc_roots.DocRoots([cls.tmp.name])
+        cls.got = render(f"Saved to [{cls.url}]({cls.url}).\n\nOpen [draft]({cls.url}) or {cls.url} here.")
+
+    def test_a_markdown_link_whose_text_is_its_url_is_one_link_that_locates_the_file(self) -> None:
+        kids = self.got["history"][0]["kids"]
+        links = [k for k in kids if isinstance(k, dict)]
+        self.assertEqual([(a["tag"], a["href"], a["kids"]) for a in links], [("a", self.url, [self.url])])
+        self.assertEqual(kids, ["Saved to ", links[0], "."])
+        # The docs page passes the href's `file` to /api/docs/locate; it must name the real file.
+        file = urllib.parse.parse_qs(urllib.parse.urlsplit(kids[1]["href"]).query)["file"][0]
+        self.assertEqual(self.roots.locate(file), ("0", "draft one.md"))
+
+    def test_a_markdown_link_with_other_text_and_a_bare_link_render_as_before(self) -> None:
+        kids = self.got["history"][1]["kids"]
+        self.assertEqual(kids[0], "Open [draft](")
+        self.assertEqual((kids[1]["href"], kids[1]["kids"]), (self.url, [self.url]))
+        self.assertEqual(kids[2], ") or ")
+        self.assertEqual((kids[3]["href"], kids[3]["kids"]), (self.url, [self.url]))
+        self.assertEqual(kids[4:], [" here."])
 
 
 if __name__ == "__main__":

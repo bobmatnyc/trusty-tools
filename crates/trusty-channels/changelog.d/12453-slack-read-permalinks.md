@@ -1,3 +1,0 @@
-Added
-- `slack-mcp serve --permalinks` adds a `permalink` to every message `slack_read_channel` and `slack_read_thread` return (`<workspace url>/archives/<channel>/p<ts>`, with `?thread_ts=…&cid=…` on a thread reply). The workspace URL comes from one cached `auth.test` call. With the flag on, a read that cannot build its permalinks fails instead of returning messages without them. Without the flag the output is unchanged and no `auth.test` call is made (#12453).
-- `slack_list_channels`, `slack_search_channels` and `slack_search_messages` carry Slack's `is_im` and `is_mpim` flags on each channel or match when Slack sends them. An answer without the flags is unchanged (#12453).

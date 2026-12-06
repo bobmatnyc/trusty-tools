@@ -1,0 +1,303 @@
+//! Unit tests for the #12832 helpers: query terms, document titles, the
+//! editor link, handoff claim spans and the note placement.
+//!
+//! Why: the engine tests in `writing_tests` prove the flow; these pin each
+//! helper's edges, the error arms included.
+//! What: pure inputs and temp OKG trees; no model, no network.
+//! Test: this module IS the test surface.
+
+use std::path::Path;
+
+use crate::ask::handoff_claims::{approve_commands, claims, pending_claims};
+use crate::ask::okg_docs::{
+    Document, Head, Sources, closest_titles, documents, editor_link, has_term, named_title,
+    parse_head, terms,
+};
+use crate::ask::writing::append_note;
+
+fn doc(rel: &str, titles: &[&str]) -> Document {
+    Document {
+        rel: rel.to_string(),
+        titles: titles.iter().map(|t| t.to_string()).collect(),
+        source: Path::new("/okg").join(rel),
+    }
+}
+
+#[test]
+fn terms_trim_punctuation_and_repeats() {
+    assert_eq!(
+        terms("  \"Aster\" catch-up, sources? aster "),
+        ["aster", "catch-up", "sources"]
+    );
+    assert!(terms(" -- ").is_empty());
+}
+
+#[test]
+fn a_term_matches_only_at_a_word_start() {
+    assert!(has_term("aster catch-up | x", "catch"));
+    assert!(has_term("(noon) bell", "noon"));
+    assert!(!has_term("the afternoon", "noon"));
+    assert!(!has_term("source_path: a.md", "sources"));
+}
+
+#[test]
+fn the_heading_is_the_first_title() {
+    let head = parse_head(
+        "---\ntitle: draft\nsource_id: desk\nsource_path: draft.md\n---\n\n\
+         Intro line.\n# A Lantern at Noon #\n\n# Later\n",
+    )
+    .expect("front matter");
+    assert_eq!(
+        head,
+        Head {
+            titles: vec!["A Lantern at Noon".into(), "draft".into()],
+            source_id: Some("desk".into()),
+            source_path: Some("draft.md".into()),
+        }
+    );
+    assert_eq!(parse_head("# No front matter\n"), None);
+    assert_eq!(parse_head("---\ntitle: open\n"), None);
+    // Front matter that is not a mapping yields no fields, not an error.
+    let head = parse_head("---\n- a\n- b\n---\n# Only Heading\n").expect("front matter");
+    assert_eq!(head.titles, ["Only Heading"]);
+    assert_eq!(head.source_id, None);
+}
+
+/// A registry naming `desk` as a doc store at `store`.
+fn registry(okg: &Path, store: &Path) {
+    std::fs::create_dir_all(okg.join("_sources")).unwrap();
+    std::fs::write(
+        okg.join("_sources/registry.toml"),
+        format!(
+            "[[sources]]\nid = \"desk\"\ncollection = \"sources\"\nadded_at = \"2026-01-01T00:00:00Z\"\n\n\
+             [sources.locator.doc_store]\npath = \"{}\"\nextensions = []\nrecursive = true\n",
+            store.display()
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_document_points_at_its_source_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let okg = tmp.path().join("okg");
+    let store = tmp.path().join("store");
+    std::fs::create_dir_all(okg.join("sources")).unwrap();
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("draft.md"), "# A Lantern at Noon\n").unwrap();
+    registry(&okg, &store);
+    let ingested =
+        "---\ntitle: draft\nsource_id: desk\nsource_path: draft.md\n---\n\n# A Lantern at Noon\n";
+    std::fs::write(okg.join("sources/draft.md"), ingested).unwrap();
+    // A source_path that leaves the store, or names no file, is not used.
+    let escape = ingested.replace("source_path: draft.md", "source_path: ../draft.md");
+    std::fs::write(okg.join("sources/escape.md"), escape).unwrap();
+    let missing = ingested.replace("source_path: draft.md", "source_path: gone.md");
+    std::fs::write(okg.join("sources/missing.md"), missing).unwrap();
+    std::fs::write(okg.join("log.md"), "# Log\n").unwrap();
+
+    let docs = documents(&okg, 100);
+    let by_rel = |rel: &str| {
+        docs.iter()
+            .find(|d| d.rel == rel)
+            .expect(rel)
+            .source
+            .clone()
+    };
+    assert_eq!(docs.len(), 3, "{docs:?}");
+    assert_eq!(by_rel("sources/draft.md"), store.join("draft.md"));
+    assert_eq!(by_rel("sources/escape.md"), okg.join("sources/escape.md"));
+    assert_eq!(by_rel("sources/missing.md"), okg.join("sources/missing.md"));
+    // The budget bounds the files read: `log.md`, then `sources/draft.md`.
+    assert_eq!(documents(&okg, 2).len(), 1);
+}
+
+#[test]
+fn an_unreadable_registry_points_at_the_okg_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let okg = tmp.path().join("okg");
+    let store = tmp.path().join("store");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("draft.md"), "x").unwrap();
+    registry(&okg, &store);
+    let head = Head {
+        titles: vec!["A Lantern at Noon".into()],
+        source_id: Some("desk".into()),
+        source_path: Some("draft.md".into()),
+    };
+    let okg_file = okg.join("sources/draft.md");
+    assert_eq!(
+        Sources::load(&okg).source_of(&head, &okg_file),
+        store.join("draft.md")
+    );
+    std::fs::write(okg.join("_sources/registry.toml"), "not [ valid toml").unwrap();
+    assert_eq!(Sources::load(&okg).source_of(&head, &okg_file), okg_file);
+}
+
+#[test]
+fn closest_titles_rank_by_shared_trigrams() {
+    let docs = [
+        doc("a.md", &["Harbor Lights at Dusk"]),
+        doc("b.md", &["The Copper Bell Ferry"]),
+        doc("c.md", &["Zzz"]),
+        doc("d.md", &["The Copper Bell Ferry"]),
+    ];
+    assert_eq!(
+        closest_titles("The Copper Harbor", &docs),
+        ["The Copper Bell Ferry", "Harbor Lights at Dusk"]
+    );
+    assert!(closest_titles("qqq", &docs).is_empty());
+}
+
+#[test]
+fn a_question_names_a_title_by_its_words() {
+    let docs = [
+        doc("a.md", &["A Lantern at Noon", "draft"]),
+        doc("b.md", &["Lantern"]),
+        doc("c.md", &["A Lantern at Noon, Revised"]),
+    ];
+    let named = |q: &str| named_title(q, &docs).map(|(d, t)| (d.rel.clone(), t.to_string()));
+    assert_eq!(
+        named("Open my draft a lantern at NOON by title."),
+        Some(("a.md".into(), "A Lantern at Noon".into()))
+    );
+    assert_eq!(
+        named("Open A Lantern at Noon (revised)"),
+        Some(("c.md".into(), "A Lantern at Noon, Revised".into()))
+    );
+    // One-word titles and partial phrases are not a title.
+    assert_eq!(named("Open my lantern draft"), None);
+    assert_eq!(named("a lantern at noontime"), None);
+}
+
+#[test]
+fn the_editor_link_encodes_the_path() {
+    assert_eq!(
+        editor_link(Path::new("/tmp/my desk/a+b&c.md")),
+        "/docs?file=/tmp/my%20desk/a%2Bb%26c.md"
+    );
+    assert_eq!(editor_link(Path::new("/d/é.md")), "/docs?file=/d/%C3%A9.md");
+}
+
+#[test]
+fn claims_skip_hedged_and_negated_sentences() {
+    let spans =
+        |s: &str| -> Vec<String> { claims(s).into_iter().map(|r| s[r].to_string()).collect() };
+    assert_eq!(
+        spans("I handed off your request to the Architect. They will review it."),
+        ["I handed off your request to the Architect."]
+    );
+    assert_eq!(
+        spans("Done: I handed it over\nNext line."),
+        ["Done: I handed it over"]
+    );
+    assert_eq!(
+        spans("When you asked, I handed the draft off."),
+        ["When you asked, I handed the draft off."]
+    );
+    for hedged in [
+        "Nothing is handed off until you approve it.",
+        "I have not handed it off.",
+        "It hasn't been handed off.",
+        "It will be handed off once approved.",
+        "I proposed a handoff to the Architect.",
+        // Review round: grammar, not a hedge list, decides.
+        "She handed the keys over to Mara.",
+        "Nothing has been handed off yet.",
+        "The keys had been handed over to Mara.",
+        "Her note read `I handed it off` verbatim.",
+    ] {
+        assert!(spans(hedged).is_empty(), "{hedged}");
+    }
+    assert_eq!(
+        spans("After you asked I handed it off."),
+        ["After you asked I handed it off."]
+    );
+    assert_eq!(
+        spans("Done. Your request has been handed off to the Architect."),
+        ["Your request has been handed off to the Architect."]
+    );
+}
+
+#[test]
+fn approve_commands_are_found_with_their_sentences() {
+    let s = "Proposed. Run `ta approve izzie k-1`, then `ta approve izzie k-1 --yes`.\nAlso ta approve k-2.";
+    let got: Vec<(String, String, String)> = approve_commands(s)
+        .into_iter()
+        .map(|(who, key, span)| (who, key, s[span].to_string()))
+        .collect();
+    let first = "Run `ta approve izzie k-1`, then `ta approve izzie k-1 --yes`.";
+    assert_eq!(
+        got,
+        [
+            ("izzie".into(), "k-1".into(), first.into()),
+            ("izzie".into(), "k-1".into(), first.into()),
+            ("k-2".into(), String::new(), "Also ta approve k-2.".into()),
+        ]
+    );
+    assert!(approve_commands("You can approve it later.").is_empty());
+    // Live mistral-small3.2 quoted the task as the command's argument; a
+    // command opening its line takes the line or its fence and a lead-in.
+    let span = |s: &str| -> Vec<String> {
+        approve_commands(s)
+            .into_iter()
+            .map(|(_, _, r)| s[r].to_string())
+            .collect()
+    };
+    let fenced =
+        "Proposed. Approve it with:\n```bash\nta approve 'write a script. now' --yes\n```\nDone.";
+    let got = approve_commands(fenced);
+    assert_eq!((got[0].0.as_str(), got[0].1.as_str()), ("write", "a"));
+    assert_eq!(
+        span(fenced),
+        ["Approve it with:\n```bash\nta approve 'write a script. now' --yes\n```"]
+    );
+    assert_eq!(
+        span("Run:\n\n`ta approve \"a b. c\"`\n\nThen wait."),
+        ["Run:\n\n`ta approve \"a b. c\"`"]
+    );
+    assert_eq!(
+        span("Use `ta approve a \"b. c\"`. Then wait."),
+        ["Use `ta approve a \"b. c\"`."]
+    );
+}
+
+#[test]
+fn pending_claims_skip_hedged_sentences() {
+    let spans = |s: &str| -> Vec<String> {
+        pending_claims(s)
+            .into_iter()
+            .map(|r| s[r].to_string())
+            .collect()
+    };
+    assert_eq!(
+        spans("Done. The task has been proposed and is awaiting your approval. Next."),
+        ["The task has been proposed and is awaiting your approval."]
+    );
+    assert_eq!(spans("I proposed it."), ["I proposed it."]);
+    // A closing quote stays with the sentence it ends (live, #12832).
+    assert_eq!(
+        spans("Task: \"Export it.\" It is awaiting your approval. Next."),
+        ["It is awaiting your approval."]
+    );
+    // Review round, criterion 1: a quotation is not the assistant's own
+    // statement, so it is never a claim.
+    assert!(spans("He wrote \"It is awaiting your approval.\" Then.").is_empty());
+    for hedged in [
+        "Nothing is pending your approval.",
+        "Once proposed, it will be awaiting your approval.",
+        "I can propose it to the Architect.",
+    ] {
+        assert!(spans(hedged).is_empty(), "{hedged}");
+    }
+}
+
+#[test]
+fn a_note_goes_before_the_thread_name_line() {
+    let mut answer = "Body.\n\nthread-name: open lantern".to_string();
+    append_note(&mut answer, "Note.");
+    assert_eq!(answer, "Body.\n\nNote.\n\nthread-name: open lantern");
+    let mut answer = "Body.\n".to_string();
+    append_note(&mut answer, "Note.");
+    assert_eq!(answer, "Body.\n\nNote.");
+}
