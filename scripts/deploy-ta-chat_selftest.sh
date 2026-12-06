@@ -60,7 +60,7 @@ echo "page v1" > "$REPO/$CHAT/static/index.html"
 echo "test" > "$REPO/$CHAT/test_server.py"
 echo "bytecode" > "$REPO/$CHAT/__pycache__/server.cpython.pyc"
 git -C "$REPO" add -f .
-git -C "$REPO" -c user.name=t -c user.email=t@example.invalid commit -q -m v1
+git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m v1
 SHA="$(git -C "$REPO" rev-parse HEAD)"
 echo "print('dirty')" > "$REPO/$CHAT/server.py"   # uncommitted: must never deploy
 
