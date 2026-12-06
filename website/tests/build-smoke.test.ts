@@ -594,35 +594,69 @@ describe('production build', () => {
 	});
 
 	/**
-	 * Why: owner request 2026-12-06 — the tab favicon and the header logo are
-	 * both the dashboard robot head, one drawing.
-	 * What: the landing page links `favicon.svg` as its icon, and the first
-	 * `<svg>` inside the header's home link draws the same shapes (element,
-	 * attributes and colours) as the shipped favicon, compared order-free per
-	 * attribute so markup formatting does not matter.
+	 * Why: owner request 2026-12-06 (Architect correction) — the tab keeps the
+	 * robot-head favicon, and the header logo is the dashboard's header mark
+	 * (`svg.mark` in its `div.brand`) drawn in this site's theme colours.
+	 * What: the landing page links `favicon.svg`, which still draws the robot
+	 * mouth; the first `<svg>` in the header's home link has the dashboard
+	 * mark's viewBox and shape geometry (colour attributes stripped, compared in
+	 * order), and every colour comes from a `foundry-*` token class, with no
+	 * literal hex and no `fill`/`stroke` value other than `none`.
 	 * Test: this case.
 	 */
-	it('uses the robot head as both the favicon and the header logo', () => {
-		const shapes = (svg: string) =>
-			[...svg.matchAll(/<(rect|path|circle)\b([^>]*?)\/?>/g)].map((m) => {
-				const attrs = [...m[2].matchAll(/([\w-]+)=["']([^"']*)["']/g)]
-					.map((a) => `${a[1]}=${a[2]}`)
-					.sort();
-				return `${m[1]} ${attrs.join(' ')}`;
-			});
+	it('keeps the robot favicon and draws the dashboard header mark in theme tokens', () => {
+		const COLOUR = new Set(['class', 'fill', 'stroke']);
+		const parse = (svg: string) =>
+			[...svg.matchAll(/<(rect|path|circle)\b([^>]*?)\/?>/g)].map((m) => ({
+				el: m[1],
+				attrs: [...m[2].matchAll(/([\w-]+)=["']([^"']*)["']/g)].map((a) => [a[1], a[2]])
+			}));
+		const geometry = (svg: string) =>
+			parse(svg).map(
+				({ el, attrs }) =>
+					`${el} ${attrs
+						.filter(([k]) => !COLOUR.has(k))
+						.map(([k, v]) => `${k}=${v}`)
+						.sort()
+						.join(' ')}`
+			);
 
 		expect(landingPage).toMatch(/<link rel="icon" href="[^"]*favicon\.svg" type="image\/svg\+xml"/);
 		const favicon = readFileSync(path.join(STATIC, 'favicon.svg'), 'utf8');
-		const robot = shapes(favicon);
 		expect(
-			robot.some((s) => s.includes('d=M23 45L27 48L23 51')),
+			geometry(favicon).some((s) => s.includes('d=M23 45L27 48L23 51')),
 			'favicon lost the robot mouth'
 		).toBe(true);
 
 		const header = landingPage.match(/<header\b[\s\S]*?<\/header>/)?.[0] ?? '';
 		const logo = header.match(/<a href="\/"[^>]*>[\s\S]*?(<svg\b[\s\S]*?<\/svg>)/)?.[1] ?? '';
 		expect(logo, 'header home link has no svg logo').toContain('viewBox="0 0 64 64"');
-		expect(shapes(logo)).toEqual(robot);
+		// The dashboard mark's shapes, top to bottom: antenna, head, eyes, mouth,
+		// neck, base plate and its three slots.
+		expect(geometry(logo)).toEqual([
+			'path d=M32 13V6 stroke-width=3',
+			'rect height=6 rx=1.5 width=6 x=29 y=1',
+			'rect height=30 rx=6 width=40 x=12 y=13',
+			'rect height=7 rx=1 width=7 x=20 y=23',
+			'rect height=7 rx=1 width=7 x=37 y=23',
+			'path d=M25 35h14 stroke-linecap=square stroke-width=3',
+			'rect height=8 rx=2 width=5 x=15 y=41',
+			'rect height=8 rx=2 width=5 x=44 y=41',
+			'rect height=13 rx=4 width=56 x=4 y=47',
+			'rect height=5 rx=1 width=12 x=10 y=51',
+			'rect height=5 rx=1 width=12 x=26 y=51',
+			'rect height=5 rx=1 width=12 x=42 y=51'
+		]);
+		expect(logo, 'header logo carries a literal hex colour').not.toMatch(/#[0-9a-f]{3,8}\b/i);
+		for (const { el, attrs } of parse(logo)) {
+			const a = Object.fromEntries(attrs);
+			for (const k of ['fill', 'stroke']) {
+				if (k in a) expect(a[k], `${el} ${k} is not a token`).toBe('none');
+			}
+			expect(a.class ?? '', `${el} has no theme-token colour class`).toMatch(
+				/\b(fill|stroke)-foundry-[\w-]+/
+			);
+		}
 	});
 
 	it('renders real landing-page content, not a shell', () => {
