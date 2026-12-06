@@ -74,6 +74,15 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .bubble a.ref { color: var(--trusty-info); font-weight: 700; text-decoration: none; }
 .bubble a.ref:hover { text-decoration: underline; }
 .bubble a.ref svg { width: 0.9em; height: 0.9em; vertical-align: -0.1em; margin-right: 0.25em; }
+/* issue 12453: reply blocks (code, path, command, link) share one header and a mono body. */
+.rblock { margin: 0 0 0.9em; border: 1px solid var(--trusty-border); border-radius: var(--trusty-radius); background: var(--trusty-surface-raised); }
+.rblock:last-child { margin-bottom: 0; }
+.rb-head { display: flex; align-items: center; gap: var(--trusty-space-1); padding: 2px var(--trusty-space-2); border-bottom: 1px solid var(--trusty-border); font-family: var(--trusty-mono); font-size: 12px; color: var(--trusty-text-muted); }
+.rb-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rb-head button { font: inherit; padding: 2px var(--trusty-space-1); border: 0; border-radius: var(--trusty-radius-sm); background: none; color: var(--trusty-text-secondary); cursor: pointer; }
+.rb-head button:hover, .rb-head button[aria-pressed="true"] { color: var(--trusty-text-primary); }
+.rb-body { margin: 0; padding: var(--trusty-space-2); font-family: var(--trusty-mono); font-size: 13px; line-height: 1.45; white-space: pre; overflow-x: auto; }
+.rblock[data-wrap="1"] .rb-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev.assistant.streaming .bubble::after { content: "\258D"; animation: blink 1s steps(1) infinite; color: var(--trusty-text-muted); }
 @keyframes blink { 50% { opacity: 0; } }
 /* issue 12453: copy, branch and clip as icons under each message, then the time. */
@@ -376,10 +385,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // #12832: so does a same-origin editor link, `/docs?file=<path>`, at a word start.
   // #12832: a Markdown link whose text is its own docs URL, `[U](U)`, is one link to U.
   const URL_RE = /\[(\/docs\?file=[^\s<>"'`()[\]]+)\]\(\1\)|https?:\/\/[^\s<>"'`]+|(?<![\w/])\/docs\?file=[^\s<>"'`]+/g;
+  const linkTarget = (m) => m[1] || m[0].replace(/[.,;:!?)\]]+$/, ""); // trailing punctuation belongs to the sentence
   function linkify(parent, s) {
     let at = 0;
     for (const m of s.matchAll(URL_RE)) {
-      const url = m[1] || m[0].replace(/[.,;:!?)\]]+$/, ""); // trailing punctuation belongs to the sentence
+      const url = linkTarget(m);
       if (m.index > at) parent.append(document.createTextNode(s.slice(at, m.index)));
       const a = el("a", "ref");
       a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
@@ -392,14 +402,103 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   function renderReply(bubble, text) {
     const raw = String(text);
     bubble.rawText = raw;
-    bubble.replaceChildren(...raw.split(/\n[ \t]*\n/).filter((p) => p.trim()).map((para) => {
-      const p = el("p");
-      // split with one capture group: odd entries are the **bold** runs
-      para.split(/(\*\*[^*\n]+\*\*)/).forEach((part, i) => {
-        if (i % 2) { const b = el("strong"); linkify(b, part.slice(2, -2)); p.append(b); } else linkify(p, part);
-      });
-      return p;
-    }));
+    // #12453: closed ``` fences become code blocks; the prose between them splits into paragraphs as before.
+    bubble.replaceChildren(...replyParts(raw).flatMap((part) => typeof part === "string"
+      ? part.split(/\n[ \t]*\n/).filter((p) => p.trim()).flatMap(paragraph)
+      : [replyBlock("code", LANG_RE.test(part.lang) ? part.lang : "code", part.body, { copy: part.body, wrap: false })]));
+  }
+  // #12453: a one-line paragraph may be a block; in a longer one, each bare-URL line is a url block
+  // between paragraphs holding the lines before and after it.
+  function paragraph(para) {
+    const block = lineBlock(para.trim());
+    if (block) return [block];
+    const out = [];
+    let run = [];
+    const flush = () => { if (run.join("\n").trim()) out.push(textPara(run.join("\n"))); run = []; };
+    for (const line of para.split("\n")) {
+      const url = urlBlock(line.trim());
+      if (url) { flush(); out.push(url); } else run.push(line);
+    }
+    flush();
+    return out;
+  }
+  function textPara(para) {
+    const p = el("p");
+    // split with one capture group: odd entries are the **bold** runs
+    para.split(/(\*\*[^*\n]+\*\*)/).forEach((part, i) => {
+      if (i % 2) { const b = el("strong"); linkify(b, part.slice(2, -2)); p.append(b); } else linkify(p, part);
+    });
+    return p;
+  }
+
+  // #12453: a fence opens on ```info (no backtick in info) and closes on a bare ```; an unclosed one stays prose.
+  const FENCE_OPEN = /^ {0,3}```([^`]*)$/, FENCE_CLOSE = /^ {0,3}```[ \t]*\r?$/, LANG_RE = /^[\w+-]{1,20}$/;
+  function replyParts(raw) {
+    const lines = raw.split("\n"), parts = [];
+    let prose = [];
+    for (let i = 0; i < lines.length; i++) {
+      const open = FENCE_OPEN.exec(lines[i]);
+      let end = -1;
+      for (let j = i + 1; open && j < lines.length; j++) if (FENCE_CLOSE.test(lines[j])) { end = j; break; }
+      if (end < 0) { prose.push(lines[i]); continue; }
+      // #12453: a CRLF reply leaves "\r" on the line before the closing fence; it is a line ending, not content.
+      const body = lines.slice(i + 1, end).join("\n").replace(/\r$/, "");
+      parts.push(prose.join("\n"), { lang: open[1].trim().split(/\s+/)[0], body });
+      prose = []; i = end;
+    }
+    parts.push(prose.join("\n"));
+    return parts;
+  }
+  // #12453: a paragraph that is one bare URL, one absolute path or one command line is a block.
+  const PATH_RE = /^~?\/(?!\/)\S+$/;
+  const TOOL_RE = /^(?:git|cargo|npm|pnpm|npx|node|python3?|pip3?|brew|curl|ls|cd|grep|sudo|ssh|kubectl|ta|tm) (\S.*)$/;
+  // #12453: `$ ` then a command word, `./x`, or a tool with one argument or a flag, path, `=` or `.` argument;
+  // a tool name followed by plain words is prose. #12453: a lone "-" is not a flag ("git - the ... tracker").
+  function isCommand(line) {
+    if (/[.!?:,]$/.test(line)) return false;
+    if (/^\$ [A-Za-z_.\/~]/.test(line) || /^\.\/\S/.test(line)) return true;
+    const tool = TOOL_RE.exec(line), args = tool ? tool[1].split(/\s+/) : [];
+    return args.length === 1 || args.some((a) => /^-\S|[\/=.]/.test(a));
+  }
+  function urlBlock(line) {
+    const m = !line || /\s/.test(line) ? [] : [...line.matchAll(URL_RE)];
+    if (m.length !== 1 || m[0].index !== 0 || m[0][0].length !== line.length) return null;
+    const body = el("span"); linkify(body, line);
+    return replyBlock("url", "link", body, { copy: linkTarget(m[0]), wrap: true });
+  }
+  function lineBlock(line) {
+    if (!line || line.includes("\n") || line.includes("**")) return null;
+    const url = urlBlock(line);
+    if (url) return url;
+    if (PATH_RE.test(line)) return replyBlock("text", "path", line, { copy: line, wrap: true });
+    if (isCommand(line)) return replyBlock("text", "command", line, { copy: line, wrap: true });
+    return null;
+  }
+  // #12453: the one block component. body is text (set as textContent) or a DOM node (Part F's form);
+  // copy sends opts.copy as given, never text read back from the DOM.
+  function replyBlock(kind, label, body, opts) {
+    const box = el("div", "rblock rb-" + kind), head = el("div", "rb-head"), name = el("span", "rb-label");
+    name.textContent = label;
+    const main = el(typeof body === "string" ? "pre" : "div", "rb-body");
+    if (typeof body === "string") main.textContent = body; else main.append(body);
+    const wrap = el("button", "rb-wrap");
+    wrap.type = "button"; wrap.textContent = "wrap"; wrap.title = "Wrap long lines";
+    const setWrap = (on) => { box.dataset.wrap = on ? "1" : "0"; wrap.setAttribute("aria-pressed", String(on)); };
+    setWrap(!!opts.wrap);
+    wrap.onclick = () => setWrap(box.dataset.wrap !== "1");
+    head.append(name, wrap);
+    if (typeof opts.copy === "string") {
+      const copy = el("button", "rb-copy"), text = opts.copy;
+      copy.type = "button"; copy.textContent = "copy"; copy.setAttribute("aria-label", "Copy " + label);
+      copy.onclick = async () => {
+        const ok = await copyText(text);
+        copy.textContent = ok ? "copied" : "copy failed";
+        setTimeout(() => { copy.textContent = "copy"; }, 1500);
+      };
+      head.append(copy);
+    }
+    box.append(head, main);
+    return box;
   }
 
   const ICONS = { copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"], branch: ["M6 3v12", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 9a9 9 0 0 1-9 9"],
