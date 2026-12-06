@@ -44,13 +44,20 @@ fn ledger_home(tmp: &tempfile::TempDir) -> AssistantHome {
 
 /// Ask `CORRECTION` with a model that searches the OKG, then answers `reply`.
 async fn ask_correction(home: &AssistantHome, tmp: &tempfile::TempDir, reply: &str) -> String {
-    let llm = Arc::new(Scripted::new(vec![
-        tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "ledger" })),
-        text(reply),
-    ]));
-    AskEngine::new(home.clone(), llm)
+    let search = tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "ledger" }));
+    ask_with(home, tmp, CORRECTION, vec![search, text(reply)]).await
+}
+
+/// Ask `question` with a model that plays `replies`.
+async fn ask_with(
+    home: &AssistantHome,
+    tmp: &tempfile::TempDir,
+    question: &str,
+    replies: Vec<trusty_code::llm::ChatResponse>,
+) -> String {
+    AskEngine::new(home.clone(), Arc::new(Scripted::new(replies)))
         .with_mcp_config(empty_servers(tmp))
-        .ask(CORRECTION)
+        .ask(question)
         .await
         .expect("ask")
 }
@@ -161,4 +168,84 @@ fn each_citation_form_resolves_by_the_rule() {
     for (answer, want) in cases {
         assert_eq!(check(&answer, &home, &read), want, "for {answer}");
     }
+}
+
+// #12831 review round: the four findings, each with a model or answer that
+// the 718166428f check got wrong.
+
+#[tokio::test]
+async fn a_path_the_user_typed_is_not_rewritten() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let question = format!("Does {MISSING} exist in your knowledge base?");
+    let reply = format!("No, {MISSING} does not exist; only {LEDGER} does.");
+    let search = tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "addendum" }));
+    let answer = ask_with(&home, &tmp, &question, vec![search, text(&reply)]).await;
+
+    assert_eq!(answer, reply);
+}
+
+#[tokio::test]
+async fn a_replayed_note_echoed_by_the_model_is_left_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let first = format!("44 test credits per site.\n\nSource: [addendum]({MISSING})");
+    let checked = ask_correction(&home, &tmp, &first).await;
+    assert!(checked.contains(&conversation_note(MISSING)), "{checked}");
+    // The next turn replays the checked answer; the model repeats its note.
+    let echo = format!("Still 44 per site. Source: {}.", conversation_note(MISSING));
+    let answer = ask_with(&home, &tmp, "Repeat the brief.", vec![text(&echo)]).await;
+
+    assert_eq!(answer, echo);
+}
+
+#[test]
+fn a_checked_answer_is_unchanged_by_a_second_check() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let once = check(
+        &format!("Source: [a]({MISSING}) and `{MISSING}`."),
+        &home,
+        &[],
+    )
+    .into_owned();
+    assert!(once.contains(&conversation_note(MISSING)), "{once}");
+
+    assert_eq!(check(&once, &home, &[]), once);
+}
+
+#[test]
+fn a_fenced_code_block_is_left_untouched() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let answer =
+        format!("Run this:\n\n```sh\ncat {MISSING}\n```\n\n~~~\nsee [x]({MISSING})\n~~~\nDone.");
+
+    assert_eq!(check(&answer, &home, &[]), answer);
+}
+
+#[tokio::test]
+async fn a_tool_error_that_echoes_the_path_does_not_make_it_real() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    // An unknown tool: its error result names the path, but nothing was read.
+    let probe = tool_call(&format!("open {MISSING}"), json!({}));
+    let reply = format!("44 per site.\n\nSource: [addendum]({MISSING})");
+    let answer = ask_with(&home, &tmp, CORRECTION, vec![probe, text(&reply)]).await;
+
+    assert!(!answer.contains(&format!("]({MISSING})")), "{answer}");
+    assert!(answer.contains(&conversation_note(MISSING)), "{answer}");
+}
+
+#[test]
+fn a_path_inside_a_longer_path_read_by_a_tool_is_not_real() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let read = vec!["old-sources/addendum.md:1: a line".to_string()];
+    let answer = "See [x](sources/addendum.md).";
+
+    assert_eq!(
+        check(answer, &home, &read),
+        format!("See {}.", conversation_note("sources/addendum.md"))
+    );
 }

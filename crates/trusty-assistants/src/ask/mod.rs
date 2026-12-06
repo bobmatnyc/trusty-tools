@@ -522,7 +522,7 @@ impl AskEngine {
         tracing::info!("ask: tool calls={}", calls.len());
 
         // #12831: a cited file this ask could not read is not a source.
-        let answer = cited_sources::checked(output.content.trim(), &self.home, &transcript);
+        let answer = cited_sources::checked(output.content.trim(), &self.home, question, &calls);
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }
