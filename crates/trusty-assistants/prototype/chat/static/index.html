@@ -593,14 +593,16 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 
   // #12616: the full-screen threads view. One list from /api/threads (newest first), shown two
   // ways: Projects (each project, then its threads) and Threads (each parent, its children nested).
-  const tv = { tab: "projects", items: [], projects: new Map() };
+  const tv = { tab: "projects", items: [], projects: new Map(), entries: [] };
   // #12453: a project's formal title and home folder ("~/..."), from the server's entries. An entry
   // with no path (no registry entry) says so; no entry at all (the server sent none) is the label alone.
-  const NO_HOME = "home directory not set";
+  // Unsorted is never a folder, so it has no path line.
+  const NO_HOME = "home directory not set", UNSORTED = "Unsorted";
   const entryMap = (list) => new Map((Array.isArray(list) ? list : []).map((e) => [e.name, e]));
   function projectLabel(tag, name, entry) {
     const n = line(tag, (entry && entry.title) || name);
     if (!entry) return n;
+    if (!entry.path && name === UNSORTED) return n;
     const p = line("span", entry.path || NO_HOME); p.className = "ppath"; if (entry.path) p.title = entry.path;
     n.append(p);
     return n;
@@ -621,7 +623,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const list = $("threads-list"), items = tv.items;
     $("tab-projects").setAttribute("aria-selected", String(tv.tab === "projects"));
     $("tab-threads").setAttribute("aria-selected", String(tv.tab === "threads"));
-    if (!items.length) { list.replaceChildren(line("div", "No threads yet")); return; }
+    if (!items.length && tv.tab !== "projects") { list.replaceChildren(line("div", "No threads yet")); return; }
     // #12616: both views nest a child under its parent (from the list's "parent" field). Rows go in
     // a <ul> so a child's list is "#threads-list ul ul", the indented and bordered one.
     const ids = new Set(items.map((t) => t.id)), kids = new Map();
@@ -640,10 +642,15 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       const rootOf = (t, seen = new Set()) => (t.parent && byTid.has(t.parent) && !seen.has(t.id) ? rootOf(byTid.get(t.parent), seen.add(t.id)) : t);
       items.forEach((t) => { const p = rootOf(t).project; if (!groups.has(p)) groups.set(p, []); });
       roots.forEach((t) => groups.get(t.project).push(t));
-      list.replaceChildren(...[...groups.entries()].map(([project, ts]) => {
+      const secs = [...groups.entries()].map(([project, ts]) => {
         const sec = document.createElement("section"); sec.append(projectLabel("h3", project, tv.projects.get(project)), tree(ts));
         return sec;
-      }));
+      });
+      // #12453: then every other project the server lists (the registry's too), with no thread yet.
+      tv.entries.filter((e) => !groups.has(e.name)).forEach((e) => {
+        const sec = document.createElement("section"); sec.append(projectLabel("h3", e.name, e)); secs.push(sec);
+      });
+      list.replaceChildren(...(secs.length ? secs : [line("div", "No threads yet")]));
       return;
     }
     list.replaceChildren(tree(roots));
@@ -653,8 +660,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     try {
       const d = await getJson("/api/threads" + (want ? "?assistant=" + encodeURIComponent(want) : ""));
       tv.items = Array.isArray(d.threads) ? d.threads : [];
-      tv.projects = entryMap(d.projects);
-    } catch (e) { tv.items = []; say("thread list failed: " + e.message); }
+      tv.entries = Array.isArray(d.projects) ? d.projects : []; tv.projects = entryMap(tv.entries);
+    } catch (e) { tv.items = []; tv.entries = []; say("thread list failed: " + e.message); }
     paintThreads();
   }
   function fillThreadFilter() {

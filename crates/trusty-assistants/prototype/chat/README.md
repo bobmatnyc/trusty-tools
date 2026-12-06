@@ -312,8 +312,12 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   path is the root's folder; another label joins the one entry whose folder
   has that name. A joined project shows the entry's `name` and its `path`,
   home-relative (`~/...`, the absolute path is never sent); a project with no
-  entry, `Unsorted` always, shows its label and, where the path would be,
-  `home directory not set`. Nothing in the registry is changed or pruned.
+  entry shows its label and, where the path would be, `home directory not
+  set`. `Unsorted` is never a folder and has no path line. The Projects view
+  also lists every other live registry project, one with no thread yet
+  included, after the projects that have threads (`/api/threads` with
+  `every`); the move dialog lists only the projects a thread may be moved
+  to. Nothing in the registry is changed or pruned.
 - Transcript (#12615): an assistant turn folds its work into one line,
   "Worked for <duration>", closed by default; opened, it lists the steps in
   order (the text said before each tool step, then the step, its content
@@ -480,7 +484,8 @@ fixture registry (joined, unjoined, removed, missing, malformed, never
 written) and on `/api/projects` and `/api/threads`, and, under Node, the
 assistant selector on the top bar, a switch to the last used thread, an
 untitled thread, an assistant with no thread, and the project labels
-(`home directory not set` for a project with no registry entry).
+(every registry project in the Projects view, threadless ones too, and no
+path line for `Unsorted`).
 
 `test_longform.py` checks the block split rules, that a write and a splice
 leave every other byte alone (CRLF, mixed endings, no final newline), the
