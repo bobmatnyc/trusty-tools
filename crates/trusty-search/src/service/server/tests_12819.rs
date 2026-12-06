@@ -15,14 +15,16 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tempfile::TempDir;
+
 use super::index_resolve::{
     resolve_or_load_index, TEST_DETACHED_RESTORE_DELAY, TEST_DETACHED_RESTORE_STARTS,
 };
 use super::state::SearchAppState;
 use crate::core::corpus::open_guard::TEST_OPEN_DELAY;
 use crate::core::corpus::test_support::{sample_chunk, write_unclean_corpus};
-use crate::core::corpus::{open_serialized, CorpusStore};
-use crate::core::registry::{IndexId, IndexRegistry};
+use crate::core::corpus::{open_serialized, CorpusOpenFailure, CorpusStore};
+use crate::core::registry::{IndexHandle, IndexId, IndexRegistry};
 use crate::core::Embedder;
 use crate::service::persistence::{corpus_redb_path_for_entry, PersistedIndex};
 
@@ -193,4 +195,118 @@ async fn refused_reopen_starts_no_restore_and_serves_once_the_open_returns() {
     drop(hooks);
     assert_eq!(verdict(&state, &id).await, "ok");
     assert_eq!(resident_chunks(&state, &id).await, Some(1));
+}
+
+/// A registered index whose corpus is quarantined after a timed-out open, the
+/// state a boot leaves behind (#8085). With `unclean`, its corpus file is one
+/// an unclean stop left, so the next open repairs it.
+async fn quarantined_index(
+    state: &SearchAppState,
+    prefix: &str,
+    id: &str,
+    unclean: bool,
+) -> TempDir {
+    let (dir, root) = super::test_support::allowlisted_index_root(prefix);
+    let embedder: Arc<dyn Embedder> = Arc::new(crate::core::embed::MockEmbedder::new(8));
+    let mut entry = PersistedIndex::new(id.to_string(), root.clone());
+    entry.colocated = true;
+    let redb = corpus_redb_path_for_entry(&entry).expect("redb path");
+    let mut indexer =
+        crate::service::persistence_loader::build_indexer_from_entry(&entry, &embedder)
+            .await
+            .expect("build indexer");
+    let corpus = indexer.take_corpus_store().expect("corpus wired at build");
+    if unclean {
+        drop(corpus);
+        write_unclean_corpus(&redb, &[sample_chunk("repair-1")]).expect("unclean corpus");
+    } else {
+        corpus
+            .upsert_chunks(&[sample_chunk("quick-1")])
+            .expect("seed chunk");
+        drop(corpus);
+    }
+    indexer.quarantine_detached_corpus(CorpusOpenFailure::OpenTimeout, "test: a timed-out open");
+    state.registry.register(IndexHandle::bare(
+        IndexId::new(id),
+        Arc::new(tokio::sync::RwLock::new(indexer)),
+        root,
+    ));
+    dir
+}
+
+async fn quarantined(state: &SearchAppState, id: &IndexId) -> bool {
+    let handle = state.registry.get(id).expect("registered");
+    let indexer = handle.indexer.read().await;
+    indexer.is_write_quarantined()
+}
+
+/// A corpus repair on one index delays no other index's re-open or restore.
+///
+/// Why (#12819 follow-up): the background sweep re-opened quarantined indexes
+/// one after another, and a re-open now waits through a repair for up to an
+/// hour, so one repair held every other index's re-open and the next tick. At
+/// 20a5ab0381 either B's re-open or the sweep's return waits out A's 4 s repair.
+/// What: two indexes under repair for 4 s each, one re-opened by the sweep (A)
+/// and one by a lazy restore (A2); then asserts that a second quarantined
+/// index (B) is re-opened by the same sweep within 1.5 s, that a cold index
+/// (C) restores within 1.5 s, and that the sweep returns within 3 s. Runs
+/// about 6 s, because it lets both repairs finish before cleanup.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::serial]
+async fn a_repair_on_one_index_delays_no_other_reopen_or_restore() {
+    let state = mock_state().await;
+    let a = IndexId::new("repair-sweep-12819".to_string());
+    let a2 = IndexId::new("repair-lazy-12819".to_string());
+    let b = IndexId::new("quick-sweep-12819".to_string());
+    let c = IndexId::new("quick-lazy-12819".to_string());
+    let _a_dir = quarantined_index(&state, "ts-12819-slow-", &a.0, true).await;
+    let (_a2_dir, _, a2_redb, _) = cold_entry(&state, "ts-12819-slow-", &a2.0);
+    write_unclean_corpus(&a2_redb, &[sample_chunk("repair-2")]).expect("unclean corpus");
+    let _b_dir = quarantined_index(&state, "ts-12819-fast-", &b.0, false).await;
+    let (_c_dir, _, c_redb, _) = cold_entry(&state, "ts-12819-fast-", &c.0);
+    {
+        let store = CorpusStore::open(&c_redb).expect("clean corpus");
+        store
+            .upsert_chunks(&[sample_chunk("quick-2")])
+            .expect("seed chunk");
+    }
+    let hooks = Hooks::arm("ts-12819-slow-", Duration::from_secs(4), "no-restore-hook");
+    let started = tokio::time::Instant::now();
+
+    // A2's lazy restore starts its repair and answers within its 1 s deadline.
+    assert_eq!(verdict(&state, &a2).await, "index_loading");
+
+    let sweep_state = Arc::clone(&state);
+    let swept_at = tokio::time::Instant::now();
+    let sweep = tokio::spawn(async move {
+        crate::service::corpus_reopen::reopen_sweep_once(&sweep_state).await
+    });
+
+    while quarantined(&state, &b).await {
+        assert!(
+            swept_at.elapsed() < Duration::from_millis(1_500),
+            "index B's re-open waited behind index A's repair"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let restore_started = tokio::time::Instant::now();
+    assert_eq!(verdict(&state, &c).await, "ok");
+    assert!(
+        restore_started.elapsed() < Duration::from_millis(1_500),
+        "index C's restore waited behind a repair: {:?}",
+        restore_started.elapsed()
+    );
+
+    let reopened = tokio::time::timeout_at(swept_at + Duration::from_secs(3), sweep)
+        .await
+        .expect("the sweep must return without waiting out index A's repair")
+        .expect("the sweep task must not panic");
+    assert!(reopened >= 1, "the sweep re-opened index B");
+    assert!(quarantined(&state, &a).await, "index A is still repairing");
+
+    // Let both repairs finish before the tempdirs go away.
+    tokio::time::sleep_until(started + Duration::from_secs(6)).await;
+    drop(hooks);
 }
