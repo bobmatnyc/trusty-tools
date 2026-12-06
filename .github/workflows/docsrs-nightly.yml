@@ -6,7 +6,8 @@
 #   while docs.rs failed trusty-mpm and trusty-search releases (#11451).
 #
 # What: scripts/check_docsrs_build.sh runs
-#   DOCS_RS=1 RUSTDOCFLAGS="--cfg docsrs" cargo +nightly doc --no-deps --lib
+#   DOCS_RS=1 RUSTDOCFLAGS="--cfg docsrs -D rustdoc::broken_intra_doc_links"
+#   cargo +nightly doc --no-deps --lib
 #   for every crate `cargo metadata` lists as publishable, after its selftest
 #   proves a broken intra-doc link fails it. Any failure turns the job red; no
 #   step carries continue-on-error.
