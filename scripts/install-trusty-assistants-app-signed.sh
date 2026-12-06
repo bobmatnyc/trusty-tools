@@ -135,7 +135,7 @@ check_bundle() {
         error "codesign --verify --deep --strict failed: $app"
         return 1
     fi
-    details="$(codesign -dv "$app" 2>&1)" || { error "codesign -dv failed: $app"; return 1; }
+    details="$(codesign -dvv "$app" 2>&1)" || { error "codesign -dvv failed: $app"; return 1; }
     if ! grep -qx "Identifier=$BUNDLE_ID" <<<"$details"; then
         error "bundle identifier is not $BUNDLE_ID: $app"
         return 1
