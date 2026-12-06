@@ -18,6 +18,13 @@ fn secret_bash(command: &str) -> Option<String> {
     evaluate_secret_file_read_in("Bash", Some(&json!({ "command": command })), None)
 }
 
+// #12750: allowed destinations resolve on disk; host `/tmp` state must not decide them.
+/// A directory under the fixture's tempdir that does not exist.
+fn scratch(fx: &Fixture) -> String {
+    let root = fx.home.parent().expect("fixture home has a parent");
+    root.join("scratch").display().to_string()
+}
+
 /// A variable destination that resolves to a protected path is refused, in
 /// each spelling: `"$S"`, `${S}`, `"$S"/x`, a copy, a here-document, a
 /// reassignment and `export`.
@@ -66,14 +73,19 @@ fn a_variable_destination_resolving_to_a_secret_name_is_refused_t8m() {
 #[test]
 fn an_ordinary_variable_destination_stays_allowed_t8m() {
     let fx = fixture();
+    let t = scratch(&fx);
     for command in [
-        "S=/tmp/x; cat > \"$S/out.txt\" <<'EOF'\nhello\nEOF",
-        "T=/tmp/scan && cp a.txt \"$T/b.txt\"",
-        "D=/tmp/w; mkdir -p \"$D\" && echo hi > \"${D}/log.txt\"",
-        "bash -c 'D=/tmp/w; echo hi > \"$D/log.txt\"'",
+        format!("S={t}/x; cat > \"$S/out.txt\" <<'EOF'\nhello\nEOF"),
+        format!("T={t}/scan && cp a.txt \"$T/b.txt\""),
+        format!("D={t}/w; mkdir -p \"$D\" && echo hi > \"${{D}}/log.txt\""),
+        format!("bash -c 'D={t}/w; echo hi > \"$D/log.txt\"'"),
     ] {
-        assert_eq!(pm_bash(&fx, command), None, "anchor rule denied: {command}");
-        assert_eq!(secret_bash(command), None, "secret rule denied: {command}");
+        assert_eq!(
+            pm_bash(&fx, &command),
+            None,
+            "anchor rule denied: {command}"
+        );
+        assert_eq!(secret_bash(&command), None, "secret rule denied: {command}");
     }
 }
 
@@ -227,12 +239,28 @@ fn an_unreadable_unassigned_destination_is_refused_12322() {
 #[test]
 fn an_unreadable_deeply_nested_destination_is_refused_12322() {
     let fx = fixture();
+    let t = scratch(&fx);
     unresolved(
         &fx,
-        "A=/tmp/a; B=$A; C=$B; D=$C; E=$D; echo x > \"$E/out.txt\"",
+        &format!("A={t}/a; B=$A; C=$B; D=$C; E=$D; echo x > \"$E/out.txt\""),
     );
-    let four = "A=/tmp/a; B=$A; C=$B; D=$C; echo x > \"$D/out.txt\"";
-    assert_eq!(pm_bash(&fx, four), None, "denied: {four}");
+    let four = format!("A={t}/a; B=$A; C=$B; D=$C; echo x > \"$D/out.txt\"");
+    assert_eq!(pm_bash(&fx, &four), None, "denied: {four}");
+}
+
+/// #12750: a 4-deep destination through a regular file does not resolve, so
+/// the #8878 rule refuses it whatever the host's `/tmp` holds.
+#[test]
+#[serial_test::parallel]
+fn a_nested_destination_through_a_file_is_refused_12750() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    std::fs::create_dir_all(&t).expect("mkdir scratch");
+    std::fs::write(format!("{t}/a"), "file\n").expect("write file a");
+    let four = format!("A={t}/a; B=$A; C=$B; D=$C; echo x > \"$D/out.txt\"");
+    let reason = pm_bash(&fx, &four).unwrap_or_else(|| panic!("allowed: {four}"));
+    assert!(reason.contains("does not resolve"), "{reason}");
+    assert!(reason.contains("a path through a file"), "{reason}");
 }
 
 /// #12322 (ruling A exception): a destination assigned only from `mktemp`
@@ -299,15 +327,16 @@ fn an_unparseable_mktemp_or_destination_is_refused_12322() {
 #[test]
 fn a_readable_or_loop_variable_destination_stays_allowed_12322() {
     let fx = fixture();
+    let t = scratch(&fx);
     for command in [
-        "echo x > /tmp/out.txt",
-        "for f in a.txt b.txt; do echo x > \"$f\"; done",
-        "for f in *.log; do sed -i '' s/a/b/ \"$f\"; done",
-        "cd /tmp/x && for f in a b; do sed -i '' s/a/b/ $f; done",
-        "f=out.tsv; echo x > $f",
-        "echo x > $HOME/scratch/out.txt",
+        format!("echo x > {t}/out.txt"),
+        "for f in a.txt b.txt; do echo x > \"$f\"; done".to_owned(),
+        "for f in *.log; do sed -i '' s/a/b/ \"$f\"; done".to_owned(),
+        format!("cd {t}/x && for f in a b; do sed -i '' s/a/b/ $f; done"),
+        "f=out.tsv; echo x > $f".to_owned(),
+        "echo x > $HOME/scratch/out.txt".to_owned(),
     ] {
-        assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+        assert_eq!(pm_bash(&fx, &command), None, "denied: {command}");
     }
 }
 
@@ -317,12 +346,13 @@ fn a_readable_or_loop_variable_destination_stays_allowed_12322() {
 #[test]
 fn a_copy_to_a_suffixed_variable_name_outside_every_anchor_is_allowed_12322() {
     let fx = fixture();
+    let t = scratch(&fx);
     for command in [
-        "cp a.txt /tmp/ppscan/$f.json",
-        "cp a.txt /tmp/leakscan/$f.out",
-        "for f in a b; do cp a.txt /tmp/ppscan/$f.json; done",
+        format!("cp a.txt {t}/ppscan/$f.json"),
+        format!("cp a.txt {t}/leakscan/$f.out"),
+        format!("for f in a b; do cp a.txt {t}/ppscan/$f.json; done"),
     ] {
-        assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+        assert_eq!(pm_bash(&fx, &command), None, "denied: {command}");
     }
     let command = "cp a.txt ~/.trusty-mpm/architect-launch/$f.json"; // path-literal: allow (guard input)
     let reason = pm_bash(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
