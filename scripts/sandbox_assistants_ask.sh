@@ -51,12 +51,26 @@
 #   Teardown on timeout is kill-by-pid only: TERM to a logged pid whose argv
 #   ends `ask-daemon <instance>`, never pkill, a name match or launchctl.
 #   The sandbox directory is kept; its path is printed.
+#   --aws-profile NAME --aws-region REGION (#12832, off by default): one
+#   Bedrock test turn. Adds AWS_PROFILE=NAME, AWS_REGION and
+#   AWS_DEFAULT_REGION=REGION, and AWS_CONFIG_FILE=<real home>/.aws/config
+#   (the sandbox HOME holds no ~/.aws, so the profile name alone resolves
+#   nothing). That path is the one read the sandbox gains: the config file,
+#   which names profiles, regions and SSO start URLs, never a secret. No
+#   key, token or credentials file is forwarded, copied or written, and
+#   AWS_SHARED_CREDENTIALS_FILE is not set. The SDK finds its SSO token cache
+#   under $HOME/.aws/sso/cache, so an SSO profile fails in the sandbox; use a
+#   profile that resolves from the config file alone (a role chain, a
+#   credential_process). The launcher appends aws_config=warn,
+#   aws_smithy_runtime=warn,aws_sdk_bedrockruntime=warn,aws_runtime=warn to
+#   RUST_LOG and prints no other AWS value.
 #   Binary freshness (#10755): a cargo build artifact older than the
 #   trusty-assistants sources refuses (scripts/lib/bin_fresh.sh).
 #
 # Usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR]
 #            [--role personal|cto] [--mcp-stubs] [--warm] [--allow-stale]
-#            [--dry-run] INSTANCE QUESTION
+#            [--aws-profile NAME --aws-region REGION] [--dry-run]
+#            INSTANCE QUESTION
 #   --bin PATH     the ta binary (default: $CARGO_TARGET_DIR/debug/ta, else
 #                  `ta` on PATH)
 #   --dir DIR      an existing sandbox directory (default: a new mktemp -d
@@ -65,6 +79,8 @@
 #   --mcp-stubs    seed the stub MCP servers described above
 #   --warm         keep one daemon for two asks, then stop it by pid
 #   --allow-stale  run a build artifact older than its sources, with a warning
+#   --aws-profile NAME  with --aws-region REGION (both or neither): pass them
+#                  and AWS_CONFIG_FILE to the child; see above
 #   --dry-run      print the exact env and argv, then exit 0; runs nothing
 # Exit: the ask's status; 1 on a refusal or when the daemon did not exit idle;
 #   2 on a usage error.
@@ -97,7 +113,7 @@ die() {
 
 usage() {
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
-  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--allow-stale] [--dry-run] INSTANCE QUESTION" >&2
+  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--allow-stale] [--aws-profile NAME --aws-region REGION] [--dry-run] INSTANCE QUESTION" >&2
   exit 2
 }
 
@@ -160,6 +176,8 @@ MCP_STUBS=0
 WARM=0
 DRY_RUN=0
 ALLOW_STALE=0
+AWS_PROFILE_OPT=""
+AWS_REGION_OPT=""
 POSITIONAL=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -168,6 +186,8 @@ while [ "$#" -gt 0 ]; do
     --role) [ "$#" -ge 2 ] || usage; ROLE="$2"; shift 2 ;;
     --projects-root) [ "$#" -ge 2 ] || usage; SIP_PROJECTS="$2"; shift 2 ;;
     --config-dir) [ "$#" -ge 2 ] || usage; SIP_CONFIG="$2"; shift 2 ;;
+    --aws-profile) [ "$#" -ge 2 ] || usage; AWS_PROFILE_OPT="$2"; shift 2 ;;
+    --aws-region) [ "$#" -ge 2 ] || usage; AWS_REGION_OPT="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     --mcp-stubs) MCP_STUBS=1; shift ;;
     --warm) WARM=1; shift ;;
@@ -183,6 +203,11 @@ QUESTION="${POSITIONAL[1]}"
 case "$INSTANCE" in
   ''|.|..|*[!a-z0-9._-]*) die "instance id must be [a-z0-9._-] and not . or ..: $INSTANCE" ;;
 esac
+if [ -n "$AWS_PROFILE_OPT$AWS_REGION_OPT" ]; then
+  [ -n "$AWS_PROFILE_OPT" ] && [ -n "$AWS_REGION_OPT" ] || die "--aws-profile and --aws-region go together"
+  case "$AWS_PROFILE_OPT" in *[!A-Za-z0-9._-]*) die "--aws-profile must be [A-Za-z0-9._-]" ;; esac
+  case "$AWS_REGION_OPT" in *[!a-z0-9-]*) die "--aws-region must be [a-z0-9-]" ;; esac
+fi
 case "$ROLE" in
   ''|personal|cto) ;;
   *) die "--role must be personal or cto: $ROLE" ;;
@@ -255,10 +280,25 @@ ENV_WORDS=("HOME=$SANDBOX/home" "PATH=$SANDBOX_PATH" "TRUSTY_SANDBOX=1"
   "TRUSTY_DATA_DIR_OVERRIDE=$SANDBOX/data"
   "TRUSTY_MEMORY_SOCKET=$SANDBOX/no-memory-daemon.sock")
 for name in $FORWARDED; do
+  # #12832: with the AWS switch on, RUST_LOG is rebuilt below.
+  [ -z "$AWS_PROFILE_OPT" ] || [ "$name" != RUST_LOG ] || continue
   if [ "${EXPORTED#* "$name" }" != "$EXPORTED" ]; then
     ENV_WORDS+=("$name=${!name}")
   fi
 done
+# #12832: the profile and region only; the config file path is the one added read.
+if [ -n "$AWS_PROFILE_OPT" ]; then
+  AWS_CFG="$REAL_HOME/.aws/config"
+  [ -f "$AWS_CFG" ] || die "--aws-profile: no $AWS_CFG to point AWS_CONFIG_FILE at"
+  AWS_LOGS="aws_config=warn,aws_smithy_runtime=warn,aws_sdk_bedrockruntime=warn,aws_runtime=warn"
+  if [ "${EXPORTED#* RUST_LOG }" != "$EXPORTED" ] && [ -n "${RUST_LOG:-}" ]; then
+    ENV_WORDS+=("RUST_LOG=$RUST_LOG,$AWS_LOGS")
+  else
+    ENV_WORDS+=("RUST_LOG=$AWS_LOGS")
+  fi
+  ENV_WORDS+=("AWS_PROFILE=$AWS_PROFILE_OPT" "AWS_REGION=$AWS_REGION_OPT"
+    "AWS_DEFAULT_REGION=$AWS_REGION_OPT" "AWS_CONFIG_FILE=$AWS_CFG")
+fi
 # #12655: the record mock's log is the launcher's to place.
 RECORD_LOG=""
 if [ "${EXPORTED#* TCODE_MOCK_LLM }" != "$EXPORTED" ] && [ "${TCODE_MOCK_LLM:-}" = record ]; then
