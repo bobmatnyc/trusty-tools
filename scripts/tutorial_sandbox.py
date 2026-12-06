@@ -60,14 +60,14 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only it
       'python3 /work/tutorial_sandbox.py /work/tutorial.md --platform linux \\
          --out "$HOME/out" --set-env TRUSTY_YES=1 [--pass-env GH_TOKEN]; rc=$?;
        cat "$HOME/out/transcript.json" >&2; exit $rc'
-  Never add --network host, -p/-P, --privileged, the docker socket or any
-  credential mount; GH_TOKEN goes in by name with `-e GH_TOKEN`, and only for
-  a tutorial that needs it.
-  --set-env NAME=VALUE (repeatable) puts a non-secret setting, such as
-  TRUSTY_YES=1 for an unattended install, into the step environment as given.
-  Its value is never redacted and the transcript lists it under "settings".
-  A NAME that --pass-env also names, a malformed argument, or a NAME matching
-  TOKEN|SECRET|KEY|PASSWORD is refused (exit 2): secrets go through --pass-env.
+  Never add --network host, -p/-P, --privileged, the docker socket or any credential
+  mount; GH_TOKEN goes in by name with `-e GH_TOKEN`, and only for a tutorial that needs it.
+  --set-env NAME=VALUE (repeatable) puts a non-secret setting, such as TRUSTY_YES=1 for an
+  unattended install, into the step environment as given. Its value is never redacted and
+  the transcript lists it under "settings". A NAME that --pass-env also names, a malformed
+  argument, or a NAME matching TOKEN|SECRET|KEY|PASSWORD is refused (exit 2): secrets go
+  through --pass-env. Either flag naming a variable the sandbox sets itself (HOME,
+  TMUX_TMPDIR, ...) is refused too.
   Teardown: tmux servers under TMUX_TMPDIR are killed by socket path, the
   session's process group gets TERM and then, always, KILL; processes still
   holding files in the root (macOS, lsof) are named and sent TERM by pid, and
@@ -232,9 +232,9 @@ def populate(sb: Sandbox, pass_env: list[str], settings: dict[str, str]) -> Sand
                    "SHELL": "/bin/bash", "TERM": "dumb",
                    "LANG": "en_US.UTF-8" if sb.platform == "mac" else "C.UTF-8",
                    "TUTORIAL_TMUX_SOCKET": "tutorial-" + secrets.token_hex(6)})
-    for name in pass_env:
-        sb.env[name] = os.environ[name]
-    sb.env.update(settings)
+    if err := steps.managed_clash(sb.env, pass_env, settings):  # before any step
+        raise Refusal(err)
+    sb.env.update({name: os.environ[name] for name in pass_env} | settings)
     (sb.runner / "prelude.sh").write_text(PRELUDE.replace("RUNNER", str(sb.runner)))
     if sb.platform == "mac":
         (sb.runner / "sandbox.sb").write_text(PROFILE)
