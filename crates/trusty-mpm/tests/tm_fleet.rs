@@ -790,15 +790,64 @@ fn fleet_init_says_so_when_the_failed_resume_session_cannot_be_killed() {
 
 /// A stand-in daemon on a unix socket that records each Architect
 /// registration and answers it as the daemon does for a bound Architect.
+/// #12839: it also serves the managed list the name claim reads, and a
+/// resume route that refuses a live protected record by the daemon's rule.
 struct FakeDaemon {
     socket: PathBuf,
-    requests: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    requests: Shared<serde_json::Value>,
+    /// The records `mpm.managed.list` answers with.
+    managed: Shared<serde_json::Value>,
+    /// Every method called, in order.
+    calls: Shared<String>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
-/// The fake daemon's one method, `mpm.managed.register_supervisor`.
-struct Registrar(std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>);
+/// A list the fake daemon and its test share.
+type Shared<T> = std::sync::Arc<std::sync::Mutex<Vec<T>>>;
+
+/// The fake daemon's methods: `mpm.managed.register_supervisor`, and
+/// (#12839) `mpm.managed.list`, `mpm.sessions.list` and `mpm.managed.resume`.
+struct Registrar {
+    requests: Shared<serde_json::Value>,
+    managed: Shared<serde_json::Value>,
+    calls: Shared<String>,
+}
+
+impl Registrar {
+    /// The daemon's resume of record `params.id`: a live record of a
+    /// protected kind is refused with the daemon's own rule and text
+    /// (`refuse_protected`, a 409); any other comes back `active`.
+    fn resume(
+        &self,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, trusty_common::uds::server::RpcError> {
+        use trusty_mpm::session_manager::architect::{ProtectedVerb, refusal, refuses_verbs};
+        use trusty_mpm::session_manager::{ManagedSessionState, SessionKind};
+        let id = params["id"].as_str().unwrap_or_default();
+        let managed = self.managed.lock().expect("managed").clone();
+        let Some(record) = managed.iter().find(|r| r["id"] == id) else {
+            return Err(trusty_common::uds::server::RpcError::new(
+                -32004,
+                format!("no session {id}"),
+            ));
+        };
+        let kind: SessionKind =
+            serde_json::from_value(record["kind"].clone()).unwrap_or(SessionKind::Ordinary);
+        let state = ManagedSessionState::from_wire(record["state"].as_str().unwrap_or_default())
+            .expect("a known state");
+        let name = record["name"].as_str().unwrap_or_default();
+        if refuses_verbs(kind, &state) {
+            return Err(trusty_common::uds::server::RpcError::new(
+                -32009,
+                refusal(name, kind, ProtectedVerb::Resume),
+            ));
+        }
+        let mut resumed = record.clone();
+        resumed["state"] = "active".into();
+        Ok(resumed)
+    }
+}
 
 #[async_trait::async_trait]
 impl trusty_common::uds::server::RpcFallback for Registrar {
@@ -810,14 +859,28 @@ impl trusty_common::uds::server::RpcFallback for Registrar {
         use trusty_mpm::session_manager::{
             ArchitectRegistration, RegisteredSession, RegistrationReport, SessionKind,
         };
-        const METHOD: &str = "mpm.managed.register_supervisor";
-        if method != METHOD {
-            return Err(trusty_common::uds::server::RpcError::method_not_found(
-                method,
-                &[METHOD],
-            ));
+        const METHODS: [&str; 4] = [
+            "mpm.managed.register_supervisor",
+            "mpm.managed.list",
+            "mpm.sessions.list",
+            "mpm.managed.resume",
+        ];
+        self.calls.lock().expect("calls").push(method.to_owned());
+        match method {
+            "mpm.managed.list" => {
+                let managed = self.managed.lock().expect("managed").clone();
+                return Ok(serde_json::json!({ "sessions": managed }));
+            }
+            "mpm.sessions.list" => return Ok(serde_json::json!({ "sessions": [] })),
+            "mpm.managed.resume" => return self.resume(&params),
+            "mpm.managed.register_supervisor" => {}
+            _ => {
+                return Err(trusty_common::uds::server::RpcError::method_not_found(
+                    method, &METHODS,
+                ));
+            }
         }
-        self.0.lock().expect("requests").push(params.clone());
+        self.requests.lock().expect("requests").push(params.clone());
         let reg: ArchitectRegistration = serde_json::from_value(params)
             .map_err(|e| trusty_common::uds::server::RpcError::invalid_params(e.to_string()))?;
         let row = |name: &str, kind| RegisteredSession {
@@ -844,8 +907,14 @@ impl trusty_common::uds::server::RpcFallback for Registrar {
 impl FakeDaemon {
     /// Serve at `socket` on a runtime of its own, until dropped.
     fn start(socket: PathBuf) -> Self {
-        let requests = std::sync::Arc::default();
-        let registrar = Registrar(std::sync::Arc::clone(&requests));
+        let requests: Shared<serde_json::Value> = std::sync::Arc::default();
+        let managed: Shared<serde_json::Value> = std::sync::Arc::default();
+        let calls: Shared<String> = std::sync::Arc::default();
+        let registrar = Registrar {
+            requests: std::sync::Arc::clone(&requests),
+            managed: std::sync::Arc::clone(&managed),
+            calls: std::sync::Arc::clone(&calls),
+        };
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let (ready_tx, ready) = std::sync::mpsc::channel();
         let bind_at = socket.clone();
@@ -875,13 +944,26 @@ impl FakeDaemon {
         Self {
             socket,
             requests,
+            managed,
+            calls,
             stop: Some(stop),
             thread: Some(thread),
         }
     }
 
+    /// The registrations received, in order.
     fn requests(&self) -> Vec<serde_json::Value> {
         self.requests.lock().expect("requests").clone()
+    }
+
+    /// Serve `records` from `mpm.managed.list` from now on (#12839).
+    fn set_managed(&self, records: Vec<serde_json::Value>) {
+        *self.managed.lock().expect("managed") = records;
+    }
+
+    /// Every method called so far, in order (#12839).
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().expect("calls").clone()
     }
 }
 
@@ -1655,6 +1737,74 @@ fn fleet_relaunch_refuses_without_a_session() {
     assert!(!env.has_session("tm-architect"));
     let argv = std::fs::read_to_string(env.bin.path().join(ARGV_LOG)).unwrap_or_default();
     assert!(!argv.contains("--model"), "a claude was started: {argv}");
+}
+
+/// #12839 (ruling D86): after a reboot no `tm-architect` session or poller
+/// runs and the daemon holds the Architect's record `stopped`. `relaunch`
+/// starts the Architect on the conversation it had, restarts its poller and
+/// registers that same record. The daemon's resume route, which refuses a
+/// live `supervisor` record, is never asked.
+#[test]
+fn fleet_relaunch_starts_a_stopped_architect_and_registers_its_record_12839() {
+    use trusty_mpm::session_manager::ManagedSessionId;
+    use trusty_mpm::session_manager::architect_floor::ARCHITECT_ROLE;
+    let env = FleetEnv::new();
+    let dir = env.dir();
+    let daemon = FakeDaemon::start(env.tmux_dir.path().join("d.sock"));
+    let init = ["fleet", "init", "--dir", dir_arg(&dir)];
+    let out = env.tm_with_socket(&init, Some(&daemon.socket));
+    assert!(out.status.success(), "{}", text(&out));
+    let first = env.launches(1).first().cloned().unwrap_or_default();
+    let conversation = env.write_transcript(&first).expect("a fresh --session-id");
+
+    // The reboot: no Architect, no poller; the daemon's record is stopped.
+    env.kill_session("tm-architect");
+    if env.has_session("tm-architect-poll") {
+        env.kill_session("tm-architect-poll");
+    }
+    let canonical = std::fs::canonicalize(&dir).expect("architect dir");
+    let id = ManagedSessionId::for_architect(&canonical, ARCHITECT_ROLE).to_string();
+    daemon.set_managed(vec![serde_json::json!({
+        "id": id, "name": "tm-architect", "state": "stopped", "kind": "supervisor",
+        "workspace_path": canonical, "cwd": canonical,
+    })]);
+
+    let relaunch = ["fleet", "relaunch", "--dir", dir_arg(&dir)];
+    let out = env.tm_with_socket(&relaunch, Some(&daemon.socket));
+    assert!(out.status.success(), "{}", text(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for want in [
+        format!("created it for the stopped Architect record {id}"),
+        "started poller session tm-architect-poll".to_owned(),
+        "registered tm-architect with the daemon as the Architect".to_owned(),
+        "Architect relaunched in tmux session tm-architect".to_owned(),
+    ] {
+        assert!(stdout.contains(&want), "{want}: {}", text(&out));
+    }
+    assert!(env.has_session("tm-architect") && env.has_session("tm-architect-poll"));
+    let second = env.launches(2).get(1).cloned().unwrap_or_default();
+    assert_eq!(flag_value(&second, "--resume"), Some(conversation.as_str()));
+    assert_eq!(launch_flags(&second), launch_flags(&first), "{second:?}");
+    assert_eq!(env.status_json()["binding"]["ok"], true);
+
+    let calls = daemon.calls();
+    assert!(
+        !calls.iter().any(|c| c == "mpm.managed.resume"),
+        "asked the daemon to resume: {calls:?}"
+    );
+    let requests = daemon.requests();
+    assert_eq!(
+        requests.len(),
+        2,
+        "init and relaunch register: {requests:?}"
+    );
+    // The daemon upserts a registration under the Architect id of its dir.
+    let sent = requests[1]["dir"].as_str().map(std::fs::canonicalize);
+    let sent = sent.and_then(Result::ok).expect("the registration's dir");
+    assert_eq!(
+        ManagedSessionId::for_architect(&sent, ARCHITECT_ROLE).to_string(),
+        id
+    );
 }
 
 /// #9092: a directory that would run the PM profile is refused before tmux

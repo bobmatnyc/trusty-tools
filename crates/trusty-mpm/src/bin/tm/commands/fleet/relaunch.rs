@@ -5,7 +5,8 @@
 //! writes and `session_send` loses its tmux identity (#9092). Owner ruling
 //! D6f: `relaunch` stops the `claude` in the pane, starts a new one with the
 //! flags `init` uses, and records it. `init` still starts an absent session.
-//! #12839: ruling D86 — an absent session with a stopped record here resumes ([`resume_absent`]).
+//! #12839: ruling D86 — an absent session with a stopped record here comes
+//! back up ([`absent::resume_absent`]).
 //! What: [`relaunch`] refuses, before it changes anything, a directory that
 //! is not an Architect, a session that is absent with no stopped record to
 //! resume (naming `tm fleet init`),
@@ -36,7 +37,13 @@ use trusty_mpm::session_manager::ArchitectRegistration;
 use super::launch::{self, PaneState};
 use super::session_name::SessionNames;
 use super::{Probe, Step, TMUX, poller, register, status};
-use crate::commands::launch_host::{LaunchClaim, settle_claim};
+use crate::commands::launch_host::LaunchClaim;
+use trusty_mpm::client::ManagedSessionSummary;
+
+// #12839: the absent-session path, split out for the line cap.
+#[path = "relaunch_absent.rs"]
+mod absent;
+pub(crate) use absent::{ArchitectFuture, relaunch_printed, resume_architect};
 
 /// How long a stopped `claude` gets after SIGTERM before SIGKILL.
 const STOP_GRACE: Duration = Duration::from_secs(10);
@@ -71,10 +78,14 @@ pub(crate) struct Ops {
     pub(crate) prepare: fn(&Path, &Path, &str) -> anyhow::Result<launch::Pending>,
     /// Start the poller session; see [`poller::start`] (#10357).
     pub(crate) start_poller: poller::StartFn,
-    /// Which record holds the session name in a directory; see [`claim_name`] (#12839).
+    /// Which record holds the session name in a directory; see [`absent::claim_name`] (#12839).
     pub(crate) claim: fn(&Path, &str) -> anyhow::Result<LaunchClaim>,
-    /// Resume a claimed stopped record; see [`resume_claim`] (#12839).
-    pub(crate) resume: fn(&Path, LaunchClaim) -> anyhow::Result<()>,
+    /// Resume a stopped record of a kind the daemon resumes; see
+    /// [`absent::resume_held`] (#12839).
+    pub(crate) resume: fn(&ManagedSessionSummary) -> anyhow::Result<()>,
+    /// Create the absent session and start and record its `claude`; see
+    /// [`launch::start`], the path `init` uses (#12839).
+    pub(crate) start: fn(&Path, &Path, &str) -> anyhow::Result<launch::Launched>,
 }
 
 /// The real tmux server, process table and launch path.
@@ -87,8 +98,9 @@ pub(crate) const LIVE: Ops = Ops {
     stop: stop_claude,
     prepare: launch::prepare_restart,
     start_poller: poller::start,
-    claim: claim_name,
-    resume: resume_claim,
+    claim: absent::claim_name,
+    resume: absent::resume_held,
+    start: launch::start,
 };
 
 /// The steps one `relaunch` run took.
@@ -130,8 +142,9 @@ impl RelaunchReport {
 ///
 /// Why: see the module doc; the plan of record is #9092 §3 as revised by
 /// owner ruling D6f (relaunch restarts `claude`, then re-records).
-/// What: in order — the supervisor check; an absent session resumes its
-/// stopped record or refuses ([`resume_absent`], #12839); else the session must run live in
+/// What: in order — the supervisor check; an absent session comes back up
+/// from its stopped record or refuses ([`absent::resume_absent`], #12839);
+/// else the session must run live in
 /// `dir` with exactly one pane, so every session-addressed read, signal and
 /// keystroke reaches the Architect's own pane; the pane's `claude`, when one
 /// runs, is located under the pane shell; the new launch is prepared
@@ -146,7 +159,8 @@ impl RelaunchReport {
 /// Test: `relaunch_restores_a_missing_poller_once`,
 /// `relaunch_never_starts_a_poller_unless_the_architect_is_bound`,
 /// `relaunch_refuses_an_absent_session_with_no_record_and_names_init`,
-/// `relaunch_resumes_a_stopped_record_when_no_session_runs`,
+/// `relaunch_starts_the_absent_architect_and_registers_it_12839`,
+/// `relaunch_resumes_a_stopped_ordinary_record_through_the_daemon_12839`,
 /// `relaunch_refuses_before_any_change_when_the_pane_cannot_be_read`,
 /// `relaunch_refuses_a_session_with_more_than_one_pane`,
 /// `relaunch_stops_nothing_when_the_launch_cannot_be_prepared`,
@@ -170,7 +184,7 @@ pub(crate) fn relaunch(
     })?;
     (ops.architect)(&dir, session)?;
     if !require_live_session(&dir, session, ops.probe)? {
-        return resume_absent(&dir, session, ops);
+        return absent::resume_absent(&dir, home, names, ops);
     }
     require_one_pane(session, ops)?;
     let old = match (ops.pane_claude)(session) {
@@ -200,7 +214,32 @@ pub(crate) fn relaunch(
         None => format!("no new `claude` runs in tmux session {session}"),
     };
     require_one_pane(session, ops).with_context(stopped)?;
-    let (binding, conversation) = pending().with_context(stopped)?;
+    let launched = pending().with_context(stopped)?;
+    bind_new(&dir, home, names, ops, steps, launched).with_context(stopped)
+}
+
+/// Bind the new `claude`, then restore the poller, remove the replaced
+/// launch records and set the registration.
+///
+/// Why: #12839 — the absent-session path must leave the Architect exactly
+/// as the live-session path does, so both share this tail.
+/// What: a recorded `claude` gets its `Changed` step, the poller when absent
+/// ([`poller::step_with`], #10357), [`prune_replaced`] and the registration
+/// [`super::run`] sends. A shim-stopped `claude` (#12308) or any other
+/// unbound one ([`stop_unbound`], #10448) is `Err`, with no poller and no
+/// registration.
+/// Test: `relaunch_stops_an_unrecorded_claude_and_fails`,
+/// `relaunch_starts_the_absent_architect_and_registers_it_12839`,
+/// `relaunch_fails_and_registers_nothing_when_the_absent_architect_is_unbound_12839`.
+fn bind_new(
+    dir: &Path,
+    home: &Path,
+    names: &SessionNames,
+    ops: Ops,
+    steps: Vec<Step>,
+    (binding, conversation): launch::Launched,
+) -> anyhow::Result<RelaunchReport> {
+    let session = names.architect();
     if let ConversationStart::Fresh {
         reason: Some(_), ..
     } = &conversation
@@ -219,14 +258,13 @@ pub(crate) fn relaunch(
         Err(launch::Unbound::ShimStopped { pid, why })
             if (ops.pane_claude)(session) == PaneClaude::Absent =>
         {
-            return Err(anyhow!(
+            bail!(
                 "the new `claude` in tmux session {session} is NOT bound ({why}); the launch \
                  shim stopped claude pid {pid}, so no Architect runs unbound"
-            ))
-            .with_context(stopped);
+            );
         }
         // #10448: never leave an unrecorded Architect running.
-        Err(err) => return Err(stop_unbound(session, &err.to_string(), ops)).with_context(stopped),
+        Err(err) => return Err(stop_unbound(session, &err.to_string(), ops)),
     };
     report.steps.push(Step::Changed(format!(
         "started a new `claude` in tmux session {session} on the `opus` alias, bound to claude \
@@ -237,7 +275,7 @@ pub(crate) fn relaunch(
     // #10357: only a bound Architect gets its poller back, before the
     // registration that records it.
     report.steps.push(poller::step_with(
-        &dir,
+        dir,
         true,
         ops.probe,
         names,
@@ -247,12 +285,12 @@ pub(crate) fn relaunch(
     let root = trusty_mpm::core::config_base::framework_root_under(home);
     report.steps.extend(prune_replaced(
         &root,
-        &dir,
+        dir,
         session,
         record.pid,
         &prune::start_time,
     ));
-    report.registration = Some(register::registration(&dir, names));
+    report.registration = Some(register::registration(dir, names));
     Ok(report)
 }
 
@@ -306,85 +344,6 @@ fn require_live_session(dir: &Path, session: &str, probe: Probe) -> anyhow::Resu
             bail!("cannot read tmux session {session}: {err}; nothing was changed")
         }
     }
-}
-
-/// Resume the stopped record that holds `session` in `dir` (#12839).
-///
-/// Why: after a reboot no tmux session runs and the Architect's managed
-/// record is stopped; owner ruling D86 has relaunch resume it.
-/// What: `ops.claim` reads which record holds the name. A stopped or errored
-/// record of `dir` ([`LaunchClaim::Resume`]) is resumed by `ops.resume`, the
-/// path `tm launch` uses, so it keeps its id. No such record refuses, naming
-/// `tm fleet init`; a session running on another tmux server refuses.
-/// Test: `relaunch_resumes_a_stopped_record_when_no_session_runs`,
-/// `relaunch_refuses_an_absent_session_with_no_record_and_names_init`.
-fn resume_absent(dir: &Path, session: &str, ops: Ops) -> anyhow::Result<RelaunchReport> {
-    let init = format!("start it with `tm fleet init --dir {}`", dir.display());
-    let claim = (ops.claim)(dir, session).with_context(|| {
-        format!("no tmux session {session} runs and its stopped record cannot be read; {init}")
-    })?;
-    let holder = match &claim {
-        LaunchClaim::Resume(h) => {
-            let state = h.persisted_state.as_deref().unwrap_or(&h.state);
-            format!("{} ({state})", h.id)
-        }
-        LaunchClaim::Free => bail!(
-            "no tmux session {session} runs and no stopped record in {} holds that name, so \
-             there is no Architect to relaunch; {init}",
-            dir.display()
-        ),
-        LaunchClaim::Running { .. } => bail!(
-            "tmux session {session} runs on a tmux server other than the fleet's; not \
-             relaunching it"
-        ),
-    };
-    (ops.resume)(dir, claim)
-        .with_context(|| format!("cannot resume record {holder} of tmux session {session}"))?;
-    Ok(RelaunchReport {
-        steps: vec![Step::Changed(format!(
-            "no tmux session {session} ran; resumed its stopped record {holder}"
-        ))],
-        session: session.to_owned(),
-        registration: None,
-    })
-}
-
-/// [`trusty_mpm::client::DaemonClient::claim_launch_name`] on the daemon (#12839).
-fn claim_name(dir: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
-    on_own_runtime(|| async {
-        let daemon = trusty_mpm::client::DaemonClient::from_resolved_socket()?;
-        daemon.claim_launch_name(session, dir).await
-    })
-}
-
-/// [`settle_claim`] with no handoff, so a stopped record resumes through the
-/// daemon's resume route and nothing attaches (#12839).
-fn resume_claim(dir: &Path, claim: LaunchClaim) -> anyhow::Result<()> {
-    on_own_runtime(|| async move {
-        let daemon = trusty_mpm::client::DaemonClient::from_resolved_socket()?;
-        settle_claim(&daemon, claim, &dir.to_string_lossy(), None)
-            .await
-            .map(drop)
-    })
-}
-
-/// Run an async daemon call from this synchronous path on a runtime of its
-/// own thread, so it neither nests nor needs the caller's runtime flavour.
-fn on_own_runtime<T, F>(make: impl FnOnce() -> F + Send) -> anyhow::Result<T>
-where
-    T: Send,
-    F: std::future::Future<Output = anyhow::Result<T>>,
-{
-    std::thread::scope(|s| {
-        s.spawn(|| {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()?
-                .block_on(make())
-        })
-        .join()
-        .map_err(|_| anyhow!("the daemon call panicked"))?
-    })
 }
 
 /// `Ok` when `session` has exactly one pane over all its windows (#9092).

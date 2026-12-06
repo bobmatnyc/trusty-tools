@@ -10,6 +10,8 @@ use trusty_mpm::core::architect_conversation::ConversationStart;
 use trusty_mpm::core::architect_launch::ARCHITECT_RECORDS;
 use trusty_mpm::core::process::PaneClaude;
 use trusty_mpm::core::twin_identity::ArmingRecord;
+use trusty_mpm::session_manager::ManagedSessionId;
+use trusty_mpm::session_manager::architect_floor::ARCHITECT_ROLE;
 
 use super::super::launch::{Launched, PaneState, Pending, Unbound};
 use super::super::session_name::SessionNames;
@@ -142,25 +144,115 @@ fn claim_free(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
     Ok(LaunchClaim::Free)
 }
 
-/// #12839: a stopped managed record of the directory holds the session name.
-fn claim_stopped(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+/// #12839: a stopped record of `kind` with `id` holds the session name.
+fn held(session: &str, id: &str, kind: &str) -> anyhow::Result<LaunchClaim> {
     call(&format!("claim {session}"));
     let holder = serde_json::from_value(serde_json::json!({
-        "id": "held-12839",
+        "id": id,
         "name": session,
         "state": "stopped",
+        "kind": kind,
     }))
     .expect("summary");
     Ok(LaunchClaim::Resume(Box::new(holder)))
 }
 
-/// Logs the record it was asked to resume; reaches no daemon.
-fn resume_ok(_: &Path, claim: LaunchClaim) -> anyhow::Result<()> {
-    match claim {
-        LaunchClaim::Resume(h) => call(&format!("resume {}", h.id)),
-        other => call(&format!("resume {other:?}")),
+/// #12839: the Architect's own stopped record of `dir`, kind `supervisor`.
+fn claim_architect(dir: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    held(session, &architect_id(dir), "supervisor")
+}
+
+/// #12839: a stopped `supervisor` record that is not `dir`'s.
+fn claim_other_architect(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    held(
+        session,
+        "26a9f4f4-0000-5000-8000-000000000000",
+        "supervisor",
+    )
+}
+
+/// #12839: a stopped Architect helper record holds the name.
+fn claim_helper(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    held(session, "aux-12839", "supervisor_aux")
+}
+
+/// #12839: a stopped ordinary record of the directory holds the name.
+fn claim_ordinary(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    held(session, "held-12839", "ordinary")
+}
+
+/// #12839: the daemon cannot be read.
+fn claim_unreadable(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    call(&format!("claim {session}"));
+    anyhow::bail!("the tm daemon cannot be reached")
+}
+
+/// #12839: a live record holds the name, so the claim refuses.
+fn claim_live(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    call(&format!("claim {session}"));
+    anyhow::bail!("tmux session name {session} is already held by managed session x (state active)")
+}
+
+/// #12839: the name runs on another tmux server.
+fn claim_running(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    call(&format!("claim {session}"));
+    Ok(LaunchClaim::Running {
+        name: session.to_owned(),
+        socket: None,
+    })
+}
+
+/// The Architect record id of `dir`.
+fn architect_id(dir: &Path) -> String {
+    ManagedSessionId::for_architect(dir, ARCHITECT_ROLE).to_string()
+}
+
+/// The daemon's resume route: it refuses a live record of a protected kind
+/// with the daemon's own rule and text (`refuse_protected`), else logs the
+/// resume; reaches no daemon.
+fn resume_daemon(holder: &ManagedSessionSummary) -> anyhow::Result<()> {
+    use trusty_mpm::session_manager::architect::{ProtectedVerb, refusal, refuses_verbs};
+    use trusty_mpm::session_manager::{ManagedSessionState, SessionKind};
+    let kind = holder.kind.unwrap_or(SessionKind::Ordinary);
+    let state = ManagedSessionState::from_wire(&holder.state).expect("a known state");
+    if refuses_verbs(kind, &state) {
+        call(&format!("refused {}", holder.id));
+        anyhow::bail!(
+            "409: {}",
+            refusal(&holder.name, kind, ProtectedVerb::Resume)
+        );
     }
+    call(&format!("resume {}", holder.id));
     Ok(())
+}
+
+/// Creates no session: logs the start and records `NEW_PID`.
+fn start_bound(dir: &Path, _: &Path, session: &str) -> anyhow::Result<Launched> {
+    call(&format!("start {session}"));
+    let record = ArmingRecord {
+        pid: NEW_PID,
+        start_time: 1,
+        project_dir: dir.to_path_buf(),
+        armed_at: String::new(),
+    };
+    Ok((Ok(record), ConversationStart::Resume("c-1".to_owned())))
+}
+
+/// #12839: the launch path refuses (a session `init`'s path cannot create).
+fn start_fails(_: &Path, _: &Path, session: &str) -> anyhow::Result<Launched> {
+    call(&format!("start {session}"));
+    anyhow::bail!("tmux refused to create {session}: duplicate session")
+}
+
+/// #12839: the session was created but no `claude` was recorded.
+fn start_unbound(_: &Path, _: &Path, session: &str) -> anyhow::Result<Launched> {
+    call(&format!("start {session}"));
+    Ok((
+        Err(Unbound::NoClaude(
+            "no claude under the pane shell".to_owned(),
+        )),
+        ConversationStart::Resume("c-1".to_owned()),
+    ))
 }
 
 const STUB: Ops = Ops {
@@ -176,7 +268,8 @@ const STUB: Ops = Ops {
     prepare: prepare_bound,
     start_poller,
     claim: claim_free,
-    resume: resume_ok,
+    resume: resume_daemon,
+    start: start_bound,
 };
 
 /// A scratch home and Architect directory, with the stubs' state planted.
@@ -235,13 +328,52 @@ fn relaunch_refuses_an_absent_session_with_no_record_and_names_init() {
     assert_eq!(calls(), ["claim tm-architect"]);
 }
 
-/// #12839 (ruling D86): with no session, the stopped record of the directory
-/// is resumed through the claim path; nothing is prepared, started or stopped.
+/// #12839 (ruling D86): with no session, the Architect's own stopped
+/// `supervisor` record is started on the launch path `init` uses, never
+/// sent to the daemon's resume route (which refuses it), and bound like a
+/// live relaunch: the poller, then the registration of that same record.
 #[test]
-fn relaunch_resumes_a_stopped_record_when_no_session_runs() {
+fn relaunch_starts_the_absent_architect_and_registers_it_12839() {
     let fx = Fixture::new(PaneState::Absent, &[]);
     let mut ops = STUB;
-    ops.claim = claim_stopped;
+    ops.claim = claim_architect;
+    let report = fx
+        .relaunch(ops)
+        .expect("the stopped Architect comes back up");
+    assert_eq!(
+        calls(),
+        [
+            "claim tm-architect",
+            "start tm-architect",
+            "start-poller tm-architect-poll"
+        ]
+    );
+    assert!(!report.failed(), "{}", report.render());
+    let reg = report.registration.as_ref().expect("a registration");
+    assert_eq!(reg.session, "tm-architect");
+    assert_eq!(reg.dir, fx.dir());
+    // The daemon upserts the registration under this id: the stopped one.
+    assert_eq!(architect_id(&reg.dir), architect_id(&fx.dir()));
+    let text = report.render();
+    for want in [
+        format!(
+            "created it for the stopped Architect record {}",
+            architect_id(&fx.dir())
+        ),
+        format!("bound to claude pid {NEW_PID}"),
+        "started poller session tm-architect-poll".to_owned(),
+    ] {
+        assert!(text.contains(&want), "{want}: {text}");
+    }
+}
+
+/// #12839: a stopped record of a kind the daemon resumes still goes through
+/// the daemon's resume route (#12845); nothing is started or registered.
+#[test]
+fn relaunch_resumes_a_stopped_ordinary_record_through_the_daemon_12839() {
+    let fx = Fixture::new(PaneState::Absent, &[]);
+    let mut ops = STUB;
+    ops.claim = claim_ordinary;
     let report = fx.relaunch(ops).expect("a stopped record resumes");
     assert_eq!(calls(), ["claim tm-architect", "resume held-12839"]);
     assert!(!report.failed(), "{}", report.render());
@@ -250,6 +382,70 @@ fn relaunch_resumes_a_stopped_record_when_no_session_runs() {
     assert!(
         text.contains("resumed its stopped record held-12839"),
         "{text}"
+    );
+}
+
+/// #12839: with no session, every claim other than a resumable record of
+/// this directory refuses after the claim read alone: nothing is resumed,
+/// started, polled or registered.
+#[test]
+fn relaunch_refuses_every_other_claim_before_any_change_12839() {
+    type Claim = fn(&Path, &str) -> anyhow::Result<LaunchClaim>;
+    let cases: [(Claim, &str); 6] = [
+        (claim_unreadable, "its stopped record cannot be read"),
+        (claim_live, "already held by managed session"),
+        (claim_running, "other than the fleet's"),
+        (claim_other_architect, "is not the record of"),
+        (claim_helper, "protected kind ArchitectAux"),
+        (claim_free, "tm fleet init --dir"),
+    ];
+    for (i, (claim, want)) in cases.into_iter().enumerate() {
+        let fx = Fixture::new(PaneState::Absent, &[]);
+        let mut ops = STUB;
+        ops.claim = claim;
+        let err = fx.relaunch(ops).expect_err("refused");
+        let text = format!("{err:#}");
+        assert!(text.contains(want), "case {i}: {text}");
+        assert_eq!(calls(), ["claim tm-architect"], "case {i}");
+    }
+}
+
+/// #12839 fail-open check: the launch path refusing fails the relaunch,
+/// with no poller and no registration.
+#[test]
+fn relaunch_fails_and_registers_nothing_when_the_absent_architect_cannot_start_12839() {
+    let fx = Fixture::new(PaneState::Absent, &[]);
+    let mut ops = STUB;
+    ops.claim = claim_architect;
+    ops.start = start_fails;
+    let err = fx.relaunch(ops).expect_err("a failed start fails");
+    let text = format!("{err:#}");
+    assert!(
+        text.contains("the Architect was NOT started for its stopped record")
+            && text.contains("duplicate session"),
+        "{text}"
+    );
+    assert_eq!(calls(), ["claim tm-architect", "start tm-architect"]);
+}
+
+/// #12839 fail-open check: an Architect started with no recorded `claude`
+/// is stopped and fails the relaunch, with no poller and no registration.
+#[test]
+fn relaunch_fails_and_registers_nothing_when_the_absent_architect_is_unbound_12839() {
+    let fx = Fixture::new(PaneState::Absent, &[]);
+    let mut ops = STUB;
+    ops.claim = claim_architect;
+    ops.start = start_unbound;
+    let err = fx.relaunch(ops).expect_err("an unbound start fails");
+    let text = format!("{err:#}");
+    assert!(text.contains("is NOT bound"), "{text}");
+    assert_eq!(
+        calls(),
+        [
+            "claim tm-architect".to_owned(),
+            "start tm-architect".to_owned(),
+            format!("stop {OLD_PID}")
+        ]
     );
 }
 
