@@ -225,7 +225,8 @@ impl AskEngine {
     /// What: fills the shared set as the first ask would. A `config.toml` that
     /// cannot be read, or an MCP scope that cannot be resolved (#12453 M39),
     /// is warned about and starts nothing; the ask then fails with that error.
-    /// Test: `tests::mcp_startup_tests::engines_sharing_the_set_spawn_each_server_once`.
+    /// Test: `tests::mcp_startup_tests::engines_sharing_the_set_spawn_each_server_once`,
+    /// `tests::connector_scope_tests::an_ask_after_a_failed_start_mcp_is_refused`.
     pub async fn start_mcp(&self) {
         let started = match self.project_root() {
             Ok(root) => self.mcp_tools(&root).await.map(drop),
@@ -584,13 +585,15 @@ impl AskEngine {
     /// `tests::mcp_scope_tests::another_instance_gets_no_slack_tool`,
     /// `tests::mcp_startup_tests::a_slow_server_is_in_every_request_and_spawned_once`,
     /// `tests::connector_scope_tests::an_unresolvable_scope_refuses_the_ask`,
-    /// `tests::connector_scope_tests::a_malformed_mcp_table_refuses_the_mcp_load`.
+    /// `tests::connector_scope_tests::a_malformed_mcp_table_refuses_the_mcp_load`,
+    /// `tests::connector_scope_tests::a_refusal_never_echoes_the_servers_file`.
     async fn load_mcp(&self, project_root: &Path) -> Result<McpToolSet, AskError> {
         let read = read_overrides(&self.home);
-        if let Some(error) = read.error {
-            // #12453 M39: was a warning and the global servers.
+        if read.error.is_some() {
+            // #12453 M39: was a warning and the global servers. The detail is
+            // left out: a schema error's first line can quote a value.
             return Err(AskError::McpScope(format!(
-                "`{}`: {error}",
+                "the `[mcp]` table in `{}` does not parse or does not match its schema",
                 read.path.display()
             )));
         }

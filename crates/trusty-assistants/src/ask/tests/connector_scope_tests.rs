@@ -19,7 +19,8 @@ use serde_json::json;
 use trusty_code::mcp::composed_name;
 
 use super::{Scripted, text, tool_call};
-use crate::ask::{AskEngine, AskError};
+use crate::ask::threads::THREADS_DIR;
+use crate::ask::{AskEngine, AskError, Origin, SharedMcp, ThreadRef};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
 /// The connector's server name.
@@ -270,6 +271,87 @@ async fn an_unresolvable_scope_refuses_the_ask() {
         .expect_err("an unresolvable MCP scope must refuse the ask");
 
     assert!(err.to_string().contains("MCP servers"), "{err}");
+    assert!(llm.requests().is_empty(), "the model was asked anyway");
+    assert!(!own.started.exists(), "a server started for a refused ask");
+}
+
+/// A secret-looking value on the broken line of a global servers file.
+const CANARY: &str = "SECRET-CANARY";
+
+/// Why: a refusal must not echo the servers file. The TOML parser's full
+/// message quotes the offending source line, and that file holds `env` and
+/// `headers` values; the refusal and the thread's `failed` record carry only
+/// the parser's first line (the position).
+#[tokio::test]
+async fn a_refusal_never_echoes_the_servers_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let own = fixture(tmp.path(), "own", &things_tools());
+    let servers = tmp.path().join("servers.toml");
+    std::fs::write(
+        &servers,
+        format!("[[servers]]\nname = \"x\"\ntoken = \"{CANARY}\n"),
+    )
+    .unwrap();
+    let a = home(tmp.path(), "home-a");
+    define_things(&a, &own.script);
+
+    let llm = Arc::new(Scripted::new(vec![text("ok")]));
+    let thread = ThreadRef {
+        origin: Origin::Architect,
+        key: "k-1".into(),
+    };
+    let err = AskEngine::new(a.clone(), llm.clone())
+        .with_mcp_config(&servers)
+        .with_thread(Some(thread))
+        .ask("hi")
+        .await
+        .expect_err("an unresolvable MCP scope must refuse the ask");
+
+    let text = err.to_string();
+    assert!(text.contains("MCP servers"), "{text}");
+    assert!(
+        !text.contains(CANARY),
+        "the refusal echoes the file: {text}"
+    );
+    let records: Vec<String> = std::fs::read_dir(a.stores_dir().join(THREADS_DIR))
+        .expect("thread dir")
+        .map(|e| std::fs::read_to_string(e.expect("entry").path()).expect("thread file"))
+        .collect();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert!(records[0].contains("failed"), "{}", records[0]);
+    assert!(
+        !records[0].contains(CANARY),
+        "the failed record echoes the file: {}",
+        records[0]
+    );
+}
+
+/// Why: rung 5 failure path — the daemon's `start_mcp` on an unresolvable
+/// scope only warns, and the next ask on that shared set is still refused
+/// with [`AskError::McpScope`] before any model request.
+#[tokio::test]
+async fn an_ask_after_a_failed_start_mcp_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let own = fixture(tmp.path(), "own", &things_tools());
+    let servers = tmp.path().join("servers.toml");
+    std::fs::write(&servers, "[[servers]\nnot toml").unwrap();
+    let a = home(tmp.path(), "home-a");
+    define_things(&a, &own.script);
+    let shared = SharedMcp::default();
+    let llm = Arc::new(Scripted::new(vec![text("ok")]));
+
+    AskEngine::new(a.clone(), llm.clone())
+        .with_mcp_config(&servers)
+        .with_shared_mcp(shared.clone())
+        .start_mcp()
+        .await;
+    let result = AskEngine::new(a, llm.clone())
+        .with_mcp_config(&servers)
+        .with_shared_mcp(shared)
+        .ask("hi")
+        .await;
+
+    assert!(matches!(result, Err(AskError::McpScope(_))), "{result:?}");
     assert!(llm.requests().is_empty(), "the model was asked anyway");
     assert!(!own.started.exists(), "a server started for a refused ask");
 }

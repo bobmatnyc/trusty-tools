@@ -68,7 +68,7 @@ pub fn scoped_servers(global: &Path, overrides: &McpOverrides) -> Result<ScopedS
     // #12453 M39: fail closed; an unparsed global tier leaves the scope unknown.
     let servers = McpConfigFile::load_or_default(global)
         .map(|file| file.servers)
-        .map_err(|e| format!("global server file `{}`: {e}", global.display()))?;
+        .map_err(|e| format!("global server file: {}", first_line(&e.to_string())))?;
     let mut resolved = resolve(&servers, &overrides.as_overrides());
     resolved.retain(|server| ask_wants(&server.name, overrides));
     let dir = tempfile::tempdir().map_err(|e| format!("temporary directory: {e}"))?;
@@ -80,4 +80,15 @@ pub fn scoped_servers(global: &Path, overrides: &McpOverrides) -> Result<ScopedS
         path,
         _dir: Some(dir),
     })
+}
+
+/// The first line of a parse error: the file and position, never the source
+/// line the TOML parser quotes below it.
+///
+/// Why: #12453 M39 — `servers.toml` holds `env` and `headers` values, and a
+/// refusal reaches the ask error and the thread's `failed` record. Same rule
+/// as `read_home_config`.
+/// Test: `super::tests::connector_scope_tests::a_refusal_never_echoes_the_servers_file`.
+fn first_line(message: &str) -> &str {
+    message.lines().next().unwrap_or("invalid TOML")
 }
