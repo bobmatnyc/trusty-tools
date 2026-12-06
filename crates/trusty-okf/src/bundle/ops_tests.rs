@@ -753,6 +753,59 @@ fn concurrent_open_never_recovers_a_live_op() {
     assert_eq!(tree(&root), clean, "intent reader");
 }
 
+/// Run `op_put` on `root` while a reader opens the bundle at the writer's
+/// `intent` boundary; with `crash` the writer stops at `step-1`. Returns the
+/// reader's handle.
+fn reader_opened_mid_op(root: &Path, crash: bool) -> Bundle {
+    let r = root.to_path_buf();
+    let reader = std::rc::Rc::new(std::cell::RefCell::<Option<Bundle>>::new(None));
+    let slot = reader.clone();
+    fail::set(move |n| {
+        if n == "intent" {
+            *slot.borrow_mut() = Some(Bundle::open(&r).unwrap().0);
+        }
+        crash && n == "step-1"
+    });
+    let got = op_put(&mut Bundle::open(root).unwrap().0);
+    fail::clear();
+    assert_eq!(got.is_err(), crash, "{got:?}");
+    let opened = reader.borrow_mut().take();
+    opened.expect("the reader opened at the intent boundary")
+}
+
+/// A logged content `put` of `b`: its paths include `log.md`, which every
+/// content `put` also holds.
+fn put_b(b: &mut Bundle) -> Result<(), OkfError> {
+    let mut c = b.get(&id("b"))?;
+    c.body = "Beta, corrected\n".into();
+    b.put(c, actor(), WriteMode::Lenient, at("2026-11-04T12:00:00Z"))
+        .map(|_| ())
+}
+
+/// Why: #12586 — `open` while another writer's operation is in flight marks
+/// that operation's paths on the handle. Once the operation completed, the
+/// handle's own write must go through (§4.4); while it is still incomplete,
+/// the write stays refused (§4.11 rule 2).
+/// What: a reader opens at the writer's `intent` boundary, then puts `b`,
+/// which shares `log.md` with the writer's operation: once after the writer
+/// completed, once after it crashed at `step-1`.
+/// Test: self-contained.
+#[test]
+fn a_handle_opened_mid_op_writes_once_the_op_completes() {
+    let (_t, root) = fresh();
+    let mut b = reader_opened_mid_op(&root, false);
+    let got = put_b(&mut b);
+    assert!(got.is_ok(), "completed op: {got:?}");
+
+    let (_t, root) = fresh();
+    let mut b = reader_opened_mid_op(&root, true);
+    let got = put_b(&mut b);
+    assert!(
+        matches!(got, Err(OkfError::RecoveryPending { .. })),
+        "crashed op: {got:?}"
+    );
+}
+
 /// Why: r2 #5 — a read error in the pre-image check after earlier steps
 /// rolls the operation back instead of leaving it half done.
 /// What: the first read of `a.md` during a content put fails.
