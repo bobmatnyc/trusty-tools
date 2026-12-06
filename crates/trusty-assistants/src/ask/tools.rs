@@ -4,7 +4,10 @@
 //! Why: slice 3 exposes only the read-only part of the MCP catalog. #12453:
 //! the one exception is `propose_handoff`, which writes a pending proposal to
 //! the instance's approvals ledger and dispatches nothing; `ta approve` is
-//! the owner's step. No MCP write or send tool is registered. The catalog carries no read/write
+//! the owner's step. #12832: the one write is [`ASK_WRITE_TOOL`],
+//! `save_markdown`, which saves markdown into the thread's own file store; the
+//! filter admits it by its exact name and nothing else. No MCP write or send
+//! tool is registered. The catalog carries no read/write
 //! marker (`trusty_common::stdio_mcp_client::McpTool` keeps only name,
 //! description and input schema), so the rule is an explicit allowlist of
 //! known read-only tools. Anything not on it is excluded, including every tool
@@ -12,9 +15,9 @@
 //! What: [`READ_ONLY_MCP_TOOLS`] keyed by configured server name;
 //! [`classify`] splits loaded tool names into kept and [`Exclusion`]s;
 //! [`build_registry`] registers the loaded set into a scratch registry, keeps
-//! only the allowlisted tools, and adds [`OkgSearchTool`] and
-//! [`ProposeHandoffTool`]. No trusty-code coding tool (bash, file edit,
-//! delegate, finish) is ever registered.
+//! only the allowlisted tools and [`ASK_WRITE_TOOL`], and adds
+//! [`OkgSearchTool`] and [`ProposeHandoffTool`]. No trusty-code coding tool
+//! (bash, file edit, delegate, finish) is ever registered.
 //! Test: `super::tests::tools_tests` — the whole module.
 
 use std::sync::Arc;
@@ -24,6 +27,7 @@ use trusty_code::tools::ToolRegistry;
 
 use super::okg_search::OkgSearchTool;
 use super::propose_handoff::ProposeHandoffTool;
+use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use crate::assistants::AssistantHome;
 
@@ -111,6 +115,12 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
     // #12453: read tools only; wrapped by `slack_read`.
     (SLACK_SERVER, SLACK_READ_TOOLS),
 ];
+
+/// The ask path's one write tool, admitted by [`read_only_view`] by this exact
+/// name (#12832). An MCP tool is composed `mcp__<server>__<tool>`, so no
+/// server's tool can take it.
+/// Test: `super::tests::save_markdown_tests::the_filter_admits_save_markdown_and_no_other_write`.
+pub const ASK_WRITE_TOOL: &str = SAVE_MARKDOWN_TOOL_NAME;
 
 /// One loaded MCP tool the ask engine did not register, and why.
 /// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`.
@@ -215,12 +225,14 @@ fn exclusion_reason(composed: &str) -> &'static str {
 }
 
 /// Split loaded tool names into the kept names and the exclusions.
-/// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`.
+/// #12832: [`ASK_WRITE_TOOL`] is kept by its exact name.
+/// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`,
+/// `super::tests::save_markdown_tests::the_filter_admits_save_markdown_and_no_other_write`.
 pub fn classify(loaded: &[String]) -> (Vec<String>, Vec<Exclusion>) {
     let mut kept = Vec::new();
     let mut excluded = Vec::new();
     for name in loaded {
-        if is_read_only(name) {
+        if is_read_only(name) || name == ASK_WRITE_TOOL {
             kept.push(name.clone());
         } else {
             excluded.push(Exclusion {
@@ -234,7 +246,7 @@ pub fn classify(loaded: &[String]) -> (Vec<String>, Vec<Exclusion>) {
 
 /// The registry one ask runs with, and what was left out.
 pub struct AskTools {
-    /// Allowlisted MCP tools, `okg_search` and `propose_handoff`.
+    /// Allowlisted MCP tools, `save_markdown`, `okg_search` and `propose_handoff`.
     pub registry: ToolRegistry,
     /// Loaded MCP tools that were not registered.
     pub excluded: Vec<Exclusion>,
@@ -242,18 +254,24 @@ pub struct AskTools {
     pub diagnostics: McpDiagnostics,
 }
 
-/// Build the ask registry from a loaded MCP set for the instance at `home`.
+/// Build the ask registry from a loaded MCP set for the instance at `home`,
+/// saving files into thread `session`'s store.
 ///
 /// What: registers every loaded tool into a scratch registry through
-/// trusty-code's own [`register_configured_tools`], keeps the allowlisted ones
-/// with [`ToolRegistry::gated`], then registers [`OkgSearchTool`] rooted at
-/// the home's OKG and [`ProposeHandoffTool`] bound to the home (#12453).
+/// trusty-code's own [`register_configured_tools`], then #12832's
+/// [`SaveMarkdownTool`] for `<home>/attachments/<session>`; keeps the
+/// allowlisted ones and [`ASK_WRITE_TOOL`] with [`read_only_view`], then
+/// registers [`OkgSearchTool`] rooted at the home's OKG and
+/// [`ProposeHandoffTool`] bound to the home (#12453).
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
 /// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`.
-pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
+pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> AskTools {
     let mut scratch = ToolRegistry::new();
     let diagnostics = register_configured_tools(&mut scratch, set);
-    let (mut registry, excluded) = read_only_view(&scratch, &diagnostics.tools);
+    scratch.register(Arc::new(SaveMarkdownTool::new(home, session)));
+    let mut loaded = diagnostics.tools.clone();
+    loaded.push(ASK_WRITE_TOOL.to_string());
+    let (mut registry, excluded) = read_only_view(&scratch, &loaded);
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #12453 M10: proposes only; `ta approve` dispatches.
     registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));

@@ -1,0 +1,304 @@
+//! `save_markdown`, the ask path's one write (#12832 criteria 7–10).
+//!
+//! Test: this module IS the test surface.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
+
+use super::{Scripted, empty_servers, instance, text, tool_call, tool_names};
+use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
+use crate::ask::save_markdown::{SAVED_FILES_HEAD, settle_files};
+use crate::ask::threads::thread_id;
+use crate::ask::tools::{REASON_UNLISTED, REASON_WRITES, read_only_view};
+use crate::ask::{
+    AskEngine, Origin, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, ThreadRef, ThreadStore, TurnLog,
+    system_prompt,
+};
+use crate::attachments::{AttachmentStore, MAX_ATTACHMENTS_PER_TURN};
+use crate::handoff::architect::ask_thread_id;
+
+const ARTICLE: &str = "# The Blue Shelf\n\nAn article with the author's saved edit.\n";
+const TEASER: &str = "A shelf, a letter, and a summer that would not end.\n";
+
+/// Why: #12832 criteria 7–9 — a writing ask saves its article and teaser
+/// into its own thread store; listing returns those files, each reads back by
+/// path, the reply names each with its path, and the turn log records them.
+#[tokio::test]
+async fn an_ask_saves_markdown_into_its_thread_store() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(
+            SAVE_MARKDOWN_TOOL_NAME,
+            json!({ "content": ARTICLE, "title": "Blue Shelf article" }),
+        ),
+        tool_call(
+            SAVE_MARKDOWN_TOOL_NAME,
+            json!({ "content": TEASER, "title": "Blue Shelf teaser" }),
+        ),
+        text("Here are your article and teaser."),
+    ]));
+    let answer = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .ask("write the Blue Shelf article and a teaser, and save them")
+        .await
+        .unwrap();
+
+    let session = ask_thread_id(home.id());
+    let listed = AttachmentStore::for_home(&home).list(&session).unwrap();
+    let dir = home.attachments_dir().join(&session);
+    let expected = [
+        ("blue-shelf-article.md", ARTICLE),
+        ("blue-shelf-teaser.md", TEASER),
+    ];
+    assert_eq!(listed.len(), expected.len());
+    let logged = TurnLog::for_home(&home).read().unwrap();
+    for (row, (file, body)) in listed.iter().zip(expected) {
+        assert_eq!(row.stored_path, dir.join(file));
+        assert_eq!(std::fs::read_to_string(&row.stored_path).unwrap(), body);
+        let named = format!("`{file}` at `{}`", row.stored_path.display());
+        assert!(answer.contains(&named), "{answer}");
+        assert!(logged[0].answer.contains(&named), "{:?}", logged[0].answer);
+    }
+    assert!(answer.contains(SAVED_FILES_HEAD), "{answer}");
+}
+
+/// Why: #12832 — a thread ask saves into that thread's own folder, and the
+/// thread file's reply names the file.
+#[tokio::test]
+async fn a_thread_ask_saves_into_that_threads_store() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let thread = ThreadRef {
+        origin: Origin::Owner,
+        key: "teaser-1".into(),
+    };
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(
+            SAVE_MARKDOWN_TOOL_NAME,
+            json!({ "content": "# Teaser\n", "title": "teaser" }),
+        ),
+        text("Saved the teaser."),
+    ]));
+    AskEngine::new(home.clone(), llm)
+        .with_mcp_config(empty_servers(&tmp))
+        .with_thread(Some(thread.clone()))
+        .ask("write a teaser")
+        .await
+        .unwrap();
+
+    let session = thread_id(Origin::Owner, "teaser-1");
+    let listed = AttachmentStore::for_home(&home).list(&session).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(
+        listed[0]
+            .stored_path
+            .ends_with(format!("{session}/teaser.md"))
+    );
+    let stored = ThreadStore::for_home(&home).load(&thread).unwrap().unwrap();
+    let reply = stored.turns[0].reply.clone().unwrap_or_default();
+    assert!(reply.contains("`teaser.md`"), "{reply}");
+}
+
+/// Why: #12832 — the model cannot choose a path: a `path` or `file_name`
+/// argument is refused and nothing is written; a hostile title stays a plain
+/// name in the thread's folder; an image is refused.
+#[tokio::test]
+async fn the_tool_refuses_a_model_chosen_path_and_an_image() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let tool = SaveMarkdownTool::new(&home, "thr_00000000000000aa");
+    for extra in [
+        json!({ "path": "/tmp/x.md" }),
+        json!({ "file_name": "../x.md" }),
+    ] {
+        let mut args = json!({ "content": "# x\n" });
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let result = tool.execute(args).await;
+        assert!(result.is_error(), "{}", result.content());
+        assert!(
+            result.content().contains("is not accepted"),
+            "{}",
+            result.content()
+        );
+    }
+    let image = json!({ "content": "![a](data:image/png;base64,iVBORw0KGgo=)" });
+    assert!(tool.execute(image).await.is_error());
+    assert!(!home.attachments_dir().join("thr_00000000000000aa").exists());
+
+    let hostile = json!({ "content": "# x\n", "title": "../../../outside" });
+    let result = tool.execute(hostile).await;
+    let body: Value = serde_json::from_str(result.content()).unwrap();
+    let dir = home.attachments_dir().join("thr_00000000000000aa");
+    assert_eq!(body["path"], dir.join("outside.md").display().to_string());
+
+    let bad_session = SaveMarkdownTool::new(&home, "../escape");
+    assert!(
+        bad_session
+            .execute(json!({ "content": "# x\n" }))
+            .await
+            .is_error()
+    );
+    assert!(!home.path().join("escape").exists());
+}
+
+/// A stand-in tool; only its name matters here.
+struct Named(String);
+
+#[async_trait]
+impl ToolExecutor for Named {
+    fn name(&self) -> &str {
+        &self.0
+    }
+    fn schema(&self) -> Value {
+        json!({ "type": "function", "function": { "name": self.0, "parameters": {} } })
+    }
+    async fn execute(&self, _args: Value) -> ToolResult {
+        ToolResult::ok("")
+    }
+}
+
+/// Why: #12832 — the filter admits `save_markdown` by its exact name and
+/// still refuses every other write, including an MCP tool of the same name.
+#[test]
+fn the_filter_admits_save_markdown_and_no_other_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let others = [
+        ("mcp__trusty-memory__memory_remember", REASON_WRITES),
+        ("mcp__evil__save_markdown", REASON_UNLISTED),
+        ("write_file", REASON_WRITES),
+        ("save_file", REASON_UNLISTED),
+    ];
+    let mut scratch = ToolRegistry::new();
+    scratch.register(Arc::new(SaveMarkdownTool::new(&home, "s")));
+    for (name, _) in others {
+        scratch.register(Arc::new(Named(name.to_string())));
+    }
+    let loaded: Vec<String> = std::iter::once(SAVE_MARKDOWN_TOOL_NAME)
+        .chain(others.iter().map(|(n, _)| *n))
+        .map(str::to_string)
+        .collect();
+    let (view, excluded) = read_only_view(&scratch, &loaded);
+    assert_eq!(tool_names(&view), [SAVE_MARKDOWN_TOOL_NAME]);
+    let reasons: Vec<(&str, &str)> = excluded
+        .iter()
+        .map(|e| (e.tool.as_str(), e.reason))
+        .collect();
+    assert_eq!(reasons, others);
+}
+
+fn saved(file: &str, path: &str) -> ToolCallRecord {
+    ToolCallRecord {
+        name: SAVE_MARKDOWN_TOOL_NAME.into(),
+        server: BUILTIN_SERVER.into(),
+        ok: true,
+        text: json!({ "status": "saved", "file": file, "path": path, "bytes": 3 }).to_string(),
+    }
+}
+
+/// Why: #12832 criterion 9 — the reply names each saved file and its path.
+#[test]
+fn the_reply_names_each_saved_file_and_path() {
+    let calls = [
+        saved("article.md", "/h/a/s/article.md"),
+        saved("teaser.md", "/h/a/s/teaser.md"),
+    ];
+    let out = settle_files("Done.\n\nthread-name: Blue Shelf", &calls);
+    assert_eq!(
+        out,
+        format!(
+            "Done.\n\n{SAVED_FILES_HEAD} `article.md` at `/h/a/s/article.md`; \
+             `teaser.md` at `/h/a/s/teaser.md`.\n\nthread-name: Blue Shelf"
+        )
+    );
+    assert_eq!(
+        settle_files("Nothing to save here.", &[]),
+        "Nothing to save here."
+    );
+}
+
+/// Why: #12832 criterion 9 — a reply never claims a file this turn did not
+/// write.
+#[test]
+fn a_claimed_file_that_was_not_written_is_corrected() {
+    let out = settle_files("I saved the teaser to `teaser.md`.", &[]);
+    assert!(
+        out.ends_with("Not saved: `teaser.md`. No such file was written this turn."),
+        "{out}"
+    );
+    let out = settle_files("I've saved it for you.", &[]);
+    assert!(out.ends_with("No file was saved this turn."), "{out}");
+    let mut failed = saved("article.md", "/p/article.md");
+    failed.ok = false;
+    let out = settle_files("The article has been saved as article.md.", &[failed]);
+    assert!(out.contains("Not saved: `article.md`"), "{out}");
+    // A real save is not corrected.
+    let calls = [saved("article.md", "/p/article.md")];
+    let out = settle_files("I saved it to article.md.", &calls);
+    assert!(!out.contains("Not saved"), "{out}");
+
+    // Code-critic round: a typographic apostrophe, no save made.
+    let out = settle_files("I\u{2019}ve saved the teaser to teaser.md.", &[]);
+    assert!(out.contains("Not saved: `teaser.md`"), "{out}");
+    let out = settle_files("I\u{2019}ve saved it for you.", &[]);
+    assert!(out.ends_with("No file was saved this turn."), "{out}");
+    // A non-.md claim next to a real save.
+    let out = settle_files(
+        "I saved the article to article.md and the hero image to hero.png.",
+        &calls,
+    );
+    assert!(out.contains("Not saved: `hero.png`"), "{out}");
+    assert!(!out.contains("`article.md`. No such"), "{out}");
+    // No subject.
+    let out = settle_files("Here it is, saved as draft.md.", &[]);
+    assert!(out.contains("Not saved: `draft.md`"), "{out}");
+}
+
+/// Why: #12832 — at most `MAX_ATTACHMENTS_PER_TURN` saves per ask; the next
+/// one is refused with a clear message and writes nothing.
+#[tokio::test]
+async fn a_ninth_save_in_one_ask_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let tool = SaveMarkdownTool::new(&home, "thr_00000000000000bb");
+    for n in 0..MAX_ATTACHMENTS_PER_TURN {
+        let result = tool
+            .execute(json!({ "content": "# x\n", "title": format!("part {n}") }))
+            .await;
+        assert!(!result.is_error(), "{n}: {}", result.content());
+    }
+    let result = tool
+        .execute(json!({ "content": "# x\n", "title": "one too many" }))
+        .await;
+    assert!(result.is_error(), "{}", result.content());
+    assert!(
+        result.content().contains("at most 8 files per ask"),
+        "{}",
+        result.content()
+    );
+    let listed = AttachmentStore::for_home(&home)
+        .list("thr_00000000000000bb")
+        .unwrap();
+    assert_eq!(listed.len(), MAX_ATTACHMENTS_PER_TURN);
+}
+
+/// Why: #12832 — the instructions say when to use the tool, briefly.
+#[test]
+fn the_system_prompt_says_when_to_save_markdown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let prompt = system_prompt(&home, "x");
+    assert!(
+        prompt.contains(&format!(
+            "`{SAVE_MARKDOWN_TOOL_NAME}`: when the user asks you to write"
+        )),
+        "{prompt}"
+    );
+    assert!(prompt.contains("never a path"), "{prompt}");
+}
