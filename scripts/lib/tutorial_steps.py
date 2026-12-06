@@ -6,6 +6,7 @@ What: the tutorial fence parser (parse_blocks, which rejects a fence it cannot
   classify), secret redaction (secret_values, redact) and the redact-then-
   truncate step output reader (step_output), the --keep scrub of the
   runner's files (scrub_runner), the macOS sandbox profile (PROFILE), the
+  session prelude (PRELUDE), the --set-env parser (parse_set_env), the
   env-dump reader, the host
   snapshot and diff used by the macOS host check, the OS label and the lsof
   check for processes still holding files under the root (root_holders).
@@ -24,6 +25,26 @@ from pathlib import Path
 
 SECRET_NAME = re.compile(r"TOKEN|SECRET|KEY|PASSWORD", re.IGNORECASE)
 MIN_SECRET_LEN = 4
+
+# The session prelude. __ts_step sources one step file under set -e: a failing
+# command ends the shell with its status, which the runner reads as the step's
+# exit code. A step that turns set -e off still reports its last status.
+PRELUDE = """__ts_envdump() {
+  local n
+  for n in $(compgen -e); do printf '%s=%s\\0' "$n" "${!n}"; done > "$1"
+}
+__ts_step() {
+  set -e
+  . "$1" >"$2" 2>&1 </dev/null
+  __ts_rc=$?
+  set +e
+  __ts_envdump "$3"
+  printf '__TS_DONE__ %s\\n' "$__ts_rc"
+}
+trap '__ts_envdump "RUNNER/env-exit"' EXIT
+printf '__TS_DONE__ 0\\n'
+"""
+
 # CommonMark: an opening fence is indented 0-3 spaces; 4+ is an indented code
 # block at the margin, but a fence inside a list item (rendered as code).
 FENCE_OPEN = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
@@ -263,3 +284,21 @@ def root_holders(root: Path) -> tuple[set[int], str | None]:
     if r.returncode not in (0, 1) or errors:
         return pids, f"lsof exited {r.returncode}: {'; '.join(errors)[:300]}"
     return pids, None
+
+
+def parse_set_env(items: list[str], pass_env: list[str]) -> dict[str, str]:
+    """Return the --set-env NAME=VALUE items as a dict, or raise ValueError on the first bad one."""
+    settings: dict[str, str] = {}
+    for arg in items:
+        name, eq, value = arg.partition("=")
+        if not eq or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError(f"--set-env {arg!r}: expected NAME=VALUE with a valid NAME")
+        if name in pass_env:
+            raise ValueError(f"--set-env {name}: also named by --pass-env; use one or the other")
+        if SECRET_NAME.search(name):
+            raise ValueError(f"--set-env {name}: a secret-shaped name (TOKEN|SECRET|KEY|PASSWORD) "
+                             "is never echoed or redacted here; pass it with --pass-env")
+        if "\0" in value:
+            raise ValueError(f"--set-env {name}: a value cannot hold a NUL byte")
+        settings[name] = value
+    return settings
