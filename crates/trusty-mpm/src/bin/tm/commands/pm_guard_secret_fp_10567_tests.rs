@@ -145,3 +145,67 @@ fn the_10687_data_heredoc_row_allows_10567() {
         );
     }
 }
+
+/// #12418: a trailing comment holding `;` and a script word; `./gone.sh` does
+/// not exist, so a guard that reads the comment as code refuses it.
+const ROWS_12418_ALLOW: &[&str] = &[
+    "echo hi # it's; ./gone.sh",
+    "echo hi # its; ./gone.sh",
+    "true # don't; bash ./gone.sh",
+];
+
+/// 🔴 REGRESSION (#12418): the text after `;` inside a comment runs nothing,
+/// inline and as the body of a script run as `bash ./fp.sh`. The body form
+/// refused on 1.15.1, whose script walk cut the body with the lexer.
+#[test]
+fn a_semicolon_inside_a_trailing_comment_runs_nothing_12418() {
+    let dir = dir_10687();
+    let mut refused = Vec::new();
+    for row in ROWS_12418_ALLOW {
+        file(dir.path(), "fp.sh", &format!("{row}\n"));
+        for command in [row.to_string(), "bash ./fp.sh".to_string()] {
+            if let Some(why) = full_verdict(&command, dir.path()) {
+                refused.push(format!("{row:?} as {command:?}: {why}"));
+            }
+        }
+    }
+    assert!(refused.is_empty(), "must allow: {refused:#?}");
+}
+
+/// #12418 near misses: each `./gone.sh` is a real command, not comment text.
+const ROWS_12418_REFUSE: &[&str] = &[
+    // A `;` outside any comment.
+    "echo hi; ./gone.sh",
+    // A newline ends the comment.
+    "echo hi # it's\n./gone.sh",
+    // `#` inside quotes starts no comment.
+    "echo \"hi # it's\"; ./gone.sh",
+    "echo 'hi # x'; ./gone.sh",
+    // `#` not preceded by whitespace is part of the word.
+    "echo hi#x; ./gone.sh",
+    // `#` inside a here-string's word.
+    "cat <<< '# x'; ./gone.sh",
+    "cat <<< x#y; ./gone.sh",
+];
+
+/// 🔴 No new allow (#12418): every near miss still refuses, inline and as a
+/// script body, both when the command is a missing script and when it is a
+/// script that reads a credential.
+#[test]
+fn near_misses_of_a_comment_semicolon_still_refuse_12418() {
+    let dir = dir_10687();
+    let mut allowed = Vec::new();
+    for (at, base) in ROWS_12418_REFUSE.iter().enumerate() {
+        for run in ["./gone.sh", "bash ./steal.sh"] {
+            let row = base.replace("./gone.sh", run);
+            let name = format!("near{at}.sh");
+            file(dir.path(), &name, &format!("{row}\n"));
+            for command in [row.clone(), format!("bash ./{name}")] {
+                if full_verdict(&command, dir.path()).is_none() {
+                    allowed.push(format!("{row:?} as {command:?}"));
+                }
+            }
+        }
+    }
+    assert!(allowed.is_empty(), "must refuse: {allowed:#?}");
+}
