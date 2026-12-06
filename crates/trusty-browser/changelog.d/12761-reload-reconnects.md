@@ -1,0 +1,2 @@
+Fixed
+- After an extension reload, a session that was attached reconnects with `browser_connect` instead of answering `AlreadyConnected` and then `BrowserDisconnected` on every call. The reload brings a new browser incarnation, which ends the grant. A call on the ended grant now answers `GrantEnded` with reason `browser_gone`, and `browser_connect` attaches again once the broker no longer lists the held grant. A session whose grant is still live is still refused with `AlreadyConnected` ([#12761](https://github.com/bobmatnyc/trusty-tools/issues/12761)).
