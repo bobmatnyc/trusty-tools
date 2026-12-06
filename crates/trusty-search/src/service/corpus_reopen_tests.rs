@@ -111,7 +111,12 @@ async fn a_lock_that_never_releases_keeps_the_index_degraded() {
 /// #8085: once the other opener releases the file, the background sweep lifts
 /// the quarantine, reloads the chunks, and re-derives the stages, with no
 /// restart. On pre-fix code nothing re-attempts the open.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+// #12819: the sweep's 2 s `SWEEP_WAIT` runs on a paused current-thread clock,
+// which moves only when no task can run and no `spawn_blocking` call is out
+// (as `a_keep_data_delete_during_a_reopen_closes_the_corpus`). Sweep 1's
+// attempt sleeps under 2 s of that clock, so it ends, and drops its claim,
+// before sweep 1 returns; host load cannot expire either sweep's wait.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 #[serial_test::parallel]
 async fn the_sweep_lifts_a_contention_quarantine_once_the_lock_is_released() {
     let dir = tempfile::tempdir().expect("tempdir");
