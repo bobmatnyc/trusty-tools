@@ -472,7 +472,11 @@ async fn a_held_session_hears_grant_ended_after_a_new_browser_incarnation() {
 
     // The reloaded extension says hello with a new incarnation: the grant ends.
     let worker = handshake(state, "inc-2").await;
-    assert_eq!(listed(state).await, 0, "a new incarnation must end the grant");
+    assert_eq!(
+        listed(state).await,
+        0,
+        "a new incarnation must end the grant"
+    );
 
     let reply = call(&mut held, r#"{"op":"tabs"}"#).await;
     assert_eq!(
