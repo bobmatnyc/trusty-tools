@@ -579,6 +579,20 @@ shows anything. An answer, a dismissal, a reopened request and a newly
 raised one update the open list in place, without a reload. Page test:
 `test_request_form.py`.
 
+### How the assistant learns the format
+
+The chat adds a format note to every question it sends to an assistant,
+the way it adds the thread-name request: an owner turn and an answer turn
+alike. The question sent is the owner's text, then the note
+(`owner_requests.FORMAT_NOTE`), then the thread-name request, in that order,
+so the name line may follow the fence. The note gives one valid example
+request, the keys, the three kinds and the field and choice caps, built from
+the validator's constants. It is 655 characters, about 165 tokens
+(characters / 4), on every ask. The console logs the question as sent;
+the chat removes both additions, so only the owner's text is stored and
+shown. No Rust and no assistant's instructions change. Tests:
+`test_request_note.py`.
+
 ## Directories
 
 Derived files (attachments, briefs, the tool record, the pid file) never go

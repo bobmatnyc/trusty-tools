@@ -9,8 +9,9 @@ and returns the request to store, or None. ``check_values`` checks an
 answer's values against the stored fields, and ``answer_text`` writes the
 owner turn that carries them. Nothing here touches the reply text: a reply is
 stored as sent whether or not its request is valid. The caps and formats are
-the README's "Requests for a response" section.
-Test: ``test_requests.ParseTests``, ``test_requests.AnswerFormatTests``.
+the README's "Requests for a response" section. ``FORMAT_NOTE`` teaches the
+assistant the fence; ``thread_names.ask_text`` adds it to every ask.
+Test: ``test_requests.ParseTests``, ``test_requests.AnswerFormatTests``, ``test_request_note.NoteTextTests``.
 
 All custom prototype code will be ported to Tauri and Rust.
 """
@@ -34,6 +35,19 @@ REQUEST_KEYS = {"id", "question", "fields"}
 FIELD_KEYS = {"name", "label", "kind", "required"}
 FENCE_RE = re.compile(r"^```ta-request[ \t]*\r?\n(.*?)^```\s*\Z", re.MULTILINE | re.DOTALL)
 ANSWER_HEAD = "Answer to request {id}:"
+# #12453: the format note every ask carries (``thread_names.ask_text``); kinds and caps come from the constants above.
+FORMAT_NOTE = (
+    "\n\n(Owner requests, not part of the question: only when you need the owner's answer to continue, end "
+    "your reply with one fenced block of language ta-request holding one JSON object, for example\n"
+    "```ta-request\n"
+    '{"id": "pick-slot", "question": "Which slot?", "fields": [{"name": "slot", "label": "Slot", '
+    '"kind": "choice", "choices": ["am", "pm"], "required": true}]}\n'
+    "```\n"
+    f"Keys: id, question, fields (1-{MAX_FIELDS}). Field keys: name, label, kind ({', '.join(KINDS[:-1])} or "
+    f"{KINDS[-1]}), required; choices (1-{MAX_CHOICES}) for choice only. At most one per reply. It is the "
+    "last thing in the reply; only the thread-name line may follow. Your turn ends there; the answer comes "
+    "as your next question.)"
+)
 
 
 class RequestError(ValueError):
