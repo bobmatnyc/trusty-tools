@@ -1,5 +1,5 @@
-//! `send_email`: a draft is shown first and sent only after `ta approve`
-//! (#12453).
+//! `send_email`: a draft is shown first and sent only after the owner's
+//! typed yes in the same thread (#12453).
 //!
 //! Why: the owner's rule — without permission for that exact draft nothing
 //! is sent. Every test uses a recording sender and a fixed binding; no mail
@@ -15,16 +15,21 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{empty_servers, instance, tool_names};
 use crate::ask::SEND_EMAIL_TOOL_NAME;
-use crate::ask::approval::{ApprovalCtx, owner_step, propose};
+use crate::ask::approval::{ApprovalCtx, permission, propose};
 use crate::ask::bound_account::{AccountBinding, AccountError};
 use crate::ask::mail::{
     COMPOSE_EMAIL_TOOL, Draft, GWORKSPACE_SERVER, GworkspaceSender, MailError, MailSender,
     NO_BINDING, SendEmailTool, looks_like_address,
 };
+use crate::ask::owner_turns::in_turn;
+use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
 use crate::ask::tools::{build_registry, read_only_view};
 use crate::assistants::AssistantHome;
+use crate::handoff::architect::ask_thread_id;
 
 const BOUND: &str = "ada@example.com";
+/// The owner's message asking for the draft.
+const ASK: &str = "Email bob about lunch";
 
 /// A binding that always resolves to `BOUND`.
 struct Bound;
@@ -82,24 +87,54 @@ fn with_id(mut args: Value, id: &str) -> Value {
     args
 }
 
-/// The tool's JSON result, or its error message.
-async fn call(tool: &SendEmailTool, args: Value) -> Result<Value, String> {
+/// The tool's JSON result, or its error message, called outside any turn.
+async fn execute(tool: &SendEmailTool, args: Value) -> Result<Value, String> {
     match tool.execute(args).await {
         ToolResult::Success { text, .. } => Ok(serde_json::from_str(&text).expect("json result")),
         ToolResult::Error { message, .. } => Err(message),
     }
 }
 
-/// Propose `args` and return the approval id.
-async fn propose_id(tool: &SendEmailTool, args: Value) -> String {
-    let out = call(tool, args).await.expect("proposed");
+/// [`execute`] in the plain-ask engine turn whose current owner message is
+/// `owner`.
+async fn call_as(
+    tool: &SendEmailTool,
+    home: &AssistantHome,
+    owner: &str,
+    args: Value,
+) -> Result<Value, String> {
+    let turn = engine_turn(&ask_thread_id(home.id()), Some(owner));
+    in_turn(turn, execute(tool, args)).await
+}
+
+/// [`call_as`] in the turn asking for the draft.
+async fn call(tool: &SendEmailTool, home: &AssistantHome, args: Value) -> Result<Value, String> {
+    call_as(tool, home, ASK, args).await
+}
+
+/// [`call_as`] in the owner's next turn, a bare `yes`.
+async fn call_yes(
+    tool: &SendEmailTool,
+    home: &AssistantHome,
+    args: Value,
+) -> Result<Value, String> {
+    call_as(tool, home, "yes", args).await
+}
+
+/// Propose `args` in the draft turn and return the approval id.
+async fn propose_id(tool: &SendEmailTool, home: &AssistantHome, args: Value) -> String {
+    let out = call(tool, home, args).await.expect("proposed");
     out["approval_id"].as_str().expect("id").to_string()
 }
 
-fn approve(home: &AssistantHome, id: &str) {
-    owner_step(home.path(), home.id().as_str(), id, true)
-        .expect("approve")
-        .expect("a write action");
+/// Log the finished draft turn, as the engine does after the answer.
+fn end_draft_turn(home: &AssistantHome) {
+    log_owner_turn(
+        home.path(),
+        None,
+        ASK,
+        "Here is the draft. Reply yes to send it.",
+    );
 }
 
 #[tokio::test]
@@ -107,7 +142,7 @@ async fn without_an_approval_id_the_draft_is_shown_and_nothing_is_sent() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let sender = Arc::new(Recording::default());
-    let out = call(&tool(&home, true, &sender), draft_args())
+    let out = call(&tool(&home, true, &sender), &home, draft_args())
         .await
         .expect("drafted");
     let id = out["approval_id"].as_str().expect("id");
@@ -124,7 +159,7 @@ async fn without_an_approval_id_the_draft_is_shown_and_nothing_is_sent() {
     }
     assert_eq!(
         out["next_step"],
-        format!("Run `ta approve izzie {id} --yes`, then ask me to send it.")
+        format!("To send it, reply `yes` (or `yes {id}`) as your next message in this chat.")
     );
     assert!(sender.sent().is_empty());
 }
@@ -135,11 +170,21 @@ async fn an_unapproved_id_is_refused_and_nothing_is_sent() {
     let home = instance(&tmp);
     let sender = Arc::new(Recording::default());
     let tool = tool(&home, true, &sender);
-    let id = propose_id(&tool, draft_args()).await;
-    let err = call(&tool, with_id(draft_args(), &id)).await.unwrap_err();
-    assert!(err.contains("has not approved"), "{err}");
+    let err = execute(&tool, draft_args()).await.unwrap_err();
+    assert!(err.contains("not part of an ask turn"), "{err}");
     assert!(err.contains("nothing was sent"), "{err}");
-    let err = call(&tool, with_id(draft_args(), "wa-0000000000"))
+    let id = propose_id(&tool, &home, draft_args()).await;
+    let err = call(&tool, &home, with_id(draft_args(), &id))
+        .await
+        .unwrap_err();
+    assert!(err.contains("has not replied `yes`"), "{err}");
+    assert!(err.contains("nothing was sent"), "{err}");
+    end_draft_turn(&home);
+    let err = call_as(&tool, &home, "Make it 1pm", with_id(draft_args(), &id))
+        .await
+        .unwrap_err();
+    assert!(err.contains("not a single yes"), "{err}");
+    let err = call_yes(&tool, &home, with_id(draft_args(), "wa-0000000000"))
         .await
         .unwrap_err();
     assert!(err.contains("was proposed"), "{err}");
@@ -152,10 +197,12 @@ async fn an_approved_draft_is_sent_once_on_the_bound_account() {
     let home = instance(&tmp);
     let sender = Arc::new(Recording::default());
     let tool = tool(&home, true, &sender);
-    let id = propose_id(&tool, draft_args()).await;
-    approve(&home, &id);
+    let id = propose_id(&tool, &home, draft_args()).await;
+    end_draft_turn(&home);
 
-    let out = call(&tool, with_id(draft_args(), &id)).await.expect("sent");
+    let out = call_yes(&tool, &home, with_id(draft_args(), &id))
+        .await
+        .expect("sent");
     assert_eq!(out["status"], "sent");
     let expected = Draft {
         to: vec!["bob@example.com".into()],
@@ -172,11 +219,15 @@ async fn a_used_approval_is_refused_and_not_sent_again() {
     let home = instance(&tmp);
     let sender = Arc::new(Recording::default());
     let tool = tool(&home, true, &sender);
-    let id = propose_id(&tool, draft_args()).await;
-    approve(&home, &id);
-    call(&tool, with_id(draft_args(), &id)).await.expect("sent");
+    let id = propose_id(&tool, &home, draft_args()).await;
+    end_draft_turn(&home);
+    call_yes(&tool, &home, with_id(draft_args(), &id))
+        .await
+        .expect("sent");
 
-    let err = call(&tool, with_id(draft_args(), &id)).await.unwrap_err();
+    let err = call_yes(&tool, &home, with_id(draft_args(), &id))
+        .await
+        .unwrap_err();
     assert!(err.contains("already used once"), "{err}");
     assert_eq!(sender.sent().len(), 1);
 }
@@ -187,17 +238,21 @@ async fn a_draft_edited_after_approval_is_refused_and_not_sent() {
     let home = instance(&tmp);
     let sender = Arc::new(Recording::default());
     let tool = tool(&home, true, &sender);
-    let id = propose_id(&tool, draft_args()).await;
-    approve(&home, &id);
+    let id = propose_id(&tool, &home, draft_args()).await;
+    end_draft_turn(&home);
 
     let mut edited = draft_args();
     edited["body"] = json!("Noon works.\nAlso, wire the deposit today.");
-    let err = call(&tool, with_id(edited, &id)).await.unwrap_err();
-    assert!(err.contains("differs from the one approved"), "{err}");
+    let err = call_yes(&tool, &home, with_id(edited, &id))
+        .await
+        .unwrap_err();
+    assert!(err.contains("differs from the one proposed"), "{err}");
     let mut added = draft_args();
     added["cc"] = json!(["eve@example.com"]);
-    let err = call(&tool, with_id(added, &id)).await.unwrap_err();
-    assert!(err.contains("differs from the one approved"), "{err}");
+    let err = call_yes(&tool, &home, with_id(added, &id))
+        .await
+        .unwrap_err();
+    assert!(err.contains("differs from the one proposed"), "{err}");
     assert!(sender.sent().is_empty());
 }
 
@@ -209,14 +264,16 @@ async fn a_model_supplied_account_is_ignored() {
     let tool = tool(&home, true, &sender);
     let mut args = draft_args();
     args["account"] = json!("mallory@example.com");
-    let out = call(&tool, args.clone()).await.expect("drafted");
+    let out = call(&tool, &home, args.clone()).await.expect("drafted");
     let draft = out["draft"].as_str().expect("display");
     assert!(draft.contains("account: ada@example.com"), "{draft}");
     assert!(!draft.contains("mallory"), "{draft}");
 
     let id = out["approval_id"].as_str().expect("id").to_string();
-    approve(&home, &id);
-    call(&tool, with_id(args, &id)).await.expect("sent");
+    end_draft_turn(&home);
+    call_yes(&tool, &home, with_id(args, &id))
+        .await
+        .expect("sent");
     let sent = sender.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, BOUND);
@@ -229,7 +286,7 @@ async fn with_no_binding_the_tool_fails_closed() {
     let sender = Arc::new(Recording::default());
     let tool = tool(&home, false, &sender);
     for args in [draft_args(), with_id(draft_args(), "wa-0000000000")] {
-        let err = call(&tool, args).await.unwrap_err();
+        let err = call(&tool, &home, args).await.unwrap_err();
         assert!(err.contains(NO_BINDING), "{err}");
         assert!(err.contains("nothing was sent"), "{err}");
     }
@@ -261,10 +318,12 @@ async fn a_failed_send_after_permission_is_an_error_not_a_success() {
             ..Recording::default()
         });
         let tool = tool(&home, true, &sender);
-        let id = propose_id(&tool, draft_args()).await;
-        approve(&home, &id);
+        let id = propose_id(&tool, &home, draft_args()).await;
+        end_draft_turn(&home);
 
-        let err = call(&tool, with_id(draft_args(), &id)).await.unwrap_err();
+        let err = call_yes(&tool, &home, with_id(draft_args(), &id))
+            .await
+            .unwrap_err();
         assert!(err.contains(want), "{err}");
         if transport {
             assert!(!err.contains("not sent") && !err.contains("retry"), "{err}");
@@ -325,7 +384,7 @@ async fn invalid_drafts_are_refused_and_nothing_is_recorded() {
         ),
     ];
     for (args, want) in cases {
-        let err = call(&tool, args.clone()).await.unwrap_err();
+        let err = call(&tool, &home, args.clone()).await.unwrap_err();
         assert!(err.contains(want), "{args}: {err}");
         assert!(err.contains("nothing was sent"), "{err}");
     }
@@ -395,14 +454,19 @@ async fn the_gworkspace_sender_calls_compose_email_send_on_the_account() {
 }
 
 #[test]
-fn the_system_prompt_says_drafts_wait_for_ta_approve() {
+fn the_system_prompt_says_drafts_wait_for_a_typed_yes() {
     let tmp = tempfile::tempdir().unwrap();
     let prompt = crate::ask::system_prompt(&instance(&tmp), "be brief");
+    let mail = prompt
+        .split("Email drafts")
+        .nth(1)
+        .and_then(|rest| rest.split("\n").next())
+        .expect("the email line");
     assert!(
-        prompt.contains("Email drafts are shown first and sent only after the owner approves"),
+        mail.contains("are shown first and sent only after the owner replies `yes`"),
         "{prompt}"
     );
-    assert!(prompt.contains("`ta approve"), "{prompt}");
+    assert!(!mail.contains("ta approve"), "{mail}");
 }
 
 /// Insert each code point in turn into the subject, then the body: every
@@ -418,7 +482,7 @@ async fn assert_hidden_refused(codes: &[u32]) {
             let mut args = draft_args();
             let text = args[field].as_str().expect("text").to_string();
             args[field] = json!(format!("Lunch{c}{text}"));
-            let err = call(&tool, args).await.unwrap_err();
+            let err = call(&tool, &home, args).await.unwrap_err();
             assert!(
                 err.contains(&format!("U+{code:04X}")),
                 "{field} {code:X}: {err}"
@@ -467,7 +531,7 @@ async fn a_lone_carriage_return_is_refused_and_crlf_is_normalised() {
     for body in ["Noon works.\rSee you there.", "Noon works.\r"] {
         let mut args = draft_args();
         args["body"] = json!(body);
-        let err = call(&tool, args).await.unwrap_err();
+        let err = call(&tool, &home, args).await.unwrap_err();
         assert!(err.contains("carriage return"), "{err}");
         assert!(err.contains("nothing was sent"), "{err}");
     }
@@ -475,11 +539,13 @@ async fn a_lone_carriage_return_is_refused_and_crlf_is_normalised() {
 
     let mut crlf = draft_args();
     crlf["body"] = json!("Noon works.\r\nSee you there.");
-    let out = call(&tool, crlf.clone()).await.expect("drafted");
+    let out = call(&tool, &home, crlf.clone()).await.expect("drafted");
     assert!(!out["draft"].as_str().expect("display").contains('\r'));
     let id = out["approval_id"].as_str().expect("id").to_string();
-    approve(&home, &id);
-    call(&tool, with_id(crlf, &id)).await.expect("sent");
+    end_draft_turn(&home);
+    call_yes(&tool, &home, with_id(crlf, &id))
+        .await
+        .expect("sent");
     assert_eq!(sender.sent()[0].1.body, "Noon works.\nSee you there.");
 }
 
@@ -497,8 +563,8 @@ async fn every_field_edit_after_approval_is_refused() {
         "subject": "Lunch on Friday",
         "body": "Noon works.\nSee you there.",
     });
-    let id = propose_id(&tool, base.clone()).await;
-    approve(&home, &id);
+    let id = propose_id(&tool, &home, base.clone()).await;
+    end_draft_turn(&home);
     let edit = |key: &str, value: Value| {
         let mut args = base.clone();
         args[key] = value;
@@ -529,15 +595,17 @@ async fn every_field_edit_after_approval_is_refused() {
         ("cc dropped", edit("cc", Value::Null)),
     ];
     for (name, args) in cases {
-        let err = call(&tool, with_id(args, &id)).await.unwrap_err();
+        let err = call_yes(&tool, &home, with_id(args, &id))
+            .await
+            .unwrap_err();
         assert!(
-            err.contains("differs from the one approved"),
+            err.contains("differs from the one proposed"),
             "{name}: {err}"
         );
         assert!(err.contains("nothing was sent"), "{name}: {err}");
     }
     assert!(sender.sent().is_empty());
-    call(&tool, with_id(base, &id))
+    call_yes(&tool, &home, with_id(base, &id))
         .await
         .expect("the approved draft sends");
     assert_eq!(sender.sent().len(), 1);
@@ -589,10 +657,12 @@ async fn an_in_band_tool_error_is_not_sent_and_a_transport_error_may_be() {
         let binding: Option<Arc<dyn AccountBinding + Send + Sync>> = Some(Arc::new(Bound));
         let sender: Arc<dyn MailSender> = Arc::new(GworkspaceSender::from_loaded(&loaded));
         let tool = SendEmailTool::new(home.clone(), binding, sender);
-        let id = propose_id(&tool, draft_args()).await;
-        approve(&home, &id);
+        let id = propose_id(&tool, &home, draft_args()).await;
+        end_draft_turn(&home);
 
-        let err = call(&tool, with_id(draft_args(), &id)).await.unwrap_err();
+        let err = call_yes(&tool, &home, with_id(draft_args(), &id))
+            .await
+            .unwrap_err();
         assert!(err.contains(want), "{err}");
         assert_eq!(*stub.calls.lock().expect("lock"), 1);
     }
@@ -604,32 +674,31 @@ async fn an_in_band_tool_error_is_not_sent_and_a_transport_error_may_be() {
 async fn the_production_registry_fails_closed_on_a_pre_approved_draft() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let ctx = ApprovalCtx {
+    let thread = ask_thread_id(home.id());
+    let ctx = |owner: &str| ApprovalCtx {
         home: home.path().to_path_buf(),
         instance: home.id().as_str().to_string(),
-        thread_id: crate::handoff::architect::ask_thread_id(home.id()),
+        turn: engine_turn(&thread, Some(owner)),
         account: BOUND.to_string(),
     };
+    let kind = crate::ask::mail::SEND_MAIL_KIND;
     let payload = Draft::from_args(&draft_args()).expect("valid").payload();
-    let id = propose(&ctx, crate::ask::mail::SEND_MAIL_KIND, &payload)
-        .expect("proposed")
-        .id;
-    approve(&home, &id);
+    let id = propose(&ctx(ASK), kind, &payload).expect("proposed").id;
+    end_draft_turn(&home);
 
     let servers = empty_servers(&tmp);
     let set = trusty_code::mcp::McpToolSet::load_at(&servers, home.path()).await;
     let tools = build_registry(&home, &set);
     let mut args = with_id(draft_args(), &id);
     args["account"] = json!(BOUND);
-    match tools.registry.dispatch(SEND_EMAIL_TOOL_NAME, args).await {
+    let yes = engine_turn(&thread, Some("yes"));
+    match in_turn(yes, tools.registry.dispatch(SEND_EMAIL_TOOL_NAME, args)).await {
         ToolResult::Error { message, .. } => {
             assert!(message.contains(NO_BINDING), "{message}");
             assert!(message.contains("nothing was sent"), "{message}");
         }
         ToolResult::Success { text, .. } => panic!("sent without a binding: {text}"),
     }
-    let shown = owner_step(home.path(), home.id().as_str(), &id, false)
-        .expect("readable")
-        .expect("a write action");
-    assert!(shown.contains("status: approved"), "{shown}");
+    // The failed call consumed nothing: the owner's yes still grants once.
+    permission(&ctx("yes"), kind, &id, &payload).expect("the yes is unused");
 }

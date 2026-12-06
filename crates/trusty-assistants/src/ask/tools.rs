@@ -4,8 +4,8 @@
 //! Why: slice 3 exposes only the read-only part of the MCP catalog. #12453:
 //! the one exception is `propose_handoff`, which writes a pending proposal to
 //! the instance's approvals ledger and dispatches nothing; `ta approve` is
-//! the owner's step. `send_email` sends mail only after `ta approve` on that
-//! exact draft ([`super::mail`]); it calls gworkspace `compose_email` from a
+//! the owner's step. `send_email` sends mail only after the owner's typed
+//! yes to that exact draft ([`super::mail`]); it calls gworkspace `compose_email` from a
 //! private registry. No MCP write or send tool is registered. The catalog carries no read/write
 //! marker (`trusty_common::stdio_mcp_client::McpTool` keeps only name,
 //! description and input schema), so the rule is an explicit allowlist of

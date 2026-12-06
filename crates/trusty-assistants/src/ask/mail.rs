@@ -1,15 +1,16 @@
-//! `send_email`: the ask path's one mail tool, sent only after `ta approve`
-//! (#12453).
+//! `send_email`: the ask path's one mail tool, sent only after the owner's
+//! typed yes (#12453).
 //!
 //! Why: an assistant may draft an email, but it sends only after the owner
-//! approves that exact draft outside the chat. Without that approval nothing
-//! is sent.
+//! replies `yes` to that exact draft in the same chat thread. Without that
+//! permission nothing is sent.
 //! What: [`SendEmailTool`] follows the caller pattern of
 //! [`crate::ask::approval`]. The account comes from
 //! [`crate::ask::bound_account::forced_account`] only; an `account` argument
 //! from the model is ignored, and with no binding the tool fails closed.
+//! The ask turn is read on the async task, before `spawn_blocking`.
 //! Without `approval_id` it validates the draft, records it with `propose`
-//! and returns the exact draft text, its id and the `ta approve` step; nothing
+//! and returns the exact draft text, its id and the reply-`yes` step; nothing
 //! is sent. With `approval_id` it rebuilds the same canonical payload, asks
 //! `permission` (kind [`SEND_MAIL_KIND`], one-shot) and only on `Ok` sends
 //! through a [`MailSender`]. [`GworkspaceSender`] is the production sender:
@@ -338,7 +339,7 @@ fn send_error(message: String) -> MailError {
     }
 }
 
-/// Drafts an email, and sends it once the owner approved that exact draft.
+/// Drafts an email, and sends it once the owner said yes to that exact draft.
 /// Test: `super::tests::mail_tests::an_approved_draft_is_sent_once_on_the_bound_account`.
 pub struct SendEmailTool {
     home: AssistantHome,
@@ -373,8 +374,9 @@ impl SendEmailTool {
             .map_err(|e| format!("{e}; nothing was sent"))?;
         let ctx = ApprovalCtx {
             home: self.home.path().to_path_buf(),
-            instance: instance.clone(),
-            thread_id: ask_thread_id(self.home.id()),
+            instance,
+            // #12453: read on this task; a `spawn_blocking` task cannot see it.
+            turn: super::approval::AskTurn::current_or(ask_thread_id(self.home.id())),
             account,
         };
         let payload = draft.payload();
@@ -395,12 +397,13 @@ impl SendEmailTool {
                 "approval_id": pending.id,
                 "draft": pending.display,
                 "next_step": format!(
-                    "Run `ta approve {instance} {} --yes`, then ask me to send it.",
+                    "To send it, reply `yes` (or `yes {}`) as your next message in this chat.",
                     pending.id
                 ),
-                "note": "Nothing was sent. Show the user this draft exactly and the next step. \
-                         To send after approval, call send_email again with the same to, cc, \
-                         subject and body and this approval_id.",
+                "note": "Nothing was sent. Show the user this draft exactly, its approval_id and \
+                         the next step. When the owner's next message is that yes, call \
+                         send_email again with the same to, cc, subject and body and this \
+                         approval_id.",
             }));
         };
         let check_id = id.clone();
@@ -451,9 +454,9 @@ impl ToolExecutor for SendEmailTool {
                 "description": "Draft an email from this assistant's bound account. Without \
                                 approval_id this only records the draft and returns it with an \
                                 approval_id; nothing is sent. Show the draft to the user. The \
-                                owner approves it with `ta approve <instance> <approval_id> \
-                                --yes`; then call again with the same to, cc, subject and body \
-                                plus approval_id to send it once.",
+                                owner approves it by replying `yes` (or `yes <approval_id>`) as \
+                                the next message in this chat; on that turn call again with the \
+                                same to, cc, subject and body plus approval_id to send it once.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -463,7 +466,7 @@ impl ToolExecutor for SendEmailTool {
                         "body": { "type": "string", "description": "Plain-text body." },
                         "approval_id": {
                             "type": "string",
-                            "description": "The id the owner approved; omit to draft."
+                            "description": "The id the owner said yes to; omit to draft."
                         }
                     },
                     "required": ["to", "subject", "body"]
