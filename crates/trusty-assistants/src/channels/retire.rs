@@ -121,9 +121,20 @@ fn stored_ids(channels_json: &Path) -> std::collections::HashSet<String> {
     struct Record {
         id: String,
     }
+    // #12453 M25: a file with an accounts table is an object whose bindings sit
+    // under `bindings`; without this it would read as covering nothing.
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Legacy(Vec<Record>),
+        Tabled { bindings: Vec<Record> },
+    }
     std::fs::read_to_string(channels_json)
         .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<Record>>(&raw).ok())
+        .and_then(|raw| serde_json::from_str::<Stored>(&raw).ok())
+        .map(|stored| match stored {
+            Stored::Legacy(records) | Stored::Tabled { bindings: records } => records,
+        })
         .map(|records| records.into_iter().map(|record| record.id).collect())
         .unwrap_or_default()
 }

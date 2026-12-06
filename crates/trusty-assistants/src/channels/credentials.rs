@@ -139,6 +139,33 @@ pub(crate) fn resolve_credential(
         .map_err(|e| ChannelError::Credential(e.to_string()))
 }
 
+/// Whether the credential `reference` names is stored on this host. The value
+/// never leaves this function.
+///
+/// Why (#12453 M25): the account view and account resolution must tell "the
+/// owner has not signed this account in" from "the store could not answer".
+/// [`resolve_credential`] flattens both into one string.
+/// What: confines the reference as [`validate_credential_ref`] does, then asks
+/// the same authority. `Missing` is `Ok(false)`; a resolved value is dropped at
+/// once and answers `Ok(true)`; every other authority answer is an `Err`, never
+/// a quiet `Ok(false)`.
+/// Test: `credential_presence_tells_missing_from_present`.
+pub(crate) fn credential_present(
+    reference: &str,
+    allowed: &[&'static str],
+    env_prefix: &str,
+) -> Result<bool, ChannelError> {
+    validate_credential_ref(reference, allowed, env_prefix)?;
+    let parsed = CredentialRef::parse(reference).map_err(|e| {
+        ChannelError::Credential(format!("reference is not a credential name: {e}"))
+    })?;
+    match trusty_common::credentials::authority::resolve(&parsed, &principal(), &Scope::write()) {
+        Ok(_value) => Ok(true),
+        Err(trusty_common::credentials::CredentialError::Missing { .. }) => Ok(false),
+        Err(e) => Err(ChannelError::Credential(e.to_string())),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_env {
     //! Save-and-restore guard for a credential environment variable.
