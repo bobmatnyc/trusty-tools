@@ -102,6 +102,12 @@ Four actions sit inside the same chat screen:
   with neither there is no ledger fallback. A dir with no home for the
   assistant is unavailable; a home with no ledger file is a verified empty
   list.
+  Below the tasks, scheduled plans (#12865): one line per plan (title, next
+  run in the plan's zone, cadence, zone, state) from the console's
+  `GET /api/console/assistants/<id>/plans`, which runs `ta plan list`;
+  "No scheduled plans" only for a verified empty list; otherwise "Scheduled
+  plans unavailable" with the reason behind a closed toggle. There is no file
+  fallback: only `ta` computes a next run and a cadence.
 - **Turn activity.** While a turn is in flight the tools row shows its state,
   each set by one step of the real request: `waiting` (turn posted, no reply
   bytes), `working` (stream open, or a tool step whose content stays hidden),
@@ -602,6 +608,7 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /api/briefs` | `{"briefs": [{"id", "title", "source", "url"}]}`, newest first |
 | `GET /api/briefs/<id>` | the stored brief; 404 for another assistant's brief |
 | `GET /api/tasks` | console mode: the console's `GET /api/console/assistants/<id>/handoffs` 200 answer passed through with `"source": "console"` (`ok` with `tasks` and optional `skipped`, `incomplete`, `unavailable`); a bad 200 body is `{"state": "unavailable", "reason"}`. A non-200 or refused connection reads the ledger when an assistants dir is set (`"source": "ledger"`, `ok` with `tasks`, `skipped`, `truncated`, or `incomplete`), else is unavailable. Mock mode: always unavailable |
+| `GET /api/plans` | console mode: the console's `GET /api/console/assistants/<id>/plans` list as `{"state": "ok", "source": "console", "plans": [{"id", "title", "cadence", "tz", "state", "next_run_local"}]}`, the title cut to 60; a non-200 (503 when the console finds no `ta`), a refused connection or a bad body is `{"state": "unavailable", "reason"}`. Mock mode: always unavailable |
 | `GET /assistants/<id>/briefs/<brief id>` | an HTML page showing that assistant's stored brief |
 | `GET /api/docs/roots` | `{"roots": [{"id", "name"}]}`; empty without `--doc-root`. Not per assistant |
 | `GET /api/docs/list?root=<id>&path=<rel>` | `{"root", "path", "entries": [{"name", "dir", "size"}]}`, folders first, no dotfiles; 400 or 403 on a refusal (see "Document roots") |
@@ -664,6 +671,7 @@ the files are written only. No route serves it.
 | Document view, block edits, conflicts, undo | real prototype behaviour on the owner's `.md` files; a block prompt's answer is real in live mode, synthetic in mock mode |
 | Turn activity states | real: set from the turn's POST, stream open, SSE events and stream end |
 | Delegated tasks | real source only: the console handoffs route, else the assistant's handoff ledger read-only; unavailable when neither is there; mock mode never lists a task |
+| Scheduled plans | real source only: the console plan route; unavailable without it; mock mode never lists a plan |
 
 ## Files
 
@@ -684,7 +692,7 @@ the files are written only. No route serves it.
 - `turn_files.py`: produced files and the attachment and produced-file routes.
 - `static/index.html`: the page (HTML, CSS and JavaScript in one file).
 - `workspace.py`: attachments, clips, briefs (kept in `briefs.json`) and share previews.
-- `drawer_routes.py`: brief list and page, and the delegated-tasks route.
+- `drawer_routes.py`: brief list and page, the delegated-tasks route and the plans route.
 - `doc_roots.py`: the document-root guard (`DocRoots.resolve`, `listdir`, `read`, the fd walk `walk_dirs` with `open_folder` and `open_parent`, `DocRootError`).
 - `doc_routes.py`: the read-only `/api/docs/` routes and the `--doc-root` flag.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).

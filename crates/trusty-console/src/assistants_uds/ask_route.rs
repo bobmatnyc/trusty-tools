@@ -20,7 +20,7 @@ use axum::extract::{DefaultBodyLimit, Path as AxumPath, Request, State};
 use axum::http::{StatusCode, header::ORIGIN};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::json;
@@ -30,7 +30,7 @@ use super::ask::{AskFailure, AskLimits, ask_socket};
 use super::routes::{
     blocking, error, instances_or_500, list_handler, turns_handler, unknown_instance,
 };
-use super::{AGENTS_APP_NAME, InstanceId, ReplyErrorKind, socket_path_in};
+use super::{AGENTS_APP_NAME, InstanceId, ReplyErrorKind, plans, socket_path_in};
 use crate::routes::origin_guard::WriteOrigins;
 use crate::server::AppState;
 use crate::tailnet_peer::AdmittedBy;
@@ -58,9 +58,10 @@ pub const MAX_ASK_BODY_BYTES: usize = 4 * MAX_QUESTION_BYTES;
 /// loopback guard or the tailnet peer gate ran. The router-level guards are
 /// per listener, so a router served any other way (a plain `axum::serve` on a
 /// public address) would otherwise answer.
-/// What: the three GETs (#12453 adds `handoffs`) and the POST, with [`require_gated_listener`] as a
-/// route layer over all four; the POST also carries [`require_same_origin`]
-/// and a [`MAX_ASK_BODY_BYTES`] body limit.
+/// What: the GETs (#12453 adds `handoffs`, #12865 `plans`) and the writes,
+/// with [`require_gated_listener`] as a route layer over all of them. The ask
+/// POST and the #12865 plan writes (create, delete, pause, resume) also
+/// carry [`require_same_origin`]; the ask and the create carry a body limit.
 /// Test: `ungated_listener_cannot_reach_assistants` (`tests/assistants_ask.rs`).
 pub(crate) fn router(self_origins: WriteOrigins) -> Router<AppState> {
     Router::new()
@@ -75,6 +76,40 @@ pub(crate) fn router(self_origins: WriteOrigins) -> Router<AppState> {
             "/api/console/assistants/{id}/ask",
             post(ask_handler)
                 .layer(DefaultBodyLimit::max(MAX_ASK_BODY_BYTES))
+                .route_layer(from_fn_with_state(
+                    self_origins.clone(),
+                    require_same_origin,
+                )),
+        )
+        // #12865: the plan routes; every write needs the same-origin guard.
+        .route(
+            "/api/console/assistants/{id}/plans",
+            get(plans::list_handler).merge(
+                post(plans::create_handler)
+                    .layer(DefaultBodyLimit::max(plans::MAX_PLAN_BODY_BYTES))
+                    .route_layer(from_fn_with_state(
+                        self_origins.clone(),
+                        require_same_origin,
+                    )),
+            ),
+        )
+        .route(
+            "/api/console/assistants/{id}/plans/{plan_id}",
+            delete(plans::delete_handler).route_layer(from_fn_with_state(
+                self_origins.clone(),
+                require_same_origin,
+            )),
+        )
+        .route(
+            "/api/console/assistants/{id}/plans/{plan_id}/pause",
+            post(plans::pause_handler).route_layer(from_fn_with_state(
+                self_origins.clone(),
+                require_same_origin,
+            )),
+        )
+        .route(
+            "/api/console/assistants/{id}/plans/{plan_id}/resume",
+            post(plans::resume_handler)
                 .route_layer(from_fn_with_state(self_origins, require_same_origin)),
         )
         .route_layer(from_fn(require_gated_listener))
@@ -101,7 +136,7 @@ async fn require_gated_listener(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-/// Refuse with `403` a POST whose `Origin` is missing or not the console's own.
+/// Refuse with `403` a write whose `Origin` is missing or not the console's own.
 ///
 /// Why: #11748 item 6. The router-wide write guard admits a POST with no
 /// `Origin` (for `curl` and `tm`); a model run from the browser page must
@@ -126,11 +161,12 @@ async fn require_same_origin(
     if let Err(reason) = verdict {
         warn!(
             reason,
-            "assistants: refused an ask whose Origin is {reason}"
+            path = req.uri().path(),
+            "assistants: refused a write whose Origin is {reason}"
         );
         return error(
             StatusCode::FORBIDDEN,
-            "an ask needs the console's own Origin header",
+            "a write needs the console's own Origin header",
         );
     }
     next.run(req).await
