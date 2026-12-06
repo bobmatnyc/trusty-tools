@@ -30,7 +30,8 @@ export const DELIVERY_ORDER: readonly string[] = [
 	'trusty-summarizer',
 	'trusty-browser',
 	'trusty-code',
-	'trusty-assistants'
+	'trusty-assistants',
+	'install-trusty-tools'
 ];
 
 export interface ArticleSource {
