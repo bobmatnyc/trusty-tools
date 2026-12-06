@@ -33,15 +33,26 @@
 		class="mx-auto flex max-w-content flex-nowrap items-center gap-x-2 px-4 py-3 sm:gap-x-3 sm:px-6 lg:gap-x-4"
 	>
 		<a href="/" class="flex shrink-0 items-center gap-2 rounded-sm">
-			<!-- Four-plate Foundry mark, recoloured from tokens. #7590 moved
-			     static/favicon.svg to the shared robot mark every trusty-* page now
-			     carries, so the two are deliberately no longer the same drawing:
-			     the tab identifies the suite, this identifies the site. -->
-			<svg viewBox="0 0 32 32" aria-hidden="true" class="h-6 w-6 shrink-0">
-				<rect x="0" y="0" width="14" height="14" class="fill-foundry-primary" />
-				<rect x="18" y="0" width="14" height="14" class="fill-foundry-primary/35" />
-				<rect x="0" y="18" width="14" height="14" class="fill-foundry-primary/35" />
-				<rect x="18" y="18" width="14" height="14" class="fill-foundry-primary" />
+			<!-- The dashboard robot head, the same drawing as static/favicon.svg
+			     (owner request 2026-12-06): shapes and literal colours copied
+			     unchanged, so the tab and the header show one mark. Decorative;
+			     the wordmark beside it names the link. -->
+			<svg viewBox="0 0 64 64" aria-hidden="true" class="h-6 w-6 shrink-0">
+				<rect width="64" height="64" rx="12" fill="#2B1C12" />
+				<path d="M32 21V13" stroke="#E9B98A" stroke-width="3" stroke-linecap="round" />
+				<circle cx="32" cy="10" r="3.5" fill="#E9B98A" />
+				<rect x="12" y="21" width="40" height="36" rx="8" fill="#D97742" />
+				<rect x="21" y="32" width="6" height="6" rx="1.5" fill="#2B1C12" />
+				<rect x="37" y="32" width="6" height="6" rx="1.5" fill="#2B1C12" />
+				<path
+					d="M23 45L27 48L23 51"
+					fill="none"
+					stroke="#2B1C12"
+					stroke-width="3"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+				/>
+				<path d="M30 51H41" stroke="#2B1C12" stroke-width="3" stroke-linecap="round" />
 			</svg>
 			<span class="font-display text-lg font-bold tracking-tight">trusty-tools</span>
 		</a>

@@ -593,6 +593,38 @@ describe('production build', () => {
 		expect(landingPage).not.toContain('fonts.gstatic.com');
 	});
 
+	/**
+	 * Why: owner request 2026-12-06 — the tab favicon and the header logo are
+	 * both the dashboard robot head, one drawing.
+	 * What: the landing page links `favicon.svg` as its icon, and the first
+	 * `<svg>` inside the header's home link draws the same shapes (element,
+	 * attributes and colours) as the shipped favicon, compared order-free per
+	 * attribute so markup formatting does not matter.
+	 * Test: this case.
+	 */
+	it('uses the robot head as both the favicon and the header logo', () => {
+		const shapes = (svg: string) =>
+			[...svg.matchAll(/<(rect|path|circle)\b([^>]*?)\/?>/g)].map((m) => {
+				const attrs = [...m[2].matchAll(/([\w-]+)=["']([^"']*)["']/g)]
+					.map((a) => `${a[1]}=${a[2]}`)
+					.sort();
+				return `${m[1]} ${attrs.join(' ')}`;
+			});
+
+		expect(landingPage).toMatch(/<link rel="icon" href="[^"]*favicon\.svg" type="image\/svg\+xml"/);
+		const favicon = readFileSync(path.join(STATIC, 'favicon.svg'), 'utf8');
+		const robot = shapes(favicon);
+		expect(
+			robot.some((s) => s.includes('d=M23 45L27 48L23 51')),
+			'favicon lost the robot mouth'
+		).toBe(true);
+
+		const header = landingPage.match(/<header\b[\s\S]*?<\/header>/)?.[0] ?? '';
+		const logo = header.match(/<a href="\/"[^>]*>[\s\S]*?(<svg\b[\s\S]*?<\/svg>)/)?.[1] ?? '';
+		expect(logo, 'header home link has no svg logo').toContain('viewBox="0 0 64 64"');
+		expect(shapes(logo)).toEqual(robot);
+	});
+
 	it('renders real landing-page content, not a shell', () => {
 		expect(landingPage).toContain('trusty-search');
 		expect(landingPage).toContain('Five flagship tools');
