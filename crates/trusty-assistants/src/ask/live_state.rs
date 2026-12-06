@@ -365,8 +365,8 @@ static OPAQUE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/_=-]{16,}").expect("static regex"));
 
 /// The byte ranges of fenced code blocks (```` ``` ```` or `~~~`) in `text`;
-/// an unclosed fence runs to the end.
-fn fenced(text: &str) -> Vec<Range<usize>> {
+/// an unclosed fence runs to the end. #12831: also skipped by `cited_sources`.
+pub(crate) fn fenced(text: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut open: Option<usize> = None;
     let mut at = 0;

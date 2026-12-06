@@ -103,7 +103,7 @@ fn fixture(dir: &Path, failing: bool) -> (PathBuf, PathBuf) {
 }
 
 /// [`fixture`] whose `tools/call` answers `result`, or never answers (`None`).
-fn fixture_with(dir: &Path, result: Option<&str>) -> (PathBuf, PathBuf) {
+pub(super) fn fixture_with(dir: &Path, result: Option<&str>) -> (PathBuf, PathBuf) {
     let calls = dir.join("fixture-calls.log");
     let script = dir.join("fixture-tasks.sh");
     let reply = result.map_or_else(
@@ -134,7 +134,7 @@ fn fixture_with(dir: &Path, result: Option<&str>) -> (PathBuf, PathBuf) {
 /// An engine for `home` whose shared MCP set already holds the fixture's
 /// `list_tasks`. A set that misses it (a handshake past the 10 s bound on a
 /// loaded host) is dropped and loaded once more.
-async fn ready(home: &AssistantHome, llm: &Arc<Scripted>, toml: &Path) -> AskEngine {
+pub(super) async fn ready(home: &AssistantHome, llm: &Arc<Scripted>, toml: &Path) -> AskEngine {
     let shared = SharedMcp::default();
     for _ in 0..2 {
         let engine = AskEngine::new(home.clone(), llm.clone())
