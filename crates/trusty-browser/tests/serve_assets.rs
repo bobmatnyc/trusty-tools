@@ -18,7 +18,7 @@ use trusty_browser::proof::{Hello, Role, pairing_proof};
 use trusty_browser::pyjson::Json;
 
 const PROFILE: &str = "0dcdaf05-6de3-4872-9ad0-186105244c23";
-const EMAIL: &str = "alpha@example.test";
+const EMAIL: &str = "alpha@example.com";
 const KEY: &str = "bc1755f18c664ce836300569acb31692fca2cbfa21aeb25edf99aa8127951418";
 const NONCE: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 const WAIT: Duration = Duration::from_secs(20);
