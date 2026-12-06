@@ -353,9 +353,15 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   and a colour matching `^#[0-9a-fA-F]{6}$`. Anything else falls back to the
   default: the first letter of its name, upper case, and one of 8 palette
   colours picked by a hash of its id. Text and icons on the colour are black
-  or white, whichever has the higher WCAG contrast (4.58:1 at worst for any
-  colour). Outside bar 1 the colour appears only as the 3 px line and the
-  selected tab's underline; no body text sits on it.
+  or white, whichever has the higher WCAG contrast. Every glyph in bar 1 and
+  in a tab sits on an untinted colour: bar 1's icon has a ring in the ink,
+  a hovered tab a 1 px ring, a selected tab the card colour. The lowest
+  ratio is 4.58:1 (the bound of the black-or-white rule, reached by
+  `#73785f`); over the 8 palette colours it is 5.14:1 (`#1f7a72`). An
+  assistant that a thread names but `/api/assistants` does not list gets a
+  neutral bar 1: the default surface colour, a `?` icon and its id, with no
+  tab selected. Outside bar 1 the colour appears only as the 3 px line and
+  the selected tab's underline; no body text sits on it.
 - Reading layout (#12453): bar 2 is the thread header, one line (menu, back
   to the threads screen, title, then New chat and More). More
   holds the Artifacts entry (`/docs`), the state, mode, connection, build label,
@@ -375,9 +381,16 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   An unclosed fence stays plain text. Under each answer: copy (browser
   clipboard, no request), branch, clip, then the time. The owner's message is a grey pill.
   The column spans the window less a 32 px gutter each side (16 px at
-  640 px and below); answer paragraphs and the owner's pill are capped at
-  `120ch` (about 1285 px at 17 px), tables, charts, previews, the drawer
-  and the composer use the full column (MB183c). Live mode has no tool steps or produced files: its fold reads
+  640 px and below); a line of answer prose or of the owner's pill holds at
+  most 120 characters (MB183c). The cap is `52em` (884 px at 17 px; the pill
+  adds its 44 px of padding), calibrated on English prose: IBM Plex Sans
+  and the system-ui fallback (SF on macOS) both average about 0.45em
+  (7.6 px) per character, and a line holds 113-118 characters in either.
+  `ch` is not used: it is the width of "0", 0.6em in Plex and 0.63em in
+  the fallback, so the same `ch` cap gives the two fonts different counts. The cap holds while an
+  answer streams and after a stream that failed or closed early. Code,
+  path, command and link blocks, the request form, tables, charts,
+  previews, the drawer and the composer use the full column. Live mode has no tool steps or produced files: its fold reads
   "No tool steps reported".
 
 ## Requests for a response (#12453 Part F)
@@ -861,10 +874,15 @@ preview or `copy_text` holds tool content.
 
 `test_assistant_bar.py` checks, under Node, the default letter icon and
 palette colour per id, the `look` contract with a hostile icon and colour,
-the black-or-white ink rule against 13 colours, and the tab semantics; in
-headless Chrome at 2560, 1728, 1440, 820 and 390 px, with a stand-in
-`fetch` of five assistants, it measures bar 1 and bar 2, the tabs, keyboard
-focus and a switch, the 32 px gutters, the `120ch` cap and the page width.
+the black-or-white ink rule against 13 colours, the tab semantics and the
+neutral bar 1 for an assistant missing from the list; it composites each
+bar and tab state's background over 12 colours and checks every glyph at
+4.5:1. In headless Chrome at 2560, 1728, 1440, 820 and 390 px, with a
+stand-in `fetch` of five assistants and IBM Plex Sans inlined in the frame,
+it measures bar 1 and bar 2, the tabs, keyboard focus and a switch, the
+32 px gutters, characters per line of an answer and a long owner message,
+a turn streamed, failed and closed early through the page's own stream
+path, a code block at full column, and the page width.
 
 `test_layout.py` measures the composer in headless Chrome at 1440 px,
 820 px and 390 px (one, three and twenty lines of text), fires file drags and

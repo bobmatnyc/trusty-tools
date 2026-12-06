@@ -6,21 +6,26 @@ the thread as the second header, and a chat that spans the window with slight
 gutters.
 What: ``LookTests`` runs the page script under Node (the stand-in DOM of
 ``test_threads_client.py``) and checks the default letter icon and palette
-colour, the ``look`` contract with hostile input, the black-or-white ink rule
-and the tab semantics. ``RuleTests`` checks the declared transition and its
-reduced-motion rule. ``BarBrowserTests`` loads the page into ``srcdoc``
-iframes 2560, 1728, 1440, 820 and 390 px wide in headless Chrome, with a
-stand-in ``fetch`` that lists five assistants and opens a thread holding an
-owner message, a long answer and a table, and measures bar 1, bar 2, the
-tabs, a switch, the column, the 120ch line cap and the page width.
-Limits: the Foundry fonts do not load in the frame (cross-origin), so the
-character count of a line uses a fallback font; the ``ch`` cap is exact.
+colour, the ``look`` contract with hostile input, the black-or-white ink rule,
+the tab semantics and the neutral bar 1 of an unlisted assistant.
+``RuleTests`` checks the declared transition and its reduced-motion rule.
+``ContrastTests`` composites each bar and tab state's background from the
+page's CSS and checks every glyph at 4.5:1. ``BarBrowserTests`` loads the
+page into ``srcdoc`` iframes 2560, 1728, 1440, 820 and 390 px wide in
+headless Chrome, with a stand-in ``fetch`` that lists five assistants and
+opens a thread holding a long owner message, a long answer with a code block
+and a table, and measures bar 1, bar 2, the tabs, a switch, the column,
+characters per line (streaming, failed, closed and rendered) and the page
+width.
+Limits: the served fonts do not load in the frame (cross-origin), so IBM
+Plex Sans is inlined as a data URL; the other Foundry faces fall back.
 Skipped when node or Chrome is not installed.
 Run: ``python3 -m unittest -v test_assistant_bar`` from this directory.
 """
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 import re
@@ -107,10 +112,46 @@ const snap = () => ({
 """
 
 
-def run_node(assistants: list[dict[str, Any]]) -> dict[str, Any]:
+# #12453: /api/threads lists a thread of "late", an assistant missing from /api/assistants; the owner opens
+# it from All threads while Mock A is selected.
+STALE_NODE = BASE_HARNESS[: BASE_HARNESS.index("const calls = [];")] + r"""
+const ASSISTANTS = JSON.parse(process.argv[3]);
+const LATE = { id: "thr_" + "7".repeat(16), assistant: "late", name: "late plan", name_source: "model", project: "notes",
+  project_source: "root", parent: null, created: 1, updated: 2, turn_count: 0 };
+global.fetch = async (url) => {
+  let body = { roots: [], turns: [] };
+  if (url === "/api/assistants") body = { mode: "console", backend: "fixture", default: ASSISTANTS[0].id, assistants: ASSISTANTS };
+  else if (url === "/api/threads") body = { threads: [LATE], assistants: ["late"], projects: [] };
+  else if (url.startsWith("/api/threads")) body = { threads: [], assistants: [] };
+  else if (url === "/api/assistants/late/threads/" + LATE.id) body = { ...LATE, turns: [] };
+  return { ok: true, status: 200, json: async () => body };
+};
+const tick = () => new Promise((r) => setTimeout(r, 30));
+const strip = document.getElementById("assistant");
+const snap = () => ({ chrome: byId.chrome.style.cssText, bar_icon: byId["ab-icon"].textContent, bar_name: byId["ab-name"].textContent,
+  labelled_by: byId.events.attrs["aria-labelledby"], selected: strip.children.map((t) => t.attrs["aria-selected"]),
+  tabindex: strip.children.map((t) => t.tabIndex), tab_ids: strip.children.map((t) => t.id) });
+(async () => {
+  new Function(code)();
+  await tick(); await tick();
+  const out = { load: snap() };
+  byId["menu-btn"].onclick(); await tick();
+  byId["tab-threads"].onclick(); await tick();
+  let row = null;
+  const find = (n) => { if (n.dataset && n.dataset.threadId === LATE.id) row = n; (n.children || []).forEach(find); };
+  find(byId["threads-list"]);
+  if (!row) throw new Error("no row for the late thread");
+  row.onclick(); await tick(); await tick();
+  out.opened = snap();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def run_node(assistants: list[dict[str, Any]], harness: str = NODE) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as d:
         script = Path(d) / "harness.js"
-        script.write_text(NODE, encoding="utf-8")
+        script.write_text(harness, encoding="utf-8")
         run = subprocess.run(["node", str(script), str(PAGE), json.dumps(assistants)],
                              capture_output=True, text=True, timeout=60, check=False)
     if run.returncode != 0:
@@ -177,6 +218,18 @@ class LookTests(unittest.TestCase):
         self.assertEqual(css_vars(sw["chrome"])["--ta-color"], palette()[slot("mock-b")])
         self.assertNotEqual(load["chrome"], sw["chrome"], "a switch must recolour bar 1")
 
+    def test_an_assistant_missing_from_the_list_gets_a_neutral_bar_one(self) -> None:
+        # #12453: bar 1 never shows an assistant other than the current one.
+        got = run_node(self.fixture(), STALE_NODE)
+        load, opened = got["load"], got["opened"]
+        self.assertEqual(load["bar_name"], "Mock A")
+        self.assertEqual((opened["bar_name"], opened["bar_icon"]), ("late", "?"), "bar 1 kept the previous assistant")
+        self.assertNotIn("--ta-color", opened["chrome"], "bar 1 kept an assistant colour")
+        self.assertEqual(opened["selected"], ["false"] * len(FIXTURE), "a tab is marked selected")
+        self.assertEqual(opened["labelled_by"], "ab-name")
+        self.assertNotIn(opened["labelled_by"], opened["tab_ids"])
+        self.assertEqual(opened["tabindex"], [0] + [-1] * (len(FIXTURE) - 1), "the tab list lost its tab stop")
+
 
 class RuleTests(unittest.TestCase):
     def test_a_switch_recolours_in_about_200ms_and_reduced_motion_stops_it(self) -> None:
@@ -189,15 +242,104 @@ class RuleTests(unittest.TestCase):
             self.assertIn(sel, reduced)
 
 
+TOKENS = Path(__file__).resolve().parents[4] / "docs" / "design" / "UI" / "design-system" / "tokens.css"
+CONTRAST_COLOURS = ["#808080", "#73785f", "#ffff00", "#0000ff"]
+
+
+def ink_on(hex_: str) -> str:
+    """The page's ink rule: white unless black has the higher contrast."""
+    return "#ffffff" if ratio(hex_, "#ffffff") >= ratio(hex_, "#000000") else "#000000"
+
+
+def over(top: str, share: float, under: str) -> str:
+    """``top`` at ``share`` opacity composited over the opaque ``under`` (sRGB)."""
+    return "#" + "".join(f"{round(int(top[i:i + 2], 16) * share + int(under[i:i + 2], 16) * (1 - share)):02x}" for i in (1, 3, 5))
+
+
+class ContrastTests(unittest.TestCase):
+    """#12453: every glyph in bar 1 and in a tab, against the background actually painted behind it."""
+
+    style = PAGE.read_text(encoding="utf-8").split("<style>", 1)[1].split("</style>", 1)[0]
+
+    def rule(self, sel: str) -> str:
+        m = re.search(r"(?:^|\n)" + re.escape(sel) + r" \{([^}]*)\}", self.style)
+        self.assertIsNotNone(m, sel)
+        return m.group(1)
+
+    def decl(self, sel: str, prop: str) -> str | None:
+        m = re.search(r"(?:^|;)\s*" + prop + r":\s*([^;]+)", self.rule(sel))
+        return m.group(1).strip() if m else None
+
+    def paint(self, value: str | None, under: str, env: dict[str, str]) -> str:
+        """The colour a background declaration leaves on screen over ``under``."""
+        if value is None or value in ("none", "transparent"):
+            return under
+        if m := re.fullmatch(r"var\((--[\w-]+)\)", value):
+            return env[m.group(1)]
+        m = re.fullmatch(r"color-mix\(in srgb, (currentColor|var\(--[\w-]+\)) (\d+)%, transparent\)", value)
+        self.assertIsNotNone(m, f"unknown background {value!r}")
+        top = env["currentColor"] if m.group(1) == "currentColor" else env[m.group(1)[4:-1]]
+        return over(top, int(m.group(2)) / 100, under)
+
+    def ink(self, sel: str, inherited: str, env: dict[str, str]) -> str:
+        value = self.decl(sel, "color")
+        return inherited if value in (None, "inherit") else self.paint(value, inherited, env)
+
+    def theme(self, dark: bool) -> dict[str, str]:
+        css = TOKENS.read_text(encoding="utf-8")
+        block = css.split("[data-theme='dark']", 1)[1] if dark else css.split(":root {", 1)[1]
+        return {k: v.strip() for k, v in css_vars(block.split("}", 1)[0]).items() if k in ("--trusty-card-bg", "--trusty-text-primary")}
+
+    def glyphs(self, colour: str, dark: bool) -> dict[str, float]:
+        ink = ink_on(colour)
+        env = {"--ta-color": colour, "--ta-ink": ink, "--tab-color": colour, "--tab-ink": ink, **self.theme(dark)}
+        bar = self.paint(self.decl("#assistant-bar", "background"), "#000000", env)
+        bar_ink = self.ink("#assistant-bar", "#000000", env)
+        out = {"bar name": ratio(bar_ink, bar)}
+        icon_ink = self.ink("#ab-current .ab-icon", bar_ink, {**env, "currentColor": bar_ink})
+        out["bar icon"] = ratio(icon_ink, self.paint(self.decl("#ab-current .ab-icon", "background"), bar, {**env, "currentColor": bar_ink}))
+        tab_ink = self.ink(".ab-tab", bar_ink, env)
+        rest = self.paint(self.decl(".ab-tab", "background"), bar, {**env, "currentColor": tab_ink})
+        out["tab label, rest"] = ratio(tab_ink, rest)
+        for state, sel in (("hover", ".ab-tab:hover"), ("focus", ".ab-tab:focus-visible")):
+            ink_s = self.ink(sel, tab_ink, {**env, "currentColor": tab_ink})
+            out[f"tab label, {state}"] = ratio(ink_s, self.paint(self.decl(sel, "background"), rest, {**env, "currentColor": ink_s}))
+        sel_rule = '.ab-tab[aria-selected="true"]'
+        sel_ink = self.ink(sel_rule, tab_ink, env)
+        sel_bg = self.paint(self.decl(sel_rule, "background"), rest, env)
+        out["tab label, selected"] = ratio(sel_ink, sel_bg)
+        # hover on the selected tab: the later of the two rules sets the background (same specificity)
+        hover_later = self.style.index(".ab-tab:hover {") > self.style.index(sel_rule + " {")
+        hover_sel = self.paint(self.decl(".ab-tab:hover", "background"), sel_bg, {**env, "currentColor": sel_ink}) if hover_later else sel_bg
+        out["tab label, selected hover"] = ratio(sel_ink, hover_sel)
+        tab_icon_bg = self.paint(self.decl(".ab-tab .ab-icon", "background"), rest, env)
+        out["tab icon"] = ratio(self.ink(".ab-tab .ab-icon", tab_ink, env), tab_icon_bg)
+        return out
+
+    def test_every_bar_and_tab_glyph_has_4_5_to_1_on_its_painted_background(self) -> None:
+        table = {}
+        for colour in palette() + CONTRAST_COLOURS:
+            for dark in (False, True):
+                got = self.glyphs(colour, dark)
+                low = min(got, key=got.get)
+                table[f"{colour} {'dark' if dark else 'light'}"] = f"{got[low]:.2f} ({low})"
+                for glyph, r in got.items():
+                    self.assertGreaterEqual(r, 4.5, f"{colour} {'dark' if dark else 'light'}: {glyph} is {r:.2f}:1")
+        print("\ncontrast minimum:", json.dumps(table), file=sys.stderr)
+
+
 # A stand-in fetch for the frame: five assistants and, for each, one saved thread.
 STUB = r"""
 (function () {
   const A = __ASSISTANTS__, PICK = __PICK__, THEME = __THEME__;
   const para = "The plan for this week keeps the review on Tuesday and moves the release check to Thursday, after the fixture data is refreshed. ";
-  const reply = [para.repeat(6), "Second, the owner asked for the table below; it lists the open items by week.", para.repeat(2)].join("\n\n");
+  // #12453: a code block whose one line is wider than the column; it must keep the full column.
+  const code = "```text\n" + "release-check --fixture refreshed --week 50 ".repeat(8) + "\n```";
+  const reply = [para.repeat(6), "Second, the owner asked for the table below; it lists the open items by week.", code, para.repeat(2)].join("\n\n");
   const thread = (aid) => ({ id: "thr_" + "1".repeat(16), assistant: aid, name: "Week plan for " + aid, name_source: "model",
     project: "notes", project_source: "root", parent: null, created: 1, updated: 2, turn_count: 1 });
-  const turn = { turn_id: "t1", at: "09:00", text: "What is on this week, and can you put the open items in a table?", attachments: [],
+  const ask = "What is on this week, and can you put the open items in a table? I would like to see what moved since last week, ".repeat(4);
+  const turn = { turn_id: "t1", at: "09:00", text: ask, attachments: [],
     reply, result: reply, state: "done", worked_ms: 1200, work: [],
     viz: { kind: "table", columns: ["Week", "Open", "Done", "Owner"], rows: [["49", "4", "9", "team"], ["50", "6", "3", "team"], ["51", "2", "1", "team"]], source: "values in this answer" } };
   const json = (body, status) => new Response(JSON.stringify(body), { status: status || 200, headers: { "content-type": "application/json" } });
@@ -207,10 +349,13 @@ STUB = r"""
     if (url === "/api/assistants") return json({ mode: "mock", backend: "fixture", default: A[2].id, assistants: A });
     if ((m = /^\/api\/threads\?assistant=([\w-]+)$/.exec(url))) return json({ threads: [thread(m[1])], assistants: [m[1]], projects: [] });
     if ((m = /^\/api\/assistants\/([\w-]+)\/threads\/thr_/.exec(url))) return json({ ...thread(m[1]), turns: [turn] });
+    if ((m = /^\/api\/assistants\/([\w-]+)\/chat\/turn$/.exec(url))) return json({ turn_id: "s" + Date.now(), attachments: [], thread: thread(m[1]) });
     if (url === "/api/docs/roots") return json({ roots: [] });
     return json({ error: "not in the stand-in" }, 404);
   };
-  window.EventSource = function () { return { addEventListener() {}, close() {} }; };
+  // Each stream is kept so the probe can fire its events (chunk, failure, done, error).
+  window.__streams = [];
+  window.EventSource = function () { this.l = {}; this.addEventListener = (k, f) => { this.l[k] = f; }; this.close = () => {}; window.__streams.push(this); };
   addEventListener("load", () => setTimeout(() => {
     if (THEME) document.documentElement.dataset.theme = THEME;
     if (PICK) document.querySelector('[role="tab"][data-aid="' + PICK + '"]').click();
@@ -219,11 +364,22 @@ STUB = r"""
 """
 
 
-def stubbed_page(base: str, page: str, pick: str = "", theme: str = "") -> str:
-    """The served page with a base URL and the stand-in fetch ahead of its own scripts."""
+PLEX = Path(__file__).resolve().parents[4] / "crates" / "trusty-code-gui" / "ui" / "public" / "fonts" / "ibm-plex-sans-var.woff2"
+PLEX_URL = "url('/design/fonts/ibm-plex-sans-var.woff2')"
+
+
+def stubbed_page(base: str, page: str, pick: str = "", theme: str = "", plex: bool = True) -> str:
+    """The served page with a base URL and the stand-in fetch ahead of its own scripts.
+
+    #12453: a frame cannot load the served font (cross-origin), so ``plex`` inlines IBM Plex Sans as a
+    data URL; the line cap is measured with the page's real text font.
+    """
     assistants = [{"id": a, "name": n, "instructions": "", "answering": 0} for a, n in FIXTURE]
     stub = (STUB.replace("__ASSISTANTS__", json.dumps(assistants)).replace("__PICK__", json.dumps(pick))
             .replace("__THEME__", json.dumps(theme)))
+    if plex:
+        assert PLEX_URL in page, "the page no longer loads IBM Plex Sans from this URL"
+        page = page.replace(PLEX_URL, "url(data:font/woff2;base64," + base64.b64encode(PLEX.read_bytes()).decode("ascii") + ")")
     return page.replace("<head>", f'<head><base href="{base}/"><script>{stub}</script>', 1)
 
 
@@ -231,27 +387,51 @@ WIDTHS = {"w2560": 2560, "w1728": 1728, "w1440": 1440, "w820": 820, "w390": 390}
 PROBE = r"""
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const box = (el) => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height, top: r.top, bottom: r.bottom, left: r.left, right: r.right }; };
-function firstLineChars(p) {
-  const t = p.firstChild, d = p.ownerDocument, r = d.createRange();
+// #12453: characters on each rendered line of el's text (a newline ends a line; a failure line is skipped).
+function lines(el) {
+  const d = el.ownerDocument, r = d.createRange(), w = d.createTreeWalker(el, 4), out = [];
   let n = 0, top = null;
-  for (let i = 0; i < t.length; i++) {
-    r.setStart(t, i); r.setEnd(t, i + 1);
-    const rect = r.getClientRects()[0]; if (!rect) continue;
-    if (top === null) top = rect.top; else if (rect.top > top + 2) break;
-    n = i + 1;
+  for (let t = w.nextNode(); t; t = w.nextNode()) {
+    if (t.parentElement.closest(".failure, .rblock")) continue;
+    for (let i = 0; i < t.length; i++) {
+      if (t.data[i] === "\n") { if (n) out.push(n); n = 0; top = null; continue; }
+      r.setStart(t, i); r.setEnd(t, i + 1);
+      const rect = r.getClientRects()[0]; if (!rect) continue;
+      if (top !== null && rect.top > top + 2) { out.push(n); n = 0; }
+      if (n === 0) top = rect.top;
+      n++;
+    }
   }
-  return n;
+  if (n) out.push(n);
+  return out;
+}
+const PROSE = "The plan for this week keeps the review on Tuesday and moves the release check to Thursday, after the fixture data is refreshed. ".repeat(6);
+// #12453: one real turn through the page's own stream path; the probe fires the stream's events.
+async function stream(id) {
+  const d = document.getElementById(id).contentDocument, w = d.defaultView, $ = (x) => d.getElementById(x);
+  const send = async (q) => { $("text").value = q; $("compose").requestSubmit(); await sleep(300); return w.__streams[w.__streams.length - 1]; };
+  const last = () => [...d.querySelectorAll(".thread:not([hidden]) .ev.assistant .bubble")].pop();
+  const state = () => { const b = last(), s = b.querySelector(":scope > .stream"); return { lines: lines(b), cls: b.parentElement.className,
+    kids: [...b.children].map((c) => c.className), w: s ? s.getBoundingClientRect().width : null, bubble_w: b.getBoundingClientRect().width }; };
+  let es = await send("stream check");
+  es.l.chunk({ data: JSON.stringify({ text: PROSE }) }); await sleep(50);
+  const streaming = state();
+  es.l.failure({ data: JSON.stringify({ error: "backend down" }) }); es.l.done({}); await sleep(300);
+  const failed = state();
+  es = await send("again");
+  es.l.chunk({ data: JSON.stringify({ text: PROSE }) }); es.onerror(); await sleep(300);
+  const closed = state();
+  return { streaming, failed, closed, fail_note: !!d.querySelector(".thread:not([hidden]) .ev.fail") };
 }
 function measure(id) {
   const d = document.getElementById(id).contentDocument, w = d.defaultView, cs = (el) => w.getComputedStyle(el), $ = (x) => d.getElementById(x);
   const bar = $("assistant-bar"), hdr = d.querySelector("header"), th = d.querySelector(".thread:not([hidden])");
   const tabs = [...d.querySelectorAll('#assistant [role="tab"]')];
   const p = th.querySelector(".ev.assistant .bubble > p"), ob = th.querySelector(".ev.owner .bubble"), viz = th.querySelector(".viz");
-  const ch = d.createElement("span"); ch.style.cssText = "position:absolute;visibility:hidden;width:120ch"; p.append(ch);
-  const ch120 = ch.getBoundingClientRect().width; ch.remove();
-  const och = d.createElement("span"); och.style.cssText = "position:absolute;visibility:hidden;width:120ch"; ob.append(och);
-  const och120 = och.getBoundingClientRect().width; och.remove();
+  const ps = [...th.querySelectorAll(".ev.assistant .bubble > p")], code = th.querySelector(".ev.assistant .bubble > .rblock");
   return { inner: w.innerWidth, page_scroll_w: d.documentElement.scrollWidth,
+    font: { plex: d.fonts.check("17px 'IBM Plex Sans'"), faces: [...d.fonts].filter((f) => f.family.includes("Plex Sans")).map((f) => f.status),
+      family: cs(p).fontFamily },
     top_el: (d.elementFromPoint(4, 4) || {}).closest ? !!d.elementFromPoint(4, 4).closest("#assistant-bar") : false,
     bar: box(bar), bar_bg: cs(bar).backgroundColor, bar_ink: cs($("ab-name")).color, bar_icon: $("ab-icon").textContent,
     bar_name: $("ab-name").textContent, bar_transition: cs(bar).transitionDuration,
@@ -261,8 +441,8 @@ function measure(id) {
       label: t.querySelector(".ab-label").textContent, label_w: t.querySelector(".ab-label").getBoundingClientRect().width,
       shadow: cs(t).boxShadow, bg: cs(t).backgroundColor })),
     strip: box($("assistant")), side: parseFloat(cs($("events")).paddingLeft), thread: box(th),
-    para: { box: box(p), max: cs(p).maxWidth, ch120, chars: firstLineChars(p), size: cs(p).fontSize, align: cs(p).textAlign },
-    owner: { box: box(ob), ch120: och120 }, viz: viz ? box(viz) : null, compose: box($("compose-box")),
+    para: { box: box(p), max: cs(p).maxWidth, lines: lines(p), all: ps.flatMap(lines), size: cs(p).fontSize, align: cs(p).textAlign },
+    owner: { box: box(ob), lines: lines(ob) }, code: code ? box(code) : null, viz: viz ? box(viz) : null, compose: box($("compose-box")),
     drawer_inner: box(d.querySelector("#drawer .inner")), drawer_pad: parseFloat(cs(d.querySelector("#drawer .inner")).paddingLeft),
     update_hidden: $("update-bar").hidden, bubble_bg: [cs(p).backgroundColor, cs(p.parentElement).backgroundColor] };
 }
@@ -285,6 +465,7 @@ addEventListener("load", async () => {
   const out = {};
   for (const id of WIDTH_IDS) { try { out[id] = measure(id); } catch (e) { out[id] = { error: String(e) }; } }
   try { out.keys = await keyboard("w1440"); } catch (e) { out.keys = { error: String(e) }; }
+  for (const id of ["w1728", "w2560"]) { try { out["stream_" + id] = await stream(id); } catch (e) { out["stream_" + id] = { error: String(e) }; } }
   document.getElementById("out").textContent = JSON.stringify(out);
 });
 """
@@ -297,11 +478,12 @@ def rgb(hex_: str) -> str:
 @unittest.skipUnless(chrome(), "Chrome is not installed")
 class BarBrowserTests(MockCase):
     got: dict
+    plex = True  # #12453: measure with the page's text font
 
     def setUp(self) -> None:
         super().setUp()
         with urllib.request.urlopen(self.base + "/", timeout=5) as r:
-            page = stubbed_page(self.base, r.read().decode("utf-8"))
+            page = stubbed_page(self.base, r.read().decode("utf-8"), plex=self.plex)
         frames = "".join(f'<iframe id="{k}" style="width:{w}px;height:900px;border:0;display:block" srcdoc="{html.escape(page, quote=True)}"></iframe>'
                          for k, w in WIDTHS.items())
         with tempfile.TemporaryDirectory() as d:
@@ -317,7 +499,9 @@ class BarBrowserTests(MockCase):
         self.got = json.loads(html.unescape(m.group(1)))
         for k in WIDTHS:
             self.assertNotIn("error", self.got[k], f"{k}: {self.got[k].get('error')}")
-        print("\nmeasured:", json.dumps({k: {x: self.got[k][x] for x in ("inner", "side", "thread", "para", "owner")} for k in WIDTHS}), file=sys.stderr)
+        per_line = {k: {"font": self.got[k]["font"]["plex"], "answer": max(self.got[k]["para"]["all"]), "answer_first": self.got[k]["para"]["lines"][0],
+                        "pill": max(self.got[k]["owner"]["lines"]), "pill_first": self.got[k]["owner"]["lines"][0]} for k in WIDTHS}
+        print("\nchars per line:", json.dumps(per_line), file=sys.stderr)
 
     def test_bar_one_is_first_full_width_44px_in_the_assistant_colour(self) -> None:
         uat = palette()[slot("uat")]
@@ -380,16 +564,42 @@ class BarBrowserTests(MockCase):
                 self.assertAlmostEqual(g[part]["w"], g["thread"]["w"], delta=1, msg=f"{k}: {part} is not the column width")
             self.assertAlmostEqual(g["drawer_inner"]["w"] - 2 * g["drawer_pad"], g["thread"]["w"], delta=1, msg=f"{k}: drawer")
 
-    def test_answer_lines_and_the_owner_pill_are_capped_at_120ch(self) -> None:
+    def test_answer_lines_and_the_owner_pill_hold_105_to_120_characters(self) -> None:
+        # #12453: counted characters per rendered line, in IBM Plex Sans; at most 120 everywhere, at least 105
+        # where the cap binds (1728 and 2560 px).
         for k in WIDTHS:
             g = self.got[k]
             p, o, t = g["para"], g["owner"], g["thread"]
+            self.assertTrue(g["font"]["plex"], f"{k}: IBM Plex Sans did not load: {g['font']}")
             self.assertEqual((p["size"], p["align"]), ("17px", "left"), k)
-            self.assertAlmostEqual(p["box"]["w"], min(p["ch120"], t["w"]), delta=1, msg=f"{k}: paragraph width")
             self.assertAlmostEqual(p["box"]["left"], t["left"], delta=0.5, msg=k)
+            self.assertLessEqual(max(p["all"]), 120, f"{k}: an answer line holds {max(p['all'])} characters")
+            self.assertLessEqual(max(o["lines"]), 120, f"{k}: a pill line holds {max(o['lines'])} characters")
             share = 0.92 if g["inner"] <= 640 else 0.85  # the phone rule is unchanged
-            self.assertLessEqual(o["box"]["w"], min(share * t["w"], o["ch120"] + 44) + 1, f"{k}: owner pill too wide")
+            self.assertLessEqual(o["box"]["w"], share * t["w"] + 1, f"{k}: owner pill too wide")
             self.assertAlmostEqual(o["box"]["right"], t["right"], delta=1, msg=f"{k}: owner pill not right-aligned")
+            if g["inner"] >= 1728:
+                self.assertGreaterEqual(p["lines"][0], 105, f"{k}: answer line of {p['lines'][0]} characters")
+                self.assertGreaterEqual(o["lines"][0], 105, f"{k}: pill line of {o['lines'][0]} characters")
+                self.assertGreater(len(o["lines"]), 2, f"{k}: the owner message does not wrap")
+
+    def test_the_cap_holds_while_streaming_and_after_a_failure_and_blocks_keep_the_column(self) -> None:
+        # #12453: streamed text sits in .stream until the turn ends and after a failure; the bubble and a code
+        # block in a rendered reply keep the full column.
+        for k in ("w1728", "w2560"):
+            s, g = self.got["stream_" + k], self.got[k]
+            self.assertNotIn("error", s, f"{k}: {s.get('error')}")
+            self.assertIn("streaming", s["streaming"]["cls"], k)
+            self.assertEqual(s["failed"]["kids"], ["stream", "failure"], f"{k}: the failure event left no failure line")
+            self.assertTrue(s["fail_note"], f"{k}: the closed stream left no failure note")
+            for state in ("streaming", "failed", "closed"):
+                got = s[state]["lines"]
+                self.assertLessEqual(max(got), 120, f"{k} {state}: a line holds {max(got)} characters")
+                self.assertGreaterEqual(got[0], 105, f"{k} {state}: first line of {got[0]} characters")
+                self.assertAlmostEqual(s[state]["w"], g["para"]["box"]["w"], delta=1, msg=f"{k} {state}: streamed text not capped")
+                self.assertAlmostEqual(s[state]["bubble_w"], g["thread"]["w"], delta=1, msg=f"{k} {state}: the bubble is capped")
+            self.assertIsNotNone(g["code"], f"{k}: no code block in the reply")
+            self.assertAlmostEqual(g["code"]["w"], g["thread"]["w"], delta=1, msg=f"{k}: the code block is capped")
 
 
 if __name__ == "__main__":

@@ -48,12 +48,13 @@ body { background: var(--trusty-content-bg); color: var(--trusty-text-primary); 
 #assistant-bar { display: flex; align-items: center; gap: var(--trusty-space-3); min-height: 44px; box-sizing: border-box; padding: env(safe-area-inset-top) var(--side) 0; background: var(--ta-color); color: var(--ta-ink); transition: background-color .2s ease, color .2s ease; }
 #ab-current { flex: 0 1 auto; display: flex; align-items: center; gap: var(--trusty-space-2); min-width: 0; }
 .ab-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; font-family: var(--trusty-font); font-size: 15px; font-weight: 700; line-height: 1; }
-#ab-current .ab-icon { background: color-mix(in srgb, currentColor 18%, transparent); }
+/* issue 12453: glyphs in bar 1 sit on the assistant colour itself (a ring, never a tint), so ink keeps its 4.5:1. */
+#ab-current .ab-icon { box-shadow: inset 0 0 0 1.5px currentColor; }
 #ab-name { font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #assistant { flex: 0 1 auto; display: flex; gap: var(--trusty-space-1); min-width: 0; margin-left: auto; padding: 4px 2px; overflow-x: auto; scrollbar-width: none; }
 .ab-tab { --tab-color: var(--trusty-surface-raised); --tab-ink: var(--trusty-text-primary); all: unset; position: relative; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 4px; border-radius: var(--trusty-radius-lg); color: inherit; font-family: var(--trusty-font); font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: box-shadow .2s ease; }
 .ab-tab .ab-icon { width: 26px; height: 26px; font-size: 13px; background: var(--tab-color); color: var(--tab-ink); box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent); }
-.ab-tab:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+.ab-tab:hover { box-shadow: 0 0 0 1px currentColor; }
 /* The selected tab is a card-coloured chip with the mark: a 3 px underline in the assistant's colour. */
 .ab-tab[aria-selected="true"] { background: var(--trusty-card-bg); color: var(--trusty-text-primary); font-weight: 700; box-shadow: inset 0 -3px 0 var(--ta-color), 0 0 0 1px var(--ta-ink); }
 .ab-tab:focus-visible { outline: 2px solid var(--ta-ink); outline-offset: 2px; }
@@ -83,10 +84,16 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .ev .meta { font-size: 12px; color: var(--trusty-text-muted); margin-bottom: 2px; }
 .bubble { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev.owner { margin: 0 0 24px auto; max-width: 85%; align-items: flex-end; }
-/* issue 12453 (MB183c): the widest line is 120 characters, for answer prose and the owner's pill alike. */
-.ev.owner .bubble { max-width: 120ch; padding: 14px 22px; border-radius: 22px; background: var(--trusty-surface-raised); font-size: 17px; line-height: 1.45; }
+/* issue 12453 (MB183c): the widest line is 120 characters of English prose, for answer prose and the owner's
+   pill alike. --line is calibrated in em, not ch (`ch` is the width of "0", wider than an average prose
+   character): IBM Plex Sans and the system-ui fallback both average about 0.45em per prose character (README,
+   "Reading layout"). The pill adds its 44 px of padding (border-box). Streamed text sits in .stream until the
+   turn ends, and stays there after a failure; a rendered reply caps its paragraphs. The bubble is never
+   capped, so code, link and request blocks keep the full column. */
+:root { --line: 52em; }
+.ev.owner .bubble { max-width: calc(var(--line) + 44px); padding: 14px 22px; border-radius: 22px; background: var(--trusty-surface-raised); font-size: 17px; line-height: 1.45; }
 .ev.assistant .bubble { font-size: 17px; line-height: 1.6; }
-.ev.assistant .bubble > p { max-width: 120ch; text-align: left; }
+.ev.assistant .bubble > p, .ev.assistant .bubble > .stream { max-width: var(--line); text-align: left; }
 .bubble p { margin: 0 0 0.9em; }
 .bubble p:last-child { margin-bottom: 0; }
 .pending-block { margin: 0.9em 0 0; font-family: var(--trusty-mono); font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; }
@@ -123,7 +130,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .rq-values dt { color: var(--trusty-text-muted); font-size: 13px; }
 .rq-values dd { margin: 0 0 var(--trusty-space-1); white-space: pre-wrap; }
 .wait-badge { display: inline-block; margin-left: var(--trusty-space-1); padding: 0 6px; border-radius: var(--trusty-radius-sm); background: var(--trusty-accent-soft); color: var(--trusty-text-primary); font-family: var(--trusty-font); font-size: 11px; font-weight: 600; }
-.ev.assistant.streaming .bubble::after { content: "\258D"; animation: blink 1s steps(1) infinite; color: var(--trusty-text-muted); }
+.ev.assistant.streaming .bubble:not(:has(> .stream))::after, .ev.assistant.streaming .bubble > .stream::after { content: "\258D"; animation: blink 1s steps(1) infinite; color: var(--trusty-text-muted); }
 @keyframes blink { 50% { opacity: 0; } }
 /* issue 12453: copy, branch and clip as icons under each message, then the time. */
 .actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; color: var(--trusty-text-muted); }
@@ -1171,7 +1178,17 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       t.tab.setAttribute("aria-selected", on ? "true" : "false"); t.tab.tabIndex = on ? 0 : -1;
     });
     const v = current && views.get(current);
-    if (!v || !v.tab) return;
+    if (!current) return;
+    if (!v || !v.tab) {
+      // #12453: an assistant missing from the list (a thread of one registered later) gets a neutral bar 1
+      // carrying its id; it never keeps the previous assistant's look, and the first tab stays reachable.
+      $("chrome").style.cssText = "";
+      $("ab-icon").textContent = "?"; $("ab-name").textContent = current;
+      $("events").setAttribute("aria-labelledby", "ab-name");
+      const first = [...views.values()].find((x) => x.tab);
+      if (first) first.tab.tab.tabIndex = 0;
+      return;
+    }
     paintLook($("chrome"), v.look, "ta");
     $("ab-icon").textContent = v.look.icon; $("ab-name").textContent = v.info.name;
     $("events").setAttribute("aria-labelledby", v.tab.tab.id);
@@ -1647,10 +1664,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const actState = () => owner().activity && owner().activity.state;
     es.onopen = () => { opened = true; if (actState() === "waiting") act("working"); }; // #12453: the server claimed the turn before this
     const chunks = [], segment = []; // segment: this turn's text since its last tool step
+    let prose = null; // #12453: streamed text goes in .stream, which carries the 120-character line cap
     es.addEventListener("chunk", (e) => {
       if (actState() !== "replying") act("replying");
       const node = document.createTextNode(JSON.parse(e.data).text);
-      chunks.push(node); segment.push(node); bubble.append(node); scrollEnd(owner().thread);
+      if (!prose) { prose = el("div", "stream"); bubble.append(prose); }
+      chunks.push(node); segment.push(node); prose.append(node); scrollEnd(owner().thread);
     });
     // The viz comes after the text as its own event. It is drawn on a later task into this
     // turn's own entry (ev, in the turn owner's thread) and never holds Send or Attach.
@@ -1672,7 +1691,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (st === "running") {
         const said = segment.map((n) => n.textContent).join("");
         if (said.trim()) addStep(turnView, said);
-        segment.length = 0; bubble.replaceChildren();
+        segment.length = 0; bubble.replaceChildren(); prose = null;
         turnView.tools += 1; toolStart = Date.now();
         marker = addStep(turnView, "Tool step " + turnView.tools + " \u00b7 running (content hidden)");
         act("working", "working · tool step (content hidden)");
