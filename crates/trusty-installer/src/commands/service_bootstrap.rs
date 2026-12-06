@@ -309,6 +309,11 @@ pub trait ServiceEnv {
     /// `launchctl`, independent of the component binary's own load logic
     /// (#3836 defensive fallback).
     fn bootstrap_fallback(&self, binary: &str) -> anyhow::Result<()>;
+    /// #12849: clear launchd's disabled override for the member's label
+    /// (`launchctl enable gui/<uid>/<label>`). A disabled label is not loaded
+    /// at login and `launchctl bootstrap` refuses it. `Err` carries launchctl's
+    /// stderr. No default: a fake must never reach the real `launchctl`.
+    fn enable(&self, binary: &str) -> anyhow::Result<()>;
     /// #4470: may this member be bootstrapped, or does a process launchd does
     /// not supervise already hold its port? `Err` carries the operator-facing
     /// refusal.
@@ -731,6 +736,25 @@ impl ServiceEnv for RealServiceEnv {
         {
             let _ = binary;
             Vec::new()
+        }
+    }
+
+    fn enable(&self, binary: &str) -> anyhow::Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            let target = format!(
+                "gui/{}/{}",
+                trusty_common::launchd::current_uid(),
+                super::plist_label::plist_label_for(binary)
+            );
+            let mut cmd = std::process::Command::new("launchctl");
+            cmd.args(["enable", &target]);
+            run_captured(cmd, &format!("`launchctl enable {target}`"))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = binary;
+            anyhow::bail!("launchd is macOS-only")
         }
     }
 
