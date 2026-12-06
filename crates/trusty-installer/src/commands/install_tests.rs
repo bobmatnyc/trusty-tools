@@ -2032,6 +2032,51 @@ fn a_real_tm_deployment_gap_is_never_reported_clean_12488() {
     );
 }
 
+/// Why (#12893): a fresh Linux install ended `run tm validate --repair`, which
+/// names neither the placed `tm` nor the directory the check ran in.
+/// What: `tm validate` answers a gap; every recorded `tm` call is the check or
+/// an earlier step, none carries `--repair`, and the finding and the footer
+/// both carry [`repair_command`] for the placed `tm` and the working directory.
+/// Test: This is the test.
+#[test]
+fn a_tm_deployment_gap_names_the_exact_repair_and_never_runs_it_12893() {
+    use crate::commands::agent_skill_step::repair_command;
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let runner = FakeRunner::by_program(|_, args| {
+        Ok(if args.first() == Some(&"validate") {
+            real_gap_validate()
+        } else {
+            tm_ok()
+        })
+    });
+    let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true)
+        .finish_deployment(&[], false, &clean_binaries);
+    let tm = dir.path().join("tm");
+    let calls = runner.calls();
+    let args: Vec<String> = calls.iter().flat_map(|(_, a)| a.clone()).collect();
+    assert!(!args.contains(&"--repair".to_owned()), "{calls:?}");
+    assert_eq!(
+        calls.last(),
+        Some(&(tm.clone(), vec!["validate".to_owned()]))
+    );
+    let cwd = std::env::current_dir().expect("cwd");
+    let exact = repair_command(&tm, &cwd);
+    let finding = report.tm_deployment.as_ref().expect("a gap is a finding");
+    assert!(finding.detail.contains(&format!("`{exact}`")), "{finding:?}");
+    let lines = install_report::summary_lines(&report);
+    assert!(lines.errors.iter().any(|l| l.contains(&exact)), "{lines:?}");
+    assert_eq!(report.exit_code(), 2);
+    assert_eq!(
+        repair_command(
+            std::path::Path::new("/opt/my bin/tm"),
+            std::path::Path::new("/home/a'b")
+        ),
+        r"'/opt/my bin/tm' validate --path '/home/a'\''b' --repair"
+    );
+}
+
 /// Why: #12488 Fail-Open Check — `clean` must mean tm's deployment check ran
 /// and passed, never that it was skipped or could not answer.
 /// What: a `tm validate` that cannot run, then a `tm install` that failed so

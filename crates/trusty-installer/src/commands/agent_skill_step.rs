@@ -143,10 +143,12 @@ pub fn run_after_content(
 /// following `tm doctor` in the same shell checks. Exit 1 is
 /// [`DriftKind::TmDeploymentIncomplete`] listing each gap; any other failure
 /// to answer is [`DriftKind::TmDeploymentUnverified`]. Both name
-/// [`VALIDATE_REMEDY`]. Only an exit 0 is a pass.
+/// [`VALIDATE_REMEDY`] and, #12893, the exact [`repair_command`] for tctl's
+/// working directory; tctl never runs the repair. Only an exit 0 is a pass.
 /// Test: `a_real_tm_deployment_gap_is_never_reported_clean_12488`,
 /// `an_unchecked_tm_deployment_is_never_reported_clean_12488`,
-/// `a_fresh_home_tm_deployment_keeps_the_install_clean_12488`.
+/// `a_fresh_home_tm_deployment_keeps_the_install_clean_12488`,
+/// `a_tm_deployment_gap_names_the_exact_repair_and_never_runs_it_12893`.
 pub fn check_tm_deployment(
     placed: &[(String, PathBuf)],
     deploy: Option<&ContentStepOutcome>,
@@ -173,12 +175,21 @@ pub fn check_tm_deployment(
     let command = format!("{} {}", tm.display(), VALIDATE_ARGS.join(" "));
     let narr = narrator(json);
     let _ = narr.info(&format!("checking tm's deployment: {command}"));
+    // #12893: name the exact repair to paste; the installer never runs it.
+    let remedy = match std::env::current_dir() {
+        Ok(dir) => format!(
+            "`{VALIDATE_REMEDY}` for {}: `{}`",
+            dir.display(),
+            repair_command(&tm, &dir)
+        ),
+        Err(_) => format!("`{VALIDATE_REMEDY}` in the directory you ran tctl from"),
+    };
     let found = match runner.run(&tm, &VALIDATE_ARGS) {
         Ok(out) if out.success => None,
         Ok(out) if out.code == Some(1) => Some(finding(
             DriftKind::TmDeploymentIncomplete,
             format!(
-                "`{command}` found the deployment incomplete: {}; run `{VALIDATE_REMEDY}`",
+                "`{command}` found the deployment incomplete: {}; run {remedy}",
                 gaps(&out)
             ),
         )),
@@ -189,14 +200,14 @@ pub fn check_tm_deployment(
             Some(finding(
                 DriftKind::TmDeploymentUnverified,
                 format!(
-                    "`{command}` exited with {code}: {}; run `{VALIDATE_REMEDY}`",
+                    "`{command}` exited with {code}: {}; run {remedy}",
                     gaps(&out)
                 ),
             ))
         }
         Err(e) => Some(finding(
             DriftKind::TmDeploymentUnverified,
-            format!("could not run `{command}`: {e}; run `{VALIDATE_REMEDY}`"),
+            format!("could not run `{command}`: {e}; run {remedy}"),
         )),
     };
     match &found {
@@ -208,6 +219,33 @@ pub fn check_tm_deployment(
         }
     }
     found
+}
+
+/// The repair a user can paste after a failed deployment check (#12893).
+///
+/// Why: the check runs `tm validate` in tctl's working directory, so a bare
+/// `tm validate --repair` run from another shell or directory repairs the
+/// wrong workspace, or runs a different `tm` from PATH.
+/// What: the placed `tm`, then `validate --path <dir> --repair`; each path is
+/// one shell word, single-quoted when it holds anything but safe characters.
+/// Test: `a_tm_deployment_gap_names_the_exact_repair_and_never_runs_it_12893`.
+pub(crate) fn repair_command(tm: &Path, dir: &Path) -> String {
+    format!(
+        "{} validate --path {} --repair",
+        shell_word(&tm.display().to_string()),
+        shell_word(&dir.display().to_string())
+    )
+}
+
+/// `word` as one POSIX shell word: bare when every character is safe, else
+/// single-quoted with each `'` written as `'\''`.
+fn shell_word(word: &str) -> String {
+    let safe = |c: char| c.is_ascii_alphanumeric() || "/._-+=:@%,".contains(c);
+    if !word.is_empty() && word.chars().all(safe) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
 }
 
 /// The `  - <gap>` lines `tm validate` printed, joined; else its last line.
