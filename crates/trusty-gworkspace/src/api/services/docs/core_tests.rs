@@ -36,7 +36,7 @@ async fn posts(server: &MockServer) -> Vec<Value> {
         .await
         .expect("request recording is on")
         .iter()
-        .filter(|r| r.method.to_string() == "POST")
+        .filter(|r| r.method == "POST")
         .map(|r| serde_json::from_slice(&r.body).unwrap_or(Value::Null))
         .collect()
 }
