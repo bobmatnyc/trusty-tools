@@ -108,7 +108,11 @@ pub fn install_archive_plist_for(
     let tm = tm_path
         .to_str()
         .context("tm binary path is not valid UTF-8")?;
-    let log_dir = target.home.join(".trusty-mpm").join("logs");
+    // #12739: matches the template's `__HOME__/.trusty-mpm/logs`, as `fill_template` does.
+    let log_dir = target
+        .home
+        .join(trusty_common::install_paths::MPM_DIR_NAME)
+        .join("logs");
     let plist_path = archive_plist_path(&target.home);
     std::fs::create_dir_all(&log_dir)
         .with_context(|| format!("creating log directory {}", log_dir.display()))?;

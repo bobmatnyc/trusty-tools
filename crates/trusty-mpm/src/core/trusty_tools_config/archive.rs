@@ -82,13 +82,15 @@ pub struct ResolvedArchive {
 pub enum ArchiveConfigError {
     /// No `archive.bucket`.
     #[error(
-        "archive.bucket is not set in ~/.trusty-tools/trusty-mpm/config.yaml; \
+        "archive.bucket is not set in trusty-mpm's config.yaml \
+         (`<config dir>/.trusty-tools/trusty-mpm/config.yaml`); \
          `tm archive run` has nowhere to upload"
     )]
     MissingBucket,
     /// No `archive.aws_profile`.
     #[error(
-        "archive.aws_profile is not set in ~/.trusty-tools/trusty-mpm/config.yaml; \
+        "archive.aws_profile is not set in trusty-mpm's config.yaml \
+         (`<config dir>/.trusty-tools/trusty-mpm/config.yaml`); \
          `tm archive run` signs only with a named profile"
     )]
     MissingProfile,
