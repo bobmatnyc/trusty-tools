@@ -339,8 +339,16 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   lines split paragraphs, `**bold**` is bold, and a bare http(s) URL, or an
   editor link `/docs?file=<path>` at a word start (#12832), is a
   new-tab link; anything else stays literal text (DOM only, no HTML
-  strings). Under each answer: copy (browser clipboard, no request),
-  branch, clip, then the time. The owner's message is a grey pill.
+  strings). A closed ```` ``` ```` fence is a code block labelled with its
+  language (`[\w+-]{1,20}`, else `code`); a paragraph that is one absolute
+  path or one command line is a `path` or `command` block, and any line
+  that is one bare URL is a `link` block, splitting its paragraph around it
+  (#12453). A command line starts with `$ ` and a command word, with `./`,
+  or with a tool name followed by one argument or by a flag, path, `=` or
+  `.` argument; a tool name followed by plain words stays prose. A block has a wrap toggle (off for code, on for the rest)
+  and a copy button that puts the exact original string on the clipboard.
+  An unclosed fence stays plain text. Under each answer: copy (browser
+  clipboard, no request), branch, clip, then the time. The owner's message is a grey pill.
   At 820 px and below the side padding is 48 px; at 640 px and below, 16 px. Live mode has no tool steps or produced files: its fold reads
   "No tool steps reported".
 
@@ -553,7 +561,8 @@ pastes at it, opens and closes the drawer over a scrolled chat, and
 measures the reading layout (top bar, More menu and Esc, answer, owner
 pill, composer pill, spacing); `test_reply_render.py` runs the page under
 Node for the reply renderer (paragraphs, bold, links, script-like text kept
-as text) and the copy, branch and clip icons; `test_drawer.py`
+as text, reply blocks with their label, wrap toggle and exact copy) and the
+copy, branch and clip icons; `test_drawer.py`
 covers brief links per assistant, brief persistence and the tasks route
 against a stub console; `test_drawer_client.py` runs the page script under
 Node for the drawer, the tasks panel states and the turn activity, driven by
@@ -641,6 +650,7 @@ the files are written only. No route serves it.
 | Brief text | fixture: a fixed template over the selected text; no model |
 | Share previews (Slack, Google Docs, Notion) and destination labels | fixture: preview only, nothing sent, posted or created; no connector credential read |
 | Copy-to-clipboard of a preview | real, client-side only; `copy_text` tested headless, the clipboard step untested in a real browser |
+| Copy of a reply block (code, path, command, link) | real, client-side only; the string handed to the clipboard tested headless against a stubbed clipboard, the clipboard step untested in a real browser |
 | Assistant | live mode: real (`uat`, local Ollama model, read-only tools); mock mode: absent |
 | Assistant list, live mode | real: the console's `GET /api/console/assistants`; a turn on an instance whose ask daemon is not running shows the console's failure; the live check asked `uat` only |
 | Instructions label | a label naming the instance's own `instructions.md`; the file is not read |
