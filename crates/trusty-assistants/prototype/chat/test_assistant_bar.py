@@ -180,10 +180,10 @@ class LookTests(unittest.TestCase):
         self.assertEqual(again["load"]["tabs"], tabs, "the same id must get the same look on every load")
 
     def test_a_valid_look_is_used_and_a_hostile_one_falls_back(self) -> None:
-        got = run_node(self.fixture(fox={"icon": "\U0001F98A", "color": "#00AA88"}, two={"icon": "Zq", "color": "#ffff00"},
+        got = run_node(self.fixture(fox={"icon": "\N{FOX FACE}", "color": "#00AA88"}, two={"icon": "Zq", "color": "#ffff00"},
                                     bad={"icon": HOSTILE_ICON, "color": HOSTILE_COLOR}, long={"icon": "abc", "color": "#12345"}))
         tabs = {t["aid"]: t for t in got["load"]["tabs"]}
-        self.assertEqual((tabs["fox"]["icon"], css_vars(tabs["fox"]["css"])["--tab-color"]), ("\U0001F98A", "#00aa88"))
+        self.assertEqual((tabs["fox"]["icon"], css_vars(tabs["fox"]["css"])["--tab-color"]), ("\N{FOX FACE}", "#00aa88"))
         self.assertEqual((tabs["two"]["icon"], css_vars(tabs["two"]["css"])["--tab-color"]), ("Zq", "#ffff00"))
         pal = palette()
         self.assertEqual((tabs["bad"]["icon"], css_vars(tabs["bad"]["css"])["--tab-color"]), ("B", pal[slot("bad")]))
