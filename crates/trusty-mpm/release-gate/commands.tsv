@@ -75,7 +75,7 @@ manager digest	SKIP	-	-	-	-	-	calls an inference provider (needs key, outward); 
 manager chat	SKIP	-	-	-	-	-	LLM turn, needs a provider key
 manager route	SKIP	-	-	-	-	-	advisory route via LLM (needs a provider key); not verified to have a no-LLM path
 events	SANDBOX	$H	events	-	0	-	D
-doctor	SANDBOX	$H	doctor	-	1	one or more doctor checks failed	pinned 1: #12475 an empty sandbox HOME has no installed content, so the agents, skills, skill_source and deployment rows are ❌ (and memory/search, no daemons); any FAIL row exits non-zero. runs read-only `launchctl list`; `--network` row spawns gcloud, never use
+doctor	SANDBOX	$H	doctor	-	1	2 deployment gap(s) found: agent ownership manifest (.trusty-mpm-manifest.json) is missing; skill ownership manifest (.trusty-mpm-skills-manifest.json) is missing	pinned 1: #12475 the sandbox HOME has no `tm install`, so doctor prints ❌ on agents, skills, skill_source and deployment (and memory, search, auto_memory: no daemons); any ❌ exits non-zero. Pinned to the deployment row message, which only the missing manifests print. runs read-only `launchctl list`; `--network` row spawns gcloud, never use
 validate	SAFE	$H	validate --path $H/ws	-	0	no gaps found	pinned 0: #12488 `tm validate` exits 0 when a project has no launch record yet (CHANGELOG 1.16.0 entry). local diff engine
 hooks clean	SAFE	$H/proj	hooks clean	-	0	-	edits only project .claude/settings*.json in cwd
 agent list	SAFE	$H	agent list --json	-	0	-	after install
