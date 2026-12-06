@@ -77,11 +77,11 @@ async fn manage_calendars_at(client: &BaseClient, args: Value, base: &str) -> Re
 /// CRUD over events within a calendar.
 /// Why: Single tool surfaces every event CRUD path so the model dispatches by `action`.
 /// What: Routes `list|get|insert|update|delete` to the Calendar v3 `/events` endpoints.
-/// `update` takes an optional `send_updates` (`all`, `externalOnly`, `none`),
-/// sent as the `sendUpdates` query; without it the request is unchanged.
+/// `update` takes an optional `send_updates`, whose only accepted value is
+/// `none`, sent as `sendUpdates=none`; without it the request is unchanged.
 /// Test: `event_update_with_send_updates_none_asks_google_to_notify_nobody`,
 /// `event_update_without_send_updates_sends_no_query`,
-/// `event_update_with_an_unknown_send_updates_is_refused_without_a_request`;
+/// `event_update_with_any_send_updates_but_none_is_refused_without_a_request`;
 /// the other actions live only.
 pub async fn manage_events(client: &BaseClient, args: Value) -> Result<Value> {
     manage_events_at(client, args, CALENDAR_API_BASE).await
@@ -91,22 +91,16 @@ pub async fn manage_events(client: &BaseClient, args: Value) -> Result<Value> {
 ///
 /// Why: #12453 — a caller that must reach no other person asks Google to
 /// send no notice; every other caller keeps Google's default.
-/// What: absent or `null` is `None`; `all`, `externalOnly` and `none` pass
-/// through; any other value is an error, before any request.
+/// What: absent or `null` is `None`; the string `none` passes through; any
+/// other value is an error, before any request.
 /// Test: `event_update_with_send_updates_none_asks_google_to_notify_nobody`,
-/// `event_update_with_an_unknown_send_updates_is_refused_without_a_request`.
+/// `event_update_with_any_send_updates_but_none_is_refused_without_a_request`.
 fn send_updates(args: &Value) -> Result<Option<&'static str>> {
     match args.get("send_updates") {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(mode)) => match mode.as_str() {
-            "all" => Ok(Some("all")),
-            "externalOnly" => Ok(Some("externalOnly")),
-            "none" => Ok(Some("none")),
-            other => Err(anyhow!(
-                "send_updates must be all, externalOnly or none, not {other}"
-            )),
-        },
-        Some(_) => Err(anyhow!("send_updates must be a string")),
+        // #12453: only none, so no notice reaches another person
+        Some(Value::String(mode)) if mode == "none" => Ok(Some("none")),
+        Some(other) => Err(anyhow!("send_updates accepts only \"none\", not {other}")),
     }
 }
 
@@ -626,14 +620,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn event_update_with_an_unknown_send_updates_is_refused_without_a_request() {
+    async fn event_update_with_any_send_updates_but_none_is_refused_without_a_request() {
         let server = MockServer::start().await;
+        // `expect(0)`: the server fails the test on drop if any value got through.
         mount_patch(&server, EVENT_PATH, None, 0).await;
-        let extra = json!({ "start_time": START, "send_updates": "everyone" });
-        let msg = update_event(&server, extra)
-            .await
-            .expect_err("an unknown send_updates is refused")
-            .to_string();
-        assert!(msg.contains("send_updates"), "{msg}");
+        let refused = [
+            json!("all"),
+            json!("externalOnly"),
+            json!(""),
+            json!("None"),
+            json!("everyone"),
+            json!(1),
+        ];
+        for value in refused {
+            let extra = json!({ "start_time": START, "send_updates": value });
+            let msg = update_event(&server, extra)
+                .await
+                .expect_err("only send_updates none is accepted")
+                .to_string();
+            assert!(
+                msg.contains("send_updates") && msg.contains("only \"none\""),
+                "{value}: {msg}"
+            );
+        }
     }
 }
