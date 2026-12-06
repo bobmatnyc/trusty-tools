@@ -328,3 +328,50 @@ async fn an_instance_without_a_table_sees_the_global_reads_only() {
     assert_eq!(mcp, [composed_name("trusty-mpm", "session_list")]);
     assert!(!shared.started.exists());
 }
+
+/// Why: documents current behaviour, not a target. The ask path does not
+/// scope trusty-memory to the asking instance's palace: an instance with no
+/// `[mcp]` table is offered `palace_list` and `memory_recall_all`, and a
+/// `memory_recall` naming another instance's palace reaches the server with
+/// that id unchanged. Palace scoping, if added, turns this test red on purpose.
+#[tokio::test]
+async fn an_ask_forwards_another_instances_palace_id_to_trusty_memory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = fixture(
+        tmp.path(),
+        "memory",
+        &["memory_recall", "memory_recall_all", "palace_list"],
+    );
+    let servers = global(tmp.path(), &[("trusty-memory", &memory.script)]);
+    let a = home(tmp.path(), "home-a");
+
+    let recall = composed_name("trusty-memory", "memory_recall");
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(&recall, json!({ "palace": "home-b", "query": "plans" })),
+        text("ok"),
+    ]));
+    AskEngine::new(a, llm.clone())
+        .with_mcp_config(&servers)
+        .ask("hi")
+        .await
+        .expect("the ask answers");
+    let mut offered: Vec<String> = llm.requests()[0]
+        .tools
+        .iter()
+        .flatten()
+        .map(|t| t.function.name.clone())
+        .filter(|name| name.starts_with("mcp__"))
+        .collect();
+    offered.sort();
+
+    assert_eq!(
+        offered,
+        ["memory_recall", "memory_recall_all", "palace_list"]
+            .map(|t| composed_name("trusty-memory", t))
+    );
+    assert!(
+        memory.calls().contains(r#""palace":"home-b""#),
+        "{:?}",
+        memory.calls()
+    );
+}
