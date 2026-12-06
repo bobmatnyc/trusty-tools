@@ -70,6 +70,8 @@ pub mod mcp_scope;
 // #12832: query terms and document titles over the OKG.
 pub mod okg_docs;
 pub mod okg_search;
+// #12453: gated owner-event reschedule; unwired until the owner names the scope.
+pub mod owner_event;
 // #12453: a typed yes in the same thread is the write-approval source.
 pub mod owner_turns;
 // #12453 M10: the approval-gated handoff tool.
