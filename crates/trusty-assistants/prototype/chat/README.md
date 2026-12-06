@@ -484,6 +484,15 @@ is cancelled), the assistant never read the answer: the request goes back to
 `open`, exactly as it was before the answer (no `values`, `answer_turn` or
 `answered_at`), and the owner can answer again.
 
+The same holds after a chat server restart. A turn still saved `open` at
+start can never stream, because the turn table lives in memory, so the
+server saves it `interrupted` and reopens the request its answer was for. A
+thread file with no `open` turn is not rewritten. If that save fails, the
+server still starts, logs `threads: thread <thread id> not saved: <cause>`
+on stderr, and shows the request open; an answer then gets the 500 below
+until the file can be written. Delivery is at least once: if the console
+finished the ask after the chat server stopped, the owner may answer twice.
+
 Refusals change nothing (no turn, the request as it was) and answer
 `{"error": "<reason>"}`:
 

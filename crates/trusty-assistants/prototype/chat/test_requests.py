@@ -13,6 +13,7 @@ Run: ``python3 -m unittest -v test_requests`` from this directory.
 from __future__ import annotations
 
 import copy
+import io
 import json
 import os
 import sys
@@ -333,6 +334,12 @@ class LiveAnswerTests(LiveCase):
         self.assertEqual(len(failures), 1, events)
         self.assertIn("not saved", failures[0])
         self.assertEqual(events[-1][0], "done")
+        folder.chmod(0o700)
+        self.restart()  # the answer turn is still `open` on disk; no process can finish it
+        self.assertEqual(self.turn_of(tid, turn_id)["request"], STORED)
+        self.assertEqual(self.turn_of(tid, d["turn_id"])["state"], "interrupted")
+        self.fake.status = 200
+        self.assertEqual(self.answer(tid, turn_id)[0], 200)
 
 
 class InterruptedAnswerTests(RequestCase):
@@ -346,6 +353,50 @@ class InterruptedAnswerTests(RequestCase):
         self.assertEqual(self.turn_of(tid, d["turn_id"])["state"], "interrupted")
         self.assertEqual(self.turn_of(tid, turn_id)["request"], STORED)
         self.assertEqual(self.listed()[tid]["waiting"], 1)
+
+
+class RestartTests(RequestCase):
+    def test_an_answer_whose_turn_died_in_a_restart_is_open_again(self) -> None:
+        # #12453: the server restarts before the answer streams; no process can finish that turn.
+        tid, turn_id = self.asked()
+        status, d = self.answer(tid, turn_id)
+        self.assertEqual(status, 200, d)
+        self.restart()
+        self.assertEqual(self.turn_of(tid, turn_id)["request"], STORED)
+        self.assertEqual(self.listed()[tid]["waiting"], 1)
+        self.assertEqual(self.turn_of(tid, d["turn_id"])["state"], "interrupted")
+        self.assertEqual(self.answer(tid, turn_id)[0], 200)
+
+    def test_a_done_answer_turn_and_its_request_survive_a_restart_unchanged(self) -> None:
+        tid, turn_id = self.asked()
+        _, d = self.answer(tid, turn_id)
+        self.say("Noted, afternoon it is.")
+        self.assertEqual(self.stream(self.aid, d["turn_id"])[-1][0], "done")
+        path = self.run_dir / self.aid / "threads" / f"{tid}.json"
+        on_disk, before = path.read_bytes(), self.thread(tid)
+        self.restart()
+        self.assertEqual((path.read_bytes(), self.thread(tid)), (on_disk, before))
+        self.assertEqual(self.turn_of(tid, turn_id)["request"]["status"], "answered")
+
+    def test_a_repair_that_cannot_be_saved_still_starts_and_shows_the_request_open(self) -> None:
+        # #12453: the file keeps the dead turn; memory reopens the request, so it is never shown delivered.
+        tid, turn_id = self.asked()
+        self.assertEqual(self.answer(tid, turn_id)[0], 200)
+        folder = self.run_dir / self.aid / "threads"
+        on_disk = (folder / f"{tid}.json").read_bytes()
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        with mock.patch.object(threads.sys, "stderr", new_callable=io.StringIO) as err:
+            self.restart()
+        self.assertIn(f"thread {tid} not saved", err.getvalue())
+        self.assertEqual((folder / f"{tid}.json").read_bytes(), on_disk)
+        self.assertEqual(self.turn_of(tid, turn_id)["request"], STORED)
+        self.assertEqual(self.listed()[tid]["waiting"], 1)
+        status, refused = self.answer(tid, turn_id)
+        self.assertEqual(status, 500, refused)
+        self.assertIn("not saved", refused["error"])
+        folder.chmod(0o700)
+        self.assertEqual(self.answer(tid, turn_id)[0], 200)  # the next write carries the repair
 
 
 class BranchTests(RequestCase):

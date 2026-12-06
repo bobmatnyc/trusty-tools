@@ -20,7 +20,8 @@ root's name by the first root-bearing file (``"root"``), and set by the owner
 automatic one, so a manual choice is never overridden.
 #12453 Part F: a finished turn may hold one ``request`` (``owner_requests.py``);
 answering or dismissing it changes the same thread file, and a summary's
-``waiting`` counts the open ones.
+``waiting`` counts the open ones. A turn still ``open`` at start is saved
+``interrupted`` and its request reopened (``_end_dead_turns``).
 Test: ``test_threads.py``, ``test_requests.py``.
 
 All custom prototype code will be ported to Tauri and Rust.
@@ -147,6 +148,14 @@ def _open_request(item: dict[str, Any], turn_id: Any, request_id: Any) -> dict[s
     return req
 
 
+def _reopen(item: dict[str, Any], turn_id: str) -> None:
+    """#12453 Part F: the request ``turn_id`` answered goes back to its open form; the assistant never read it."""
+    for t in item["turns"]:
+        req = t.get("request") or {}
+        if req.get("status") == "answered" and req.get("answer_turn") == turn_id:
+            t["request"] = {k: req[k] for k in ("id", "question", "fields")} | {"status": "open"}
+
+
 class ThreadStore:
     """One assistant's threads, mirrored to one file each."""
 
@@ -171,8 +180,31 @@ class ThreadStore:
                 sys.stderr.write(f"threads: {path} unreadable ({e}); moved to {bad}\n")
                 os.replace(path, bad)
                 continue
-            out.append(item)
+            out.append(self._end_dead_turns(item))
         return out
+
+    def _end_dead_turns(self, item: dict[str, Any]) -> dict[str, Any]:
+        """#12453 Part F: at start, a turn saved ``open`` is one no process can finish.
+
+        Why: the turn table is in memory, so after a restart an answer turn
+        still ``open`` can never stream, and its request would stay ``answered``.
+        What: each such turn becomes ``interrupted`` and reopens its request
+        (``_reopen``, as ``finish_turn`` does); the thread is then saved. A
+        thread with no ``open`` turn is not rewritten. A failed save is logged
+        and the repair is kept in memory only, so the request still shows open.
+        Test: ``test_requests.RestartTests``.
+        """
+        dead = [t for t in item["turns"] if t.get("state") == "open"]
+        if not dead:
+            return item
+        for t in dead:
+            t["state"] = "interrupted"
+            _reopen(item, t["turn_id"])
+        try:
+            self._save(item)
+        except ThreadError as e:
+            sys.stderr.write(f"threads: {e}; its dead turns are interrupted in memory only\n")
+        return item
 
     def _save(self, item: dict[str, Any]) -> None:
         """Write one thread atomically, then keep it in memory; the caller holds ``_lock``.
@@ -315,10 +347,7 @@ class ThreadStore:
             if name:
                 item["name"], item["name_source"] = name, "model"
             if state != "done":  # #12453 Part F: the assistant never read the answer
-                for t in item["turns"]:
-                    req = t.get("request") or {}
-                    if req.get("status") == "answered" and req.get("answer_turn") == turn_id:
-                        t["request"] = {k: req[k] for k in ("id", "question", "fields")} | {"status": "open"}
+                _reopen(item, turn_id)
             self._save(item)
 
     def dismiss_request(self, tid: Any, turn_id: Any, request_id: Any) -> dict[str, Any]:
