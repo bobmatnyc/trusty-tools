@@ -94,13 +94,36 @@ const bubbleOf = (ev) => ev.children.find((c) => c.className === "bubble");
 const actionsOf = (ev) => ev.children.find((c) => c.className === "actions");
 const out = {};
 (async () => {
-  new Function(code)();
+  // #12453 Part G: expose replyBlock from the page's closure for the DOM-body check.
+  new Function(code.replace(/\}\)\(\);\s*$/, "globalThis.__replyBlock = typeof replyBlock === \"function\" ? replyBlock : null;\n})();\n"))();
   await tick();
   const hist = replies()[0];
   out.history = bubbleOf(hist).children.map(shape);
   out.history_actions = actionsOf(hist).children.map((c) => c.attrs["aria-label"] || c.className + ":" + c.textContent);
   await actionsOf(hist).children[0].onclick(); await tick();
   out.copied = copied.slice();
+  // #12453 Part G: each reply block's label, buttons and body; then wrap twice, then copy after the body is changed.
+  const found = []; walk(bubbleOf(hist), (n) => { if (/\brblock\b/.test(n.className)) found.push(n); });
+  out.hrefs = []; walk(bubbleOf(hist), (n) => { if (n.tagName === "a") out.hrefs.push(n.href); });
+  out.blocks = [];
+  for (const b of found) {
+    const [head, body] = b.children, btns = head.children.slice(1);
+    const rec = { cls: b.className, label: head.children[0].textContent, buttons: btns.map((x) => x.textContent),
+      body_tag: body.tagName, body_text: body.textContent, links: [], wrap: [b.dataset.wrap] };
+    walk(body, (n) => { if (n.tagName === "a") rec.links.push(n.href); });
+    const wrapBtn = btns.find((x) => /\brb-wrap\b/.test(x.className)), copyBtn = btns.find((x) => /\brb-copy\b/.test(x.className));
+    if (wrapBtn) { await wrapBtn.onclick(); rec.wrap.push(b.dataset.wrap); await wrapBtn.onclick(); rec.wrap.push(b.dataset.wrap); }
+    body.textContent = "changed in the DOM";
+    const before = copied.length; if (copyBtn) { await copyBtn.onclick(); await tick(); } rec.copied = copied.slice(before);
+    out.blocks.push(rec);
+  }
+  // #12453 Part G: the same component takes a DOM body (Part F puts a form in it).
+  if (typeof globalThis.__replyBlock === "function") {
+    const form = node("form"); form.append(node("input"));
+    const blk = globalThis.__replyBlock("form", "request", form, {});
+    out.form_block = { cls: blk.className, head: blk.children[0].children.map((c) => c.className),
+      body: blk.children[1].className, holds_form: blk.children[1].children[0] === form };
+  }
   // A live turn: raw while streaming, rendered once the stream ends.
   byId.text.value = "go"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es = sources[sources.length - 1];
@@ -245,6 +268,82 @@ class MarkdownDocsLinkTests(unittest.TestCase):
         self.assertEqual(kids[2], ") or ")
         self.assertEqual((kids[3]["href"], kids[3]["kids"]), (self.url, [self.url]))
         self.assertEqual(kids[4:], [" here."])
+
+
+PARA_SPLIT = re.compile(r"\n[ \t]*\n")
+FENCE_BODY = "  lead\ttab café → 日本 <script>alert(1)</script>  \n\n<b>x</b> javascript:alert(1)\t"
+BLOCKS = ("Run this:\n\n```bash\n" + FENCE_BODY + "\n```\n\n```\nplain = 1\n```\n\n```Evil<script>\nx\n```\n\n"
+          "```" + "a" * 21 + "\ny\n```\n\n/srv/example/app.log\n\n$ tail -n 20 /srv/example/app.log\n\n"
+          "https://example.com/status\n\njavascript:alert(1)\n\ndata:text/html,<b>x</b>\n\nDone.")
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class ReplyBlockTests(unittest.TestCase):
+    """#12453 Part G: fences, a lone path, command or URL render as one block kind with label, wrap and copy."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.got = render(BLOCKS)
+        cls.blocks = cls.got["blocks"]
+
+    def test_a_fence_renders_one_block_with_label_wrap_copy_and_verbatim_body(self) -> None:
+        kids = self.got["history"]
+        self.assertEqual(kids[0]["tag"], "p")
+        self.assertRegex(kids[1]["cls"], r"\brblock\b")
+        code = self.blocks[0]
+        self.assertRegex(code["cls"], r"\brb-code\b")
+        self.assertEqual((code["label"], code["buttons"], code["body_tag"]), ("bash", ["wrap", "copy"], "pre"))
+        self.assertEqual(code["body_text"], FENCE_BODY)
+        self.assertEqual((self.blocks[1]["label"], self.blocks[1]["body_text"]), ("code", "plain = 1"))
+
+    def test_a_lone_path_command_and_url_render_as_blocks(self) -> None:
+        got = [(b["cls"].split()[1], b["label"], b["body_text"]) for b in self.blocks[4:]]
+        self.assertEqual(got, [("rb-text", "path", "/srv/example/app.log"),
+                               ("rb-text", "command", "$ tail -n 20 /srv/example/app.log"),
+                               ("rb-url", "link", "https://example.com/status")])
+        self.assertEqual(self.blocks[6]["links"], ["https://example.com/status"])
+        self.assertEqual([k["tag"] for k in self.got["history"][8:]], ["p", "p", "p"])
+
+    def test_copy_puts_the_exact_original_string_on_the_clipboard(self) -> None:
+        # The harness changes each body's text before the click, so a copy read from the DOM fails here.
+        self.assertEqual([b["copied"] for b in self.blocks],
+                         [[FENCE_BODY], ["plain = 1"], ["x"], ["y"], ["/srv/example/app.log"],
+                          ["$ tail -n 20 /srv/example/app.log"], ["https://example.com/status"]])
+
+    def test_the_wrap_toggle_flips_between_no_wrap_and_wrap(self) -> None:
+        self.assertEqual(self.blocks[0]["wrap"], ["0", "1", "0"])
+        self.assertEqual(self.blocks[4]["wrap"], ["1", "0", "1"])
+        page = PAGE.read_text(encoding="utf-8")
+        self.assertIn("white-space: pre;", re.search(r"\.rb-body \{([^}]*)\}", page).group(1))
+        self.assertIn("white-space: pre-wrap", re.search(r'\.rblock\[data-wrap="1"\] \.rb-body \{([^}]*)\}', page).group(1))
+
+    def test_one_component_builds_every_block_and_hosts_a_dom_body(self) -> None:
+        page = PAGE.read_text(encoding="utf-8")
+        code = page[page.rindex("<script>"):page.rindex("</script>")]
+        self.assertEqual(code.count('"rblock '), 1)
+        self.assertEqual(self.got["form_block"], {"cls": "rblock rb-form", "head": ["rb-label", "rb-wrap"],
+                                                  "body": "rb-body", "holds_form": True})
+
+    def test_fence_markup_stays_text_and_a_bad_label_falls_back(self) -> None:
+        self.assertEqual([b["label"] for b in self.blocks[:4]], ["bash", "code", "code", "code"])
+        self.assertEqual((self.blocks[0]["links"], self.got["markup_elements"], self.got["inner_html_writes"]), ([], 0, 0))
+
+    def test_javascript_and_data_urls_never_become_links(self) -> None:
+        self.assertEqual(self.got["hrefs"], ["https://example.com/status"])
+        self.assertEqual([k["kids"] for k in self.got["history"][8:10]], [["javascript:alert(1)"], ["data:text/html,<b>x</b>"]])
+
+    def assert_plain(self, answer: str) -> None:
+        got = render(answer)
+        self.assertEqual(got["blocks"], [])
+        self.assertEqual([(p["tag"], "".join(k for k in p["kids"] if isinstance(k, str))) for p in got["history"]],
+                         [("p", x) for x in PARA_SPLIT.split(answer) if x.strip()])
+
+    def test_an_unclosed_or_malformed_fence_renders_as_plain_paragraphs(self) -> None:
+        self.assert_plain("Intro\n\n```py\nprint(1)\n\n  tail")
+        self.assert_plain("```py``` x\n\nnext ```")
+
+    def test_a_reply_without_blocks_renders_as_before(self) -> None:
+        self.assert_plain("git is a tool.\n\nLogs sit in /srv/example/app.log today.\n\n/srv/example is it?\n\nls")
 
 
 if __name__ == "__main__":
