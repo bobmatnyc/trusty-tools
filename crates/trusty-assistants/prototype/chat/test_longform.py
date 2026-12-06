@@ -449,6 +449,8 @@ class RouteTests(RouteCase):
         status, page = self.req("GET", "/docs")
         self.assertEqual(status, 200)
         self.assertIn(b'id="blocks"', page)
+        self.assertIn(b"<title>Artifacts (prototype)</title>", page)  # #12453: named after the menu entry
+        self.assertIn(b'<h1 class="display">Artifacts</h1>', page)
 
 
 class LiveAskTests(RouteCase):
