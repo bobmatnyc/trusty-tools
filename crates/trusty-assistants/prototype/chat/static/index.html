@@ -359,17 +359,18 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // #12453: a reply as DOM, never as markup. Paragraphs split on blank lines, **bold** becomes
   // <strong>, and a bare http(s) URL becomes a link; every other character stays literal text.
   // #12832: so does a same-origin editor link, `/docs?file=<path>`, at a word start.
-  const URL_RE = /https?:\/\/[^\s<>"'`]+|(?<![\w/])\/docs\?file=[^\s<>"'`]+/g;
+  // #12832: a Markdown link whose text is its own docs URL, `[U](U)`, is one link to U.
+  const URL_RE = /\[(\/docs\?file=[^\s<>"'`()[\]]+)\]\(\1\)|https?:\/\/[^\s<>"'`]+|(?<![\w/])\/docs\?file=[^\s<>"'`]+/g;
   function linkify(parent, s) {
     let at = 0;
     for (const m of s.matchAll(URL_RE)) {
-      const url = m[0].replace(/[.,;:!?)\]]+$/, ""); // trailing punctuation belongs to the sentence
+      const url = m[1] || m[0].replace(/[.,;:!?)\]]+$/, ""); // trailing punctuation belongs to the sentence
       if (m.index > at) parent.append(document.createTextNode(s.slice(at, m.index)));
       const a = el("a", "ref");
       a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
       a.append(icon("globe"), document.createTextNode(url));
       parent.append(a);
-      at = m.index + url.length;
+      at = m.index + (m[1] ? m[0].length : url.length);
     }
     if (at < s.length) parent.append(document.createTextNode(s.slice(at)));
   }
