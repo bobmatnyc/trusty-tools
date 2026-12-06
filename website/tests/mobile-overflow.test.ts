@@ -416,7 +416,7 @@ describe('the site header stays one row', () => {
 });
 
 /**
- * df-T92 (ar-Tp8): the home section groups (Coming, Features, How-tos, Guides)
+ * Flexible home columns: the home section groups (Coming, Features, How-tos, Guides)
  * sat in two fixed ~500px columns, leaving the right of a wide window empty
  * and a third group alone on a second row. They now flex-wrap with a 18rem
  * basis: as many as fit share a row, each grows to fill it, and the row
