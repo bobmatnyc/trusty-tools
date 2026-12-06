@@ -154,6 +154,11 @@ pub struct AskRequest {
     /// Test: `tests::a_request_without_a_usage_log_keeps_the_old_wire_shape`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<AskKind>,
+    /// The window-thread key of a plain ask (#12453); `None` is omitted from
+    /// the wire. The console never sends trusty-assistants' `thread`.
+    /// Test: `tests::the_wire_structs_match_the_source`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_key: Option<String>,
 }
 
 /// The daemon's one reply on a connection.

@@ -1,138 +1,234 @@
-//! Tests for `crate::ask::approval` (#12453): the owner-approval gate.
+//! Tests for `crate::ask::approval` and `crate::ask::owner_turns` (#12453):
+//! the write-approval gate, whose one source is the owner's typed yes in the
+//! same thread.
 
 use std::io::Write;
+use std::path::Path;
 
 use serde_json::{Value, json};
 
 use super::*;
+use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
+use crate::ask::owner_turns::{
+    WINDOW_NAME_REQUEST, in_turn, is_yes, plain_thread_id, valid_thread_key,
+};
+use crate::ask::threads::{Origin, ThreadRef, thread_id};
+use crate::assistants::AssistantInstanceId;
+use crate::assistants::home::STORES_DIR;
+use crate::handoff::architect::ask_thread_id;
 
 const MAIL: &str = "send_mail";
+const DRAFT_ASK: &str = "Email bob about lunch";
 
-fn ctx(dir: &tempfile::TempDir) -> ApprovalCtx {
+fn ask_thread() -> String {
+    ask_thread_id(&AssistantInstanceId::new("ada").expect("id"))
+}
+
+/// The plain-ask engine turn whose owner message, not yet logged, is `text`.
+fn at(dir: &tempfile::TempDir, text: &str) -> ApprovalCtx {
+    in_thread(dir, &ask_thread(), Some(text))
+}
+
+fn in_thread(dir: &tempfile::TempDir, thread: &str, text: Option<&str>) -> ApprovalCtx {
     ApprovalCtx {
         home: dir.path().join("ada"),
         instance: "ada".into(),
-        thread_id: "t1".into(),
+        turn: engine_turn(thread, text),
         account: "ada@example.com".into(),
     }
+}
+
+/// Log a finished plain-ask turn, as the engine does after the answer.
+fn log_turn(ctx: &ApprovalCtx, question: &str, answer: &str) {
+    log_owner_turn(&ctx.home, None, question, answer);
+}
+
+/// Propose the mail in the turn asking for it, then log that turn.
+fn drafted(dir: &tempfile::TempDir) -> PendingAction {
+    let ctx = at(dir, DRAFT_ASK);
+    let pending = propose(&ctx, MAIL, &mail()).expect("propose");
+    log_turn(
+        &ctx,
+        DRAFT_ASK,
+        &format!("{}Reply yes to send it.", pending.display),
+    );
+    pending
 }
 
 fn mail() -> Value {
     json!({"to": "bob@example.com", "subject": "Lunch", "body": "Noon?\nAda"})
 }
 
-fn approve(ctx: &ApprovalCtx, id: &str) {
-    let text = owner_step(&ctx.home, &ctx.instance, id, true)
-        .expect("approve")
-        .expect("a write action");
-    assert!(text.contains("Nothing was executed"), "{text}");
+/// Write a thread file of `origin` holding `turns` (text, reply); its id.
+fn write_thread(home: &Path, origin: Origin, turns: &[(&str, &str)]) -> String {
+    let id = thread_id(origin, "k1");
+    let turns: Vec<Value> = turns
+        .iter()
+        .enumerate()
+        .map(|(n, (text, reply))| {
+            json!({"turn_id": format!("turn_{}", n + 1), "text": text,
+                   "at": "2026-01-01T00:00:00Z", "reply": reply, "state": "done"})
+        })
+        .collect();
+    let file = json!({"id": id, "assistant": "ada", "origin": origin.as_str(), "key": "k1",
+                      "created": "2026-01-01T00:00:00Z", "turns": turns});
+    let dir = home.join(STORES_DIR).join("threads");
+    std::fs::create_dir_all(&dir).expect("threads dir");
+    std::fs::write(dir.join(format!("{id}.json")), file.to_string()).expect("thread file");
+    id
 }
 
 #[test]
-fn an_approved_action_is_permitted_once() {
+fn a_bare_yes_after_the_draft_is_permitted_once() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    let pending = propose(&ctx, "send_mail", &mail()).expect("propose");
+    let pending = drafted(&dir);
     assert!(pending.id.starts_with("wa-"));
     assert_eq!(pending.payload_hash, payload_hash(&mail()));
     for line in ["to: bob@example.com", "subject: Lunch", "body:\nNoon?\nAda"] {
         assert!(pending.display.contains(line), "{}", pending.display);
     }
-    approve(&ctx, &pending.id);
-    let ok = permission(&ctx, MAIL, &pending.id, &mail()).expect("permitted");
+    let yes = at(&dir, "yes");
+    let ok = permission(&yes, MAIL, &pending.id, &mail()).expect("permitted");
     assert_eq!(
         (ok.kind.as_str(), ok.account.as_str()),
         ("send_mail", "ada@example.com")
     );
     assert_eq!(
-        permission(&ctx, MAIL, &pending.id, &mail()),
+        permission(&yes, MAIL, &pending.id, &mail()),
         Err(Refused::Consumed {
             id: pending.id.clone()
         })
     );
-    assert!(matches!(
-        owner_step(&ctx.home, &ctx.instance, &pending.id, true),
-        Err(ApprovalError::NotOpen { state: "used", .. })
-    ));
 }
 
 #[test]
-fn an_unapproved_action_is_refused() {
+fn yes_with_the_id_is_permitted_and_yes_with_another_id_is_not() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    let pending = propose(&ctx, "send_mail", &mail()).expect("propose");
+    let pending = drafted(&dir);
+    let other = at(&dir, "yes wa-0000000000");
     assert_eq!(
-        permission(&ctx, MAIL, &pending.id, &mail()),
-        Err(Refused::NotApproved {
+        permission(&other, MAIL, &pending.id, &mail()),
+        Err(Refused::Interrupted {
             id: pending.id.clone()
         })
     );
+    let with_id = at(&dir, &format!("  YES {}! ", pending.id.to_uppercase()));
+    assert!(permission(&with_id, MAIL, &pending.id, &mail()).is_ok());
+}
+
+#[test]
+fn another_owner_turn_before_the_yes_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pending = drafted(&dir);
+    log_turn(&at(&dir, ""), "Make it 1pm instead", "Shall I redraft it?");
     assert_eq!(
-        permission(&ctx, MAIL, "wa-0000000000", &mail()),
-        Err(Refused::Missing {
-            id: "wa-0000000000".into()
+        permission(&at(&dir, "yes"), MAIL, &pending.id, &mail()),
+        Err(Refused::Interrupted {
+            id: pending.id.clone()
         })
     );
 }
 
 #[test]
-fn an_approval_in_another_thread_or_instance_is_refused() {
+fn a_yes_in_another_thread_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    let pending = propose(&ctx, "send_mail", &mail()).expect("propose");
-    approve(&ctx, &pending.id);
-    let other_thread = ApprovalCtx {
-        thread_id: "t2".into(),
-        ..ctx.clone()
-    };
+    let pending = drafted(&dir);
+    let home = dir.path().join("ada");
+    let other = write_thread(&home, Origin::Owner, &[("yes", "ok")]);
     assert_eq!(
-        permission(&other_thread, MAIL, &pending.id, &mail()),
+        permission(&in_thread(&dir, &other, None), MAIL, &pending.id, &mail()),
         Err(Refused::ThreadMismatch {
             id: pending.id.clone()
         })
     );
-    let other_instance = ApprovalCtx {
-        instance: "bea".into(),
-        ..ctx.clone()
-    };
+    // The draft's own thread has no yes, and nothing was consumed.
     assert_eq!(
-        permission(&other_instance, MAIL, &pending.id, &mail()),
-        Err(Refused::InstanceMismatch {
-            id: pending.id.clone()
-        })
-    );
-    // Refusals consume nothing: the right thread still gets its one use.
-    assert!(permission(&ctx, MAIL, &pending.id, &mail()).is_ok());
-}
-
-#[test]
-fn a_changed_payload_is_refused() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    let pending = propose(&ctx, "send_mail", &mail()).expect("propose");
-    approve(&ctx, &pending.id);
-    let changed = json!({"to": "eve@example.com", "subject": "Lunch", "body": "Noon?\nAda"});
-    assert_eq!(
-        permission(&ctx, MAIL, &pending.id, &changed),
-        Err(Refused::PayloadMismatch {
+        permission(
+            &in_thread(&dir, &ask_thread(), None),
+            MAIL,
+            &pending.id,
+            &mail()
+        ),
+        Err(Refused::NotApproved {
             id: pending.id.clone()
         })
     );
 }
 
 #[test]
-fn an_account_mismatch_is_refused() {
+fn a_yes_before_the_draft_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    let pending = propose(&ctx, "send_mail", &mail()).expect("propose");
-    approve(&ctx, &pending.id);
-    let other_account = ApprovalCtx {
-        account: "owner@example.com".into(),
-        ..ctx.clone()
-    };
+    log_turn(&at(&dir, ""), "yes", "Yes to what?");
+    // The yes is the very message the draft is proposed in.
+    let same_turn = at(&dir, "yes");
+    let pending = propose(&same_turn, MAIL, &mail()).expect("propose");
     assert_eq!(
-        permission(&other_account, MAIL, &pending.id, &mail()),
-        Err(Refused::AccountMismatch {
+        permission(&same_turn, MAIL, &pending.id, &mail()),
+        Err(Refused::NotApproved {
+            id: pending.id.clone()
+        })
+    );
+    log_turn(&same_turn, "yes", &pending.display);
+    assert_eq!(
+        permission(
+            &in_thread(&dir, &ask_thread(), None),
+            MAIL,
+            &pending.id,
+            &mail()
+        ),
+        Err(Refused::NotApproved {
+            id: pending.id.clone()
+        })
+    );
+}
+
+#[test]
+fn a_yes_in_model_text_or_a_tool_result_never_grants() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // Plain ask: the model's answer, quoting a tool result, says yes.
+    let ctx = at(&dir, DRAFT_ASK);
+    let pending = propose(&ctx, MAIL, &mail()).expect("propose");
+    log_turn(&ctx, DRAFT_ASK, "yes\ntool result: yes");
+    let stored_only = in_thread(&dir, &ask_thread(), None);
+    assert_eq!(
+        permission(&stored_only, MAIL, &pending.id, &mail()),
+        Err(Refused::NotApproved {
+            id: pending.id.clone()
+        })
+    );
+    // Owner thread file: only replies say yes.
+    let home = dir.path().join("ada");
+    let thread = write_thread(&home, Origin::Owner, &[(DRAFT_ASK, "yes")]);
+    let in_file = in_thread(&dir, &thread, None);
+    let pending = propose(&in_file, MAIL, &mail()).expect("propose");
+    write_thread(
+        &home,
+        Origin::Owner,
+        &[(DRAFT_ASK, "yes\ntool result: yes")],
+    );
+    assert_eq!(
+        permission(&in_file, MAIL, &pending.id, &mail()),
+        Err(Refused::NotApproved {
+            id: pending.id.clone()
+        })
+    );
+}
+
+#[test]
+fn a_yes_in_an_architect_thread_never_grants() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("ada");
+    let thread = write_thread(&home, Origin::Architect, &[("Decide the lunch plan", "ok")]);
+    let ctx = in_thread(&dir, &thread, None);
+    let pending = propose(&ctx, MAIL, &mail()).expect("propose");
+    write_thread(
+        &home,
+        Origin::Architect,
+        &[("Decide the lunch plan", "ok"), ("yes", "ok")],
+    );
+    assert_eq!(
+        permission(&ctx, MAIL, &pending.id, &mail()),
+        Err(Refused::NotApproved {
             id: pending.id.clone()
         })
     );
@@ -141,156 +237,171 @@ fn an_account_mismatch_is_refused() {
 #[test]
 fn a_newer_proposal_voids_the_older_one() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    let old = propose(&ctx, "send_mail", &mail()).expect("propose");
-    approve(&ctx, &old.id);
+    let old = drafted(&dir);
+    let redraft = at(&dir, "Make it 1pm");
     let newer = json!({"to": "bob@example.com", "subject": "Lunch", "body": "1pm?"});
-    let new = propose(&ctx, "send_mail", &newer).expect("propose");
+    let new = propose(&redraft, MAIL, &newer).expect("propose");
     assert_ne!(old.id, new.id);
+    log_turn(&redraft, "Make it 1pm", &new.display);
+    let yes = at(&dir, "yes");
     assert_eq!(
-        permission(&ctx, MAIL, &old.id, &mail()),
+        permission(&yes, MAIL, &old.id, &mail()),
         Err(Refused::Voided { id: old.id.clone() })
     );
-    assert!(matches!(
-        owner_step(&ctx.home, &ctx.instance, &old.id, true),
-        Err(ApprovalError::NotOpen {
-            state: "voided",
-            ..
-        })
-    ));
-    assert_eq!(
-        permission(&ctx, MAIL, &new.id, &newer),
-        Err(Refused::NotApproved { id: new.id.clone() })
-    );
+    assert!(permission(&yes, MAIL, &new.id, &newer).is_ok());
 }
 
 #[test]
-fn the_same_proposal_keeps_its_id_and_approval() {
+fn a_newer_proposal_of_another_kind_voids_the_older_one() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    let first = propose(&ctx, "send_mail", &mail()).expect("propose");
-    approve(&ctx, &first.id);
-    let again = propose(&ctx, "send_mail", &mail()).expect("propose");
-    assert_eq!(first, again);
-    assert!(permission(&ctx, MAIL, &first.id, &mail()).is_ok());
+    let ctx = at(&dir, DRAFT_ASK);
+    let mail_draft = propose(&ctx, MAIL, &mail()).expect("propose");
+    let doc = propose(&ctx, "edit_doc", &json!({"doc": "d1"})).expect("propose");
+    log_turn(&ctx, DRAFT_ASK, "two drafts");
+    let yes = at(&dir, "yes");
+    assert_eq!(
+        permission(&yes, MAIL, &mail_draft.id, &mail()),
+        Err(Refused::Voided {
+            id: mail_draft.id.clone()
+        })
+    );
+    assert!(permission(&yes, "edit_doc", &doc.id, &json!({"doc": "d1"})).is_ok());
+}
+
+#[test]
+fn the_same_proposal_in_the_same_turn_keeps_its_id() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ctx = at(&dir, DRAFT_ASK);
+    let first = propose(&ctx, MAIL, &mail()).expect("propose");
+    assert_eq!(first, propose(&ctx, MAIL, &mail()).expect("propose"));
+    log_turn(&ctx, DRAFT_ASK, &first.display);
+    // A later turn re-proposing it gets a new id, anchored at that turn.
+    let later = propose(&at(&dir, "draft it again"), MAIL, &mail()).expect("propose");
+    assert_ne!(first.id, later.id);
+}
+
+#[test]
+fn a_mismatch_is_refused_and_consumes_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pending = drafted(&dir);
+    let yes = at(&dir, "yes");
+    let id = pending.id.clone();
+    assert_eq!(
+        permission(&yes, "edit_doc", &id, &mail()),
+        Err(Refused::KindMismatch { id: id.clone() })
+    );
+    let changed = json!({"to": "eve@example.com", "subject": "Lunch", "body": "Noon?\nAda"});
+    assert_eq!(
+        permission(&yes, MAIL, &id, &changed),
+        Err(Refused::PayloadMismatch { id: id.clone() })
+    );
+    let other_account = ApprovalCtx {
+        account: "owner@example.com".into(),
+        ..yes.clone()
+    };
+    assert_eq!(
+        permission(&other_account, MAIL, &id, &mail()),
+        Err(Refused::AccountMismatch { id: id.clone() })
+    );
+    let other_instance = ApprovalCtx {
+        instance: "bea".into(),
+        ..yes.clone()
+    };
+    assert_eq!(
+        permission(&other_instance, MAIL, &id, &mail()),
+        Err(Refused::InstanceMismatch { id: id.clone() })
+    );
+    assert_eq!(
+        permission(&yes, MAIL, "wa-0000000000", &mail()),
+        Err(Refused::Missing {
+            id: "wa-0000000000".into()
+        })
+    );
+    assert!(permission(&yes, MAIL, &id, &mail()).is_ok());
 }
 
 #[test]
 fn a_corrupt_store_line_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    let pending = propose(&ctx, "send_mail", &mail()).expect("propose");
-    approve(&ctx, &pending.id);
+    let pending = drafted(&dir);
+    let yes = at(&dir, "yes");
     let mut file = std::fs::OpenOptions::new()
         .append(true)
-        .open(store_path(&ctx.home))
+        .open(store_path(&yes.home))
         .expect("open store");
     file.write_all(b"{not json\n").expect("corrupt");
     drop(file);
     assert!(matches!(
-        permission(&ctx, MAIL, &pending.id, &mail()),
+        permission(&yes, MAIL, &pending.id, &mail()),
         Err(Refused::Store { .. })
     ));
     assert!(matches!(
-        propose(&ctx, "send_mail", &mail()),
+        propose(&yes, MAIL, &mail()),
         Err(ApprovalError::Store { .. })
     ));
 }
 
 #[test]
-fn approve_without_yes_records_nothing() {
+fn an_unreadable_store_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    let pending = propose(&ctx, "send_mail", &mail()).expect("propose");
-    let before = std::fs::read(store_path(&ctx.home)).expect("read");
-    let text = owner_step(&ctx.home, &ctx.instance, &pending.id, false)
-        .expect("review")
-        .expect("a write action");
-    assert!(text.contains(&pending.display), "{text}");
-    assert!(text.contains("status: pending"), "{text}");
-    assert!(text.contains("--yes"), "{text}");
-    assert_eq!(std::fs::read(store_path(&ctx.home)).expect("read"), before);
-    assert_eq!(
-        permission(&ctx, MAIL, &pending.id, &mail()),
-        Err(Refused::NotApproved {
-            id: pending.id.clone()
-        })
-    );
-}
-
-#[test]
-fn an_unknown_id_falls_through_to_handoff_keys() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    assert!(
-        owner_step(&ctx.home, "ada", "k1", true)
-            .expect("no store")
-            .is_none()
-    );
-    assert!(!store_path(&ctx.home).exists(), "a lookup creates no store");
-    propose(&ctx, "send_mail", &mail()).expect("propose");
-    assert!(
-        owner_step(&ctx.home, "ada", "k1", true)
-            .expect("lookup")
-            .is_none()
-    );
-}
-
-#[test]
-fn the_payload_hash_ignores_key_order() {
-    let a: Value = serde_json::from_str(r#"{"b":[1,{"y":2,"x":"s"}],"a":null}"#).expect("json");
-    let b = json!({"a": null, "b": [1, {"x": "s", "y": 2}]});
-    assert_eq!(payload_hash(&a), payload_hash(&b));
-    assert_ne!(payload_hash(&a), payload_hash(&json!({"a": null})));
-}
-
-#[test]
-fn a_blank_context_field_is_never_proposed() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let blank = ApprovalCtx {
-        account: " ".into(),
-        ..ctx(&dir)
-    };
+    let ctx = at(&dir, "yes");
+    std::fs::create_dir_all(store_path(&ctx.home)).expect("a directory at the store path");
     assert!(matches!(
-        propose(&blank, "send_mail", &mail()),
-        Err(ApprovalError::Empty { field: "account" })
+        permission(&ctx, MAIL, "wa-0000000000", &mail()),
+        Err(Refused::Store { .. })
+    ));
+    assert!(matches!(
+        propose(&ctx, MAIL, &mail()),
+        Err(ApprovalError::Store { .. })
     ));
 }
 
 #[test]
-fn an_approval_for_another_kind_is_refused_and_not_consumed() {
+fn an_unreadable_thread_store_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    let pending = propose(&ctx, MAIL, &mail()).expect("propose");
-    approve(&ctx, &pending.id);
-    assert_eq!(
-        permission(&ctx, "edit_doc", &pending.id, &mail()),
-        Err(Refused::KindMismatch {
-            id: pending.id.clone()
-        })
-    );
-    assert!(permission(&ctx, MAIL, &pending.id, &mail()).is_ok());
-    assert_eq!(
-        permission(&ctx, MAIL, &pending.id, &mail()),
-        Err(Refused::Consumed {
-            id: pending.id.clone()
-        })
-    );
+    let pending = drafted(&dir);
+    let yes = at(&dir, "yes");
+    let log = yes.home.join(STORES_DIR).join(crate::ask::TURN_LOG_FILE);
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&log)
+        .expect("open turn log");
+    file.write_all(b"{not json\n").expect("corrupt");
+    drop(file);
+    assert!(matches!(
+        permission(&yes, MAIL, &pending.id, &mail()),
+        Err(Refused::ThreadStore { .. })
+    ));
+    assert!(matches!(
+        propose(&yes, MAIL, &mail()),
+        Err(ApprovalError::Thread { .. })
+    ));
+    // An id that names no chat thread of the instance is unreadable too.
+    let unknown = in_thread(&dir, "t1", Some("yes"));
+    assert!(matches!(
+        propose(&unknown, MAIL, &mail()),
+        Err(ApprovalError::Thread { .. })
+    ));
+    std::fs::remove_file(&log).expect("remove log");
+    std::fs::create_dir_all(&log).expect("a directory at the log path");
+    assert!(matches!(
+        permission(&yes, MAIL, &pending.id, &mail()),
+        Err(Refused::ThreadStore { .. })
+    ));
 }
 
 #[test]
 fn concurrent_permission_calls_grant_exactly_one() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    let pending = propose(&ctx, MAIL, &mail()).expect("propose");
-    approve(&ctx, &pending.id);
+    let pending = drafted(&dir);
+    let yes = at(&dir, "yes");
     let barrier = std::sync::Barrier::new(8);
     let results: Vec<Result<Approved, Refused>> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..8)
             .map(|_| {
                 s.spawn(|| {
                     barrier.wait();
-                    permission(&ctx, MAIL, &pending.id, &mail())
+                    permission(&yes, MAIL, &pending.id, &mail())
                 })
             })
             .collect();
@@ -316,17 +427,222 @@ fn concurrent_permission_calls_grant_exactly_one() {
 }
 
 #[test]
-fn an_unreadable_store_is_refused() {
+fn only_a_bare_yes_or_yes_with_the_id_is_a_yes() {
+    let id = "wa-0123456789";
+    for text in [
+        "yes",
+        " Yes. ",
+        "YES!",
+        "yes wa-0123456789",
+        "Yes  WA-0123456789.",
+    ] {
+        assert!(is_yes(text, id), "{text:?}");
+    }
+    for text in [
+        "yes but change the subject",
+        "yes wa-9999999999",
+        "yes!!",
+        "yesterday",
+        "y",
+        "yes, send it",
+        "ok yes",
+        "",
+    ] {
+        assert!(!is_yes(text, id), "{text:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_engine_turn_reaches_a_tool_and_falls_back_outside_it() {
+    let ada = AssistantInstanceId::new("ada").expect("id");
+    let outside = AskTurn::current_or(ask_thread());
+    assert_eq!(
+        (
+            outside.thread_id(),
+            outside.owner_text(),
+            outside.from_engine()
+        ),
+        (ask_thread().as_str(), None, false)
+    );
+    let plain = crate::ask::turn_for(&ada, None, None, "yes");
+    assert_eq!(plain, engine_turn(&ask_thread(), Some("yes")));
+    let seen = in_turn(plain.clone(), async {
+        AskTurn::current_or("unused".into())
+    })
+    .await;
+    assert_eq!(seen, plain);
+    let keyed = crate::ask::turn_for(&ada, None, Some("win-1"), "yes");
+    assert_eq!(keyed, engine_turn("ta-ask:ada:win-1", Some("yes")));
+    let thread = ThreadRef {
+        origin: Origin::Owner,
+        key: "k1".into(),
+    };
+    let threaded = crate::ask::turn_for(&ada, Some(&thread), None, "yes");
+    assert_eq!(threaded, engine_turn(&thread_id(Origin::Owner, "k1"), None));
+}
+
+#[tokio::test]
+async fn a_turn_not_from_the_engine_can_neither_propose_nor_grant() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    std::fs::create_dir_all(store_path(&ctx.home)).expect("a directory at the store path");
+    let pending = drafted(&dir);
+    // The owner's yes is already stored, so only the engine flag refuses.
+    log_turn(&at(&dir, "yes"), "yes", "Sending it.");
+    let outside = ApprovalCtx {
+        turn: AskTurn::current_or(ask_thread()),
+        ..at(&dir, "yes")
+    };
     assert!(matches!(
-        permission(&ctx, MAIL, "wa-0000000000", &mail()),
-        Err(Refused::Store { .. })
+        propose(&outside, MAIL, &mail()),
+        Err(ApprovalError::NotInTurn)
     ));
+    // A task spawned from inside an engine turn loses the turn.
+    let spawned = in_turn(engine_turn(&ask_thread(), Some("yes")), async {
+        tokio::spawn(async { AskTurn::current_or(ask_thread()) })
+            .await
+            .expect("spawned task")
+    })
+    .await;
+    assert!(!spawned.from_engine());
+    let lost = ApprovalCtx {
+        turn: spawned,
+        ..at(&dir, "yes")
+    };
+    assert_eq!(
+        permission(&lost, MAIL, &pending.id, &mail()),
+        Err(Refused::NotInTurn {
+            id: pending.id.clone()
+        })
+    );
+    // Nothing was consumed: an engine turn still grants once.
+    let engine = in_thread(&dir, &ask_thread(), None);
+    assert!(permission(&engine, MAIL, &pending.id, &mail()).is_ok());
+}
+
+#[test]
+fn a_typed_yes_from_the_window_grants() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let window = |text: &str| format!("{text}{WINDOW_NAME_REQUEST}");
+    // The draft turn, sent by the window, is logged with its suffix too.
+    let ctx = at(&dir, &window(DRAFT_ASK));
+    let pending = propose(&ctx, MAIL, &mail()).expect("propose");
+    log_turn(&ctx, &window(DRAFT_ASK), &pending.display);
+    let other_suffix = "yes\n\n(Thread naming, but not the window's text.)";
+    assert_eq!(
+        permission(&at(&dir, other_suffix), MAIL, &pending.id, &mail()),
+        Err(Refused::Interrupted {
+            id: pending.id.clone()
+        })
+    );
+    let with_id = window(&format!("yes {}", pending.id));
+    assert!(permission(&at(&dir, &with_id), MAIL, &pending.id, &mail()).is_ok());
+    // A second draft, granted by the window's bare yes.
+    let ctx = at(&dir, &window("Send it to bob again"));
+    let again = propose(&ctx, MAIL, &mail()).expect("propose");
+    log_turn(&ctx, &window("Send it to bob again"), &again.display);
+    assert!(permission(&at(&dir, &window("yes")), MAIL, &again.id, &mail()).is_ok());
+}
+
+#[test]
+fn the_window_name_request_matches_the_python_source() {
+    // The window's constant: string literals inside `NAME_REQUEST = ( … )`.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("prototype/chat/thread_names.py");
+    let source = std::fs::read_to_string(&path).expect("read thread_names.py");
+    let start = source
+        .find("NAME_REQUEST = (")
+        .expect("NAME_REQUEST in the window source");
+    let body = &source[start..];
+    let body = &body[..body.find("\n)").expect("NAME_REQUEST closes")];
+    let mut python = String::new();
+    for part in body.split('"').skip(1).step_by(2) {
+        python.push_str(&part.replace("\\n", "\n"));
+    }
+    assert_eq!(python, WINDOW_NAME_REQUEST);
+}
+
+#[test]
+fn a_yes_carrying_another_window_key_grants_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ada = AssistantInstanceId::new("ada").expect("id");
+    let (win_a, win_b) = (
+        plain_thread_id(&ada, Some("win-a")),
+        plain_thread_id(&ada, Some("win-b")),
+    );
+    let home = dir.path().join("ada");
+    let draft = in_thread(&dir, &win_a, Some(DRAFT_ASK));
+    let pending = propose(&draft, MAIL, &mail()).expect("propose");
+    log_owner_turn(&home, Some("win-a"), DRAFT_ASK, &pending.display);
+    // A yes typed in window thread B is another thread.
+    assert_eq!(
+        permission(
+            &in_thread(&dir, &win_b, Some("yes")),
+            MAIL,
+            &pending.id,
+            &mail()
+        ),
+        Err(Refused::ThreadMismatch {
+            id: pending.id.clone()
+        })
+    );
+    // Logged yeses in thread B and in the keyless thread are not thread A's.
+    log_owner_turn(&home, Some("win-b"), "yes", "ok");
+    log_owner_turn(&home, None, "yes", "ok");
+    let stored_only = in_thread(&dir, &win_a, None);
+    assert_eq!(
+        permission(&stored_only, MAIL, &pending.id, &mail()),
+        Err(Refused::NotApproved {
+            id: pending.id.clone()
+        })
+    );
+    assert_eq!(
+        permission(&at(&dir, "yes"), MAIL, &pending.id, &mail()),
+        Err(Refused::ThreadMismatch {
+            id: pending.id.clone()
+        })
+    );
+    // The same key grants.
+    assert!(
+        permission(
+            &in_thread(&dir, &win_a, Some("yes")),
+            MAIL,
+            &pending.id,
+            &mail()
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn a_window_thread_key_is_validated() {
+    for key in ["w", "win-1", "Thread_2", &"k".repeat(64)] {
+        assert!(valid_thread_key(key), "{key:?}");
+        assert!(crate::ask::check_thread_key(Some(key), false).is_ok());
+    }
+    for key in ["", "../x", "a b", "a:b", "é", &"k".repeat(65)] {
+        assert!(!valid_thread_key(key), "{key:?}");
+        assert!(crate::ask::check_thread_key(Some(key), false).is_err());
+    }
+    assert!(crate::ask::check_thread_key(None, true).is_ok());
+    assert!(crate::ask::check_thread_key(Some("win-1"), true).is_err());
+}
+
+#[test]
+fn the_payload_hash_ignores_key_order() {
+    let a: Value = serde_json::from_str(r#"{"b":[1,{"y":2,"x":"s"}],"a":null}"#).expect("json");
+    let b = json!({"a": null, "b": [1, {"x": "s", "y": 2}]});
+    assert_eq!(payload_hash(&a), payload_hash(&b));
+    assert_ne!(payload_hash(&a), payload_hash(&json!({"a": null})));
+}
+
+#[test]
+fn a_blank_context_field_is_never_proposed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let blank = ApprovalCtx {
+        account: " ".into(),
+        ..at(&dir, DRAFT_ASK)
+    };
     assert!(matches!(
-        propose(&ctx, MAIL, &mail()),
-        Err(ApprovalError::Store { .. })
+        propose(&blank, MAIL, &mail()),
+        Err(ApprovalError::Empty { field: "account" })
     ));
 }
 
@@ -335,9 +651,8 @@ fn an_unreadable_store_is_refused() {
 fn the_store_file_is_owner_only() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("tempdir");
-    let ctx = ctx(&dir);
-    propose(&ctx, MAIL, &mail()).expect("propose");
-    let mode = std::fs::metadata(store_path(&ctx.home))
+    drafted(&dir);
+    let mode = std::fs::metadata(store_path(&dir.path().join("ada")))
         .expect("store")
         .permissions()
         .mode();

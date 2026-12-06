@@ -526,6 +526,7 @@ async fn run_ask(
         .with_request_usage_log(request.usage_log)
         .with_kind(request.kind.unwrap_or_default())
         .with_thread(request.thread)
+        .with_thread_key(request.thread_key)
         .under_ask_lock();
     engine.ask_with_cancel(&request.question, cancel).await
 }
