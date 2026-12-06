@@ -67,7 +67,9 @@ use super::state::SearchAppState;
 /// `concurrent_writes_on_a_cold_index_both_land_in_one_loaded_index`,
 /// `probe_skipped_index_waits_for_its_volume_then_loads`,
 /// `restore_outlasting_the_deadline_answers_loading_then_serves`,
-/// `concurrent_caller_waits_on_gate_while_restore_in_flight_12827`.
+/// `concurrent_caller_waits_on_gate_while_restore_in_flight_12827`,
+/// `repairing_open_registers_the_index_once_it_finishes`,
+/// `refused_reopen_starts_no_restore_and_serves_once_the_open_returns`.
 pub(super) async fn resolve_or_load_index(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
@@ -99,6 +101,12 @@ pub(super) async fn resolve_or_load_index(
             &state.cold_store,
             index_id,
         ));
+    }
+    // #12819: while another open of this corpus is still running (past its
+    // timeout, or repairing), every new open is refused; answer before running
+    // a restore that can only be refused, and log it once a minute.
+    if let Some(retry_after) = corpus_open_refused(state, index_id).await {
+        return Err(index_loading_response(index_id, retry_after));
     }
     let Some(embedder) = state.current_embedder().await else {
         return Err((
@@ -174,6 +182,34 @@ pub(super) async fn resolve_or_load_index(
             Err(index_loading_response(index_id, retry_after_secs))
         }
     }
+}
+
+/// `Some(retry_after_secs)` when the cold index's corpus open would be refused
+/// now (#12819).
+///
+/// Why: each refused query used to run the whole restore before the open
+/// refused it, and log three lines doing so.
+/// What: resolves the entry's redb path and asks `open_refused`; logs the
+/// refusal at WARN once per index per minute, at DEBUG otherwise.
+/// Test: `refused_reopen_starts_no_restore_and_serves_once_the_open_returns`.
+async fn corpus_open_refused(state: &SearchAppState, index_id: &IndexId) -> Option<u64> {
+    let entry = state.cold_store.get_persisted(index_id)?;
+    let redb = crate::service::persistence::corpus_redb_path_for_entry(&entry).ok()?;
+    if !crate::core::corpus::open_refused(&redb).await {
+        return None;
+    }
+    if crate::core::corpus::refusal_log::first_in_window(&index_id.0) {
+        tracing::warn!(
+            index_id = %index_id.0,
+            path = %redb.display(),
+            "lazy-load: an earlier open of this corpus is still running (a slow open or a \
+             repair after an unclean shutdown) — answering index_loading until it returns; \
+             logged once a minute (#12819)"
+        );
+    } else {
+        tracing::debug!(index_id = %index_id.0, "lazy-load: corpus open still refused (#12819)");
+    }
+    Some(cold_reload_timeout().as_secs())
 }
 
 /// The `503 index_loading` body: the index is arriving, retry after the hint.

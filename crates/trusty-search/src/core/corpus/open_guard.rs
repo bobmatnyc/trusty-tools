@@ -54,6 +54,10 @@
 //!    round 2 — an earlier version of this fix latched permanently on a
 //!    single timeout, trading the original panic for an equally severe
 //!    opposite-polarity bug).
+//!  - **A repair is waited for, not timed out (#12819).** An open that runs
+//!    redb's repair after an unclean shutdown reports it through
+//!    `repair_watch`; its caller keeps waiting past the timeout (up to
+//!    `REPAIR_WAIT_CAP`), and other openers are refused until it returns.
 //!  - **Syscall-isolated, stable gate key.** The gate key is derived by
 //!    canonicalizing the file's PARENT directory (never the file itself,
 //!    which may not exist yet) inside `spawn_blocking` — never on the calling
@@ -110,72 +114,114 @@ pub(crate) struct CorpusOpenTimeout {
 /// Why/What/Test: see [`CorpusOpenTimeout`]; this is the sibling marker for
 /// the fail-fast branch, classified as [`crate::core::corpus::CorpusOpenFailure::Contention`].
 #[derive(Debug, thiserror::Error)]
+// #12819: the refusal ends by itself when the running open returns, so it no
+// longer tells the operator to restart the daemon.
 #[error(
-    "corpus opener previously wedged for {path} (issue #3659) — refusing to race a \
-     possibly still-running blocking open; restart the daemon once the underlying \
-     volume/I-O issue is resolved"
+    "corpus open still running for {path} (a slow open, or a repair after an unclean \
+     shutdown) — refusing to race it (issue #3659); the next open after it returns \
+     proceeds normally (issue #12819)"
 )]
 pub(crate) struct CorpusOpenWedged {
     pub(crate) path: String,
 }
 
-/// Per-path serialization gate: an async mutex plus a "wedged" latch.
+/// Per-path serialization gate: an async mutex, a "wedged" latch, and a
+/// "repairing" flag.
 ///
 /// Why: split out of a bare `Arc<AsyncMutex<()>>` (issue #3659 review finding
 /// #1) so a caller that times out waiting for a wedged opener can record that
 /// fact for every LATER caller, without needing the mutex itself to ever be
-/// released by the wedged attempt (it may never be, on its own timeline —
-/// `spawn_blocking` work cannot be cancelled). Round 2 of review flagged that
-/// a naive one-way latch (never cleared) turns a single transient stall into
-/// a PERMANENT refusal for the rest of the process's lifetime — an
-/// opposite-polarity bug of the same severity as the original panic. So the
-/// latch here is cleared by the in-flight attempt itself the moment it
-/// actually finishes (see `open_serialized`), not by whichever caller gave up
-/// waiting for it.
-/// What: `mutex` serializes attempts exactly as before; `wedged` reflects
-/// only "an opener is CURRENTLY running past its callers' patience" — it is
-/// set by a timed-out caller and cleared by the in-flight attempt on
-/// completion (`Ok` or `Err`), checked by every new caller before it even
-/// attempts to queue on `mutex`.
+/// released by the wedged attempt (`spawn_blocking` work cannot be cancelled).
+/// The latch is never permanent (#3659 review round 2): it clears when the
+/// attempts in flight end, not when a caller gives up.
+/// #12819: the latch and the count of attempts in flight share one lock. With
+/// a bare flag, a caller whose timeout fired as the attempt ended could set
+/// the latch after the attempt cleared it, and nothing would clear it again.
+/// What: `mutex` serializes attempts; `latch.live` counts attempts spawned and
+/// not yet ended; `latch.wedged` is set by a timed-out caller only while
+/// `live > 0` and cleared when `live` reaches 0; `repairing` is set by the
+/// running attempt's redb repair callback (see `repair_watch`) and cleared
+/// when that attempt ends. A new caller is refused while either is set.
+/// Test: `wedge_clears_once_the_slow_opener_finishes_ok`,
+/// `unclean_stop_corpus_reopens_through_its_repair_without_timing_out`.
 struct PathGate {
     mutex: AsyncMutex<()>,
-    wedged: AtomicBool,
+    latch: StdMutex<Latch>,
+    repairing: Arc<AtomicBool>,
+}
+
+/// Attempts in flight and the wedge latch, read and written together.
+#[derive(Default)]
+struct Latch {
+    live: usize,
+    wedged: bool,
 }
 
 impl PathGate {
     fn new() -> Self {
         Self {
             mutex: AsyncMutex::new(()),
-            wedged: AtomicBool::new(false),
+            latch: StdMutex::new(Latch::default()),
+            repairing: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn latch(&self) -> std::sync::MutexGuard<'_, Latch> {
+        self.latch.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `true` while a new opener must be refused rather than queued.
+    fn refusing(&self) -> bool {
+        self.latch().wedged || self.repairing.load(Ordering::Acquire)
+    }
+
+    fn repairing(&self) -> bool {
+        self.repairing.load(Ordering::Acquire)
+    }
+
+    /// Latch the path for a caller that gave up; a no-op once no attempt is
+    /// in flight, since nothing would be left to clear it (#12819).
+    fn mark_wedged(&self) {
+        let mut latch = self.latch();
+        if latch.live > 0 {
+            latch.wedged = true;
         }
     }
 }
 
-/// RAII guard that clears a [`PathGate`]'s wedge latch when dropped.
+/// One attempt in flight on a [`PathGate`]; its drop ends the attempt.
 ///
-/// Why (issue #3659 review round 3, advisory): the round-2 fix cleared
-/// `wedged` via an ordinary sequential statement after `run_open` returned —
-/// correct today only because `run_open` cannot itself panic (it already
-/// catches panics internally via `catch_unwind`) and a detached
-/// `tokio::spawn` task is never aborted by anything in this codebase today.
-/// Wrapping the clear in a `Drop` impl makes the invariant hold structurally
-/// instead of resting on those two currently-true-but-incidental facts: the
-/// clear now fires unconditionally no matter how the owning async block's
-/// future ends (early return, a future change that introduces a panic path,
-/// or a future tokio policy that does cancel detached tasks).
-/// What: constructed immediately after the per-path mutex lock succeeds, so
-/// it is held for the guard's entire scope; `Drop::drop` stores `false` into
-/// the held gate's `wedged` latch.
-/// Test: covered indirectly — every `open_guard::tests` case that exercises
-/// `open_serialized` end to end depends on the latch being cleared
-/// correctly; a bug in this guard would surface as those tests failing.
-struct WedgeClearOnDrop {
+/// Why (issue #3659 review round 3): the clear must fire however the attempt's
+/// future ends, so it lives in `Drop`, not in a statement after `run_open`.
+/// What: [`Attempt::begin`] counts the attempt before it is spawned. `Drop`
+/// clears `repairing` when this attempt held the mutex (`ran`), uncounts it,
+/// and clears the wedge latch when no attempt is left. In the attempt's task
+/// it is bound after the mutex guard, so it drops first and the next queued
+/// attempt never sees this one's flags.
+/// Test: `wedge_clears_once_the_slow_opener_finishes_ok`,
+/// `wedge_clears_once_the_slow_opener_finishes_err`.
+struct Attempt {
     gate: Arc<PathGate>,
+    ran: bool,
 }
 
-impl Drop for WedgeClearOnDrop {
+impl Attempt {
+    fn begin(gate: Arc<PathGate>) -> Self {
+        gate.latch().live += 1;
+        Self { gate, ran: false }
+    }
+}
+
+impl Drop for Attempt {
     fn drop(&mut self) {
-        self.gate.wedged.store(false, Ordering::Release);
+        if self.ran {
+            self.gate.repairing.store(false, Ordering::Release);
+        }
+        let mut latch = self.gate.latch();
+        latch.live = latch.live.saturating_sub(1);
+        if latch.live == 0 {
+            latch.wedged = false;
+        }
     }
 }
 
@@ -305,7 +351,9 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 /// `tests::different_paths_do_not_serialize`,
 /// `tests::wedged_opener_times_out_and_blocks_future_callers_fast`,
 /// `tests::wedge_clears_once_the_slow_opener_finishes_ok`,
-/// `tests::wedge_clears_once_the_slow_opener_finishes_err`.
+/// `tests::wedge_clears_once_the_slow_opener_finishes_err`,
+/// `unclean_stop_corpus_reopens_through_its_repair_without_timing_out`,
+/// `slow_open_of_a_clean_corpus_still_times_out`.
 pub(crate) async fn open_serialized<F, T>(path: &Path, open_fn: F) -> Result<T>
 where
     F: FnOnce() -> Result<T> + Send + 'static,
@@ -314,7 +362,9 @@ where
     let gate = gate_for(path).await;
     let path_display = path.display().to_string();
 
-    if gate.wedged.load(Ordering::Acquire) {
+    // #12819: a repairing attempt refuses new openers too, so none queues
+    // behind a repair that can run for minutes.
+    if gate.refusing() {
         // #4333: return the TYPED wedge marker, not a bare string, so
         // `CorpusOpenFailure::classify` can recognise contention by downcast
         // and never mislabel it as a corrupted on-disk format.
@@ -324,91 +374,101 @@ where
     let timeout_dur = corpus_open_timeout();
     let gate_for_task = Arc::clone(&gate);
     let path_for_task = path_display.clone();
+    let repairing = Arc::clone(&gate.repairing);
+    let attempt = Attempt::begin(Arc::clone(&gate));
 
-    // Issue #3659 review finding #1: run the gate-acquire + actual blocking
-    // open as an INDEPENDENT task so it is not cancelled if this caller gives
-    // up waiting. `spawn_blocking` work can never be aborted, so if we
-    // instead wrapped "gate.lock().await + spawn_blocking(...).await" inline
-    // in one `tokio::time::timeout`, this caller's own timeout would drop the
-    // future holding the mutex guard — releasing the gate while the
-    // abandoned blocking-pool thread might still be mid-write on `path`, so
-    // a brand-new caller could start a SECOND concurrent open. Spawning the
-    // attempt keeps the mutex held for as long as it genuinely runs (however
-    // long that is); `tokio::time::timeout` below only bounds how long THIS
-    // caller waits for it.
-    // Issue #3659 review round 2 (CRITICAL, opposite-polarity bug): the
-    // latch must NOT be permanent. A single caller's timeout only means
-    // *that caller* gave up waiting — the detached attempt below keeps
-    // running and may go on to complete perfectly normally (a transient
-    // disk/IO stall that resolves, not necessarily a permanent TCC denial).
-    // So the detached task itself — not the timed-out caller — clears
-    // `wedged` unconditionally (Ok or Err) the moment it actually finishes,
-    // via the `WedgeClearOnDrop` RAII guard (issue #3659 review round 3):
-    // constructing it right after the mutex lock succeeds means the clear
-    // fires on ANY path out of this async block, not just the ordinary
-    // fall-through. Because a NEW caller never spawns a competing attempt
-    // while `wedged` is true (it fails fast on the check above instead),
-    // there is only ever one active attempt per path at a time, so this
-    // clear can never race a DIFFERENT, still-running wedge. The attempt's
-    // own `CorpusStore` (if Ok) is simply dropped when nobody is left
-    // awaiting this task's `JoinHandle` (the timed-out caller already
-    // dropped its handle) — releasing the redb file lock automatically; a
-    // subsequent caller's fresh `open_fn` either finds the file already
-    // released, or hits the already-handled
-    // `DatabaseError::DatabaseAlreadyOpen` retry-once path in
-    // `persistence_loader::open_corpus_with_retry` in the rare case it
-    // hasn't been released quite yet — never a panic.
-    let handle = tokio::spawn(async move {
+    // Issue #3659 review finding #1: the gate-acquire + blocking open run as
+    // an INDEPENDENT task, so this caller giving up never releases the mutex
+    // while the blocking thread may still be writing `path`. The task holds
+    // the mutex for as long as the open genuinely runs; the timeout below only
+    // bounds how long THIS caller waits. `attempt` ends the attempt when the
+    // task's future ends, however it ends (review rounds 2 and 3). A finished
+    // attempt's `CorpusStore` is dropped with its unclaimed output, which
+    // releases the redb lock.
+    let mut handle = tokio::spawn(async move {
         let _permit = gate_for_task.mutex.lock().await;
-        let _wedge_guard = WedgeClearOnDrop {
-            gate: Arc::clone(&gate_for_task),
-        };
-        run_open(open_fn, path_for_task).await
+        let mut attempt = attempt;
+        attempt.ran = true;
+        run_open(open_fn, path_for_task, repairing).await
     });
 
-    match tokio::time::timeout(timeout_dur, handle).await {
-        Ok(Ok(result)) => result,
-        Ok(Err(join_err)) => {
-            tracing::error!(
-                path = %path_display,
-                "corpus open supervising task panicked ({join_err}) — treating as an open \
-                 failure (issue #3659)"
-            );
-            Err(anyhow!(
-                "redb corpus open supervising task panicked for {path_display}: {join_err}"
-            ))
-        }
-        Err(_elapsed) => {
-            // The spawned attempt is NOT aborted — it keeps holding the
-            // per-path mutex for as long as it actually runs (possibly a
-            // long time, e.g. a TCC-denied volume, issue #718). Mark the
-            // path wedged now so every later caller fails fast instead of
-            // queuing behind a possibly-slow-to-finish opener. This is
-            // explicitly NOT permanent: the attempt itself clears the latch
-            // the moment it finishes (see above), whatever the outcome.
-            gate.wedged.store(true, Ordering::Release);
-            tracing::error!(
-                path = %path_display,
-                timeout = ?timeout_dur,
-                "corpus open wedged past the timeout — a blocking redb open has not yet \
-                 returned (likely a TCC-denied/blocked volume, issue #718, or a slow disk); \
-                 this path is refused for new callers until the in-flight attempt finishes \
-                 (issue #3659)"
-            );
-            // #4333: return the TYPED timeout marker so the failure is
-            // classified as transient rather than collapsing into the generic
-            // "incompatible or corrupted format" wording that invites a
-            // destructive `--force` rebuild of an untouched, intact corpus.
-            Err(anyhow::Error::new(
-                crate::core::corpus::open_failure::timeout_marker(path_display, timeout_dur),
-            ))
+    let started = std::time::Instant::now();
+    let mut repair_logged = false;
+    loop {
+        match tokio::time::timeout(timeout_dur, &mut handle).await {
+            Ok(Ok(result)) => return result,
+            Ok(Err(join_err)) => {
+                tracing::error!(
+                    path = %path_display,
+                    "corpus open supervising task panicked ({join_err}) — treating as an \
+                     open failure (issue #3659)"
+                );
+                return Err(anyhow!(
+                    "redb corpus open supervising task panicked for {path_display}: {join_err}"
+                ));
+            }
+            // #12819: a repair is progress this daemon started, not a hung
+            // volume. Wait it out rather than report a timeout, up to the cap.
+            Err(_elapsed) if gate.repairing() && started.elapsed() < REPAIR_WAIT_CAP => {
+                if !repair_logged {
+                    repair_logged = true;
+                    tracing::warn!(
+                        path = %path_display,
+                        timeout = ?timeout_dur,
+                        "corpus open is repairing after an unclean shutdown and has passed \
+                         the open timeout — waiting for the repair; other openers of this \
+                         file are refused until it returns (#12819)"
+                    );
+                }
+            }
+            Err(_elapsed) => {
+                // The spawned attempt is NOT aborted. Latch the path so later
+                // callers fail fast; the attempt clears the latch when it ends.
+                gate.mark_wedged();
+                tracing::error!(
+                    path = %path_display,
+                    timeout = ?timeout_dur,
+                    "corpus open wedged past the timeout — a blocking redb open has not yet \
+                     returned (likely a TCC-denied/blocked volume, issue #718, or a slow \
+                     disk); this path is refused for new callers until the in-flight \
+                     attempt finishes (issue #3659)"
+                );
+                // #4333: the TYPED timeout marker is classified transient, never
+                // as the corrupted format that invites a destructive rebuild.
+                return Err(anyhow::Error::new(
+                    crate::core::corpus::open_failure::timeout_marker(path_display, timeout_dur),
+                ));
+            }
         }
     }
 }
 
+/// How long a caller waits for an open that is repairing the file (#12819).
+///
+/// Why: redb's repair scans the whole file three times; a 4.29 GB corpus under
+/// startup load took well over the 30 s open timeout, and smaller ones took
+/// 3 to 8 minutes. The cap only stops a caller waiting forever on a repair
+/// that never returns; past it the path is latched as wedged, as before.
+const REPAIR_WAIT_CAP: Duration = Duration::from_secs(60 * 60);
+
+/// Whether a new open of `path` would be refused right now (#12819).
+///
+/// Why: a query against a cold index whose corpus open is still running used
+/// to run the whole restore (HNSW load, generation bump, log lines) only to be
+/// refused at the open. Asking first costs one gate-key lookup.
+/// What: `true` while the path's gate is wedged or repairing. A path with no
+/// gate yet is not refused. Creates no gate.
+/// Test: `refused_reopen_starts_no_restore_and_serves_once_the_open_returns`.
+pub(crate) async fn open_refused(path: &Path) -> bool {
+    let key = gate_key(path).await;
+    let gates = open_gates().lock().unwrap_or_else(|e| e.into_inner());
+    gates.get(&key).is_some_and(|gate| gate.refusing())
+}
+
 /// Run the actual blocking `open_fn` on the blocking pool, converting a
-/// panic into a typed `Err` (issue #3659).
-async fn run_open<F, T>(open_fn: F, path_display: String) -> Result<T>
+/// panic into a typed `Err` (issue #3659). `repairing` is the gate's flag,
+/// made current for any corpus the open repairs (#12819).
+async fn run_open<F, T>(open_fn: F, path_display: String, repairing: Arc<AtomicBool>) -> Result<T>
 where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
@@ -416,10 +476,12 @@ where
     #[cfg(test)]
     let hook_path = path_display.clone();
     let join_result = tokio::task::spawn_blocking(move || {
-        let opened = std::panic::catch_unwind(AssertUnwindSafe(open_fn));
-        #[cfg(test)]
-        test_open_delay(&hook_path);
-        opened
+        crate::core::corpus::repair_watch::run_watched(repairing, || {
+            let opened = std::panic::catch_unwind(AssertUnwindSafe(open_fn));
+            #[cfg(test)]
+            test_open_delay(&hook_path);
+            opened
+        })
     })
     .await;
 
