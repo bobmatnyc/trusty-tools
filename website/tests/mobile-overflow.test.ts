@@ -414,3 +414,65 @@ describe('the site header stays one row', () => {
 		}
 	});
 });
+
+/**
+ * df-T92 (ar-Tp8): the home section groups (Coming, Features, How-tos, Guides)
+ * sat in two fixed ~500px columns, leaving the right of a wide window empty
+ * and a third group alone on a second row. They now flex-wrap with a 18rem
+ * basis: as many as fit share a row, each grows to fill it, and the row
+ * reaches the content edge. 18rem plus the 2.5rem gap gives 3 across in the
+ * 68rem content column, 2 at tablet widths and 1 at phone widths.
+ */
+const GROUP_WIDTHS = [
+	{ width: 390, perRow: 1 },
+	{ width: 1280, perRow: 3 },
+	{ width: 1920, perRow: 3 }
+];
+/** Sub-pixel rounding allowance for edge comparisons. */
+const EDGE_TOLERANCE_PX = 1;
+
+describe('the home section groups use flexible columns', () => {
+	for (const { width, perRow } of GROUP_WIDTHS) {
+		it(`at ${width}px: ${perRow} across, filling the row, no overflow`, async () => {
+			const page = await browser.newPage({ viewport: { width, height: 900 } });
+			try {
+				await page.goto(baseUrl + '/', { waitUntil: 'networkidle' });
+				const m = await page.evaluate(() => {
+					const lists = [...document.querySelectorAll('#articles ul')];
+					const groups = lists.map((ul) => ul.parentElement!);
+					const rects = groups.map((g) => g.getBoundingClientRect());
+					const box = groups[0]?.parentElement;
+					const bounds = box?.getBoundingClientRect();
+					return {
+						ids: groups.map((g) => g.querySelector('h2')?.id),
+						rows: rects.map((r) => Math.round(r.top)),
+						lefts: rects.map((r) => Math.round(r.left)),
+						rights: rects.map((r) => r.right),
+						boxRight: bounds?.right ?? 0,
+						boxLeft: bounds?.left ?? 0,
+						docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+					};
+				});
+				const label = `${width}px: ${JSON.stringify(m)}`;
+				expect(m.ids.length, `${label} — need at least 2 groups to measure`).toBeGreaterThan(1);
+				expect(m.docOverflow, label).toBeLessThanOrEqual(0);
+
+				// Groups on the first row, in document order.
+				const firstRowTop = m.rows[0];
+				const firstRow = m.rows.filter((top) => Math.abs(top - firstRowTop) <= 1).length;
+				expect(firstRow, `${label} — groups on the first row`).toBe(Math.min(perRow, m.ids.length));
+
+				// Every row reaches the content edge: no empty band on the right.
+				for (const top of new Set(m.rows)) {
+					const edge = Math.max(...m.rights.filter((_, i) => m.rows[i] === top));
+					expect(
+						Math.abs(edge - m.boxRight),
+						`${label} — row at ${top} stops short of the content edge`
+					).toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
+				}
+			} finally {
+				await page.close();
+			}
+		});
+	}
+});
