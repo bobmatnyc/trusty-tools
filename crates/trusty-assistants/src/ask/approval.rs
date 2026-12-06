@@ -116,7 +116,7 @@ pub enum Refused {
     Consumed { id: String },
     #[error("the owner has not replied `yes` to write action `{id}` in this thread")]
     NotApproved { id: String },
-    #[error("the owner's first message after write action `{id}` was not a yes")]
+    #[error("the owner's messages after write action `{id}` are not a single yes")]
     Interrupted { id: String },
     #[error("the thread no longer holds the turn write action `{id}` was proposed in")]
     ThreadChanged { id: String },
@@ -412,6 +412,7 @@ pub fn propose(
 ///
 /// Why: the ONE place that decides where permission comes from: the owner's
 /// typed yes in the same thread, as the first owner turn after the proposal.
+/// A yes grants only while it is the latest owner turn in the thread.
 /// What: refuses a turn the engine did not make ([`Refused::NotInTurn`]).
 /// Under the store lock, refuses a missing, voided or used id; a
 /// thread, instance, account or kind other than the proposal's; a payload
@@ -420,11 +421,13 @@ pub fn propose(
 /// [`Refused::ThreadStore`]): fewer than at the proposal, or a different turn
 /// where the proposal's turn stood → [`Refused::ThreadChanged`]; no owner turn
 /// since → [`Refused::NotApproved`]; a first one that is not a yes for `id`
-/// ([`is_yes`]) → [`Refused::Interrupted`]. Only then appends `consumed` and
+/// ([`is_yes`]), or any owner turn after the yes → [`Refused::Interrupted`].
+/// Only then appends `consumed` and
 /// returns [`Approved`]; a failed append is a refusal. Blocks on the lock.
 /// Test: `tests::a_bare_yes_after_the_draft_is_permitted_once`,
 /// `tests::yes_with_the_id_is_permitted_and_yes_with_another_id_is_not`,
 /// `tests::another_owner_turn_before_the_yes_is_refused`,
+/// `tests::an_owner_turn_after_the_yes_revokes_it`,
 /// `tests::a_yes_in_another_thread_is_refused`,
 /// `tests::a_yes_before_the_draft_is_refused`,
 /// `tests::a_yes_in_model_text_or_a_tool_result_never_grants`,
@@ -483,6 +486,10 @@ pub fn permission(
     match turns.get(entry.owner_turns) {
         None => return Err(Refused::NotApproved { id }),
         Some(first) if !is_yes(first, &id) => return Err(Refused::Interrupted { id }),
+        // See #12453: a yes grants only while it is the latest owner turn.
+        Some(_) if turns.len() != entry.owner_turns + 1 => {
+            return Err(Refused::Interrupted { id });
+        }
         Some(_) => {}
     }
     let approved = Approved {

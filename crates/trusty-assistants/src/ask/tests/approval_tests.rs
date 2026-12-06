@@ -130,6 +130,29 @@ fn another_owner_turn_before_the_yes_is_refused() {
 }
 
 #[test]
+fn an_owner_turn_after_the_yes_revokes_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pending = drafted(&dir);
+    // The yes turn's send failed before the gate; the turn is logged.
+    log_turn(
+        &at(&dir, ""),
+        "yes",
+        "Sending failed: the mail server timed out.",
+    );
+    let refused = Err(Refused::Interrupted {
+        id: pending.id.clone(),
+    });
+    let stop = at(&dir, "don't send it");
+    assert_eq!(permission(&stop, MAIL, &pending.id, &mail()), refused);
+    log_turn(&stop, "don't send it", "Understood, I won't send it.");
+    let stored_only = in_thread(&dir, &ask_thread(), None);
+    assert_eq!(
+        permission(&stored_only, MAIL, &pending.id, &mail()),
+        refused
+    );
+}
+
+#[test]
 fn a_yes_in_another_thread_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
     let pending = drafted(&dir);
