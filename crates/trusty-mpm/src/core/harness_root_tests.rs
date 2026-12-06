@@ -452,3 +452,42 @@ fn protected_state_in_treats_an_unreadable_entry_as_present() {
          report false here and the caller would rename live work"
     );
 }
+
+/// #12689 error arm (Fail-Open Check): inside a doctor row, a `git` that
+/// blocks (here on a FIFO `HEAD` with no writer) is killed at its budget and
+/// the row reads `Unknown`, never the `Ok` its probe would have built from a
+/// fallback root. Outside a doctor row the probe has the longer
+/// `GIT_READ_BUDGET` (#12689).
+#[test]
+fn a_hung_git_probe_is_unobserved_within_its_budget_12689() {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    use crate::core::doctor::{CheckStatus, DoctorCheck};
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let dir = tmp.path().join("repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    init_repo(&dir);
+    let head = dir.join(".git").join("HEAD");
+    std::fs::remove_file(&head).unwrap();
+    nix::unistd::mkfifo(&head, nix::sys::stat::Mode::S_IRWXU).expect("mkfifo");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let probe = dir.clone();
+    std::thread::spawn(move || {
+        let row = crate::core::doctor_bounded::unknown_on_timeout("output_style", || {
+            let root = harness_root_for(&probe);
+            DoctorCheck::new("output_style", CheckStatus::Ok, format!("{root:?}"))
+        });
+        let _ = tx.send(row);
+    });
+    let outcome = rx.recv_timeout(std::time::Duration::from_secs(15));
+    // Release a git still blocked on the FIFO, so none outlives the test.
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(nix::libc::O_NONBLOCK)
+        .open(&head);
+
+    let row = outcome.expect("the doctor row waited on a hung git past 15 s");
+    assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+    assert!(row.message.contains("timed out"), "{}", row.message);
+}

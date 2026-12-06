@@ -1,0 +1,2 @@
+Fixed
+- BM25 corpus truncation is no longer silent after the first index (#12809). Every warm boot, chunk-snapshot restore and rehydrate that drops chunks over `TRUSTY_BM25_CORPUS_CAP` now logs one warning per load naming the index, the cap, the total and dropped counts, and the variable to raise. The `search.query.all` fan-out reports `bm25_truncated`, `bm25_docs_dropped` and `bm25_truncated_index_ids`, as the per-index `meta` block already did. The baseline relevance test fails on a truncated corpus.

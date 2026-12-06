@@ -208,6 +208,28 @@ pub struct ColdIndexStore {
     /// their volume probe stalled (#12365). Their index ids are unknown until
     /// the root is scanned, so they are held by root, not by id.
     skipped_roots: Arc<DashMap<PathBuf, ()>>,
+    /// #12810: ids whose restore is running, possibly detached after its
+    /// deadline. Held by a [`RestoreInFlight`] guard until the restore ends.
+    restores_in_flight: Arc<DashMap<IndexId, ()>>,
+}
+
+/// Marks one id's restore as running; dropping it clears the mark (#12810).
+///
+/// Why: a bounded restore keeps running on the blocking pool after its
+/// deadline. A second restore started meanwhile opens the same redb file.
+/// What: removes the id from the store's in-flight set on drop, so moving the
+/// guard into the restore closure holds the mark until that closure ends.
+/// Test: `restore_outlasting_the_deadline_answers_loading_then_serves`,
+/// `cold_store_restore_in_flight_guard_clears_on_drop`.
+pub struct RestoreInFlight {
+    set: Arc<DashMap<IndexId, ()>>,
+    id: IndexId,
+}
+
+impl Drop for RestoreInFlight {
+    fn drop(&mut self) {
+        self.set.remove(&self.id);
+    }
 }
 
 impl ColdIndexStore {
@@ -707,6 +729,39 @@ impl ColdIndexStore {
         self.entries.remove(id);
         self.failed_entries.remove(id);
         self.loading_gates.remove(id);
+    }
+
+    /// Claim the in-flight mark for `id`'s restore (#12810).
+    ///
+    /// Why: see [`RestoreInFlight`]. What: `None` when a restore of `id` is
+    /// already running; otherwise the guard that holds the mark.
+    /// Test: `cold_store_restore_in_flight_guard_clears_on_drop`.
+    pub fn begin_restore(&self, id: &IndexId) -> Option<RestoreInFlight> {
+        match self.restores_in_flight.entry(id.clone()) {
+            dashmap::mapref::entry::Entry::Occupied(_) => None,
+            dashmap::mapref::entry::Entry::Vacant(v) => {
+                v.insert(());
+                Some(RestoreInFlight {
+                    set: Arc::clone(&self.restores_in_flight),
+                    id: id.clone(),
+                })
+            }
+        }
+    }
+
+    /// Whether a restore of `id` is running (#12810).
+    pub fn is_restore_in_flight(&self, id: &IndexId) -> bool {
+        self.restores_in_flight.contains_key(id)
+    }
+
+    /// Drop a stale failed mark once `id` registered successfully (#12810).
+    ///
+    /// Why: a failed mark used to outlive the registration that disproved it,
+    /// so the next residency park made every query answer
+    /// `index_restore_failed` until a restart.
+    /// Test: `on_demand_registration_clears_a_stale_failed_mark`.
+    pub fn clear_failed(&self, id: &IndexId) {
+        self.failed_entries.remove(id);
     }
 
     /// Acquire or create the per-index loading gate.

@@ -1,6 +1,6 @@
 //! `trusty-architect-il-jobs <verb> [...]`: the Rust port of the Intent
 //! Ledger's scheduled jobs, one verb each (#12294): `ctx-watch` (W3e-1),
-//! `il-archive` and `il-cron` (W3e-2), and the IL reader `hydrate`
+//! `il-archive` and `il-cron` (W3e-2), `il-dashboard-sync` (W3e-3), and the IL reader `hydrate`
 //! (#12290 W3b-1).
 //!
 //! Why: one binary for the il jobs, so the poller cutover swaps one path.
@@ -13,9 +13,11 @@
 //! unset, the sibling `trusty-architect-il` and this binary's `il-archive`
 //! verb; hydrate with the sibling `trusty-architect-il` and
 //! `trusty-architect-dashboard-db` when `DATG_CMD` / `DASHBOARD_DB_CMD` are
+//! unset; il-dashboard-sync with the sibling `trusty-architect-il` and
+//! `trusty-architect-dashboard-db` when `DATG_CMD` / `DASHBOARD_DB_CMD` are
 //! unset. It sends no keys and is wired into no poller or schedule.
 //! Test: `the_binary_runs_ctx_watch`, `the_binary_runs_il_archive`,
-//! `the_binary_runs_il_cron`, `the_binary_runs_hydrate`.
+//! `the_binary_runs_il_cron`, `the_binary_runs_hydrate`, `the_binary_runs_il_dashboard_sync`.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -25,9 +27,9 @@ use std::sync::Arc;
 use trusty_architect::SystemClock;
 use trusty_architect::ctxwatch::cli::{Deps, live_pid, run};
 use trusty_architect::writers::find_checkout;
-use trusty_architect::{bootstrap, ilarchive, ilcron};
+use trusty_architect::{bootstrap, ilarchive, ilcron, ilsync};
 
-const USAGE: &str = "usage: trusty-architect-il-jobs ctx-watch [--json] [--now ISO] [--no-state] [--session NAME]\n       trusty-architect-il-jobs il-archive [--root ROOT] [--projects-dir DIR] {dashboard,pm-ledger} ...\n       trusty-architect-il-jobs il-cron [--dry-run] [--force] [--now ISO] [--list]\n       trusty-architect-il-jobs hydrate [--since SINCE] [--json] [--max-lines N]\n";
+const USAGE: &str = "usage: trusty-architect-il-jobs ctx-watch [--json] [--now ISO] [--no-state] [--session NAME]\n       trusty-architect-il-jobs il-archive [--root ROOT] [--projects-dir DIR] {dashboard,pm-ledger} ...\n       trusty-architect-il-jobs il-cron [--dry-run] [--force] [--now ISO] [--list]\n       trusty-architect-il-jobs il-dashboard-sync [--dry-run] [--il-project P] [--pm-sweep] [--pm-root R] [--tasks-db DB] [--root ROOT]\n       trusty-architect-il-jobs hydrate [--since SINCE] [--json] [--max-lines N]\n";
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
@@ -84,6 +86,28 @@ fn main() -> ExitCode {
                 archive: me,
             };
             ilcron::cli::run(&argv[1..], &deps)
+        }
+        Some("il-dashboard-sync") => {
+            // #12294: DATG_CMD and DASHBOARD_DB_CMD default to the Rust ports, not the sibling scripts.
+            let environ: Vec<(String, String)> = std::env::vars().collect();
+            let deps = ilsync::cli::Deps {
+                clock: &SystemClock,
+                env: &env,
+                environ: &environ,
+                checkout: checkout.as_deref(),
+                // #12294: trusty-architect-il takes the program name (`datg`) as its first argument.
+                datg: {
+                    let mut il = sibling("trusty-architect-il");
+                    if !il.is_empty() {
+                        il.push("datg".to_owned());
+                    }
+                    il
+                },
+                dashboard: sibling("trusty-architect-dashboard-db"),
+                lock_wait: ilsync::LOCK_WAIT,
+                prefix: ilsync::PREFIX,
+            };
+            ilsync::cli::run(&argv[1..], &deps)
         }
         Some("hydrate") => {
             // #12290: DATG_CMD and DASHBOARD_DB_CMD default to the Rust ports, not the sibling scripts.
