@@ -29,6 +29,7 @@ fn daily(title: &str, at: &str) -> NewPlan {
             at: parse_clock(at).expect("clock"),
         },
         tz: Tz::UTC,
+        monitor: false,
     }
 }
 

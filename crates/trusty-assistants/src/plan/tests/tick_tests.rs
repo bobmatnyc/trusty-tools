@@ -68,6 +68,7 @@ fn plan(rule: Rule, tz: Tz) -> NewPlan {
         instruction: "Summarise the inbox".to_string(),
         rule,
         tz,
+        monitor: false,
     }
 }
 
@@ -300,6 +301,7 @@ async fn a_slot_fired_but_never_settled_is_posted_again_with_its_key() {
                 key: key.clone(),
                 thread: crate::ask::threads::thread_id(Origin::Task, &key),
                 next_run: Some(utc("2027-01-02T09:00:00Z")),
+                skipped: 0,
             }])
         })
         .await

@@ -31,7 +31,7 @@ pub const PLAN_USAGE_SHORT: &str = "usage: ta plan add|list|pause|resume|delete|
 pub const PLAN_USAGE: &str = concat!(
     "Usage:\n  ",
     env!("TA_BIN_NAME"),
-    " plan add --assistant <id> --instruction <text> [--title <text>] <rule> [--tz <IANA>] [--json]\n  ",
+    " plan add --assistant <id> --instruction <text> [--title <text>] <rule> [--tz <IANA>] [--monitor] [--json]\n  ",
     env!("TA_BIN_NAME"),
     " plan list [--assistant <id>] [--json]\n  ",
     env!("TA_BIN_NAME"),
@@ -53,6 +53,9 @@ Times are local to --tz, else the user profile's timezone; with neither the\n\
 plan is refused. A time skipped by a DST change runs at the end of the gap;\n\
 a repeated time runs at its first occurrence. --title defaults to the\n\
 instruction's first line. With --json each verb prints one JSON object.\n\
+After downtime a recurring plan runs once for the whole gap and counts the\n\
+slots it stood in for as misses; with --monitor the gap is skipped instead.\n\
+A --once plan more than 24 h overdue is marked missed and not run.\n\
 A refused request (bad rule, zone or flag, unknown assistant or plan) exits 2.\n\
 A due plan posts one thread turn (origin task, key plan_<id>@<slot>) to its\n\
 assistant. install-agent writes the plist only; load it with\n\
@@ -74,7 +77,14 @@ const ONE_VALUE: &[&str] = &[
 const TWO_VALUES: &[&str] = &["--weekly", "--monthly"];
 
 /// Flags that take none.
-const SWITCHES: &[&str] = &["--json", "--hourly", "--help", "-h", "--dry-run"];
+const SWITCHES: &[&str] = &[
+    "--json",
+    "--hourly",
+    "--help",
+    "-h",
+    "--dry-run",
+    "--monitor",
+];
 
 /// The rule flags; exactly one is required on `add`.
 const RULE_FLAGS: &[&str] = &[
@@ -218,7 +228,10 @@ impl<'a> PlanView<'a> {
         });
         Self {
             plan,
-            cadence: plan.rule.cadence(),
+            cadence: match plan.monitor {
+                true => format!("{} (monitor)", plan.rule.cadence()),
+                false => plan.rule.cadence(),
+            },
             next_run_local,
         }
     }
@@ -309,6 +322,13 @@ async fn add(flags: &Flags) -> Result<Plan, PlanError> {
         return Err(PlanError::EmptyInstruction);
     }
     let rule = rule_from(flags)?;
+    // #12837: a monitor is a recurring check; a `once` has no gap to skip.
+    let monitor = flags.has("--monitor");
+    if monitor && matches!(rule, Rule::Once { .. }) {
+        return Err(PlanError::InvalidRule(
+            "--monitor applies to a recurring rule, not --once".to_string(),
+        ));
+    }
     let profile = crate::identity::user_profile::UserProfile::load().and_then(|p| p.timezone);
     let tz = resolve_zone(flags.one("--tz"), profile.as_deref())?;
     let title = match flags.one("--title").map(str::trim) {
@@ -327,6 +347,7 @@ async fn add(flags: &Flags) -> Result<Plan, PlanError> {
         instruction: instruction.to_string(),
         rule,
         tz,
+        monitor,
     };
     PlanStore::for_home(&home).add(new, Utc::now()).await
 }

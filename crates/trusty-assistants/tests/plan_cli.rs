@@ -233,6 +233,31 @@ fn concurrent_processes_lose_no_record() {
     assert_eq!(text.lines().count(), 12);
 }
 
+/// #12837: `--monitor` is shown in the view and refused on a `--once`.
+#[test]
+fn a_monitor_plan_is_marked_and_refused_on_once() {
+    let home = home();
+    let base = [
+        "add",
+        "--assistant",
+        "demo-a",
+        "--instruction",
+        "x",
+        "--json",
+    ];
+    let mut args = base.to_vec();
+    args.extend_from_slice(&["--every", "15m", "--monitor", "--tz", "UTC"]);
+    let plan = json(&ta(&home, &args));
+    assert_eq!(plan["monitor"], true);
+    assert_eq!(plan["misses"], 0);
+    assert_eq!(plan["cadence"], "every 15m (monitor)");
+    let mut once = base.to_vec();
+    once.extend_from_slice(&["--once", "2031-01-15T09:30", "--monitor", "--tz", "UTC"]);
+    let out = ta(&home, &once);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--monitor"));
+}
+
 #[test]
 fn plan_help_exits_zero() {
     let home = home();

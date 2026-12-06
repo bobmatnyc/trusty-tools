@@ -10,6 +10,8 @@
 //! thread turn (origin `task`); the threads repeated-key rule makes a re-post
 //! of a key answer once. Each post ends in one `settled` record, `done` or
 //! `failed`, so a failure is reported by the tick that ran it and never again.
+//! #12837: which due slot runs, and which are skipped, is
+//! [`super::catchup::decide`].
 //! Test: `super::tests::tick_tests` — the whole module.
 
 use std::path::Path;
@@ -18,10 +20,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
 
 use super::PlanError;
-use super::rule::next_run;
-use super::store::{
-    PLAN_RECORD_VERSION, Plan, PlanFold, PlanRecord, PlanState, PlanStore, RunState,
-};
+use super::catchup::{Decision, decide};
+use super::store::{PLAN_RECORD_VERSION, Plan, PlanFold, PlanRecord, PlanStore, RunState};
 use crate::ask::{Origin, ThreadRef};
 use crate::assistants::AssistantHome;
 
@@ -134,12 +134,6 @@ fn turn_text(plan: &Plan, slot: DateTime<Utc>) -> String {
     )
 }
 
-/// The next run after firing `slot` at `now`: the first slot after both.
-fn advance(plan: &Plan, slot: DateTime<Utc>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    let schedule = plan.schedule().ok()?;
-    next_run(&schedule, slot.max(now))
-}
-
 /// The claims in `fold` at `now`, and the `fired` records that take them.
 fn claims_in(fold: &PlanFold, now: DateTime<Utc>) -> (Vec<Claim>, Vec<PlanRecord>) {
     let mut claims = Vec::new();
@@ -157,12 +151,25 @@ fn claims_in(fold: &PlanFold, now: DateTime<Utc>) -> (Vec<Claim>, Vec<PlanRecord
                 thread,
             });
         }
-        let Some(slot) = plan.next_run.filter(|t| *t <= now) else {
-            continue;
+        // #12837: the missed-run rule picks the slot, or skips the gap.
+        let (slot, skipped, next) = match decide(plan, now) {
+            Decision::Wait => continue,
+            Decision::Skip { count, next_run } => {
+                records.push(PlanRecord::Skipped {
+                    v: PLAN_RECORD_VERSION,
+                    id: plan.id.clone(),
+                    at: now,
+                    count,
+                    next_run,
+                });
+                continue;
+            }
+            Decision::Fire {
+                slot,
+                skipped,
+                next_run,
+            } => (slot, skipped, next_run),
         };
-        if plan.state != PlanState::Active {
-            continue;
-        }
         let key = slot_key(&plan.id, slot);
         let thread = crate::ask::threads::thread_id(Origin::Task, &key);
         records.push(PlanRecord::Fired {
@@ -172,7 +179,8 @@ fn claims_in(fold: &PlanFold, now: DateTime<Utc>) -> (Vec<Claim>, Vec<PlanRecord
             slot,
             key: key.clone(),
             thread: thread.clone(),
-            next_run: advance(plan, slot, now),
+            next_run: next,
+            skipped,
         });
         claims.push(Claim {
             plan: plan.clone(),

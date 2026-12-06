@@ -79,6 +79,7 @@ async fn run_picks_up_a_plan_added_by_another_writer() {
                     secs: parse_every("1m").expect("1m"),
                 },
                 tz: Tz::UTC,
+                monitor: false,
             },
             anchor,
         )

@@ -5,13 +5,13 @@
 //! exclusive lock loses no record to a concurrent writer, and folding it
 //! gives every reader the same view.
 //! What: [`PlanRecord`] lines through [`LockedJsonl`] (the handoff ledger's
-//! format). Every operation opens and locks the file, reads it, appends at
-//! most one record, and drops the lock before returning; nothing holds it
-//! between operations. [`PlanFold`] folds the records: `created` makes a
-//! plan, `paused`/`resumed`/`deleted` change its state. A deleted plan stays
-//! in the fold as [`PlanState::Deleted`] so its id is never reused, but it is
-//! not live and never due. #12836 adds `fired`/`settled` records, which set
-//! the `last_*` fields and the next run.
+//! format). Every operation opens and locks the file, reads it, appends its
+//! records, and drops the lock before returning; nothing holds it between
+//! operations. [`PlanFold`] folds the records: `created` makes a plan,
+//! `paused`/`resumed`/`deleted` change its state. A deleted plan stays in
+//! the fold as [`PlanState::Deleted`] so its id is never reused, but it is
+//! not live and never due. #12836: `fired`/`settled` set the next run and the
+//! `last_*` fields; #12837: `skipped` and a fire's `skipped` count `misses`.
 //! Test: `super::tests::store_tests` — the whole module.
 
 use std::collections::BTreeMap;
@@ -51,6 +51,9 @@ pub enum PlanRecord {
         rule: Rule,
         tz: String,
         next_run: Option<DateTime<Utc>>,
+        /// #12837: a recurring check; a missed gap is skipped, not run.
+        #[serde(default, skip_serializing_if = "is_false")]
+        monitor: bool,
     },
     /// The plan stops being due until resumed.
     Paused {
@@ -81,6 +84,18 @@ pub enum PlanRecord {
         key: String,
         thread: String,
         next_run: Option<DateTime<Utc>>,
+        /// #12837: earlier due slots this one run stood in for.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        skipped: u32,
+    },
+    /// #12837: `count` due slots were dropped without a run (a monitor's gap,
+    /// or a `once` past its grace); the next run moves to `next_run`.
+    Skipped {
+        v: u32,
+        id: String,
+        at: DateTime<Utc>,
+        count: u32,
+        next_run: Option<DateTime<Utc>>,
     },
     /// #12836: the post for `slot` finished.
     Settled {
@@ -103,7 +118,8 @@ impl PlanRecord {
             | Self::Resumed { id, .. }
             | Self::Deleted { id, .. }
             | Self::Fired { id, .. }
-            | Self::Settled { id, .. } => id,
+            | Self::Settled { id, .. }
+            | Self::Skipped { id, .. } => id,
         }
     }
 }
@@ -117,7 +133,8 @@ impl JsonlRecord for PlanRecord {
             | Self::Resumed { v, .. }
             | Self::Deleted { v, .. }
             | Self::Fired { v, .. }
-            | Self::Settled { v, .. } => *v,
+            | Self::Settled { v, .. }
+            | Self::Skipped { v, .. } => *v,
         }
     }
 }
@@ -131,6 +148,8 @@ pub enum PlanState {
     Deleted,
     /// #12836: a `once` plan whose one slot has fired.
     Complete,
+    /// #12837: a `once` plan whose slot passed its grace unrun.
+    Missed,
 }
 
 /// Where a plan's last fired slot stands (#12836).
@@ -168,7 +187,10 @@ pub struct Plan {
     /// #12836: when the last slot was claimed; not part of the JSON view.
     #[serde(skip)]
     pub fired_at: Option<DateTime<Utc>>,
-    /// #12837: slots skipped by catch-up. Zero until then.
+    /// #12837: a recurring check whose missed gap is skipped, not run.
+    pub monitor: bool,
+    /// #12837: due slots that never ran on their own: the gap one catch-up
+    /// run stood in for, or slots skipped outright.
     pub misses: u32,
 }
 
@@ -215,6 +237,7 @@ impl PlanFold {
                 rule,
                 tz,
                 next_run,
+                monitor,
                 ..
             } = record
             {
@@ -233,6 +256,7 @@ impl PlanFold {
                     last_thread: None,
                     last_error: None,
                     fired_at: None,
+                    monitor: *monitor,
                     misses: 0,
                 });
                 continue;
@@ -253,9 +277,11 @@ impl PlanFold {
                     slot,
                     thread,
                     next_run,
+                    skipped,
                     ..
                 } => {
                     plan.fired_at = Some(*at);
+                    plan.misses = plan.misses.saturating_add(*skipped);
                     plan.last_slot = Some(*slot);
                     plan.last_state = Some(RunState::Running);
                     plan.last_thread = Some(thread.clone());
@@ -274,6 +300,17 @@ impl PlanFold {
                         plan.last_error = error.clone();
                     }
                     continue;
+                }
+                // #12837: a `once` skipped past its grace is missed.
+                PlanRecord::Skipped {
+                    count, next_run, ..
+                } => {
+                    plan.misses = plan.misses.saturating_add(*count);
+                    let state = match (plan.state, next_run) {
+                        (PlanState::Active, None) => PlanState::Missed,
+                        (state, _) => state,
+                    };
+                    (state, *next_run)
                 }
                 PlanRecord::Created { .. } => continue,
             };
@@ -315,6 +352,8 @@ pub struct NewPlan {
     pub instruction: String,
     pub rule: Rule,
     pub tz: Tz,
+    /// #12837: see [`Plan::monitor`].
+    pub monitor: bool,
 }
 
 /// One store file. Holds no lock and no open file.
@@ -387,6 +426,7 @@ impl PlanStore {
                     rule: new.rule,
                     tz: new.tz.name().to_string(),
                     next_run: Some(first),
+                    monitor: new.monitor,
                 }))
             })
             .await?;
@@ -488,6 +528,14 @@ impl PlanStore {
 /// The live-or-deleted plan `id` in `fold`.
 fn found(fold: &PlanFold, id: &str) -> Result<Plan, PlanError> {
     fold.plans.get(id).cloned().ok_or_else(|| unknown(id))
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 fn unknown(id: &str) -> PlanError {

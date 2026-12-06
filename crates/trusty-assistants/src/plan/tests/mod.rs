@@ -7,6 +7,8 @@
 
 // #12836: the agent, the runner loop and the tick.
 mod agent_tests;
+// #12837: missed runs after downtime.
+mod catchup_tests;
 mod cli_tests;
 mod rule_tests;
 mod run_tests;

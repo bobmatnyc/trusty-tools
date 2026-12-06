@@ -3,19 +3,22 @@
 //!
 //! Why: an assistant needs work that recurs (a daily brief, a weekly check)
 //! without a person asking each time. This module is the plan store, the
-//! rules and the `ta plan` verbs; firing a due plan is #12836 and catch-up
-//! after downtime is #12837.
+//! rules and the `ta plan` verbs, the tick that fires a due plan (#12836)
+//! and the missed-run rule after downtime (#12837).
 //! What: [`rule`] parses the six rule forms and computes the next run as a
 //! UTC instant in an IANA zone; [`store`] keeps `<home>/stores/plans.jsonl`,
 //! append-only and folded per plan id, with the lock taken per operation;
 //! [`cli`] is `ta plan add|list|pause|resume|delete`. #12836: [`tick`]
 //! posts each due slot once, [`run`] is the long-lived runner and [`agent`]
-//! its macOS launchd agent.
+//! its macOS launchd agent. #12837: [`catchup`] decides what a late tick
+//! runs.
 //! Test: `tests` — the whole module; `tests/plan_cli.rs` drives
 //! the built binary.
 
 // #12836: the launchd agent, the runner verbs, the loop and the tick.
 pub mod agent;
+// #12837: the missed-run rule.
+pub mod catchup;
 pub mod cli;
 mod cli_run;
 pub mod rule;
