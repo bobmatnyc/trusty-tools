@@ -143,7 +143,7 @@ def default_watch() -> list[str]:
     return STATIC_WATCH + [mpm + "/" + f for f in MPM_WATCH_FILES]
 
 
-# ar-Te5: short names keep every daemon socket under HOME inside sun_path.
+# Short names keep every daemon socket under HOME inside sun_path.
 SANDBOX_DIR = ".tsb"
 ROOT_PREFIX = "t."
 
@@ -190,7 +190,7 @@ def real_home() -> Path:
 
 def sandbox_parent() -> Path:
     """The one directory roots are made in: /Users/Shared/.tsb on macOS, else ~/.tsb (physical)."""
-    base = "/Users/Shared" if sys.platform == "darwin" else os.path.realpath(real_home())  # df-D6n
+    base = "/Users/Shared" if sys.platform == "darwin" else os.path.realpath(real_home())
     return Path(base) / SANDBOX_DIR
 
 
@@ -200,12 +200,12 @@ def make_sandbox(platform: str, pass_env: list[str], settings: dict[str, str]) -
     The root is removed again if anything after mkdtemp fails.
     """
     parent = sandbox_parent()
-    if err := steps.private_dir(parent):  # df-D6n: 0700, this user's own
+    if err := steps.private_dir(parent):  # 0700, this user's own
         raise Refusal(err)
     root = Path(os.path.realpath(tempfile.mkdtemp(prefix=ROOT_PREFIX, dir=parent)))
     try:
         sb = Sandbox(root, platform)
-        if err := steps.socket_budget_error(str(sb.home), platform):  # ar-Te5
+        if err := steps.socket_budget_error(str(sb.home), platform):
             raise Refusal(err)
         return populate(sb, pass_env, settings)
     except BaseException:

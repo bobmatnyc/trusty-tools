@@ -252,7 +252,7 @@ def diff_snapshots(before: dict, after: dict) -> list[str]:
     return sorted(changes, key=lambda c: c[2:])
 
 
-# ar-Te5: sockaddr_un.sun_path bytes, NUL included (trusty-common uds::sun_path_capacity).
+# sockaddr_un.sun_path bytes, NUL included (trusty-common uds::sun_path_capacity).
 SUN_PATH = {"mac": 104, "linux": 108}
 SOCKET_MARGIN = 8
 # The data dir under HOME (dirs::data_dir; the session sets XDG_DATA_HOME on Linux).
@@ -291,7 +291,7 @@ def socket_budget_error(home: str, platform: str) -> str | None:
 def private_dir(path: Path) -> str | None:
     """Make `path` a 0700 directory this user owns; else one line saying why not.
 
-    df-D6n: on macOS the parent is /Users/Shared/.tsb, in a folder every local user
+    On macOS the parent is /Users/Shared/.tsb, in a folder every local user
     can write. lstat, not stat: a symlink planted there is refused, never followed.
     """
     try:
