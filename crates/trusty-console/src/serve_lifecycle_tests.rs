@@ -77,7 +77,11 @@ fn serve_exits_ok_when_a_live_console_holds_the_port_12849() {
             let app = axum::Router::new().route(
                 "/health",
                 axum::routing::get(|| async {
-                    axum::Json(serde_json::json!({"status": "ok", "version": "0.0.0-12849"}))
+                    axum::Json(serde_json::json!({
+                        "status": "ok",
+                        "version": "0.0.0-12849",
+                        "uptime_secs": 7,
+                    }))
                 }),
             );
             let _ = axum::serve(listener, app).await;

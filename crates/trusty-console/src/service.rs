@@ -130,8 +130,8 @@ const LAUNCHD_KEEP_ALIVE: trusty_common::launchd::KeepAlive =
 /// and log directory; building it once keeps them in agreement.
 /// What: resolves the current executable and log dir and returns a
 /// `LaunchdConfig` that runs `trusty-console serve`, relaunched on a non-zero
-/// exit only ([`LAUNCHD_KEEP_ALIVE`]) with a 10-second restart throttle and a seeded daemon `PATH` (#1298 — the console
-/// shells out to `tailscale`).
+/// exit only ([`LAUNCHD_KEEP_ALIVE`]) with a 10-second restart throttle and a
+/// seeded daemon `PATH`.
 /// Test: side-effecting resolution; exercised transitively by every macOS
 /// `service` subcommand.
 #[cfg(target_os = "macos")]

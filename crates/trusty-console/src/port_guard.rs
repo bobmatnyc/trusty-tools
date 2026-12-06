@@ -39,8 +39,9 @@ pub enum PortHolder {
     /// `EADDRINUSE`, which the real bind then reports unchanged.
     Free,
     /// A live trusty-console: the console discovery file names this address
-    /// and the address answers `GET /health` with 200 (or 401 when the
-    /// console's token gate is on). `version` comes from a 200 body.
+    /// and the address answers `GET /health` with 200 and a console body
+    /// (numeric `uptime_secs`), or 401 when the console's token gate is on.
+    /// `version` comes from a 200 body.
     Console {
         /// The holder's `/health` version, when it answered 200.
         version: Option<String>,
@@ -66,10 +67,13 @@ pub enum Preflight {
 /// Why: "exit 0" is right only when the holder is another console; for any
 /// other holder the console must keep trying (#12849).
 /// What: tries a real bind. `EADDRINUSE` with `recorded == Some(addr)` (the
-/// console discovery file) and an HTTP answer of 200 or 401 on `/health`
-/// within [`PROBE_TIMEOUT`] is [`PortHolder::Console`]; any other
-/// `EADDRINUSE` is [`PortHolder::Foreign`].
-/// Test: `holder_of_classifies_a_real_bound_socket_12849`.
+/// console discovery file) and, within [`PROBE_TIMEOUT`], a `/health` answer
+/// of 200 with a numeric `uptime_secs` (the console's `health_handler` body)
+/// or 401 is [`PortHolder::Console`]; any other `EADDRINUSE` is
+/// [`PortHolder::Foreign`]. The discovery file outlives a stopped console, so
+/// the address match alone does not prove the holder is a console.
+/// Test: `holder_of_classifies_a_real_bound_socket_12849`,
+/// `holder_of_takes_a_200_without_uptime_for_foreign_12849`.
 pub async fn holder_of(addr: SocketAddr, recorded: Option<SocketAddr>) -> PortHolder {
     match tokio::net::TcpListener::bind(addr).await {
         Ok(_) => return PortHolder::Free,
@@ -85,8 +89,9 @@ pub async fn holder_of(addr: SocketAddr, recorded: Option<SocketAddr>) -> PortHo
     }
 }
 
-/// `GET /health` on `addr`: `Some(version)` for 200, `Some(None)` for 401,
-/// `None` for anything else or no answer.
+/// `GET /health` on `addr`: `Some(version)` for 200 with a numeric
+/// `uptime_secs`, `Some(None)` for 401, `None` for anything else or no answer.
+// #12849: gap: a 401 has no body to check, so any token-gated holder counts as a console.
 async fn probe_health(addr: SocketAddr) -> Option<Option<String>> {
     let client = reqwest::Client::builder()
         .no_proxy()
@@ -101,6 +106,8 @@ async fn probe_health(addr: SocketAddr) -> Option<Option<String>> {
     match resp.status() {
         reqwest::StatusCode::OK => {
             let body: serde_json::Value = resp.json().await.ok()?;
+            // #12849: only the console's own health body carries `uptime_secs`.
+            body.get("uptime_secs")?.as_u64()?;
             Some(body["version"].as_str().map(str::to_owned))
         }
         reqwest::StatusCode::UNAUTHORIZED => Some(None),
@@ -177,19 +184,27 @@ where
 mod tests {
     use super::*;
 
-    /// Serve `/health` on a real 127.0.0.1:0 socket with `status`.
+    /// Serve `/health` on a real 127.0.0.1:0 socket with `status` and the
+    /// console's own body shape.
     async fn health_server(status: axum::http::StatusCode) -> SocketAddr {
+        let body = serde_json::json!({"status": "ok", "version": "9.9.9", "uptime_secs": 42});
+        health_server_with(status, body).await
+    }
+
+    /// Serve `/health` on a real 127.0.0.1:0 socket with `status` and `body`.
+    async fn health_server_with(
+        status: axum::http::StatusCode,
+        body: serde_json::Value,
+    ) -> SocketAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind");
         let addr = listener.local_addr().expect("addr");
         let app = axum::Router::new().route(
             "/health",
-            axum::routing::get(move || async move {
-                (
-                    status,
-                    axum::Json(serde_json::json!({"status": "ok", "version": "9.9.9"})),
-                )
+            axum::routing::get(move || {
+                let body = body.clone();
+                async move { (status, axum::Json(body)) }
             }),
         );
         tokio::spawn(async move {
@@ -202,8 +217,8 @@ mod tests {
     /// `serve` exit 0; everything else must be waited out.
     /// What: real sockets on 127.0.0.1:0 — a released port is `Free`; a
     /// `/health` server named by the discovery address is `Console` (200
-    /// with its version, 401 without); the same server not named is
-    /// `Foreign`; a socket that answers no HTTP is `Foreign`.
+    /// with the console body and its version, 401 without); the same server
+    /// not named is `Foreign`; a socket that answers no HTTP is `Foreign`.
     /// Test: this test.
     #[tokio::test]
     async fn holder_of_classifies_a_real_bound_socket_12849() {
@@ -235,5 +250,28 @@ mod tests {
             holder_of(mute_addr, Some(mute_addr)).await,
             PortHolder::Foreign
         );
+    }
+
+    /// Why: #12849 — the discovery file outlives a stopped console, so a
+    /// foreign server on the same port that answers `/health` 200 with JSON
+    /// was taken for a console and `serve` exited 0, leaving no console.
+    /// What: a real `/health` server on 127.0.0.1:0, named by the discovery
+    /// address, answering 200 with JSON that lacks `uptime_secs` (absent, then
+    /// non-numeric) is `Foreign`.
+    /// Test: this test.
+    #[tokio::test]
+    async fn holder_of_takes_a_200_without_uptime_for_foreign_12849() {
+        let bodies = [
+            serde_json::json!({"status": "ok", "version": "1.2.3"}),
+            serde_json::json!({"status": "ok", "version": "1.2.3", "uptime_secs": "42"}),
+        ];
+        for body in bodies {
+            let addr = health_server_with(axum::http::StatusCode::OK, body.clone()).await;
+            assert_eq!(
+                holder_of(addr, Some(addr)).await,
+                PortHolder::Foreign,
+                "a 200 /health body without a numeric uptime_secs is not a console: {body}"
+            );
+        }
     }
 }
