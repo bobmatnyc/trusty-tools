@@ -434,7 +434,7 @@ fn an_absent_path_still_matches_the_recorded_spelling_of_itself() {
 // #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
 #[serial_test::serial]
 #[serial_test::serial(search_socket)]
-async fn run_doctor_produces_eighty_five_checks() {
+async fn run_doctor_produces_eighty_six_checks() {
     let _env = super::hang_tests::HermeticDoctorEnv::enter();
     // Issue #2158 added the `deployment` probe (nine → ten); issue #2246
     // adds `oauth_token` (ten → eleven); issue #2876 adds `skill_staleness`
@@ -498,6 +498,7 @@ async fn run_doctor_produces_eighty_five_checks() {
     // #12266 adds architect_sched (eighty-three → eighty-four; the tally above
     // missed one addition, the list below is the count).
     // #10184 adds skill_sources (eighty-four → eighty-five).
+    // #12849 adds console_launchd (eighty-five → eighty-six).
     //
     // The test NAME had drifted four additions behind the tally above by the
     // time #6586 landed — it still read `thirty_two`. Renaming it is part of
@@ -639,6 +640,8 @@ async fn run_doctor_produces_eighty_five_checks() {
         "tmux_priority",
         // #8926: trusty-* TCP listeners against the ADR-0032 allowlist.
         "tcp_listeners",
+        // #12849: the trusty-console launchd job.
+        "console_launchd",
         // #6529: pseudo-terminal headroom — a session leak exhausts it and the
         // next spawn fails with a bare ENXIO.
         "pty_headroom",

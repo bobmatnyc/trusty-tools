@@ -14,7 +14,9 @@
 //! `.mcp.json` through [`mcp_json`](crate::mcp::mcp_json), #12707), gate the
 //! untrusted project tiers ([`trust`](crate::mcp::trust)), spawn each enabled stdio server in isolation
 //! ([`spawn`](crate::mcp::spawn)), and wrap each advertised tool as a
-//! `ToolExecutor` ([`tool`](crate::mcp::tool)).
+//! `ToolExecutor` ([`tool`](crate::mcp::tool)). #12813: each stdio server's
+//! environment carries `TRUSTY_INDEX`, the project's confirmed trusty-search
+//! index, as tm's session spawn exports it (the private `index_env` module).
 //! [`register_configured_tools`](crate::mcp::register_configured_tools) is the
 //! cheap per-registry half, and is what the two registry-building sites call.
 //! The set is shared across every registry a run builds, so the servers are
@@ -35,6 +37,7 @@
 //! — spawn, register and dispatch against a real stdio MCP server.
 
 pub mod config;
+mod index_env;
 pub mod mcp_json;
 pub mod spawn;
 pub mod tool;
@@ -310,10 +313,27 @@ impl McpToolSet {
             .enumerate()
             .filter(|(index, _)| set.diagnostics.statuses[*index].usable)
             .collect();
+        // #12813: export the project's confirmed index as tm does; asked only
+        // when a stdio server will actually be spawned.
+        let spawns_stdio = attempts.iter().any(|(_, server)| {
+            matches!(
+                server.transport,
+                trusty_mcp::config::McpTransport::Stdio { .. }
+            )
+        });
+        let index_id = if spawns_stdio {
+            index_env::confirmed_index_id(project_root).await
+        } else {
+            None
+        };
+        let configs: Vec<trusty_mcp::config::McpServerConfig> = attempts
+            .iter()
+            .map(|(_, server)| index_env::with_index_env(server, index_id.as_deref()))
+            .collect();
         let outcomes = futures_util::future::join_all(
-            attempts
+            configs
                 .iter()
-                .map(|(_, server)| spawn::connect_within(server, budget)),
+                .map(|server| spawn::connect_within(server, budget)),
         )
         .await;
 
