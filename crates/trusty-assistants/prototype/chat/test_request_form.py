@@ -8,8 +8,9 @@ What: runs the page's own script under Node against a stand-in DOM (the
 ``test_reply_render.py`` approach) with a stateful fetch stub that plays the
 README contract ("Requests for a response"): a thread with open, answered,
 dismissed, fence-only and malformed requests; the answer and dismiss routes
-with refusals; a failed answer turn that reopens its request; and a new
-request arriving on a streamed turn.
+with refusals; a failed answer turn that reopens its request; a new
+request arriving on a streamed turn; and answer streams lost before or after
+they opened (cancel only an unopened one; show the saved state).
 Limits: the stand-in DOM does no layout and no real keyboard; the form is
 submitted through its own ``onsubmit``, the path Enter and the submit button take.
 Skipped when ``node`` is not installed.
@@ -98,6 +99,9 @@ if (MODE === "fields") threadA.turns = [turn("g1", fence(G2), Object.assign(copy
   turn("g2", fence(G6), Object.assign(copy(G6), { status: "open" })),
   turn("g3", fence(G4), { id: "bad", question: "Q", fields: [{ name: "x y", label: "L", kind: "text", required: false }], status: "open" }),
   turn("g4", fence(G4), Object.assign(copy(G4), { status: "open" }))];
+// "stream": five open one-field requests, each answered once, its answer stream lost before or after it opened.
+const S = (n) => ({ id: "s" + n, question: "Word " + n + "?", fields: [{ name: "word", label: "Word", kind: "text", required: true }] });
+if (MODE === "stream") threadA.turns = [1, 2, 3, 4, 5].map((n) => turn("s" + n, fence(S(n)), Object.assign(S(n), { status: "open" })));
 // r5 and r6 are malformed requests the server would never store; they count for nothing. The "fields"
 // server is an old one: it counts its malformed open request (g3).
 const MALFORMED = MODE === "fields" ? [] : ["r5", "r6"];
@@ -107,7 +111,7 @@ const listed = () => [summary(threadA),
   { id: B, assistant: "uat", name: "Other", name_source: "model", project: "alpha", updated: 2, waiting: 1 },
   { id: C, assistant: "uat", name: "Third", name_source: "model", project: "beta", updated: 1, waiting: 0 }];
 const posts = [];
-let answerMode = null, dismissMode = null, cancelMode = null, turnN = 0, answerN = 0;
+let answerMode = null, dismissMode = null, cancelMode = null, turnN = 0, answerN = 0, threadReject = false;
 const reply = (status, body) => ({ ok: status === 200, status, json: async () => body });
 const byTurn = (id) => threadA.turns.find((t) => t.turn_id === id);
 // The server stores a blank optional field by leaving it out (owner_requests.check_values).
@@ -141,7 +145,10 @@ global.fetch = async (url, opts) => {
     threadA.turns.push(Object.assign(turn(id, ""), { state: "streaming" }));
     return reply(200, { turn_id: id, attachments: [], thread: summary(threadA) });
   }
-  if (url === "/api/assistants/uat/threads/" + A) return reply(200, copy(threadA));
+  if (url === "/api/assistants/uat/threads/" + A) {
+    if (threadReject) { if (!out.h1_at_read) out.h1_at_read = { block: ser(blockOf(0)), list: listInfo() }; throw new TypeError("Failed to fetch"); }
+    return reply(200, copy(threadA));
+  }
   if (/^\/api\/threads/.test(url)) return reply(200, { threads: listed(), projects: [] });
   return reply(200, { mode: "console", backend: "console", default: "uat", assistants: [{ id: "uat", name: "Uat", instructions: "", answering: 0 }] });
 };
@@ -215,6 +222,46 @@ async function fieldsFlow() {
   Object.assign(out.g3_reject, { block: ser(blockOf(0)), fails: newFails() });
   console.log(JSON.stringify(out));
 }
+// Answer streams lost before or after they opened: what the block, the count and the reply show.
+async function streamFlow() {
+  new Function(code)();
+  await tick(); await tick();
+  byId["menu-btn"].onclick(); await tick(); byId["threads-back"].onclick();
+  const last = () => bubbleOf(replies()[replies().length - 1]);
+  const lastBlock = () => blockOf(replies().length - 1);
+  const word = async (i, w) => { ctl(i, "Word").value = w; await submit(i); return sources[sources.length - 1]; };
+  const reopen = (id) => { const r = byTurn(id).request; r.status = "open"; delete r.values; delete r.answer_turn; delete r.answered_at; };
+  const NEW = { id: "next-one", question: "Next step?", fields: [{ name: "go", label: "Go ahead?", kind: "bool", required: false }] };
+  // H1 and H2 (3): a never-opened answer stream; the cancel reply says interrupted; the thread read after it fails.
+  let es = await word(0, "one");
+  threadReject = true; es.onerror(); await tick(); await tick(); threadReject = false;
+  out.h1 = { block: ser(blockOf(0)), value: ctl(0, "Word").value, list: listInfo(), screen: byId.events.textContent, cancels: cancels(), fails: fails() };
+  // H2 (1): the stream opened, then dropped; the server still runs the turn, and completes it later.
+  es = await word(1, "two"); es.onopen(); es.l.chunk({ data: JSON.stringify({ text: "Boo" }) });
+  es.onerror(); await tick(); await tick();
+  out.h2_running = { block: ser(blockOf(1)), cancels: cancels(), activity: byId.activity.dataset.state };
+  Object.assign(byTurn("TA2"), { state: "done", reply: "Booked for the morning." });
+  await button(1, "rq-check").onclick(); await tick(); await tick();
+  out.h2_done = { block: ser(blockOf(1)), reply: last().textContent, cancels: cancels(), activity: byId.activity.dataset.state };
+  // H2 (2): the stream opened, then dropped; the turn ended failed and the server reopened the request.
+  es = await word(2, "three"); es.onopen();
+  byTurn("TA3").state = "failed"; reopen("s3");
+  es.onerror(); await tick(); await tick();
+  out.h2_failed = { block: ser(blockOf(2)), value: ctl(2, "Word").value, cancels: cancels(), list: listInfo(), fails: fails() };
+  // H3 (a): a never-opened stream; the cancel reply says done, and the reply raised a new request.
+  es = await word(3, "four");
+  Object.assign(byTurn("TA4"), { state: "done", reply: fence(NEW), request: Object.assign(copy(NEW), { status: "open" }) });
+  es.onerror(); await tick(); await tick();
+  out.h3_cancel = { block: ser(blockOf(3)), raised: lastBlock() ? ser(lastBlock()) : null, reply: last().textContent,
+    list: listInfo(), cancels: cancels(), fails: fails() };
+  // H3 (b): an opened stream drops; the read finds the turn done, and its reply raised a new request.
+  es = await word(4, "five"); es.onopen();
+  Object.assign(byTurn("TA5"), { state: "done", reply: fence(NEW), request: Object.assign(copy(NEW), { status: "open" }) });
+  es.onerror(); await tick(); await tick();
+  out.h3_opened = { block: ser(blockOf(4)), raised: lastBlock() ? ser(lastBlock()) : null, reply: last().textContent,
+    list: listInfo(), cancels: cancels(), fails: fails() };
+  console.log(JSON.stringify(out));
+}
 (async () => {
   // A wrong page: an open request disables the composer.
   if (BREAK === "busy") code = code.replace("rq.box = replyBlock(", "if (req.status === 'open') $('send').disabled = true; rq.box = replyBlock(");
@@ -224,6 +271,7 @@ async function fieldsFlow() {
   if (BREAK === "count") code = code.replace("storedRequest(x.request) && x.request.status", "x.request && x.request.status");
   out.broke = code.includes("$('send').disabled = true") || code.includes("status: 'open'") || code.includes("x.request && x.request.status");
   if (MODE === "fields") { await fieldsFlow(); return; }
+  if (MODE === "stream") { await streamFlow(); return; }
   new Function(code)();
   await tick(); await tick();
   out.load = replies().map((r) => bubbleOf(r).children.map(ser));
@@ -592,6 +640,79 @@ class FieldNameAndLostStreamTests(unittest.TestCase):
         broken = run("count", "fields")
         self.assertTrue(broken["broke"])
         self.assertIn(["thread", A, "3 waiting"], broken["g10_list"])
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class LostAnswerStreamTests(unittest.TestCase):
+    """An answer turn's stream lost before or after it opened: no cancel of a live ask, and the true state shown."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.got = run(mode="stream")
+
+    def test_h1_an_interrupted_cancel_reply_reopens_the_form_and_count_with_no_read(self) -> None:
+        at_read = self.got["h1_at_read"]  # the page's state when it asks for the thread, before any read lands
+        self.assertEqual(at_read["block"]["state"], "open")
+        self.assertIn(["thread", A, "5 waiting"], at_read["list"])
+        g = self.got["h1"]  # that read failed
+        f = form_view(g["block"])
+        self.assertEqual((f["state"], f["forms"], f["buttons"]), ("open", 1, [("submit", "Send answer"), ("button", "Dismiss")]))
+        self.assertEqual(g["value"], "one")
+        self.assertIn(["thread", A, "5 waiting"], g["list"])
+        self.assertNotIn("Answered", g["screen"])
+        self.assertEqual(g["fails"], ["failed: stream closed early"])
+
+    def test_h2_1_an_opened_answer_stream_is_never_cancelled_and_resolves_on_check_again(self) -> None:
+        g = self.got["h2_running"]
+        self.assertNotIn(CANCEL_URL.format("TA2"), g["cancels"])
+        f = form_view(g["block"])
+        self.assertEqual((f["state"], f["forms"], f["buttons"]), ("unconfirmed", 0, [("button", "Check again")]))
+        self.assertIn("Not confirmed", f["text"])
+        self.assertNotIn("Answered", f["text"])
+        d = self.got["h2_done"]
+        self.assertNotIn(CANCEL_URL.format("TA2"), d["cancels"])
+        f = form_view(d["block"])
+        self.assertEqual((f["state"], f["forms"], f["buttons"]), ("answered", 0, []))
+        self.assertIn("Answered", f["text"])
+        self.assertNotIn("Not confirmed", f["text"])
+        self.assertEqual(answered_values(d["block"]), {"Word": "two"})
+        self.assertIn("Booked for the morning.", d["reply"])
+        self.assertEqual(d["activity"], "finished")
+
+    def test_h2_2_an_opened_answer_stream_whose_turn_failed_reopens_the_form(self) -> None:
+        g = self.got["h2_failed"]
+        self.assertNotIn(CANCEL_URL.format("TA3"), g["cancels"])
+        f = form_view(g["block"])
+        self.assertEqual((f["state"], f["forms"], f["buttons"]), ("open", 1, [("submit", "Send answer"), ("button", "Dismiss")]))
+        self.assertEqual(g["value"], "three")
+        self.assertIn(["thread", A, "4 waiting"], g["list"])
+        self.assertEqual(g["fails"][-1], "failed: stream closed early")
+
+    def test_h2_3_a_never_opened_answer_stream_is_still_cancelled(self) -> None:
+        self.assertEqual(self.got["h1"]["cancels"], [CANCEL_URL.format("TA")])  # passes at fd45c13446 too
+
+    def test_h3_a_done_cancel_reply_renders_the_reply_and_its_new_request(self) -> None:
+        g = self.got["h3_cancel"]
+        self.assertIn(CANCEL_URL.format("TA4"), g["cancels"])
+        self.assertEqual(form_view(g["block"])["state"], "answered")
+        self.assertIn("Please pick.", g["reply"])
+        self.assertIsNotNone(g["raised"])
+        f = form_view(g["raised"])
+        self.assertEqual((f["state"], f["question"], f["forms"]), ("open", ["Next step?"], 1))
+        self.assertIn(["thread", A, "4 waiting"], g["list"])
+        self.assertEqual(g["fails"], self.got["h2_failed"]["fails"])  # no failure note for a completed turn
+
+    def test_h3_an_opened_stream_read_as_done_renders_the_reply_and_its_new_request(self) -> None:
+        g = self.got["h3_opened"]
+        self.assertNotIn(CANCEL_URL.format("TA5"), g["cancels"])
+        f = form_view(g["block"])
+        self.assertEqual(f["state"], "answered")
+        self.assertNotIn("Not confirmed", f["text"])
+        self.assertIn("Please pick.", g["reply"])
+        self.assertIsNotNone(g["raised"])
+        self.assertEqual(form_view(g["raised"])["question"], ["Next step?"])
+        self.assertIn(["thread", A, "4 waiting"], g["list"])
+        self.assertEqual(g["fails"], self.got["h2_failed"]["fails"])
 
 
 if __name__ == "__main__":

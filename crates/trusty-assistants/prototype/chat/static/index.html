@@ -93,9 +93,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .rq-req { color: var(--trusty-text-muted); font-size: 13px; }
 .rq-note { margin: 0 0 var(--trusty-space-2); color: var(--trusty-danger); }
 .rq-actions { display: flex; gap: var(--trusty-space-2); }
-.rq-actions button { font: inherit; padding: var(--trusty-space-1) var(--trusty-space-3); border: 1px solid var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); background: var(--trusty-card-bg); color: var(--trusty-text-primary); cursor: pointer; }
+/* issue 12453: Check again on an unconfirmed answer looks like the form's own buttons */
+.rq-actions button, .rq-check { font: inherit; padding: var(--trusty-space-1) var(--trusty-space-3); border: 1px solid var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); background: var(--trusty-card-bg); color: var(--trusty-text-primary); cursor: pointer; }
 .rq-actions .rq-submit { background: var(--trusty-accent); border-color: var(--trusty-accent); color: var(--trusty-card-bg); }
-.rq-form :focus-visible { outline: 2px solid var(--trusty-accent); outline-offset: 2px; }
+.rq-check { margin: 0 0 var(--trusty-space-2); }
+.rq-form :focus-visible, .rq-check:focus-visible { outline: 2px solid var(--trusty-accent); outline-offset: 2px; }
 .rq-state { margin: 0 0 var(--trusty-space-1); font-weight: 600; color: var(--trusty-text-secondary); }
 .rq-values { margin: 0; }
 .rq-values dt { color: var(--trusty-text-muted); font-size: 13px; }
@@ -534,6 +536,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const ownValue = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined); // #12453: a field named constructor reads nothing inherited
   const reqOf = new WeakMap(); // #12453: reply bubble -> its request block state
   const answerTurns = new Map(); // #12453: answer turn id -> its request block, while the turn streams
+  const lostTurns = new WeakMap(); // #12453: a lost answer turn's bubble -> the step that shows its saved state
   let reqSeq = 0; // #12453: page-wide, so two requests (one request id on two turns too) never share an element id
   function storedRequest(r) {
     if (!r || typeof r !== "object" || !safeId(r.id) || typeof r.question !== "string" || !REQ_STATES.includes(r.status)) return null;
@@ -592,7 +595,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     return form;
   }
   // #12453: open shows the form (the same node, so the owner's values survive a refusal or a reopen);
-  // answered shows the stored values read-only; dismissed says so. Neither has a control.
+  // answered shows the stored values read-only; dismissed says so. Neither has a form control; an
+  // unconfirmed answer (rq.lost) has Check again, which only re-reads.
   function paintRequest(rq) {
     const r = rq.req;
     rq.box.dataset.state = r.status === "answered" && rq.lost ? "unconfirmed" : r.status;
@@ -608,7 +612,14 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       dd.textContent = v === undefined || v === null ? "(left blank)" : f.kind === "bool" ? (v ? "Yes" : "No") : String(v);
       dl.append(dt, dd);
     });
-    rq.body.replaceChildren(rq.question, state, dl);
+    rq.body.replaceChildren(rq.question, state, ...(rq.lost ? [checkButton(rq)] : []), dl);
+  }
+  // #12453: an unconfirmed answer is re-checked on the owner's click, never on a timer; it re-reads the thread only.
+  function checkButton(rq) {
+    const b = el("button", "rq-check");
+    b.type = "button"; b.textContent = "Check again";
+    b.onclick = () => { b.disabled = true; return syncRequests(rq.aid, rq.tid).finally(() => { b.disabled = false; }); };
+    return b;
   }
   const tellRequest = (rq, msg) => { rq.note.textContent = msg; rq.note.hidden = !msg; };
   const holdRequest = (rq, on) => { rq.busy = on; rq.submit.disabled = on; rq.dismiss.disabled = on; };
@@ -656,12 +667,13 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     paintRequest(rq); noteWaiting(rq.aid, d.thread);
   }
   // #12453: a turn's request into its bubble: a new one is placed where its fence was, a known one repainted.
-  function placeRequest(aid, tid, turnId, bubble, raw) {
+  function placeRequest(aid, tid, turnId, bubble, raw, delivered) {
     const req = storedRequest(raw);
     if (!req) return;
     const known = reqOf.get(bubble);
     if (known && known.req.id === req.id) {
-      if (!known.busy) { if (req.status !== "answered") known.lost = ""; known.req = req; paintRequest(known); } // #12453: the server's state ends a lost answer
+      // #12453: the server's state ends a lost answer: reopened, or answered by a turn saved done
+      if (!known.busy) { if (req.status !== "answered" || delivered) known.lost = ""; known.req = req; paintRequest(known); }
       return;
     }
     reqOf.set(bubble, requestBlock(aid, tid, turnId, req));
@@ -676,7 +688,19 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const turns = Array.isArray(t.turns) ? t.turns : [], v = view(aid);
     noteWaiting(aid, { id: tid, waiting: turns.filter((x) => x && storedRequest(x.request) && x.request.status === "open").length });
     if (v.threadId !== tid) return;
-    turns.forEach((x) => { const b = x && v.bubbles.get(x.turn_id); if (b) placeRequest(aid, tid, x.turn_id, b, x.request); });
+    const done = new Set(turns.filter((x) => x && x.state === "done").map((x) => x.turn_id));
+    // #12453: a lost answer turn's saved state first, so a reply it raised a request in is rendered before the form is placed
+    turns.forEach((x) => { const b = x && v.bubbles.get(x.turn_id), s = b && lostTurns.get(b); if (s && s(x)) lostTurns.delete(b); });
+    turns.forEach((x) => { const b = x && v.bubbles.get(x.turn_id); if (b) placeRequest(aid, tid, x.turn_id, b, x.request, !!(x.request && done.has(x.request.answer_turn))); });
+  }
+  // #12453: the server saved the reopen (a cancel reply of interrupted or failed); shown now, with no read behind it.
+  function reopenRequest(rq) {
+    rq.lost = ""; rq.req = Object.assign({}, rq.req, { status: "open" });
+    ["values", "answer_turn", "answered_at"].forEach((k) => delete rq.req[k]);
+    paintRequest(rq);
+    const row = tv.items.find((x) => x.id === rq.tid), info = view(rq.aid).threadInfo;
+    const was = row ? waitingOf(row) : info && info.id === rq.tid ? waitingOf(info) : 0;
+    noteWaiting(rq.aid, { id: rq.tid, waiting: was + 1 });
   }
   // #12453: a thread's new waiting count into the open thread and the threads list, repainted in place.
   function noteWaiting(aid, t) {
@@ -1535,11 +1559,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const { ev, bubble } = turnView;
     if (owner().threadId === turnThread) owner().bubbles.set(turnId, bubble); // #12453: for a request it may raise
     let marker = null, toolStart = 0;
-    let failed = false;
+    let failed = false, opened = false, noted = false;
     const es = new EventSource(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
     const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
     const actState = () => owner().activity && owner().activity.state;
-    es.onopen = () => { if (actState() === "waiting") act("working"); };
+    es.onopen = () => { opened = true; if (actState() === "waiting") act("working"); }; // #12453: the server claimed the turn before this
     const chunks = [], segment = []; // segment: this turn's text since its last tool step
     es.addEventListener("chunk", (e) => {
       if (actState() !== "replying") act("replying");
@@ -1604,11 +1628,38 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     es.onerror = () => {
       addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId, "reply"); // #12616
       const answer = answerTurns.get(turnId);
-      if (answer && !failed) { es.close(); lostAnswer(answer); return; } // #12453: an answer turn the server may not have run
+      if (answer && !failed) { // #12453: an opened stream's ask is live, so it is never cancelled; its saved state is read
+        es.close(); lostTurns.set(bubble, settleLost);
+        if (opened) unconfirmed(answer); else lostAnswer(answer);
+        return;
+      }
       act("failed", "failed · stream closed early");
       if (!failed) failNote(owner().thread, "failed: stream closed early"); // #12453: a failure event already shows its own text
       finish("stream closed early for " + turnId);
     };
+    // #12453: a lost answer turn's saved state, from a thread read: done shows the stored reply as a finished
+    // one; failed or interrupted is said once; anything else is still running and stays unsettled.
+    function settleLost(x) {
+      const idle = !owner().inflight; // a later turn's activity is not overwritten
+      if (x.state === "done") {
+        renderReply(bubble, typeof x.result === "string" ? x.result : (x.reply || ""));
+        if (x.reply) { addCopyButton(turnOwner.get(turnId), ev, bubble); addClipButton(turnOwner.get(turnId), ev, bubble, turnId); }
+        if (idle) act("finished");
+        return true;
+      }
+      if (x.state !== "failed" && x.state !== "interrupted") return false;
+      if (idle) act("failed", "failed · stream closed early");
+      if (!noted) failNote(owner().thread, "failed: stream closed early");
+      noted = true;
+      return true;
+    }
+    // #12453: the opened stream dropped; finish's thread read shows where the turn stands, else the block says not confirmed.
+    function unconfirmed(rq) {
+      act("failed", "failed · stream closed early; answer not confirmed");
+      rq.lost = "Not confirmed: the answer's stream closed early while its turn ran. Check again to see where it stands.";
+      paintRequest(rq);
+      finish("stream closed early for " + turnId + "; answer not confirmed");
+    }
     // #12453: the cancel route saves an unstarted or running answer turn interrupted, which reopens its
     // request; a turn the server already finished keeps its stored state. Until the server says which,
     // the answer is never shown as delivered.
@@ -1616,12 +1667,14 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       let lost = "";
       try {
         const d = await api(turnOwner.get(turnId), "/api/chat/cancel/" + encodeURIComponent(turnId), {});
+        // #12453: the turn completed; finish's thread read renders its stored reply and any request it raised
         if (d && d.state === "done") { act("finished"); finish("stream closed early for " + turnId + "; the turn completed"); return; }
         if (!d || (d.state !== "interrupted" && d.state !== "failed")) lost = "its turn is still stopping";
       } catch (e) { lost = "stopping its turn failed (" + e.message + ")"; }
+      if (!lost) { lostTurns.delete(bubble); reopenRequest(rq); } // #12453: the reopen is saved; shown before the failure note
       act("failed", "failed · stream closed early");
-      failNote(owner().thread, "failed: stream closed early");
-      if (lost) { rq.lost = "Not confirmed: the answer's stream closed early and " + lost + ". Reload the thread to see where it stands."; paintRequest(rq); }
+      failNote(owner().thread, "failed: stream closed early"); noted = true;
+      if (lost) { rq.lost = "Not confirmed: the answer's stream closed early and " + lost + ". Check again to see where it stands."; paintRequest(rq); }
       finish("stream closed early for " + turnId);
     }
   }
