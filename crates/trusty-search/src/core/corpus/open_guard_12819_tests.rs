@@ -144,11 +144,14 @@ async fn slow_open_of_a_clean_corpus_still_times_out() {
 /// up-to-1 h wait of an attempt that was not its own, defeating the #3659
 /// bounded wait. At 2beaa0a563 the queued caller returns only after the first
 /// attempt ends, about 3 s in.
-/// What: the first attempt sleeps 600 ms, then opens an unclean corpus (the
-/// repair callback fires) and holds the attempt 2.5 s more. A second opener
-/// arrives at 100 ms, before the callback, and queues. Under a 1 s timeout it
-/// must get `CorpusOpenTimeout` within 2 s; a third opener after that is
-/// refused at once; the first returns the store.
+/// What: the first attempt takes the gate, then blocks until a second opener
+/// is counted on the gate, so the second queues before the repair callback
+/// fires; only then does the first open an unclean corpus and hold the
+/// attempt 2.5 s more. The handshake replaces a fixed 600 ms head start, which
+/// left the open 400 ms to reach redb's callback inside the first caller's 1 s
+/// timeout (#12819: too little on Linux). Under a 1 s timeout the second must
+/// get `CorpusOpenTimeout` within 2 s; a third opener after that is refused at
+/// once; the first returns the store.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
@@ -158,23 +161,53 @@ async fn an_opener_queued_before_a_repair_is_released_at_its_own_timeout() {
     let path = dir.path().join("index.redb");
     write_unclean_corpus(&path, &[sample_chunk("queued-1")]).expect("unclean corpus fixture");
 
+    let (holding_tx, holding_rx) = std::sync::mpsc::channel::<()>();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
     let first_path = path.clone();
     let first = tokio::spawn(async move {
         let open_path = first_path.clone();
         open_serialized(&first_path, move || {
-            std::thread::sleep(Duration::from_millis(600));
+            // Inside the attempt, so this one holds the gate's mutex.
+            holding_tx
+                .send(())
+                .map_err(|_| anyhow::anyhow!("test gone"))?;
+            go_rx
+                .recv_timeout(Duration::from_secs(10))
+                .map_err(|_| anyhow::anyhow!("no go signal"))?;
             let store = CorpusStore::open(&open_path)?;
             std::thread::sleep(Duration::from_millis(2_500));
             Ok(store)
         })
         .await
     });
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio::task::spawn_blocking(move || holding_rx.recv_timeout(Duration::from_secs(10)))
+        .await
+        .expect("join")
+        .expect("the first attempt must take the gate");
 
-    let started = Instant::now();
     let queued_path = path.clone();
-    let queued = open_serialized(&path, move || CorpusStore::open(&queued_path)).await;
-    let waited = started.elapsed();
+    let queued_open_path = path.clone();
+    let queued = tokio::spawn(async move {
+        let started = Instant::now();
+        let result =
+            open_serialized(&queued_path, move || CorpusStore::open(&queued_open_path)).await;
+        (result, started.elapsed())
+    });
+    let gate = super::gate_for(&path).await;
+    let queued_by = Instant::now() + Duration::from_secs(10);
+    while gate.latch().live < 2 {
+        assert!(Instant::now() < queued_by, "the second opener never queued");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(
+        !gate.refusing(),
+        "the second opener must queue before the repair callback fires"
+    );
+    go_tx
+        .send(())
+        .expect("the first attempt waits for the go signal");
+
+    let (queued, waited) = queued.await.expect("the queued opener task must not panic");
     let Err(err) = queued else {
         panic!("the queued opener must not open the file (#3659)");
     };
