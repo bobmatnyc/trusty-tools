@@ -30,6 +30,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The macOS signing set signs `trusty-architect-il-jobs`, so all 34 `trusty-architect` binaries are signed (#12294).
 - The macOS signing set signs `trusty-architect-mcp`, so all 37 `trusty-architect` binaries are signed (#12300).
 - `tctl install` sets the Architect up once trusty-mpm lands: after the content step it runs the placed `tm install`, then `tm fleet init --no-launch`. Each command gets one line as it starts and one report line when it ends. It never launches a session. A failure keeps the binaries, exits non-zero and names the one command to retry. An Architect that already exists or runs elsewhere is a WARN; two recorded Architects is a failure. A failed trusty-browser build or sign does not stop the Architect setup, but it exits non-zero and names its own retry (`tm install` or `tctl sign trusty-browser`) unless `tm fleet init` rebuilt the browser itself. `--no-service` / `TCTL_NO_SERVICE_BOOTSTRAP` skips the step and names `tm install && tm fleet init --no-launch`. `install.sh` now prints `tm architect` as the single next step (#12443).
+- `tctl archive-agent` prints the daily `tm archive run` LaunchAgent plist; `--install` writes it to `~/Library/LaunchAgents` and loads it. The job runs once a day from `StartCalendarInterval`, does not run at load, and exits after one pass (#12739).
 
 ### Fixed
 
