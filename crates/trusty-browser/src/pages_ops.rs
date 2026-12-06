@@ -105,6 +105,8 @@ pub(crate) fn peer_of(core: &Core, grant: &Grant) -> Result<Arc<Peer>, Refusal> 
 }
 
 /// One page command with the contract's grant and lease fate on refusal (`Pages.send`).
+///
+/// Test: `an_unknown_click_naming_its_reason_keeps_the_lease` in `tests/parity_pages.rs`.
 pub(crate) async fn send(
     core: &Core,
     grant: &Grant,
@@ -135,7 +137,11 @@ pub(crate) async fn send(
         return Err(exc);
     }
     let mut inner = core.lock();
-    if let Some((generation, tab)) = &claim {
+    // #12660: an OutcomeUnknown the worker answered itself (it names a `reason`) ends its op
+    // before the reply, so the lease stays usable for a read of what happened. A lost reply
+    // (no `reason`) still drops it.
+    let answered = exc.code == "OutcomeUnknown" && exc.details.iter().any(|(k, _)| k == "reason");
+    if let Some((generation, tab)) = claim.as_ref().filter(|_| !answered) {
         inner
             .claims
             .retain(|c| !(&c.generation == generation && c.tab == *tab));

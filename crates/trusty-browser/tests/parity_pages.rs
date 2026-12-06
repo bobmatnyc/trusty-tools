@@ -610,9 +610,8 @@ async fn a_refused_frame_action_is_audited_with_the_frame_origin() {
 
 /// #12255: an `OutcomeUnknown` click reaches the agent with the worker's
 /// `reason`, `site` and `landed` (in `UNFINISHED_FIELDS` order, then `frame`);
-/// an unlisted field, or a value that is not a short token, is dropped. An
-/// `OutcomeUnknown` drops the lease (`KEEP_LEASE` omits it), so each case runs
-/// on its own broker and lease.
+/// an unlisted field, or a value that is not a short token, is dropped. Each
+/// case runs on its own broker and lease.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unknown_click_outcome_names_its_site_and_where_it_landed() {
     let frame = r#"{"id":7,"origin":"https://b.test:8443"}"#;
@@ -756,8 +755,7 @@ async fn a_script_click_is_audited_with_its_path_and_holder() {
 
 /// #12438: a stalled click's `stage` reaches the agent and the `operation`
 /// audit line, on an `OutcomeUnknown` and on a refusal; a stage that is not
-/// a known token stays out of the log. An `OutcomeUnknown` drops the lease, so
-/// each case runs on its own broker.
+/// a known token stays out of the log. Each case runs on its own broker.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stalled_click_is_audited_with_its_stage() {
     let cases = [
@@ -802,6 +800,55 @@ async fn a_stalled_click_is_audited_with_its_stage() {
         );
         broker.close().await;
     }
+}
+
+/// #12660: an `OutcomeUnknown` the worker answered with its `reason` (a click
+/// that outran its bound at stage `dispatch`) keeps the lease, so the next
+/// action reaches the worker; one with no `reason` still drops it (`StaleLease`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_click_naming_its_reason_keeps_the_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let click = |id: &str| {
+        format!(r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"{id}","ref":"e1"}}"#)
+    };
+    send_json(&mut a, &click("k1")).await;
+    let fields = r#","reason":"timed_out","site":"act.bound","stage":"dispatch""#;
+    refuse_next(&mut worker, "OutcomeUnknown", fields).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"OutcomeUnknown","reason":"timed_out","site":"act.bound","stage":"dispatch"}"#
+    );
+    // The next click goes to the worker; the broker does not answer StaleLease itself.
+    send_json(&mut a, &click("k2")).await;
+    let early = tokio::time::timeout(Duration::from_millis(500), recv_json(&mut a)).await;
+    assert!(
+        early.is_err(),
+        "answered without the worker: {:?}",
+        early.map(|r| wire(&r))
+    );
+    answer(&mut worker, r#"{"document":"d","path":"trusted"}"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":7,"document":"d","path":"trusted"}"#
+    );
+    // An OutcomeUnknown with no reason (the shape of a lost reply) still drops the lease.
+    send_json(&mut a, &click("k3")).await;
+    refuse_next(&mut worker, "OutcomeUnknown", "").await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"OutcomeUnknown"}"#
+    );
+    send_json(&mut a, &click("k4")).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"StaleLease"}"#
+    );
+    broker.close().await;
 }
 
 /// #11211 AC2: `page_screenshot` on a tab this session does not lease (another
