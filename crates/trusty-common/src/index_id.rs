@@ -261,7 +261,7 @@ impl std::fmt::Display for IndexRootRefusal {
 /// Should `root` be refused as a trusty-search index root (#6550)?
 ///
 /// Why: see [`IndexRootRefusal`]. Two crates ask this question — trusty-common's
-/// [`crate::search_index::ensure_project_indexed_reporting`] before it registers,
+/// `crate::search_index::ensure_project_indexed_reporting` before it registers,
 /// and trusty-search's `detect_project` before it derives — so per this
 /// workspace's common-entry-point rule it is one implementation here.
 /// What: resolves the home directory through `dirs::home_dir` and delegates to

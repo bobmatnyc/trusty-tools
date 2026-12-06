@@ -132,6 +132,8 @@ pub(crate) mod first_run;
 pub(crate) mod env_file;
 // #8378 PR-C: `tm content install|update|status`.
 pub(crate) mod content;
+// #12739: `tm archive run`.
+pub(crate) mod archive;
 // #8939 fix round: `tm env`'s no-follow file access and its guard grant.
 pub(crate) mod env_file_fs;
 pub(crate) mod env_file_grant;

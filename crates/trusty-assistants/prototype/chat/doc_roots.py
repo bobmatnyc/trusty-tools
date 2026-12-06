@@ -81,6 +81,10 @@ class DocRoots:
         """``[{"id", "name"}]`` per root; the name is the folder's own name, never its path."""
         return [{"id": str(i), "name": os.path.basename(r) or r} for i, r in enumerate(self._roots)]
 
+    def folders(self) -> list[tuple[str, str]]:
+        """``(name, realpath)`` per root, for the server's own registry lookup; never sent as is (#12453)."""
+        return [(os.path.basename(r) or r, r) for r in self._roots]
+
     def contains(self, path: Union[str, os.PathLike[str]]) -> bool:
         """True when ``path`` is a configured root or sits inside one (#12617: no state under a root)."""
         real = os.path.realpath(os.fspath(path))
@@ -110,6 +114,25 @@ class DocRoots:
         if _hidden(os.path.relpath(real, root)):
             raise DocRootError(403, f"path refused: {'/'.join(parts)} leads to a hidden name")
         return Path(real)
+
+    def locate(self, file: str) -> tuple[str, str]:
+        """The ``(root_id, rel_path)`` of the absolute path ``file``; raises ``DocRootError`` (#12832).
+
+        An assistant's reply names a manuscript by its absolute path. The
+        file's realpath must sit inside a root; its path relative to that root
+        then passes ``resolve`` with every guard above. A non-absolute path is
+        400; a path under no root, or no file there, is 404 naming no path.
+        """
+        if not isinstance(file, str) or "\x00" in file or not os.path.isabs(file):
+            raise DocRootError(400, "file refused: not an absolute path")
+        real = os.path.realpath(file)
+        for i, root in enumerate(self._roots):
+            if real != root and _inside(real, root):
+                rel = os.path.relpath(real, root).replace(os.sep, "/")
+                if not self.resolve(str(i), rel).is_file():
+                    break
+                return str(i), rel
+        raise DocRootError(404, "no such file under a document folder")
 
     def _walk_parts(self, root_id: str, rel_path: str) -> tuple[str, list[str]]:
         """The root and the segments of ``resolve()``'s answer, relative to it, for the fd walk."""

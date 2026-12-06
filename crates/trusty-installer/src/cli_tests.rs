@@ -331,6 +331,34 @@ fn parse_config_keys() {
     }
 }
 
+/// #12739: `archive-agent` prints by default; `--install` and `--tm-path` parse.
+#[test]
+fn parse_archive_agent() {
+    let cli = Cli::try_parse_from(["trusty-installer", "archive-agent"]).expect("parses");
+    assert!(matches!(
+        cli.command,
+        Commands::ArchiveAgent {
+            install: false,
+            tm_path: None
+        }
+    ));
+    let cli = Cli::try_parse_from([
+        "trusty-installer",
+        "archive-agent",
+        "--install",
+        "--tm-path",
+        "/opt/tm",
+    ])
+    .expect("parses");
+    match cli.command {
+        Commands::ArchiveAgent { install, tm_path } => {
+            assert!(install);
+            assert_eq!(tm_path.as_deref(), Some(std::path::Path::new("/opt/tm")));
+        }
+        other => panic!("expected ArchiveAgent, got {other:?}"),
+    }
+}
+
 /// Parse `trusty-installer port`.
 #[test]
 fn parse_port() {

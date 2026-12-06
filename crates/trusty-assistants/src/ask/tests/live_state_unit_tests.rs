@@ -1,0 +1,100 @@
+//! The live-state helpers on their own (#12830).
+//!
+//! Test: this module IS the test surface.
+
+use crate::ask::live_state::{
+    READ_RENDER_CAP, ToolCallRecord, Turn, UNVERIFIED, backed, claims, guard_answer, named_read,
+    render_read,
+};
+
+const LIST_TASKS: &str = "mcp__gworkspace__list_tasks";
+
+/// Only a question that names `list_tasks` is an engine read (#12830);
+/// natural task questions, recaps and drafts are not.
+#[test]
+fn only_a_question_naming_the_tool_is_an_engine_read() {
+    let cases: &[(&str, bool)] = &[
+        ("Run list_tasks please.", true),
+        ("run list_tasks and write the open ones", true),
+        (
+            "Check my tasks via list_tasks, any new ones above the earlier list?",
+            true,
+        ),
+        ("What is my first open task?", false),
+        ("What are my open tasks?", false),
+        ("draft an email to my boss", false),
+        ("Summarise the document above.", false),
+        ("list tasks", false),
+    ];
+    for (question, read) in cases {
+        let named = named_read(question);
+        assert_eq!(named.is_some(), *read, "{question:?}: {named:?}");
+    }
+    assert_eq!(named_read("Run list_tasks.").as_deref(), Some(LIST_TASKS));
+}
+
+/// A rendered engine read names the tool and quotes at most
+/// [`READ_RENDER_CAP`] characters of the result.
+#[test]
+fn a_rendered_read_is_capped() {
+    let long = "x".repeat(READ_RENDER_CAP + 50);
+    let rendered = render_read(LIST_TASKS, &long);
+    assert!(
+        rendered.starts_with("`list_tasks` returned just now:"),
+        "{rendered}"
+    );
+    assert_eq!(rendered.matches('x').count(), READ_RENDER_CAP);
+    assert!(rendered.ends_with('…'));
+    let short = render_read(LIST_TASKS, "{\"tasks\":[]}");
+    assert!(short.ends_with("{\"tasks\":[]}"), "{short}");
+}
+
+/// Claims are found at their own spans: labelled ids and titles, id-shaped
+/// tokens, list heads and opaque ids; not times, not "ID is unknown", not
+/// anything inside fenced code. Backing is whole-token, so `t-73` is not
+/// backed by `t-731`.
+#[test]
+fn claims_are_found_at_their_spans_outside_code() {
+    let cases: &[(&str, &[&str])] = &[
+        ("Meet at 10am today.", &[]),
+        ("The ID is unknown and the title is not set.", &[]),
+        ("Its ID is \"ab12\".", &["ab12"]),
+        ("ID: `t-7`, title \"Pay rent\"", &["t-7", "Pay rent"]),
+        (
+            "Open:\n- P14 return badge\n1. t-940 Pay rent",
+            &["P14", "t-940"],
+        ),
+        (
+            "Token aGVsbG8gd29ybGQgMTIzNDU2 here.",
+            &["aGVsbG8gd29ybGQgMTIzNDU2"],
+        ),
+        ("```\nID is t-9\n```", &[]),
+    ];
+    for (answer, want) in cases {
+        let got: Vec<&str> = claims(answer).into_iter().map(|s| &answer[s]).collect();
+        assert_eq!(got, *want, "claims of {answer:?}");
+    }
+    assert!(backed("t-731", "{\"id\":\"t-731\"}"));
+    assert!(!backed("t-73", "{\"id\":\"t-731\"}"));
+
+    let failed = ToolCallRecord {
+        name: LIST_TASKS.into(),
+        server: "gworkspace".into(),
+        ok: false,
+        text: "error: t-5 not found".into(),
+    };
+    let read = ToolCallRecord {
+        ok: true,
+        text: "{\"tasks\":[]}".into(),
+        ..failed.clone()
+    };
+    let turn = Turn {
+        calls: vec![failed, read],
+        ..Turn::default()
+    };
+    let guarded = guard_answer("Its ID is t-5.", &turn, "", "");
+    assert!(
+        guarded.starts_with(&format!("Its ID is {UNVERIFIED}.")),
+        "a failed call backs nothing: {guarded}"
+    );
+}

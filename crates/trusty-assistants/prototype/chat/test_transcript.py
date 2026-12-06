@@ -210,7 +210,7 @@ class TranscriptClientTests(unittest.TestCase):
 
     def test_the_header_shows_title_host_and_project(self) -> None:
         self.assertEqual(self.got["header"], {"title": "plan the fixture", "host": "host.example.com", "project": "Unsorted"})
-        self.assertEqual(self.got["placeholder"], "Work on host.example.com")  # #12453
+        self.assertEqual(self.got["placeholder"], "Message uat\u2026")  # #12453: the assistant, not the host
 
     def test_a_saved_turn_renders_the_same_fold(self) -> None:
         s = self.got["saved"]

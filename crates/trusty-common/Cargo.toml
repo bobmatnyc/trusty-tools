@@ -1029,7 +1029,8 @@ log-drain = [
 # `toml` (`FileKeyStore`'s on-disk format), and `dotenvy` (the `.env.local`
 # loader) — all already optional workspace deps. Does NOT pull in the OS
 # keychain backend; see `keyring-store` for that.
-credentials = ["dep:dotenvy"]
+# #12739: `dep:regex` for `credentials::shape_redact` (moved from trusty-delegation-guard).
+credentials = ["dep:dotenvy", "dep:regex"]
 # #9123: `credentials::test_sandbox` — the shared test-only credential sandbox
 # (empty credential env, temp HOME/config dirs, latched `.env.local` loader)
 # and the redacting `assert_secret_eq`. It mutates the process environment, so

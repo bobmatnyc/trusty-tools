@@ -28,6 +28,8 @@ mod deployment_probe;
 pub mod deployment_record;
 pub mod doctor;
 pub mod ensure;
+// #12739: the daily `tm archive run` LaunchAgent.
+pub mod archive_plist;
 // #10042: the launchd plist tctl writes for the trusty-events bus daemon.
 pub mod events_plist;
 // #12443: `tm install` and `tm fleet init --no-launch` once trusty-mpm lands.

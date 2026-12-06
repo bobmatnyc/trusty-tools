@@ -69,8 +69,8 @@ Keychain. Later connections to `service.sock` prove the key with an HMAC-SHA256
 handshake over fresh nonces from both sides. A wrong proof is refused and
 audited.
 
-**Enrollment.** Pair, unpair, connect and disconnect arrive from the extension
-popup on `enrollment.sock`. Before it reads a frame, the broker checks that the
+**Enrollment.** Pair, connect and disconnect arrive from the extension popup
+on `enrollment.sock`; `trusty-browser unpair <profile>` removes a pairing. Before it reads a frame, the broker checks that the
 peer is the same user, that the peer is the native host launched by Chrome
 itself, that Chrome did not start it with unsafe flags, and that the host passes a live `codesign` check. Each failure is an `Unauthorized`
 reply with a `reason` code and a line in the audit log.

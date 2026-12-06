@@ -1,0 +1,3 @@
+Added
+- `log_drain::upload_prepared` uploads caller-built bodies with the same manifest skip and put as `run_once`, under a key the caller names, and calls a hook after each confirmed put; a hook error keeps the file out of the manifest so the next pass retries it. `log_drain::load_local_manifest` and `log_drain::save_local_manifest` keep that manifest in a local file and never read the bucket, so a `s3:PutObject`-only uploader works. Also adds `log_drain::gzip_body`, a `log_drain::Bytes` re-export, and the `launchd_labels::ARCHIVE` label (#12739).
+- `credentials::shape_redact::{redact, Redacted}`: the credential-shape detectors from trusty-delegation-guard, moved unchanged; the `credentials` feature now enables `regex` (#12739).

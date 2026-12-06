@@ -1208,8 +1208,9 @@ pub mod url_userinfo;
 /// ephemeral-dir exclusion, and `trusty-memory`'s workstream attribution.
 /// Centralising here — the crate all four already depend on — is CLAUDE.md's
 /// "Common entry point" rule applied to a capability that had four copies.
-/// What: exposes [`workspace_layout::workspace_root`],
-/// [`workspace_layout::worktrees_dirname`], their `resolve_*` cores (which take
+/// What: exposes `workspace_layout::workspace_root` and
+/// `workspace_layout::worktrees_dirname` (feature `crate-config`), their
+/// `resolve_*` cores (which take
 /// an already-loaded config value), [`workspace_layout::WorktreeDirNames`] for
 /// scan paths, and [`workspace_layout::WorkspaceLayoutConfig`].
 /// Test: `cargo test -p trusty-common --features unconditional-only --
@@ -1502,7 +1503,7 @@ pub mod webhook_relay;
 /// override, and (for daemons) the log-buffer + bug-capture layer composition.
 /// What: Exposes [`tracing_init::init_tracing`],
 /// [`tracing_init::init_tracing_with_buffer`],
-/// [`tracing_init::init_tracing_with_buffer_and_capture`] (feature-gated),
+/// `tracing_init::init_tracing_with_buffer_and_capture` (feature `bug-capture`),
 /// and [`tracing_init::maybe_disable_color`].
 /// Test: side-effecting global — covered by downstream integration tests.
 pub mod tracing_init;

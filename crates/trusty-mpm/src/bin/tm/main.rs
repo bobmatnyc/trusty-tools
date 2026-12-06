@@ -296,6 +296,8 @@ async fn main() -> anyhow::Result<()> {
         Some(Command::Env { action }) => return commands::env_file::run(action),
         Some(Command::Secrets { action }) => return commands::secrets::run(action).await,
         Some(Command::Content { action }) => return commands::content::run(action).await,
+        // #12739: `tm archive` reads files and talks to S3, never the daemon.
+        Some(Command::Archive { action }) => return commands::archive::run(action).await,
         Some(Command::Dbatg(args)) => std::process::exit(commands::dbatg::run(args).await), // #9758
         // #9879: `tm prompt` registers nothing itself; its hooks record the run.
         Some(Command::Prompt(args)) => std::process::exit(commands::prompt::run(args).await),
@@ -622,6 +624,7 @@ async fn main() -> anyhow::Result<()> {
         Some(Command::Presence { action }) => commands::presence::run(action),
         Some(Command::Secrets { action }) => commands::secrets::run(action).await,
         Some(Command::Content { action }) => commands::content::run(action).await,
+        Some(Command::Archive { action }) => commands::archive::run(action).await,
         Some(Command::Dbatg(args)) => std::process::exit(commands::dbatg::run(args).await),
         Some(Command::Worktrees(args)) => commands::worktrees::run(args).await, // #8994
         Some(Command::Coordinator { message, action }) => {
@@ -631,10 +634,9 @@ async fn main() -> anyhow::Result<()> {
                 Some(action) => commands::sm_serve::run_sm_serve(action).await,
                 None => match message {
                     Some(message) => coordinator(&url, message).await,
-                    None => Err(anyhow::anyhow!(
-                        "provide a message (`tm sm <message>`) or a subcommand \
-                         (`tm sm serve --stdio`)"
-                    )),
+                    // #12739: the text moved to a const to keep this file
+                    // under the SLOC cap; the message is unchanged.
+                    None => Err(anyhow::anyhow!(commands::sm_serve::SM_USAGE)),
                 },
             }
         }

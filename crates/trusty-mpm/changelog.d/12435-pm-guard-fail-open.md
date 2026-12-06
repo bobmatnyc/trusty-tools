@@ -1,2 +1,0 @@
-Changed
-- In a PM or agent Claude Code session `tm hook --pm-guard` fails open: a guard that panics, errors or misses its 8 s release-build deadline lets the call run instead of refusing it (GP-003, GP-049), and the `PreToolUse` entry no longer sets `onFailure: "block"`, so a hook timeout or a `tm` binary that cannot start lets it run too. A deny the guard decides still refuses. The Architect's session keeps both the fail-closed guard and its `onFailure: "block"` entry; trusty-code sessions are unchanged (#12435).
