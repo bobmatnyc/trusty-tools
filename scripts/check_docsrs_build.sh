@@ -11,7 +11,7 @@
 #
 # What: reads `cargo metadata --no-deps`, keeps each package that publishes
 #   (`publish` is not `[]`) and has a library target, and runs per crate
-#     DOCS_RS=1 RUSTDOCFLAGS="--cfg docsrs" cargo +nightly doc --no-deps --lib -p <crate>
+#     DOCS_RS=1 RUSTDOCFLAGS="--cfg docsrs -D rustdoc::broken_intra_doc_links" cargo +nightly doc --no-deps --lib -p <crate>
 #   adding the `features` / `all-features` / `no-default-features` that the
 #   crate's `[package.metadata.docs.rs]` names, as docs.rs does. One cargo run
 #   per crate, so features do not unify across crates the way they never do on
@@ -103,7 +103,8 @@ while IFS=$'\t' read -r kind name args; do
   planned=$((planned + 1))
   log="$WORK/$name.log"
   # shellcheck disable=SC2086 # $args is a space-separated list of cargo flags
-  DOCS_RS=1 RUSTDOCFLAGS="--cfg docsrs" \
+  # #11455: deny broken links here, not per crate; 6 crates lack #![deny], so a broken link only warned.
+  DOCS_RS=1 RUSTDOCFLAGS="--cfg docsrs -D rustdoc::broken_intra_doc_links" \
     cargo "+${TOOLCHAIN}" doc --no-deps --lib --locked -p "$name" $args \
     --manifest-path "$MANIFEST" > "$log" 2>&1
   rc=$?

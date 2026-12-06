@@ -15,7 +15,8 @@
 #             private (publish = false, broken link: must not be built),
 #             binonly (no lib: SKIP-NOLIB)           -> exit 0, VERDICT PASS
 #     broken  good + bad (`#![deny]` + a link to a missing item)
-#                                                    -> exit 1, FAIL bad
+#             + nodeny (same, no `#![deny]`: the gate itself denies)
+#                                                    -> exit 1, FAIL bad, nodeny
 #     empty   private only                           -> exit 3, vacuous
 #   `good` and `feat` would fail if `--cfg docsrs` or the metadata features did
 #   not reach rustdoc, so the clean case proves the docs.rs flags are applied.
@@ -59,6 +60,7 @@ GOOD="${DENY}//! See [\`DocsOnly\`].\n#[cfg(docsrs)]\npub struct DocsOnly;\n"
 FEAT="${DENY}//! See [\`Extra\`].\n#[cfg(feature = \"extra\")]\npub struct Extra;\n"
 BAD="${DENY}//! See [\`Missing\`].\npub struct Present;\n"
 PRIVATE="${DENY}//! See [\`AlsoMissing\`].\n"
+NODENY="//! See [\`Gone\`].\npub struct Here;\n" # #11455: no #![deny]; the gate must deny
 
 crate clean docsrs_selftest_good "" "$GOOD"
 crate clean docsrs_selftest_feat '[features]\nextra = []\n\n[package.metadata.docs.rs]\nfeatures = ["extra"]' "$FEAT"
@@ -68,7 +70,8 @@ workspace clean docsrs_selftest_good docsrs_selftest_feat docsrs_selftest_privat
 
 crate broken docsrs_selftest_good "" "$GOOD"
 crate broken docsrs_selftest_bad "" "$BAD"
-workspace broken docsrs_selftest_good docsrs_selftest_bad
+crate broken docsrs_selftest_nodeny "" "$NODENY"
+workspace broken docsrs_selftest_good docsrs_selftest_bad docsrs_selftest_nodeny
 
 crate empty docsrs_selftest_private 'publish = false' "$PRIVATE"
 workspace empty docsrs_selftest_private
@@ -102,6 +105,9 @@ run broken 1
 has broken '^FAIL docsrs_selftest_bad exit'
 # shellcheck disable=SC2016 # literal backticks in rustdoc's message
 has broken 'unresolved link to `Missing`'
+has broken '^FAIL docsrs_selftest_nodeny exit'
+# shellcheck disable=SC2016 # literal backticks in rustdoc's message
+has broken 'unresolved link to `Gone`'
 has broken '^PASS docsrs_selftest_good'
 
 run empty 3
