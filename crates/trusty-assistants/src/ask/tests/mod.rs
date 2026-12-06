@@ -34,6 +34,8 @@ mod source_lookup_tests;
 mod thread_tests;
 mod tools_tests;
 mod turn_log_tests;
+// #12453: the read-only web search, HTTP stubbed on loopback.
+mod web_search_tests;
 // #12832: the writing flow: search by title, multi-word search, handoff replies.
 mod writing_tests;
 mod writing_unit_tests;

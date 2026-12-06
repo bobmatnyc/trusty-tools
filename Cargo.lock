@@ -11576,6 +11576,7 @@ dependencies = [
  "trusty-memory",
  "trusty-okf",
  "trusty-search",
+ "trusty-websearch",
  "unicode-width",
  "usearch",
  "uuid",

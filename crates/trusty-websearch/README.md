@@ -1,14 +1,14 @@
 # trusty-websearch
 
-A library for web search and page fetch, ported from Belluxx/sharp-search; it runs no daemon and is not published.
+A library for web search and page fetch, ported from Belluxx/sharp-search; it runs no daemon.
 
 Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
 
 Web search and page fetch as a Rust library, ported from
 Belluxx/sharp-search 1.1.1 on GitHub
 (commit ba28252, MIT). The upstream copyright and permission notice is kept in
-`LICENSE-sharp-search`. The library runs no daemon, opens no listening socket
-and is not published. Tracking issue: #12413.
+`LICENSE-sharp-search`. The library runs no daemon and opens no listening socket.
+Tracking issue: #12413.
 
 ```rust
 let results = trusty_websearch::search("rust tokio spawn_blocking", Some(8)).await?;
@@ -38,6 +38,13 @@ Search scrapes three services, each queried with the search text only:
   public search-box identifier of the blackle.com site,
   `partner-pub-8993703457585266:4862972284`. That identifier belongs to a
   third party; it is borrowed, not issued to this project.
+
+`search_with_brave` also asks the Brave Search API (`api.search.brave.com`)
+when the caller passes a `Brave` built from its own paid key. The key goes
+only in the `X-Subscription-Token` header, through a plain client with no
+browser profile and no redirects. The crate never reads a key from the
+environment or a store. Brave's results rank first; a Brave failure is listed
+with the other failed engines and the keyless results still return.
 
 Fetch requests the URL the caller gives, and its redirects, and nothing else.
 Before every request it resolves the host and refuses it when any address is
