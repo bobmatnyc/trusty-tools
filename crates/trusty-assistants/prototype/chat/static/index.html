@@ -453,12 +453,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const PATH_RE = /^~?\/(?!\/)\S+$/;
   const TOOL_RE = /^(?:git|cargo|npm|pnpm|npx|node|python3?|pip3?|brew|curl|ls|cd|grep|sudo|ssh|kubectl|ta|tm) (\S.*)$/;
   // #12453: `$ ` then a command word, `./x`, or a tool with one argument or a flag, path, `=` or `.` argument;
-  // a tool name followed by plain words is prose.
+  // a tool name followed by plain words is prose. #12453: a lone "-" is not a flag ("git - the ... tracker").
   function isCommand(line) {
     if (/[.!?:,]$/.test(line)) return false;
     if (/^\$ [A-Za-z_.\/~]/.test(line) || /^\.\/\S/.test(line)) return true;
     const tool = TOOL_RE.exec(line), args = tool ? tool[1].split(/\s+/) : [];
-    return args.length === 1 || args.some((a) => /^-|[\/=.]/.test(a));
+    return args.length === 1 || args.some((a) => /^-\S|[\/=.]/.test(a));
   }
   function urlBlock(line) {
     const m = !line || /\s/.test(line) ? [] : [...line.matchAll(URL_RE)];

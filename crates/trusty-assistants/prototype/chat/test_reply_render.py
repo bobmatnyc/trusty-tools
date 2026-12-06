@@ -374,6 +374,12 @@ class ReplyBlockTests(unittest.TestCase):
         self.assertEqual([(b["label"], b["body_text"], b["copied"]) for b in got["blocks"]],
                          [("command", c, [c]) for c in cmds])
 
+    def test_a_lone_dash_after_a_tool_name_is_prose_and_a_real_flag_is_a_command(self) -> None:
+        self.assert_plain("git - the stupid content tracker\n\ncurl - a tool for transferring data")
+        cmds = ["git -C /srv/example status", "curl -fsS https://example.com/health", "ls -la"]
+        self.assertEqual([(b["label"], b["body_text"]) for b in render("\n\n".join(cmds))["blocks"]],
+                         [("command", c) for c in cmds])
+
     def test_a_crlf_fence_copies_without_a_trailing_carriage_return(self) -> None:
         crlf = render("```bash\r\nls -la\r\necho hi\r\n```")["blocks"]
         lf = render("```bash\nls -la\necho hi\n```")["blocks"]
