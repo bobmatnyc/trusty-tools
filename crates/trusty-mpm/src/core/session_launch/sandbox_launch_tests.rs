@@ -134,8 +134,10 @@ fn a_launch_applies_and_verifies_the_policy() {
 
 /// #12077: each sandboxed role allows exactly `trusty-mpm.sock` and the client
 /// daemon sockets, plus the tmux socket for a PM only — never trusty-code, no
-/// other file in a daemon's data dir, no data dir, and none of the daemons
-/// kept out.
+/// other file in a daemon's data dir, no data dir, none of the daemons kept
+/// out, and never the default tmux server's socket or tmux's socket directory
+/// (AC2). The refused set is checked first, so a policy that allows one of
+/// them fails naming it.
 #[test]
 #[serial_test::serial]
 fn a_launch_allows_exactly_the_client_daemon_sockets() {
@@ -181,17 +183,16 @@ fn a_launch_allows_exactly_the_client_daemon_sockets() {
         memory_dir.join("palace.db"),
         memory_dir,
         data.clone(),
+        // #12077 AC2: the default tmux server is shared by every session on
+        // the host; neither its socket nor the directory holding it is allowed.
+        tmux.with_file_name("default"),
+        tmux.parent()
+            .expect("tmux's socket directory")
+            .to_path_buf(),
     ];
     for (role, with_tmux) in [(SandboxRole::Pm, true), (SandboxRole::Agent, false)] {
         let mut got = sockets(&project_policy(role, &inputs));
         got.sort();
-        let mut want: Vec<String> = clients
-            .iter()
-            .chain(with_tmux.then_some(&tmux))
-            .map(|p| p.display().to_string())
-            .collect();
-        want.sort();
-        assert_eq!(got, want, "{role:?}: exactly the client sockets");
         for path in &denied {
             assert!(
                 !got.iter().any(|entry| path.starts_with(entry)),
@@ -199,6 +200,13 @@ fn a_launch_allows_exactly_the_client_daemon_sockets() {
                 path.display()
             );
         }
+        let mut want: Vec<String> = clients
+            .iter()
+            .chain(with_tmux.then_some(&tmux))
+            .map(|p| p.display().to_string())
+            .collect();
+        want.sort();
+        assert_eq!(got, want, "{role:?}: exactly the client sockets");
     }
 }
 
