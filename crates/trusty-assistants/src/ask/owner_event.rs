@@ -473,8 +473,9 @@ impl OwnerEventTool {
     /// Test: `the_owners_yes_moves_the_event_once_and_reads_it_back`,
     /// `a_failed_change_call_is_read_back_and_reported_as_possibly_changed`.
     async fn apply(&self, change: &Change, approval_id: &str) -> ToolResult {
-        // #12453: only start and end are ever sent.
-        let fields = json!({"start_time": rfc(change.start), "end_time": rfc(change.end)});
+        // #12453: only start and end are ever sent, with no notice to anyone.
+        let fields = json!({"start_time": rfc(change.start), "end_time": rfc(change.end),
+                            "send_updates": "none"});
         let backend = self.backend.as_ref();
         let sent = backend
             .update_event(&change.account, &change.calendar, &change.event_id, fields)

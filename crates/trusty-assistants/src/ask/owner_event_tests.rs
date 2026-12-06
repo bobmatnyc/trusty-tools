@@ -396,9 +396,10 @@ async fn the_owners_yes_moves_the_event_once_and_reads_it_back() {
         ),
         ("update", ALPHA_ACCOUNT, OWNER_CAL)
     );
+    // #12453: `send_updates` becomes `sendUpdates=none` in trusty-gworkspace.
     assert_eq!(
         writes[0].fields,
-        json!({"start_time": NEW_START, "end_time": NEW_END})
+        json!({"start_time": NEW_START, "end_time": NEW_END, "send_updates": "none"})
     );
     let again = error_text(&say(&rig.tool, Some("yes"), with_id(move_args(), &id)).await);
     assert!(again.contains("already used"), "{again}");

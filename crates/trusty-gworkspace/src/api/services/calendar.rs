@@ -4,8 +4,8 @@
 //! workflows; one module each Python service module.
 //! What: Dispatches on the `action` field (list|create|update|delete) plus
 //! `query_free_busy` as a separate tool.
-//! Test: `manage_calendars` update request shapes pinned against `wiremock`
-//! in `tests` below; the rest is integration only.
+//! Test: `manage_calendars` update and `manage_events` update request shapes
+//! pinned against `wiremock` in `tests` below; the rest is integration only.
 
 use anyhow::{Result, anyhow};
 use serde_json::{Map, Value, json};
@@ -77,14 +77,48 @@ async fn manage_calendars_at(client: &BaseClient, args: Value, base: &str) -> Re
 /// CRUD over events within a calendar.
 /// Why: Single tool surfaces every event CRUD path so the model dispatches by `action`.
 /// What: Routes `list|get|insert|update|delete` to the Calendar v3 `/events` endpoints.
-/// Test: Live API; logic-only branches covered by argument-extraction smoke tests.
+/// `update` takes an optional `send_updates` (`all`, `externalOnly`, `none`),
+/// sent as the `sendUpdates` query; without it the request is unchanged.
+/// Test: `event_update_with_send_updates_none_asks_google_to_notify_nobody`,
+/// `event_update_without_send_updates_sends_no_query`,
+/// `event_update_with_an_unknown_send_updates_is_refused_without_a_request`;
+/// the other actions live only.
 pub async fn manage_events(client: &BaseClient, args: Value) -> Result<Value> {
+    manage_events_at(client, args, CALENDAR_API_BASE).await
+}
+
+/// The `sendUpdates` value of an event update, when the caller set one.
+///
+/// Why: #12453 — a caller that must reach no other person asks Google to
+/// send no notice; every other caller keeps Google's default.
+/// What: absent or `null` is `None`; `all`, `externalOnly` and `none` pass
+/// through; any other value is an error, before any request.
+/// Test: `event_update_with_send_updates_none_asks_google_to_notify_nobody`,
+/// `event_update_with_an_unknown_send_updates_is_refused_without_a_request`.
+fn send_updates(args: &Value) -> Result<Option<&'static str>> {
+    match args.get("send_updates") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(mode)) => match mode.as_str() {
+            "all" => Ok(Some("all")),
+            "externalOnly" => Ok(Some("externalOnly")),
+            "none" => Ok(Some("none")),
+            other => Err(anyhow!(
+                "send_updates must be all, externalOnly or none, not {other}"
+            )),
+        },
+        Some(_) => Err(anyhow!("send_updates must be a string")),
+    }
+}
+
+/// [`manage_events`] against an injectable API base (#12453: lets tests
+/// assert the exact request against a `wiremock` server).
+async fn manage_events_at(client: &BaseClient, args: Value, api_base: &str) -> Result<Value> {
     let action = require_str(&args, "action")?;
     let account = account_of(&args);
     let calendar_id = opt_str(&args, "calendar_id").unwrap_or("primary");
     match action {
         "list" => {
-            let mut url = format!("{CALENDAR_API_BASE}/calendars/{calendar_id}/events");
+            let mut url = format!("{api_base}/calendars/{calendar_id}/events");
             let mut params = Vec::<(String, String)>::new();
             if let Some(t) = opt_str(&args, "time_min") {
                 params.push(("timeMin".into(), t.into()));
@@ -114,19 +148,23 @@ pub async fn manage_events(client: &BaseClient, args: Value) -> Result<Value> {
                      recurrence) or a raw 'event' object"
                 ));
             }
-            let url = format!("{CALENDAR_API_BASE}/calendars/{calendar_id}/events");
+            let url = format!("{api_base}/calendars/{calendar_id}/events");
             client.post(&url, body, account).await
         }
         "update" => {
             let event_id = require_str(&args, "event_id")?;
             let base = args.get("updates").cloned().unwrap_or_else(|| json!({}));
             let body = build_event_body(base, &args);
-            let url = format!("{CALENDAR_API_BASE}/calendars/{calendar_id}/events/{event_id}");
+            let mut url = format!("{api_base}/calendars/{calendar_id}/events/{event_id}");
+            // #12453: only a caller that sets `send_updates` changes the request.
+            if let Some(mode) = send_updates(&args)? {
+                url = format!("{url}?sendUpdates={mode}");
+            }
             client.patch(&url, body, account).await
         }
         "delete" => {
             let event_id = require_str(&args, "event_id")?;
-            let url = format!("{CALENDAR_API_BASE}/calendars/{calendar_id}/events/{event_id}");
+            let url = format!("{api_base}/calendars/{calendar_id}/events/{event_id}");
             client.delete(&url, account).await
         }
         other => Err(anyhow!("unknown action for manage_events: {other}")),
@@ -534,5 +572,68 @@ mod tests {
             msg.contains("summary") && msg.contains("'updates'"),
             "{msg}"
         );
+    }
+
+    // #12453: the event-update request shape, with and without `send_updates`.
+    use wiremock::matchers::{body_json, method, path, query_param, query_param_is_missing};
+    use wiremock::{Mock, ResponseTemplate};
+
+    const EVENT_PATH: &str = "/calendars/cal1/events/ev1";
+    const START: &str = "2026-12-07T17:00:00Z";
+
+    /// Run `manage_events` update of `ev1` on `cal1` with `extra` added.
+    async fn update_event(server: &MockServer, extra: Value) -> Result<Value> {
+        let base = json!({ "action": "update", "calendar_id": "cal1", "event_id": "ev1" });
+        let client = BaseClient::for_test_with_token("a");
+        manage_events_at(&client, with_args(base, extra), &server.uri()).await
+    }
+
+    /// The PATCH answer `{"id": "x1"}`.
+    fn patched() -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({ "id": "x1" }))
+    }
+
+    #[tokio::test]
+    async fn event_update_with_send_updates_none_asks_google_to_notify_nobody() {
+        let server = MockServer::start().await;
+        // The body carries the start only: `send_updates` is a query, never a field.
+        Mock::given(method("PATCH"))
+            .and(path(EVENT_PATH))
+            .and(query_param("sendUpdates", "none"))
+            .and(body_json(json!({ "start": { "dateTime": START } })))
+            .respond_with(patched())
+            .expect(1)
+            .mount(&server)
+            .await;
+        let extra = json!({ "start_time": START, "send_updates": "none" });
+        let out = update_event(&server, extra).await;
+        assert_eq!(out.expect("update succeeds")["id"], "x1");
+    }
+
+    #[tokio::test]
+    async fn event_update_without_send_updates_sends_no_query() {
+        let server = MockServer::start().await;
+        Mock::given(method("PATCH"))
+            .and(path(EVENT_PATH))
+            .and(query_param_is_missing("sendUpdates"))
+            .and(body_json(json!({ "start": { "dateTime": START } })))
+            .respond_with(patched())
+            .expect(1)
+            .mount(&server)
+            .await;
+        let out = update_event(&server, json!({ "start_time": START })).await;
+        assert_eq!(out.expect("update succeeds")["id"], "x1");
+    }
+
+    #[tokio::test]
+    async fn event_update_with_an_unknown_send_updates_is_refused_without_a_request() {
+        let server = MockServer::start().await;
+        mount_patch(&server, EVENT_PATH, None, 0).await;
+        let extra = json!({ "start_time": START, "send_updates": "everyone" });
+        let msg = update_event(&server, extra)
+            .await
+            .expect_err("an unknown send_updates is refused")
+            .to_string();
+        assert!(msg.contains("send_updates"), "{msg}");
     }
 }
