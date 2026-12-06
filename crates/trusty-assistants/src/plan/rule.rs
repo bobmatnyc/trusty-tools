@@ -190,7 +190,7 @@ pub fn parse_zone(name: &str) -> Result<Tz, PlanError> {
 
 /// The plan's zone: `--tz` first, else the user profile's `timezone`.
 ///
-/// Why: Architect ruling 2026-12-06 — a schedule with no zone is refused,
+/// Why: #12835 — a schedule with no zone is refused,
 /// never guessed from the host.
 /// What: a given `--tz` must parse; a blank profile zone counts as unset.
 /// Test: `super::tests::rule_tests::a_schedule_without_a_zone_is_refused`.
