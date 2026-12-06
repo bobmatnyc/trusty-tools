@@ -23,7 +23,15 @@ Sometimes I want a conversation I can have with my hands full. On a walk, I migh
 
 Start on the computer running the Architect. After installing the plugin below, open a local Codex chat in the ChatGPT desktop app, select Voice, and ask it to read the Architect’s current status aloud.
 
-**Before pairing your phone, turn on both Codex remote access and host access for the computer running the Architect.** Then pair your phone with that computer and open the same desktop chat from the **Remote** tab in the ChatGPT mobile app. Leave the host awake, online and running Codex. Before heading out, check that your selected chat offers Voice and can both fetch a fresh Architect reply and speak it back. Mobile Remote access and desktop Voice are documented separately; availability of that full hands-free path depends on your client. For a drive, set it up while parked and leave anything that needs an on-screen approval until you stop. [ChatGPT Work and Codex](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex) · [ChatGPT Voice](https://help.openai.com/en/articles/20001274-chatgpt-voice)
+### Enable Codex remote access and authorize your phone
+
+1. On the computer running the Architect, open the ChatGPT desktop app and go to **Settings → Connections → Control this Mac** (on Windows, **Control this PC**).
+2. Turn on **Allow connections** to enable host access. Some versions label this **Allow this device to be discovered and controlled**.
+3. Under **Devices that can control this Mac** or **Devices that can control this PC**, select **Set up** (or **Add** for another device). Choose **Get started** if prompted. If you see **Allow devices to control this computer?**, select **Allow**.
+4. Scan the desktop QR code with your phone’s camera, open it in ChatGPT, and approve the pairing using the same ChatGPT account. When the desktop shows **You’re connected**, select **Done**.
+5. On the phone, open **Remote**, select the host computer, and open the Codex chat where you installed the plugin. Keep that computer awake, online, and running Codex. If it will be plugged in, you can enable **Keep this Mac awake** or **Keep this PC awake** in the same settings.
+
+Before heading out, check that your selected chat offers Voice and can both fetch a fresh Architect reply and speak it back. Mobile Remote access and desktop Voice are documented separately; availability of that full hands-free path depends on your client. For a drive, set it up while parked and leave anything that needs an on-screen approval until you stop. [ChatGPT Work and Codex](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex) · [ChatGPT Voice](https://help.openai.com/en/articles/20001274-chatgpt-voice)
 
 The plugin runs on the host and talks to the Architect over local MCP (Model Context Protocol). The phone doesn’t need the ZIP or a public Architect endpoint. Any status or reply you bring into the conversation becomes part of that chat’s context.
 
