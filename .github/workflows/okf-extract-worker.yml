@@ -9,7 +9,7 @@
 #     the worker directory.
 #   - `build-test` builds and tests the worker through `--manifest-path` on
 #     Rust 1.99, both its `rust-version` and its `rust-toolchain.toml` pin
-#     (#11154: xberg 1.4.0 needs 1.99; owner ruling Dnw).
+#     (#11154, #12778: xberg 1.5.5 needs 1.99; owner ruling Dnw).
 #   This workflow runs no audit or deny. The worker lock's coverage lives where
 #   the root lock's does, and like it never runs on a PR:
 #   `cargo audit --file workers/okf-extract/Cargo.lock` in `cargo-audit.yml`
