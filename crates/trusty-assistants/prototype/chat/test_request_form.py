@@ -85,18 +85,45 @@ const threadA = { id: A, assistant: "uat", name: "Plans", name_source: "model", 
   turn("r6", fence(R1), { id: "bad id", question: "Q", fields: [copy(NOTE)], status: "open" }),
   turn("r7", fence(R1), Object.assign(copy(R1), { status: "open" })),
 ] };
-// r5 and r6 are malformed requests the server would never store; they count for nothing.
-const waiting = (t) => t.turns.filter((x) => x.request && x.request.status === "open" && !["r5", "r6"].includes(x.turn_id)).length;
+// "fields": field names that collide with ids or with Object.prototype, lost answer streams, and an
+// old thread file whose server counts a malformed open request.
+const MODE = process.argv[4] || "";
+const G2 = { id: "ids", question: "Pick ids?", fields: [{ name: "q", label: "Q field", kind: "text", required: false },
+  { name: "a", label: "A field", kind: "choice", choices: ["one", "two"], required: false }, { name: "a-0", label: "A0 field", kind: "text", required: false }] };
+const G6 = { id: "proto", question: "Proto names?", fields: [{ name: "constructor", label: "Constructor field", kind: "text", required: false },
+  { name: "__proto__", label: "Proto field", kind: "text", required: true }, { name: "toString", label: "ToString field", kind: "text", required: false },
+  { name: "hasOwnProperty", label: "Own field", kind: "choice", choices: ["yes", "no"], required: false }] };
+const G4 = { id: "done-one", question: "Word?", fields: [{ name: "word", label: "Word", kind: "text", required: true }] };
+if (MODE === "fields") threadA.turns = [turn("g1", fence(G2), Object.assign(copy(G2), { status: "open" })),
+  turn("g2", fence(G6), Object.assign(copy(G6), { status: "open" })),
+  turn("g3", fence(G4), { id: "bad", question: "Q", fields: [{ name: "x y", label: "L", kind: "text", required: false }], status: "open" }),
+  turn("g4", fence(G4), Object.assign(copy(G4), { status: "open" }))];
+// r5 and r6 are malformed requests the server would never store; they count for nothing. The "fields"
+// server is an old one: it counts its malformed open request (g3).
+const MALFORMED = MODE === "fields" ? [] : ["r5", "r6"];
+const waiting = (t) => t.turns.filter((x) => x.request && x.request.status === "open" && !MALFORMED.includes(x.turn_id)).length;
 const summary = (t) => ({ id: t.id, assistant: t.assistant, name: t.name, name_source: t.name_source, project: t.project, updated: t.updated, turn_count: t.turns.length, waiting: waiting(t) });
 const listed = () => [summary(threadA),
   { id: B, assistant: "uat", name: "Other", name_source: "model", project: "alpha", updated: 2, waiting: 1 },
   { id: C, assistant: "uat", name: "Third", name_source: "model", project: "beta", updated: 1, waiting: 0 }];
 const posts = [];
-let answerMode = null, dismissMode = null, turnN = 0;
+let answerMode = null, dismissMode = null, cancelMode = null, turnN = 0, answerN = 0;
 const reply = (status, body) => ({ ok: status === 200, status, json: async () => body });
 const byTurn = (id) => threadA.turns.find((t) => t.turn_id === id);
+// The server stores a blank optional field by leaving it out (owner_requests.check_values).
+const stored = (values) => { const o = JSON.parse(JSON.stringify(values)); Object.keys(o).forEach((k) => { if (o[k] === null) delete o[k]; }); return o; };
 global.fetch = async (url, opts) => {
   if (opts && opts.method === "POST") posts.push({ url, body: JSON.parse(opts.body) });
+  const cancel = /^\/api\/assistants\/uat\/chat\/cancel\/([^/]+)$/.exec(url);
+  if (cancel) { // README cancel route: a turn not yet saved is saved interrupted and its request reopens
+    if (cancelMode === "reject") throw new TypeError("Failed to fetch");
+    const t = byTurn(cancel[1]);
+    if (t.state === "done") return reply(200, { turn_id: t.turn_id, state: "done" });
+    t.state = "interrupted";
+    threadA.turns.forEach((x) => { if (x.request && x.request.answer_turn === t.turn_id) {
+      x.request.status = "open"; delete x.request.values; delete x.request.answer_turn; delete x.request.answered_at; } });
+    return reply(200, { turn_id: t.turn_id, state: "interrupted" });
+  }
   const m = /^\/api\/assistants\/uat\/threads\/([^/]+)\/turns\/([^/]+)\/request\/(answer|dismiss)$/.exec(url);
   if (m) {
     const mode = m[3] === "answer" ? answerMode : dismissMode;
@@ -104,9 +131,10 @@ global.fetch = async (url, opts) => {
     if (mode) return reply(mode.status, { error: mode.error });
     const t = byTurn(m[2]), body = JSON.parse(opts.body);
     if (m[3] === "dismiss") { t.request.status = "dismissed"; t.request.dismissed_at = 2; return reply(200, { request: copy(t.request), thread: summary(threadA) }); }
-    Object.assign(t.request, { status: "answered", values: body.values, answer_turn: "TA", answered_at: 2 });
-    threadA.turns.push(Object.assign(turn("TA", ""), { text: "answer", state: "streaming" }));
-    return reply(200, { turn_id: "TA", attachments: [], thread: summary(threadA), request: copy(t.request) });
+    answerN += 1; const ta = "TA" + (answerN > 1 ? answerN : "");
+    Object.assign(t.request, { status: "answered", values: stored(body.values), answer_turn: ta, answered_at: 2 });
+    threadA.turns.push(Object.assign(turn(ta, ""), { text: "answer", state: "streaming" }));
+    return reply(200, { turn_id: ta, attachments: [], thread: summary(threadA), request: copy(t.request) });
   }
   if (url === "/api/assistants/uat/chat/turn") {
     turnN += 1; const id = "T" + turnN;
@@ -141,12 +169,61 @@ const snap = (i) => ({ block: blockOf(i) ? ser(blockOf(i)) : null,
 const submit = async (i) => { const f = formOf(i); if (f && typeof f.onsubmit === "function") f.onsubmit({ preventDefault() {} }); await tick(); };
 const ownerTexts = () => { const o = []; walk(byId.events, (n) => { if (/\bowner\b/.test(n.className)) o.push(n.textContent); }); return o; };
 const out = {};
+const fails = () => { const o = []; walk(byId.events, (n) => { if (/\bfail\b/.test(n.className || "")) o.push(n.textContent); }); return o; };
+const cancels = () => posts.filter((p) => /chat\/cancel\//.test(p.url)).map((p) => p.url);
+const lastPost = () => posts[posts.length - 1];
+async function fieldsFlow() {
+  new Function(code)();
+  await tick(); await tick();
+  byId["menu-btn"].onclick(); await tick(); byId["threads-back"].onclick();
+  out.g2_load = ser(blockOf(0)); out.g10_form = !!blockOf(2);
+  // G3 (3): an ordinary owner turn's stream error, first, so nothing before it can differ.
+  byId.text.value = "plain"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
+  let es = sources[sources.length - 1];
+  es.onerror(); await tick(); await tick();
+  out.g3_plain = { fails: fails(), cancels: cancels(), status: byId.status.textContent,
+    send_disabled: byId.send.disabled, activity: byId.activity.dataset.state };
+  let seen = fails().length;
+  const newFails = () => { const f = fails().slice(seen); seen = fails().length; return f; };
+  // G6: Object.prototype names; constructor and hasOwnProperty left blank. The answer turn completes.
+  ctl(1, "Proto field").value = "P"; ctl(1, "ToString field").value = "T";
+  await submit(1);
+  out.g6 = { post: lastPost(), owner: ownerTexts().slice(-1)[0] };
+  es = sources[sources.length - 1];
+  byTurn("TA").state = "done";
+  es.l.chunk({ data: JSON.stringify({ text: "thanks" }) }); es.l.done({ data: "{}" }); await tick(); await tick();
+  out.g6.block = ser(blockOf(1));
+  out.g10_list = listInfo(); // the page re-counted after the turn: g1 and g4 open, g3 malformed
+  // G3 (2): the stream errors, but the server finished the answer turn.
+  ctl(3, "Word").value = "yes"; await submit(3);
+  es = sources[sources.length - 1]; byTurn("TA2").state = "done"; byTurn("TA2").reply = "noted";
+  es.onerror(); await tick(); await tick();
+  out.g3_done = { block: ser(blockOf(3)), fails: newFails(), cancels: cancels(), status: byId.status.textContent, activity: byId.activity.dataset.state };
+  // G3 (1): the stream errors on an answer turn the server never claimed; G2's names reach the payload.
+  ctl(0, "one").checked = true; ctl(0, "Q field").value = "qv"; ctl(0, "A0 field").value = "av";
+  await submit(0);
+  out.g2_post = lastPost();
+  es = sources[sources.length - 1];
+  es.onerror(); await tick(); await tick();
+  out.g3_open = { block: ser(blockOf(0)), values: [ctl(0, "one").checked, ctl(0, "Q field").value, ctl(0, "A0 field").value],
+    fails: newFails(), cancels: cancels(), list: listInfo(), send_disabled: byId.send.disabled, model: byTurn("g1").request.status };
+  // G3: the cancel call itself fails.
+  cancelMode = "reject"; const answers = posts.length; await submit(0);
+  out.g3_reject = { answered_again: posts.length > answers };
+  es = sources[sources.length - 1];
+  es.onerror(); await tick(); await tick();
+  Object.assign(out.g3_reject, { block: ser(blockOf(0)), fails: newFails() });
+  console.log(JSON.stringify(out));
+}
 (async () => {
   // A wrong page: an open request disables the composer.
   if (BREAK === "busy") code = code.replace("rq.box = replyBlock(", "if (req.status === 'open') $('send').disabled = true; rq.box = replyBlock(");
   if (BREAK === "fence") code = code.replace("const req = storedRequest(turn.request);",
     "const req = storedRequest(turn.request) || (() => { try { return Object.assign(JSON.parse(/```ta-request\\n([\\s\\S]*?)\\n```/.exec(turn.reply)[1]), { status: 'open' }); } catch (e) { return null; } })();");
-  out.broke = code.includes("$('send').disabled = true") || code.includes("status: 'open'");
+  // A wrong page: the page-side waiting count takes a request it refuses to render.
+  if (BREAK === "count") code = code.replace("storedRequest(x.request) && x.request.status", "x.request && x.request.status");
+  out.broke = code.includes("$('send').disabled = true") || code.includes("status: 'open'") || code.includes("x.request && x.request.status");
+  if (MODE === "fields") { await fieldsFlow(); return; }
   new Function(code)();
   await tick(); await tick();
   out.load = replies().map((r) => bubbleOf(r).children.map(ser));
@@ -207,12 +284,12 @@ const out = {};
 """
 
 
-def run(brk: str = "") -> dict[str, Any]:
-    """Run the page under the stand-in DOM; ``brk`` names a throwaway code break for a can-fail proof."""
+def run(brk: str = "", mode: str = "") -> dict[str, Any]:
+    """Run the page under the stand-in DOM; ``brk`` names a throwaway code break, ``mode`` a fixture set."""
     with tempfile.TemporaryDirectory() as d:
         script = Path(d) / "harness.js"
         script.write_text(HARNESS, encoding="utf-8")
-        proc = subprocess.run(["node", str(script), str(PAGE), brk], capture_output=True, text=True, timeout=30, check=False)
+        proc = subprocess.run(["node", str(script), str(PAGE), brk, mode], capture_output=True, text=True, timeout=30, check=False)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout.strip().splitlines()[-1])
 
@@ -418,6 +495,103 @@ class RequestFormTests(unittest.TestCase):
         self.assertFalse([n for n in ns if n["tabindex"] is not None and n["tabindex"].startswith("-")])
         radios = [n for n in inputs if n["type"] == "radio"]
         self.assertEqual(len({n["name"] for n in radios}), 1)
+
+
+A = "thr_" + "a" * 16
+ANSWER_URL = "/api/assistants/uat/threads/" + A + "/turns/{}/request/answer"
+CANCEL_URL = "/api/assistants/uat/chat/cancel/{}"
+
+
+def answered_values(block: dict[str, Any]) -> dict[str, str]:
+    """The answered view's label -> shown value pairs."""
+    dl = [n for n in nodes(block) if n["tag"] == "dl"]
+    if not dl:
+        return {}
+    kids = dl[0]["kids"]
+    return {kids[i]["text"]: kids[i + 1]["text"] for i in range(0, len(kids), 2)}
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class FieldNameAndLostStreamTests(unittest.TestCase):
+    """Field names that collide with element ids or Object.prototype, and answer streams lost mid-turn."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.got = run(mode="fields")
+
+    def test_g2_field_names_never_repeat_an_id_and_every_input_has_its_own_label(self) -> None:
+        ns = list(nodes(self.got["g2_load"]))
+        ids = [n["id"] for n in ns if n["id"]]
+        self.assertEqual(len(ids), len(set(ids)), ids)
+        labels = [n["for"] for n in ns if n["tag"] == "label"]
+        inputs = [n for n in ns if n["tag"] == "input"]
+        self.assertEqual(len(inputs), 4)  # q, a's two choices, a-0
+        for n in inputs:
+            self.assertTrue(n["id"])
+            self.assertEqual(labels.count(n["id"]), 1, n)
+        # The names still reach the server unchanged.
+        self.assertEqual(self.got["g2_post"], {"url": ANSWER_URL.format("g1"),
+                                               "body": {"id": "ids", "values": {"q": "qv", "a": "one", "a-0": "av"}}})
+
+    def test_g6_object_prototype_names_are_plain_fields(self) -> None:
+        g6 = self.got["g6"]
+        self.assertEqual(g6["post"], {"url": ANSWER_URL.format("g2"), "body": {"id": "proto", "values": {
+            "constructor": None, "__proto__": "P", "toString": "T", "hasOwnProperty": None}}})
+        self.assertEqual(g6["owner"], 'Answer to request proto:\nconstructor: null\n__proto__: "P"\ntoString: "T"\nhasOwnProperty: null')
+
+    def test_g6_the_answered_view_shows_only_stored_values(self) -> None:
+        block = self.got["g6"]["block"]
+        f = form_view(block)
+        self.assertEqual(f["state"], "answered")
+        self.assertNotIn("native code", f["text"])
+        self.assertEqual(answered_values(block), {"Constructor field": "(left blank)", "Proto field": "P",
+                                                  "ToString field": "T", "Own field": "(left blank)"})
+
+    def test_g3_a_lost_stream_on_an_unclaimed_answer_turn_reopens_the_form(self) -> None:
+        g = self.got["g3_open"]
+        f = form_view(g["block"])
+        self.assertEqual((f["state"], f["forms"], f["buttons"]), ("open", 1, [("submit", "Send answer"), ("button", "Dismiss")]))
+        self.assertIn(CANCEL_URL.format("TA3"), g["cancels"])
+        self.assertNotIn("answered", f["text"].lower())
+        self.assertEqual(g["values"], [True, "qv", "av"])  # the owner's values, ready to resend
+        self.assertEqual(g["model"], "open")
+        self.assertIn(["thread", A, "1 waiting"], g["list"])
+        self.assertEqual(g["fails"], ["failed: stream closed early"])  # the turn failed; its request is open again
+        self.assertFalse(g["send_disabled"])
+
+    def test_g3_a_lost_stream_on_a_completed_answer_turn_shows_the_stored_state(self) -> None:
+        g = self.got["g3_done"]
+        f = form_view(g["block"])
+        self.assertEqual((f["state"], f["forms"]), ("answered", 0))
+        self.assertEqual(g["fails"], [])  # not failed and answered at once
+        self.assertEqual(g["cancels"], [CANCEL_URL.format("TA2")])
+        self.assertIn("Answered", f["text"])
+        self.assertEqual(answered_values(g["block"]), {"Word": "yes"})
+        self.assertNotEqual(g["activity"], "failed")
+        self.assertNotIn("failed", g["status"])
+
+    def test_g3_a_failed_cancel_is_said_and_the_answer_is_not_shown_delivered(self) -> None:
+        f = form_view(self.got["g3_reject"]["block"])
+        self.assertNotEqual(f["state"], "answered")
+        self.assertTrue(self.got["g3_reject"]["answered_again"])
+        self.assertEqual(self.got["g3_reject"]["fails"], ["failed: stream closed early"])
+        self.assertNotIn("Answered", f["text"])
+        self.assertIn("Not confirmed", f["text"])
+        self.assertIn("stopping its turn failed (Failed to fetch)", f["text"])
+
+    def test_g3_an_ordinary_turn_stream_error_is_unchanged(self) -> None:
+        g = self.got["g3_plain"]  # passes at 19c1100ae9 too: the behaviour this fix keeps
+        self.assertEqual((g["cancels"], g["fails"], g["status"], g["send_disabled"], g["activity"]),
+                         ([], ["failed: stream closed early"], "stream closed early for T1", False, "failed"))
+
+    def test_g10_the_page_count_skips_a_request_it_cannot_render(self) -> None:
+        self.assertFalse(self.got["g10_form"])  # g3's malformed request shows no form
+        self.assertIn(["thread", A, "2 waiting"], self.got["g10_list"])  # the old server counted it: 3
+
+    def test_g10_the_check_fails_when_the_page_counts_an_unrendered_request(self) -> None:
+        broken = run("count", "fields")
+        self.assertTrue(broken["broke"])
+        self.assertIn(["thread", A, "3 waiting"], broken["g10_list"])
 
 
 if __name__ == "__main__":

@@ -527,11 +527,13 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
 
   // #12453 Part F: an assistant's request, built only from the request the server stored on the turn
-  // (README "Requests for a response"). A request id or field name reaches an element id, name or for
-  // only after SAFE_ID; a stored request that fails any check shows no form.
+  // (README "Requests for a response"). Element ids, names and for come from the page's own counters,
+  // never from a field name; a stored request that fails any check shows no form.
   const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/, REQ_STATES = ["open", "answered", "dismissed"];
   const safeId = (s) => typeof s === "string" && SAFE_ID.test(s);
+  const ownValue = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined); // #12453: a field named constructor reads nothing inherited
   const reqOf = new WeakMap(); // #12453: reply bubble -> its request block state
+  const answerTurns = new Map(); // #12453: answer turn id -> its request block, while the turn streams
   let reqSeq = 0; // #12453: page-wide, so two requests (one request id on two turns too) never share an element id
   function storedRequest(r) {
     if (!r || typeof r !== "object" || !safeId(r.id) || typeof r.question !== "string" || !REQ_STATES.includes(r.status)) return null;
@@ -558,8 +560,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     form.noValidate = true; // #12453: the page's own check names the field; the server stays the authority
     form.setAttribute("aria-labelledby", rq.question.id);
     const mark = () => { const s = el("span", "rq-req"); s.textContent = " (required)"; return s; };
-    rq.inputs = rq.req.fields.map((f) => {
-      const id = pre + f.name;
+    rq.inputs = rq.req.fields.map((f, n) => {
+      const id = pre + "f" + n; // #12453: ids from the field's position, never its name, so no name can repeat an id
       if (f.kind === "choice") { // a radio group: exactly the choices, none picked until the owner picks
         const set = el("fieldset", "rq-field"), legend = el("legend");
         legend.textContent = f.label; if (f.required) legend.append(mark());
@@ -593,14 +595,15 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // answered shows the stored values read-only; dismissed says so. Neither has a control.
   function paintRequest(rq) {
     const r = rq.req;
-    rq.box.dataset.state = r.status;
+    rq.box.dataset.state = r.status === "answered" && rq.lost ? "unconfirmed" : r.status;
     if (r.status === "open") { rq.body.replaceChildren(rq.question, rq.form); return; }
     const state = el("p", "rq-state");
-    state.textContent = r.status === "answered" ? "Answered" : "Dismissed";
+    state.textContent = r.status === "answered" ? rq.lost || "Answered" : "Dismissed"; // #12453: an answer whose turn was lost is not shown as delivered
+    if (rq.lost && r.status === "answered") state.setAttribute("role", "alert");
     if (r.status !== "answered") { rq.body.replaceChildren(rq.question, state); return; }
     const values = r.values && typeof r.values === "object" ? r.values : {}, dl = el("dl", "rq-values");
     r.fields.forEach((f) => {
-      const dt = el("dt"), dd = el("dd"), v = values[f.name];
+      const dt = el("dt"), dd = el("dd"), v = ownValue(values, f.name); // #12453: own values only
       dt.textContent = f.label;
       dd.textContent = v === undefined || v === null ? "(left blank)" : f.kind === "bool" ? (v ? "Yes" : "No") : String(v);
       dl.append(dt, dd);
@@ -611,7 +614,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const holdRequest = (rq, on) => { rq.busy = on; rq.submit.disabled = on; rq.dismiss.disabled = on; };
   const requestPath = (rq, action) => "/api/threads/" + encodeURIComponent(rq.tid) + "/turns/" + encodeURIComponent(rq.turnId) + "/request/" + action;
   function requestValues(rq) {
-    const values = {};
+    const values = Object.create(null); // #12453: a field named __proto__ is an own key, sent like any other
     rq.inputs.forEach(({ f, input, radios }) => {
       if (f.kind === "bool") values[f.name] = !!input.checked;
       else if (f.kind === "choice") { const i = radios.findIndex((x) => x.checked); values[f.name] = i < 0 ? null : f.choices[i]; }
@@ -630,17 +633,18 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     try { d = await api(rq.aid, requestPath(rq, "answer"), { id: rq.req.id, values }); }
     catch (e) { holdRequest(rq, false); tellRequest(rq, "Not sent: " + e.message); return; }
     holdRequest(rq, false);
-    rq.req = storedRequest(d.request) || Object.assign({}, rq.req, { status: "answered", values });
+    rq.lost = ""; rq.req = storedRequest(d.request) || Object.assign({}, rq.req, { status: "answered", values });
     paintRequest(rq); noteWaiting(rq.aid, d.thread);
     // #12453: the answer is an owner turn; the assistant reads it only when the page streams it.
     const v = view(rq.aid);
     v.inflight += 1; refreshHeader(); renderSelector(); setActivity(rq.aid, "waiting");
     addOwnerTurn(rq.aid, v.thread, "you", answerText(rq.req, values), []);
+    answerTurns.set(d.turn_id, rq); // #12453: a lost stream on this turn is settled with the server
     streamTurn(rq.aid, d.turn_id, rq.tid, Date.now());
   }
   // #12453: the server's answer-turn text (README), shown until the thread is next read from its file.
   const answerText = (r, values) => ["Answer to request " + r.id + ":"]
-    .concat(r.fields.map((f) => f.name + ": " + JSON.stringify(values[f.name] === undefined ? null : values[f.name]))).join("\n");
+    .concat(r.fields.map((f) => { const x = ownValue(values, f.name); return f.name + ": " + JSON.stringify(x === undefined ? null : x); })).join("\n"); // #12453: own values only
   async function dismissRequest(rq) {
     if (rq.busy || rq.req.status !== "open") return;
     tellRequest(rq, ""); holdRequest(rq, true);
@@ -656,7 +660,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const req = storedRequest(raw);
     if (!req) return;
     const known = reqOf.get(bubble);
-    if (known && known.req.id === req.id) { if (!known.busy) { known.req = req; paintRequest(known); } return; }
+    if (known && known.req.id === req.id) {
+      if (!known.busy) { if (req.status !== "answered") known.lost = ""; known.req = req; paintRequest(known); } // #12453: the server's state ends a lost answer
+      return;
+    }
     reqOf.set(bubble, requestBlock(aid, tid, turnId, req));
     if (typeof bubble.rawText === "string") renderReply(bubble, bubble.rawText); // else the pending render places it
   }
@@ -1567,7 +1574,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       scrollEnd(owner().thread);
     });
     const finish = (msg) => {
-      es.close(); ev.classList.remove("streaming");
+      es.close(); ev.classList.remove("streaming"); answerTurns.delete(turnId); // #12453
       settleFold(turnView, Date.now() - started); // #12615
       const o = owner();
       o.inflight -= 1;
@@ -1596,10 +1603,27 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     });
     es.onerror = () => {
       addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId, "reply"); // #12616
+      const answer = answerTurns.get(turnId);
+      if (answer && !failed) { es.close(); lostAnswer(answer); return; } // #12453: an answer turn the server may not have run
       act("failed", "failed · stream closed early");
       if (!failed) failNote(owner().thread, "failed: stream closed early"); // #12453: a failure event already shows its own text
       finish("stream closed early for " + turnId);
     };
+    // #12453: the cancel route saves an unstarted or running answer turn interrupted, which reopens its
+    // request; a turn the server already finished keeps its stored state. Until the server says which,
+    // the answer is never shown as delivered.
+    async function lostAnswer(rq) {
+      let lost = "";
+      try {
+        const d = await api(turnOwner.get(turnId), "/api/chat/cancel/" + encodeURIComponent(turnId), {});
+        if (d && d.state === "done") { act("finished"); finish("stream closed early for " + turnId + "; the turn completed"); return; }
+        if (!d || (d.state !== "interrupted" && d.state !== "failed")) lost = "its turn is still stopping";
+      } catch (e) { lost = "stopping its turn failed (" + e.message + ")"; }
+      act("failed", "failed · stream closed early");
+      failNote(owner().thread, "failed: stream closed early");
+      if (lost) { rq.lost = "Not confirmed: the answer's stream closed early and " + lost + ". Reload the thread to see where it stands."; paintRequest(rq); }
+      finish("stream closed early for " + turnId);
+    }
   }
 
   $("compose").onsubmit = (ev) => {
