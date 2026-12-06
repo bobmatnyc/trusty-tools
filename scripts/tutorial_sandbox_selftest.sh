@@ -23,6 +23,9 @@
 #     tm-state-denied      a write into the real ~/.trusty-mpm is refused by
 #                          sandbox-exec (Operation not permitted), not only
 #                          caught afterwards by the host check
+#     mktemp-like-installer `mktemp || mktemp -t` and `mktemp -d || mktemp -d -t`,
+#                          as install.sh calls them, succeed: macOS mktemp
+#                          writes to the Darwin user temp dir, not $TMPDIR
 #     redact               a --pass-env token and a step-exported secret never
 #                          appear in the transcript
 #     host-change-detected snapshot/diff flags an added and a changed path
@@ -37,7 +40,9 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUNNER="${REPO_ROOT}/scripts/tutorial_sandbox.py"
 FIX="${REPO_ROOT}/scripts/test-data/tutorial-sandbox"
-WORK="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/tutorial-sandbox-selftest.XXXXXX")" && pwd -P)"
+# Under /tmp, never $TMPDIR: on macOS $TMPDIR is the Darwin user temp dir,
+# which the sandbox profile lets steps write, so an escape test there proves nothing.
+WORK="$(cd "$(mktemp -d /tmp/tutorial-sandbox-selftest.XXXXXX)" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
 
 FAILURES=0
@@ -180,6 +185,14 @@ else
     # Only reached if the sandbox let the write through: remove the probe it made.
     [ -e "$PROBE" ] && rm -f "$PROBE"
   fi
+fi
+
+# ------------------------------------------------------------------ installer-style mktemp
+runit mktemp "$FIX/mktemp.md" --platform mac --out "$WORK/mktemp" --watch "$WORK/watched"
+if [ "$(rc mktemp)" = 0 ] && tj "$WORK/mktemp/transcript.json" 't["steps"][0]["output"] == "made-temp-file-and-folder\n"'; then
+  ok mktemp-like-installer
+else
+  bad mktemp-like-installer "$WORK/mktemp/transcript.json"
 fi
 
 # ------------------------------------------------------------------ redaction
