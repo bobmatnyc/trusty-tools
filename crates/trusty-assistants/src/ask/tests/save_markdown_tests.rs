@@ -8,14 +8,15 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
+use super::writing_unit_tests::registry;
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names};
 use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
 use crate::ask::save_markdown::{SAVED_FILES_HEAD, settle_files};
 use crate::ask::threads::thread_id;
 use crate::ask::tools::{REASON_UNLISTED, REASON_WRITES, read_only_view};
 use crate::ask::{
-    AskEngine, Origin, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, ThreadRef, ThreadStore, TurnLog,
-    system_prompt,
+    AskEngine, FilesSession, Origin, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, ThreadRef,
+    ThreadStore, TurnLog, system_prompt,
 };
 use crate::attachments::{AttachmentStore, MAX_ATTACHMENTS_PER_TURN};
 use crate::handoff::architect::ask_thread_id;
@@ -300,5 +301,123 @@ fn the_system_prompt_says_when_to_save_markdown() {
         )),
         "{prompt}"
     );
-    assert!(prompt.contains("never a path"), "{prompt}");
+    assert!(prompt.contains("never a filesystem path"), "{prompt}");
+    // #12832 criterion 7: export by `source`, never retype.
+    assert!(
+        prompt.contains("pass its title or OKG path as `source`"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("Never retype or paraphrase a document into `content`"),
+        "{prompt}"
+    );
+}
+
+/// The author's current text, in the doc store, after an editor save.
+const CURRENT: &str = "# The Blue Shelf\n\nSeven shelves, and the author's saved edit.\n";
+
+/// An OKG whose ingested copy of `draft.md` is stale beside the doc store's
+/// current file, as in the Dc4 UAT (the mirror was not re-ingested).
+fn stale_okg(home: &crate::assistants::AssistantHome, root: &std::path::Path) {
+    let okg = home.okg_dir();
+    let store = root.join("store");
+    std::fs::create_dir_all(okg.join("sources")).unwrap();
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("draft.md"), CURRENT).unwrap();
+    registry(&okg, &store);
+    std::fs::write(
+        okg.join("sources/draft.md"),
+        "---\ntitle: draft\nsource_id: desk\nsource_path: draft.md\n---\n\n\
+         # The Blue Shelf\n\nSeven rings, before the edit.\n",
+    )
+    .unwrap();
+}
+
+/// Why: #12832 criterion 7 (Dc4 UAT) — an export held invented text because
+/// the model retyped a stale OKG copy. With `source`, by title or OKG path,
+/// the stored bytes are the doc store's current file, unchanged.
+#[tokio::test]
+async fn a_source_export_copies_the_doc_store_file_not_the_stale_okg_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    stale_okg(&home, tmp.path());
+    let session = "thr_00000000000000cc";
+    let tool = SaveMarkdownTool::new(&home, session);
+    for source in ["the blue shelf", "sources/draft.md"] {
+        let result = tool.execute(json!({ "source": source })).await;
+        assert!(!result.is_error(), "{source}: {}", result.content());
+        let body: Value = serde_json::from_str(result.content()).unwrap();
+        let stored = std::fs::read(body["path"].as_str().unwrap()).unwrap();
+        assert_eq!(stored, CURRENT.as_bytes(), "{source}");
+    }
+    let listed = AttachmentStore::for_home(&home).list(session).unwrap();
+    assert_eq!(listed.len(), 2);
+    // The file name comes from the document's title when none is given.
+    assert!(listed[0].stored_path.ends_with("the-blue-shelf.md"));
+}
+
+/// Why: #12832 criterion 7 and Dc4 — exactly one of `content` or `source`;
+/// a `source` is a title or OKG path, never a filesystem path, so the model
+/// still cannot choose a file.
+#[tokio::test]
+async fn content_and_source_are_one_or_the_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    stale_okg(&home, tmp.path());
+    let tool = SaveMarkdownTool::new(&home, "thr_00000000000000dd");
+    let outside = tmp.path().join("store/draft.md");
+    for (args, says) in [
+        (
+            json!({ "content": "# x\n", "source": "The Blue Shelf" }),
+            "not both",
+        ),
+        (json!({ "title": "x" }), "give `content`"),
+        (
+            json!({ "source": outside.display().to_string() }),
+            "no document",
+        ),
+        (json!({ "source": "/etc/hosts" }), "no document"),
+        (
+            json!({ "source": "The Blue Shelf!" }),
+            "closest titles: The Blue Shelf",
+        ),
+        (json!({ "source": 7 }), "must be text"),
+    ] {
+        let result = tool.execute(args.clone()).await;
+        assert!(result.is_error(), "{args}: {}", result.content());
+        assert!(
+            result.content().contains(says),
+            "{args}: {}",
+            result.content()
+        );
+    }
+    assert!(!home.attachments_dir().join("thr_00000000000000dd").exists());
+}
+
+/// Why: #12832 Dc4 — a files session is a UI thread id or refused, never
+/// replaced by another store.
+#[test]
+fn a_files_session_is_a_ui_thread_id_or_refused() {
+    let ok = FilesSession::parse("thr_0123456789abcdef").unwrap();
+    assert_eq!(ok.as_str(), "thr_0123456789abcdef");
+    for bad in [
+        "",
+        "thr_",
+        "thr_0123456789ABCDEF",
+        "thr_0123456789abcde",
+        "thr_0123456789abcdef0",
+        "ta-ask:uat",
+        "../thr_0123456789abcdef",
+        "thr_0123456789abcdeg",
+    ] {
+        assert!(FilesSession::parse(bad).is_err(), "{bad}");
+        assert!(
+            serde_json::from_value::<FilesSession>(json!(bad)).is_err(),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(&ok).unwrap(),
+        json!("thr_0123456789abcdef")
+    );
 }

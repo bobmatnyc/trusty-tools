@@ -1160,6 +1160,102 @@ async fn a_thread_request_goes_at_version_3_and_writes_only_its_thread() {
     assert_eq!(stored.expect("thread file").turns.len(), 1);
 }
 
+/// #12832 Dc4: a request naming a UI thread as `files_session` goes at
+/// version 4; the turn's file lands in that thread's store, not in
+/// `ta-ask:<id>`, and the reply names it in `files`.
+#[tokio::test]
+async fn a_files_session_request_saves_into_that_store_and_returns_its_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(
+            crate::ask::SAVE_MARKDOWN_TOOL_NAME,
+            json!({ "content": "# Teaser\n", "title": "teaser" }),
+        ),
+        text("Saved the teaser."),
+    ]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    let session = "thr_00000000000000ee";
+    let line = format!(
+        "{}\n",
+        json!({ "protocol": FILES_PROTOCOL_VERSION, "question": "write a teaser", "files_session": session })
+    );
+    let reply = raw_ask(&socket, &line).await;
+    running.finish().await;
+
+    assert_eq!(reply["protocol"], json!(4), "{reply}");
+    assert_eq!(reply["files"], json!(["teaser.md"]), "{reply}");
+    let store = crate::attachments::AttachmentStore::for_home(&home);
+    let listed = store.list(session).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(
+        listed[0]
+            .stored_path
+            .ends_with(format!("{session}/teaser.md"))
+    );
+    let default = crate::handoff::architect::ask_thread_id(home.id());
+    assert!(
+        store.list(&default).unwrap().is_empty(),
+        "nothing in {default}"
+    );
+    // A reply with no saved file keeps its old bytes: no `files` key.
+    let plain = AskReply {
+        protocol: 1,
+        daemon_pid: 1,
+        outcome: ReplyOutcome::Answer { answer: "a".into() },
+        files: Vec::new(),
+    };
+    assert!(serde_json::to_value(&plain).unwrap().get("files").is_none());
+}
+
+/// #12832 Dc4: a `files_session` that is not a UI thread id is a bad
+/// request: no model call and no file, never a save into `ta-ask:<id>`.
+#[tokio::test]
+async fn an_invalid_files_session_is_refused_and_saves_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text("never sent")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    for bad in [
+        json!("ta-ask:uat"),
+        json!("../x"),
+        json!("thr_XYZ"),
+        json!(7),
+    ] {
+        let line = format!(
+            "{}\n",
+            json!({ "protocol": FILES_PROTOCOL_VERSION, "question": "q", "files_session": bad })
+        );
+        let reply = raw_ask(&socket, &line).await;
+        assert_eq!(
+            (reply["outcome"].clone(), reply["kind"].clone()),
+            (json!("error"), json!("bad_request")),
+            "{bad}: {reply}"
+        );
+    }
+    running.finish().await;
+    assert!(llm.requests().is_empty());
+    // `ensure` makes the attachments folder; no session folder is in it.
+    let sessions = std::fs::read_dir(home.attachments_dir()).unwrap().count();
+    assert_eq!(sessions, 0);
+}
+
 /// A `MakeWriter` that keeps every formatted log line in memory.
 #[derive(Clone, Default)]
 struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);

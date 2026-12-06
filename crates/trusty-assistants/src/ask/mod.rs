@@ -101,7 +101,7 @@ pub use error::AskError;
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
 pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
-pub use save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
+pub use save_markdown::{FilesSession, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 pub use threads::{Origin, ThreadRef, ThreadStore};
 pub use tools::{
     ASK_WRITE_TOOL, AskTools, Exclusion, READ_ONLY_MCP_TOOLS, build_registry, classify,
@@ -199,6 +199,8 @@ pub struct AskEngine {
     /// #12453 M23: how `begin` treats an `open` turn; only the daemon,
     /// holding its ask lock, sets [`threads::OpenTurns::RecoverOrphan`].
     open_turns: threads::OpenTurns,
+    /// #12832 Dc4: the UI thread whose file store `save_markdown` writes to.
+    files_session: Option<FilesSession>,
 }
 
 impl AskEngine {
@@ -212,6 +214,7 @@ impl AskEngine {
             mcp_set: SharedMcp::default(),
             thread: None,
             open_turns: threads::OpenTurns::Refuse,
+            files_session: None,
         }
     }
 
@@ -293,6 +296,19 @@ impl AskEngine {
         self
     }
 
+    /// Save this engine's files into UI thread `session`'s store; `None` (the
+    /// default) saves into the thread's or the plain ask's own store.
+    ///
+    /// Why: #12832 Dc4 — files a chat turn saves belong to the chat UI's
+    /// thread, which neither a [`ThreadRef`] (another id) nor the plain ask
+    /// (`ta-ask:<id>`) names. Only a validated [`FilesSession`] is accepted.
+    /// Test: `daemon::tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
+    #[must_use]
+    pub fn with_files_session(mut self, session: Option<FilesSession>) -> Self {
+        self.files_session = session;
+        self
+    }
+
     // #12453 M23: crate-only, so no library caller can claim the lock.
     /// Mark this engine as running under the daemon's ask lock: an `open`
     /// thread turn is then an orphan, marked `failed` and re-run once.
@@ -350,6 +366,18 @@ impl AskEngine {
         question: &str,
         cancel: Arc<AtomicBool>,
     ) -> Result<String, AskError> {
+        Ok(self.ask_with_files(question, cancel).await?.0)
+    }
+
+    /// [`Self::ask_with_cancel`], with the names of the files this turn's
+    /// `save_markdown` calls saved, in call order (#12832 Dc4). A repeated
+    /// done thread key returns its stored reply and no files.
+    /// Test: `daemon::tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
+    pub async fn ask_with_files(
+        &self,
+        question: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<(String, Vec<String>), AskError> {
         let question = question.trim();
         if question.is_empty() {
             return Err(AskError::EmptyQuestion);
@@ -414,7 +442,7 @@ impl AskEngine {
         // #12832: each saved file is named in the reply the log records.
         let answer = save_markdown::settle_files(&answer, &turn.calls);
         log.append(&TurnRecord::now(question, &answer))?;
-        Ok(answer)
+        Ok((answer, save_markdown::saved_names(&turn.calls)))
     }
 
     /// Answer `question` in `thread`, settling its turn `done` or `failed`.
@@ -441,10 +469,10 @@ impl AskEngine {
         project_root: &Path,
         limits: AskLimits,
         cancel: Arc<AtomicBool>,
-    ) -> Result<String, AskError> {
+    ) -> Result<(String, Vec<String>), AskError> {
         let store = ThreadStore::for_home(&self.home);
         let open = match store.begin(thread, question, self.open_turns)? {
-            threads::Begin::Answered(reply) => return Ok(reply),
+            threads::Begin::Answered(reply) => return Ok((reply, Vec::new())),
             threads::Begin::Run(open) => open,
         };
         let history = open.history();
@@ -463,7 +491,7 @@ impl AskEngine {
                 let answer = writing::settle(&answer, &text, &turn.calls, &self.home).await;
                 let answer = save_markdown::settle_files(&answer, &turn.calls);
                 open.done(&answer)?;
-                Ok(answer)
+                Ok((answer, save_markdown::saved_names(&turn.calls)))
             }
             Err(e) => {
                 if let Err(write) = open.failed(&e.to_string()) {
@@ -556,10 +584,15 @@ impl AskEngine {
         Ok((answer.to_string(), turn))
     }
 
-    /// The attachments session this ask's files go to: the thread's id, or the
-    /// plain ask's one conversation id ([`crate::handoff::architect::ask_thread_id`]).
-    /// Test: `tests::save_markdown_tests::a_thread_ask_saves_into_that_threads_store`.
+    /// The attachments session this ask's files go to: the UI thread named by
+    /// [`Self::with_files_session`] (#12832 Dc4), else the thread's id, else
+    /// the plain ask's one conversation id ([`crate::handoff::architect::ask_thread_id`]).
+    /// Test: `tests::save_markdown_tests::a_thread_ask_saves_into_that_threads_store`,
+    /// `daemon::tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
     fn file_session(&self) -> String {
+        if let Some(session) = &self.files_session {
+            return session.as_str().to_string();
+        }
         match &self.thread {
             Some(thread) => threads::thread_id(thread.origin, &thread.key),
             None => crate::handoff::architect::ask_thread_id(self.home.id()),
@@ -661,7 +694,8 @@ pub fn ask_log_line(
 /// and awaiting approval, with the approve command, never "handed off".
 /// #12830: it says replayed turns are not live state and a live-state answer
 /// needs a tool call in this turn. #12832: it names `save_markdown`, the one
-/// write, and when to use it.
+/// write, and when to use it; criterion 7: a document is exported by
+/// `source`, never retyped.
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
 /// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`,
 /// `tests::save_markdown_tests::the_system_prompt_says_when_to_save_markdown`.
@@ -673,8 +707,11 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
          Your tools are read-only: you cannot run commands, change files or send messages. \
          The one exception is `{SAVE_MARKDOWN_TOOL_NAME}`: when the user asks you to write, \
-         draft or save a document, save it with that tool (content and a short title, never a \
-         path; markdown text only) and name the saved file in your reply.\n\
+         draft or save a document, save it with that tool (markdown text only, never a \
+         filesystem path) and name the saved file in your reply. To export or save an existing \
+         document, pass its title or OKG path as `source`: the tool copies the document's own \
+         text. Never retype or paraphrase a document into `content`; `content` is only for \
+         text you wrote.\n\
          To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
          Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
          reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \

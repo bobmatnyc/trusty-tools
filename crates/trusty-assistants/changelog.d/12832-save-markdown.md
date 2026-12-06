@@ -16,3 +16,13 @@ Added
   that says a file was saved, written or stored, with or without a subject,
   gets a "Not saved" note for each named file of any type the turn did not
   save.
+- `save_markdown` exports an existing document by name: it takes exactly one
+  of `content` (text the model wrote) or `source` (a document's title or OKG
+  path), and with `source` it copies the document's own file unchanged, the
+  doc store's current file when there is one, so an export never holds
+  retyped or stale text. A `source` is matched only against the OKG's
+  documents, never used as a filesystem path; both or neither is refused.
+- An ask request can name the chat thread whose file store its saves go to
+  (`files_session`, a `thr_` id, ask protocol 4), and the reply lists the
+  saved files (`files`). Any other value is refused as a bad request; it never
+  falls back to the instance's default ask store.

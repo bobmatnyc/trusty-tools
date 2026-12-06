@@ -338,6 +338,7 @@ pub(super) fn thread_request_line(
         usage_log,
         kind,
         thread: thread.cloned(),
+        files_session: None,
     };
     let mut line =
         serde_json::to_string(&request).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;

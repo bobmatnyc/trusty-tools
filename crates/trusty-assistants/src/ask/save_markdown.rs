@@ -4,24 +4,34 @@
 //! open (a UAT thread held zero files). The owner allowed one write on the
 //! read-only ask path: markdown text, saved into the conversation's own file
 //! store, at a path the model cannot choose. No image, nothing wider.
-//! What: [`SaveMarkdownTool`] takes `{content, title?}` and nothing else; any
-//! other argument (`path`, `file_name`, …) is refused, not ignored. It calls
-//! [`AttachmentStore::save_markdown`] for the session the engine bound it to,
-//! logs the stored file name, and returns the name and path. [`settle_files`]
-//! then names every saved file in the reply, so the turn log records it, and
-//! corrects a reply that claims a file this turn did not write.
+//! #12832 criterion 7 (Dc4 UAT): a model asked to export a document retyped
+//! it from a stale OKG copy and invented text, so a document is exported by
+//! name and its bytes are copied, never retyped.
+//! What: [`SaveMarkdownTool`] takes exactly one of `content` (the model's own
+//! text) or `source` (a document title or OKG path, matched only against
+//! [`okg_docs::documents`], whose source file's bytes are copied unchanged),
+//! and an optional `title`; any other argument (`path`, `file_name`, …) is
+//! refused, not ignored. It calls [`AttachmentStore::save_markdown`] for the
+//! session the engine bound it to, logs the stored file name, and returns the
+//! name and path. [`settle_files`] then names every saved file in the reply,
+//! so the turn log records it, and corrects a reply that claims a file this
+//! turn did not write. [`FilesSession`] is the UI thread id a request may name
+//! as the store (Dc4).
 //! Test: `super::tests::save_markdown_tests`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use regex::Regex;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 use trusty_code::tools::{ToolExecutor, ToolResult};
 
 use super::live_state::ToolCallRecord;
+use super::okg_docs::{self, Document};
+use super::okg_search::MAX_FILES_SCANNED;
 use super::writing::append_note;
 use crate::assistants::AssistantHome;
 use crate::attachments::{AttachmentStore, MAX_ATTACHMENTS_PER_TURN};
@@ -51,14 +61,66 @@ static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
 static FIRST_PERSON_SAVE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bi(?:'ve| have)?\s+saved\b").expect("static regex"));
 
+/// A UI thread id naming the file store an ask saves into (#12832, Dc4).
+///
+/// Why: the chat UI's thread must own the files its turn saves. A value that
+/// is not a UI thread id is refused, never replaced by the ask's default
+/// store (`ta-ask:<id>`), so a file can never land in the wrong thread.
+/// What: `thr_` and 16 lower-case hex digits; anything else is `Err`, and a
+/// serde error, so a request carrying one is refused as a bad request.
+/// Test: `super::tests::save_markdown_tests::a_files_session_is_a_ui_thread_id_or_refused`,
+/// `crate::ask::daemon::tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct FilesSession(String);
+
+impl FilesSession {
+    /// `raw` when it is `thr_` and 16 lower-case hex digits.
+    ///
+    /// # Errors
+    ///
+    /// A message naming the rule `raw` broke.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let hex = raw.strip_prefix("thr_").unwrap_or_default();
+        if hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            Ok(Self(raw.to_string()))
+        } else {
+            Err(format!(
+                "files_session `{raw}` is not a thread id (`thr_` and 16 lower-case hex digits)"
+            ))
+        }
+    }
+
+    /// The id, as the attachments session name.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for FilesSession {
+    type Error = String;
+    fn try_from(raw: String) -> Result<Self, String> {
+        Self::parse(&raw)
+    }
+}
+
+impl From<FilesSession> for String {
+    fn from(session: FilesSession) -> Self {
+        session.0
+    }
+}
+
 /// Saves markdown into one thread's own folder under `<home>/attachments`.
 ///
 /// What: built once per ask ([`super::build_registry`]), so `writes` counts
 /// one ask's saves; past [`MAX_ATTACHMENTS_PER_TURN`] a save is refused.
+/// A `source` is looked up in the home's OKG at write time.
 /// Test: `super::tests::save_markdown_tests::an_ask_saves_markdown_into_its_thread_store`,
-/// `super::tests::save_markdown_tests::a_ninth_save_in_one_ask_is_refused`.
+/// `super::tests::save_markdown_tests::a_ninth_save_in_one_ask_is_refused`,
+/// `super::tests::save_markdown_tests::a_source_export_copies_the_doc_store_file_not_the_stale_okg_copy`.
 pub struct SaveMarkdownTool {
     root: PathBuf,
+    okg: PathBuf,
     session: String,
     writes: AtomicUsize,
 }
@@ -69,10 +131,111 @@ impl SaveMarkdownTool {
     pub fn new(home: &AssistantHome, session: impl Into<String>) -> Self {
         Self {
             root: home.attachments_dir(),
+            okg: home.okg_dir(),
             session: session.into(),
             writes: AtomicUsize::new(0),
         }
     }
+}
+
+/// Where a save's text comes from.
+enum Body {
+    /// The model's own text.
+    Content(String),
+    /// A document title or OKG path; its source file's bytes are saved.
+    Source(String),
+}
+
+/// `args[key]` as text: `None` when absent or null, `Err` when not a string.
+fn text_arg(args: &Map<String, Value>, key: &str) -> Result<Option<String>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(format!("`{key}` must be text")),
+    }
+}
+
+/// The body and title `args` name; exactly one of `content` or `source`.
+fn parse_args(args: &Value) -> Result<(Body, Option<String>), String> {
+    let Some(args) = args.as_object() else {
+        return Err("arguments must be an object with `content` or `source`".into());
+    };
+    if let Some(key) = args
+        .keys()
+        .find(|k| !matches!(k.as_str(), "content" | "source" | "title"))
+    {
+        return Err(format!(
+            "`{key}` is not accepted; give `content` or `source`, and an optional `title`. \
+             The file name and folder are chosen for you."
+        ));
+    }
+    let title = text_arg(args, "title")?;
+    // #12832 criterion 7: a document is exported by `source`, never retyped.
+    let body = match (text_arg(args, "content")?, text_arg(args, "source")?) {
+        (Some(content), None) => Body::Content(content),
+        (None, Some(source)) => Body::Source(source),
+        (Some(_), Some(_)) => {
+            return Err("give `content` or `source`, not both".into());
+        }
+        (None, None) => {
+            return Err(
+                "give `content` (your own markdown) or `source` (a document's title or OKG path)"
+                    .into(),
+            );
+        }
+    };
+    Ok((body, title))
+}
+
+/// The first title and the unchanged text of the document `source` names.
+///
+/// Why: #12832 criterion 7 — an export must hold the author's saved text,
+/// and Dc4 — the model never chooses a path.
+/// What: `source`, trimmed, is matched against [`okg_docs::documents`] only:
+/// first by OKG path (`rel`), else by a title equal to it ignoring case. No
+/// match is `Err` with the closest titles; matches standing for different
+/// files are `Err` naming their OKG paths. The match's [`Document::source`]
+/// (the doc store's file when it exists, else the OKG file) is read whole as
+/// UTF-8 and returned byte for byte.
+/// Test: `super::tests::save_markdown_tests::a_source_export_copies_the_doc_store_file_not_the_stale_okg_copy`,
+/// `super::tests::save_markdown_tests::content_and_source_are_one_or_the_other`.
+pub fn read_source(okg: &Path, source: &str) -> Result<(Option<String>, String), String> {
+    let want = source.trim();
+    let docs = okg_docs::documents(okg, MAX_FILES_SCANNED);
+    let mut found: Vec<&Document> = docs.iter().filter(|d| d.rel == want).collect();
+    if found.is_empty() {
+        let lower = want.to_lowercase();
+        found = docs
+            .iter()
+            .filter(|d| d.titles.iter().any(|t| t.to_lowercase() == lower))
+            .collect();
+    }
+    let doc = match found.as_slice() {
+        [] => {
+            let closest = okg_docs::closest_titles(want, &docs);
+            let hint = if closest.is_empty() {
+                String::new()
+            } else {
+                format!("; closest titles: {}", closest.join(", "))
+            };
+            return Err(format!(
+                "no document is titled or at `{want}`{hint}. Give a title or OKG path exactly as \
+                 `okg_search` shows it"
+            ));
+        }
+        [first, rest @ ..] if rest.iter().all(|d| d.source == first.source) => *first,
+        many => {
+            let rels: Vec<&str> = many.iter().map(|d| d.rel.as_str()).collect();
+            return Err(format!(
+                "`{want}` names several documents ({}); give one OKG path",
+                rels.join(", ")
+            ));
+        }
+    };
+    let text = std::fs::read_to_string(&doc.source)
+        .map_err(|e| format!("the document `{}` could not be read as text: {e}", doc.rel))?;
+    tracing::info!(document = %doc.rel, bytes = text.len(), "ask: {SAVE_MARKDOWN_TOOL_NAME} copies a document");
+    Ok((doc.titles.first().cloned(), text))
 }
 
 #[async_trait]
@@ -86,20 +249,26 @@ impl ToolExecutor for SaveMarkdownTool {
             "type": "function",
             "function": {
                 "name": SAVE_MARKDOWN_TOOL_NAME,
-                "description": "Save markdown text as a file in this conversation's files. \
-                                Give the content and an optional short title; the file name \
-                                and folder are chosen for you. Text only: no images or other \
-                                file types. Returns the saved file's name and path.",
+                "description": "Save markdown as a file in this conversation's files. Give \
+                                exactly one of `content` (markdown you wrote) or `source` (an \
+                                existing document's title or OKG path: its own text is copied \
+                                unchanged; use this to export a document, never retype it), and \
+                                an optional short title; the file name and folder are chosen for \
+                                you. Text only: no images or other file types. Returns the saved \
+                                file's name and path.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "content": { "type": "string", "description": "The markdown text to save." },
+                        "content": { "type": "string", "description": "Markdown you wrote." },
+                        "source": {
+                            "type": "string",
+                            "description": "A document's title or OKG path, as okg_search shows it; its text is copied unchanged."
+                        },
                         "title": {
                             "type": "string",
                             "description": "Optional short title; the file name is made from it."
                         }
                     },
-                    "required": ["content"],
                     "additionalProperties": false
                 }
             }
@@ -108,25 +277,9 @@ impl ToolExecutor for SaveMarkdownTool {
 
     async fn execute(&self, args: Value) -> ToolResult {
         let fail = |why: &str| ToolResult::err(format!("{SAVE_MARKDOWN_TOOL_NAME}: {why}"));
-        let Some(args) = args.as_object() else {
-            return fail("arguments must be an object with `content` and an optional `title`");
-        };
-        if let Some(key) = args
-            .keys()
-            .find(|k| !matches!(k.as_str(), "content" | "title"))
-        {
-            return fail(&format!(
-                "`{key}` is not accepted; give only `content` and an optional `title`. \
-                 The file name and folder are chosen for you."
-            ));
-        }
-        let Some(content) = args.get("content").and_then(Value::as_str) else {
-            return fail("`content` is required and must be text");
-        };
-        let title = match args.get("title") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(title)) => Some(title.clone()),
-            Some(_) => return fail("`title` must be text"),
+        let (body, title) = match parse_args(&args) {
+            Ok(parsed) => parsed,
+            Err(why) => return fail(&why),
         };
         // #12832: a slot is reserved before the write and given back on failure.
         if self.writes.fetch_add(1, Ordering::SeqCst) >= MAX_ATTACHMENTS_PER_TURN {
@@ -135,10 +288,18 @@ impl ToolExecutor for SaveMarkdownTool {
                 "at most {MAX_ATTACHMENTS_PER_TURN} files per ask; this one was not saved"
             ));
         }
-        let (root, session, content) =
-            (self.root.clone(), self.session.clone(), content.to_string());
+        let (root, okg, session) = (self.root.clone(), self.okg.clone(), self.session.clone());
         let saved = tokio::task::spawn_blocking(move || {
-            AttachmentStore::new(root).save_markdown(&session, title.as_deref(), &content)
+            let (title, content) = match body {
+                Body::Content(content) => (title, content),
+                Body::Source(source) => {
+                    let (heading, text) = read_source(&okg, &source)?;
+                    (title.or(heading), text)
+                }
+            };
+            AttachmentStore::new(root)
+                .save_markdown(&session, title.as_deref(), &content)
+                .map_err(|e| e.to_string())
         })
         .await;
         match saved {
@@ -161,7 +322,7 @@ impl ToolExecutor for SaveMarkdownTool {
             }
             Ok(Err(e)) => {
                 self.writes.fetch_sub(1, Ordering::SeqCst);
-                fail(&e.to_string())
+                fail(&e)
             }
             Err(e) => {
                 self.writes.fetch_sub(1, Ordering::SeqCst);
@@ -185,6 +346,16 @@ pub fn saved_files(calls: &[ToolCallRecord]) -> Vec<(String, String)> {
                 v["path"].as_str()?.to_string(),
             ))
         })
+        .collect()
+}
+
+/// The file name of each file `calls` saved, in call order (#12832 Dc4: an
+/// ask reply returns them).
+/// Test: `crate::ask::daemon::tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
+pub fn saved_names(calls: &[ToolCallRecord]) -> Vec<String> {
+    saved_files(calls)
+        .into_iter()
+        .map(|(file, _)| file)
         .collect()
 }
 
