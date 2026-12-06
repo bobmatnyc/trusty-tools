@@ -22,6 +22,7 @@ use std::sync::Arc;
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
 
+use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
 use super::okg_search::OkgSearchTool;
 use super::propose_handoff::ProposeHandoffTool;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
@@ -42,7 +43,7 @@ use crate::assistants::AssistantHome;
 /// to any path), and trusty-search `search_similar` (a `file` argument). The
 /// remaining path-like arguments are read filters only: trusty-search
 /// `path_prefix`, `glob` and `entry_point` scope a query of the index.
-/// `memory_recall` and `memory_recall_all` bump a drawer's access count on
+/// `memory_recall` bumps a drawer's access count on
 /// disk; that is bookkeeping, not a write the model controls. `granola-notes`
 /// is not listed: its server is an external binary with no source or
 /// `tools/list` fixture in this repo, so its schemas cannot be audited.
@@ -53,6 +54,9 @@ use crate::assistants::AssistantHome;
 /// #12453 M39: `trusty-things` contributes the nine reads its staged
 /// connector proxies ([`THINGS_READ_TOOLS`]); like `slack-mcp` it is spawned
 /// only for an instance whose own `[mcp]` table defines it.
+/// #12453 M42: `trusty-memory` contributes only the reads that take a
+/// `palace` ([`MEMORY_READ_TOOLS`]), registered through
+/// [`super::memory_read`], which holds each to the instance's own palace.
 /// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`,
 /// `super::tests::tools_tests::path_argument_tools_are_never_registered`,
 /// `super::tests::connector_scope_tests::a_trusty_things_tool_off_the_read_list_is_refused`.
@@ -74,20 +78,8 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
             "search_health",
         ],
     ),
-    (
-        "trusty-memory",
-        &[
-            "memory_recall",
-            "memory_recall_all",
-            "memory_list",
-            "kg_query",
-            "kg_list_subjects",
-            "palace_list",
-            "palace_info",
-            "get_prompt_context",
-            "list_prompt_facts",
-        ],
-    ),
+    // #12453 M42: palace-taking reads only; wrapped by `memory_read`.
+    (MEMORY_SERVER, MEMORY_READ_TOOLS),
     (
         "trusty-mpm",
         &["session_list", "session_status", "project_list"],
@@ -276,7 +268,9 @@ pub struct AskTools {
 pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
     let mut scratch = ToolRegistry::new();
     let diagnostics = register_configured_tools(&mut scratch, set);
-    let (mut registry, excluded) = read_only_view(&scratch, &diagnostics.tools);
+    // #12453 M42: resolved per ask; an error refuses every memory read.
+    let own = memory_read::own_palace_of(home);
+    let (mut registry, excluded) = read_only_view(&scratch, &diagnostics.tools, own);
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #12453 M10: proposes only; `ta approve` dispatches.
     registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
@@ -290,17 +284,22 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
 /// The allowlisted subset of `scratch`, given the names loaded into it.
 ///
 /// What: #12453 — the `slack-mcp` read tools are registered wrapped in
-/// [`slack_read::SlackReadTool`], never bare.
+/// [`slack_read::SlackReadTool`], never bare. #12453 M42: the trusty-memory
+/// reads are registered wrapped in [`memory_read::MemoryReadTool`], held to
+/// `own` (the instance's own palace, or why it cannot be resolved).
 /// Test: `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`,
-/// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`.
+/// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`,
+/// `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`.
 pub(crate) fn read_only_view(
     scratch: &ToolRegistry,
     loaded: &[String],
+    own: Result<String, String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {
     let (kept, excluded) = classify(loaded);
-    let (plain, slack) = slack_read::wrap(scratch, kept);
+    let (kept, slack) = slack_read::wrap(scratch, kept);
+    let (plain, memory) = memory_read::wrap(scratch, kept, own);
     let mut registry = scratch.gated(&plain);
-    for tool in slack {
+    for tool in slack.into_iter().chain(memory) {
         registry.register(tool);
     }
     (registry, excluded)

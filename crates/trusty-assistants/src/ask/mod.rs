@@ -20,6 +20,8 @@
 //!   (#12453).
 //! - `slack_read` — the seven `slack-mcp` read tools with direct messages kept
 //!   out (#12453).
+//! - `memory_read` — the trusty-memory reads, held to the instance's own
+//!   palace (#12453 M42).
 //! - `propose_handoff` — [`ProposeHandoffTool`], which only records a pending
 //!   handoff proposal for `ta approve` (#12453).
 //! - `turn_log` — [`TurnLog`], the per-instance jsonl log replayed into each
@@ -61,6 +63,8 @@ pub mod propose_handoff;
 pub mod recall;
 // #12453: concept groups for paraphrase recall.
 pub mod recall_concepts;
+// #12453 M42: trusty-memory reads held to the own palace.
+pub mod memory_read;
 // #12518: per-request provider usage as JSON Lines.
 pub mod request_usage;
 // #12453: Slack read tools without direct messages.

@@ -123,7 +123,7 @@ fn path_argument_tools_are_never_registered() {
         .iter()
         .map(|(t, _)| t.to_string())
         .collect();
-    let (view, excluded) = read_only_view(&scratch, &loaded);
+    let (view, excluded) = read_only_view(&scratch, &loaded, Ok("izzie".into()));
     assert!(tool_names(&view).is_empty(), "{:?}", tool_names(&view));
     let reasons: Vec<(&str, &str)> = excluded
         .iter()
@@ -157,7 +157,7 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
     {
         scratch.register(Arc::new(Named(name)));
     }
-    let (view, _) = read_only_view(&scratch, &catalog());
+    let (view, _) = read_only_view(&scratch, &catalog(), Ok("izzie".into()));
     let mut expected: Vec<String> = KEPT.iter().map(|t| t.to_string()).collect();
     expected.sort();
     assert_eq!(tool_names(&view), expected);
