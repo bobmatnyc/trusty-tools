@@ -69,6 +69,9 @@ pub(crate) mod linux_lifecycle;
 pub mod machine_history;
 pub mod mcp_handle;
 pub mod metrics_poller;
+// #12717: raise the open-file soft limit at startup.
+#[cfg(unix)]
+pub mod nofile;
 pub mod poller;
 pub mod proxy;
 // #10907: the console's own request counters behind `console.console_metrics`.
@@ -374,6 +377,9 @@ pub fn run_port(args: PortArgs) -> Result<()> {
 /// the listener wiring is `explicit_non_loopback_listener_is_gated_7524`;
 /// `run_serve_refuses_a_bad_token_file_before_binding_11074`.
 pub async fn run_serve(args: ServeArgs) -> Result<()> {
+    // #12717: raise the open-file soft limit first; fail-soft, never blocks startup.
+    #[cfg(unix)]
+    nofile::raise_nofile_soft_limit();
     // #11074: a bad token file stops the console here, before anything binds.
     let token_gate = console_token::TokenGate::from_env()?;
     // ── resolve bind mode ───────────────────────────────────────────────────
