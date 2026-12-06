@@ -40,6 +40,9 @@ pub mod auto_resume;
 // #5069: the base checkout behind a worktree owns the embedding lane that
 // `worktree_index` deliberately skips; this module is what creates it.
 pub mod base_facet_index;
+// #12739: `tm archive run` — closed transcripts and prompt logs to S3, text
+// only, redacted, with a ledger of confirmed uploads.
+pub mod archive;
 pub mod binary_provenance;
 // #7965: the one kill-on-timeout subprocess runner every background sweep uses,
 // so a wedged `git`/`gh` child can never pin a blocking-pool thread for the life
