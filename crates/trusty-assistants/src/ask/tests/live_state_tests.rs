@@ -61,7 +61,8 @@ const FIXTURE_TITLE: &str = "Collect saffron tickets";
 const LIST_TASKS: &str = "mcp__gworkspace__list_tasks";
 
 /// A stdio MCP server advertising `list_tasks` and `manage_tasks`. Each
-/// `tools/call` appends one line to `{CALLS}` and answers `@CALL_RESULT@`.
+/// `tools/call` appends one line to `{CALLS}` and runs `@CALL_REPLY@`: a
+/// reply carrying a result, or `:` to never answer.
 /// Every reply echoes the request id, read with parameter expansion so no
 /// request spawns a process.
 const FIXTURE_SERVER: &str = r#"#!/bin/sh
@@ -77,7 +78,7 @@ while IFS= read -r line; do
       ;;
     *'"method":"tools/call"'*)
       echo call >> '{CALLS}'
-      printf '{"jsonrpc":"2.0","id":%s,"result":{@CALL_RESULT@}}\n' "$id"
+      @CALL_REPLY@
       ;;
   esac
 done
@@ -95,12 +96,23 @@ const FAILED_RESULT: &str =
 /// script is run once with no input first, so the first launch of a new
 /// executable is paid outside the MCP handshake bound.
 fn fixture(dir: &Path, failing: bool) -> (PathBuf, PathBuf) {
+    fixture_with(
+        dir,
+        Some(if failing { FAILED_RESULT } else { TASKS_RESULT }),
+    )
+}
+
+/// [`fixture`] whose `tools/call` answers `result`, or never answers (`None`).
+fn fixture_with(dir: &Path, result: Option<&str>) -> (PathBuf, PathBuf) {
     let calls = dir.join("fixture-calls.log");
     let script = dir.join("fixture-tasks.sh");
-    let result = if failing { FAILED_RESULT } else { TASKS_RESULT };
+    let reply = result.map_or_else(
+        || ":".to_string(),
+        |r| format!(r#"printf '{{"jsonrpc":"2.0","id":%s,"result":{{{r}}}}}\n' "$id""#),
+    );
     let body = FIXTURE_SERVER
         .replace("{CALLS}", &calls.display().to_string())
-        .replace("@CALL_RESULT@", result);
+        .replace("@CALL_REPLY@", &reply);
     // #10248: no write fd to the stub in this process.
     trusty_common::exec_stub::write_executable(&script, &body).expect("write fixture");
     std::process::Command::new(&script)
@@ -507,4 +519,33 @@ async fn each_tool_call_is_logged_with_name_server_and_outcome() {
         !out.contains(FIXTURE_TITLE),
         "a log line carried result text: {out}"
     );
+}
+
+/// REGRESSION (#12830 review): an engine read whose `tools/call` never
+/// answers is bounded by the ask's `timeout_secs`; the ask returns the
+/// failed reply with no model request. The test bounds itself at 20 s so a
+/// hang fails instead of stalling the suite.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hung_engine_read_is_bounded_by_the_ask_timeout() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let mut config = std::fs::read_to_string(home.config_path()).expect("config");
+    config.push_str("\n[ask]\ntimeout_secs = 1\n");
+    std::fs::write(home.config_path(), config).expect("write config");
+    let (toml, calls) = fixture_with(tmp.path(), None);
+    let llm = Arc::new(Scripted::new(vec![]));
+    let engine = ready(&home, &llm, &toml).await;
+    let bounded =
+        tokio::time::timeout(std::time::Duration::from_secs(20), engine.ask(QUESTION)).await;
+    let answer = bounded
+        .expect("the ask hung past 20 s")
+        .expect("the ask answers");
+    assert_eq!(call_count(&calls), 1, "the read was sent");
+    assert_eq!(llm.requests().len(), 0, "no model request");
+    assert!(
+        answer.contains("cannot read live state") && answer.contains("failed"),
+        "{answer}"
+    );
+    assert!(task_ids(&answer).is_empty(), "{answer}");
 }

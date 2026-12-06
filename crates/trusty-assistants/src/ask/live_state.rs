@@ -238,16 +238,20 @@ fn has_required_args(schema: &Value) -> bool {
 /// What: [`named_read`] picks the tool. Not registered, or with a required
 /// argument: [`Read::Unavailable`]. Otherwise it is dispatched with `{}`
 /// through `registry` (the [`logged`] one, so the call is logged and
-/// recorded), `ask: engine read tool=<name> result=ok|error` is logged, and
-/// on success an assistant tool call plus its result are appended to
-/// `transcript` after the question.
+/// recorded), `ask: engine read tool=<name> result=ok|error|timeout` is
+/// logged, and on success an assistant tool call plus its result are
+/// appended to `transcript` after the question. #12830 review: the read runs
+/// before the agent loop, so its timeout does not cover it; `bound` (the
+/// ask's `timeout_secs`) does, and a read past it is [`Read::Failed`].
 /// Test: `super::tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
+/// `super::tests::live_state_tests::a_hung_engine_read_is_bounded_by_the_ask_timeout`,
 /// `super::tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`,
 /// `super::tests::live_state_tests::a_question_that_does_not_name_the_tool_reads_nothing`.
 pub async fn read_named(
     question: &str,
     registry: &ToolRegistry,
     transcript: &mut Transcript,
+    bound: std::time::Duration,
 ) -> Read {
     let Some(tool) = named_read(question) else {
         return Read::NotNamed;
@@ -259,9 +263,12 @@ pub async fn read_named(
         tracing::info!(tool = %tool, "ask: engine read tool not available");
         return Read::Unavailable;
     }
-    let result = registry
-        .dispatch(&tool, Value::Object(Default::default()))
-        .await;
+    // #12830 review: a hung `tools/call` must not hang the ask.
+    let dispatch = registry.dispatch(&tool, Value::Object(Default::default()));
+    let Ok(result) = tokio::time::timeout(bound, dispatch).await else {
+        tracing::warn!("ask: engine read tool={tool} result=timeout");
+        return Read::Failed(tool);
+    };
     let ok = matches!(result, ToolResult::Success { .. });
     tracing::info!(
         "ask: engine read tool={tool} result={}",

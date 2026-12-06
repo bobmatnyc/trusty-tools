@@ -493,20 +493,22 @@ impl AskEngine {
         };
         let (registry, calls) = live_state::logged(tools.registry);
         // #12830: the engine reads a named connector itself, before the model.
-        let engine_read = match live_state::read_named(question, &registry, &mut transcript).await {
-            live_state::Read::NotNamed => None,
-            live_state::Read::Done(tool) => Some(tool),
-            live_state::Read::Unavailable => {
-                return Ok((live_state::unavailable_reply(), live_state::Turn::default()));
-            }
-            live_state::Read::Failed(tool) => {
-                let turn = live_state::Turn {
-                    engine_read: None,
-                    calls: calls.snapshot(),
-                };
-                return Ok((live_state::failed_reply(&tool), turn));
-            }
-        };
+        let bound = std::time::Duration::from_secs(loop_config.timeout_secs);
+        let engine_read =
+            match live_state::read_named(question, &registry, &mut transcript, bound).await {
+                live_state::Read::NotNamed => None,
+                live_state::Read::Done(tool) => Some(tool),
+                live_state::Read::Unavailable => {
+                    return Ok((live_state::unavailable_reply(), live_state::Turn::default()));
+                }
+                live_state::Read::Failed(tool) => {
+                    let turn = live_state::Turn {
+                        engine_read: None,
+                        calls: calls.snapshot(),
+                    };
+                    return Ok((live_state::failed_reply(&tool), turn));
+                }
+            };
         let agent = AgentLoop::new(loop_config, Arc::clone(&self.llm), Arc::new(registry))
             .with_cancel_flag(cancel)
             // #12453 M22: the same thread id an Architect handoff carries.
