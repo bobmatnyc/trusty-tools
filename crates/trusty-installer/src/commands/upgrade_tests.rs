@@ -143,6 +143,7 @@ fn a_failed_lookup_applies_nothing_and_exits_one() {
     let report = UpgradeReport::plan(CheckOutcome {
         candidates: vec![candidate()],
         failures: vec![failure],
+        skipped: vec![],
     })
     .expect_err("a failed lookup must not plan an apply");
     assert_eq!(report.status, "could_not_check");
@@ -160,9 +161,164 @@ fn a_failed_lookup_applies_nothing_and_exits_one() {
     let clean = UpgradeReport::plan(CheckOutcome {
         candidates: vec![candidate()],
         failures: vec![],
+        skipped: vec![],
     })
     .expect("every lookup answered");
     assert_eq!(clean, vec![candidate()]);
+}
+
+/// The stable-set member crates.io has no release of today (#12846).
+const UNPUBLISHED: &str = "trusty-summarizer";
+
+/// Whether `tctl upgrade` asks crates.io about a member: it is not internal.
+/// Destructured, not `m.<field>`, so the public-leak scan's hostname pattern
+/// does not read the field access as a host name (#12846).
+fn looked_up(
+    &crate::commands::stable_set::StableMember { internal, .. }: &crate::commands::stable_set::StableMember,
+) -> bool {
+    !internal
+}
+
+/// `check_candidates_with` over the full stable set against a stubbed
+/// registry: every member reads as installed at 1.0.0, and `answer` stands in
+/// for crates.io (`Ok(None)` is its typed 404).
+async fn check_with_stub_registry(
+    answer: impl Fn(&str) -> anyhow::Result<Option<String>>,
+) -> CheckOutcome {
+    let set = crate::commands::stable_set::stable_set();
+    assert!(
+        set.iter()
+            .any(|m| m.crate_name == UNPUBLISHED && looked_up(m)),
+        "{UNPUBLISHED} must be a looked-up stable-set member for these tests"
+    );
+    crate::commands::update_engine::check_candidates_with(
+        &set,
+        |_| Some("1.0.0".to_owned()),
+        |name| {
+            let answered = answer(&name);
+            async move { answered }
+        },
+    )
+    .await
+}
+
+/// A registry with no release of `UNPUBLISHED` and 99.0.0 of every other crate.
+fn registry_without_unpublished(name: &str) -> anyhow::Result<Option<String>> {
+    Ok((name != UNPUBLISHED).then(|| "99.0.0".to_owned()))
+}
+
+/// Why (#12846): one member with no crates.io release (a 404) stopped every
+/// upgrade with `could_not_check`.
+/// What: a stubbed registry answers 404 for trusty-summarizer and a newer
+/// version for every other member; the plan offers every other looked-up
+/// member, in order, and not trusty-summarizer.
+/// Test: This is the test.
+#[tokio::test]
+async fn a_crates_io_404_skips_the_member_and_upgrades_the_rest_12846() {
+    let checked = check_with_stub_registry(registry_without_unpublished).await;
+    let expected: Vec<String> = crate::commands::stable_set::stable_set()
+        .into_iter()
+        .filter(|m| looked_up(m) && m.crate_name != UNPUBLISHED)
+        .map(|m| m.crate_name)
+        .collect();
+    let candidates =
+        UpgradeReport::plan(checked).expect("a crates.io 404 alone must not stop the run");
+    let offered: Vec<String> = candidates.into_iter().map(|c| c.crate_name).collect();
+    assert!(!offered.is_empty());
+    assert_eq!(offered, expected);
+}
+
+/// Why (#12846): an upgrade with a skipped member must warn and must not
+/// exit 0, and the skip must not mask a worse exit code.
+/// What: from the stubbed registry, the skip carries trusty-summarizer and the
+/// reason; an all-ok apply exits `EXIT_SKIPPED_UNPUBLISHED` (5) with one
+/// warning line and a JSON `skipped` entry; "nothing to do" with a skip also
+/// exits 5; a failed member keeps exit 2; no skip keeps exit 0.
+/// Test: This is the test.
+#[tokio::test]
+async fn an_upgrade_with_a_skip_warns_once_and_exits_five_12846() {
+    use crate::commands::update_engine::UNPUBLISHED_REASON;
+    let checked = check_with_stub_registry(registry_without_unpublished).await;
+    assert!(checked.failures.is_empty(), "{checked:?}");
+    let skipped = checked.skipped.clone();
+    let names: Vec<&str> = skipped.iter().map(|s| s.crate_name.as_str()).collect();
+    assert_eq!(names, [UNPUBLISHED]);
+    assert_eq!(skipped[0].reason, UNPUBLISHED_REASON);
+
+    let candidates = UpgradeReport::plan(checked).expect("a 404 alone plans an apply");
+    let members: Vec<UpgradeOutcome> = candidates
+        .iter()
+        .map(|c| outcome(&c.crate_name, true, ""))
+        .collect();
+    let report = UpgradeReport::applied(candidates, members).with_skipped(skipped.clone());
+    assert!(report.all_ok);
+    // #12846: the code is pinned by value, not only by name.
+    assert_eq!(report.exit_code(), 5);
+    assert_eq!(report.exit_code(), EXIT_SKIPPED_UNPUBLISHED);
+    let warning = super::super::updates::render_skips(&report.skipped);
+    assert_eq!(
+        warning,
+        format!("warning: skipped {UNPUBLISHED}: {UNPUBLISHED_REASON}\n")
+    );
+    let json = serde_json::to_value(&report).expect("serialises");
+    assert_eq!(json["status"], "applied");
+    assert_eq!(json["skipped"][0]["crate_name"], UNPUBLISHED);
+
+    let idle = UpgradeReport::non_applying("nothing_to_do", vec![]).with_skipped(skipped.clone());
+    assert_eq!(idle.exit_code(), EXIT_SKIPPED_UNPUBLISHED);
+    let failed = UpgradeReport::applied(vec![candidate()], vec![outcome("a", false, "boom")])
+        .with_skipped(skipped);
+    assert_eq!(failed.exit_code(), 2);
+    let clean = UpgradeReport::applied(vec![candidate()], vec![outcome("a", true, "")]);
+    assert_eq!(clean.exit_code(), 0);
+}
+
+/// Why (#12846 fail-open check): only a typed 404 is a skip; every other
+/// lookup failure must still stop the run as #12474 made it.
+/// What: per failure kind (network, timeout, HTTP 5xx, body parse, an
+/// unparseable version), with trusty-summarizer also answering 404 and every
+/// other member newer: the plan is `could_not_check`, exits 1, applies
+/// nothing, and names the failing member with its reason.
+/// Test: This is the test.
+#[tokio::test]
+async fn a_non_404_lookup_failure_still_aborts_with_exit_one_12846() {
+    let failing = "trusty-search";
+    let cases: [(Result<&str, &str>, &str); 5] = [
+        (Err("connection refused"), "connection refused"),
+        (Err("operation timed out"), "operation timed out"),
+        (
+            Err("HTTP status server error (503 Service Unavailable)"),
+            "503 Service Unavailable",
+        ),
+        (Err("parsing crates.io: expected value"), "expected value"),
+        (Ok("not-a-version"), "cannot compare"),
+    ];
+    for (answer, reason) in cases {
+        let checked = check_with_stub_registry(|name| {
+            if name == failing {
+                answer
+                    .map(|v| Some(v.to_owned()))
+                    .map_err(|e| anyhow::anyhow!("{e}"))
+            } else {
+                registry_without_unpublished(name)
+            }
+        })
+        .await;
+        let report = UpgradeReport::plan(checked).expect_err("a non-404 failure must stop the run");
+        assert_eq!(report.status, "could_not_check", "{reason}");
+        assert_eq!(report.exit_code(), 1, "{reason}");
+        assert!(report.members.is_empty(), "{reason}");
+        assert!(
+            report
+                .failures
+                .iter()
+                .any(|f| f.crate_name == failing && f.reason.contains(reason)),
+            "{reason}: {:?}",
+            report.failures
+        );
+        let text = render_could_not_check(&report);
+        assert!(text.contains("Nothing was applied"), "{text}");
+    }
 }
 
 /// Why: The load-bearing safety invariant from re-review: the `tty` value

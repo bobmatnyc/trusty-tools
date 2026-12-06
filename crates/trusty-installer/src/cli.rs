@@ -419,6 +419,19 @@ pub enum Commands {
         json_port: bool,
     },
 
+    /// Print, or with `--install` load, the daily `tm archive run` LaunchAgent. (#12739)
+    ///
+    /// Without `--install` nothing is written. The job runs once a day from
+    /// `StartCalendarInterval`; a Mac asleep at that time runs it on wake.
+    ArchiveAgent {
+        /// Write the plist to ~/Library/LaunchAgents and bootstrap it (macOS).
+        #[arg(long)]
+        install: bool,
+        /// The `tm` binary the job runs; defaults to the one on PATH.
+        #[arg(long, value_name = "PATH")]
+        tm_path: Option<std::path::PathBuf>,
+    },
+
     /// Installer-side conformance self-check of a member. (DOC-6 §8)
     ///
     /// Validates that the named member speaks the DOC-1 contract envelope,

@@ -1,13 +1,14 @@
 //! trusty-mpm's install paths, resolved read-only for the user tier (#12707).
 //!
-//! Why: tcode must see the agents and skills an operator keeps at user level
-//! (Claude Code's `~/.claude`) and the roster trusty-mpm deploys into its
-//! managed config folder. Both locations are relocatable through the install
-//! file `~/.trusty-tools/install.toml` and its env overrides, so tcode
-//! resolves them through the same `trusty_common::install_paths` chain
-//! trusty-mpm uses, never a second copy of that chain.
-//! What: [`MpmPaths`] holds the Claude user dir, the MPM config folder and the
-//! MPM home; [`MpmPaths::resolve_with`] is the hermetic form,
+//! Why: tcode must see the user-level agents and skills trusty-mpm deploys
+//! into its managed config folder. Outside a tm session tcode reads MPM's
+//! config only (owner ruling D3g, #12779): a Claude Code user dir joins the
+//! tier only when `CLAUDE_CONFIG_DIR` or the install file's
+//! `claude_config_dir` names one, never by an implicit `~/.claude` default.
+//! Both locations resolve through the same `trusty_common::install_paths`
+//! chain trusty-mpm uses, never a second copy of that chain.
+//! What: [`MpmPaths`] holds the optional Claude user dir, the MPM config
+//! folder and the MPM home; [`MpmPaths::resolve_with`] is the hermetic form,
 //! [`install_process_user_tier`] resolves once per process for the binary, and
 //! [`user_tier_dirs`] answers the ordered user-tier directories for one entry.
 //! Nothing in this module writes; every path it names is an input only.
@@ -17,8 +18,6 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use trusty_common::install_paths::{InstallPaths, InstallPathsError, PathOverrides};
-
-use super::CLAUDE_COMPAT_DIRNAME;
 
 /// trusty-mpm's directory under `<config_dir>/.trusty-tools`.
 ///
@@ -40,12 +39,13 @@ pub const MPM_CONFIG_SUBDIR: &str = "claude-config";
 /// apply one order.
 /// What: absolute paths; none is created or written by tcode.
 /// Test: `paths::mpm_tests::defaults_follow_home`,
-/// `paths::mpm_tests::install_file_relocates_every_mpm_path`.
+/// `paths::mpm_tests::install_file_relocates_every_mpm_path`,
+/// `paths::mpm_tests::claude_config_dir_env_is_the_claude_tier`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MpmPaths {
-    /// Claude Code's user config dir: `CLAUDE_CONFIG_DIR`, the install file's
-    /// `claude_config_dir`, else `<home>/.claude`.
-    pub claude_user_dir: PathBuf,
+    /// Claude Code's user config dir: `CLAUDE_CONFIG_DIR`, else the install
+    /// file's `claude_config_dir`, else `None` (no Claude tier, #12779).
+    pub claude_user_dir: Option<PathBuf>,
     /// trusty-mpm's managed config folder:
     /// `<config_dir>/.trusty-tools/trusty-mpm/claude-config`.
     pub mpm_config_dir: PathBuf,
@@ -56,15 +56,11 @@ pub struct MpmPaths {
 impl MpmPaths {
     /// Derive the MPM paths from a resolved install.
     ///
-    /// What: an unset `claude_config_dir` means Claude Code's own default,
-    /// `<home>/.claude`.
+    /// What: an unset `claude_config_dir` means no Claude tier.
     /// Test: `paths::mpm_tests::defaults_follow_home`.
-    pub fn from_install(install: &InstallPaths, home: &Path) -> Self {
-        let claude_user_dir = install
-            .claude_config_dir
-            .as_ref()
-            .map(|r| r.path.clone())
-            .unwrap_or_else(|| home.join(CLAUDE_COMPAT_DIRNAME));
+    pub fn from_install(install: &InstallPaths) -> Self {
+        // #12779 (D3g): no implicit `<home>/.claude`; only an explicit value.
+        let claude_user_dir = install.claude_config_dir.as_ref().map(|r| r.path.clone());
         Self {
             claude_user_dir,
             mpm_config_dir: install
@@ -87,7 +83,7 @@ impl MpmPaths {
         home: &Path,
     ) -> Result<Self, InstallPathsError> {
         let install = InstallPaths::resolve_with(env, home, &PathOverrides::default())?;
-        Ok(Self::from_install(&install, home))
+        Ok(Self::from_install(&install))
     }
 
     /// Resolve from the process env and `$HOME`.
@@ -110,12 +106,18 @@ impl MpmPaths {
     /// The user-tier directories for `relative` (`"agents"`, `"skills"`),
     /// highest precedence first.
     ///
-    /// What: `<claude_user_dir>/<relative>`, then `<mpm_config_dir>/<relative>`;
-    /// the second is dropped when both name one directory (a tcode run inside
-    /// a trusty-mpm session, whose `CLAUDE_CONFIG_DIR` is the managed folder).
-    /// Test: `paths::mpm_tests::user_tier_dirs_order_and_dedupe`.
+    /// What: `<claude_user_dir>/<relative>` when a Claude dir is set, then
+    /// `<mpm_config_dir>/<relative>`; the second is dropped when both name one
+    /// directory (a tcode run inside a trusty-mpm session, whose
+    /// `CLAUDE_CONFIG_DIR` is the managed folder).
+    /// Test: `paths::mpm_tests::user_tier_dirs_order_and_dedupe`,
+    /// `paths::mpm_tests::no_claude_dir_means_mpm_tier_only`.
     pub fn user_tier_dirs(&self, relative: &str) -> Vec<PathBuf> {
-        let mut dirs = vec![self.claude_user_dir.join(relative)];
+        let mut dirs: Vec<PathBuf> = self
+            .claude_user_dir
+            .iter()
+            .map(|d| d.join(relative))
+            .collect();
         let mpm = self.mpm_config_dir.join(relative);
         if !dirs.contains(&mpm) {
             dirs.push(mpm);

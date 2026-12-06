@@ -1,0 +1,71 @@
+# docs.rs-equivalent rustdoc, nightly (#11455).
+#
+# Why: docs.rs builds a crate's docs with nightly, DOCS_RS=1 and --cfg docsrs,
+#   once per published version. Stable rustdoc accepts links that nightly
+#   rejects, so ci.yml's `Rustdoc intra-doc links` job (stable) stayed green
+#   while docs.rs failed trusty-mpm and trusty-search releases (#11451).
+#
+# What: scripts/check_docsrs_build.sh runs
+#   DOCS_RS=1 RUSTDOCFLAGS="--cfg docsrs" cargo +nightly doc --no-deps --lib
+#   for every crate `cargo metadata` lists as publishable, after its selftest
+#   proves a broken intra-doc link fails it. Any failure turns the job red; no
+#   step carries continue-on-error.
+#
+# Not a PR check and not a required context: schedule and manual runs only.
+#   No push trigger, so red-main-notify.yml does not watch it (#5657 covers
+#   push-to-main workflows only); a red run shows in the Actions list.
+#
+# Toolchain: floating `nightly`, the same pin pre-publish.yml uses for its
+#   rustdoc-JSON step, because docs.rs itself builds with the current nightly.
+name: docs.rs nightly rustdoc
+
+on:
+  schedule:
+    # 03:30 UTC, after e2e-docker.yml's 02:00 run.
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docsrs-nightly
+  cancel-in-progress: true
+
+jobs:
+  docsrs:
+    name: docs.rs-equivalent rustdoc (nightly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Free disk space
+        run: bash scripts/ci-free-disk-space.sh
+
+      - name: Install nightly toolchain
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Install system dependencies
+        run: |
+          bash scripts/ci-apt-install.sh \
+            build-essential \
+            pkg-config \
+            libssl-dev
+
+      # Its own key: a nightly doc target dir is not interchangeable with any
+      # stable job's. A cached doc unit is not a false pass; see the script's
+      # header.
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: docsrs-nightly
+
+      # Three throwaway fixture workspaces under a temp dir; nothing in the
+      # repo's workspace. The broken one must exit 1.
+      - name: docs.rs gate selftest (broken link fails)
+        run: bash scripts/check_docsrs_build_selftest.sh --toolchain nightly
+
+      # The last line of output is `VERDICT PASS|FAIL exit <n> crates=<n> ...`.
+      - name: docs.rs-equivalent doc build, every published crate
+        run: bash scripts/check_docsrs_build.sh --toolchain nightly

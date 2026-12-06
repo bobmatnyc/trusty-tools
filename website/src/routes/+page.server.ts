@@ -10,15 +10,23 @@
  * so every strip a page renders is populated. A flagship with no release yet
  * (`Tool.released`) produces no strip at all, and its card omits the block.
  *
- * Test: `src/lib/changelog/site.test.ts` (`the landing-page strip`).
+ * The newsletter sections come from `$lib/articles/source`, bundled at build
+ * time; drafts are left out of a Vercel production build.
+ *
+ * Test: `src/lib/changelog/site.test.ts` (`the landing-page strip`);
+ * `src/lib/articles/articles.test.ts` (`homeSections`).
  */
 
+import { homeSections } from '$lib/articles/articles';
+import { loadArticles } from '$lib/articles/source';
 import { buildChangelogSite, stripItems } from '$lib/changelog/site';
 import type { PageServerLoad } from './$types';
 
 export const prerender = true;
 
 export const load: PageServerLoad = () => ({
+	// The newsletter sections; empty in production until an article is `ready`.
+	articles: homeSections(loadArticles()),
 	strips: buildChangelogSite().crates.map((crate) => ({
 		name: crate.name,
 		version: crate.latest.version,

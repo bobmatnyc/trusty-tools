@@ -18,7 +18,9 @@
 //! more on pre-flip hosts.
 //!
 //! What: Gathers candidates (`update_engine::check_candidates`); any failed
-//! lookup stops the run before the prompt with "could not check" (#12474).
+//! lookup stops the run before the prompt with "could not check" (#12474); a
+//! member crates.io has no release of is skipped with a warning and exit 5
+//! (#12846).
 //! Otherwise runs the pure confirm-then-apply
 //! gate (`decide_apply`), and — only on `Apply` — upgrades each member: prebuilt
 //! download first, `cargo install` as the fallback, then a concrete-path health
@@ -52,7 +54,7 @@ use super::shadow_check;
 use super::stable_set::select_members;
 use super::update_engine::{
     check_candidates, decide_apply, ApplyDecision, ApplyInputs, CheckOutcome, LookupFailure,
-    UpdateCandidate,
+    UpdateCandidate, EXIT_SKIPPED_UNPUBLISHED,
 };
 use crate::output::render_json;
 use upgrade_verify::{placed_state_error, verify_applied};
@@ -124,6 +126,9 @@ pub struct UpgradeReport {
     /// #12474: members whose crates.io lookup failed (`could_not_check`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<LookupFailure>,
+    /// #12846: members skipped because crates.io has no release of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<LookupFailure>,
 }
 
 impl UpgradeReport {
@@ -142,6 +147,7 @@ impl UpgradeReport {
             content: None,
             deployment: None,
             failures: Vec::new(),
+            skipped: Vec::new(),
         }
     }
 
@@ -184,7 +190,15 @@ impl UpgradeReport {
             content: None,
             deployment: None,
             failures: Vec::new(),
+            skipped: Vec::new(),
         }
+    }
+
+    /// Attach the members the check skipped (#12846); see [`Self::exit_code`].
+    /// Test: `tests::an_upgrade_with_a_skip_warns_once_and_exits_five_12846`.
+    fn with_skipped(mut self, skipped: Vec<LookupFailure>) -> Self {
+        self.skipped = skipped;
+        self
     }
 
     /// Fold the deployment audit into this report (#10607).
@@ -217,10 +231,23 @@ impl UpgradeReport {
     /// Why: Automation branches on this.
     /// What: `applied` → 0 if all_ok else 2; `needs_confirmation` → 3 (could not
     /// confirm — automation should pass `--yes`); `declined` → 4 (user said no);
-    /// `nothing_to_do` → 0; `could_not_check` → 1 (#12474).
+    /// `nothing_to_do` → 0; `could_not_check` → 1 (#12474). A run that would
+    /// exit 0 with a skipped member exits [`EXIT_SKIPPED_UNPUBLISHED`] (#12846).
     /// Test: `tests::exit_codes_per_status`,
-    /// `tests::a_failed_lookup_applies_nothing_and_exits_one`.
+    /// `tests::a_failed_lookup_applies_nothing_and_exits_one`,
+    /// `tests::an_upgrade_with_a_skip_warns_once_and_exits_five_12846`.
     fn exit_code(&self) -> i32 {
+        let code = self.status_code();
+        // #12846: a skip is never a silent success; every non-zero code wins.
+        if code == 0 && !self.skipped.is_empty() {
+            EXIT_SKIPPED_UNPUBLISHED
+        } else {
+            code
+        }
+    }
+
+    /// The exit code [`Self::exit_code`] derives from `status` alone.
+    fn status_code(&self) -> i32 {
         match self.status {
             "applied" => {
                 if self.all_ok {
@@ -289,11 +316,15 @@ pub fn run(
     // share the same handle (no per-future runtime construction, no nested
     // runtime panic risk).
     let report = with_runtime(|handle| {
+        let outcome = handle.block_on(check_candidates(&selected));
+        // #12846: a crates.io 404 skips its member; the rest still upgrade.
+        let skipped = outcome.skipped.clone();
         // #12474: a failed lookup stops the run before any prompt or apply.
-        match UpgradeReport::plan(handle.block_on(check_candidates(&selected))) {
+        let report = match UpgradeReport::plan(outcome) {
             Ok(candidates) => resolve_and_apply(handle, candidates, yes, json),
             Err(report) => report,
-        }
+        };
+        report.with_skipped(skipped)
     });
     if json {
         // A failed machine-readable write must not exit 0: automation would
@@ -751,7 +782,11 @@ async fn upgrade_via_cargo(
 /// What: Branches on the report status to print the right one-liner.
 /// Test: Side-effect-only; the data is tested via `UpgradeReport`.
 fn print_human(report: &UpgradeReport) {
+    // #12846: one warning line per skipped member, whatever the status.
+    eprint!("{}", super::updates::render_skips(&report.skipped));
     match report.status {
+        // #12846: a skipped member is not up to date.
+        "nothing_to_do" if !report.skipped.is_empty() => println!("No updates to apply."),
         "nothing_to_do" => println!("All stable-set tools are up to date."),
         "could_not_check" => print!("{}", render_could_not_check(report)),
         "needs_confirmation" => eprintln!(

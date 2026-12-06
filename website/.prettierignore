@@ -4,3 +4,6 @@ node_modules
 build
 pnpm-lock.yaml
 static/fonts
+# Articles are copied byte-for-byte from the writing repo; reformatting them
+# here would make the copy disagree with its source.
+src/content/articles/*.md

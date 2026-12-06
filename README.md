@@ -10,6 +10,11 @@ from `cargo metadata`; the human-readable map is
 
 ## Start here: the Architect is the way in
 
+The Architect is the one fleet session per user. It watches the PM sessions
+of the projects you name, relays between them and you, and does not implement.
+It also does the configuration that needs judgment, such as which projects to
+watch and per-project skills and agents.
+
 Setup takes two steps. You do not configure any crate by hand.
 
 1. **Run the installer.** It sets up the harness (`trusty-mpm` and the
@@ -44,6 +49,17 @@ Setup takes two steps. You do not configure any crate by hand.
 
 If you are an AI agent, read the [AI agents](#ai-agents) section first.
 
+**If the Architect is not available:**
+
+- **A `trusty-architect-*` binary is missing.** `trusty-architect` is an
+  optional installer member: when it fails to install, the other members still
+  install. `tm architect sched` names the missing binary and the fix: run
+  `tctl install` or `cargo install trusty-architect`.
+- **Linux.** The installer supports Linux x86_64 and Linux arm64. `tctl
+  install` places no Linux service units yet
+  ([#12469](https://github.com/bobmatnyc/trusty-tools/issues/12469)). See
+  [Installation](#installation) for the prerequisites.
+
 | Crate | What it is | Install (the installer does this for you) |
 |---|---|---|
 | [trusty-mpm](#trusty-mpm--meta-harness-multi-agent-orchestration) | PM-style multi-agent orchestration over coding work | `tctl install trusty-mpm` |
@@ -54,8 +70,10 @@ If you are an AI agent, read the [AI agents](#ai-agents) section first.
 
 ## Flagship Crates
 
-The installer sets up each crate below, and the Architect configures it. The
-quick starts are the manual route, for reference.
+The installer sets up each crate below, and the Architect configures it. Start
+with [Start here](#start-here-the-architect-is-the-way-in). The quick starts
+below are the advanced, manual alternative for readers who skip the Architect.
+AI agents do not use them before the Architect runs.
 
 ### trusty-mpm — Meta-Harness Multi-Agent Orchestration
 
@@ -315,7 +333,10 @@ See [AGENTS.md](AGENTS.md) for the full agent instructions.
 
 ### One-liner: `curl | sh` Bootstrap Installer
 
-Install the platform with one command (no Rust toolchain required):
+Install the platform with one command. The script itself needs no Rust
+toolchain: it downloads the prebuilt `trusty-installer` binary. The install
+that binary then runs needs `cargo` (and `uv` for `trusty-mpm`); see
+Prerequisites below.
 
 ```bash
 curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
@@ -344,7 +365,7 @@ curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.
 
 - `claude` (Claude Code), `git` and `tmux`. The installer checks these and prints a hint for each one it cannot find.
 - `rtk`, which `tm compress` uses (without it `tm` falls back to a slower native compressor). On macOS, `brew install rtk`. On Linux the installer prints no remedy; see https://github.com/rtk-ai/rtk. Do not run `rtk init`.
-- `cargo` and, for `trusty-mpm`, `uv` on `PATH`: `tctl install --help` states that the install requires them.
+- `cargo` and, for `trusty-mpm`, `uv` on `PATH`: `tctl install --help` states that the install requires them. The installer downloads prebuilt binaries first and runs `cargo install` when no prebuilt exists. A source build with `cargo install` needs the Rust toolchain.
 
 **Network:** the install needs network access. It downloads prebuilt binaries from GitHub Releases and falls back to `cargo install`. When a build is already installed and the crates.io version lookup fails, the installer refuses to replace it and changes nothing.
 

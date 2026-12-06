@@ -14,7 +14,10 @@ fn write_skill(dir: &Path, name: &str, desc: &str, body: &str) {
 }
 
 fn home_tiers(home: &Path) -> (PathBuf, PathBuf, Vec<PathBuf>) {
-    let paths = MpmPaths::resolve_with(|_| None, home).expect("resolve");
+    // #12779: the Claude tier exists only when named explicitly.
+    let claude = home.join(".claude").display().to_string();
+    let env = |n: &str| (n == "CLAUDE_CONFIG_DIR").then(|| claude.clone());
+    let paths = MpmPaths::resolve_with(env, home).expect("resolve");
     let dirs = paths.user_tier_dirs("skills");
     (dirs[0].clone(), dirs[1].clone(), dirs)
 }

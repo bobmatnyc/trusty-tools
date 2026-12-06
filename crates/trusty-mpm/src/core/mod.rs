@@ -40,6 +40,9 @@ pub mod auto_resume;
 // #5069: the base checkout behind a worktree owns the embedding lane that
 // `worktree_index` deliberately skips; this module is what creates it.
 pub mod base_facet_index;
+// #12739: `tm archive run` — closed transcripts and prompt logs to S3, text
+// only, redacted, with a ledger of confirmed uploads.
+pub mod archive;
 pub mod binary_provenance;
 // #7965: the one kill-on-timeout subprocess runner every background sweep uses,
 // so a wedged `git`/`gh` child can never pin a blocking-pool thread for the life
@@ -277,6 +280,9 @@ pub mod mcp_provenance;
 // arguments injected into a workspace `.mcp.json` (ADR-0042).
 pub mod mcp_session_env;
 pub mod mcp_test;
+// #12715: a session's trusty-* MCP server older than the installed binary.
+pub mod mcp_version_drift;
+pub mod mcp_version_drift_render;
 pub mod memory;
 pub mod memory_import;
 // #7685: `tm memory import-auto-memory` — the migration that makes zeroing

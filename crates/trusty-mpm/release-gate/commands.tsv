@@ -37,6 +37,7 @@ sessions events	SANDBOX	$H	sessions events nosuch	-	1	session 'nosuch' not found
 sessions breakers	SANDBOX	$H	sessions breakers	-	0	-	D
 sessions pause	SANDBOX	$H	sessions pause nosuch	-	1	session 'nosuch' not found	DT: negative case
 sessions resume	SANDBOX	$H	sessions resume nosuch	-	1	session 'nosuch' not found	DT: negative case
+sessions restart	SANDBOX	$H	sessions restart nosuch	-	1	is not a tm-managed session	DT: negative case, unknown id (#12715)
 sessions run	SANDBOX	$H	sessions run nosuch true	-	1	session 'nosuch' not found	DT: negative case; a positive case would type into a pane
 sessions output	SANDBOX	$H	sessions output nosuch	-	1	session 'nosuch' not found	DT: negative case
 sessions new	SKIP	-	-	-	-	-	spawns a managed session: tmux + claude + credentials
@@ -283,3 +284,4 @@ sessions prune-idle	SANDBOX	$H	sessions prune-idle	-	0	-	D: empty registry, no-o
 sessions prune	SANDBOX	$H	sessions prune --state ephemeral	-	0	-	D: state values per --help; empty registry
 sessions decommission-ephemeral	SANDBOX	$H	sessions decommission-ephemeral	-	0	-	D: tears down EVERY ephemeral session; safe only on the pinned sandbox socket
 serve --stdio	SANDBOX	$H	serve --stdio	$FX/initialize.json	0	-	stdin MCP initialize smoke against the sandbox daemon (rule 7)
+archive run	NETWORK	$H	archive run	-	0	-	excluded (rule 4: only content update runs). Puts transcripts and prompt logs to the archive: S3 destination; needs an archive: config section (#12739)

@@ -6,9 +6,10 @@
 //! prompt held the request past its deadline, and nothing said where it
 //! waited.
 //! What: [`Progress`] holds the current [`Step`]. [`write_lock`] waits for
-//! the blob's write lock and [`read`] for one item, each at most
-//! [`KEYCHAIN_CALL_TIMEOUT`] cut to the request deadline, as unlock's blob
-//! read is; past it they answer [`SecretsError::Timeout`]. A read runs on its
+//! the blob's write lock and [`read`] for one item, each at most the time
+//! left before the request deadline (`MIGRATE_DEADLINE`), not the 20 s
+//! `KEYCHAIN_CALL_TIMEOUT` other callers keep (#12479 AC2); past it they
+//! answer [`SecretsError::Timeout`]. A read runs on its
 //! own thread. One past its bound is abandoned, not stopped, and holds no
 //! lock; until it ends, a later read of the same item is refused at once
 //! instead of raising a second prompt. [`may_write`] refuses a write once
@@ -31,7 +32,6 @@ use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
-use super::KEYCHAIN_CALL_TIMEOUT;
 use super::vault_blob::{BlobStore, ItemId, item_error};
 use crate::api::{BackendId, SecretsError};
 
@@ -133,9 +133,14 @@ fn remaining() -> Option<Duration> {
     None
 }
 
-/// The bound on one wait: [`KEYCHAIN_CALL_TIMEOUT`], cut to the deadline.
+/// The bound on one wait: the time left before the request deadline.
+///
+/// Why: a person may take longer than `KEYCHAIN_CALL_TIMEOUT` (20 s) to
+/// answer a migrate prompt; cutting the wait there dropped the approval.
+/// Test: `migrate_blob_read_held_25s_still_saves_its_approval`.
+// #12479: the migrate deadline alone bounds the wait, not the 20 s cut-off.
 fn bound() -> Option<Duration> {
-    remaining().map(|left| left.min(KEYCHAIN_CALL_TIMEOUT))
+    remaining()
 }
 
 /// A Keychain time-out on item `id`.

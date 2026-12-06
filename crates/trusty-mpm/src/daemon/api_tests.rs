@@ -1338,7 +1338,11 @@ async fn pair_reset_clears_pairing() {
 }
 
 #[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn doctor_endpoint_returns_report() {
+    let _env = crate::daemon::doctor::hang_tests::HermeticDoctorEnv::enter();
     // `GET /api/v1/doctor` returns a twenty-two-check report (#1840 added the
     // worktrees check; DOC-28 R4(a) added the output_style check; A2
     // (tm-skills-portfolio epic) added the skill_source check;

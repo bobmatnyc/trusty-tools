@@ -177,6 +177,16 @@ fn dispatch(cli: Cli) {
             std::process::exit(port::run(member.as_deref(), addr, json_port, json));
         }
 
+        // #12739: print or install the daily archive LaunchAgent.
+        Commands::ArchiveAgent { install, tm_path } => {
+            if let Err(e) =
+                trusty_installer::commands::archive_plist::run_archive_agent(install, tm_path)
+            {
+                eprintln!("error: {e:#}");
+                std::process::exit(1);
+            }
+        }
+
         Commands::Doctor { self_check, member } => {
             std::process::exit(doctor::run(self_check, member.as_deref(), json));
         }

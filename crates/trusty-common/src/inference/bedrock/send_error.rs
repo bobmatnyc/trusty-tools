@@ -18,6 +18,7 @@ use aws_smithy_types::event_stream::RawMessage;
 
 use super::arn::mask_account_ids;
 use super::stream::mid_stream_error_message;
+use crate::bedrock_attempt::is_attempt_timeout;
 use crate::inference::error::BedrockError;
 
 /// Map one failed `send()` of `operation` to a [`BedrockError`].
@@ -105,9 +106,11 @@ where
     if chain_has_credentials_error(err) {
         return BedrockError::MissingCredential(message);
     }
+    // #12677: one timeout predicate for both Bedrock clients.
+    if is_attempt_timeout(err) {
+        return BedrockError::Timeout(message);
+    }
     match err {
-        SdkError::TimeoutError(_) => BedrockError::Timeout(message),
-        SdkError::DispatchFailure(d) if d.is_timeout() => BedrockError::Timeout(message),
         // #11228: an identity-resolution timeout also lands here, as Transport.
         // Telling it apart needs `aws-smithy-runtime`, not a dependency today.
         SdkError::DispatchFailure(_) => BedrockError::Transport(message),

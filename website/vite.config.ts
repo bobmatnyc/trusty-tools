@@ -25,6 +25,18 @@ import { defineConfig } from 'vitest/config';
 const sveltekitConfig = {
 	preprocess: vitePreprocess(),
 	adapter: adapter(),
+	prerender: {
+		// `/articles/[slug]` emits no page in a Vercel production build while
+		// every article is still a draft (`$lib/articles/articles` showDrafts),
+		// which SvelteKit reports as an unseen route. That one route may be
+		// unseen; any other unseen route still fails the build as before.
+		handleUnseenRoutes: ({ routes }: { routes: string[] }) => {
+			const others = routes.filter((route) => route !== '/articles/[slug]');
+			if (others.length > 0) {
+				throw new Error(`prerendering skipped these routes: ${others.join(', ')}`);
+			}
+		}
+	},
 	alias: {
 		// SvelteKit 3 no longer generates `$lib`; declaring it here keeps every
 		// existing `$lib/...` import resolving. `alias` is deprecated in favour
