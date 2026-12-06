@@ -14,6 +14,7 @@
 
 use std::path::PathBuf;
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use regex::Regex;
@@ -23,7 +24,7 @@ use trusty_code::tools::{ToolExecutor, ToolResult};
 use super::live_state::ToolCallRecord;
 use super::writing::append_note;
 use crate::assistants::AssistantHome;
-use crate::attachments::AttachmentStore;
+use crate::attachments::{AttachmentStore, MAX_ATTACHMENTS_PER_TURN};
 
 /// The tool's registered name.
 pub const SAVE_MARKDOWN_TOOL_NAME: &str = "save_markdown";
@@ -31,12 +32,19 @@ pub const SAVE_MARKDOWN_TOOL_NAME: &str = "save_markdown";
 /// The note's head that names the turn's saved files in a reply.
 pub const SAVED_FILES_HEAD: &str = "Saved to this conversation's files:";
 
-/// A reply sentence saying a markdown file was saved; group 1 is the file.
-static SAVE_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?i)\b(?:i(?:'ve| have)?|has been|have been|was|were|is now|are now)\s+(?:saved|written|wrote|stored)\b[^\n]{0,80}?\b(?:to|as|in|into|at)\s+[`"']?([A-Za-z0-9_./~:-]*[A-Za-z0-9_-]\.(?:md|markdown))\b"#,
-    )
-    .expect("static regex")
+/// A save verb; the rest of its sentence is a claim about saved files.
+static SAVE_VERB: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:saved|written|wrote|stored)\b").expect("static regex"));
+
+/// The end of a sentence: `.`, `!` or `?` before whitespace or the end, or a
+/// line break.
+static SENTENCE_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[.!?](?:\s|$)|\n").expect("static regex"));
+
+/// A file name `name.ext`, any extension of one to five letters or digits;
+/// group 1 is the extension.
+static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[A-Za-z0-9_./~:-]*[A-Za-z0-9_-]\.([A-Za-z0-9]{1,5})\b").expect("static regex")
 });
 
 /// A first-person "I saved", with or without a file name.
@@ -44,10 +52,15 @@ static FIRST_PERSON_SAVE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bi(?:'ve| have)?\s+saved\b").expect("static regex"));
 
 /// Saves markdown into one thread's own folder under `<home>/attachments`.
-/// Test: `super::tests::save_markdown_tests::an_ask_saves_markdown_into_its_thread_store`.
+///
+/// What: built once per ask ([`super::build_registry`]), so `writes` counts
+/// one ask's saves; past [`MAX_ATTACHMENTS_PER_TURN`] a save is refused.
+/// Test: `super::tests::save_markdown_tests::an_ask_saves_markdown_into_its_thread_store`,
+/// `super::tests::save_markdown_tests::a_ninth_save_in_one_ask_is_refused`.
 pub struct SaveMarkdownTool {
     root: PathBuf,
     session: String,
+    writes: AtomicUsize,
 }
 
 impl SaveMarkdownTool {
@@ -57,6 +70,7 @@ impl SaveMarkdownTool {
         Self {
             root: home.attachments_dir(),
             session: session.into(),
+            writes: AtomicUsize::new(0),
         }
     }
 }
@@ -114,6 +128,13 @@ impl ToolExecutor for SaveMarkdownTool {
             Some(Value::String(title)) => Some(title.clone()),
             Some(_) => return fail("`title` must be text"),
         };
+        // #12832: a slot is reserved before the write and given back on failure.
+        if self.writes.fetch_add(1, Ordering::SeqCst) >= MAX_ATTACHMENTS_PER_TURN {
+            self.writes.fetch_sub(1, Ordering::SeqCst);
+            return fail(&format!(
+                "at most {MAX_ATTACHMENTS_PER_TURN} files per ask; this one was not saved"
+            ));
+        }
         let (root, session, content) =
             (self.root.clone(), self.session.clone(), content.to_string());
         let saved = tokio::task::spawn_blocking(move || {
@@ -138,8 +159,14 @@ impl ToolExecutor for SaveMarkdownTool {
                     .to_string(),
                 )
             }
-            Ok(Err(e)) => fail(&e.to_string()),
-            Err(e) => fail(&format!("the write did not finish: {e}")),
+            Ok(Err(e)) => {
+                self.writes.fetch_sub(1, Ordering::SeqCst);
+                fail(&e.to_string())
+            }
+            Err(e) => {
+                self.writes.fetch_sub(1, Ordering::SeqCst);
+                fail(&format!("the write did not finish: {e}"))
+            }
         }
     }
 }
@@ -166,23 +193,23 @@ pub fn saved_files(calls: &[ToolCallRecord]) -> Vec<(String, String)> {
 /// Why: #12832 criterion 9 — the reply names each artifact and its path and
 /// never claims one that was not written; the reply is what the turn log and
 /// the thread file record, so each write is logged there by name.
-/// What: a reply sentence claiming a `.md` file was saved, wrote or stored
-/// to a name no `save_markdown` call of this turn wrote gets a "Not saved"
-/// note; with no file saved, a first-person "I saved" gets "No file was saved
-/// this turn". Then, when any file was saved, a [`SAVED_FILES_HEAD`] note
+/// What: typographic apostrophes are read as `'`. Every file name of any
+/// extension in a sentence after "saved", "written", "wrote" or "stored",
+/// with or without a subject, is a claim; each claimed name no
+/// `save_markdown` call of this turn wrote gets a "Not saved" note. With no
+/// file saved, a first-person "I saved" gets "No file was saved this turn".
+/// Then, when any file was saved, a [`SAVED_FILES_HEAD`] note
 /// lists each as `` `file` at `path` ``. Any other answer is unchanged.
 /// Test: `super::tests::save_markdown_tests::the_reply_names_each_saved_file_and_path`,
 /// `super::tests::save_markdown_tests::a_claimed_file_that_was_not_written_is_corrected`.
 pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
     let saved = saved_files(calls);
     let mut out = answer.to_string();
-    let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
-    let mut unsaved: Vec<String> = SAVE_CLAIM
-        .captures_iter(answer)
-        .filter_map(|c| c.get(1).map(|m| base(m.as_str())))
+    let folded = answer.replace(['\u{2019}', '\u{2018}'], "'");
+    let unsaved: Vec<String> = claimed_files(&folded)
+        .into_iter()
         .filter(|claimed| !saved.iter().any(|(file, _)| file == claimed))
         .collect();
-    unsaved.dedup();
     if !unsaved.is_empty() {
         let list: Vec<String> = unsaved.iter().map(|f| format!("`{f}`")).collect();
         append_note(
@@ -196,7 +223,7 @@ pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
             claimed = unsaved.len(),
             "ask: the reply claimed files this turn did not save"
         );
-    } else if saved.is_empty() && FIRST_PERSON_SAVE.is_match(answer) {
+    } else if saved.is_empty() && FIRST_PERSON_SAVE.is_match(&folded) {
         append_note(&mut out, "No file was saved this turn.");
         tracing::warn!("ask: the reply claimed a save this turn did not make");
     }
@@ -211,4 +238,39 @@ pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
         );
     }
     out
+}
+
+/// The base name of every file a save sentence in `text` names, first
+/// occurrence order, no repeats.
+///
+/// What: for each [`SAVE_VERB`], the text up to the next [`SENTENCE_END`] is
+/// scanned for [`FILE_NAME`]s whose extension holds a letter (so `3.5 MB` is
+/// no file); `e.g` and `i.e` are skipped.
+/// Test: `super::tests::save_markdown_tests::a_claimed_file_that_was_not_written_is_corrected`.
+fn claimed_files(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for verb in SAVE_VERB.find_iter(text) {
+        let rest = &text[verb.end()..];
+        let clause = SENTENCE_END
+            .find(rest)
+            .map_or(rest, |end| &rest[..end.start()]);
+        for file in FILE_NAME.captures_iter(clause) {
+            let (Some(whole), Some(ext)) = (file.get(0), file.get(1)) else {
+                continue;
+            };
+            let name = whole.as_str();
+            let lower = name.to_ascii_lowercase();
+            if !ext.as_str().chars().any(|c| c.is_ascii_alphabetic())
+                || lower == "e.g"
+                || lower == "i.e"
+            {
+                continue;
+            }
+            let base = name.rsplit('/').next().unwrap_or(name).to_string();
+            if !names.contains(&base) {
+                names.push(base);
+            }
+        }
+    }
+    names
 }

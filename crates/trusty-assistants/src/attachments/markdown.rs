@@ -44,7 +44,7 @@ const MAX_STEM_CHARS: usize = 60;
 const MAX_BASE64_RUN: usize = 4096;
 
 /// Starts of text that is an image or another document type, lower-cased.
-const OTHER_TYPE_STARTS: &[&str] = &["<svg", "<?xml", "gif87a", "gif89a", "%pdf-"];
+const OTHER_TYPE_STARTS: &[&str] = &["<?xml", "gif87a", "gif89a", "%pdf-"];
 
 /// The file name for `title`: a lower-case `[a-z0-9-]` stem plus `.md`.
 ///
@@ -99,9 +99,11 @@ pub fn file_name_for(title: Option<&str>) -> Result<String, String> {
 ///
 /// What: refuses blank text; a control character other than tab, newline or
 /// carriage return (binary data: every PNG, JPEG and WebP header holds one);
-/// a `data:image/` URI; text starting as SVG, XML, GIF or PDF; and a run of
+/// a `data:image/` URI; `<svg` anywhere, in any case (an image, Dc4); text
+/// starting as XML, GIF or PDF; and a run of
 /// [`MAX_BASE64_RUN`] base64 characters (an encoded file).
-/// Test: `super::tests::markdown_tests::binary_image_and_other_types_are_refused`.
+/// Test: `super::tests::markdown_tests::binary_image_and_other_types_are_refused`,
+/// `super::tests::markdown_tests::svg_anywhere_in_the_content_is_refused`.
 pub fn check_markdown(content: &str) -> Result<(), String> {
     if content.trim().is_empty() {
         return Err("the content is empty".into());
@@ -113,7 +115,7 @@ pub fn check_markdown(content: &str) -> Result<(), String> {
         return Err("the content holds binary data (a control character)".into());
     }
     let lower = content.to_ascii_lowercase();
-    if lower.contains("data:image/") {
+    if lower.contains("data:image/") || lower.contains("<svg") {
         return Err("the content embeds an image; only text can be saved".into());
     }
     let start = lower.trim_start();
@@ -147,7 +149,8 @@ impl AttachmentStore {
     /// Test: `super::tests::markdown_tests::a_saved_file_is_listed_and_read_back`,
     /// `super::tests::markdown_tests::hostile_titles_stay_inside_the_session`,
     /// `super::tests::markdown_tests::an_existing_symlink_is_never_followed`,
-    /// `super::tests::markdown_tests::a_session_id_with_separators_writes_nothing`.
+    /// `super::tests::markdown_tests::a_session_id_with_separators_writes_nothing`,
+    /// `super::tests::markdown_tests::a_corrupt_manifest_fails_and_leaves_no_file`.
     pub fn save_markdown(
         &self,
         session_id: &str,
