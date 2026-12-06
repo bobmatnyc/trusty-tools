@@ -14,6 +14,10 @@ title and the entry's ``path`` as its folder, shown as ``~/...`` under
 ``home`` (the absolute path is never sent); an unjoined label keeps itself as
 title and has no path. A missing registry is no entries; an unreadable or
 malformed one is one stderr line and no entries. Nothing here writes.
+``entries(..., every=True)`` (the Projects tab, #12453) then adds one entry
+per live registry project none of the labels joined, so a project with no
+thread yet is listed too: named by its folder's name, or by its shown path
+when that name is taken, shared or ``Unsorted``; ordered by title.
 Test: ``test_header_projects.RegistryTests``.
 
 All custom prototype code will be ported to Tauri and Rust.
@@ -25,6 +29,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from collections import Counter
 from typing import Any, Iterable, Optional
 
 from threads import UNSORTED  # never joined to a folder
@@ -71,15 +76,32 @@ def _join(name: str, folder: Optional[str], live: list[dict[str, str]]) -> Optio
     return named[0] if len(named) == 1 else None  # two folders with one name: no guess
 
 
-def entries(names: Iterable[str], folders: Iterable[tuple[str, str]], home: Optional[Path]) -> list[dict[str, Any]]:
-    """One ``{"name", "title", "path"}`` per label; ``home`` None reads no registry."""
+def _folder(path: str) -> str:
+    return os.path.basename(path.rstrip("/"))
+
+
+def entries(names: Iterable[str], folders: Iterable[tuple[str, str]], home: Optional[Path],
+            every: bool = False) -> list[dict[str, Any]]:
+    """One ``{"name", "title", "path"}`` per label; ``every`` adds the registry's other projects.
+
+    ``home`` None reads no registry. Test: ``RegistryTests.test_every_adds_each_unjoined_registry_project``.
+    """
     live = load(home) if home is not None else []
     roots: dict[str, str] = {}
     for root_name, real in folders:
         roots.setdefault(root_name, real)
-    out = []
+    out, joined = [], set()
     for name in dict.fromkeys(names):
         found = _join(name, roots.get(name), live) if live else None
+        joined.update([found["path"]] if found else [])
         out.append({"name": name, "title": found["name"] if found else name,
                     "path": shown_path(found["path"], home) if found and home is not None else None})
+    if not every or home is None:
+        return out
+    rest = [e for e in live if e["path"] not in joined]
+    taken, shared = {e["name"] for e in out} | {UNSORTED}, Counter(_folder(e["path"]) for e in rest)
+    for e in sorted(rest, key=lambda e: e["name"].casefold()):  # #12453: projects with no thread yet
+        shown, folder = shown_path(e["path"], home), _folder(e["path"])
+        name = folder if folder and folder not in taken and shared[folder] == 1 else shown
+        out.append({"name": name, "title": e["name"], "path": shown})
     return out

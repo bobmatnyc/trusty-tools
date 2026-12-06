@@ -11,8 +11,9 @@ registry in a temp home (no real paths). ``ProjectRouteTests`` reads
 ``/api/projects`` and ``/api/threads`` from an in-process mock server with and
 without that registry. ``HeaderClientTests`` runs the page script under Node
 (the ``test_threads_client.py`` stand-in DOM) over three assistants: one with
-two threads, one whose only thread has no name yet, one with none; a
-project with no registry entry shows ``home directory not set``.
+two threads, one whose only thread has no name yet, one with none; the
+Projects tab lists every project, a registry project with no thread too,
+and ``Unsorted`` has no path line (#12453).
 Run: ``python3 -m unittest -v test_header_projects`` from this directory.
 """
 
@@ -97,6 +98,17 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(project_registry.entries(["notes"], [("notes", str(self.notes))], None),
                          [{"name": "notes", "title": "notes", "path": None}])
 
+    def test_every_adds_each_unjoined_registry_project(self) -> None:
+        # #12453: the Projects tab lists registry projects with no thread; removed ones stay out.
+        got = project_registry.entries(["notes", "Unsorted", "dup"], [("notes", str(self.notes))], self.home, every=True)
+        self.assertEqual(got[:3], project_registry.entries(["notes", "Unsorted", "dup"], [("notes", str(self.notes))], self.home))
+        self.assertEqual([(e["name"], e["title"], e["path"]) for e in got[3:]], [
+            ("~/a/dup", "Dup A", "~/a/dup"), ("~/b/dup", "Dup B", "~/b/dup"),
+            ("~/Unsorted", "Never Joined", "~/Unsorted"), ("report", "Quarterly Report", "~/elsewhere/report"),
+            ("tools", "Shared Tools", str(self.outside))])
+        self.assertEqual(project_registry.entries(["notes"], [], None, every=True),
+                         [{"name": "notes", "title": "notes", "path": None}])
+
     def test_the_registry_is_never_written(self) -> None:
         reg = self.home / project_registry.REGISTRY
         before = (reg.read_bytes(), reg.stat().st_mtime_ns)
@@ -107,7 +119,9 @@ class RegistryTests(unittest.TestCase):
 class ProjectRouteTests(ChatCase):
     def test_projects_and_the_thread_list_carry_title_and_home_path(self) -> None:
         home = Path(os.path.realpath(self.tmp.name))
-        write_registry(home, {"k": entry(Path(os.path.realpath(self.doc)), "Fixture Notes Project")})
+        garden = home / "work" / "garden"
+        write_registry(home, {"k": entry(Path(os.path.realpath(self.doc)), "Fixture Notes Project"),
+                              "g": entry(garden, "Fixture Garden Project"), "r": entry(home / "gone", "Gone", "removed")})
         self.srv.registry_home = home
         status, d = self.call("/api/assistants/mock-a/projects")
         self.assertEqual(status, 200)
@@ -119,8 +133,10 @@ class ProjectRouteTests(ChatCase):
         status, d = self.call("/api/threads")
         self.assertEqual(status, 200)
         by = {e["name"]: e for e in d["projects"]}
-        self.assertEqual(set(by), {"notes", "Unsorted"})
+        self.assertEqual(set(by), {"notes", "Unsorted", "garden"})  # #12453: garden has no thread; removed stays out
         self.assertEqual(by["notes"]["path"], "~/notes")
+        self.assertEqual(by["garden"], {"name": "garden", "title": "Fixture Garden Project", "path": "~/work/garden"})
+        self.assertNotIn("garden", self.call("/api/assistants/mock-a/projects")[1]["projects"])  # the move dialog is unchanged
 
     def test_without_a_registry_home_a_project_is_its_label(self) -> None:
         status, d = self.call("/api/assistants/mock-a/projects")
@@ -137,6 +153,7 @@ const T = (aid, n, name, src, updated) => ({ id: "thr_" + String(n).repeat(16), 
 const LISTS = { uat: [T("uat", 2, "Newest plan", "model", 9), T("uat", 1, "Older plan", "model", 3)],
   other: [T("other", 3, "New thread", "new", 5)], empty: [] };
 const ENTRIES = [{ name: "notes", title: "Fixture Notes Project", path: "~/work/notes" }, { name: "Unsorted", title: "Unsorted", path: null }];
+const LISTED = [...ENTRIES, { name: "garden", title: "Fixture Garden Project", path: "~/work/garden" }]; // #12453: no thread yet
 global.fetch = async (url, opts) => {
   calls.push({ url, method: (opts && opts.method) || "GET", body: opts && typeof opts.body === "string" ? JSON.parse(opts.body) : null });
   let body = { mode: "console", backend: "fixture", default: "uat", assistants: [
@@ -144,8 +161,8 @@ global.fetch = async (url, opts) => {
     { id: "empty", name: "Empty One", instructions: "", answering: 0 }] };
   const list = /^\/api\/threads\?assistant=(\w+)$/.exec(url);
   const one = /^\/api\/assistants\/(\w+)\/threads\/(thr_\w+)$/.exec(url);
-  if (list) body = { threads: LISTS[list[1]], assistants: [list[1]], projects: ENTRIES };
-  else if (url === "/api/threads") body = { threads: [...LISTS.uat, ...LISTS.other], assistants: ["uat", "other", "empty"], projects: ENTRIES };
+  if (list) body = { threads: LISTS[list[1]], assistants: [list[1]], projects: LISTED };
+  else if (url === "/api/threads") body = { threads: [...LISTS.uat, ...LISTS.other], assistants: ["uat", "other", "empty"], projects: LISTED };
   else if (one) body = { ...LISTS[one[1]].find((t) => t.id === one[2]), turns: [] };
   else if (/\/projects$/.test(url)) body = { projects: ["notes", "Unsorted"], entries: ENTRIES };
   else if (/chat\/turn$/.test(url)) body = { turn_id: "T1", attachments: [], thread: T("empty", 4, "hello there", "first-message", 11) };
@@ -163,7 +180,8 @@ const out = {};
   await tick(); await tick();
   out.options = sel.children.map((o) => [o.value, o.textContent]);
   out.load = snap();
-  await pick("other"); out.other = snap();
+  out.placeholders = [byId.text.placeholder];
+  await pick("other"); out.other = snap(); out.placeholders.push(byId.text.placeholder);
   await pick("empty"); out.empty = { ...snap(), turns: threadOf("empty").children.length };
   byId.text.value = "hello there"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   out.empty_send = calls.find((c) => /chat\/turn$/.test(c.url)).body;
@@ -177,6 +195,9 @@ const out = {};
   out.project_heads = read(() => byId["threads-list"].children.map((s) => label(s.children[0])));
   out.rows = []; const walk = (n) => { if (n.className === "tname") out.rows.push(n.textContent); (n.children || []).forEach(walk); };
   walk(byId["threads-list"]);
+  // #12453: an assistant with no thread still lists every project.
+  byId["threads-assistant"].value = "empty"; byId["threads-assistant"].onchange(); await tick();
+  out.empty_heads = read(() => byId["threads-list"].children.map((s) => label(s.children[0])));
   byId["threads-back"].onclick();
   byId["project-btn"].onclick(); await tick();
   out.dialog = read(() => byId["project-list"].children.map((li) => label(li.children[0].children[0])));
@@ -212,6 +233,10 @@ class HeaderClientTests(unittest.TestCase):
         self.assertEqual(self.got["options"], [["uat", "UAT Helper"], ["other", "Other One"], ["empty", "Empty One"]])
         self.assertEqual(self.got["load"]["value"], "uat")
 
+    def test_the_message_box_names_the_selected_assistant_not_the_host(self) -> None:
+        # #12453: the display name the page already has; the harness host is host.example.com.
+        self.assertEqual(self.got["placeholders"], ["Message UAT Helper\u2026", "Message Other One\u2026"])
+
     def test_a_switch_opens_the_last_used_thread_and_keeps_it_on_return(self) -> None:
         self.assertEqual(self.got["load"]["title"], "Newest plan")
         self.assertEqual(self.got["back"], {"value": "uat", "title": "Newest plan"})
@@ -229,11 +254,18 @@ class HeaderClientTests(unittest.TestCase):
         self.assertEqual(self.got["history_calls"], 0)
 
     def test_projects_show_a_title_and_the_home_path(self) -> None:
-        self.assertEqual(self.got["project_heads"], [["Fixture Notes Project", [["ppath", "~/work/notes"]]]])
+        self.assertEqual(self.got["project_heads"][0], ["Fixture Notes Project", [["ppath", "~/work/notes"]]])
         self.assertEqual(self.got["dialog"][0], ["Fixture Notes Project", [["ppath", "~/work/notes"]]])
 
-    def test_a_project_with_no_registry_entry_says_its_home_directory_is_not_set(self) -> None:
-        self.assertEqual(self.got["dialog"][1:], [["Unsorted", [["ppath", "home directory not set"]]]])
+    def test_the_projects_tab_lists_every_project_a_threadless_one_too(self) -> None:
+        # #12453: after the projects with threads, every other listed project, the registry's included.
+        rest = [["Unsorted", []], ["Fixture Garden Project", [["ppath", "~/work/garden"]]]]
+        self.assertEqual(self.got["project_heads"][1:], rest)
+        self.assertEqual(self.got["empty_heads"], [["Fixture Notes Project", [["ppath", "~/work/notes"]]], *rest])
+
+    def test_unsorted_has_no_path_line(self) -> None:
+        # #12453: Unsorted is never a folder, so it no longer says "home directory not set".
+        self.assertEqual(self.got["dialog"][1:], [["Unsorted", []]])
 
 
 if __name__ == "__main__":
