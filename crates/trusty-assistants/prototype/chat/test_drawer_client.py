@@ -70,7 +70,9 @@ global.window = global;
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const walk = (n, f) => { f(n); (n.children || []).forEach((c) => walk(c, f)); };
 const links = () => { const out = []; walk(byId["brief-links"], (n) => { if (n.tagName === "a") out.push([n.href, n.textContent, n.target]); }); return out; };
-const select = async (aid, ms) => { byId.assistant.value = aid; byId.assistant.onchange(); await tick(ms); };
+// #12453 (MB183c): the switch is a tab strip; a click on the assistant's tab reaches its delegated handler.
+const select = async (aid, ms) => { const tab = byId.assistant.children.find((t) => t.dataset.aid === aid);
+  byId.assistant.onclick({ target: { closest: () => tab } }); await tick(ms); };
 const out = {};
 
 async function stub() {

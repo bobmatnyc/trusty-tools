@@ -5,9 +5,9 @@ issue #12453 (brief MB1796). It shows one thread, a composer, the assistant's
 replies, and (mock mode only) a marker while a tool call runs. The marker
 never shows the tool's name, arguments or result.
 
-The assistant on screen heads the chat: its name is a selector on the top
-bar, beside the thread title, that lists the assistants the backend serves
-and switches to another (#12453). Each assistant keeps its own instructions label, state, history,
+The assistant on screen heads the page: the topmost bar, full width, shows
+its icon and name in its colour, and holds one tab per assistant the backend
+serves; a tab switches to that assistant (#12453, MB183c). Each assistant keeps its own instructions label, state, history,
 clips, files and briefs: the server keys all of it by assistant id
 (`assistants.py`), and every per-assistant route sits under
 `/api/assistants/<id>/`. A reply that arrives after the owner switched
@@ -337,8 +337,27 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   `<data dir>/<id>/threads/files/<thread id>/`. The owner's message is a
   right-aligned bubble with thumbnails of its image attachments above it.
   The header shows the thread title and, beneath it, "host • project".
-- Reading layout (#12453): one line on top (menu, back to the threads
-  screen, the assistant selector, title, then New chat and More). More
+- Assistant bar (#12453, MB183c): bar 1, about 44 px high and the full
+  window width, is filled with the selected assistant's colour and shows its
+  icon and name at the left and the switch at the right: a tab list
+  (`role="tablist"`, one `role="tab"` button per assistant, each with its
+  icon). A click, or Enter or Space on a focused tab, does what the old
+  dropdown did; arrows, Home and End move focus without switching. A tab
+  marks "answering" and "new reply" with a dot. At 820 px and below a tab
+  shows its icon only; its name stays for assistive tech, and the strip
+  scrolls inside itself when it is too long. A switch recolours bar 1, the
+  thread header's 3 px top line and the selected tab's underline in 200 ms,
+  with no transition under reduced motion. The look of an assistant comes
+  from `"look": {"icon": ..., "color": "#rrggbb"}` on its `/api/assistants`
+  entry when present: an icon of 1-2 letters or one emoji, set as text only,
+  and a colour matching `^#[0-9a-fA-F]{6}$`. Anything else falls back to the
+  default: the first letter of its name, upper case, and one of 8 palette
+  colours picked by a hash of its id. Text and icons on the colour are black
+  or white, whichever has the higher WCAG contrast (4.58:1 at worst for any
+  colour). Outside bar 1 the colour appears only as the 3 px line and the
+  selected tab's underline; no body text sits on it.
+- Reading layout (#12453): bar 2 is the thread header, one line (menu, back
+  to the threads screen, title, then New chat and More). More
   holds the Artifacts entry (`/docs`), the state, mode, connection, build label,
   instructions, project, the brief and drawer buttons, pending files and
   the status line. An answer is unframed, full column width, 17 px: blank
@@ -355,7 +374,10 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   and a copy button that puts the exact original string on the clipboard.
   An unclosed fence stays plain text. Under each answer: copy (browser
   clipboard, no request), branch, clip, then the time. The owner's message is a grey pill.
-  At 820 px and below the side padding is 48 px; at 640 px and below, 16 px. Live mode has no tool steps or produced files: its fold reads
+  The column spans the window less a 32 px gutter each side (16 px at
+  640 px and below); answer paragraphs and the owner's pill are capped at
+  `120ch` (about 1285 px at 17 px), tables, charts, previews, the drawer
+  and the composer use the full column (MB183c). Live mode has no tool steps or produced files: its fold reads
   "No tool steps reported".
 
 ## Requests for a response (#12453 Part F)
@@ -699,7 +721,7 @@ Client side, the page keeps one thread element per assistant (hidden when
 not selected) and a `turnOwner` map from turn id to assistant id, set when
 the owner presses send. The stream URL, the reply bubble and every later
 write resolve through `turnOwner`, never through the assistant on screen. A
-reply for a hidden assistant goes into its hidden thread, the selector marks
+reply for a hidden assistant goes into its hidden thread, its tab marks
 that assistant "new reply", and the status line says where it landed.
 
 ## Inline visualization
@@ -775,7 +797,7 @@ header, and a saved turn's fold.
 `test_header_projects.py` checks project titles and home folders from a
 fixture registry (joined, unjoined, removed, missing, malformed, never
 written) and on `/api/projects` and `/api/threads`, and, under Node, the
-assistant selector on the top bar, a switch to the last used thread, an
+assistant tabs in bar 1, a switch to the last used thread, an
 untitled thread, an assistant with no thread, and the project labels
 (every registry project in the Projects view, threadless ones too, and no
 path line for `Unsorted`).
@@ -836,6 +858,13 @@ answers a preview while a patched `socket.create_connection` and
 `socket.socket.connect` see no non-loopback address. Each preview's
 `copy_text` leads with the title and ends with the body. No clip, brief,
 preview or `copy_text` holds tool content.
+
+`test_assistant_bar.py` checks, under Node, the default letter icon and
+palette colour per id, the `look` contract with a hostile icon and colour,
+the black-or-white ink rule against 13 colours, and the tab semantics; in
+headless Chrome at 2560, 1728, 1440, 820 and 390 px, with a stand-in
+`fetch` of five assistants, it measures bar 1 and bar 2, the tabs, keyboard
+focus and a switch, the 32 px gutters, the `120ch` cap and the page width.
 
 `test_layout.py` measures the composer in headless Chrome at 1440 px,
 820 px and 390 px (one, three and twenty lines of text), fires file drags and
@@ -979,4 +1008,5 @@ the files are written only. No route serves it.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
 - `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_pending_action.py`, `test_pending_action_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_requests.py`, `test_request_form.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
+- `test_assistant_bar.py`: the assistant bar, tab switch, looks and full-width column (Node; Chrome parts skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.
