@@ -65,6 +65,8 @@ pub mod recall;
 pub mod recall_concepts;
 // #12518: per-request provider usage as JSON Lines.
 pub mod request_usage;
+// #12832 crit 9: save claims naming an artifact rather than a file.
+mod save_claims;
 // #12832: the ask path's one write tool.
 pub mod save_markdown;
 // #12453: Slack read tools without direct messages.

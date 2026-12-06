@@ -309,7 +309,8 @@ fn a_false_save_claim_paragraph_is_replaced_not_appended_to() {
              thread-name: Lantern"
         )
     );
-    // A claim matching a real save is not touched.
+    // #12832 crit 9: with one real save the claim stays as written, and the
+    // teaser no file covers is flagged.
     let calls = [saved("article.md", "/p/article.md")];
     let out = settle_files("I saved the article and the teaser.", &calls);
     assert!(
@@ -317,6 +318,46 @@ fn a_false_save_claim_paragraph_is_replaced_not_appended_to() {
         "{out}"
     );
     assert!(!out.contains(NO_FILE), "{out}");
+    assert!(out.contains("Not saved: the teaser."), "{out}");
+}
+
+/// Why: #12832 criterion 9 — one file saved, the reply claims an article and
+/// a teaser; the teaser no saved file covers is flagged as not saved.
+#[test]
+fn an_unnamed_artifact_claim_beside_one_save_is_flagged() {
+    let calls = [saved("article.md", "/p/article.md")];
+    let out = settle_files("I saved the article and the teaser.", &calls);
+    assert!(
+        out.contains("Not saved: the teaser. No such file was written this turn."),
+        "{out}"
+    );
+    assert!(!out.contains("the article."), "{out}");
+}
+
+/// Why: #12832 criterion 9 — the teaser's own save failed; the claim of it is
+/// flagged the same way.
+#[test]
+fn an_unnamed_artifact_claim_beside_a_failed_save_is_flagged() {
+    let mut failed = saved("teaser.md", "/p/teaser.md");
+    failed.ok = false;
+    let calls = [saved("article.md", "/p/article.md"), failed];
+    let out = settle_files("I saved the article and the teaser.", &calls);
+    assert!(
+        out.contains("Not saved: the teaser. No such file was written this turn."),
+        "{out}"
+    );
+}
+
+/// Why: #12832 criterion 9 — a claim of only the saved artifact is left as
+/// written; the reply only gains the saved-files note.
+#[test]
+fn a_claim_of_only_the_saved_artifact_is_unchanged() {
+    let calls = [saved("article.md", "/p/article.md")];
+    let out = settle_files("I saved the article.", &calls);
+    assert_eq!(
+        out,
+        format!("I saved the article.\n\n{SAVED_FILES_HEAD} `article.md` at `/p/article.md`.")
+    );
 }
 
 /// Why: #12832 (Dc4 UAT at 553b75d7e3) — one long save ran out the ask's

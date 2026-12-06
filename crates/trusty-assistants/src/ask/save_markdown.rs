@@ -36,6 +36,7 @@ use trusty_code::tools::{ToolExecutor, ToolResult};
 use super::live_state::{ToolCallRecord, ToolCalls};
 use super::okg_docs::{self, Document, normalize};
 use super::okg_search::{MAX_FILES_SCANNED, OKG_SEARCH_TOOL_NAME};
+use super::save_claims::unsaved_artifacts;
 use super::writing::append_note;
 use crate::assistants::AssistantHome;
 use crate::attachments::{AttachmentStore, MAX_ATTACHMENTS_PER_TURN};
@@ -72,7 +73,7 @@ static SAVE_VERB: LazyLock<Regex> =
 
 /// The end of a sentence: `.`, `!` or `?` before whitespace or the end, or a
 /// line break.
-static SENTENCE_END: LazyLock<Regex> =
+pub(super) static SENTENCE_END: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[.!?](?:\s|$)|\n").expect("static regex"));
 
 /// A file name `name.ext`, any extension of one to five letters or digits;
@@ -83,14 +84,14 @@ static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
 
 /// A first-person "I saved", with or without a file name; #12832 also
 /// "I have stored/delivered".
-static FIRST_PERSON_SAVE: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static FIRST_PERSON_SAVE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(?:i|we)(?:'ve| have)?\s+(?:(?:now|just|also|already)\s+)?(?:saved|stored|delivered)\b")
         .expect("static regex")
 });
 
 /// A passive "has been saved/stored/delivered"; a claim only beside a
 /// [`FILE_NOUN`], so an article's own prose is left alone.
-static PASSIVE_SAVE: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static PASSIVE_SAVE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)\b(?:has|have|is|are|was|were)(?:\s+been)?\s+(?:\w+\s+)?(?:saved|stored|delivered)\b",
     )
@@ -540,12 +541,14 @@ pub fn saved_names(calls: &[ToolCallRecord]) -> Vec<String> {
 /// holding a claim ([`claims_a_save`]) is replaced by [`NO_FILE_SAVED`], once
 /// (#12832, Dc4 UAT at 553b75d7e3: an appended note left the false claim
 /// standing). With a file saved, each claimed name no `save_markdown` call of
-/// this turn wrote gets a "Not saved" note, then a [`SAVED_FILES_HEAD`] note
+/// this turn wrote, and each artifact claimed by noun that no saved file
+/// covers ([`unsaved_artifacts`]), gets a "Not saved" note, then a [`SAVED_FILES_HEAD`] note
 /// lists each saved file as `` `file` at `path` ``. Any other answer is
 /// unchanged.
 /// Test: `super::tests::save_markdown_tests::the_reply_names_each_saved_file_and_path`,
 /// `super::tests::save_markdown_tests::a_claimed_file_that_was_not_written_is_corrected`,
-/// `super::tests::save_markdown_tests::a_false_save_claim_paragraph_is_replaced_not_appended_to`.
+/// `super::tests::save_markdown_tests::a_false_save_claim_paragraph_is_replaced_not_appended_to`,
+/// `super::tests::save_markdown_tests::an_unnamed_artifact_claim_beside_one_save_is_flagged`.
 pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
     let saved = saved_files(calls);
     if saved.is_empty() {
@@ -557,8 +560,12 @@ pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
         .into_iter()
         .filter(|claimed| !saved.iter().any(|(file, _)| file == claimed))
         .collect();
-    if !unsaved.is_empty() {
-        let list: Vec<String> = unsaved.iter().map(|f| format!("`{f}`")).collect();
+    // #12832 crit 9: an artifact claimed by noun alone ("the teaser") is checked too.
+    let names: Vec<String> = saved.iter().map(|(file, _)| file.clone()).collect();
+    let artifacts = unsaved_artifacts(&folded, &names, &unsaved);
+    let mut list: Vec<String> = unsaved.iter().map(|f| format!("`{f}`")).collect();
+    list.extend(artifacts.iter().map(|noun| format!("the {noun}")));
+    if !list.is_empty() {
         append_note(
             &mut out,
             &format!(
@@ -567,7 +574,7 @@ pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
             ),
         );
         tracing::warn!(
-            claimed = unsaved.len(),
+            claimed = list.len(),
             "ask: the reply claimed files this turn did not save"
         );
     }
