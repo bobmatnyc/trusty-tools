@@ -4,8 +4,8 @@
 # Why: `scripts/install-trusty-assistants-signed.sh` installs the `ta` binary
 # with `cargo install`, which cannot produce a `.app` bundle. The Trusty
 # Assistants desktop window (crates/trusty-assistants-app, #12453) needs a
-# bundle signed with the Developer ID in its tauri.conf.json, so macOS TCC
-# sees one stable identity across rebuilds (same reason as #2951).
+# bundle signed with a Developer ID certificate, so macOS TCC sees one stable
+# identity across rebuilds (same reason as #2951).
 #
 # What: builds the bundle from a pinned commit and installs it to
 # ~/Applications/Trusty Assistants.app.
@@ -14,10 +14,14 @@
 #   2. Runs `cargo tauri build --bundles app -- --locked` there with a new
 #      CARGO_TARGET_DIR inside that temp directory, never an inherited one
 #      (same rule as #11733). Tauri signs with the identity in
-#      tauri.conf.json; APPLE_SIGNING_IDENTITY overrides it.
+#      tauri.conf.json, the name-free `Developer ID Application`, which
+#      codesign matches as a substring of the one such certificate in the
+#      keychain; APPLE_SIGNING_IDENTITY overrides it (use the certificate's
+#      SHA-1 hash when the keychain holds more than one).
 #   3. Checks the built bundle: `codesign --verify --deep --strict`, the
-#      identifier, and a Developer ID Team ID (an ad-hoc signature is refused
-#      unless APPLE_SIGNING_IDENTITY is `-`).
+#      identifier, an `Authority=Developer ID Application:` line from
+#      `codesign -dvv`, and a Team ID. Any other signature (ad-hoc, Apple
+#      Development) is refused unless APPLE_SIGNING_IDENTITY is `-`.
 #   4. Installs without `cp`: `ditto` copies the bundle to a staging name in
 #      ~/Applications, codesign verifies the copy, and `mv` renames it over the
 #      old bundle. Why this is safe for the signature: ditto writes new files
@@ -128,7 +132,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # check_bundle PATH — fails unless PATH is a strictly valid bundle signed as
-# BUNDLE_ID by a Developer ID team (or ad-hoc when APPLE_SIGNING_IDENTITY=-).
+# BUNDLE_ID by a Developer ID Application certificate (or ad-hoc when
+# APPLE_SIGNING_IDENTITY=-). Same authority test as
+# install-trusty-assistants-signed.sh `slack_signed`.
 check_bundle() {
     local app="$1" details
     if ! codesign --verify --deep --strict "$app"; then
@@ -140,10 +146,14 @@ check_bundle() {
         error "bundle identifier is not $BUNDLE_ID: $app"
         return 1
     fi
-    if [ "${APPLE_SIGNING_IDENTITY:-}" != "-" ] && ! grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$' <<<"$details"; then
-        error "bundle is not signed by a Developer ID team (ad-hoc?): $app"
-        error "set APPLE_SIGNING_IDENTITY=- only for a deliberate ad-hoc build"
-        return 1
+    if [ "${APPLE_SIGNING_IDENTITY:-}" != "-" ]; then
+        # #12453: -dvv prints the Authority chain; -dv does not.
+        if ! grep -q '^Authority=Developer ID Application:' <<<"$details" \
+            || ! grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$' <<<"$details"; then
+            error "bundle is not signed by a Developer ID Application certificate: $app"
+            error "set APPLE_SIGNING_IDENTITY=- only for a deliberate ad-hoc build"
+            return 1
+        fi
     fi
     grep -E '^(Identifier|Authority|TeamIdentifier)=' <<<"$details" >&2
 }

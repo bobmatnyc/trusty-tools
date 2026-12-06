@@ -2,7 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Template for ~/Library/LaunchAgents/com.bobmatnyc.ta-app.plist.
      scripts/install-trusty-assistants-app-signed.sh replaces __HOME__ with the
-     user's home and writes it there (--launch-agent). See docs/reference/ta-app.md. -->
+     user's home and writes it there (--launch-agent). See docs/reference/ta-app.md.
+     KeepAlive SuccessfulExit=false: launchd relaunches the window after a
+     crash, and leaves it closed when the owner quits it (exit 0). -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
@@ -14,7 +16,10 @@
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <true/>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
   <key>LimitLoadToSessionType</key>
   <string>Aqua</string>
   <key>ProcessType</key>

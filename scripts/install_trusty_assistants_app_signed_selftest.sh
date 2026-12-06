@@ -17,8 +17,11 @@
 #     verify-fails    a failing `codesign --verify` exits 1 and leaves the
 #                     existing bundle untouched
 #     adhoc-refused   an ad-hoc signature exits 1, bundle untouched
-#     launch-agent    writes the plist with HOME substituted, creates the log
-#                     dir, and bootstraps; a loaded job is booted out first
+#     authority-refused  an `Authority=Apple Development:` signature with a
+#                     Team ID exits 1, bundle untouched
+#     launch-agent    writes the plist with HOME substituted and KeepAlive
+#                     SuccessfulExit=false, creates the log dir, and
+#                     bootstraps; a loaded job is booted out first
 #     refusals        no --git-rev, a short SHA, an http TRUSTY_INSTALL_GIT_URL
 #                     and an unknown flag exit 2 before cargo runs
 #     dry-run         exits 0 and creates nothing
@@ -72,7 +75,7 @@ echo "codesign $*" >> "$STUB_LOG"
 if [ "$1" = "--verify" ]; then exit "${STUB_VERIFY_RC:-0}"; fi
 echo "Identifier=com.trusty.trusty-assistants.gui" >&2
 if [ -n "${STUB_ADHOC:-}" ]; then echo "Signature=adhoc" >&2; echo "TeamIdentifier=not set" >&2
-else echo "Authority=Developer ID Application: Test (ABCDE12345)" >&2; echo "TeamIdentifier=ABCDE12345" >&2; fi'
+else echo "Authority=${STUB_AUTHORITY:-Developer ID Application}: Test (ABCDE12345)" >&2; echo "TeamIdentifier=ABCDE12345" >&2; fi'
 write_stub launchctl '
 echo "launchctl $*" >> "$STUB_LOG"
 case "$1" in
@@ -128,6 +131,13 @@ run_case adhoc STUB_ADHOC=1 -- --git-rev "$SHA"
 check "adhoc-refused: exit 1" '[ "$RC" = 1 ]'
 check "adhoc-refused: old bundle untouched" '[ "$(cat "$(exe)")" = old ]'
 
+# authority-refused: a Team ID alone is not enough; the authority must be Developer ID
+CASE="$TMP/authority"; mkdir -p "$CASE/home"; seed_old
+run_case authority "STUB_AUTHORITY=Apple Development" -- --git-rev "$SHA"
+check "authority-refused: exit 1" '[ "$RC" = 1 ]'
+check "authority-refused: old bundle untouched" '[ "$(cat "$(exe)")" = old ]'
+check "authority-refused: names the authority" 'grep -q "not signed by a Developer ID Application certificate" "$CASE/err"'
+
 # launch-agent (job already loaded)
 CASE="$TMP/agent"; mkdir -p "$CASE/home"; touch "$CASE/loaded"
 run_case agent -- --git-rev "$SHA" --launch-agent
@@ -135,6 +145,7 @@ PL="$CASE/home/Library/LaunchAgents/com.bobmatnyc.ta-app.plist"
 check "launch-agent: exit 0" '[ "$RC" = 0 ]'
 check "launch-agent: plist written" '[ -f "$PL" ]'
 check "launch-agent: HOME substituted" '! grep -q __HOME__ "$PL" && grep -q "<string>$CASE/home/Applications/Trusty Assistants.app/Contents/MacOS/Trusty Assistants</string>" "$PL"'
+check "launch-agent: KeepAlive relaunches only after a crash" '[ "$(tr -d " \n" < "$PL" | grep -o "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>")" != "" ]'
 check "launch-agent: log dir created" '[ -d "$CASE/home/Library/Logs/trusty-assistants-app" ]'
 check "launch-agent: bootout then bootstrap" '[ "$(grep -E "^launchctl boot" "$CASE/log" | cut -d" " -f2 | tr "\n" " ")" = "bootout bootstrap " ]'
 check "launch-agent: bootstrap names the plist" 'grep -q "^launchctl bootstrap gui/$(id -u) $PL\$" "$CASE/log"'
