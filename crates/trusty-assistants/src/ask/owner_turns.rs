@@ -14,7 +14,7 @@
 //! accepted-yes rule. A plain ask may carry a window-thread key
 //! ([`valid_thread_key`]); [`plain_thread_id`] gives its thread id.
 //! Tests elsewhere in the crate grant through the real gate with
-//! [`test_support`].
+//! `test_support`.
 //! Test: `super::approval::tests` (`src/ask/tests/approval_tests.rs`).
 
 use std::future::Future;
@@ -58,7 +58,7 @@ pub struct AskTurn {
 
 impl AskTurn {
     /// The engine's turn. #12453: called by `crate::ask::turn_for` and by
-    /// [`test_support`] only.
+    /// `test_support` only.
     pub(in crate::ask) fn engine(thread_id: String, owner_text: Option<String>) -> Self {
         Self {
             thread_id,
