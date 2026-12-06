@@ -58,7 +58,7 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " handoff <instance> --to tm|tc [--key <key>] [--] <task…>\n                        Hand a task to trusty-mpm or trusty-code; prints the handle\n  ",
     env!("TA_BIN_NAME"),
-    " approve <instance> <key> [--yes]\n                        Show a handoff an assistant proposed (tc, tm or architect); --yes dispatches it\n  ",
+    " approve <instance> <key> [--yes]\n                        Show a handoff or write action an assistant proposed; --yes dispatches the\n                        handoff, or approves the write action once (it does not run it)\n  ",
     env!("TA_BIN_NAME"),
     " tui [--url <server>]  The chat in the terminal, a client of the chat server\n  ",
     env!("TA_BIN_NAME"),
@@ -344,8 +344,11 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
 /// [`crate::handoff::approvals::approve_step`] with the same clients as
 /// `ta handoff`. Without `--yes` it prints the proposal and exits 0; with it,
 /// prints the report as one JSON line. Every refusal or failure is an error
-/// with a non-zero exit.
-/// Test: `approve_without_yes_shows_the_proposal_and_dispatches_nothing`,
+/// with a non-zero exit. #12453: an id the write-approval store holds goes to
+/// [`crate::ask::approval::owner_step`] instead: shown, or approved once with
+/// `--yes`; never executed.
+/// Test: `approve_without_yes_records_nothing`,
+/// `approve_without_yes_shows_the_proposal_and_dispatches_nothing`,
 /// `approve_dispatches_the_proposal_once` (in `handoff::tests::approval_tests`),
 /// `verbs_route`.
 async fn run_approve(rest: &[String]) -> Result<()> {
@@ -358,6 +361,12 @@ async fn run_approve(rest: &[String]) -> Result<()> {
         anyhow::bail!("usage: {BIN_NAME} approve <instance> <key> [--yes]");
     };
     let home = crate::ask::daemon::resolve_home(None, instance)?;
+    // #12453: a write action's id shows or approves it here; it never runs.
+    if let Some(text) = crate::ask::approval::owner_step(home.path(), home.id().as_str(), key, yes)?
+    {
+        print!("{text}");
+        return Ok(());
+    }
     let tm = StdioTm::new("tm");
     let tc = UdsTc::shared();
     // #12453 M22: the Architect's stdio MCP bridge, spawned only on a send.

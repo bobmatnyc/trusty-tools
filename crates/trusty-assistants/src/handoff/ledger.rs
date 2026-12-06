@@ -139,21 +139,22 @@ impl<R: JsonlRecord> LockedJsonl<R> {
     pub(crate) async fn open(path: &Path) -> Result<Self, HandoffError> {
         let path = path.to_path_buf();
         let locked = path.clone();
-        let file = tokio::task::spawn_blocking(move || -> std::io::Result<File> {
-            if let Some(dir) = locked.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .append(true)
-                .create(true)
-                .open(&locked)?;
-            file.lock()?;
-            Ok(file)
-        })
-        .await
-        .map_err(|e| ledger_io(&path, std::io::Error::other(e)))?
-        .map_err(|e| ledger_io(&path, e))?;
+        let file = tokio::task::spawn_blocking(move || lock_file(&locked))
+            .await
+            .map_err(|e| ledger_io(&path, std::io::Error::other(e)))?
+            .map_err(|e| ledger_io(&path, e))?;
+        Self::from_locked(path, file)
+    }
+
+    /// [`Self::open`] on the calling thread, for a synchronous caller.
+    /// #12453: the write-approval gate (`crate::ask::approval`) is sync.
+    /// Test: `crate::ask::approval::tests::a_corrupt_store_line_is_refused`.
+    pub(crate) fn open_blocking(path: &Path) -> Result<Self, HandoffError> {
+        let file = lock_file(path).map_err(|e| ledger_io(path, e))?;
+        Self::from_locked(path.to_path_buf(), file)
+    }
+
+    fn from_locked(path: PathBuf, file: File) -> Result<Self, HandoffError> {
         let mut log = Self {
             path,
             file,
@@ -358,6 +359,23 @@ impl Ledger {
         }
         current
     }
+}
+
+/// Create the parent directory, open `path` read+append (creating it 0600 on
+/// unix, #12453), and wait for its exclusive lock.
+/// Test: `crate::ask::approval::tests::the_store_file_is_owner_only`.
+fn lock_file(path: &Path) -> std::io::Result<File> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    let file = crate::state_writer::private_mode(&mut opts)
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)?;
+    file.lock()?;
+    Ok(file)
 }
 
 fn ledger_io(path: &Path, source: std::io::Error) -> HandoffError {
