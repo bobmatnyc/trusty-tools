@@ -6,6 +6,8 @@
 //! What: the shared fixtures; the tests live in the submodules.
 //! Test: this module IS the test surface.
 
+// #12831: a cited file must exist.
+mod cited_sources_tests;
 mod config_tests;
 mod engine_tests;
 // #12453: the instance's `[mcp]` table in an ask.

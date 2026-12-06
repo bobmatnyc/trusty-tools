@@ -1,0 +1,3 @@
+Fixed
+
+- `ta ask` no longer presents a file that does not exist as a source (#12831). After a correction made only in chat, a local model cited `sources/ledger-addendum.md`, which never existed. The engine now checks every cited path in an answer (a markdown link target, or a token containing `/`, with an extension the OKG search reads) against the instance's OKG and this ask's tool results before the answer is returned or logged. A path that resolves to neither is replaced by a note saying the fact came from this conversation and no such file exists. An answer whose citations all resolve is returned unchanged

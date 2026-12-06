@@ -12,6 +12,7 @@
 //!   injectable; [`AskEngine::ask_with_cancel`] takes a per-ask cancel flag.
 //! - [`SharedMcp`] — the MCP set one daemon starts once for all its asks
 //!   (#12655).
+//! - `cited_sources` — every file an answer cites must exist (#12831).
 //! - `config` — the `[ask]` table ([`AskSettings`]).
 //! - `tools` — the read-only registry ([`build_registry`]).
 //! - `okg_search` — [`OkgSearchTool`].
@@ -35,6 +36,8 @@
 //!
 //! Test: `tests` — the submodules under `ask/tests/`.
 
+// #12831: a cited file that does not exist is not presented as a source.
+pub mod cited_sources;
 pub mod config;
 // #11650: slice 3b, the per-instance daemon and the `ta ask` client.
 pub mod daemon;
@@ -481,7 +484,8 @@ impl AskEngine {
             .with_session_id(crate::handoff::architect::ask_thread_id(self.home.id()));
         let output = agent.run_with_transcript(&mut transcript, question).await?;
 
-        let answer = output.content.trim();
+        // #12831: a cited file this ask could not read is not a source.
+        let answer = cited_sources::checked(output.content.trim(), &self.home, &transcript);
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }

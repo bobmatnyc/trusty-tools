@@ -1,0 +1,164 @@
+//! Cited sources must exist (#12831): the engine, with a scripted model that
+//! cites a missing file and one that does not, and the rule case by case.
+//!
+//! Test: this module IS the test surface.
+
+use std::sync::Arc;
+
+use serde_json::json;
+
+use super::{Scripted, empty_servers, instance, text, tool_call};
+use crate::ask::cited_sources::{check, conversation_note};
+use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME, TurnLog, TurnRecord};
+use crate::assistants::AssistantHome;
+
+/// The synthetic ledger; the only file in the OKG.
+const LEDGER: &str = "sources/ledger.md";
+
+/// The file the model invents after a chat-only correction.
+const MISSING: &str = "sources/ledger-addendum.md";
+
+/// The correction, made in chat only.
+const CORRECTION: &str = "Correction: use this newer April ledger addendum for the same \
+                          24 sites: 1056 test credits. Revise the brief.";
+
+/// An instance whose OKG holds one ledger and whose turn log holds the first
+/// brief, as the uat-cto home did before the correction.
+fn ledger_home(tmp: &tempfile::TempDir) -> AssistantHome {
+    let home = instance(tmp);
+    let sources = home.okg_dir().join("sources");
+    std::fs::create_dir_all(&sources).expect("sources dir");
+    std::fs::write(
+        sources.join("ledger.md"),
+        "Fixture ledger. April expense: 936 test credits. Active sites: 24.\n",
+    )
+    .expect("write ledger");
+    TurnLog::for_home(&home)
+        .append(&TurnRecord::now(
+            "Give the April cost per active site. Cite the source.",
+            &format!("39 test credits per site (936 / 24).\n\nSource: [ledger]({LEDGER})"),
+        ))
+        .expect("seed turn");
+    home
+}
+
+/// Ask `CORRECTION` with a model that searches the OKG, then answers `reply`.
+async fn ask_correction(home: &AssistantHome, tmp: &tempfile::TempDir, reply: &str) -> String {
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "ledger" })),
+        text(reply),
+    ]));
+    AskEngine::new(home.clone(), llm)
+        .with_mcp_config(empty_servers(tmp))
+        .ask(CORRECTION)
+        .await
+        .expect("ask")
+}
+
+#[tokio::test]
+async fn a_chat_only_correction_never_cites_a_missing_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    // The wrong model: the correction is credited to a file that never existed.
+    let reply = format!(
+        "44 test credits per site (1056 / 24).\n\n\
+         Source: [Juniper ledger addendum]({MISSING})\nEarlier figure: [ledger]({LEDGER})"
+    );
+    let answer = ask_correction(&home, &tmp, &reply).await;
+
+    assert!(!answer.contains(&format!("]({MISSING})")), "{answer}");
+    assert!(
+        answer.contains(&format!("Source: {}", conversation_note(MISSING))),
+        "{answer}"
+    );
+    assert!(answer.contains("this conversation"), "{answer}");
+    // The real source is still cited, and the fact itself is kept.
+    assert!(answer.contains(&format!("[ledger]({LEDGER})")), "{answer}");
+    assert!(answer.contains("44 test credits per site"), "{answer}");
+    // The log holds the checked answer, so a later turn never replays the path.
+    let turns = TurnLog::for_home(&home).read().unwrap();
+    assert_eq!(
+        turns.last().map(|t| t.answer.as_str()),
+        Some(answer.as_str())
+    );
+}
+
+#[tokio::test]
+async fn a_bare_path_to_a_missing_file_is_flagged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let reply = format!("44 test credits per site.\n\nSource: `{MISSING}:2`.");
+    let answer = ask_correction(&home, &tmp, &reply).await;
+
+    assert_eq!(
+        answer,
+        format!(
+            "44 test credits per site.\n\nSource: {}.",
+            conversation_note(MISSING)
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_compliant_answer_is_returned_byte_for_byte() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let reply = format!(
+        "44 test credits per site (1056 / 24). The 1056 figure came from this \
+         conversation; the ledger ({LEDGER}:1) says 936.\n\nSource: [ledger]({LEDGER}), \
+         `okg://izzie/{LEDGER}`, https://example.invalid/notes.md"
+    );
+    let answer = ask_correction(&home, &tmp, &reply).await;
+
+    assert_eq!(answer, reply);
+}
+
+#[test]
+fn each_citation_form_resolves_by_the_rule() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let okg = home.okg_dir().display().to_string();
+    // A file outside the OKG that `..` would reach.
+    std::fs::write(home.path().join("outside.md"), "x").expect("write outside");
+    let read = vec!["notes/from-a-tool.md:3: a line a tool returned".to_string()];
+    let flagged = |path: &str| format!("See {}.", conversation_note(path));
+    let cases: Vec<(String, String)> = vec![
+        // Resolves under the OKG, in every accepted form.
+        (
+            format!("See [x]({LEDGER}#L1)."),
+            format!("See [x]({LEDGER}#L1)."),
+        ),
+        (
+            format!("See {okg}/{LEDGER}."),
+            format!("See {okg}/{LEDGER}."),
+        ),
+        (format!("See /{LEDGER}."), format!("See /{LEDGER}.")),
+        (format!("See ./{LEDGER}."), format!("See ./{LEDGER}.")),
+        // Resolves because a tool of this ask returned it.
+        (
+            "See notes/from-a-tool.md.".into(),
+            "See notes/from-a-tool.md.".into(),
+        ),
+        // Not cited paths: a URL, no extension the OKG holds, no `/`.
+        (
+            "See [w](https://example.invalid/a.md).".into(),
+            "See [w](https://example.invalid/a.md).".into(),
+        ),
+        (
+            "See sources/budget.pdf.".into(),
+            "See sources/budget.pdf.".into(),
+        ),
+        ("See addendum.md.".into(), "See addendum.md.".into()),
+        // Does not resolve.
+        (format!("See [x]({MISSING})."), flagged(MISSING)),
+        (format!("See {MISSING}:4."), flagged(MISSING)),
+        ("See ../outside.md.".into(), flagged("../outside.md")),
+        (
+            format!("See okg://another-assistant/{LEDGER}."),
+            flagged(&format!("okg://another-assistant/{LEDGER}")),
+        ),
+    ];
+    for (answer, want) in cases {
+        assert_eq!(check(&answer, &home, &read), want, "for {answer}");
+    }
+}

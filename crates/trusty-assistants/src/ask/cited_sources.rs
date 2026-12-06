@@ -1,0 +1,206 @@
+//! Cited sources: a file an answer cites must be one this ask could read (#12831).
+//!
+//! Why: after a correction made only in chat, a local model cited
+//! `sources/ledger-addendum.md`, a file that never existed; the OKG held only
+//! `sources/ledger.md`. Prompt wording does not bind a model, so the engine
+//! checks every cited path itself before the answer is returned or logged.
+//!
+//! What, the whole rule:
+//! - A cited path is the target of a markdown link `[label](target)`, or a
+//!   whitespace-delimited token outside any link that contains `/`; either
+//!   way its extension is one `okg_search` reads (`md`, `markdown`, `txt`)
+//!   and it carries no URL scheme other than `okg://`. A trailing `:line`,
+//!   `:line-line` or `#anchor` is not part of the path. A bare file name with
+//!   no `/` is not a cited path.
+//! - A cited path resolves when it appears verbatim in a tool result of this
+//!   ask, or when it names an entry under the instance's OKG directory: as a
+//!   relative path, an absolute path inside that directory, an OKG-rooted
+//!   `/…` path, or `okg://<this instance>/…`. A path with a `..` component
+//!   never resolves through the OKG.
+//! - An answer whose cited paths all resolve is returned byte for byte.
+//!   Each unresolved one — the whole link, or the token with any enclosing
+//!   backticks — is replaced by [`conversation_note`], which says the fact
+//!   came from this conversation and that no such file exists.
+//!
+//! Test: `super::tests::cited_sources_tests` — the whole module.
+
+use std::borrow::Cow;
+use std::path::{Component, Path};
+use std::sync::OnceLock;
+
+use regex::Regex;
+use trusty_code::agent_loop::Transcript;
+
+use crate::assistants::AssistantHome;
+
+/// File extensions a cited path must carry: the ones `okg_search` reads.
+const EXTENSIONS: &[&str] = &["md", "markdown", "txt"];
+
+/// The scheme of an instance's own OKG address, `okg://<id>/…`.
+const OKG_SCHEME: &str = "okg://";
+
+/// `answer` with every cited path that does not resolve replaced.
+///
+/// Why: the one call site in the ask engine; it reads the tool results of the
+/// turn that just ran from `transcript`.
+/// What: collects the content of every `tool` message in `transcript`, then
+/// applies [`check`].
+/// Test: `super::tests::cited_sources_tests::a_chat_only_correction_never_cites_a_missing_file`,
+/// `super::tests::cited_sources_tests::a_compliant_answer_is_returned_byte_for_byte`.
+pub fn checked<'a>(answer: &'a str, home: &AssistantHome, transcript: &Transcript) -> Cow<'a, str> {
+    let read: Vec<String> = transcript
+        .messages()
+        .into_iter()
+        .filter(|m| m.role == "tool")
+        .filter_map(|m| m.content)
+        .collect();
+    check(answer, home, &read)
+}
+
+/// `answer` with every cited path that resolves neither in `read` nor under
+/// `home`'s OKG replaced by [`conversation_note`]; borrowed when none is.
+///
+/// Why: the rule in the module doc, apart from the transcript, so a test can
+/// state each case directly.
+/// What: walks the markdown links in order, checking each link target and the
+/// tokens in the text between links. Logs the number of replaced citations,
+/// never the answer.
+/// Test: `super::tests::cited_sources_tests::each_citation_form_resolves_by_the_rule`.
+pub fn check<'a>(answer: &'a str, home: &AssistantHome, read: &[String]) -> Cow<'a, str> {
+    let missing = |path: &str| !resolves(path, home, read);
+    let mut out = String::with_capacity(answer.len());
+    let mut replaced = 0usize;
+    let mut at = 0;
+    for link in link_pattern().captures_iter(answer) {
+        let (Some(whole), Some(target)) = (link.get(0), link.get(1)) else {
+            continue;
+        };
+        replaced += check_tokens(&answer[at..whole.start()], &missing, &mut out);
+        match cited_path(target.as_str()) {
+            Some(path) if missing(path) => {
+                out.push_str(&conversation_note(path));
+                replaced += 1;
+            }
+            _ => out.push_str(whole.as_str()),
+        }
+        at = whole.end();
+    }
+    replaced += check_tokens(&answer[at..], &missing, &mut out);
+    if replaced == 0 {
+        return Cow::Borrowed(answer);
+    }
+    tracing::warn!(
+        instance = %home.id(),
+        replaced,
+        "ask: cited paths that do not exist were replaced",
+    );
+    Cow::Owned(out)
+}
+
+/// The text that replaces a cited `path` that does not resolve.
+/// Test: `super::tests::cited_sources_tests::a_chat_only_correction_never_cites_a_missing_file`.
+pub fn conversation_note(path: &str) -> String {
+    format!("this conversation (no file `{path}` exists in this assistant's knowledge base)")
+}
+
+/// Copy `text` (no links in it) to `out`, replacing each path token
+/// `missing` accepts; the count replaced.
+fn check_tokens(text: &str, missing: &impl Fn(&str) -> bool, out: &mut String) -> usize {
+    let mut replaced = 0;
+    let mut at = 0;
+    for token in token_pattern().captures_iter(text) {
+        let (Some(whole), Some(body)) = (token.get(0), token.get(2)) else {
+            continue;
+        };
+        let raw = body.as_str();
+        let core = raw.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        let Some(path) = cited_path(core).filter(|p| p.contains('/') && missing(p)) else {
+            continue;
+        };
+        let ticked = token.get(1).is_some_and(|m| !m.is_empty())
+            && token.get(3).is_some_and(|m| !m.is_empty());
+        // Backticks go with the path; trailing punctuation stays in the text.
+        let (start, end) = if ticked {
+            (whole.start(), whole.end())
+        } else {
+            (body.start(), body.start() + core.len())
+        };
+        out.push_str(&text[at..start]);
+        out.push_str(&conversation_note(path));
+        at = end;
+        replaced += 1;
+    }
+    out.push_str(&text[at..]);
+    replaced
+}
+
+/// The path `target` cites, or `None` when it is not a cited path: a URL, or
+/// no extension `okg_search` reads.
+fn cited_path(target: &str) -> Option<&str> {
+    if target.contains("://") && !target.starts_with(OKG_SCHEME) {
+        return None;
+    }
+    let path = target.split('#').next().unwrap_or(target);
+    let path = line_suffix_pattern()
+        .find(path)
+        .map_or(path, |m| &path[..m.start()]);
+    let ext = Path::new(path).extension()?.to_str()?;
+    EXTENSIONS
+        .iter()
+        .any(|e| e.eq_ignore_ascii_case(ext))
+        .then_some(path)
+}
+
+/// Whether `path` appears in a tool result or names an entry under the OKG.
+fn resolves(path: &str, home: &AssistantHome, read: &[String]) -> bool {
+    if read.iter().any(|r| r.contains(path)) {
+        return true;
+    }
+    let okg = home.okg_dir();
+    let rel = if let Some(rest) = path.strip_prefix(OKG_SCHEME) {
+        match rest.split_once('/') {
+            Some((id, rest)) if id == home.id().as_str() => rest,
+            _ => return false,
+        }
+    } else if let Ok(inside) = Path::new(path).strip_prefix(&okg) {
+        return under(&okg, inside);
+    } else {
+        // The OKG's own log writes paths rooted at the OKG, `/sources/…`.
+        path.trim_start_matches('/')
+    };
+    under(&okg, Path::new(rel))
+}
+
+/// Whether `rel`, with no `..` or root component, names an entry under `okg`.
+fn under(okg: &Path, rel: &Path) -> bool {
+    let plain = rel
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    plain && okg.join(rel).symlink_metadata().is_ok()
+}
+
+/// A markdown link; group 1 is the target, without `<>` or a title.
+fn link_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r#"\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\s*\)"#)
+            .expect("link pattern is a valid static regex")
+    })
+}
+
+/// A token: optional backtick (1), body (2), optional backtick (3).
+fn token_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r#"(`?)([^\s`()\[\]<>"'*]+)(`?)"#)
+            .expect("token pattern is a valid static regex")
+    })
+}
+
+/// A trailing `:12` or `:12-14` line reference.
+fn line_suffix_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r":\d+(?:-\d+)?$").expect("line suffix pattern is a valid static regex")
+    })
+}
