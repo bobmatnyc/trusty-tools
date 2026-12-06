@@ -5,27 +5,25 @@ Why: every published tutorial step must be proven on macOS and on Linux (owner
   ruling: "all tutorials are tested in a sandboxed environment on Mac and
   Linux"). A step copied by hand into a terminal proves nothing repeatable and
   writes into the checker's own home.
-What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only
-  its ```bash fences, in document order, in ONE bash session, so `cd` and
-  exported variables carry from step to step. Each step runs under `set -e`
-  with stdin from /dev/null. A ```bash fence whose preceding non-blank line is
-  exactly `On macOS:` or `On Linux:` runs on that platform only; every other
-  fence (```text, ```markdown, ...) never runs. A fence the parser cannot
-  classify (```bash{1}, ```bash title=x, a ```bash fence indented 4+ columns)
-  is refused, never skipped, and so is a tutorial with no step to run on
-  --platform. The run stops at the first step that exits non-zero, that ends
-  the shell, or that outlives --step-timeout.
-  Environment: a fresh root ~/.tsb/t.XXXXXXXX from mkdtemp (~ is the password-database
-  home), HOME <root>/h: short, so the longest daemon socket under HOME fits sun_path with
-  8 bytes spare; a HOME that would not is refused before any step (socket_budget_error).
-  Not under /tmp or /var/folders: tm refuses to persist a hook command for a binary under
-  a system temp root (is_ephemeral_build_path, crates/trusty-common/src/bin_resolve.rs),
-  so a tm installed by a step under /tmp would not behave as installed. The session
-  gets a clean environment (the env -i set, passed as the exec environment so
-  a passed value never reaches an argv): HOME, CARGO_HOME, RUSTUP_HOME, XDG_*,
-  TMPDIR and TMUX_TMPDIR inside the root, a minimal PATH, and
-  TUTORIAL_TMUX_SOCKET, a unique `tmux -L` name. --pass-env NAME copies NAME
-  from the caller's environment by name; its value must be 4+ characters.
+What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only its ```bash
+  fences, in document order, in ONE bash session, so `cd` and exported variables carry
+  from step to step. Each step runs under `set -e` with stdin from /dev/null. A ```bash
+  fence whose preceding non-blank line is exactly `On macOS:` or `On Linux:` runs on that
+  platform only; every other fence (```text, ```markdown, ...) never runs. A fence the
+  parser cannot classify (```bash{1}, ```bash title=x, a ```bash fence indented 4+
+  columns) is refused, never skipped, and so is a tutorial with no step to run on
+  --platform. The run stops at the first step that exits non-zero, that ends the shell,
+  or that outlives --step-timeout.
+  Environment: a fresh root from mkdtemp, HOME <root>/h. On macOS the root is
+  /private/tmp/t.XXXXXXXX, so HOME's length never depends on the user's home; tm calls
+  /tmp ephemeral (is_ephemeral_build_path, trusty-common bin_resolve.rs) and will not
+  persist a hook command for a tm installed there. On Linux it is ~/.tsb/t.XXXXXXXX (~ is
+  the password-database home). The longest daemon socket under HOME must fit sun_path
+  with 8 bytes spare, else the run is refused before any step (socket_budget_error). The
+  session gets a clean environment (the env -i set, passed as the exec environment so a
+  passed value never reaches an argv): HOME, CARGO_HOME, RUSTUP_HOME, XDG_*, TMPDIR and
+  TMUX_TMPDIR inside the root, a minimal PATH, and TUTORIAL_TMUX_SOCKET, a unique `tmux -L`
+  name. --pass-env NAME copies NAME from the caller's environment; its value is 4+ chars.
   --platform mac: macOS only. The session runs under sandbox-exec with a
   profile that denies file writes outside the root, /dev and this user's
   Darwin temp dir (macOS mktemp writes there and ignores TMPDIR); denies reads
@@ -191,7 +189,9 @@ def real_home() -> Path:
 
 
 def sandbox_parent() -> Path:
-    """~/.tutorial-sandbox, physical path: the one directory roots are made in."""
+    """The one directory roots are made in, physical path: /private/tmp on macOS, else ~/.tsb."""
+    if sys.platform == "darwin":  # ar-Te5: HOME length independent of the user's home
+        return Path(os.path.realpath("/tmp"))
     return Path(os.path.realpath(real_home())) / SANDBOX_DIR
 
 
