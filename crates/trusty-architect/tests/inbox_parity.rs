@@ -511,35 +511,49 @@ fn notify_supervisor_fails_open_on_malformed_input() {
     );
 }
 
-/// How many shell starts the hook may cost before the test calls it slow.
-const HOOK_MARGIN: u32 = 2;
+/// Longest any single hook round may take.
+// #12510: a round that waits out the hook's 3 s stdin bound takes at least
+// 3 s, so it trips this. A healthy round costs a few milliseconds even under
+// full-suite load (7 ms median in #12510's failing run), so 1 s leaves over
+// 100x headroom for a loaded machine.
+const HOOK_ROUND_CEILING: Duration = Duration::from_secs(1);
 
-/// Why: #12034 requires the hook's latency to stay within the shell start it
-/// replaced. The hook runs on every notification, so the regression to
-/// catch is added work that makes it clearly slower than a shell start, such
-/// as waiting out the 3 s stdin bound.
-/// What: runs the hook and a bash start-plus-read interleaved, 15 rounds,
-/// through one harness. Load only adds wall time, so each side's fastest
-/// round is its cost with the least load in it. The hook's fastest round
-/// must stay under `HOOK_MARGIN` times the shell's.
+/// Why: #12034 AC3 requires the hook's latency to stay under the shell start
+/// it replaced, and the hook runs on every notification, so no round may
+/// block, such as by waiting out the 3 s stdin bound.
+/// What: runs the hook once untimed, then the hook and a bash start-plus-read
+/// interleaved, 15 rounds, through one harness. Load only adds wall time, so
+/// each side's fastest round is its cost with the least load in it: the
+/// hook's fastest must be under the shell's fastest. Every hook round must
+/// also be under `HOOK_ROUND_CEILING`.
 // #12510: was a strict `<` between the two medians. Both sides cost a few
-// milliseconds, so other tests sharing the CPU decided the order.
+// milliseconds, so other tests sharing the CPU decided the order. The
+// fastest-round compare removes that load, so it grants no margin; the
+// per-round ceiling catches a hook that is slow in only some rounds.
 #[test]
 fn notify_supervisor_starts_faster_than_a_shell() {
     let tmp = tempfile::tempdir().unwrap();
     let inbox = tmp.path().join("inbox");
     let payload = b"{\"session_id\":\"s\",\"cwd\":\"/w/p\",\"message\":\"m\"}";
+    // #12510: macOS scans a new executable on its first launch; keep that
+    // one-time cost out of the timed rounds.
+    hook_bin(payload, &inbox);
     let (mut bin, mut shell) = (Duration::MAX, Duration::MAX);
-    for _ in 0..15 {
-        bin = bin.min(hook_bin(payload, &inbox).1);
+    for round in 0..15 {
+        let took = hook_bin(payload, &inbox).1;
+        assert!(
+            took < HOOK_ROUND_CEILING,
+            "hook round {round} took {took:?}, over the {HOOK_ROUND_CEILING:?} ceiling"
+        );
+        bin = bin.min(took);
         let mut sh = std::process::Command::new("/bin/bash");
         sh.args(["-c", "payload=\"$(cat)\"; [ -n \"$payload\" ]"]);
         shell = shell.min(timed(sh, payload).1);
     }
     eprintln!("notify-supervisor fastest {bin:?}; bash start plus read fastest {shell:?}");
     assert!(
-        bin < shell * HOOK_MARGIN,
-        "hook's fastest run {bin:?} is not under {HOOK_MARGIN} x the shell's {shell:?}"
+        bin < shell,
+        "hook's fastest run {bin:?} is not under the shell's fastest {shell:?}"
     );
 }
 
