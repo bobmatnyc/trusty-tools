@@ -13,6 +13,7 @@
 //! Off macOS the row is not applicable and the repair does nothing.
 //! Test: `doctor_console_launchd_tests.rs`.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -119,7 +120,7 @@ pub struct JobProbe {
     pub loaded: bool,
     /// The job's pid, when it has a running process.
     pub pid: Option<u32>,
-    /// `trusty-console` resolves on `PATH`.
+    /// `trusty-console` was found on `PATH` or in the cargo bin directory.
     pub binary_present: bool,
 }
 
@@ -266,7 +267,10 @@ pub fn build_check(job: &ConsoleJob, probe: &Result<JobProbe, String>) -> Doctor
     let (status, message) = match p.state() {
         JobState::NotInstalled => (
             CheckStatus::Ok,
-            format!("{CONSOLE_BINARY} is not installed; no launchd job expected"),
+            format!(
+                "{CONSOLE_BINARY} is not installed (not on PATH or in the cargo bin \
+                 directory); no launchd job expected"
+            ),
         ),
         JobState::PlistMissing => {
             let also = if p.disabled {
@@ -472,9 +476,10 @@ pub fn repair_with(
     steps
 }
 
-/// Run `trusty-console service install`; `Err` carries its output.
-fn live_install() -> Result<(), String> {
-    let mut cmd = Command::new(CONSOLE_BINARY);
+/// Run `<binary> service install`; `Err` carries its output.
+fn live_install(binary: &Path) -> Result<(), String> {
+    // #12849: run the binary the probe found, which may not be on `PATH`.
+    let mut cmd = Command::new(binary);
     cmd.args(["service", "install"]).stdin(Stdio::null());
     let out = run_bounded(cmd, INSTALL_BUDGET)
         .map_err(|e| format!("`{CONSOLE_BINARY} service install` {e}"))?;
@@ -490,19 +495,59 @@ fn live_install() -> Result<(), String> {
     }
 }
 
+/// Where `trusty-console` is installed, or `None` when it is in neither place.
+///
+/// Why: `cargo install` writes the binary to the cargo bin directory
+/// (ADR-0043), which a launchd-started `tm` or a minimal shell does not have on
+/// `PATH`. A `PATH`-only lookup then read an installed console as "not
+/// installed", and the row hid a missing plist (#12849).
+/// What: the first `trusty-console` on `path_var`, resolved as `which` does
+/// (relative entries against `cwd`); else an executable `trusty-console` in
+/// `cargo_bin`.
+/// Test: `a_console_binary_only_in_the_cargo_bin_dir_is_found`,
+/// `a_console_binary_in_neither_place_is_reported_not_installed`.
+fn locate_console_binary(
+    path_var: Option<&OsStr>,
+    cwd: &Path,
+    cargo_bin: Option<&Path>,
+) -> Option<PathBuf> {
+    // #12849: fall back to the cargo bin directory, which `PATH` often omits.
+    which::which_in(CONSOLE_BINARY, path_var, cwd)
+        .or_else(|_| which::which_in(CONSOLE_BINARY, cargo_bin, cwd))
+        .ok()
+}
+
+/// The live job, its probe, and where `trusty-console` was found.
+struct LiveJob {
+    job: ConsoleJob,
+    probe: Result<JobProbe, String>,
+    console: Option<PathBuf>,
+}
+
 /// The job and probe for the current user, or `None` off macOS.
 ///
 /// What: `None` off macOS and in this crate's own test build, so no unit test
-/// reads the real GUI domain.
-fn live_probe(home: &Path) -> Option<(ConsoleJob, Result<JobProbe, String>)> {
+/// reads the real GUI domain. The binary is found by
+/// [`locate_console_binary`] over the live `PATH` and
+/// [`trusty_common::bin_resolve::canonical_bin_dir`].
+fn live_probe(home: &Path) -> Option<LiveJob> {
     if !cfg!(target_os = "macos") || cfg!(test) {
         return None;
     }
     let agents = super::doctor_launchd_process_type::launch_agents_dir(home);
     let job = ConsoleJob::current(&agents.path);
-    let binary_present = which::which(CONSOLE_BINARY).is_ok();
-    let probe = probe_job(&LiveLaunchctl, &job, binary_present);
-    Some((job, probe))
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let console = locate_console_binary(
+        std::env::var_os("PATH").as_deref(),
+        &cwd,
+        trusty_common::bin_resolve::canonical_bin_dir().as_deref(),
+    );
+    let probe = probe_job(&LiveLaunchctl, &job, console.is_some());
+    Some(LiveJob {
+        job,
+        probe,
+        console,
+    })
 }
 
 /// The `console_launchd` row for the current user.
@@ -513,7 +558,7 @@ fn live_probe(home: &Path) -> Option<(ConsoleJob, Result<JobProbe, String>)> {
 /// [`probe_job`] over [`LiveLaunchctl`].
 pub fn check_console_launchd(home: &Path) -> DoctorCheck {
     match live_probe(home) {
-        Some((job, probe)) => build_check(&job, &probe),
+        Some(live) => build_check(&live.job, &live.probe),
         None => DoctorCheck::new(
             CHECK_NAME,
             CheckStatus::Ok,
@@ -529,7 +574,19 @@ pub fn check_console_launchd(home: &Path) -> DoctorCheck {
 /// Test: `repair_with`'s tests; the live wiring is a thin adapter.
 pub fn repair_console_launchd(home: &Path, mode: RepairMode) -> Vec<RepairStep> {
     match live_probe(home) {
-        Some((job, probe)) => repair_with(&LiveLaunchctl, &job, &probe, &live_install, mode),
+        Some(live) => {
+            // An install is planned only when the probe found the binary.
+            let binary = live
+                .console
+                .unwrap_or_else(|| PathBuf::from(CONSOLE_BINARY));
+            repair_with(
+                &LiveLaunchctl,
+                &live.job,
+                &live.probe,
+                &|| live_install(&binary),
+                mode,
+            )
+        }
         None => Vec::new(),
     }
 }

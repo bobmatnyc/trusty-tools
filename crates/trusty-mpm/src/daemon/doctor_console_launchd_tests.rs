@@ -441,3 +441,88 @@ fn the_live_row_never_reads_launchd_in_a_test_build() {
     assert!(row.message.contains("not applicable"), "{}", row.message);
     assert!(repair_console_launchd(home.path(), RepairMode::Apply).is_empty());
 }
+
+/// A runnable stand-in `trusty-console` in `dir`; returns its path.
+fn stand_in_console(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(CONSOLE_BINARY);
+    std::fs::write(&path, "#!/bin/sh\nexit 0\n").expect("write stand-in binary");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+        .expect("make stand-in executable");
+    path
+}
+
+/// The row for a job with no plist, given whether the binary was found.
+fn row_without_plist(agents: &Path, found: Option<&PathBuf>) -> DoctorCheck {
+    let job = job_in(agents, None);
+    build_check(
+        &job,
+        &probe_job(&Script::new(false, false), &job, found.is_some()),
+    )
+}
+
+/// #12849 regression: `cargo install` puts the console in the cargo bin
+/// directory, which a launchd-started `tm` does not have on `PATH`.
+#[test]
+fn a_console_binary_only_in_the_cargo_bin_dir_is_found() {
+    let cargo_bin = tempfile::tempdir().expect("tempdir");
+    let path_dir = tempfile::tempdir().expect("tempdir");
+    let cwd = tempfile::tempdir().expect("tempdir");
+    let agents = tempfile::tempdir().expect("tempdir");
+    let installed = stand_in_console(cargo_bin.path());
+    let path_without_cargo_bin = path_dir.path().as_os_str();
+
+    let found = locate_console_binary(
+        Some(path_without_cargo_bin),
+        cwd.path(),
+        Some(cargo_bin.path()),
+    );
+    assert_eq!(found.as_ref(), Some(&installed));
+
+    // The same binary reached through PATH gives the same row.
+    let on_path = locate_console_binary(Some(cargo_bin.path().as_os_str()), cwd.path(), None);
+    assert_eq!(on_path.as_ref(), Some(&installed));
+    let via_cargo_bin = row_without_plist(agents.path(), found.as_ref());
+    let via_path = row_without_plist(agents.path(), on_path.as_ref());
+    assert_eq!(
+        via_cargo_bin.status,
+        CheckStatus::Warn,
+        "{}",
+        via_cargo_bin.message
+    );
+    assert_eq!(via_cargo_bin.status, via_path.status);
+    assert_eq!(via_cargo_bin.message, via_path.message);
+
+    // A copy on PATH still wins over the cargo bin directory.
+    let first_on_path = stand_in_console(path_dir.path());
+    let both = locate_console_binary(
+        Some(path_without_cargo_bin),
+        cwd.path(),
+        Some(cargo_bin.path()),
+    );
+    assert_eq!(both, Some(first_on_path));
+}
+
+/// #12849: a binary in neither place is reported as not installed, naming
+/// both places searched.
+#[test]
+fn a_console_binary_in_neither_place_is_reported_not_installed() {
+    let cargo_bin = tempfile::tempdir().expect("tempdir");
+    let path_dir = tempfile::tempdir().expect("tempdir");
+    let cwd = tempfile::tempdir().expect("tempdir");
+    let agents = tempfile::tempdir().expect("tempdir");
+
+    let found = locate_console_binary(
+        Some(path_dir.path().as_os_str()),
+        cwd.path(),
+        Some(cargo_bin.path()),
+    );
+    assert_eq!(found, None);
+    let row = row_without_plist(agents.path(), found.as_ref());
+    assert!(
+        row.message
+            .contains("not installed (not on PATH or in the cargo bin directory)"),
+        "{}",
+        row.message
+    );
+}
