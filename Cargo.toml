@@ -27,10 +27,11 @@ exclude = ["workers/okf-extract", "workers/summarizer-convert", "vendor/hnsw_rs"
 # `default-members` — the crates a BARE `cargo build`/`test`/`check` (no
 # `--workspace`, no `-p`, run from this root) actually targets. Everything
 # except `trusty-code-gui` (#2983 — a Tauri desktop GUI needing the pnpm/Svelte
-# UI toolchain).
+# UI toolchain) and `trusty-assistants-app` (#12453 — a Tauri window with no UI
+# toolchain, left out for the same TCC-identity and WebKit2GTK reasons).
 #
 # Why: CI already runs the workspace-wide gates with
-# `--workspace --exclude trusty-code-gui`
+# `--workspace --exclude trusty-code-gui --exclude trusty-assistants-app`
 # (`.github/workflows/ci.yml`) because this GUI needs the pnpm/Svelte UI
 # toolchain — a bare `cargo build`/`test`/`check` had no equivalent exclusion,
 # so every agent worktree (which routinely runs the bare form per this
