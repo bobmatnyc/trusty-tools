@@ -11,7 +11,8 @@
 //! #12453 M22: an `architect` proposal needs none, and the Architect routes it
 //! to trusty-code or a PM. The same key again records nothing new and says
 //! so. It never calls [`crate::handoff::handoff`] and never touches the
-//! handoff ledger.
+//! handoff ledger. #12832: its description and result tell the model to say
+//! the request is proposed and awaiting approval, never "handed off".
 //! Test: `super::tests::tools_tests::propose_handoff_writes_only_a_pending_proposal`,
 //! `super::tests::tools_tests::propose_handoff_refuses_an_unset_project_dir`,
 //! `super::tests::tools_tests::propose_handoff_to_the_architect_needs_no_project_dir`.
@@ -55,8 +56,9 @@ impl ToolExecutor for ProposeHandoffTool {
                                 which routes it to trusty-code or a PM, or straight to \
                                 trusty-code (tc, the default) or trusty-mpm (tm). This only \
                                 records a pending proposal; nothing is handed off until the \
-                                owner runs `ta approve … --yes`. Tell the user you handed it \
-                                off and did not do the work, and give the approve command.",
+                                owner runs `ta approve … --yes`. Tell the user the request \
+                                is proposed and awaiting approval, give the approve \
+                                command, and say you did not do the work.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -109,8 +111,9 @@ impl ToolExecutor for ProposeHandoffTool {
                         "approve_command": approve,
                         "note": format!(
                             "{first} The owner reviews it with `{approve}`, then sends it \
-                             with `{approve} --yes`. Tell the user you handed the request \
-                             off and did not do the work yourself."
+                             with `{approve} --yes`. Tell the user the request is \
+                             proposed and awaiting approval, give `{approve}`, and say \
+                             you did not do the work yourself."
                         ),
                     })
                     .to_string(),

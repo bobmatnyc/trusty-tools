@@ -12,7 +12,10 @@ What: three GET routes, no other method, nothing that writes (the
 - ``GET /api/docs/list?root=<id>&path=<rel>`` answers
   ``{"root", "path", "entries": [{"name", "dir", "size"}]}``;
 - ``GET /api/docs/read?root=<id>&path=<rel>`` answers the file's bytes, at
-  most ``MAX_ATTACHMENT_BYTES`` (5 MB, the attach limit; 413 over it).
+  most ``MAX_ATTACHMENT_BYTES`` (5 MB, the attach limit; 413 over it);
+- ``GET /api/docs/locate?file=<absolute path>`` answers ``{"root", "path"}``
+  for a file inside a root (``DocRoots.locate``), so ``/docs?file=`` opens
+  a manuscript an assistant named by its path (#12832).
 
 Before any of that, every docs request must name this server in ``Host``
 (``origin_guard.host_allowed``: loopback with the bound port, or an
@@ -22,7 +25,8 @@ from reading files (#12595). The page attaches a read file through its own
 attach code, which posts it to ``<prefix>/chat/attach`` like an upload. A
 refusal answers the guard's status (400 or 403) with ``{"error"}`` naming
 the relative path only.
-Test: ``test_doc_roots.RouteTests``, ``test_doc_roots.FlagTests``.
+Test: ``test_doc_roots.RouteTests``, ``test_doc_roots.FlagTests``,
+``test_doc_roots.LocateTests``.
 
 All custom prototype code will be ported to Tauri and Rust.
 """
@@ -38,7 +42,7 @@ from doc_roots import DocRootError, DocRoots
 from origin_guard import host_allowed, origin_allowed
 from workspace import MAX_ATTACHMENT_BYTES
 
-ROUTES = ("/api/docs/roots", "/api/docs/list", "/api/docs/read")
+ROUTES = ("/api/docs/roots", "/api/docs/list", "/api/docs/read", "/api/docs/locate")
 
 
 def add_args(parser: argparse.ArgumentParser) -> None:
@@ -89,6 +93,10 @@ def serve(handler: Any) -> bool:
         return True
     query = urllib.parse.parse_qs(url.query, keep_blank_values=True)
     try:
+        if url.path == "/api/docs/locate":  # #12832
+            root, rel = roots.locate(_one(query, "file"))
+            handler._json(HTTPStatus.OK, {"root": root, "path": rel})
+            return True
         root = _one(query, "root")
         rel = _one(query, "path") if "path" in query or url.path == "/api/docs/read" else ""  # list: root folder by default
         if url.path == "/api/docs/list":

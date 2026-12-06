@@ -330,7 +330,10 @@ main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--tr
     if (ids.includes(fallback)) $("doc-assistant").value = fallback;
     if (!st.roots.length) say("no document folders: start the server with --doc-root");
     const p = new URLSearchParams(location.search);
-    if (p.get("root") !== null && p.get("path")) openDoc(p.get("root"), p.get("path"));
+    if (p.get("file")) { // #12832: a manuscript an assistant named by its absolute path
+      const r = await req("/api/docs/locate?file=" + encodeURIComponent(p.get("file")));
+      if (r.ok) openDoc(r.body.root, r.body.path); else say("open failed: " + r.body.error);
+    } else if (p.get("root") !== null && p.get("path")) openDoc(p.get("root"), p.get("path"));
   })();
 })();
 </script>

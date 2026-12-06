@@ -77,6 +77,8 @@ pub(crate) use self::seed::wiring::{
 pub(crate) use self::status::status;
 // #11364: what `tm architect up|attach|restart` reuse.
 pub(crate) use self::register::register as register_architect;
+// #12839: a plain `tm` brings a stopped Architect record up through relaunch.
+pub(crate) use self::relaunch::{ArchitectFuture, resume_architect};
 pub(crate) use self::session_name::recorded_names;
 // #11821 P6b: `tm paths set` refuses a hooked session with the same markers.
 pub(crate) use self::inside_claude::refuse_command_inside_claude_code;
@@ -154,25 +156,9 @@ pub(crate) async fn run(action: FleetAction) -> anyhow::Result<()> {
             }
             Ok(())
         }
+        // #12839: one path, shared with a plain `tm` that meets the stopped Architect.
         FleetAction::Relaunch { dir, session } => {
-            // #10033: refuse inside a Claude Code session before anything is
-            // read, so a bypass of the pm-guard's text floor cannot relaunch.
-            inside_claude::refuse_inside_claude_code(|name| std::env::var_os(name))?;
-            // #9092: the flag, else the recorded name; an unreadable one refuses.
-            let names = match session.as_deref() {
-                Some(name) => SessionNames::new(name)?,
-                None => session_name::recorded_names(&home).map_err(anyhow::Error::msg)?,
-            };
-            let dir = resolve_dir(dir.as_deref(), &home)?;
-            let mut report = relaunch::relaunch(&dir, &home, &names, relaunch::LIVE)?;
-            if let Some(reg) = report.registration.take() {
-                report.steps.push(register::register(&reg).await);
-            }
-            print!("{}", report.render());
-            if report.failed() {
-                bail!("tm fleet relaunch failed; see the FAILED step above");
-            }
-            Ok(())
+            relaunch::relaunch_printed(&home, dir.as_deref(), session.as_deref()).await
         }
         // #8878 PR2a: re-bind a running Architect after presence.
         FleetAction::Bind => {

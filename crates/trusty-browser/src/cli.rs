@@ -221,8 +221,34 @@ fn serve_options(state: &Path) -> crate::broker::BrokerOptions {
     crate::broker::BrokerOptions::new(state, store())
 }
 
+/// Publish the embedded extension as `serve` starts; a failure is a warning.
+///
+/// Why: only `extension-path` and `install-service` published, so an upgraded
+/// binary kept the old published copy and the handshake reported its stale
+/// stamp; the worker never reloaded (#12851).
+/// What: runs [`crate::assets::extension_path`] before the sockets bind, so the
+/// first handshake already reports the embedded stamp. Fail-open: on error it
+/// prints a warning naming the cause, the embedded stamp and the stamp still on
+/// disk, and the broker serves on. The handshake keeps reading the on-disk stamp,
+/// the copy Chrome actually loads, so it never claims a stamp that is absent.
+/// Test: `serve_republishes_a_stale_extension_before_the_handshake`,
+/// `serve_warns_and_reports_the_on_disk_stamp_when_publish_fails` in `tests/serve_assets.rs`.
+fn publish_at_serve(state: &Path) {
+    if let Err(e) = crate::assets::extension_path(state) {
+        let embedded = crate::assets::stamp(&crate::assets::embedded());
+        let on_disk = crate::assets::published(state);
+        eprintln!(
+            "trusty-browser: warning: extension not republished: {e}; embedded stamp {embedded}, \
+             published stamp {}; run `trusty-browser extension-path` once the cause is fixed",
+            on_disk.as_deref().unwrap_or("none")
+        );
+    }
+}
+
 async fn serve(state: PathBuf) -> anyhow::Result<()> {
     let options = serve_options(&state);
+    // #12851: republish before the broker binds, so an upgrade reaches Chrome.
+    publish_at_serve(&state);
     let broker = crate::broker::Broker::start(options)?;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {

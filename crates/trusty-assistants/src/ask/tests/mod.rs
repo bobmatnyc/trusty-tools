@@ -6,6 +6,8 @@
 //! What: the shared fixtures; the tests live in the submodules.
 //! Test: this module IS the test surface.
 
+// #12831: a cited file must exist.
+mod cited_sources_tests;
 mod config_tests;
 mod engine_tests;
 // #12830: live-state answers after replayed turns.
@@ -24,6 +26,9 @@ mod slack_read_tests;
 mod thread_tests;
 mod tools_tests;
 mod turn_log_tests;
+// #12832: the writing flow: search by title, multi-word search, handoff replies.
+mod writing_tests;
+mod writing_unit_tests;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;

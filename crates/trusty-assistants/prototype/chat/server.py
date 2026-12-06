@@ -127,6 +127,7 @@ class ChatServer(ThreadingHTTPServer):
         self.assistants_dir: Optional[Path] = None  # ta homes; the delegated-tasks ledger fallback (drawer_routes)
         self.doc_roots = doc_routes.DocRoots(())  # #12595: --doc-root folders; none by default
         self.default_projects: dict[str, str] = {}  # #12617: --default-project, per assistant
+        self.registry_home: Optional[Path] = None  # #12453: home of the read-only project registry; None reads none
         self.ledger = ledger
 
     def server_close(self) -> None:
@@ -474,6 +475,7 @@ def build(argv: Optional[list[str]] = None) -> tuple[ChatServer, Optional[Path]]
     )
     srv.assistants_dir, srv.doc_roots = args.assistants_dir, doc_routes.configure(parser, args.doc_root)
     srv.default_projects = thread_routes.configure(parser, args.default_project)  # #12617
+    srv.registry_home = Path.home()  # #12453: project titles and folders (project_registry.py)
     thread_routes.check_state_dir(parser, srv.doc_roots, plan.run_dir)  # #12617: never under a root
     return srv, plan.pid_file
 

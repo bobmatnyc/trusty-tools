@@ -371,23 +371,54 @@ impl Drop for LaunchSessionGuard {
 /// route (the one `tm session resume` uses), so it keeps its id and its
 /// server, then hands it over. [`LaunchClaim::Running`] hands over the
 /// running session on its server. `handoff` `None` (the in-place start)
-/// prints one line instead. Both answer `Ok(true)`.
+/// prints one line instead. Both answer `Ok(true)`. #12839: a stopped
+/// `supervisor` record, which the daemon's resume route refuses, is brought
+/// up by `tm fleet relaunch` ([`crate::commands::fleet::resume_architect`])
+/// and answers `Ok(true)` with no handover.
 ///
 /// # Errors
 ///
-/// The resume failed (nothing was created or registered here), or the
-/// handover failed.
+/// The resume failed (nothing was created or registered here), the
+/// Architect relaunch failed, or the handover failed.
 ///
 /// Test: `a_stopped_holder_is_resumed_not_launched_10101`,
-/// `a_failed_resume_reports_and_creates_nothing_10101`.
+/// `a_failed_resume_reports_and_creates_nothing_10101`,
+/// `a_stopped_architect_record_is_relaunched_not_resumed_12839`.
 pub(crate) async fn settle_claim(
     daemon: &DaemonClient,
     claim: LaunchClaim,
     workdir: &str,
     handoff: Option<Handoff>,
 ) -> anyhow::Result<bool> {
+    let architect = crate::commands::fleet::resume_architect;
+    settle_claim_with(daemon, claim, workdir, handoff, architect).await
+}
+
+/// [`settle_claim`] with the Architect relaunch named, so a test reaches no
+/// tmux server (#12839).
+pub(crate) async fn settle_claim_with(
+    daemon: &DaemonClient,
+    claim: LaunchClaim,
+    workdir: &str,
+    handoff: Option<Handoff>,
+    architect: fn(String, String) -> crate::commands::fleet::ArchitectFuture,
+) -> anyhow::Result<bool> {
     let (name, socket) = match claim {
         LaunchClaim::Free => return Ok(false),
+        // #12839: ruling D86 — the daemon refuses to resume a `supervisor`
+        // record (`refuse_protected`); `tm fleet relaunch` starts the
+        // Architect and re-registers that same record.
+        LaunchClaim::Resume(holder)
+            if holder.kind == Some(trusty_mpm::session_manager::SessionKind::Architect) =>
+        {
+            eprintln!(
+                "tm: tmux session name {} is held by the stopped Architect record {}; starting \
+                 the Architect as `tm fleet relaunch --dir {workdir}` does",
+                holder.name, holder.id
+            );
+            architect(workdir.to_owned(), holder.name.clone()).await?;
+            return Ok(true);
+        }
         LaunchClaim::Resume(holder) => {
             eprintln!(
                 "tm: tmux session name {} is held by managed session {} ({}); resuming it \
