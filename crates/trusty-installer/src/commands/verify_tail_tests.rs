@@ -609,6 +609,9 @@ impl super::super::service_bootstrap::ServiceEnv for FakeServiceEnv {
     fn is_loaded(&self, _binary: &str) -> bool {
         false
     }
+    fn enable(&self, binary: &str) -> anyhow::Result<()> {
+        anyhow::bail!("verify_tail never enables ({binary})")
+    }
     fn bootstrap_fallback(&self, binary: &str) -> anyhow::Result<()> {
         self.fallback_calls.borrow_mut().push(binary.to_owned());
         if self.fail_fallback {

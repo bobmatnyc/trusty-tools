@@ -40,6 +40,9 @@ impl ServiceEnv for LinuxEnv {
     fn bootstrap_fallback(&self, binary: &str) -> anyhow::Result<()> {
         anyhow::bail!("linux test: no bootstrap ({binary})")
     }
+    fn enable(&self, binary: &str) -> anyhow::Result<()> {
+        anyhow::bail!("linux test: no enable ({binary})")
+    }
     fn port_guard(&self, binary: &str) -> Result<(), String> {
         Err(format!("linux test: port guard refuses {binary}"))
     }

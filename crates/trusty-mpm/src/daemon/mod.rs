@@ -61,6 +61,8 @@ mod doctor_startup_context;
 pub mod doctor_launchd_process_type;
 // #12267: a daemon plist still passing the deprecated `--addr`.
 pub mod doctor_launchd_addr_flag;
+// #12849: the trusty-console launchd job — missing, disabled or not loaded.
+pub mod doctor_console_launchd;
 // #8415: the observed priority of the RUNNING tmux server, which a plist fix
 // does not lift until the server restarts.
 mod doctor_tmux_priority;

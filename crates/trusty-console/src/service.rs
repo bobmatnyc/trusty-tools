@@ -101,6 +101,62 @@ fn serve_args() -> Vec<String> {
     vec!["serve".to_string()]
 }
 
+/// The `ProgramArguments` strings of plist XML, unescaped.
+///
+/// What: the `<string>` items of the `<array>` after `<key>ProgramArguments</key>`;
+/// `None` when the key or its array is absent or malformed.
+/// Test: `preserved_serve_args_keep_a_hand_edit_12849`.
+#[cfg(target_os = "macos")]
+fn program_arguments(xml: &str) -> Option<Vec<String>> {
+    let after = xml.split_once("<key>ProgramArguments</key>")?.1;
+    let array = after.trim_start().strip_prefix("<array>")?;
+    let mut rest = &array[..array.find("</array>")?];
+    let mut out = Vec::new();
+    while let Some(open) = rest.find("<string>") {
+        let from = open + "<string>".len();
+        let close = rest[from..].find("</string>")? + from;
+        out.push(
+            rest[from..close]
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&amp;", "&"),
+        );
+        rest = &rest[close + "</string>".len()..];
+    }
+    Some(out)
+}
+
+/// The serve arguments `service install` writes, given the plist it replaces.
+///
+/// Why (#12849): an operator's hand-set arguments (`serve --tailscale --http
+/// 127.0.0.1:7788` on the Studio) were dropped by a reinstall, which writes
+/// [`serve_args`].
+/// What: no existing plist → [`serve_args`]. Otherwise the existing
+/// `ProgramArguments` from `serve` on; when they hold no `serve`, the default.
+/// A plist whose `ProgramArguments` cannot be read is an `Err`, so a reinstall
+/// never drops arguments it could not see.
+/// Test: `preserved_serve_args_keep_a_hand_edit_12849`,
+/// `preserved_serve_args_default_without_a_plist_12849`,
+/// `preserved_serve_args_refuse_an_unreadable_plist_12849`.
+#[cfg(target_os = "macos")]
+fn preserved_serve_args(existing: Option<&str>) -> Result<Vec<String>> {
+    let Some(xml) = existing else {
+        return Ok(serve_args());
+    };
+    let args = program_arguments(xml).ok_or_else(|| {
+        anyhow::anyhow!(
+            "cannot read ProgramArguments from the existing plist, so its serve arguments \
+             would be lost; run `trusty-console service uninstall` first to write a default one"
+        )
+    })?;
+    Ok(match args.iter().position(|a| a == "serve") {
+        Some(i) => args[i..].to_vec(),
+        None => serve_args(),
+    })
+}
+
 /// Resolve the log directory for the console launchd agent.
 ///
 /// Why: align with the other trusty-* daemons (`~/.trusty-<name>/logs`).
@@ -166,8 +222,24 @@ fn launchd_config() -> Result<trusty_common::launchd::LaunchdConfig> {
 /// nothing changed, and rolls back rather than leaving the dashboard down.
 #[cfg(target_os = "macos")]
 fn service_install() -> Result<()> {
-    let cfg = launchd_config()?;
+    let mut cfg = launchd_config()?;
     let plist_path = cfg.plist_path()?;
+    // #12849: a reinstall keeps the existing plist's serve arguments.
+    let existing = match std::fs::read(&plist_path) {
+        Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| {
+            anyhow::anyhow!(
+                "{} is not an XML plist; run `trusty-console service uninstall` first",
+                plist_path.display()
+            )
+        })?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => anyhow::bail!("read {}: {e}", plist_path.display()),
+    };
+    cfg.args = preserved_serve_args(existing.as_deref())
+        .map_err(|e| anyhow::anyhow!("{}: {e}", plist_path.display()))?;
+    if existing.is_some() && cfg.args != serve_args() {
+        println!("[ok] Kept the serve arguments of the existing plist.");
+    }
     let outcome = cfg
         .install_and_activate(trusty_common::launchd_labels::legacy_labels_for(
             LAUNCHD_LABEL,
@@ -365,6 +437,76 @@ mod tests {
                 && keep_alive.contains("<key>SuccessfulExit</key>"),
             "{xml}"
         );
+    }
+
+    /// The plist a hand edit left on the Studio (#12849).
+    const HAND_EDITED: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<plist version=\"1.0\">
+<dict>
+  <key>Label</key>
+  <string>com.trusty.console</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/someone/.cargo/bin/trusty-console</string>
+    <string>serve</string>
+    <string>--tailscale</string>
+    <string>--http</string>
+    <string>127.0.0.1:7788</string>
+  </array>
+</dict>
+</plist>
+";
+
+    /// REGRESSION (#12849): a reinstall over a hand-edited plist keeps its
+    /// serve arguments, and a rendered plist round-trips through the reader.
+    /// Test: this is the test.
+    #[test]
+    fn preserved_serve_args_keep_a_hand_edit_12849() {
+        let kept = preserved_serve_args(Some(HAND_EDITED)).expect("readable");
+        assert_eq!(kept, ["serve", "--tailscale", "--http", "127.0.0.1:7788"]);
+
+        let cfg = trusty_common::launchd::LaunchdConfig {
+            label: LAUNCHD_LABEL.to_string(),
+            exe_path: std::path::PathBuf::from("/usr/local/bin/trusty-console"),
+            args: vec![
+                "serve".into(),
+                "--http".into(),
+                "127.0.0.1:7788&x<y>".into(),
+            ],
+            log_dir: std::path::PathBuf::from("/tmp/trusty-console-logs"),
+            keep_alive: LAUNCHD_KEEP_ALIVE,
+            throttle_interval: 10,
+            env_vars: Vec::new(),
+            fd_limit: None,
+            working_directory: None,
+        };
+        let xml = cfg.render_plist().expect("render");
+        assert_eq!(
+            preserved_serve_args(Some(&xml)).expect("readable"),
+            cfg.args
+        );
+    }
+
+    /// #12849: no plist, or one without `serve`, gets the default arguments.
+    /// Test: this is the test.
+    #[test]
+    fn preserved_serve_args_default_without_a_plist_12849() {
+        assert_eq!(preserved_serve_args(None).expect("default"), serve_args());
+        let wrapper = HAND_EDITED.replace("<string>serve</string>", "<string>run</string>");
+        assert_eq!(
+            preserved_serve_args(Some(&wrapper)).expect("readable"),
+            serve_args()
+        );
+    }
+
+    /// #12849: a plist whose arguments cannot be read is refused, never
+    /// overwritten with the default.
+    /// Test: this is the test.
+    #[test]
+    fn preserved_serve_args_refuse_an_unreadable_plist_12849() {
+        let no_key = HAND_EDITED.replace("ProgramArguments", "Program");
+        let err = preserved_serve_args(Some(&no_key)).expect_err("unreadable");
+        assert!(err.to_string().contains("service uninstall"), "{err}");
     }
 
     /// Cross-crate port-uniqueness contract (#2566, extended by #2573).

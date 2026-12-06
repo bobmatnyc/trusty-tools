@@ -44,6 +44,8 @@ pub(super) struct SubprocessRows {
     pub(super) maintenance_config: DoctorCheck,
     /// `launchd_process_type` (`sysctl kern.boottime`).
     pub(super) launchd_process_type: DoctorCheck,
+    /// #12849: `console_launchd` (`launchctl print-disabled`, `print`).
+    pub(super) console_launchd: DoctorCheck,
     /// `ancestor_claude_md` (`git rev-parse` through `harness_root`).
     pub(super) ancestor_claude_md: DoctorCheck,
     /// `push_guard` (`git config`, `git rev-parse`).
@@ -99,7 +101,8 @@ pub(super) async fn subprocess_rows(
         project.clone(),
     );
     let p8 = project;
-    let (h1, h2, h3, h4) = (
+    let (h1, h2, h3, h4, h5) = (
+        home.to_path_buf(),
         home.to_path_buf(),
         home.to_path_buf(),
         home.to_path_buf(),
@@ -120,6 +123,7 @@ pub(super) async fn subprocess_rows(
         scaffold,
         maintenance_config,
         launchd,
+        console_launchd,
         ancestor,
         push_guard,
         owner_config,
@@ -159,6 +163,10 @@ pub(super) async fn subprocess_rows(
         guarded("launchd_process_type", move || {
             crate::daemon::doctor_launchd_process_type::check_launchd_process_type_in(&agents_dir)
         }),
+        guarded(
+            crate::daemon::doctor_console_launchd::CHECK_NAME,
+            move || crate::daemon::doctor_console_launchd::check_console_launchd(&h5)
+        ),
         guarded("ancestor_claude_md", move || {
             check_ancestor_claude_md(
                 p6.as_deref(),
@@ -184,6 +192,7 @@ pub(super) async fn subprocess_rows(
         scaffold_tracking: scaffold,
         maintenance_config,
         launchd_process_type: launchd,
+        console_launchd,
         ancestor_claude_md: ancestor,
         push_guard,
         owner_config,

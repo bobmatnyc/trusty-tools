@@ -132,6 +132,9 @@ impl ServiceEnv for FakeServiceEnv {
             None => Ok(()),
         }
     }
+    fn enable(&self, binary: &str) -> anyhow::Result<()> {
+        anyhow::bail!("bootstrap_one never enables ({binary})")
+    }
     fn bootstrap_fallback(&self, binary: &str) -> anyhow::Result<()> {
         self.fallback_calls.borrow_mut().push(binary.to_string());
         if self.fail_fallback {

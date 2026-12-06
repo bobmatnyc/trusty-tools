@@ -53,6 +53,8 @@ pub(crate) const FIX_REPAIR_IDS: &[&str] = &[
     "stray_mcp_json",
     "launchd_secrets",
     "launchd_process_type",
+    // #12849: enables and loads the console launchd job.
+    "console_launchd",
     "claude_json_secrets",
     "notification_hook",
     "worktree_markers",
@@ -226,6 +228,12 @@ pub(crate) fn dispatch(id: &str) -> Option<RepairFn> {
                 trusty_mpm::daemon::doctor_launchd_process_type::repair::repair_launchd_process_type(
                     h, c.mode,
                 )
+            })
+        },
+        // #12849: enable, then bootstrap or install; never rewrites a plist.
+        "console_launchd" => |c| {
+            c.with_home(|h| {
+                trusty_mpm::daemon::doctor_console_launchd::repair_console_launchd(h, c.mode)
             })
         },
         "claude_json_secrets" => |c| {
