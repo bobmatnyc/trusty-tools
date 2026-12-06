@@ -9,7 +9,7 @@
 //! its own doc comment said so. Worse, the pollution that reached the live
 //! `indexes.toml` most recently did not come from trusty-search's tests at
 //! all: trusty-code's and trusty-mpm's tests call
-//! [`crate::search_index::ensure_project_indexed`], which POSTs to whatever
+//! `crate::search_index::ensure_project_indexed`, which POSTs to whatever
 //! real trusty-search daemon is discoverable. That write happens in a
 //! DIFFERENT process, so no compile-time guard anywhere in trusty-search can
 //! ever prevent it. A runtime check is the only mechanism that covers both.

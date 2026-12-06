@@ -115,7 +115,7 @@ pub fn remove_daemon_addr(app_name: &str) -> Result<()> {
 /// What: `{resolve_data_dir(app_name)}/<app_name>.sock`. It sits beside the
 /// `http_addr` file this module's other helpers own, because the question is
 /// the same one — where does this daemon answer — and there is no reason for
-/// two layouts. Deliberately NOT under [`crate::uds::scratch_socket_dir`]: the
+/// two layouts. Deliberately NOT under `crate::uds::scratch_socket_dir`: the
 /// scratch directory is for sockets a supervisor spawns and reaps
 /// (`webhook_relay`), while a resident daemon's own endpoint belongs with the
 /// rest of its persistent state, and a data-dir path is redirectable in tests
