@@ -2373,3 +2373,90 @@ fn a_failed_registry_read_mints_no_fallback_id() {
     );
     let _ = fs::remove_dir_all(&other);
 }
+
+// ── #12813 criterion 1: trusty-code adopts the index tm registered ───────────
+
+/// The `(id, root_path)` pairs a stateful fake daemon holds.
+type HeldIndexes = Arc<Mutex<Vec<(String, String)>>>;
+
+/// A fake daemon that checks a create in the real `create_index_report` order.
+///
+/// An id held at another tree gets the root-mismatch refusal, a root held
+/// under another id gets the root-collision refusal, anything else registers.
+/// `search.indexes.list` reports what it holds.
+fn held_indexes_daemon(
+    held: HeldIndexes,
+) -> impl Fn(&str, serde_json::Value) -> uds_mock::MockFuture + Send + Sync + 'static {
+    move |method, params| {
+        let mut idx = held.lock().unwrap_or_else(|e| e.into_inner());
+        let answer = if method == METHOD_INDEX_CREATE {
+            let id = params["id"].as_str().unwrap_or_default().to_string();
+            let root = params["root_path"].as_str().unwrap_or_default().to_string();
+            let same = |r: &str| crate::identifies_same_path(Path::new(r), Path::new(&root));
+            if let Some((_, at)) = idx.iter().find(|(i, _)| *i == id) {
+                if same(at) {
+                    Ok(serde_json::json!({ "id": id, "created": false, "root_path": at }))
+                } else {
+                    let msg = root_mismatch_message(&id, Path::new(at));
+                    Err(RpcError::new(CODE_CONFLICT, msg))
+                }
+            } else if let Some((owner, _)) = idx.iter().find(|(_, at)| same(at)) {
+                let msg = root_collision_message(Path::new(&root), owner);
+                Err(RpcError::new(CODE_CONFLICT, msg))
+            } else {
+                idx.push((id.clone(), root));
+                Ok(serde_json::json!({ "id": id, "created": true }))
+            }
+        } else if method == METHOD_INDEXES_LIST {
+            let list: Vec<_> = idx
+                .iter()
+                .map(|(i, r)| serde_json::json!({ "id": i, "root_path": r }))
+                .collect();
+            Ok(serde_json::json!({ "indexes": list }))
+        } else {
+            reindex_lane(method)
+        };
+        Box::pin(async move { answer })
+    }
+}
+
+/// #12813 criterion 1, tm first: trusty-code resolves the registry id tm's
+/// `search.project.ensure` registered when the basename names another tree.
+///
+/// Why: the daemon falls back to `registry_id_for_root` (`<slug>-<hash>`) for
+/// a taken basename and trusty-code cannot compute that id. trusty-code must
+/// adopt the index already serving the root, not mint its path-digest id.
+/// What: the fake daemon holds `app` at another tree and the registry id at
+/// this root. `ensure_project_indexed` must return the registry id, and the
+/// daemon must still hold two indexes.
+/// Test: this test.
+#[test]
+fn trusty_code_adopts_the_registry_id_tm_registered_for_a_taken_basename() {
+    let other = scratch_dir("12813-basename-owner");
+    fs::create_dir_all(&other).unwrap();
+    let held: HeldIndexes = Arc::new(Mutex::new(Vec::new()));
+    let seed = Arc::clone(&held);
+    let (tm_id, code_id) = with_socket_daemon(
+        "12813-tm-first",
+        "app",
+        held_indexes_daemon(Arc::clone(&held)),
+        |project| {
+            let reg = crate::RegisteredProject::new("app", "acme/app");
+            let tm_id = crate::registry_id_for_root(project, Some(&reg));
+            {
+                let mut idx = seed.lock().unwrap_or_else(|e| e.into_inner());
+                idx.push(("app".into(), other.to_string_lossy().into_owned()));
+                idx.push((tm_id.clone(), project.to_string_lossy().into_owned()));
+            }
+            (tm_id, ensure_project_indexed(project, false))
+        },
+    );
+    let held = held.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let _ = fs::remove_dir_all(&other);
+    assert_ne!(
+        tm_id, "app",
+        "the precondition: tm's id is not the basename"
+    );
+    assert_eq!(code_id, Some(tm_id), "trusty-code names tm's index");
+    assert_eq!(held.len(), 2, "no second index for the root: {held:?}");
+}
