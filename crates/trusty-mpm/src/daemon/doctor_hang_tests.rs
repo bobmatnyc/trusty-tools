@@ -16,13 +16,16 @@
 //! `run_doctor_in_a_rust_project_returns_timeout_rows_when_git_hangs_12689`,
 //! `run_doctor_produces_eighty_five_checks`, `gh_account_row_kills_a_hung_gh_12689`,
 //! `worktree_disk_row_kills_a_hung_git_12689`,
-//! `effective_remote_urls_kills_a_hung_git_12689`.
+//! `effective_remote_urls_kills_a_hung_git_12689`,
+//! `session_names_row_kills_a_hung_default_server_tmux_12689`,
+//! `session_names_row_kills_a_hung_ps_12689`.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::core::doctor::CheckStatus;
 use crate::secret_source::test_env::EnvVarGuard;
+use crate::session_manager::ManagedError;
 
 /// A `run_doctor` environment that reaches nothing on the host (#12689).
 ///
@@ -414,6 +417,133 @@ fn effective_remote_urls_kills_a_hung_git_12689() {
         &["git"],
         |dir, child| write_project_fixture(dir, false, child),
     );
+}
+
+/// The file the child's hanging stubs record their pids in.
+const PIDS_ENV: &str = "TM_12689_DOCTOR_PIDS";
+
+/// The managed record the `session_names` hang tests seed.
+const SESSION: &str = "tm-12689-default";
+
+/// #12689 regression (Fail-Open Check): one managed record on the DEFAULT
+/// tmux server, with a hanging `tmux` first on `PATH`. The `session_names`
+/// row reaches `claude_pid_on_own_server`'s no-socket arm, reads `Unknown`
+/// within the child budget, and the `tmux display-message` it started is
+/// killed before the row returns. Red on b7784a682e, where
+/// `process::tmux_target_pid_on` waited on that `tmux` through the unbounded
+/// `disclaimed_output`: the row ended only at its 8 s timer with the stub
+/// still running, and the runtime's drop waited for it.
+#[test]
+fn session_names_row_kills_a_hung_default_server_tmux_12689() {
+    if in_hung_child() {
+        return session_names_row_in_this_process();
+    }
+    run_in_hung_child(
+        "daemon::doctor::hang_tests::session_names_row_kills_a_hung_default_server_tmux_12689",
+        &["tmux"],
+        session_names_fixture,
+    );
+}
+
+/// #12689 regression (Fail-Open Check): the same with a `tmux` that answers
+/// a pane pid no process holds, so the tree walk falls back to `ps` (on Linux
+/// too, as `/proc/<pid>` is missing), and a hanging `ps`. Red on b7784a682e,
+/// where `process_name_matches` ran `ps` with `.output()` and no bound.
+#[test]
+fn session_names_row_kills_a_hung_ps_12689() {
+    if in_hung_child() {
+        return session_names_row_in_this_process();
+    }
+    run_in_hung_child(
+        "daemon::doctor::hang_tests::session_names_row_kills_a_hung_ps_12689",
+        &["ps"],
+        |dir, child| {
+            let tmux = "#!/bin/sh\necho 2147483646\n";
+            write_warm_stub(&dir.join("bin").join("tmux"), tmux);
+            session_names_fixture(dir, child);
+        },
+    );
+}
+
+/// Name the pid file to the child, and lift the host-state gate so its tmux
+/// probe spawns: the child's `$HOME` is a temp dir, and every `tmux` it can
+/// reach is a stub on `PATH`.
+fn session_names_fixture(dir: &Path, child: &mut std::process::Command) {
+    child
+        .env(PIDS_ENV, dir.join("pids"))
+        .env(crate::core::host_state_gate::ALLOW_HOST_STATE_ENV, "1");
+}
+
+/// The default-server half of `RealTmuxDriver`: `pane_claude` is the core
+/// probe, which reads the default server through the `tmux` on `PATH`.
+struct DefaultServerTmux;
+
+impl crate::session_manager::ManagedTmuxDriver for DefaultServerTmux {
+    fn create_session(&self, _n: &str, _w: &str) -> Result<(), ManagedError> {
+        Ok(())
+    }
+    fn kill_session(&self, _n: &str) -> Result<(), ManagedError> {
+        Ok(())
+    }
+    fn send_line(&self, _n: &str, _t: &str) -> Result<(), ManagedError> {
+        Ok(())
+    }
+    fn capture(&self, _n: &str, _l: usize) -> Result<String, ManagedError> {
+        Ok(String::new())
+    }
+    fn list_sessions(&self) -> Result<Vec<String>, ManagedError> {
+        Ok(vec![SESSION.to_owned()])
+    }
+    fn pane_claude(&self, name: &str) -> crate::core::process::PaneClaude {
+        crate::core::process::pane_claude(name)
+    }
+}
+
+/// The child's half: run the `session_names` row as `run_doctor` does, over
+/// one managed default-server record, and require that it is `Unknown`
+/// within [`crate::core::doctor_bounded::CHILD_BUDGET`], that no stub it
+/// started is still running when it returns, and that the runtime drops
+/// at once.
+fn session_names_row_in_this_process() {
+    use crate::core::doctor_bounded::{CHILD_BUDGET, bounded};
+    let pids = std::env::var_os(PIDS_ENV).map(std::path::PathBuf::from);
+    let pids = pids.expect("pid file");
+    // #6542: the first resolution starts this process's private default
+    // server (through the stub); its cost stays out of what is timed.
+    let _ = crate::core::tmux::resolve_tmux_binary();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let (row, took) = runtime.block_on(async {
+        let dir = crate::test_support::hermetic_temp_dir();
+        let tmux = std::sync::Arc::new(DefaultServerTmux);
+        let mgr = crate::session_manager::SessionManager::new(dir.path(), tmux)
+            .await
+            .expect("manager");
+        let record = crate::session_manager::tests::make_active_test_record(SESSION, "t", "/tmp");
+        assert!(
+            record.tmux_socket.is_none(),
+            "the record must be on the default server"
+        );
+        mgr.store.write().await.upsert(record).await.expect("seed");
+        let started = Instant::now();
+        let check = super::doctor_session_names::check_session_names(&mgr);
+        let row = bounded("session_names", check).await;
+        (row, started.elapsed())
+    });
+    // Read before the drop: a task still waiting on its child would hold it.
+    let left = surviving_pids(&pids);
+    let dropping = Instant::now();
+    drop(runtime);
+    let shutdown = dropping.elapsed();
+    assert!(took < CHILD_BUDGET, "took {took:?}: {}", row.message);
+    assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+    assert!(
+        left.is_empty(),
+        "the row returned with its stub running: {left:?}"
+    );
+    assert!(shutdown < Duration::from_secs(2), "shutdown {shutdown:?}");
 }
 
 /// Drive `row` to completion on a fresh multi-thread runtime.

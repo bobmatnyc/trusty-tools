@@ -6,11 +6,12 @@
 //! the child running after the row answered.
 //! What: [`doctor_reachable_files_spawn_only_through_bounded_proc`] reads every
 //! production `src/daemon/doctor*.rs` file and the core files the #12689 trace
-//! found a doctor row spawning from, skips comments and inline
-//! `#[cfg(test)] mod … {}` blocks, and fails on any raw runner call not in
-//! [`ALLOWED`]. A bounded spawn goes through
+//! found a doctor row spawning from, skips comments, inline
+//! `#[cfg(test)] mod … {}` blocks and a runner's own `fn` line, and fails on
+//! any raw runner call not in [`ALLOWED`]. A bounded spawn goes through
 //! `crate::core::bounded_proc::run_bounded` or one of its wrappers.
-//! Test: `doctor_reachable_files_spawn_only_through_bounded_proc`.
+//! Test: `doctor_reachable_files_spawn_only_through_bounded_proc`,
+//! `the_spawn_scan_skips_test_modules_and_comments`.
 
 use std::path::{Path, PathBuf};
 
@@ -19,8 +20,17 @@ const RAW_RUNNERS: &[&str] = &[
     ".output()",
     ".status()",
     ".spawn()",
+    ".wait_with_output()",
     ".output_blocking()",
     ".nonempty_stdout_blocking()",
+    // #12689: the unbounded tmux runners in `core::tmux`, and the spawn they
+    // share; `session_names` reached them through `core::process`.
+    "run_tmux(",
+    "run_tmux_on(",
+    "run_tmux_with_bin(",
+    "run_tmux_argv(",
+    "run_tmux_argv_with_bin(",
+    "disclaimed_output(",
 ];
 
 /// Files outside `src/daemon/doctor*.rs` that a doctor row spawns from.
@@ -36,15 +46,97 @@ const TRACED: &[&str] = &[
     "src/session_manager/worktree_registry.rs",
     "src/session_manager/worktree_safety.rs",
     "src/session_manager/worktree_reclaim_gh.rs",
+    // #12689: the `session_names` default-server probe (`pane_claude`,
+    // `find_claude_pid_in_tmux`) and the registry read after it. The rest of
+    // `spawn_disclaim` is reached only through `disclaimed_output(`, which
+    // [`RAW_RUNNERS`] flags at each call site.
+    "src/core/process.rs",
+    "src/core/tmux.rs",
+    "src/core/spawn_disclaim/timeout.rs",
+    "src/session_manager/real_tmux.rs",
 ];
 
-/// `(file, text on the line, reason)`: a raw runner no doctor row reaches.
-const ALLOWED: &[(&str, &str, &str)] = &[(
-    "src/core/issue_audit_gh.rs",
-    "bind(cmd, gh_env).output_blocking()",
-    "`run` serves the `tm issue audit` CLI; the doctor row calls the bounded \
-     `list_open_issues_within`",
-)];
+/// Why `core::tmux`'s own unbounded runners are allowed (#12689).
+const TMUX_RUNNER: &str = "the unbounded tmux runner itself; the doctor's tmux reads \
+     (`process::tmux_target_pid_on`, `doctor_tmux_options`) are bounded";
+
+/// Why session creation's tmux calls are allowed (#12689).
+const TMUX_CREATE: &str = "session creation (`create_managed_session_inner`, \
+     `ensure_server_up`, the scrollback options and their probes); no doctor row creates a session";
+
+/// `(file, trimmed line, reason)`: a raw runner no doctor row reaches. The
+/// whole trimmed line must match, so the entry allows that line and no other.
+const ALLOWED: &[(&str, &str, &str)] = &[
+    (
+        "src/core/issue_audit_gh.rs",
+        "let out = bind(cmd, gh_env).output_blocking()?.ok()?;",
+        "`run` serves the `tm issue audit` CLI; the doctor row calls the bounded \
+         `list_open_issues_within`",
+    ),
+    (
+        "src/core/tmux.rs",
+        "run_tmux_on(tmux_bin, None, cmd)",
+        TMUX_RUNNER,
+    ),
+    (
+        "src/core/tmux.rs",
+        "crate::core::spawn_disclaim::disclaimed_output(tmux_bin, &argv)",
+        TMUX_RUNNER,
+    ),
+    (
+        "src/core/tmux.rs",
+        "run_tmux_with_bin(&resolve_tmux_binary_or_bare(), cmd)",
+        TMUX_RUNNER,
+    ),
+    (
+        "src/core/tmux.rs",
+        "crate::core::spawn_disclaim::disclaimed_output(tmux_bin, args)",
+        TMUX_RUNNER,
+    ),
+    (
+        "src/core/tmux.rs",
+        "run_tmux_argv_with_bin(&resolve_tmux_binary_or_bare(), args)",
+        TMUX_RUNNER,
+    ),
+    (
+        "src/core/tmux.rs",
+        "let chained = run_tmux_argv_with_bin(bin, &chained_argv)?;",
+        TMUX_CREATE,
+    ),
+    (
+        "src/core/tmux.rs",
+        "run_tmux_on(bin, server, new_session)?",
+        TMUX_CREATE,
+    ),
+    (
+        "src/core/tmux.rs",
+        "match run_tmux_on(bin, server, &TmuxCommand::StartServer) {",
+        TMUX_CREATE,
+    ),
+    (
+        "src/core/tmux.rs",
+        "match run_tmux_on(bin, server, cmd) {",
+        TMUX_CREATE,
+    ),
+    // `probe_history_limit` and `probe_alternate_screen`.
+    ("src/core/tmux.rs", "match run_tmux_on(", TMUX_CREATE),
+    // `send_line`: the literal send, then the Enter.
+    (
+        "src/core/tmux.rs",
+        "let literal_output = run_tmux_on(",
+        "`send_line` types into a pane; no doctor row sends keys",
+    ),
+    (
+        "src/core/tmux.rs",
+        "run_tmux_on(",
+        "`send_line` types into a pane; no doctor row sends keys",
+    ),
+    (
+        "src/session_manager/real_tmux.rs",
+        "None => crate::core::tmux::run_tmux(&cmd),",
+        "`rename_session`; no doctor row renames a session",
+    ),
+];
 
 /// Every file the scan reads: the production doctor files, then [`TRACED`].
 fn scanned_files(crate_root: &Path) -> Vec<PathBuf> {
@@ -61,6 +153,14 @@ fn scanned_files(crate_root: &Path) -> Vec<PathBuf> {
     files.sort();
     files.extend(TRACED.iter().map(|rel| crate_root.join(rel)));
     files
+}
+
+/// Whether `line` calls a [`RAW_RUNNERS`] shape. A runner's own `fn` line
+/// declares it and is not a call (#12689).
+fn calls_raw_runner(line: &str) -> bool {
+    RAW_RUNNERS
+        .iter()
+        .any(|r| line.contains(r) && !line.contains(&format!("fn {r}")))
 }
 
 /// The `(line number, line)` pairs of `source` outside comments and inline
@@ -91,7 +191,8 @@ fn production_lines(source: &str) -> Vec<(usize, &str)> {
 /// #12689 regression: a raw runner in a doctor-reachable file fails here.
 /// Red on 2b35f89176: `git_origin.rs` ran `git remote get-url` with
 /// `.output()`, and `gh_account.rs` ran `gh` through `output_blocking` on a
-/// thread that could not kill it.
+/// thread that could not kill it. Red on b7784a682e: `process.rs` ran `ps`
+/// with `.output()` and `tmux` through `run_tmux_argv_with_bin`.
 #[test]
 fn doctor_reachable_files_spawn_only_through_bounded_proc() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -105,10 +206,10 @@ fn doctor_reachable_files_spawn_only_through_bounded_proc() {
         let source = std::fs::read_to_string(&file)
             .unwrap_or_else(|e| panic!("{rel} is on the scan list but unreadable: {e}"));
         for (n, line) in production_lines(&source) {
-            let raw = RAW_RUNNERS.iter().any(|r| line.contains(r));
+            let raw = calls_raw_runner(line);
             let allowed = ALLOWED
                 .iter()
-                .any(|(f, text, _)| *f == rel && line.contains(text));
+                .any(|(f, text, _)| *f == rel && line.trim() == *text);
             if raw && !allowed {
                 found.push(format!("{rel}:{n}: {}", line.trim()));
             }
@@ -123,15 +224,17 @@ fn doctor_reachable_files_spawn_only_through_bounded_proc() {
 }
 
 /// The scan itself: a raw runner is found, and one inside an inline test
-/// module or a comment is not, so the test above can fail.
+/// module, a comment or a runner's own `fn` line is not, so the test above
+/// can fail.
 #[test]
 fn the_spawn_scan_skips_test_modules_and_comments() {
     let source = "fn a() {\n    cmd.output();\n}\n// cmd.status()\n\
-                  #[cfg(test)]\nmod tests {\n    cmd.spawn();\n}\nfn b() { x.status() }\n";
+                  #[cfg(test)]\nmod tests {\n    cmd.spawn();\n}\nfn b() { x.status() }\n\
+                  pub fn run_tmux_on(\n    run_tmux_on(\n";
     let hits: Vec<usize> = production_lines(source)
         .into_iter()
-        .filter(|(_, l)| RAW_RUNNERS.iter().any(|r| l.contains(r)))
+        .filter(|(_, l)| calls_raw_runner(l))
         .map(|(n, _)| n)
         .collect();
-    assert_eq!(hits, vec![2, 9]);
+    assert_eq!(hits, vec![2, 9, 11]);
 }
