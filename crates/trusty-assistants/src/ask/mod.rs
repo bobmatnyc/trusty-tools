@@ -28,6 +28,8 @@
 //! - `recall_concepts` — the concept groups that let recall match a
 //!   paraphrase (#12453 M2).
 //! - `error` — [`AskError`].
+//! - `live_state` — tool-call logging and the check that a claimed id or
+//!   title came from this turn's tool results (#12830).
 //! - `request_usage` — the per-request usage log, `TA_ASK_USAGE_LOG` (#12518).
 //! - `threads` — [`ThreadStore`], origin-labelled threads, one file each
 //!   (#12453 M23).
@@ -39,6 +41,8 @@ pub mod config;
 // #11650: slice 3b, the per-instance daemon and the `ta ask` client.
 pub mod daemon;
 pub mod error;
+// #12830: tool-call logging and the live-state answer check.
+pub mod live_state;
 // #12453: per-instance `[mcp]` scope for the ask engine.
 pub mod mcp_scope;
 pub mod okg_search;
@@ -382,9 +386,11 @@ impl AskEngine {
                 "ask: older turns left out of the replay window",
             );
         }
-        let answer = self
+        let (answer, calls) = self
             .run_turns(&system, window, question, &project_root, limits, cancel)
             .await?;
+        // #12830: an id or title no tool returned this turn is marked unverified.
+        let answer = live_state::guard_answer(&answer, &calls, &[question, &instructions]);
         log.append(&TurnRecord::now(question, &answer))?;
         Ok(answer)
     }
@@ -428,7 +434,9 @@ impl AskEngine {
             .run_turns(&system, window, &text, project_root, limits, cancel)
             .await
         {
-            Ok(answer) => {
+            Ok((answer, calls)) => {
+                // #12830: as in a plain ask.
+                let answer = live_state::guard_answer(&answer, &calls, &[&text, instructions]);
                 open.done(&answer)?;
                 Ok(answer)
             }
@@ -442,7 +450,10 @@ impl AskEngine {
     }
 
     /// Run the loop over `window` and `question` under `system`; the trimmed,
-    /// non-empty answer or the error. Writes no log.
+    /// non-empty answer and this turn's tool calls, or the error. Writes no
+    /// log. #12830: every tool is wrapped by [`live_state::logged`], so each
+    /// call is logged and one line gives the turn's call count.
+    /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`.
     async fn run_turns(
         &self,
         system: &str,
@@ -451,7 +462,7 @@ impl AskEngine {
         project_root: &Path,
         limits: AskLimits,
         cancel: Arc<AtomicBool>,
-    ) -> Result<String, AskError> {
+    ) -> Result<(String, Vec<live_state::ToolCallRecord>), AskError> {
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
         let mcp = self.mcp_tools(project_root).await;
@@ -475,17 +486,21 @@ impl AskEngine {
             model: limits.model,
             ..AgentLoopConfig::default()
         };
-        let agent = AgentLoop::new(loop_config, Arc::clone(&self.llm), Arc::new(tools.registry))
+        let (registry, calls) = live_state::logged(tools.registry);
+        let agent = AgentLoop::new(loop_config, Arc::clone(&self.llm), Arc::new(registry))
             .with_cancel_flag(cancel)
             // #12453 M22: the same thread id an Architect handoff carries.
             .with_session_id(crate::handoff::architect::ask_thread_id(self.home.id()));
         let output = agent.run_with_transcript(&mut transcript, question).await?;
+        let calls = calls.snapshot();
+        // #12830: a run shows whether any tool was used, zero included.
+        tracing::info!("ask: tool calls={}", calls.len());
 
         let answer = output.content.trim();
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }
-        Ok(answer.to_string())
+        Ok((answer.to_string(), calls))
     }
 
     /// The project root `config.toml` names, read for [`AskEngine::start_mcp`].
@@ -580,6 +595,8 @@ pub fn ask_log_line(
 /// The system prompt: the instance's instructions, then a note naming its
 /// primary OKG and the read-only tool scope. #12453 M22: it steers coding
 /// requests to the Architect and has the reply say the work was handed off.
+/// #12830: it says replayed turns are not live state and a live-state answer
+/// needs a tool call in this turn.
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
 /// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`.
 pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
@@ -592,7 +609,10 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
          Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
          reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
-         the call, tell the user you handed the request off and did not do the work yourself.\n",
+         the call, tell the user you handed the request off and did not do the work yourself.\n\
+         Earlier turns are a record of what was said then, not current state. To report anything \
+         a tool reads (tasks, messages, files, calendars), call that tool in this turn and quote \
+         only what it returns; if you cannot call it, say you cannot read live state.\n",
         instructions = instructions.trim_end(),
         okg = home.okg_dir().display(),
         index = own_index_id(id),

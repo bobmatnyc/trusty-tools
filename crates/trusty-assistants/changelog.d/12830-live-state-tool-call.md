@@ -1,0 +1,3 @@
+Fixed
+
+- `ta ask` no longer passes a stale or invented task id or title off as live state after replayed turns (#12830). An id or title the answer labels as one ("ID is …", `title is "…"`) that no successful tool call in that turn returned, and that the question and instructions do not contain, is replaced with `[unverified]`, and the answer says it cannot read live state for it. The system prompt now says replayed turns are a record, not current state, and that a live-state answer needs a tool call in the same turn. The ask daemon logs each tool call as `ask: tool call name=… server=… result=ok|error`, plus one `ask: tool calls=N` line per turn.

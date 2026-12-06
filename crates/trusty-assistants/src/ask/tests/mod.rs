@@ -8,6 +8,8 @@
 
 mod config_tests;
 mod engine_tests;
+// #12830: live-state answers after replayed turns.
+mod live_state_tests;
 // #12453: the instance's `[mcp]` table in an ask.
 mod mcp_scope_tests;
 // #12655: MCP startup before the first model request.
