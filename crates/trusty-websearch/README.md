@@ -1,14 +1,14 @@
 # trusty-websearch
 
-A library for web search and page fetch, ported from Belluxx/sharp-search; it runs no daemon and is not published.
+A library for web search and page fetch, ported from Belluxx/sharp-search; it runs no daemon.
 
 Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
 
 Web search and page fetch as a Rust library, ported from
 Belluxx/sharp-search 1.1.1 on GitHub
 (commit ba28252, MIT). The upstream copyright and permission notice is kept in
-`LICENSE-sharp-search`. The library runs no daemon, opens no listening socket
-and is not published. Tracking issue: #12413.
+`LICENSE-sharp-search`. The library runs no daemon and opens no listening socket.
+Tracking issue: #12413.
 
 ```rust
 let results = trusty_websearch::search("rust tokio spawn_blocking", Some(8)).await?;

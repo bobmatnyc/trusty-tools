@@ -81,6 +81,8 @@ pub mod turn_log;
 pub mod writing;
 // #12453: read-only live web search, key by reference.
 pub mod web_search;
+// #12453: the default, keyless web search provider (trusty-websearch).
+pub mod web_search_internal;
 
 #[cfg(test)]
 mod tests;

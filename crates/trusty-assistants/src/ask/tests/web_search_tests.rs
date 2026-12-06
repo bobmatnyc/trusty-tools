@@ -1,22 +1,31 @@
 //! `web_search` against a loopback stub (#12453). No live request is made.
 //!
-//! Why: the tool must answer exactly "no search key is set" without a request
-//! when no key exists, map a provider reply to cited results, turn every
-//! failure into a plain error, and never show the key.
+//! Why: Brave used alone must answer exactly "no search key is set" without a
+//! request when no key exists; the registered pick must use the internal
+//! provider without a Brave key and Brave with one; every provider must map
+//! its reply to cited results, turn every failure into a plain error, and
+//! never show the key.
 //! What: an axum stub records each request's token header and query string
-//! and replies with a fixed status and body.
+//! and replies with a fixed status and body; the internal provider runs over
+//! a scripted search function instead of trusty-websearch's live engines.
 //! Test: this module IS the test surface.
 
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
+use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolResult};
 use trusty_common::credentials::Secret;
 use trusty_common::credentials::test_sandbox::CredentialSandbox;
+use trusty_websearch::{EngineFailure, SearchError};
 
+use super::{empty_servers, instance, tool_names};
+use crate::ask::tools::build_registry;
 use crate::ask::web_search::{
-    BraveSearch, KeySource, MAX_BODY_BYTES, NO_SEARCH_KEY, WebSearchTool, resolve_brave_key,
+    BraveSearch, KeySource, MAX_BODY_BYTES, NO_SEARCH_KEY, PickedSearch, WEB_SEARCH_TOOL_NAME,
+    WebSearchTool, resolve_brave_key,
 };
+use crate::ask::web_search_internal::{InternalProvider, SearchFn};
 use crate::channels::credentials::test_env::EnvVarGuard;
 
 /// A key value that must never reach a result.
@@ -237,4 +246,156 @@ async fn a_failed_or_malformed_response_is_an_error_without_the_key() {
     };
     assert!(message.contains("request failed"), "{message}");
     assert!(!message.contains(KEY), "the key is not in the error");
+}
+
+/// `(query, n)` per search the scripted internal provider ran.
+type Asked = Arc<Mutex<Vec<(String, usize)>>>;
+
+/// One trusty-websearch result at `rank`, title padded with spaces.
+fn ranked(rank: usize, snippet: &str) -> trusty_websearch::SearchResult {
+    trusty_websearch::SearchResult {
+        rank,
+        title: format!("  Internal {rank} "),
+        url: format!("https://example.org/{rank}"),
+        snippet: snippet.to_string(),
+        date: None,
+        engines: vec!["duckduckgo"],
+    }
+}
+
+/// An internal provider whose every search replies `reply` and logs the call.
+fn internal(
+    reply: Result<Vec<trusty_websearch::SearchResult>, SearchError>,
+) -> (InternalProvider, Asked) {
+    let asked: Asked = Arc::default();
+    let log = asked.clone();
+    let search: SearchFn = Arc::new(move |query: String, n: usize| {
+        log.lock().unwrap().push((query, n));
+        let reply = reply.clone();
+        Box::pin(async move { reply })
+    });
+    (InternalProvider::with(search), asked)
+}
+
+/// Ranked results become cited hits: title trimmed, snippet cut to 300
+/// characters, at most `count` (capped at 5) hits.
+#[tokio::test]
+async fn internal_results_map_to_cited_hits() {
+    let long = "a".repeat(600);
+    let hits = (1..=7).map(|i| ranked(i, &long)).collect();
+    let (provider, asked) = internal(Ok(hits));
+    let out = WebSearchTool::new(Arc::new(provider))
+        .execute(json!({ "query": "rust book", "count": 9 }))
+        .await;
+    let ToolResult::Success { text, .. } = out else {
+        panic!("expected results, got {out:?}");
+    };
+    assert!(text.contains("[1] Internal 1\n"), "{text}");
+    assert!(text.contains("https://example.org/1"), "{text}");
+    assert!(text.contains(&"a".repeat(300)), "{text}");
+    assert!(
+        !text.contains(&"a".repeat(301)),
+        "snippet cut to 300: {text}"
+    );
+    assert!(text.contains("[5] "), "{text}");
+    assert!(!text.contains("[6] "), "count is capped at 5: {text}");
+    assert_eq!(*asked.lock().unwrap(), [("rust book".to_string(), 5)]);
+}
+
+/// Every internal failure is a plain error result, a panic included; a
+/// search with no results is the "no web results" answer.
+#[tokio::test]
+async fn internal_errors_are_plain_tool_errors() {
+    let all_failed = SearchError::AllFailed(vec![EngineFailure {
+        engine: "yahoo",
+        reason: "HTTP 403".into(),
+    }]);
+    for (reply, expected) in [
+        (all_failed, "yahoo: HTTP 403"),
+        (SearchError::EmptyQuery, "The query is empty"),
+    ] {
+        let (provider, _) = internal(Err(reply));
+        let out = WebSearchTool::new(Arc::new(provider))
+            .execute(json!({ "query": "rust" }))
+            .await;
+        let ToolResult::Error { message, .. } = out else {
+            panic!("{expected}: expected an error, got {out:?}");
+        };
+        assert!(message.starts_with("web search failed: "), "{message}");
+        assert!(message.contains(expected), "{message}");
+    }
+
+    let (provider, _) = internal(Err(SearchError::NoResults { failed: vec![] }));
+    let out = WebSearchTool::new(Arc::new(provider))
+        .execute(json!({ "query": "rust" }))
+        .await;
+    assert!(
+        matches!(&out, ToolResult::Success { text, .. } if text == "no web results for `rust`"),
+        "{out:?}"
+    );
+
+    let panics: SearchFn = Arc::new(|_query: String, n: usize| {
+        Box::pin(async move {
+            assert_eq!(n, 0, "a scripted library panic");
+            Ok(Vec::new())
+        })
+    });
+    let out = WebSearchTool::new(Arc::new(InternalProvider::with(panics)))
+        .execute(json!({ "query": "rust" }))
+        .await;
+    let ToolResult::Error { message, .. } = out else {
+        panic!("expected an error, got {out:?}");
+    };
+    assert!(message.contains("stopped unexpectedly"), "{message}");
+}
+
+/// The registered pick resolves `brave` at each call: absent in a sandbox, so
+/// the internal provider answers and Brave gets no request; then the env
+/// tier's `BRAVE_API_KEY`, so Brave answers and the internal one is not asked.
+#[tokio::test]
+#[serial_test::serial]
+async fn the_pick_is_internal_without_a_brave_key_and_brave_with_one() {
+    let _sandbox = CredentialSandbox::enter();
+    let (url, calls) = stub(200, brave_body(1), Delivery::Whole).await;
+    let (provider, asked) = internal(Ok(vec![ranked(1, "from the internal search")]));
+    let picked = PickedSearch::with(
+        BraveSearch::with(&url, Arc::new(resolve_brave_key)),
+        Arc::new(provider),
+    );
+    let search = WebSearchTool::new(Arc::new(picked));
+
+    let out = search.execute(json!({ "query": "rust" })).await;
+    let ToolResult::Success { text, .. } = out else {
+        panic!("expected internal results, got {out:?}");
+    };
+    assert!(text.contains("https://example.org/1"), "{text}");
+    assert_ne!(text, NO_SEARCH_KEY);
+    assert!(calls.lock().unwrap().is_empty(), "no Brave request");
+    assert_eq!(asked.lock().unwrap().len(), 1);
+
+    let _key = EnvVarGuard::set("BRAVE_API_KEY", KEY);
+    let out = search.execute(json!({ "query": "rust" })).await;
+    let ToolResult::Success { text, .. } = out else {
+        panic!("expected Brave results, got {out:?}");
+    };
+    assert!(text.contains("https://example.com/1"), "{text}");
+    assert!(!text.contains(KEY), "the key is not in the result");
+    assert_eq!(calls.lock().unwrap()[0].0.as_deref(), Some(KEY));
+    assert_eq!(asked.lock().unwrap().len(), 1, "internal not asked");
+}
+
+/// With no credential at all the ask registry still offers `web_search`.
+#[tokio::test]
+#[serial_test::serial]
+async fn the_tool_registers_without_a_key() {
+    let _sandbox = CredentialSandbox::enter();
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let set = McpToolSet::load_at(&empty_servers(&tmp), home.path()).await;
+    let tools = build_registry(&home, &set);
+    assert!(
+        tool_names(&tools.registry).contains(&WEB_SEARCH_TOOL_NAME.to_string()),
+        "{:?}",
+        tool_names(&tools.registry)
+    );
 }

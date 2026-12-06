@@ -1,17 +1,20 @@
 //! `web_search`: a read-only live web search on the ask path (#12453).
 //!
 //! Why: an assistant should answer a simple lookup ("when does the store
-//! open", "who won last night") without a research mode. The provider and its
-//! key are the owner's choice; until a key exists the tool says so and does
-//! nothing else.
+//! open", "who won last night") without a research mode. By owner ruling the
+//! default is the internal trusty-websearch library, which needs no key; an
+//! owner with a paid Brave key gets Brave instead.
 //! What: [`WebSearchTool`] takes `query` and an optional `count` (at most
 //! [`MAX_COUNT`]) and asks a [`SearchProvider`] for titles, URLs and snippets.
-//! [`BraveSearch`] is the one provider: it resolves the `brave` credential by
-//! reference through the credential authority at call time, and with no key
-//! returns [`NoSearchKey`] before any request. The HTTP call has a
-//! [`TIMEOUT`], a [`MAX_BODY_BYTES`] cap and no redirects; any network,
-//! status (3xx included) or parse failure is a plain error result. The key is sent only as a sensitive
-//! header and is scrubbed from every error message.
+//! [`PickedSearch`], the registered provider, picks at each call: Brave when
+//! the `brave` credential resolves, else the internal provider
+//! ([`super::web_search_internal::InternalProvider`]). [`BraveSearch`]
+//! resolves the `brave` credential by reference through the credential
+//! authority at call time; used alone with no key it returns [`NoSearchKey`]
+//! before any request. The HTTP call has a [`TIMEOUT`], a [`MAX_BODY_BYTES`]
+//! cap and no redirects; any network, status (3xx included) or parse failure
+//! is a plain error result. The key is sent only as a sensitive header and is
+//! scrubbed from every error message.
 //! Test: `super::tests::web_search_tests` — the whole module.
 
 use std::sync::Arc;
@@ -25,6 +28,7 @@ use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolResult};
 use trusty_common::credentials::{CredentialRef, Principal, Scope, Secret, ServiceId, authority};
 
+use super::web_search_internal::InternalProvider;
 use crate::tools::traits::{SearchProvider, SearchResult};
 
 /// The tool's registered name.
@@ -46,7 +50,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
 
 /// Characters kept from one snippet.
-const MAX_SNIPPET_CHARS: usize = 300;
+pub(crate) const MAX_SNIPPET_CHARS: usize = 300;
 
 /// Brave Search's web endpoint.
 const BRAVE_ENDPOINT: &str = "https://api.search.brave.com/res/v1/web/search";
@@ -99,6 +103,25 @@ impl BraveSearch {
             endpoint: endpoint.into(),
             key,
         }
+    }
+
+    /// The key, if one resolves now and is not empty.
+    fn resolve_key(&self) -> Option<Secret<String>> {
+        (self.key)().filter(|key| !key.expose().is_empty())
+    }
+
+    /// A search with `key`, every error scrubbed of it.
+    async fn search_keyed(
+        &self,
+        key: &Secret<String>,
+        query: &str,
+        n: usize,
+    ) -> anyhow::Result<Vec<SearchResult>> {
+        let key = key.expose();
+        // Belt and braces: no error text may carry the key.
+        self.fetch(key, query, n)
+            .await
+            .map_err(|e| anyhow!("{}", e.to_string().replace(key.as_str(), "[redacted]")))
     }
 
     /// One request with `key`; errors may name anything but the key.
@@ -161,17 +184,52 @@ impl BraveSearch {
 #[async_trait]
 impl SearchProvider for BraveSearch {
     async fn search(&self, query: &str, n: usize) -> anyhow::Result<Vec<SearchResult>> {
-        let Some(key) = (self.key)() else {
+        let Some(key) = self.resolve_key() else {
             return Err(NoSearchKey.into());
         };
-        let key = key.expose();
-        if key.is_empty() {
-            return Err(NoSearchKey.into());
+        self.search_keyed(&key, query, n).await
+    }
+}
+
+/// The registered provider: Brave when a Brave key resolves, else internal.
+/// Test: `super::tests::web_search_tests::the_pick_is_internal_without_a_brave_key_and_brave_with_one`.
+pub struct PickedSearch {
+    brave: BraveSearch,
+    keyless: Arc<dyn SearchProvider>,
+}
+
+impl Default for PickedSearch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PickedSearch {
+    /// The production pick: [`BraveSearch::new`] and
+    /// [`InternalProvider::new`]. Resolves nothing until a search runs.
+    pub fn new() -> Self {
+        Self::with(BraveSearch::new(), Arc::new(InternalProvider::new()))
+    }
+
+    /// A pick between `brave` and the keyless provider `keyless`.
+    pub fn with(brave: BraveSearch, keyless: Arc<dyn SearchProvider>) -> Self {
+        Self { brave, keyless }
+    }
+}
+
+#[async_trait]
+impl SearchProvider for PickedSearch {
+    /// Why: the owner's default is the internal search; a paid Brave key is
+    /// the owner's opt-in, read at each call so adding or removing it needs
+    /// no restart.
+    /// What: resolves the Brave key once; with a non-empty key runs Brave with
+    /// it, otherwise the internal provider. No fallback between them.
+    /// Test: `super::tests::web_search_tests::the_pick_is_internal_without_a_brave_key_and_brave_with_one`.
+    async fn search(&self, query: &str, n: usize) -> anyhow::Result<Vec<SearchResult>> {
+        match self.brave.resolve_key() {
+            Some(key) => self.brave.search_keyed(&key, query, n).await,
+            None => self.keyless.search(query, n).await,
         }
-        // Belt and braces: no error text may carry the key.
-        self.fetch(key, query, n)
-            .await
-            .map_err(|e| anyhow!("{}", e.to_string().replace(key.as_str(), "[redacted]")))
     }
 }
 
@@ -230,9 +288,9 @@ impl WebSearchTool {
         Self { provider }
     }
 
-    /// The production tool: [`BraveSearch::new`].
-    pub fn brave() -> Self {
-        Self::new(Arc::new(BraveSearch::new()))
+    /// The production tool: [`PickedSearch::new`]. Needs no key to register.
+    pub fn picked() -> Self {
+        Self::new(Arc::new(PickedSearch::new()))
     }
 }
 
