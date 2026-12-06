@@ -15,11 +15,12 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only
   is refused, never skipped, and so is a tutorial with no step to run on
   --platform. The run stops at the first step that exits non-zero, that ends
   the shell, or that outlives --step-timeout.
-  Environment: a fresh root from mkdtemp under ~/.tutorial-sandbox (the
-  password-database home). Not under /tmp or /var/folders: tm refuses to
-  persist a hook command for a binary under a system temp root
-  (is_ephemeral_build_path, crates/trusty-common/src/bin_resolve.rs), so a tm
-  installed by a step under /tmp would not behave as installed. The session
+  Environment: a fresh root ~/.tsb/t.XXXXXXXX from mkdtemp (~ is the password-database
+  home), HOME <root>/h: short, so the longest daemon socket under HOME fits sun_path with
+  8 bytes spare; a HOME that would not is refused before any step (socket_budget_error).
+  Not under /tmp or /var/folders: tm refuses to persist a hook command for a binary under
+  a system temp root (is_ephemeral_build_path, crates/trusty-common/src/bin_resolve.rs),
+  so a tm installed by a step under /tmp would not behave as installed. The session
   gets a clean environment (the env -i set, passed as the exec environment so
   a passed value never reaches an argv): HOME, CARGO_HOME, RUSTUP_HOME, XDG_*,
   TMPDIR and TMUX_TMPDIR inside the root, a minimal PATH, and
@@ -75,14 +76,13 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only
   an lsof that fails or times out fails the run. The root is removed by its
   recorded literal path unless --keep, also when startup fails; a root that
   cannot be removed is reported with its path.
-  Output: <out>/transcript.json (every path under the password-database home
-  is written as ~/..., so the file carries no account name) with, per step, the heading, command, exit
-  code, combined stdout+stderr (head and tail kept, --max-output bytes), and
-  duration. Every --pass-env value, whatever its name, and the value of every
-  variable whose name matches TOKEN|SECRET|KEY|PASSWORD (any case, value of 4+
-  chars) is replaced with [REDACTED:<name>] in the full output BEFORE it is
-  cut to --max-output; the runner's env dumps are deleted and its step output
-  files rewritten redacted, so --keep leaves no unredacted copy of either.
+  Output: <out>/transcript.json (every path under the password-database home is written as
+  ~/..., so the file carries no account name) with, per step, the heading, command, exit
+  code, combined stdout+stderr (head and tail kept, --max-output bytes), and duration. Every
+  --pass-env value, whatever its name, and the value of every variable whose name matches
+  TOKEN|SECRET|KEY|PASSWORD (any case, value of 4+ chars) is replaced with [REDACTED:<name>]
+  in the full output BEFORE it is cut to --max-output; the runner's env dumps are deleted
+  and its step output files rewritten redacted, so --keep leaves no unredacted copy of either.
   Only when every step for --platform ran and passed, no watched path changed
   and no process outlived the run does stdout get its one line:
     Checked on tm <version|n/a>, <OS name> <OS version> <arch>
@@ -93,8 +93,7 @@ Usage: tutorial_sandbox.py TUTORIAL.md --platform mac|linux --out DIR
          [--max-output BYTES] [--keep] [--plan]
 Exit: 0 every step passed; 1 a step failed, a watched host path changed, or
   a process outlived the run; 2 usage, tutorial or environment refusal.
-  The fence parser, redaction and host snapshot live in
-  scripts/lib/tutorial_steps.py; copy both files to run the runner elsewhere.
+  Parser, redaction, host snapshot, socket budget: scripts/lib/tutorial_steps.py; copy both.
 Test: scripts/tutorial_sandbox_selftest.sh
 """
 
@@ -134,10 +133,9 @@ STATIC_WATCH = ["~/.cargo/bin", "~/.local/bin", "/usr/local/bin", "~/.config/tru
 def default_watch() -> list[str]:
     """The default host-check watch list; tm's state files come from install_paths.
 
-    Resolved against the real (password-database) home, not the session HOME.
-    install_paths is imported here: the Linux container ships only
-    tutorial_steps.py and never reaches this (--platform linux has no host check).
-    A path under the real home is listed as `~/...`, as the static entries are.
+    Resolved against the real (password-database) home, not the session HOME, and
+    listed as `~/...` like the static entries. Imported here: the Linux container ships
+    only tutorial_steps.py and never reaches this (--platform linux has no host check).
     """
     import install_paths  # scripts/lib, on sys.path above
     home = str(real_home())
@@ -147,8 +145,9 @@ def default_watch() -> list[str]:
     return STATIC_WATCH + [mpm + "/" + f for f in MPM_WATCH_FILES]
 
 
-SANDBOX_DIR = ".tutorial-sandbox"
-ROOT_PREFIX = "tutorial-sandbox."
+# ar-Te5: short names keep every daemon socket under HOME inside sun_path.
+SANDBOX_DIR = ".tsb"
+ROOT_PREFIX = "t."
 
 class Refusal(Exception):
     """A usage or environment problem: exit 2."""
@@ -183,7 +182,7 @@ class Sandbox:
 
     @property
     def home(self) -> Path:
-        return self.root / "home"
+        return self.root / "h"
 
 
 def real_home() -> Path:
@@ -205,7 +204,10 @@ def make_sandbox(platform: str, pass_env: list[str], settings: dict[str, str]) -
     parent.mkdir(mode=0o700, exist_ok=True)
     root = Path(os.path.realpath(tempfile.mkdtemp(prefix=ROOT_PREFIX, dir=parent)))
     try:
-        return populate(Sandbox(root, platform), pass_env, settings)
+        sb = Sandbox(root, platform)
+        if err := steps.socket_budget_error(str(sb.home), platform):  # ar-Te5
+            raise Refusal(err)
+        return populate(sb, pass_env, settings)
     except BaseException:
         remove_root(root)
         raise
