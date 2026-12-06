@@ -223,17 +223,17 @@ impl AskEngine {
     /// Why: #12655 — the daemon pays the cold start before it reports ready,
     /// so its first ask lists every server's tools without waiting on them.
     /// What: fills the shared set as the first ask would. A `config.toml` that
-    /// cannot be read is warned about and starts nothing; the ask then fails
-    /// with the same config error it always has.
-    /// Test: `tests::mcp_startup_tests::engines_sharing_the_set_spawn_each_server_once`.
+    /// cannot be read, or an MCP scope that cannot be resolved (#12453 M39),
+    /// is warned about and starts nothing; the ask then fails with that error.
+    /// Test: `tests::mcp_startup_tests::engines_sharing_the_set_spawn_each_server_once`,
+    /// `tests::connector_scope_tests::an_ask_after_a_failed_start_mcp_is_refused`.
     pub async fn start_mcp(&self) {
-        match self.project_root() {
-            Ok(root) => {
-                self.mcp_tools(&root).await;
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "ask: config unreadable; MCP servers start with the first ask");
-            }
+        let started = match self.project_root() {
+            Ok(root) => self.mcp_tools(&root).await.map(drop),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = started {
+            tracing::warn!(error = %e, "ask: MCP servers not started; the first ask reports why");
         }
     }
 
@@ -487,7 +487,8 @@ impl AskEngine {
     ) -> Result<(String, live_state::Turn), AskError> {
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
-        let mcp = self.mcp_tools(project_root).await;
+        // #12453 M39: an unresolvable MCP scope refuses the ask here.
+        let mcp = self.mcp_tools(project_root).await?;
         let tools = build_registry(&self.home, &mcp);
         // #11650: a dead or broken MCP server must not be silent.
         tools.diagnostics.log();
@@ -557,13 +558,14 @@ impl AskEngine {
     /// What: #12655 — the first caller loads; a caller arriving meanwhile
     /// waits for that load. The instance's `[mcp]` table and project root are
     /// read at that load, so a change to either reaches the next daemon.
-    async fn mcp_tools(&self, project_root: &Path) -> Arc<McpToolSet> {
+    /// #12453 M39: a failed load leaves the cell empty, so the next ask retries.
+    async fn mcp_tools(&self, project_root: &Path) -> Result<Arc<McpToolSet>, AskError> {
         // #12453: the cell is taken once, so a reset cannot swap it mid-load.
         let cell = self.mcp_set.cell();
         let set = cell
-            .get_or_init(|| async { Arc::new(self.load_mcp(project_root).await) })
-            .await;
-        Arc::clone(set)
+            .get_or_try_init(|| async { self.load_mcp(project_root).await.map(Arc::new) })
+            .await?;
+        Ok(Arc::clone(set))
     }
 
     /// Load the MCP tool set from this engine's source.
@@ -573,43 +575,45 @@ impl AskEngine {
     /// #12453 — honours the instance's `[mcp]` table through
     /// [`mcp_scope::scoped_servers`], and spawns an instance-scoped server
     /// (`slack-mcp`) only when that table lists it ([`mcp_scope::ask_wants`]).
-    /// A malformed table is warned about and reads as no table; a scoped file
-    /// that cannot be written loads no MCP server. Every server gets the full
-    /// handshake bound (#12655); callers go through [`AskEngine::mcp_tools`].
+    /// #12453 M39 (fail closed): with a table, a malformed table, no shared
+    /// file path, a global file that does not parse, or a scoped file that
+    /// cannot be written is [`AskError::McpScope`]; the ask never falls back
+    /// to the global servers and never runs with none. Every server gets the
+    /// full handshake bound (#12655); callers go through
+    /// [`AskEngine::mcp_tools`].
     /// Test: `tests::engine_tests::only_servers_with_allowlisted_tools_are_spawned`,
     /// `tests::mcp_scope_tests::another_instance_gets_no_slack_tool`,
-    /// `tests::mcp_startup_tests::a_slow_server_is_in_every_request_and_spawned_once`.
-    async fn load_mcp(&self, project_root: &Path) -> McpToolSet {
+    /// `tests::mcp_startup_tests::a_slow_server_is_in_every_request_and_spawned_once`,
+    /// `tests::connector_scope_tests::an_unresolvable_scope_refuses_the_ask`,
+    /// `tests::connector_scope_tests::a_malformed_mcp_table_refuses_the_mcp_load`,
+    /// `tests::connector_scope_tests::a_refusal_never_echoes_the_servers_file`.
+    async fn load_mcp(&self, project_root: &Path) -> Result<McpToolSet, AskError> {
         let read = read_overrides(&self.home);
-        if let Some(error) = &read.error {
-            tracing::warn!(path = %read.path.display(), %error, "ask: [mcp] table unreadable; using the global MCP servers");
+        if read.error.is_some() {
+            // #12453 M39: was a warning and the global servers. The detail is
+            // left out: a schema error's first line can quote a value.
+            return Err(AskError::McpScope(format!(
+                "the `[mcp]` table in `{}` does not parse or does not match its schema",
+                read.path.display()
+            )));
         }
         let overrides = read.overrides;
         let wanted = |server: &str| mcp_scope::ask_wants(server, &overrides);
         let global = match &self.mcp {
             McpSource::Live if overrides.is_empty() => {
-                return McpToolSet::load_only(project_root, &wanted).await;
+                return Ok(McpToolSet::load_only(project_root, &wanted).await);
             }
             // #12453: as `load_only`, never the operator's file under a test.
             McpSource::Live if trusty_common::running_under_test_harness() => {
-                return McpToolSet::default();
+                return Ok(McpToolSet::default());
             }
-            McpSource::Live => match crate::mcp::shared::shared_path() {
-                Ok(path) => path,
-                Err(e) => {
-                    tracing::warn!(error = %e, "ask: no shared MCP server file path resolves");
-                    return McpToolSet::default();
-                }
-            },
+            McpSource::Live => crate::mcp::shared::shared_path().map_err(|e| {
+                AskError::McpScope(format!("no shared MCP server file path resolves: {e}"))
+            })?,
             McpSource::At(path) => path.clone(),
         };
-        match mcp_scope::scoped_servers(&global, &overrides) {
-            Ok(scoped) => McpToolSet::load_at_only(scoped.path(), project_root, &wanted).await,
-            Err(e) => {
-                tracing::warn!(error = %e, "ask: the instance's MCP servers could not be prepared; no MCP tools this ask");
-                McpToolSet::default()
-            }
-        }
+        let scoped = mcp_scope::scoped_servers(&global, &overrides).map_err(AskError::McpScope)?;
+        Ok(McpToolSet::load_at_only(scoped.path(), project_root, &wanted).await)
     }
 }
 
