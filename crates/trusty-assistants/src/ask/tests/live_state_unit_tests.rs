@@ -25,6 +25,10 @@ fn only_a_live_state_question_wants_a_connector() {
         ("help me write my task description", false),
         ("what task did we finish earlier, now that you know?", false),
         ("Draft a reply about my open tasks.", false),
+        // #12830 review: a named tool beats the recap/draft veto; a topic and
+        // cue with a veto word stay not live, by design.
+        ("run list_tasks and write the open ones", true),
+        ("which tasks are open that I wrote earlier", false),
     ];
     for (question, live) in cases {
         let wanted = wanted_tools(question);

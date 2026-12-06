@@ -72,8 +72,9 @@ pub const STATE_CUES: &[&str] = &[
     "outstanding",
 ];
 
-/// Words that mark a recap of the conversation or a writing request; a
-/// question holding one is never a live-state question (#12830 review).
+/// Words that mark a recap of the conversation or a writing request; with
+/// one, a topic word and a state cue do not make a live-state question,
+/// though naming the tool still does (#12830 review).
 pub const NOT_LIVE_WORDS: &[&str] = &[
     "above",
     "earlier",
@@ -218,10 +219,12 @@ fn is_live_tool(name: &str) -> bool {
 ///
 /// Why: #12830 — conservative, so an ordinary question never costs an extra
 /// model turn.
-/// What: a question holding a [`NOT_LIVE_WORDS`] word wants nothing.
-/// Otherwise a topic matches when the question names its tool
-/// (`list_tasks`), or holds one of its words and a [`STATE_CUES`] word.
-/// Words are lower-cased runs of letters, digits, `_` and `-`. An empty
+/// What: a topic matches when the question names its tool (`list_tasks`),
+/// always; or when it holds one of the topic's words and a [`STATE_CUES`]
+/// word and no [`NOT_LIVE_WORDS`] word. #12830 review: by design, a
+/// topic-and-cue question with a recap or drafting word ("which tasks are
+/// open that I wrote earlier") is treated as not live; naming the tool makes
+/// it live. Words are lower-cased runs of letters, digits, `_` and `-`. An empty
 /// result means [`guard_answer`] never returns [`unread_reply`], whether or
 /// not a connector is registered.
 /// Test: `super::tests::live_state_unit_tests::only_a_live_state_question_wants_a_connector`.
@@ -232,10 +235,10 @@ pub fn wanted_tools(question: &str) -> Vec<String> {
         .map(|w| w.trim_matches('-'))
         .filter(|w| !w.is_empty())
         .collect();
-    if words.iter().any(|w| NOT_LIVE_WORDS.contains(w)) {
-        return Vec::new();
-    }
-    let cued = words.iter().any(|w| STATE_CUES.contains(w));
+    // #12830 review: the recap/draft veto applies to the topic-and-cue route
+    // only; a named tool always counts.
+    let cued = words.iter().any(|w| STATE_CUES.contains(w))
+        && !words.iter().any(|w| NOT_LIVE_WORDS.contains(w));
     let mut out: Vec<String> = Vec::new();
     for (topic, server, tool) in LIVE_TOPICS {
         let named = words.contains(tool);
