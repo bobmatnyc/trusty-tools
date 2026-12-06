@@ -27,7 +27,8 @@ import unittest
 from pathlib import Path
 
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
-ANSWER = ("Intro with **a bold run** here.\n\nSee https://example.com/a?b=1. Then stop.\n \n"
+ANSWER = ("Intro with **a bold run** here.\n\nSee https://example.com/a?b=1. Then stop. "
+          "Open /docs?file=/d/a%20b.md now, not x/docs?file=y.\n \n"
           "<script>alert(1)</script> and <b>not bold</b> and **https://example.org/x**")
 
 HARNESS = r"""
@@ -147,7 +148,11 @@ class ReplyRenderTests(unittest.TestCase):
         self.assertEqual((link["tag"], link["cls"], link["href"], link["kids"]), ("a", "ref", "https://example.com/a?b=1", ["https://example.com/a?b=1"]))
         self.assertEqual((link["target"], link["rel"]), ("_blank", "noopener noreferrer"))
         self.assertTrue(link["svg"], "no globe icon")
-        self.assertEqual(kids[2], ". Then stop.")
+        self.assertEqual(kids[2], ". Then stop. Open ")
+        # #12832: a same-origin editor link at a word start is a link too; one inside a word is text.
+        editor = kids[3]
+        self.assertEqual((editor["tag"], editor["href"], editor["kids"]), ("a", "/docs?file=/d/a%20b.md", ["/docs?file=/d/a%20b.md"]))
+        self.assertEqual(kids[4], " now, not x/docs?file=y.")
         bold_link = self.got["history"][2]["kids"][-1]
         self.assertEqual((bold_link["tag"], bold_link["kids"][0]["href"]), ("strong", "https://example.org/x"))
 

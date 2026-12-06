@@ -352,7 +352,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 
   // #12453: a reply as DOM, never as markup. Paragraphs split on blank lines, **bold** becomes
   // <strong>, and a bare http(s) URL becomes a link; every other character stays literal text.
-  const URL_RE = /https?:\/\/[^\s<>"'`]+/g;
+  // #12832: so does a same-origin editor link, `/docs?file=<path>`, at a word start.
+  const URL_RE = /https?:\/\/[^\s<>"'`]+|(?<![\w/])\/docs\?file=[^\s<>"'`]+/g;
   function linkify(parent, s) {
     let at = 0;
     for (const m of s.matchAll(URL_RE)) {

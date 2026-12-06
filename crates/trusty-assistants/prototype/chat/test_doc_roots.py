@@ -5,7 +5,8 @@ inside a configured root, including through ``..`` and symlinks, and the
 routes must only list and read.
 What: builds a real temporary tree with escaping and non-escaping symlinks,
 checks ``doc_roots.DocRoots`` directly (``GuardTests``), then the same cases
-over HTTP against an in-process server (``RouteTests``), the ``--doc-root``
+over HTTP against an in-process server (``RouteTests``; ``LocateTests`` for
+the #12832 editor link by absolute path), the ``--doc-root``
 flag (``FlagTests``) and the default config's reach (``HomeTests``). Every
 test uses temporary directories only; HOME is pointed at a temporary fake
 home where a test needs one.
@@ -239,7 +240,9 @@ def snapshot(base: Path) -> dict[str, Any]:
     return out
 
 
-class RouteTests(TreeCase):
+class ServedTree(TreeCase):
+    """The tree served by an in-process server; ``RouteTests`` and ``LocateTests`` share it."""
+
     def setUp(self) -> None:
         super().setUp()
         self.srv = server.make_server(port=0, delay=0.0)
@@ -265,6 +268,8 @@ class RouteTests(TreeCase):
     def docs(self, kind: str, root: str, rel: str) -> tuple[int, bytes]:
         return self.get(f"/api/docs/{kind}?" + urllib.parse.urlencode({"root": root, "path": rel}))
 
+
+class RouteTests(ServedTree):
     def test_roots_route_lists_several_roots_without_paths(self) -> None:
         status, raw = self.get("/api/docs/roots")
         self.assertEqual(status, 200)
@@ -378,6 +383,41 @@ class RouteTests(TreeCase):
         self.assertEqual(self.raw("/api/docs/read?root=0&path=a.md", both), (200, b"alpha"))
         other = self.raw("/api/docs/read?root=0&path=a.md", {"Host": tailnet("other")})
         self.assertEqual(other[0], 403)  # a bare *.ts.net Host is not enough on the docs routes
+
+
+class LocateTests(ServedTree):
+    """#12832: an editor link names a manuscript by its absolute path; the editor opens that file."""
+
+    def test_an_assistant_editor_link_opens_the_named_manuscript(self) -> None:
+        draft = self.tree["a"] / "notes" / "Copper Bell + Ferry.md"
+        draft.write_text("# The Copper Bell Ferry\n\nThe last ferry carried one copper bell.\n")
+        # The link as the assistant writes it: the path, percent-encoded except letters, digits and -._~/.
+        link = "/docs?file=" + urllib.parse.quote(os.path.realpath(draft), safe="/-._~")
+        file = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)["file"][0]
+        status, raw = self.get("/api/docs/locate?" + urllib.parse.urlencode({"file": file}))
+        self.assertEqual(status, 200, raw)
+        body = json.loads(raw)
+        self.assertEqual(body, {"root": "0", "path": "notes/Copper Bell + Ferry.md"})
+        status, raw = self.docs("blocks", body["root"], body["path"])
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(json.loads(raw)["blocks"][0]["text"], "# The Copper Bell Ferry")
+
+    def test_a_path_outside_every_root_or_hidden_is_refused_without_naming_it(self) -> None:
+        a = self.tree["a"]
+        cases = [
+            (str(self.tree["out"] / "secret.txt"), 404),
+            (str(a / "link_out_file"), 404),  # its realpath leaves the root
+            (str(a / "missing.md"), 404),
+            (str(a), 404),  # the root itself is not a file
+            (str(a / ".secret"), 403),
+            ("notes/b.txt", 400),  # not absolute
+        ]
+        for file, want in cases:
+            status, raw = self.get("/api/docs/locate?" + urllib.parse.urlencode({"file": file}))
+            self.assertEqual(status, want, (file, raw))
+            self.assertNotIn(str(self.base).encode(), raw)
+            self.assertNotIn(os.path.realpath(self.base).encode(), raw)
+        self.assertEqual(self.get("/api/docs/locate")[0], 400)
 
 
 class NoRootsTests(unittest.TestCase):
