@@ -968,6 +968,36 @@ async fn a_usage_log_in_the_request_reaches_the_daemons_engine() {
     assert_eq!(lines[0]["cache_read_tokens"], 0);
 }
 
+#[tokio::test]
+async fn a_thread_key_in_the_request_reaches_the_engine() {
+    // #12453: the window's key is logged with its turn; a bad key is refused
+    // before the model runs and logs nothing.
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text("one")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    let keyed = json!({"protocol": 1, "question": "First", "thread_key": "win-1"});
+    assert_eq!(
+        raw_ask(&socket, &format!("{keyed}\n")).await["answer"],
+        "one"
+    );
+    let bad = json!({"protocol": 1, "question": "Second", "thread_key": "../x"});
+    let reply = raw_ask(&socket, &format!("{bad}\n")).await;
+    assert_eq!(reply["outcome"], "error", "{reply}");
+    running.finish().await;
+    let turns = TurnLog::for_home(&home).read().unwrap();
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert_eq!(turns[0].thread_key.as_deref(), Some("win-1"));
+}
+
 #[test]
 fn an_old_format_request_still_parses() {
     // #12453: a request from a client before `kind` is a plain ask.

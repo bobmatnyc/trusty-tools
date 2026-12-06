@@ -85,6 +85,10 @@ pub enum AskError {
     #[error("the agent loop failed: {0}")]
     Loop(#[source] AgentLoopError),
 
+    /// #12453: a window-thread key that is malformed, or sent with a thread.
+    #[error("thread_key is refused: {0}")]
+    InvalidThreadKey(String),
+
     // #12453 M23: the thread store's failures.
     /// An origin outside `owner | branch | task | architect`.
     #[error("unknown origin `{0}`: expected owner, branch, task or architect")]

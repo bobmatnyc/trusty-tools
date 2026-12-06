@@ -129,7 +129,8 @@ pub enum AskFailure {
 /// Why: the one dial the ask route makes (#11748).
 /// What: the connect is bounded by `limits.connect_timeout`, and the connect
 /// plus the exchange by `limits.ask_timeout`. The write half stays open until
-/// the reply line is read.
+/// the reply line is read. `thread_key` (#12453) goes as the request's
+/// `thread_key`.
 ///
 /// # Errors
 ///
@@ -138,6 +139,7 @@ pub enum AskFailure {
 pub async fn ask_socket(
     socket: &Path,
     question: &str,
+    thread_key: Option<&str>,
     limits: AskLimits,
 ) -> Result<String, AskFailure> {
     let run = async {
@@ -145,7 +147,7 @@ pub async fn ask_socket(
             Ok(connected) => connected?,
             Err(_) => return Err(AskFailure::ConnectTimeout(limits.connect_timeout)),
         };
-        exchange(stream, question, limits.max_reply_bytes).await
+        exchange(stream, question, thread_key, limits.max_reply_bytes).await
     };
     // #11748: dropping the stream on timeout is the daemon's cancel signal.
     match tokio::time::timeout(limits.ask_timeout, run).await {
@@ -189,6 +191,7 @@ async fn connect(socket: &Path) -> Result<UnixStream, AskFailure> {
 async fn exchange(
     stream: UnixStream,
     question: &str,
+    thread_key: Option<&str>,
     max_reply: usize,
 ) -> Result<String, AskFailure> {
     let (read, mut write) = stream.into_split();
@@ -198,6 +201,8 @@ async fn exchange(
         question: question.to_owned(),
         usage_log: None,
         kind: None,
+        // #12453: any protocol version carries it; absent keeps the old bytes.
+        thread_key: thread_key.map(str::to_owned),
     };
     let mut line = serde_json::to_vec(&request).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     line.push(b'\n');

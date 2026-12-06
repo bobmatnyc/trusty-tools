@@ -33,6 +33,9 @@
 //! - `recall_concepts` — the concept groups that let recall match a
 //!   paraphrase (#12453 M2).
 //! - `error` — [`AskError`].
+//! - `approval`, `owner_turns` — the write-approval gate and its one source,
+//!   the owner's typed yes in the same thread; each ask turn runs its tools
+//!   under [`owner_turns::in_turn`] with [`turn_for`] (#12453).
 //! - `live_state` — tool-call logging, the engine read of a named task
 //!   connector, and the answer check (#12830).
 //! - `okg_docs`, `writing`, `handoff_claims` — document titles, the engine's
@@ -67,6 +70,8 @@ pub mod mcp_scope;
 // #12832: query terms and document titles over the OKG.
 pub mod okg_docs;
 pub mod okg_search;
+// #12453: a typed yes in the same thread is the write-approval source.
+pub mod owner_turns;
 // #12453 M10: the approval-gated handoff tool.
 pub mod propose_handoff;
 pub mod recall;
@@ -204,6 +209,9 @@ pub struct AskEngine {
     mcp_set: SharedMcp,
     /// #12453 M23: the thread this ask belongs to; `None` is a plain ask.
     thread: Option<ThreadRef>,
+    /// #12453: the window-thread key of a plain ask; `None` is the instance
+    /// thread.
+    thread_key: Option<String>,
     /// #12453 M23: how `begin` treats an `open` turn; only the daemon,
     /// holding its ask lock, sets [`threads::OpenTurns::RecoverOrphan`].
     open_turns: threads::OpenTurns,
@@ -219,6 +227,7 @@ impl AskEngine {
             kind: AskKind::Ask,
             mcp_set: SharedMcp::default(),
             thread: None,
+            thread_key: None,
             open_turns: threads::OpenTurns::Refuse,
         }
     }
@@ -301,6 +310,17 @@ impl AskEngine {
         self
     }
 
+    /// Run this engine's plain asks in window thread `key`; `None` (the
+    /// default) is the instance's one plain-ask thread. Checked at ask time:
+    /// a key that fails [`owner_turns::valid_thread_key`], or a key with a
+    /// thread, is [`AskError::InvalidThreadKey`].
+    /// Test: `tests::approval_tests::a_window_thread_key_is_validated`.
+    #[must_use]
+    pub fn with_thread_key(mut self, key: Option<String>) -> Self {
+        self.thread_key = key;
+        self
+    }
+
     // #12453 M23: crate-only, so no library caller can claim the lock.
     /// Mark this engine as running under the daemon's ask lock: an `open`
     /// thread turn is then an orphan, marked `failed` and re-run once.
@@ -362,6 +382,8 @@ impl AskEngine {
         if question.is_empty() {
             return Err(AskError::EmptyQuestion);
         }
+        // #12453: checked before any read, so a bad key changes nothing.
+        check_thread_key(self.thread_key.as_deref(), self.thread.is_some())?;
         let instructions = self
             .home
             .read_instructions()
@@ -412,16 +434,18 @@ impl AskEngine {
                 "ask: older turns left out of the replay window",
             );
         }
-        let (answer, turn) = self
-            .run_turns(&system, window, question, &project_root, limits, cancel)
-            .await?;
+        // #12453: tools see this thread and the not-yet-logged question.
+        let key = self.thread_key.as_deref();
+        let ask_turn = turn_for(self.home.id(), None, key, question);
+        let run = self.run_turns(&system, window, question, &project_root, limits, cancel);
+        let (answer, turn) = owner_turns::in_turn(ask_turn, run).await?;
         // #12830: settle the answer against what this turn actually read.
         let answer = live_state::guard_answer(&answer, &turn, question, &instructions);
         // #12832: the found document and the approvals ledger settle it too.
         let answer = writing::settle(&answer, question, &turn.calls, &self.home).await;
         // #12841: the final answer: no unbacked claim, no source file as artifact.
         let answer = artifact_claims::checked(&answer, &self.home, &turn.calls).into_owned();
-        log.append(&TurnRecord::now(question, &answer))?;
+        log.append(&TurnRecord::now(question, &answer).with_thread_key(self.thread_key.clone()))?;
         Ok(answer)
     }
 
@@ -460,10 +484,10 @@ impl AskEngine {
         let mut system = system_prompt(&self.home, instructions);
         system.push_str(&threads::instruction_block(thread.origin));
         let text = open.text().to_string();
-        match self
-            .run_turns(&system, window, &text, project_root, limits, cancel)
-            .await
-        {
+        // #12453: the open turn is already in the thread file.
+        let ask_turn = turn_for(self.home.id(), Some(thread), None, &text);
+        let run = self.run_turns(&system, window, &text, project_root, limits, cancel);
+        match owner_turns::in_turn(ask_turn, run).await {
             Ok((answer, turn)) => {
                 // #12830: as in a plain ask.
                 let answer = live_state::guard_answer(&answer, &turn, &text, instructions);
@@ -648,6 +672,45 @@ impl AskEngine {
         };
         let scoped = mcp_scope::scoped_servers(&global, &overrides).map_err(AskError::McpScope)?;
         Ok(McpToolSet::load_at_only(scoped.path(), project_root, &wanted).await)
+    }
+}
+
+/// The chat turn an ask's tools run in (#12453).
+///
+/// What: a plain ask is [`owner_turns::plain_thread_id`] of its window key
+/// with `question` as the owner's current message, which `ask-turns.jsonl`
+/// holds only after the answer. A thread ask is its `thr_<16 hex>` id with no
+/// extra message: the open turn is already in the thread file. The only maker
+/// of an engine turn, the one kind the gate accepts.
+/// Test: `approval::tests::the_engine_turn_reaches_a_tool_and_falls_back_outside_it`.
+pub(crate) fn turn_for(
+    instance: &crate::assistants::AssistantInstanceId,
+    thread: Option<&ThreadRef>,
+    key: Option<&str>,
+    question: &str,
+) -> owner_turns::AskTurn {
+    match thread {
+        Some(t) => owner_turns::AskTurn::engine(threads::thread_id(t.origin, &t.key), None),
+        None => owner_turns::AskTurn::engine(
+            owner_turns::plain_thread_id(instance, key),
+            Some(question.to_string()),
+        ),
+    }
+}
+
+/// Refuse a window-thread key that is malformed or sent with a thread.
+/// Test: `approval::tests::a_window_thread_key_is_validated`.
+fn check_thread_key(key: Option<&str>, threaded: bool) -> Result<(), AskError> {
+    match key {
+        None => Ok(()),
+        Some(_) if threaded => Err(AskError::InvalidThreadKey(
+            "a thread ask takes no window-thread key".into(),
+        )),
+        Some(k) if owner_turns::valid_thread_key(k) => Ok(()),
+        Some(_) => Err(AskError::InvalidThreadKey(format!(
+            "it must be 1 to {} ASCII letters, digits, `_` or `-`",
+            owner_turns::MAX_THREAD_KEY_LEN
+        ))),
     }
 }
 
