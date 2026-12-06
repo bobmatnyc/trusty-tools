@@ -3,7 +3,7 @@ title: "Using ChatGPT with the Architect"
 slug: using-chatgpt-with-the-architect
 summary: "Connect a local Codex chat to your running Architect. See what needs your decision, ask a project question, and pick up the reply in the same conversation."
 kind: how-to
-status: ready
+status: draft
 author: Bob
 ---
 
