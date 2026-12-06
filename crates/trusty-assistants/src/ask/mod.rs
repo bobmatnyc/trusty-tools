@@ -26,6 +26,8 @@
 //!   out (#12453).
 //! - `propose_handoff` — [`ProposeHandoffTool`], which only records a pending
 //!   handoff proposal for `ta approve` (#12453).
+//! - `mail` — [`SendEmailTool`], which shows a draft and sends it only after
+//!   the owner approves that draft with `ta approve` (#12453).
 //! - `turn_log` — [`TurnLog`], the per-instance jsonl log replayed into each
 //!   new transcript and appended only after an answer exists.
 //! - `recall` — [`recall_block`], the turns older than the replay window that
@@ -65,6 +67,8 @@ pub mod gw_backend;
 pub mod handoff_claims;
 // #12830: tool-call logging and the live-state answer check.
 pub mod live_state;
+// #12453: the approval-gated `send_email` tool.
+pub mod mail;
 // #12453: per-instance `[mcp]` scope for the ask engine.
 pub mod mcp_scope;
 // #12832: query terms and document titles over the OKG.
@@ -117,6 +121,7 @@ pub use config::{
     DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_SECS,
 };
 pub use error::AskError;
+pub use mail::{SEND_EMAIL_TOOL_NAME, SendEmailTool};
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
 pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
@@ -747,19 +752,26 @@ pub fn ask_log_line(
 /// and awaiting approval, with the approve command, never "handed off".
 /// #12830: it says replayed turns are not live state and a live-state answer
 /// needs a tool call in this turn. #12841: it asks for a requested outline
-/// inline, with a plain statement that it cannot be saved.
+/// inline, with a plain statement that it cannot be saved. #12453: email
+/// drafts are shown first and sent only after `ta approve`.
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
 /// `tests::artifact_claims_tests::the_system_prompt_asks_for_the_outline_inline`,
-/// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`.
+/// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`,
+/// `tests::mail_tests::the_system_prompt_says_drafts_wait_for_ta_approve`.
 pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
     let id = home.id();
     format!(
         "{instructions}\n\n---\n\
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
-         Your tools are read-only: you cannot run commands, change files or send messages.\n\
+         Apart from `{SEND_EMAIL_TOOL_NAME}`, your tools are read-only: you cannot run commands, \
+         change files or send messages.\n\
          For a simple lookup of public facts, you may call `{WEB_SEARCH_TOOL_NAME}` and cite the \
          URLs it returns.\n\
+         Email drafts are shown first and sent only after the owner approves them with `ta approve \
+         … --yes`: `{SEND_EMAIL_TOOL_NAME}` without an approval id only records the draft; show it \
+         to the user exactly, with the approve step it returns, and never say it was sent until a \
+         call with the approval id returns status `sent`.\n\
          To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
          Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
          reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
