@@ -1,0 +1,3 @@
+Changed
+- The Large memory tier (32–63 GB RAM) now defaults the BM25 keyword corpus cap to 400,000 chunks, up from 200,000 (#12844, owner ruling D70). An index of up to 400,000 chunks now keeps every chunk in the lexical lane instead of truncating at 200,000. Only Large-tier hosts change; the Degraded, Medium and XLarge defaults are unchanged, and `TRUSTY_BM25_CORPUS_CAP` still overrides the tier default.
+- Memory cost: the 2026-12-05 measurement behind D70 read 6.56 GB after load against 4.53 GB on a 352,284-chunk index. A second data point, `docs/trusty-search/research/bm25-memory-2026-05-28.md`, puts BM25 `doc_terms` at about 1.5–2.3 KB per chunk (35–55 MB for 23,513 chunks). A host that cannot afford the extra memory sets `TRUSTY_BM25_CORPUS_CAP=200000`.
