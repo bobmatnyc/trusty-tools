@@ -63,6 +63,52 @@ fn ledger_reader_keeps_unknown_keys() -> R {
     Ok(())
 }
 
+/// #12704: `datg_store.py` allows a parked task (#11101); the reader loads it
+/// and writes it back byte for byte.
+#[test]
+fn ledger_task_parked_status_round_trips() -> R {
+    let raw = concat!(
+        r#"{"code":"xa","v":3,"config":{},"goals":[{"id":"xa-G01","rank":1,"title":"t","#,
+        r#""finish":"","status":"active","maps":""}],"items":[],"tasks":[{"id":"xa-T01","#,
+        r#""goal":"xa-G01","title":"set aside","status":"parked","to":"","outcome":"","#,
+        r#""created":"2026-12-01T10:00Z"}],"next":{"G":"02","D":"01","A":"01","T":"02"}}"#,
+        "\n"
+    );
+    let state = State::from_json(raw)?;
+    assert_eq!(state.tasks.len(), 1);
+    assert_eq!(state.to_json()?, raw);
+    Ok(())
+}
+
+/// #12704: a status the reader does not know is refused, and the error names
+/// the record and the status, not only serde's position. It stays Invalid
+/// (exit 2).
+#[test]
+fn ledger_unknown_status_error_names_the_item() {
+    let task = concat!(
+        r#"{"code":"xa","v":3,"config":{},"goals":[],"items":[],"tasks":[{"id":"xa-T01","#,
+        r#""goal":"xa-G01","title":"a","status":"open","to":"","outcome":""},{"id":"xa-T02","#,
+        r#""goal":"xa-G01","title":"b","status":"bogus","to":"","outcome":""}],"#,
+        r#""next":{"G":"02","D":"01","A":"01","T":"03"}}"#
+    );
+    let goal = concat!(
+        r#"{"code":"xa","v":3,"config":{},"goals":[{"id":"xa-G01","rank":1,"title":"t","#,
+        r#""finish":"","status":"sleeping","maps":""}],"items":[],"tasks":[],"#,
+        r#""next":{"G":"02","D":"01","A":"01","T":"01"}}"#
+    );
+    for (raw, id, status) in [(task, "xa-T02", "bogus"), (goal, "xa-G01", "sleeping")] {
+        let Err(err) = State::from_json(raw) else {
+            panic!("{id} with status {status} loaded");
+        };
+        let text = err.to_string();
+        assert!(
+            text.contains(id) && text.contains(status),
+            "error names {id} and {status}: {text}"
+        );
+        assert_eq!(err.code().exit_code(), 2, "{text}");
+    }
+}
+
 /// Critic round 1: a `stale_il` notice keeps the prototype's
 /// `ts, session, kind, n, text` order (datg.py `stamp_turn`).
 #[test]
