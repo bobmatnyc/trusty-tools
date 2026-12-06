@@ -35,7 +35,8 @@
     "project": "Unsorted",
     "project_source": "unsorted",
     "turn_count": 1,
-    "updated": 1796537006.5818062
+    "updated": 1796537006.5818062,
+    "waiting": 0
   },
   "project_set": {
     "assistant": "mock-b",
@@ -50,7 +51,8 @@
     "project": "notes",
     "project_source": "manual",
     "turn_count": 1,
-    "updated": 1796537006.5852659
+    "updated": 1796537006.5852659,
+    "waiting": 0
   },
   "projects": {
     "entries": [
@@ -350,7 +352,8 @@
         "project": "notes",
         "project_source": "manual",
         "turn_count": 1,
-        "updated": 1796537006.5852659
+        "updated": 1796537006.5852659,
+        "waiting": 0
       },
       {
         "assistant": "mock-a",
@@ -365,7 +368,8 @@
         "project": "Unsorted",
         "project_source": "unsorted",
         "turn_count": 1,
-        "updated": 1796537006.5818062
+        "updated": 1796537006.5818062,
+        "waiting": 0
       },
       {
         "assistant": "mock-a",
@@ -380,7 +384,8 @@
         "project": "notes",
         "project_source": "root",
         "turn_count": 1,
-        "updated": 1796537006.581117
+        "updated": 1796537006.581117,
+        "waiting": 0
       }
     ]
   },
@@ -406,7 +411,8 @@
       "project": "notes",
       "project_source": "root",
       "turn_count": 1,
-      "updated": 1796537006.579378
+      "updated": 1796537006.579378,
+      "waiting": 0
     },
     "turn_id": "turn_566aa1fe7e0c059e"
   }

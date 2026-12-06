@@ -22,7 +22,9 @@ also sent as one ``file`` event ``{"name", "size", "kind", "url",
 #12453 I7: a live ask stopped by the turn's cancel route is saved
 ``interrupted`` and ends with ``done`` only, or with one ``failure`` event
 before ``done`` when that save fails.
-Test: ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_transcript.WorkRecordTests``,
+#12453 Part F: a turn that finishes ``done`` records the ``ta-request`` fence
+its text ends with as ``request`` (``owner_requests.finished``).
+Test: ``test_requests.RecordTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_transcript.WorkRecordTests``,
 ``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``.
 
 All custom prototype code will be ported to Tauri and Rust.
@@ -35,6 +37,7 @@ import time
 from typing import Any, Optional
 
 import mock_stream
+import owner_requests
 import thread_names
 import turn_files
 import viz
@@ -110,7 +113,9 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         text, found = viz.extract(body)
         assistant.set_reply(turn_id, text, found)
         work.segment.append(text)
-        renamed, lost = _try_store(assistant, turn_id, text, name, viz=found, **work.record())  # before any byte
+        # #12453 Part F: a closing ta-request fence is recorded on the turn; the text is stored as is.
+        renamed, lost = _try_store(assistant, turn_id, text, name, viz=found, **owner_requests.finished(text),
+                                   **work.record())  # before any byte
         handler._send_event("chunk", {"text": text})
         if found:  # after the text, never before it
             handler._send_event("viz", found)
@@ -160,7 +165,9 @@ def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
         if shown:
             handler._send_event("viz", shown)
         stored = True
-        _settle(handler, *_try_store(assistant, turn_id, "".join(sent), name, viz=shown, **work.record()))
+        reply = "".join(sent)  # #12453 Part F: only a turn that finished done can hold a request
+        _settle(handler, *_try_store(assistant, turn_id, reply, name, viz=shown, **owner_requests.finished(reply),
+                                     **work.record()))
         handler._send_event("done", {})
     finally:
         # The reply is the conversational text only: what clips may quote.
