@@ -45,8 +45,10 @@
 //!
 //! Test: `tests` — the submodules under `ask/tests/`.
 
+pub mod approval;
 // #12841: no unbacked "I created" and no link into the OKG's `sources/`.
 pub mod artifact_claims;
+pub mod bound_account;
 // #12831: a cited file that does not exist is not presented as a source.
 pub mod cited_sources;
 pub mod config;
