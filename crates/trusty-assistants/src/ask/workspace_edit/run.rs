@@ -1,10 +1,11 @@
 //! `workspace_edit` results: the schema, the proposal answer, the executed
 //! write and its read-back (#12453).
 //!
-//! Why: a write the owner permitted has four distinct ends — verified,
-//! written but unverifiable, written but not shown on read-back, and not
-//! written after the permission was used — and the model must not confuse
-//! them. Each has its own `status`; only `written_verified` is success.
+//! Why: a write the owner permitted has distinct ends — verified, written but
+//! unverifiable, written but not shown on read-back, possibly written after a
+//! failed call, and not written after the permission was used — and the model
+//! must not confuse them. Each has its own `status`; only `written_verified`
+//! is success.
 //! Test: `crate::ask::workspace_edit::tests` — the write and read-back tests.
 
 use serde_json::{Map, Value, json};
@@ -13,6 +14,7 @@ use trusty_code::tools::ToolResult;
 use super::args::{MAX_CELL_CHARS, MAX_FIND_CHARS, MAX_GRID_CELLS, MAX_READ_CELLS, MAX_TEXT_CHARS};
 use super::{
     MAX_RETURN_CHARS, WORKSPACE_EDIT_TOOL_NAME, WorkspaceBackend, WriteOp, clip, document_text,
+    write_not_applied,
 };
 use crate::ask::approval::{ApprovalError, PendingAction};
 use crate::ask::gw_backend::BackendError;
@@ -161,6 +163,62 @@ fn unclear(base: &Map<String, Value>, read: Result<(Value, bool), BackendError>)
     }
 }
 
+/// The answer after a write call that failed without proving nothing was
+/// applied, from the read-back `read`.
+///
+/// Why: #12453 — the request may have reached Google and been applied, so
+/// "not written" would be false and a retry could apply it twice.
+/// What: `maybe_written` with the read-back and whether it shows the change,
+/// or `state_unknown` naming both failures when the read-back failed too.
+/// `written` is `"unknown"` and `verified` is false in both.
+/// Test: `a_failed_write_call_is_read_back_and_reported_as_possibly_written`.
+fn maybe_written(
+    base: &Map<String, Value>,
+    cause: &BackendError,
+    read: Result<(Value, bool), BackendError>,
+) -> ToolResult {
+    let mut out = base.clone();
+    let (status, back, note) = match read {
+        Ok((back, shows)) => {
+            out.insert("read_back_shows_change".into(), json!(shows));
+            let note = format!(
+                "The write call failed ({cause}), but the request may have reached Google, \
+                 so the change MAY have been written. read_back shows what the file holds \
+                 now. It is NOT verified. Do not repeat it; tell the owner to check the file."
+            );
+            ("maybe_written", back, note)
+        }
+        Err(e) => {
+            let note = format!(
+                "The write call failed ({cause}) and reading the file back failed ({e}), so \
+                 whether the change was written is unknown. Do not repeat it; tell the owner \
+                 to check the file."
+            );
+            ("state_unknown", Value::Null, note)
+        }
+    };
+    out.insert("status".into(), json!(status));
+    out.insert("written".into(), json!("unknown"));
+    out.insert("verified".into(), json!(false));
+    out.insert("read_back".into(), back);
+    out.insert("note".into(), json!(note));
+    ToolResult::ok(Value::Object(out).to_string())
+}
+
+/// The cells of `range` and whether they hold `values`.
+async fn sheet_back(
+    backend: &dyn WorkspaceBackend,
+    account: &str,
+    file_id: &str,
+    range: &str,
+    values: &[Vec<Value>],
+) -> Result<(Value, bool), BackendError> {
+    let body = backend.read_values(account, file_id, range).await?;
+    let got = values_of(&body)?;
+    let ok = grid_matches(values, &got);
+    Ok((json!({"values": got}), ok))
+}
+
 /// The document's text and whether `shows` holds for it.
 async fn doc_back(
     backend: &dyn WorkspaceBackend,
@@ -176,12 +234,15 @@ async fn doc_back(
 /// Execute one permitted write, then read it back.
 ///
 /// Why: #12453 E — the write is reported only with what the read-back shows.
-/// What: a backend error is [`used_not_written`]; a replace whose answer
-/// reports zero matches is `no_match` (nothing changed); a replace whose
-/// answer gives no count is read back ([`unclear`]); otherwise one of
-/// `written_verified`, `written_not_confirmed`, `written_unverified`.
+/// What: a write error that proves nothing was applied
+/// ([`write_not_applied`]) is [`used_not_written`]; any other write error is
+/// read back ([`maybe_written`]); a replace whose answer reports zero matches
+/// is `no_match` (nothing changed); a replace whose answer gives no count is
+/// read back ([`unclear`]); otherwise one of `written_verified`,
+/// `written_not_confirmed`, `written_unverified`.
 /// Test: `an_approved_append_is_written_once_and_verified`,
 /// `a_replace_with_an_unreadable_answer_is_read_back_never_no_match`,
+/// `a_failed_write_call_is_read_back_and_reported_as_possibly_written`,
 /// `a_write_failure_after_permission_reports_the_permission_used`,
 /// `read_back_failures_are_never_plain_success`.
 pub(super) async fn execute(
@@ -196,11 +257,16 @@ pub(super) async fn execute(
         WriteOp::DocAppend { file_id, text } => {
             base.insert("action".into(), json!("append_doc"));
             base.insert("file_id".into(), json!(file_id));
-            if let Err(e) = backend.append_text(account, file_id, text).await {
-                return used_not_written(&e.to_string());
-            }
             let tail = text.trim_end_matches('\n');
             let shows = |doc: &str| doc.trim_end_matches('\n').ends_with(tail);
+            if let Err(e) = backend.append_text(account, file_id, text).await {
+                // #12453: a failed call that may have landed is read back.
+                if write_not_applied(&e) {
+                    return used_not_written(&e.to_string());
+                }
+                let read = doc_back(backend, account, file_id, shows).await;
+                return maybe_written(&base, &e, read);
+            }
             verdict(&base, doc_back(backend, account, file_id, shows).await)
         }
         WriteOp::DocReplace {
@@ -210,13 +276,18 @@ pub(super) async fn execute(
         } => {
             base.insert("action".into(), json!("replace_doc"));
             base.insert("file_id".into(), json!(file_id));
-            let answer = match backend.replace_text(account, file_id, find, replace).await {
-                Ok(answer) => answer,
-                Err(e) => return used_not_written(&e.to_string()),
-            };
             let gone = replace.contains(find.as_str());
             let shows = |doc: &str| {
                 doc.contains(replace.as_str()) && (gone || !doc.contains(find.as_str()))
+            };
+            let answer = match backend.replace_text(account, file_id, find, replace).await {
+                Ok(answer) => answer,
+                Err(e) if write_not_applied(&e) => return used_not_written(&e.to_string()),
+                // #12453: a failed call that may have landed is read back.
+                Err(e) => {
+                    let read = doc_back(backend, account, file_id, shows).await;
+                    return maybe_written(&base, &e, read);
+                }
             };
             // #12453: zero is read only from an explicit replaceAllText reply.
             let Some(changed) = replace_count(&answer) else {
@@ -246,20 +317,16 @@ pub(super) async fn execute(
             base.insert("action".into(), json!("write_sheet"));
             base.insert("file_id".into(), json!(file_id));
             base.insert("range".into(), json!(range));
-            if let Err(e) = backend
+            let sent = backend
                 .write_values(account, file_id, range, json!(values))
-                .await
-            {
-                return used_not_written(&e.to_string());
+                .await;
+            let read = sheet_back(backend, account, file_id, range, values);
+            match sent {
+                Ok(_) => verdict(&base, read.await),
+                Err(e) if write_not_applied(&e) => used_not_written(&e.to_string()),
+                // #12453: a failed call that may have landed is read back.
+                Err(e) => maybe_written(&base, &e, read.await),
             }
-            let read = match backend.read_values(account, file_id, range).await {
-                Ok(body) => values_of(&body).map(|got| {
-                    let ok = grid_matches(values, &got);
-                    (json!({"values": got}), ok)
-                }),
-                Err(e) => Err(e),
-            };
-            verdict(&base, read)
         }
     }
 }

@@ -34,12 +34,14 @@ struct Call {
 }
 
 /// An owner calendar holding one event, recording every call. An update
-/// stores the new times unless `ignore_writes` is set.
+/// stores the new times unless `ignore_writes` is set, then answers
+/// `fail_write` when set (a change that landed with its answer lost).
 #[derive(Default)]
 struct OwnerCalendar {
     calls: Mutex<Vec<Call>>,
     event: Mutex<Value>,
     ignore_writes: bool,
+    fail_write: Option<BackendError>,
 }
 
 impl OwnerCalendar {
@@ -119,6 +121,9 @@ impl CalendarBackend for OwnerCalendar {
         if !self.ignore_writes {
             self.set("start", json!({"dateTime": f["start_time"]}));
             self.set("end", json!({"dateTime": f["end_time"]}));
+        }
+        if let Some(e) = &self.fail_write {
+            return Err(e.clone());
         }
         Ok(self.event())
     }
@@ -416,4 +421,54 @@ async fn a_read_back_that_differs_is_reported_as_a_mismatch() {
     assert_eq!(done["stored_start"], "2026-12-07T15:00:00Z");
     assert_eq!(done["asked_start"], NEW_START);
     assert_eq!(fake.writes().len(), 1);
+}
+
+/// 4, #12453: a change call that fails without proving nothing was applied
+/// is read back once and reported as possibly changed with the stored times,
+/// never "not changed"; Google's own refusal stays "not changed" with no
+/// read-back.
+#[tokio::test]
+async fn a_failed_change_call_is_read_back_and_reported_as_possibly_changed() {
+    let fake = Arc::new(OwnerCalendar {
+        fail_write: Some(BackendError::Request),
+        ..OwnerCalendar::holding(owner_event())
+    });
+    let rig = rig(fake.clone());
+    let id = id_of(&draft(&rig, move_args()).await);
+    let done = ok_json(&say(&rig.tool, Some("yes"), with_id(move_args(), &id)).await);
+    assert_eq!(
+        (
+            done["status"].clone(),
+            done["written"].clone(),
+            done["verified"].clone()
+        ),
+        (json!("maybe_written"), json!("unknown"), json!(false)),
+        "{done}"
+    );
+    assert_eq!(
+        (done["stored_start"].clone(), done["stored_end"].clone()),
+        (json!(NEW_START), json!(NEW_END))
+    );
+    assert_eq!(done["stored_times_are_asked"], true, "{done}");
+    let note = done["note"].as_str().expect("note");
+    assert!(note.contains("MAY have been written"), "{done}");
+    assert!(note.contains("request failed"), "{done}");
+    assert!(!note.contains("not changed"), "{done}");
+    let ops: Vec<&str> = fake.calls().into_iter().map(|c| c.op).collect();
+    assert_eq!(ops, ["get", "get", "update", "get"]);
+
+    let fake = Arc::new(OwnerCalendar {
+        fail_write: Some(BackendError::Rejected(403)),
+        ignore_writes: true,
+        ..OwnerCalendar::holding(owner_event())
+    });
+    let rig = rig(fake.clone());
+    let id = id_of(&draft(&rig, move_args()).await);
+    let text = error_text(&say(&rig.tool, Some("yes"), with_id(move_args(), &id)).await);
+    assert!(
+        text.contains("not changed") && text.contains("HTTP 403"),
+        "{text}"
+    );
+    let ops: Vec<&str> = fake.calls().into_iter().map(|c| c.op).collect();
+    assert_eq!(ops, ["get", "get", "update"]);
 }

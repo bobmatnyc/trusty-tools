@@ -653,13 +653,16 @@ async fn gate_failures_write_nothing() {
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }
 
-/// E, G, fail-closed: a write that fails after the permission was consumed
-/// is "not written", names the cause and says a new permission is needed.
+/// E, G, fail-closed: a write that fails after the permission was consumed,
+/// with an error proving nothing was applied, is "not written", names the
+/// cause and says a new permission is needed; nothing is read back.
 #[tokio::test]
 async fn a_write_failure_after_permission_reports_the_permission_used() {
+    // #12453: `Request` may have landed; it is covered by
+    // `a_failed_write_call_is_read_back_and_reported_as_possibly_written`.
     for (error, cause) in [
-        (BackendError::Request, "request failed"),
         (BackendError::Rejected(403), "HTTP 403"),
+        (BackendError::Client, "could not start"),
     ] {
         let fake = Arc::new(RecordingWorkspace {
             fail_write: Some(error),
@@ -677,7 +680,73 @@ async fn a_write_failure_after_permission_reports_the_permission_used() {
             assert!(text.contains(part), "{text}");
         }
         assert_eq!(fake.writes().len(), 1);
+        assert_eq!(fake.calls().len(), 1, "no read-back: {:?}", fake.calls());
     }
+}
+
+/// E, #12453: a write call that fails without proving nothing was applied
+/// is read back once and reported as possibly written, never "not written";
+/// when the read-back fails too, the state is unknown and both causes named.
+#[tokio::test]
+async fn a_failed_write_call_is_read_back_and_reported_as_possibly_written() {
+    let sheet = format!("https://docs.google.com/spreadsheets/d/{SHEET}/edit");
+    let cases = [
+        (append_args(), "append", "get_document"),
+        (
+            json!({"action": "replace_doc", "file": DOC, "find": "Hello", "replace": "Hi"}),
+            "replace",
+            "get_document",
+        ),
+        (
+            json!({"action": "write_sheet", "file": sheet, "range": "Data!A1",
+                   "values": [["x"]]}),
+            "write_values",
+            "read_values",
+        ),
+    ];
+    for (args, write, read) in cases {
+        let fake = Arc::new(RecordingWorkspace {
+            fail_write: Some(BackendError::Request),
+            ..RecordingWorkspace::with_doc("Hello\n")
+        });
+        let rig = rig(fake.clone());
+        let id = draft(&rig, args.clone()).await;
+        let done = ok_json(&yes(&rig, args, &id).await);
+        assert_eq!(
+            (
+                done["status"].clone(),
+                done["written"].clone(),
+                done["verified"].clone()
+            ),
+            (json!("maybe_written"), json!("unknown"), json!(false)),
+            "{done}"
+        );
+        assert_eq!(done["read_back_shows_change"], false, "{done}");
+        let note = done["note"].as_str().expect("note");
+        assert!(note.contains("MAY have been written"), "{done}");
+        assert!(note.contains("request failed"), "{done}");
+        assert!(!note.contains("not written"), "{done}");
+        let ops: Vec<&str> = fake.calls().into_iter().map(|c| c.op).collect();
+        assert_eq!(ops, [write, read], "{done}");
+    }
+    let fake = Arc::new(RecordingWorkspace {
+        fail_write: Some(BackendError::Request),
+        fail_read: Some(BackendError::Unexpected),
+        ..RecordingWorkspace::with_doc("Hello\n")
+    });
+    let rig = rig(fake.clone());
+    let id = draft(&rig, append_args()).await;
+    let done = ok_json(&yes(&rig, append_args(), &id).await);
+    assert_eq!(
+        (done["status"].clone(), done["written"].clone()),
+        (json!("state_unknown"), json!("unknown")),
+        "{done}"
+    );
+    let note = done["note"].as_str().expect("note");
+    for part in ["request failed", "unexpected response", "unknown"] {
+        assert!(note.contains(part), "{done}");
+    }
+    assert!(!note.contains("not written"), "{done}");
 }
 
 /// E, fail-closed: a failed read-back and a read-back without the change are

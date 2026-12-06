@@ -34,7 +34,7 @@ use super::calendar::STEERING_KEYS;
 use super::gw_backend::{
     AccountSource, BackendError, CalendarBackend, account_refusal, backend_refusal,
 };
-use super::workspace_edit::GateScope;
+use super::workspace_edit::{GateScope, write_not_applied};
 
 /// The tool's name, for the day it is wired.
 pub const OWNER_EVENT_TOOL_NAME: &str = "owner_event_reschedule";
@@ -313,6 +313,71 @@ fn proposed(
     }
 }
 
+/// The keys every answer after a write call carries.
+fn answer_base(change: &Change, approval_id: &str) -> Map<String, Value> {
+    let mut out = Map::new();
+    out.insert("approval_id".into(), json!(approval_id));
+    out.insert("calendar".into(), json!(change.calendar));
+    out.insert("event_id".into(), json!(change.event_id));
+    out.insert("asked_start".into(), json!(rfc(change.start)));
+    out.insert("asked_end".into(), json!(rfc(change.end)));
+    out
+}
+
+/// Put the stored start and end of `event` into `out`; whether they are the
+/// asked instants.
+fn put_stored(out: &mut Map<String, Value>, change: &Change, event: &Value) -> bool {
+    let raw = |key: &str| event.get(key).and_then(|s| s.get("dateTime")).cloned();
+    out.insert("stored_start".into(), raw("start").unwrap_or(Value::Null));
+    out.insert("stored_end".into(), raw("end").unwrap_or(Value::Null));
+    let stored = (event_time(event, "start"), event_time(event, "end"));
+    stored == (Some(change.start), Some(change.end))
+}
+
+/// The answer after a change call that failed without proving nothing was
+/// applied, from the read-back `back`.
+///
+/// Why: #12453 — the PATCH may have reached Google and been applied, so
+/// "not changed" would be false.
+/// What: `maybe_written` with the stored times Google gave, or
+/// `state_unknown` naming both failures when the read-back failed too.
+/// `written` is `"unknown"` and `verified` is false in both.
+/// Test: `a_failed_change_call_is_read_back_and_reported_as_possibly_changed`.
+pub fn maybe_written(
+    change: &Change,
+    approval_id: &str,
+    cause: &BackendError,
+    back: Result<Value, BackendError>,
+) -> ToolResult {
+    let mut out = answer_base(change, approval_id);
+    out.insert("written".into(), json!("unknown"));
+    let (status, note) = match &back {
+        Ok(event) => {
+            let asked = put_stored(&mut out, change, event);
+            out.insert("stored_times_are_asked".into(), json!(asked));
+            let note = format!(
+                "The change request failed ({cause}), but it may have reached Google, so the \
+                 change MAY have been written. stored_start and stored_end are the times \
+                 Google holds now. It is NOT verified. Do not repeat it; tell the owner the \
+                 stored times."
+            );
+            ("maybe_written", note)
+        }
+        Err(e) => {
+            let note = format!(
+                "The change request failed ({cause}) and reading the event back failed \
+                 ({e}), so whether the event moved is unknown. Do not repeat it; tell the \
+                 owner to check the event."
+            );
+            ("state_unknown", note)
+        }
+    };
+    out.insert("status".into(), json!(status));
+    out.insert("verified".into(), json!(false));
+    out.insert("note".into(), json!(note));
+    ToolResult::ok(Value::Object(out).to_string())
+}
+
 /// The answer after a permitted write, from the read-back `back`.
 ///
 /// Why: #12453 — the change is reported with the times Google STORED, and a
@@ -327,12 +392,7 @@ pub fn verdict(
     approval_id: &str,
     back: Result<Value, BackendError>,
 ) -> ToolResult {
-    let mut out = Map::new();
-    out.insert("approval_id".into(), json!(approval_id));
-    out.insert("calendar".into(), json!(change.calendar));
-    out.insert("event_id".into(), json!(change.event_id));
-    out.insert("asked_start".into(), json!(rfc(change.start)));
-    out.insert("asked_end".into(), json!(rfc(change.end)));
+    let mut out = answer_base(change, approval_id);
     out.insert("written".into(), json!(true));
     let (status, note) = match &back {
         Err(e) => (
@@ -343,11 +403,7 @@ pub fn verdict(
             ),
         ),
         Ok(event) => {
-            let raw = |key: &str| event.get(key).and_then(|s| s.get("dateTime")).cloned();
-            out.insert("stored_start".into(), raw("start").unwrap_or(Value::Null));
-            out.insert("stored_end".into(), raw("end").unwrap_or(Value::Null));
-            let stored = (event_time(event, "start"), event_time(event, "end"));
-            if stored == (Some(change.start), Some(change.end)) {
+            if put_stored(&mut out, change, event) {
                 ("rescheduled_verified", "Moved and read back.".to_string())
             } else {
                 (
@@ -410,20 +466,32 @@ impl OwnerEventTool {
     }
 
     /// The permitted write, then the read-back.
+    ///
+    /// What: a write error that proves nothing was applied
+    /// ([`write_not_applied`]) is "not changed"; any other write error is
+    /// read back once ([`maybe_written`]); a written change is [`verdict`].
+    /// Test: `the_owners_yes_moves_the_event_once_and_reads_it_back`,
+    /// `a_failed_change_call_is_read_back_and_reported_as_possibly_changed`.
     async fn apply(&self, change: &Change, approval_id: &str) -> ToolResult {
         // #12453: only start and end are ever sent.
         let fields = json!({"start_time": rfc(change.start), "end_time": rfc(change.end)});
         let backend = self.backend.as_ref();
-        if let Err(e) = backend
+        let sent = backend
             .update_event(&change.account, &change.calendar, &change.event_id, fields)
-            .await
+            .await;
+        if let Err(e) = &sent
+            && write_not_applied(e)
         {
             return used_not_changed(&e.to_string());
         }
         let back = backend
             .get_event(&change.account, &change.calendar, &change.event_id)
             .await;
-        verdict(change, approval_id, back)
+        match sent {
+            Ok(_) => verdict(change, approval_id, back),
+            // #12453: a failed call that may have landed is read back.
+            Err(e) => maybe_written(change, approval_id, &e, back),
+        }
     }
 }
 

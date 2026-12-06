@@ -426,6 +426,25 @@ pub fn owner_display(op: &WriteOp, account: &str) -> String {
     }
 }
 
+/// Whether a failed write call proves that nothing was applied.
+///
+/// Why: #12453 — a write call that failed in transit may still have reached
+/// Google and been applied, so "not written" would be false and a retry
+/// could apply it twice.
+/// What: `true` for `NoAccount` and `Client` (no request was sent) and for
+/// `Rejected` (Google answered with a refusal status, 403 or 404); `false`
+/// for every other error, which the caller reads back as "may have been
+/// written".
+/// Test: `a_write_failure_after_permission_reports_the_permission_used`,
+/// `a_failed_write_call_is_read_back_and_reported_as_possibly_written`,
+/// `a_failed_change_call_is_read_back_and_reported_as_possibly_changed`.
+pub fn write_not_applied(error: &BackendError) -> bool {
+    matches!(
+        error,
+        BackendError::NoAccount | BackendError::Client | BackendError::Rejected(_)
+    )
+}
+
 #[path = "workspace_edit/run.rs"]
 mod run;
 
