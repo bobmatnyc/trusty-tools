@@ -3,7 +3,7 @@ title: "trusty-browser: Let Agents Use Your Own Chrome"
 slug: trusty-browser
 summary: "trusty-browser lets local AI agents work in your own signed-in Chrome profile, with one Connect click per profile, a tab lease for each agent and an audit line for every grant and refusal."
 kind: feature
-status: draft
+status: ready
 author: Bob
 ---
 

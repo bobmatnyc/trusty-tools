@@ -3,7 +3,7 @@ title: "trusty-summarizer: Read the Part You Need"
 slug: trusty-summarizer
 summary: "trusty-summarizer gives coding agents a fast outline, summary and keyword lookup for a long file, so they read the part they need instead of the whole document. Coming with 2.0.0."
 kind: feature
-status: draft
+status: ready
 coming: "2.0.0"
 author: Bob
 ---

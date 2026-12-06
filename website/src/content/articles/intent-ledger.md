@@ -3,7 +3,7 @@ title: "The Intent Ledger: A Session That Remembers What You Asked For"
 slug: intent-ledger
 summary: "The Intent Ledger keeps a session's goals, decisions and tasks in a file, so a cleared session resumes the work you asked for instead of starting over."
 kind: feature
-status: draft
+status: ready
 author: Bob
 ---
 

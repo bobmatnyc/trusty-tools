@@ -3,7 +3,7 @@ title: "trusty-assistants: An Assistant You Can Ask From the Terminal"
 slug: trusty-assistants
 summary: "trusty-assistants (binary ta) gives each assistant its own home, memory and instructions. Ask it from a script, or hand a task to trusty-mpm or trusty-code. Coming with its first release."
 kind: feature
-status: draft
+status: ready
 coming: "0.1.0"
 author: Bob
 ---

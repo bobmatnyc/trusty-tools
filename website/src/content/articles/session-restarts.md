@@ -3,7 +3,7 @@ title: "How to Restart a Long Session From Its Intent Ledger"
 slug: session-restarts
 summary: "How a session reload works: what is saved first, what a clear wipes, what the session reads to resume, and the one command coming to do it all."
 kind: how-to
-status: draft
+status: ready
 author: Bob
 ---
 

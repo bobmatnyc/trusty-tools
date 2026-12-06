@@ -3,7 +3,7 @@ title: "Factory Mode: Sessions That Pick Up the Next Issue Themselves"
 slug: factory-mode
 summary: "A factory session sweeps its own board, takes the next ready issue from a ranked list, and drives it to Done without waiting to be prompted."
 kind: feature
-status: draft
+status: ready
 author: Bob
 ---
 

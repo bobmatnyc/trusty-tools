@@ -3,7 +3,7 @@ title: "The Architect: One Session That Manages the Rest"
 slug: the-architect
 summary: "The Architect is an AI session that represents you across your project sessions, carries your decisions into them, and checks the results."
 kind: feature
-status: draft
+status: ready
 hero: S3-goals-directed.png
 hero_alt: "The Architect dashboard's directed goals in rank order, each with a progress bar"
 author: Bob
