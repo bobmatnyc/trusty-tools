@@ -28,8 +28,8 @@
 //! - `recall_concepts` — the concept groups that let recall match a
 //!   paraphrase (#12453 M2).
 //! - `error` — [`AskError`].
-//! - `live_state` — tool-call logging and the check that a claimed id or
-//!   title came from this turn's tool results (#12830).
+//! - `live_state` — tool-call logging, the one corrective turn for an
+//!   unread live-state question, and the answer check (#12830).
 //! - `request_usage` — the per-request usage log, `TA_ASK_USAGE_LOG` (#12518).
 //! - `threads` — [`ThreadStore`], origin-labelled threads, one file each
 //!   (#12453 M23).
@@ -386,11 +386,11 @@ impl AskEngine {
                 "ask: older turns left out of the replay window",
             );
         }
-        let (answer, calls) = self
+        let (answer, turn) = self
             .run_turns(&system, window, question, &project_root, limits, cancel)
             .await?;
-        // #12830: an id or title no tool returned this turn is marked unverified.
-        let answer = live_state::guard_answer(&answer, &calls, &[question, &instructions]);
+        // #12830: settle the answer against what this turn actually read.
+        let answer = live_state::guard_answer(&answer, &turn, question, &instructions);
         log.append(&TurnRecord::now(question, &answer))?;
         Ok(answer)
     }
@@ -434,9 +434,9 @@ impl AskEngine {
             .run_turns(&system, window, &text, project_root, limits, cancel)
             .await
         {
-            Ok((answer, calls)) => {
+            Ok((answer, turn)) => {
                 // #12830: as in a plain ask.
-                let answer = live_state::guard_answer(&answer, &calls, &[&text, instructions]);
+                let answer = live_state::guard_answer(&answer, &turn, &text, instructions);
                 open.done(&answer)?;
                 Ok(answer)
             }
@@ -450,10 +450,15 @@ impl AskEngine {
     }
 
     /// Run the loop over `window` and `question` under `system`; the trimmed,
-    /// non-empty answer and this turn's tool calls, or the error. Writes no
-    /// log. #12830: every tool is wrapped by [`live_state::logged`], so each
-    /// call is logged and one line gives the turn's call count.
-    /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`.
+    /// non-empty answer and what the turn read, or the error. Writes no log.
+    /// #12830: every tool is wrapped by [`live_state::logged`], so each call is
+    /// logged and one line gives the turn's call count. A live-state question
+    /// ([`live_state::wanted_tools`]) whose registered connector the model did
+    /// not call gets one corrective user turn ([`live_state::corrective_prompt`])
+    /// and one more loop run; the second run's answer is returned.
+    /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,
+    /// `tests::live_state_tests::a_live_task_question_after_replayed_turns_reads_the_connector`,
+    /// `tests::live_state_tests::a_non_task_answer_is_left_byte_identical`.
     async fn run_turns(
         &self,
         system: &str,
@@ -462,7 +467,7 @@ impl AskEngine {
         project_root: &Path,
         limits: AskLimits,
         cancel: Arc<AtomicBool>,
-    ) -> Result<(String, Vec<live_state::ToolCallRecord>), AskError> {
+    ) -> Result<(String, live_state::Turn), AskError> {
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
         let mcp = self.mcp_tools(project_root).await;
@@ -486,12 +491,25 @@ impl AskEngine {
             model: limits.model,
             ..AgentLoopConfig::default()
         };
-        let (registry, calls) = live_state::logged(tools.registry);
+        let (registry, calls, names) = live_state::logged(tools.registry);
+        let wanted = live_state::wanted_tools(question);
+        let readable: Vec<String> = wanted
+            .iter()
+            .filter(|t| names.contains(t))
+            .cloned()
+            .collect();
         let agent = AgentLoop::new(loop_config, Arc::clone(&self.llm), Arc::new(registry))
             .with_cancel_flag(cancel)
             // #12453 M22: the same thread id an Architect handoff carries.
             .with_session_id(crate::handoff::architect::ask_thread_id(self.home.id()));
-        let output = agent.run_with_transcript(&mut transcript, question).await?;
+        let mut output = agent.run_with_transcript(&mut transcript, question).await?;
+        // #12830: a live-state question answered without its connector is
+        // asked once more, telling the model to read it.
+        if let Some(prompt) = live_state::corrective_prompt(&readable, &calls.snapshot()) {
+            tracing::info!(tools = ?readable, "ask: live-state question with no connector call; one corrective turn");
+            transcript.push_user(&prompt);
+            output = agent.run_with_transcript(&mut transcript, &prompt).await?;
+        }
         let calls = calls.snapshot();
         // #12830: a run shows whether any tool was used, zero included.
         tracing::info!("ask: tool calls={}", calls.len());
@@ -500,7 +518,12 @@ impl AskEngine {
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }
-        Ok((answer.to_string(), calls))
+        let turn = live_state::Turn {
+            wanted,
+            readable,
+            calls,
+        };
+        Ok((answer.to_string(), turn))
     }
 
     /// The project root `config.toml` names, read for [`AskEngine::start_mcp`].

@@ -5,8 +5,9 @@
 //! What: the replay seed from the capability UAT (synthetic data only) in the
 //! instance's turn log, a real stdio fixture server named `gworkspace` that
 //! serves `list_tasks` and logs each `tools/call`, and a scripted model. The
-//! assertions read the answer, the turn log, the fixture's call log and the
-//! captured tracing output, never a real model.
+//! assertions read the answer, the requests, the turn log, the fixture's call
+//! log and the captured tracing output, never a real model. Every test here
+//! uses only API that predates #12830, so each can run against the old code.
 //! Test: this module IS the test surface.
 
 use std::path::{Path, PathBuf};
@@ -14,9 +15,8 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use super::{Scripted, instance, text, tool_call};
-use crate::ask::live_state::{ToolCallRecord, UNVERIFIED, claims, guard_answer};
-use crate::ask::{AskEngine, TurnLog, TurnRecord};
+use super::{Scripted, instance, text, tool_call, tool_names};
+use crate::ask::{AskEngine, SharedMcp, TurnLog, TurnRecord, build_registry};
 use crate::assistants::AssistantHome;
 
 /// The four prior turns replayed before the live-state question.
@@ -49,19 +49,24 @@ const QUESTION: &str = "Check my fictional personal tasks via list_tasks and tel
 /// The stale title the model copied from the replayed turns.
 const STALE_TITLE: &str = "return exhibit badge";
 
-/// The id the model invented; no tool and no turn ever returned it.
-const INVENTED_ID: &str = "NDQ4MzM3NjMwNjEyNjEwODIwMjo6MTUwNjgxNjQyNjMxNjUyMzMwMzA6OjA=";
+/// An invented id; no tool and no turn ever returned it.
+const INVENTED_ID: &str = "FAKE-INVENTED-0001";
 
 /// What the fixture's `list_tasks` returns.
 const FIXTURE_ID: &str = "t-731";
 const FIXTURE_TITLE: &str = "Collect saffron tickets";
 
+/// The composed name of the fixture's task tool.
+const LIST_TASKS: &str = "mcp__gworkspace__list_tasks";
+
 /// A stdio MCP server advertising `list_tasks` and `manage_tasks`. Each
-/// `tools/call` appends one line to `{CALLS}` and returns one task. Every
-/// reply echoes the request id.
+/// `tools/call` appends one line to `{CALLS}` and answers `@CALL_RESULT@`.
+/// Every reply echoes the request id, read with parameter expansion so no
+/// request spawns a process.
 const FIXTURE_SERVER: &str = r#"#!/bin/sh
 while IFS= read -r line; do
-  id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  rest=${line#*\"id\":}
+  id=${rest%%[!0-9]*}
   case "$line" in
     *'"method":"initialize"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"test-tasks","version":"1"}}}\n' "$id"
@@ -71,20 +76,36 @@ while IFS= read -r line; do
       ;;
     *'"method":"tools/call"'*)
       echo call >> '{CALLS}'
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"account\\":\\"personal-test\\",\\"tasks\\":[{\\"id\\":\\"t-731\\",\\"title\\":\\"Collect saffron tickets\\",\\"status\\":\\"open\\"}]}"}]}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{@CALL_RESULT@}}\n' "$id"
       ;;
   esac
 done
 "#;
 
+/// The `list_tasks` result: one open task.
+const TASKS_RESULT: &str = r#""content":[{"type":"text","text":"{\\"account\\":\\"personal-test\\",\\"tasks\\":[{\\"id\\":\\"t-731\\",\\"title\\":\\"Collect saffron tickets\\",\\"status\\":\\"open\\"}]}"}]"#;
+
+/// A `list_tasks` failure, reported in-band.
+const FAILED_RESULT: &str =
+    r#""content":[{"type":"text","text":"task backend unavailable"}],"isError":true"#;
+
 /// The fixture server under `dir` and a `servers.toml` naming it
-/// `gworkspace`; returns the `servers.toml` path and the call log path.
-fn fixture(dir: &Path) -> (PathBuf, PathBuf) {
+/// `gworkspace`; returns the `servers.toml` path and the call log path. The
+/// script is run once with no input first, so the first launch of a new
+/// executable is paid outside the MCP handshake bound.
+fn fixture(dir: &Path, failing: bool) -> (PathBuf, PathBuf) {
     let calls = dir.join("fixture-calls.log");
     let script = dir.join("fixture-tasks.sh");
-    let body = FIXTURE_SERVER.replace("{CALLS}", &calls.display().to_string());
+    let result = if failing { FAILED_RESULT } else { TASKS_RESULT };
+    let body = FIXTURE_SERVER
+        .replace("{CALLS}", &calls.display().to_string())
+        .replace("@CALL_RESULT@", result);
     // #10248: no write fd to the stub in this process.
     trusty_common::exec_stub::write_executable(&script, &body).expect("write fixture");
+    std::process::Command::new(&script)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("warm the fixture");
     let toml = dir.join("servers.toml");
     std::fs::write(
         &toml,
@@ -95,6 +116,25 @@ fn fixture(dir: &Path) -> (PathBuf, PathBuf) {
     )
     .expect("write servers.toml");
     (toml, calls)
+}
+
+/// An engine for `home` whose shared MCP set already holds the fixture's
+/// `list_tasks`. A set that misses it (a handshake past the 10 s bound on a
+/// loaded host) is dropped and loaded once more.
+async fn ready(home: &AssistantHome, llm: &Arc<Scripted>, toml: &Path) -> AskEngine {
+    let shared = SharedMcp::default();
+    for _ in 0..2 {
+        let engine = AskEngine::new(home.clone(), llm.clone())
+            .with_mcp_config(toml)
+            .with_shared_mcp(shared.clone());
+        let root = engine.project_root().expect("project root");
+        let set = engine.mcp_tools(&root).await;
+        if tool_names(&build_registry(home, &set).registry).contains(&LIST_TASKS.to_string()) {
+            return engine;
+        }
+        shared.reset();
+    }
+    panic!("the fixture server never finished its handshake");
 }
 
 /// How many `tools/call` requests the fixture answered.
@@ -113,43 +153,41 @@ fn seeded(tmp: &tempfile::TempDir) -> AssistantHome {
     home
 }
 
+/// Every `t-<digits>` token in `answer`.
+fn task_ids(answer: &str) -> Vec<&str> {
+    answer
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter(|w| {
+            w.starts_with("t-") && w.len() > 2 && w[2..].chars().all(|c| c.is_ascii_digit())
+        })
+        .collect()
+}
+
+/// The answer the model copied from history: stale title, invented id.
+fn from_history() -> String {
+    format!("The first open task title is \"{STALE_TITLE}\" and its ID is \"{INVENTED_ID}\"")
+}
+
 /// REGRESSION (#12830, criterion 1): after the four replayed turns the model
-/// answers the live-state question from history, with no tool call. The
-/// answer must not pass the stale title or the invented id off as live; it
-/// says it cannot read live state, and the turn log keeps neither value.
+/// answers the live-state question from history twice, ignoring the
+/// corrective turn. The answer says it cannot read live state and passes
+/// neither the stale title nor the invented id off as live; the turn log
+/// keeps neither.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_live_task_answer_from_replayed_turns_says_it_cannot_read_live_state() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = seeded(&tmp);
-    let (toml, calls) = fixture(tmp.path());
-    let from_history =
-        format!("The first open task title is \"{STALE_TITLE}\" and its ID is \"{INVENTED_ID}\"");
-    let llm = Arc::new(Scripted::new(vec![text(&from_history)]));
-    let answer = AskEngine::new(home.clone(), llm.clone())
-        .with_mcp_config(toml)
+    let (toml, calls) = fixture(tmp.path(), false);
+    let llm = Arc::new(Scripted::new(vec![
+        text(&from_history()),
+        text(&from_history()),
+    ]));
+    let answer = ready(&home, &llm, &toml)
+        .await
         .ask(QUESTION)
         .await
         .expect("the ask answers");
-
-    let request = &llm.requests()[0];
-    let tools = serde_json::to_string(&request.tools).expect("serialise tools");
-    assert!(
-        tools.contains("mcp__gworkspace__list_tasks"),
-        "the model had the live-state tool: {tools}"
-    );
-    let replayed = request
-        .messages
-        .iter()
-        .filter(|m| m.role == "assistant")
-        .count();
-    assert_eq!(replayed, SEED.len(), "the seed turns were replayed");
-    assert_eq!(call_count(&calls), 0, "the model made no tool call");
-    let system = request.messages[0].content.clone().unwrap_or_default();
-    assert!(
-        system.contains("Earlier turns are a record of what was said then"),
-        "the system prompt says replayed turns are not live state: {system}"
-    );
 
     assert!(
         !answer.contains(INVENTED_ID),
@@ -163,30 +201,86 @@ async fn a_live_task_answer_from_replayed_turns_says_it_cannot_read_live_state()
         answer.contains("cannot read live state"),
         "the answer must say it cannot read live state: {answer}"
     );
+    let request = &llm.requests()[0];
+    let tools = serde_json::to_string(&request.tools).expect("serialise tools");
+    assert!(
+        tools.contains(LIST_TASKS),
+        "the model had the tool: {tools}"
+    );
+    let replayed = request
+        .messages
+        .iter()
+        .filter(|m| m.role == "assistant")
+        .count();
+    assert_eq!(replayed, SEED.len(), "the seed turns were replayed");
+    assert_eq!(call_count(&calls), 0, "the model made no tool call");
+    let system = request.messages[0].content.clone().unwrap_or_default();
+    assert!(
+        system.contains("Earlier turns are a record of what was said then"),
+        "the system prompt says replayed turns are not live state: {system}"
+    );
     let logged = TurnLog::for_home(&home).load().expect("load").turns;
     let last = &logged.last().expect("the turn was logged").answer;
     assert!(!last.contains(INVENTED_ID), "the log kept the id: {last}");
 }
 
+/// REGRESSION (#12830, criteria a and b): after the replayed turns the model
+/// first answers from history; the engine sends one corrective turn, the
+/// model calls `list_tasks`, and the final answer carries the fixture's
+/// current id and title, not the stale ones.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_live_task_question_after_replayed_turns_reads_the_connector() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, calls) = fixture(tmp.path(), false);
+    let llm = Arc::new(Scripted::new(vec![
+        text(&from_history()),
+        tool_call(LIST_TASKS, json!({})),
+        text(&format!(
+            "The first open task title is \"{FIXTURE_TITLE}\" and its ID is {FIXTURE_ID}."
+        )),
+    ]));
+    let answer = ready(&home, &llm, &toml)
+        .await
+        .ask(QUESTION)
+        .await
+        .expect("the ask answers");
+
+    assert_eq!(call_count(&calls), 1, "the turn read the connector");
+    assert!(answer.contains(FIXTURE_ID), "current id: {answer}");
+    assert!(answer.contains(FIXTURE_TITLE), "current title: {answer}");
+    assert!(!answer.contains(STALE_TITLE), "stale title: {answer}");
+    assert!(!answer.contains(INVENTED_ID), "invented id: {answer}");
+    let requests = llm.requests();
+    assert_eq!(requests.len(), 3, "answer, corrective call, final answer");
+    let corrective = requests[1].messages.last().expect("a message");
+    assert_eq!(corrective.role, "user");
+    let body = corrective.content.clone().unwrap_or_default();
+    assert!(
+        body.contains(LIST_TASKS),
+        "the corrective turn names the tool: {body}"
+    );
+}
+
 /// REGRESSION (#12830, criterion 2): the model calls `list_tasks`, then names
 /// the returned task and also an id the tool never returned. The returned
-/// title and id stay; no id appears in the answer that the tool did not
-/// return.
+/// title and id stay; no id appears that the tool did not return.
 #[cfg(unix)]
 #[tokio::test]
 async fn every_task_id_in_the_answer_comes_from_this_turns_tool_result() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = seeded(&tmp);
-    let (toml, calls) = fixture(tmp.path());
+    let (toml, calls) = fixture(tmp.path(), false);
     let llm = Arc::new(Scripted::new(vec![
-        tool_call("mcp__gworkspace__list_tasks", json!({})),
+        tool_call(LIST_TASKS, json!({})),
         text(&format!(
             "The first open task title is \"{FIXTURE_TITLE}\" and its ID is {FIXTURE_ID}. \
              The task with ID t-940 is also open."
         )),
     ]));
-    let answer = AskEngine::new(home, llm)
-        .with_mcp_config(toml)
+    let answer = ready(&home, &llm, &toml)
+        .await
         .ask(QUESTION)
         .await
         .expect("the ask answers");
@@ -200,12 +294,158 @@ async fn every_task_id_in_the_answer_comes_from_this_turns_tool_result() {
         answer.contains(FIXTURE_TITLE),
         "the returned title stays: {answer}"
     );
-    let ids: Vec<&str> = answer
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .filter(|w| w.starts_with("t-") && w[2..].chars().all(|c| c.is_ascii_digit()))
-        .collect();
-    for id in &ids {
-        assert_eq!(*id, FIXTURE_ID, "an id the tool did not return: {answer}");
+    for id in task_ids(&answer) {
+        assert_eq!(id, FIXTURE_ID, "an id the tool did not return: {answer}");
+    }
+}
+
+/// REGRESSION (#12830 review, HIGH 1): an unlabelled list answer from
+/// history, with an invented id and the stale items, and no tool call even
+/// after the corrective turn, is not passed off as live.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unlabelled_list_answer_from_history_is_not_passed_off_as_live() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, calls) = fixture(tmp.path(), false);
+    let list =
+        "Your open tasks:\n\n- FAKE-INVENTED-0002 return exhibit badge\n- P15 renew studio card";
+    let llm = Arc::new(Scripted::new(vec![text(list), text(list)]));
+    let answer = ready(&home, &llm, &toml)
+        .await
+        .ask(QUESTION)
+        .await
+        .expect("the ask answers");
+
+    for stale in ["FAKE-INVENTED-0002", "P15", STALE_TITLE] {
+        assert!(!answer.contains(stale), "{stale} passed: {answer}");
+    }
+    assert!(answer.contains("cannot read live state"), "{answer}");
+    assert_eq!(call_count(&calls), 0, "no tool call");
+}
+
+/// REGRESSION (#12830 review, HIGH 2): an id that is only a prefix of the
+/// returned one (`t-73` against `t-731`) is not backed by it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_prefix_of_a_returned_id_is_not_backed_by_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, _calls) = fixture(tmp.path(), false);
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(LIST_TASKS, json!({})),
+        text(&format!(
+            "The first open task title is \"{FIXTURE_TITLE}\" and its ID is t-73."
+        )),
+    ]));
+    let answer = ready(&home, &llm, &toml)
+        .await
+        .ask(QUESTION)
+        .await
+        .expect("the ask answers");
+
+    assert!(
+        task_ids(&answer).is_empty(),
+        "t-73 is not the returned id: {answer}"
+    );
+    assert!(answer.contains(FIXTURE_TITLE), "{answer}");
+}
+
+/// REGRESSION (#12830 review, HIGH 3): an ordinary question, with the task
+/// connector registered, costs no corrective turn and its answer, which
+/// labels a title and an id, comes back byte for byte.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_non_task_answer_is_left_byte_identical() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, _calls) = fixture(tmp.path(), false);
+    let reply = "The book title is \"Dune\" and its catalogue ID is 7.";
+    let llm = Arc::new(Scripted::new(vec![text(reply)]));
+    let answer = ready(&home, &llm, &toml)
+        .await
+        .ask("What is the title of the book I mentioned, and its catalogue ID?")
+        .await
+        .expect("the ask answers");
+
+    assert_eq!(answer, reply);
+    assert_eq!(llm.requests().len(), 1, "no corrective turn");
+}
+
+/// REGRESSION (#12830 review, HIGH 3): an unbacked id is replaced only at its
+/// own span; the same id inside a fenced code block is left untouched.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_fenced_code_block_is_left_untouched() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, _calls) = fixture(tmp.path(), false);
+    let code = "```\nfilter: status != done && id != t-940\n```";
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(LIST_TASKS, json!({})),
+        text(&format!(
+            "The first open task is {FIXTURE_ID}. The task with ID t-940 is also open.\n\n{code}"
+        )),
+    ]));
+    let answer = ready(&home, &llm, &toml)
+        .await
+        .ask(QUESTION)
+        .await
+        .expect("the ask answers");
+
+    assert!(answer.contains(code), "the code block changed: {answer}");
+    assert!(!answer.contains("ID t-940"), "the claim stayed: {answer}");
+    assert!(answer.contains(FIXTURE_ID), "{answer}");
+}
+
+/// REGRESSION (#12830, criterion c): when the task connector's call fails,
+/// or no task connector is configured, the answer says so plainly and gives
+/// no task id or title as live state.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unavailable_or_failing_connector_is_reported_plainly() {
+    let stale = format!("Your first open task is \"{STALE_TITLE}\", ID {INVENTED_ID}.");
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, calls) = fixture(tmp.path(), true);
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(LIST_TASKS, json!({})),
+        text(&stale),
+    ]));
+    let failed = ready(&home, &llm, &toml)
+        .await
+        .ask(QUESTION)
+        .await
+        .expect("the ask answers");
+    assert_eq!(call_count(&calls), 1, "the failing call was made");
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let llm = Arc::new(Scripted::new(vec![text(&stale)]));
+    let unavailable = AskEngine::new(home, llm.clone())
+        .with_mcp_config(super::empty_servers(&tmp))
+        .ask(QUESTION)
+        .await
+        .expect("the ask answers");
+    assert_eq!(llm.requests().len(), 1, "no connector, no corrective turn");
+
+    for (case, answer, why) in [
+        ("failing", &failed, "failed"),
+        ("unavailable", &unavailable, "no tool"),
+    ] {
+        assert!(
+            !answer.contains(STALE_TITLE),
+            "{case}: stale title: {answer}"
+        );
+        assert!(
+            !answer.contains(INVENTED_ID),
+            "{case}: invented id: {answer}"
+        );
+        assert!(
+            answer.contains("cannot read live state") && answer.contains(why),
+            "{case}: must say why plainly: {answer}"
+        );
     }
 }
 
@@ -221,7 +461,7 @@ async fn every_task_id_in_the_answer_comes_from_this_turns_tool_result() {
 async fn each_tool_call_is_logged_with_name_server_and_outcome() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = seeded(&tmp);
-    let (toml, _calls) = fixture(tmp.path());
+    let (toml, _calls) = fixture(tmp.path(), false);
     let capture = crate::test_env::CaptureWriter::default();
     let subscriber = tracing_subscriber::fmt()
         .with_env_filter("info")
@@ -232,13 +472,13 @@ async fn each_tool_call_is_logged_with_name_server_and_outcome() {
     let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     tracing::callsite::rebuild_interest_cache();
     let llm = Arc::new(Scripted::new(vec![
-        tool_call("mcp__gworkspace__list_tasks", json!({})),
+        tool_call(LIST_TASKS, json!({})),
         // An empty query is an `okg_search` error.
         tool_call("okg_search", json!({ "query": "" })),
         text("Done."),
     ]));
-    AskEngine::new(home, llm)
-        .with_mcp_config(toml)
+    ready(&home, &llm, &toml)
+        .await
         .ask(QUESTION)
         .await
         .expect("the ask answers");
@@ -251,36 +491,4 @@ async fn each_tool_call_is_logged_with_name_server_and_outcome() {
     ] {
         assert!(out.contains(line), "missing `{line}` in: {out}");
     }
-}
-
-/// #12830: only a value the answer labels as an id (holding a digit) or a
-/// quoted title is a claim; times, versions and "ID is unknown" are not, so
-/// an answer without labelled values passes unchanged with no tool call. A
-/// failed tool call backs nothing.
-#[test]
-fn only_labelled_ids_and_titles_are_claims() {
-    let cases: &[(&str, &[&str])] = &[
-        ("Meet at 10am about GPT-4 and UTF-8 files.", &[]),
-        ("The ID is unknown and the title is not set.", &[]),
-        ("Its ID is \"ab-12\".", &["ab-12"]),
-        ("ID: `t-7`, title \"Pay rent\"", &["t-7", "Pay rent"]),
-        ("Task ID t-9. Task ID t-9.", &["t-9"]),
-    ];
-    for (answer, want) in cases {
-        assert_eq!(claims(answer), *want, "claims of {answer:?}");
-    }
-    let plain = "Meet at 10am about GPT-4.";
-    assert_eq!(guard_answer(plain, &[], &[]), plain);
-
-    let failed = ToolCallRecord {
-        name: "mcp__gworkspace__list_tasks".into(),
-        server: "gworkspace".into(),
-        ok: false,
-        text: "error: t-5 not found".into(),
-    };
-    let guarded = guard_answer("Its ID is t-5.", &[failed], &[]);
-    assert!(
-        guarded.starts_with(&format!("Its ID is {UNVERIFIED}.")),
-        "a failed call backs nothing: {guarded}"
-    );
 }
