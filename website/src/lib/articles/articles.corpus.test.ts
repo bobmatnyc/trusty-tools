@@ -60,7 +60,13 @@ describe('the real article collection', () => {
 		)!;
 		const images = (architect.html.match(/<img /g) ?? []).length;
 		const boxes = (architect.html.match(/class="article-placeholder"/g) ?? []).length;
-		expect(images + boxes).toBe(6);
+		expect(images + boxes).toBe(5);
+		// S1 (the decisions list) was dropped from the ready copy; no file names it.
+		for (const source of sources) {
+			expect(source.raw, source.file).not.toContain('S1-decisions-list');
+		}
+		expect(architect.html).not.toContain('S1-decisions-list');
+		expect(JSON.stringify([...media])).not.toContain('S1-decisions-list');
 	});
 
 	// Drafts gain and lose `[CONFIRM ...]` notes as the writer resolves them, so

@@ -7,6 +7,7 @@ import { installCommand, TOOLS } from '../src/lib/tools';
 import { RELEASED_FLAGSHIPS, SITE_URL } from '../src/lib/site';
 import { AUDIENCES } from '../src/lib/install/audiences';
 import { DELIVERY_ORDER } from '../src/lib/articles/articles';
+import { parseArticleMeta, splitFrontMatter } from '../src/lib/articles/frontmatter';
 
 /**
  * Why: every other test here reads source files. None of them prove the site
@@ -183,12 +184,20 @@ beforeAll(() => {
 });
 
 /**
- * The newsletter article pages. This build runs without `VERCEL_ENV`, so it is
- * a preview build and every draft renders (`$lib/articles/articles`
- * showDrafts).
+ * The newsletter article pages, one per `src/content/articles/*.md`, each with
+ * the `status` its front matter declares. This build runs without
+ * `VERCEL_ENV`, so it is a preview build and every draft renders
+ * (`$lib/articles/articles` showDrafts).
  */
-function articlePages(): string[] {
-	return DELIVERY_ORDER.map((slug) => `articles/${slug}.html`);
+function articlePages(): { name: string; status: string }[] {
+	const dir = path.join(WEBSITE_ROOT, 'src/content/articles');
+	return readdirSync(dir)
+		.filter((file) => file.endsWith('.md'))
+		.map((file) => {
+			const { fields } = splitFrontMatter(readFileSync(path.join(dir, file), 'utf8'), file);
+			const slug = file.replace(/\.md$/, '');
+			return { name: `articles/${slug}.html`, status: parseArticleMeta(fields, file, slug).status };
+		});
 }
 
 /**
@@ -525,7 +534,7 @@ describe('production build', () => {
 			INSTALL_PAGE,
 			...docPages(),
 			...toolPages(),
-			...articlePages()
+			...articlePages().map((page) => page.name)
 		]) {
 			const html = readFileSync(path.join(STATIC, name), 'utf8');
 			const linkHrefs = [...html.matchAll(/<link\b[^>]*>/g)]
@@ -609,13 +618,25 @@ describe('production build', () => {
 		);
 	});
 
-	it('prerenders every article page, drafts included, in this preview build', () => {
-		for (const name of articlePages()) {
+	// The noindex tag follows each article's own `status`: drafts carry it,
+	// ready articles must not. The draft branch is also pinned on a fixture in
+	// `src/routes/articles/[slug]/article-page.test.ts`, so it stays proven
+	// when the real collection holds no draft.
+	it('prerenders every article page, drafts included, noindex on drafts only', () => {
+		const pages = articlePages();
+		expect(pages.map((page) => page.name).sort()).toEqual(
+			DELIVERY_ORDER.map((slug) => `articles/${slug}.html`).sort()
+		);
+		for (const { name, status } of pages) {
 			const html = readFileSync(path.join(STATIC, name), 'utf8');
 			expect((html.match(/<h1\b/g) ?? []).length, name).toBe(1);
 			expect(html, name).toContain('class="doc-prose article-prose');
 			expect(html, name).toContain('href="/#articles"');
-			expect(html, name).toContain('<meta name="robots" content="noindex"');
+			if (status === 'draft') {
+				expect(html, name).toContain('<meta name="robots" content="noindex"');
+			} else {
+				expect(html, name).not.toContain('name="robots"');
+			}
 		}
 	});
 
