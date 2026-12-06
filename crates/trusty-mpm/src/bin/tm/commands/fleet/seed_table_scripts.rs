@@ -91,6 +91,10 @@ pub(super) const SCRIPTS: &[Embedded] = &[
     // server and the pending-answers hook import by name or run by path.
     script!("dashboard_routes.py", false),
     script!("dashboard_fleet.py", false),
+    // The tm daemon's session records, the current-or-earlier label, former sessions and the orphan reason the harness snapshot imports.
+    script!("dashboard_former.py", false),
+    // The agent details and last-event times the Worktrees view reads from the harness snapshot.
+    script!("dashboard_agentmeta.py", false),
     script!("dashboard_harness_base.py", false),
     // #11065: the pane-tail masker the session-tail provider (phase 2) imports.
     script!("dashboard_mask.py", false),

@@ -121,6 +121,19 @@ pub(crate) enum SessionAction {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Restart a managed session: stop its runtime, then resume it.
+    ///
+    /// Why (#12715): Claude Code keeps every MCP server it launched for the
+    /// whole session, so a session started before an upgrade runs the old
+    /// trusty-* server. A restart relaunches every server from the installed
+    /// binary. The stale-server notice and `tm doctor` row name this command.
+    /// What: `stop` then `resume` on the same managed id; a name that is not
+    /// a managed session is refused. Nothing restarts automatically.
+    /// Test: `cli_parses_session_restart_12715`.
+    Restart {
+        /// Managed session id or friendly name (e.g. `tm-quiet-falcon`).
+        id_or_name: String,
+    },
     /// Send a command to a session's tmux pane.
     Run {
         /// Session id or friendly name.

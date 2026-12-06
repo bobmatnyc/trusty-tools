@@ -150,6 +150,16 @@
       {
         "hooks": [
           {
+            "command": "/usr/local/bin/tm hook --capture-prompt",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      },
+      {
+        "hooks": [
+          {
             "command": "/usr/local/bin/tm hook --turn-task",
             "timeout": 5,
             "type": "command"

@@ -41,7 +41,7 @@ trusty-mcp = { workspace = true, features = ["config"] }  # JSON-RPC / MCP primi
 # #10662: `memory::embed` imports `embedder::retry_transient_init`, first in
 # trusty-common 0.67.5. The workspace entry admits `^0.67`, so this crate states
 # its own floor, as trusty-memory does. The dev-dependency below matches it.
-trusty-common = { path = "../trusty-common", version = "0.70", features = ["credentials", "stdio-mcp-client", "config-cli", "uds", "memory-rpc", "redb-open", "log-drain"] }  # `redb-open` (#5063): named explicitly, because `memory::redb_recovery` uses it directly. `log-drain` (#6537): the `[log_drain]` config section `crate::log_drain` resolves. `config-cli` (#2405): the shared `config` credential verbs.
+trusty-common = { path = "../trusty-common", version = "0.71.0", features = ["credentials", "stdio-mcp-client", "config-cli", "uds", "memory-rpc", "redb-open", "log-drain"] }  # `redb-open` (#5063): named explicitly, because `memory::redb_recovery` uses it directly. `log-drain` (#6537): the `[log_drain]` config section `crate::log_drain` resolves. `config-cli` (#2405): the shared `config` credential verbs.
 # Why (issue #226): trusty-agents only links `trusty_memory::MemoryMcpService` for
 #      in-process `rpc.discover` merging; it does not need the axum HTTP/SSE
 #      surface. Setting
@@ -169,7 +169,7 @@ tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 # #11650: `inference-client` for the ask tests' scripted adapter
 # (`ProviderCapabilities`). trusty-code already enables it in this graph, so no
 # new code compiles.
-trusty-common = { path = "../trusty-common", version = "0.70", features = ["credential-test-sandbox", "knowledge-document", "inference-client"] }
+trusty-common = { path = "../trusty-common", version = "0.71.0", features = ["credential-test-sandbox", "knowledge-document", "inference-client"] }
 # #12453: the ask Slack tests run slack-mcp's real handlers against a loopback
 # stub. Dev-only: the unrouted sender must never reach a normal build.
 trusty-channels = { path = "../trusty-channels", version = "0.4.0", features = ["unrouted-slack-mcp"] }

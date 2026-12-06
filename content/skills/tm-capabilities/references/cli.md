@@ -295,6 +295,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `rebind` — Re-bind a session's record to its live tmux pane (#9313)
   - `reconcile-worktrees` — Report every git-registered worktree against `sessions.json` (#4288)
   - `rename` — Rename a managed session — from the list OR from within a session
+  - `restart` — Restart a managed session: stop its runtime, then resume it
   - `resume` — Resume a stopped/paused session (managed or project session)
   - `run` — Send a command to a session's tmux pane
   - `runtime-stop` — \[DEPRECATED\] Stop a managed session's runtime — use `stop` instead
@@ -332,6 +333,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `rebind` — Re-bind a session's record to its live tmux pane (#9313)
   - `reconcile-worktrees` — Report every git-registered worktree against `sessions.json` (#4288)
   - `rename` — Rename a managed session — from the list OR from within a session
+  - `restart` — Restart a managed session: stop its runtime, then resume it
   - `resume` — Resume a stopped/paused session (managed or project session)
   - `run` — Send a command to a session's tmux pane
   - `runtime-stop` — \[DEPRECATED\] Stop a managed session's runtime — use `stop` instead

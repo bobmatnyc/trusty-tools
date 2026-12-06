@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::mcp::tool::is_unambiguous_segment;
 use crate::rbac::UserIdentity;
 use crate::tools::traits::{ToolExecutor, ToolResult};
 
@@ -119,8 +120,9 @@ impl ToolRegistry {
         args: Value,
         allowed: Option<&[String]>,
     ) -> ToolResult {
+        // #12707: a bare `mcp__<server>` entry permits that server's tools.
         if let Some(list) = allowed
-            && !list.iter().any(|a| a == name)
+            && !list.iter().any(|a| allowlist_permits(a, name))
         {
             return ToolResult::err(format!(
                 "Tool '{name}' is not permitted for this agent. Allowed: {}",
@@ -165,14 +167,18 @@ impl ToolRegistry {
     /// Unknown names in `allowed` are ignored (they register nothing); this keeps
     /// a typo in an agent config from being a hard error.
     /// What: Returns a fresh `ToolRegistry` whose map holds cloned `Arc`s for
-    /// exactly the registered tools whose `name()` appears in `allowed`,
-    /// preserving the shared executors (no re-construction). Order-independent.
-    /// Test: `gated_keeps_only_allowed`, `gated_ignores_unknown_names`.
+    /// exactly the registered tools some `allowed` entry permits (see
+    /// [`allowlist_permits`]: an exact name, or a bare `mcp__<server>` grant
+    /// covering that server's tools), preserving the shared executors (no
+    /// re-construction). Order-independent.
+    /// Test: `gated_keeps_only_allowed`, `gated_ignores_unknown_names`,
+    /// `gated_bare_mcp_server_grant_keeps_only_that_servers_tools`.
     pub fn gated(&self, allowed: &[String]) -> ToolRegistry {
         let tools = self
             .tools
             .iter()
-            .filter(|(name, _)| allowed.iter().any(|a| a == *name))
+            // #12707: a bare `mcp__<server>` entry grants that server's tools.
+            .filter(|(name, _)| allowed.iter().any(|a| allowlist_permits(a, name)))
             .map(|(name, tool)| (name.clone(), Arc::clone(tool)))
             .collect();
         ToolRegistry { tools }
@@ -222,6 +228,36 @@ impl ToolRegistry {
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+/// Whether one allowlist `entry` permits the tool called `name`.
+///
+/// Why: a Claude Code grant names an MCP server (`mcp__trusty-memory`), while
+/// tcode registers each of its tools as `mcp__<server>__<tool>`; exact
+/// matching dropped every such tool (#12707).
+/// What: `true` when `entry == name`, or when `entry` is a bare
+/// `mcp__<server>` (no further `__`) and `name` is `mcp__<server>__<tool>`.
+/// A full `mcp__<server>__<tool>` entry stays exact, and one server's grant
+/// never reaches another server's tools: both segments must pass
+/// `mcp::tool::is_unambiguous_segment`, so a tool whose own name holds `__` or
+/// starts or ends with `_` is reachable only through an exact grant.
+/// Test: `allowlist_permits_bare_server_prefix_only`,
+/// `gated_bare_mcp_server_grant_keeps_only_that_servers_tools`.
+fn allowlist_permits(entry: &str, name: &str) -> bool {
+    if entry == name {
+        return true;
+    }
+    let Some(server) = entry.strip_prefix("mcp__") else {
+        return false;
+    };
+    // #12707: both segments must be unambiguous, so `mcp__a` reaches neither
+    // `mcp__a___x` nor `mcp__a__b__x`.
+    if !is_unambiguous_segment(server) {
+        return false;
+    }
+    name.strip_prefix(entry)
+        .and_then(|rest| rest.strip_prefix("__"))
+        .is_some_and(is_unambiguous_segment)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -229,7 +265,7 @@ mod tests {
     use async_trait::async_trait;
     use serde_json::{Value, json};
 
-    use super::ToolRegistry;
+    use super::{ToolRegistry, allowlist_permits};
     use crate::rbac::{ServiceTier, UserIdentity};
     use crate::tools::traits::{ToolExecutor, ToolResult};
 
@@ -508,6 +544,67 @@ mod tests {
 
         assert!(gated.contains("read_file"));
         assert_eq!(gated.schemas().len(), 1, "unknown name registers nothing");
+    }
+
+    /// #12707: a bare `mcp__<server>` grant keeps that server's tools and no
+    /// other server's.
+    ///
+    /// Why: Claude Code cards grant MCP access per server; exact matching
+    /// dropped every `mcp__<server>__<tool>` from the gated registry.
+    /// What: registers tools of three servers plus a built-in, gates with one
+    /// bare server grant and asserts only that server's tool survives;
+    /// `dispatch_gated` agrees.
+    /// Test: This test.
+    #[tokio::test]
+    async fn gated_bare_mcp_server_grant_keeps_only_that_servers_tools() {
+        let mut reg = ToolRegistry::new();
+        reg.register(Arc::new(MockTool::new("mcp__trusty-memory__memory_recall")));
+        reg.register(Arc::new(MockTool::new("mcp__trusty-mpm__status")));
+        reg.register(Arc::new(MockTool::new("mcp__trusty-memory-x__other")));
+        reg.register(Arc::new(MockTool::new("bash")));
+
+        let allowed = vec!["mcp__trusty-memory".to_string()];
+        let gated = reg.gated(&allowed);
+
+        assert!(gated.contains("mcp__trusty-memory__memory_recall"));
+        assert!(!gated.contains("mcp__trusty-mpm__status"));
+        assert!(!gated.contains("mcp__trusty-memory-x__other"));
+        assert!(!gated.contains("bash"));
+        let denied = reg
+            .dispatch_gated("mcp__trusty-mpm__status", json!({}), Some(&allowed))
+            .await;
+        assert!(denied.is_error());
+        let permitted = reg
+            .dispatch_gated(
+                "mcp__trusty-memory__memory_recall",
+                json!({}),
+                Some(&allowed),
+            )
+            .await;
+        assert!(!permitted.is_error(), "{}", permitted.content());
+    }
+
+    /// `allowlist_permits`: exact names and bare-server prefixes, nothing else.
+    /// Test: This test.
+    #[test]
+    fn allowlist_permits_bare_server_prefix_only() {
+        let cases = [
+            ("bash", "bash", true),
+            ("bash", "bash_output", false),
+            ("mcp__srv", "mcp__srv__tool", true),
+            ("mcp__srv", "mcp__srv__", false),
+            ("mcp__srv", "mcp__srvx__tool", false),
+            ("mcp__srv__tool", "mcp__srv__tool", true),
+            ("mcp__srv__tool", "mcp__srv__other", false),
+            ("mcp__", "mcp__srv__tool", false),
+            // #12707: server `a_` and server `a__b` are not server `a`.
+            ("mcp__a", "mcp__a___x", false),
+            ("mcp__a", "mcp__a__b__x", false),
+            ("mcp__a_", "mcp__a___x", false),
+        ];
+        for (entry, name, want) in cases {
+            assert_eq!(allowlist_permits(entry, name), want, "{entry} vs {name}");
+        }
     }
 
     /// `gated` with an empty allowlist produces an empty registry.

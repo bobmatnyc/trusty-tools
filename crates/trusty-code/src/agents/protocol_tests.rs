@@ -28,6 +28,25 @@ fn state(dir: &Path, project_bound: bool) -> AgentsCatalogState {
     AgentsCatalogState::new(dir.to_path_buf(), project_bound)
 }
 
+/// #12707: a tempdir whose `path()` is `<tmp>/.trusty-code/agents`, the only
+/// place `agents.create`/`agents.delete` may touch.
+struct NativeDir {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
+
+impl NativeDir {
+    fn new(tmp: tempfile::TempDir) -> Self {
+        let dir = tmp.path().join(".trusty-code").join("agents");
+        std::fs::create_dir_all(&dir).expect("mkdir .trusty-code/agents");
+        Self { _tmp: tmp, dir }
+    }
+
+    fn path(&self) -> &Path {
+        &self.dir
+    }
+}
+
 #[test]
 fn validate_name_rejects_empty() {
     assert!(validate_agent_name("").is_err());
@@ -69,7 +88,7 @@ async fn list_returns_embedded_when_disk_empty() {
 /// #8129: the agent catalog that backs `tcode agents.describe` surfaces all
 /// four delivery-workflow agents, each from the embedded tier.
 ///
-/// Why: `assets::tests::delivery_workflow_agents_are_dispatchable_with_bash`
+/// Why: `assets::tests::delivery_workflow_names_resolve_to_exactly_one_body`
 /// pins the TABLE; this pins the wire surface an operator actually reads.
 /// Three of the four were roster entries before this change but the fourth,
 /// `version-control`, was absent entirely — a regression that removed any one
@@ -222,6 +241,8 @@ async fn list_excludes_base_agents_but_resolve_agent_still_finds_them() {
 #[tokio::test]
 async fn create_writes_file_and_returns_tier() {
     let tmp = tempfile::tempdir().expect("tempdir");
+    // #12707: create/delete write only beneath `.trusty-code/agents`.
+    let tmp = NativeDir::new(tmp);
     let s = state(tmp.path(), true);
     let result = agents_create(
         &s,
@@ -274,6 +295,8 @@ async fn create_rejects_embedded_name_collision() {
 #[tokio::test]
 async fn create_rejects_existing_disk_file() {
     let tmp = tempfile::tempdir().expect("tempdir");
+    // #12707: create/delete write only beneath `.trusty-code/agents`.
+    let tmp = NativeDir::new(tmp);
     std::fs::write(tmp.path().join("dup.md"), "---\nname: dup\n---\n\nBody.\n").expect("write");
     let s = state(tmp.path(), true);
     let err = agents_create(
@@ -297,6 +320,8 @@ async fn create_rejects_existing_disk_file() {
 #[tokio::test]
 async fn create_conflict_does_not_clobber_existing_content() {
     let tmp = tempfile::tempdir().expect("tempdir");
+    // #12707: create/delete write only beneath `.trusty-code/agents`.
+    let tmp = NativeDir::new(tmp);
     let original = "---\nname: dup\ndescription: ORIGINAL\n---\n\nBody.\n";
     std::fs::write(tmp.path().join("dup.md"), original).expect("write");
     let s = state(tmp.path(), true);
@@ -381,6 +406,8 @@ fn write_new_file_concurrent_create_exactly_one_wins() {
 #[tokio::test]
 async fn delete_removes_disk_file() {
     let tmp = tempfile::tempdir().expect("tempdir");
+    // #12707: create/delete write only beneath `.trusty-code/agents`.
+    let tmp = NativeDir::new(tmp);
     std::fs::write(
         tmp.path().join("my-agent.md"),
         "---\nname: my-agent\n---\n\nBody.\n",
@@ -396,6 +423,8 @@ async fn delete_removes_disk_file() {
 #[tokio::test]
 async fn delete_missing_name_returns_not_found() {
     let tmp = tempfile::tempdir().expect("tempdir");
+    // #12707: create/delete write only beneath `.trusty-code/agents`.
+    let tmp = NativeDir::new(tmp);
     let s = state(tmp.path(), true);
     let err = agents_delete(&s, json!({"name": "totally-bogus"}), ctx())
         .await

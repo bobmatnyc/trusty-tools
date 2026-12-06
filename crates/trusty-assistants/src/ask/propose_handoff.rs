@@ -7,10 +7,14 @@
 //! defaults to `tc`) and calls [`crate::handoff::approvals::propose`]. It
 //! returns the key and the `ta approve <instance> <key>` line the owner runs
 //! to review it; `--yes` on that line dispatches it.
-//! It refuses when the instance has no `project_dir`. It never calls
-//! [`crate::handoff::handoff`] and never touches the handoff ledger.
+//! A tm or tc proposal is refused when the instance has no `project_dir`;
+//! #12453 M22: an `architect` proposal needs none, and the Architect routes it
+//! to trusty-code or a PM. The same key again records nothing new and says
+//! so. It never calls [`crate::handoff::handoff`] and never touches the
+//! handoff ledger.
 //! Test: `super::tests::tools_tests::propose_handoff_writes_only_a_pending_proposal`,
-//! `super::tests::tools_tests::propose_handoff_refuses_an_unset_project_dir`.
+//! `super::tests::tools_tests::propose_handoff_refuses_an_unset_project_dir`,
+//! `super::tests::tools_tests::propose_handoff_to_the_architect_needs_no_project_dir`.
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -47,17 +51,19 @@ impl ToolExecutor for ProposeHandoffTool {
             "type": "function",
             "function": {
                 "name": PROPOSE_HANDOFF_TOOL_NAME,
-                "description": "Propose handing a coding task to trusty-code (tc, the default) \
-                                or trusty-mpm (tm). This only records a pending proposal; \
-                                nothing is handed off until the owner runs `ta approve … --yes`. \
-                                Tell the owner the returned approve command.",
+                "description": "Propose handing a coding task to the Architect (architect), \
+                                which routes it to trusty-code or a PM, or straight to \
+                                trusty-code (tc, the default) or trusty-mpm (tm). This only \
+                                records a pending proposal; nothing is handed off until the \
+                                owner runs `ta approve … --yes`. Tell the user you handed it \
+                                off and did not do the work, and give the approve command.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "task": { "type": "string", "description": "The task, in full." },
                         "target": {
                             "type": "string",
-                            "enum": ["tc", "tm"],
+                            "enum": ["architect", "tc", "tm"],
                             "description": "Where the task would go (default tc)."
                         },
                         "key": {
@@ -85,16 +91,26 @@ impl ToolExecutor for ProposeHandoffTool {
             Ok(report) => {
                 let instance = self.home.id();
                 let approve = format!("ta approve {instance} {}", report.key);
+                // #12453 M22: a repeated key records and sends nothing new.
+                let (status, first) = if report.created {
+                    ("pending_approval", "Nothing was handed off yet.")
+                } else {
+                    (
+                        "already_proposed",
+                        "This key was already proposed; nothing new was recorded or sent.",
+                    )
+                };
                 ToolResult::ok(
                     json!({
-                        "status": "pending_approval",
+                        "status": status,
                         "key": report.key,
                         "target": report.target.as_str(),
-                        "project_dir": report.project_dir.display().to_string(),
+                        "project_dir": report.project_dir.map(|d| d.display().to_string()),
                         "approve_command": approve,
                         "note": format!(
-                            "Nothing was handed off. The owner reviews it with `{approve}`, \
-                             then dispatches it with `{approve} --yes`."
+                            "{first} The owner reviews it with `{approve}`, then sends it \
+                             with `{approve} --yes`. Tell the user you handed the request \
+                             off and did not do the work yourself."
                         ),
                     })
                     .to_string(),

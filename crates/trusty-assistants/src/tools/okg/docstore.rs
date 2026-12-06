@@ -84,13 +84,15 @@ async fn run(args: &Value) -> anyhow::Result<ToolResult> {
 /// What: registers or updates the source, walks it and ingests what changed.
 /// An `exclude` array of name globs, which the model tool's schema does not
 /// offer, prunes matching directories and files for this run only. The JSON
-/// carries `source`, `ingest`, `scan` (file counts) and `index`. A non-empty
+/// carries `source`, `ingest`, `scan` (file counts), `unreadable` (#12746:
+/// each unreadable file's relative `path` and `reason`) and `index`. A non-empty
 /// `exclude` on a source with `tombstone_deleted` on is refused before the
 /// registry is written: excluded files are never observed, so the deletion
 /// sweep would tombstone them.
 /// Test: `super::tests::docstore_tool_ingests_and_is_idempotent`,
 /// `super::tests::an_exclude_never_tombstones_skipped_files`,
-/// `ingest_seeds_the_okg_then_reruns_with_nothing_new` (`tests/okg_ingest_cli.rs`).
+/// `ingest_seeds_the_okg_then_reruns_with_nothing_new`,
+/// `failed_and_unreadable_items_are_named_and_the_run_exits_3` (`tests/okg_ingest_cli.rs`).
 pub(crate) async fn ingest_into_store(
     args: &Value,
     store: crate::kb::store::KbStore,
@@ -172,7 +174,7 @@ pub(crate) async fn ingest_into_store(
         );
     }
     let registered = store.okg_register_source(spec)?;
-    let (report, scan) =
+    let (report, scan, unreadable) =
         store.okg_ingest_docstore_excluding(&registered.id, policy, &now, &exclude)?;
     // Then make it findable. The tree write above is the durable record; this
     // step is fail-open but never silent — see `tools::okg::index_feed`.
@@ -185,6 +187,7 @@ pub(crate) async fn ingest_into_store(
         "source": registered,
         "ingest": report,
         "scan": scan,
+        "unreadable": unreadable,
         "index": index,
     })))
 }

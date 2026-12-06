@@ -100,3 +100,28 @@ fn each_fail_open_arm_prints_nothing() {
     let pd_bare = [("CLAUDE_PROJECT_DIR", bare.path())];
     assert_eq!(call(&pd_bare, &[], ups()), None, "no state file");
 }
+
+// #12715: the stale-MCP check runs on a main-agent prompt only.
+#[test]
+fn a_sub_agent_prompt_gets_no_drift_check() {
+    let none = |_: &str| None::<OsString>;
+    let sub = |name: &str| (name == "CLAUDE_MPM_SUB_AGENT").then(|| OsString::from("1"));
+    let ups = payload("UserPromptSubmit", None);
+    assert!(drift_payload(none, ups.as_deref()).is_some(), "main prompt");
+    assert!(
+        drift_payload(sub, ups.as_deref()).is_none(),
+        "sub-agent env"
+    );
+    let agent = payload("UserPromptSubmit", Some("a-1"));
+    assert!(drift_payload(none, agent.as_deref()).is_none(), "agent_id");
+    let start = payload("SessionStart", None);
+    assert!(
+        drift_payload(none, start.as_deref()).is_none(),
+        "other event"
+    );
+    assert!(
+        drift_payload(none, Some("not json")).is_none(),
+        "bad payload"
+    );
+    assert!(drift_payload(none, None).is_none(), "unreadable stdin");
+}

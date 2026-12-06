@@ -57,11 +57,12 @@ const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// `crate::provider::resolve_deadline_secs` does. `no_delegate` (#8031) is
 /// likewise passed straight through as `task.run`'s own `no_delegate` param;
 /// the daemon is what swaps `delegate_to_agent` for the named agent's own
-/// tools. `pm_model_flag` (#8030) and `max_turns_flag` (#8128) are the ONE
+/// tools. `models` (#8030, #12707) and `max_turns_flag` (#8128) are the ONE
 /// exception to "passed straight through": their env tiers
-/// (`TCODE_PM_MODEL`, `TCODE_MAX_TURNS`) are resolved here, in the client
+/// (`TCODE_PM_MODEL`, `TCODE_ENGINEER_MODEL`, `TCODE_MAX_TURNS`) are
+/// resolved here, in the client
 /// process the user's environment belongs to, and sent as explicit
-/// `pm_model`/`max_turns` params. (#12518) `TM_MANAGED_SESSION_ID` is
+/// `pm_model`/`model_override`/`max_turns` params. (#12518) `TM_MANAGED_SESSION_ID` is
 /// resolved here too and sent as `managed_session_id`; a daemon that answers
 /// with a different session id fails the invocation.
 /// Test: `cli::run_task::tests::run_params_carry_no_delegate`,
@@ -77,13 +78,11 @@ pub async fn run(
     agent: &str,
     task: &str,
     json_output: bool,
-    engineer_model: Option<String>,
     mode: Option<String>,
     timeout_seconds: Option<u64>,
     no_delegate: bool,
-    pm_model_flag: Option<String>,
     max_turns_flag: Option<u32>,
-    providers: RunProviders,
+    models: trusty_code::provider::ModelSelection,
 ) -> Result<i32> {
     // #8030/#8128: the env tiers are resolved HERE, in the client, not in the
     // daemon — the daemon is a long-lived process whose environment is not
@@ -93,7 +92,8 @@ pub async fn run(
     // here, before the daemon or any model call (the daemon inherits it).
     trusty_code::provider::RequestOverrides::resolved()
         .map_err(|e| anyhow::anyhow!("tcode run-task: {e}"))?;
-    let pm_model = trusty_code::provider::resolve_pm_model_override(pm_model_flag);
+    // #12707: the model env tiers come from the struct `tcode tui` shares.
+    let models = models.resolve_env();
     let max_turns =
         trusty_code::provider::resolve_max_turns(max_turns_flag).map_err(anyhow::Error::msg)?;
     // #12518: a tm pane's session id, resolved in the client like the tiers above.
@@ -109,14 +109,17 @@ pub async fn run(
     let run_params = build_run_params(
         agent,
         task,
-        engineer_model,
+        models.engineer_model,
         mode,
         timeout_seconds,
         no_delegate,
-        pm_model,
+        models.pm_model,
         max_turns,
         managed_session_id.clone(),
-        providers,
+        RunProviders {
+            pm: models.pm_provider,
+            engineer: models.engineer_provider,
+        },
     );
     let run_result = client.call("task.run", run_params).await?;
     let session_id = run_result

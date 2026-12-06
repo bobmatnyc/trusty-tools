@@ -247,6 +247,9 @@ mod tests {
         // verbs take every writer path from `cli::shadow_of` (see
         // `cli_writes_only_under_the_shadow_dir`).
         let tasks_bin = src.join("bin").join("trusty-architect-tasks.rs");
+        // #12294: ilsync is unwired until the W3e cutover (see
+        // `ilsync_is_unreachable_from_live_entry_points`); remove this entry at cutover.
+        let ilsync = src.join("ilsync");
         let writers = [
             "ShadowRoot",
             "track::shadow",
@@ -286,6 +289,7 @@ mod tests {
         let offenders: Vec<String> = files
             .iter()
             .filter(|p| !p.starts_with(&track))
+            .filter(|p| !p.starts_with(&ilsync))
             .filter(|p| {
                 // #12292: an unreadable source fails the guard, never passes it.
                 let t = std::fs::read_to_string(p)

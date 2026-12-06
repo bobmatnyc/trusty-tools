@@ -94,7 +94,8 @@ fn cli_parses_hook() {
             standing_rules: false,
             turn_task: false,
             pm_guard_shadow: false,
-            completion_evidence: false
+            completion_evidence: false,
+            capture_prompt: false
         }
     ));
 }
@@ -115,7 +116,8 @@ fn cli_parses_hook_prompt_feedback() {
             standing_rules: false,
             turn_task: false,
             pm_guard_shadow: false,
-            completion_evidence: false
+            completion_evidence: false,
+            capture_prompt: false
         }
     ));
 }
@@ -135,7 +137,8 @@ fn cli_parses_hook_standing_rules() {
             standing_rules: true,
             turn_task: false,
             pm_guard_shadow: false,
-            completion_evidence: false
+            completion_evidence: false,
+            capture_prompt: false
         }
     ));
 }
@@ -155,7 +158,8 @@ fn cli_parses_hook_egress_guard() {
             standing_rules: false,
             turn_task: false,
             pm_guard_shadow: false,
-            completion_evidence: false
+            completion_evidence: false,
+            capture_prompt: false
         }
     ));
 }
@@ -176,7 +180,8 @@ fn cli_parses_hook_pm_guard() {
             standing_rules: false,
             turn_task: false,
             pm_guard_shadow: false,
-            completion_evidence: false
+            completion_evidence: false,
+            capture_prompt: false
         }
     ));
 }
@@ -501,6 +506,18 @@ fn cli_parses_session_resume() {
             action: SessionAction::Resume { id_or_name, .. },
         } => assert_eq!(id_or_name.as_deref(), Some("abc-123")),
         other => panic!("expected session resume, got {other:?}"),
+    }
+}
+
+// #12715: the one command the stale-MCP-server notice names.
+#[test]
+fn cli_parses_session_restart_12715() {
+    let cli = Cli::try_parse_from(["trusty-mpm", "session", "restart", "tm-quiet-falcon"]).unwrap();
+    match cli.command.unwrap() {
+        Command::Session {
+            action: SessionAction::Restart { id_or_name },
+        } => assert_eq!(id_or_name, "tm-quiet-falcon"),
+        other => panic!("expected session restart, got {other:?}"),
     }
 }
 

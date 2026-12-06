@@ -24,7 +24,8 @@ use trusty_memory::bm25_lane::Bm25Lane;
 /// What: indexes two documents across two palaces, shuts the lane down, drops
 /// it, builds a second lane over the same data root, and searches both palaces.
 /// Test: this test itself.
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_corpus_survives_a_full_lane_restart() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path().to_path_buf();
@@ -91,7 +92,7 @@ async fn a_corpus_survives_a_full_lane_restart() {
 /// What: hand-writes a daemon-era snapshot into `<root>/<palace>/bm25/`, then
 /// asks a fresh lane to search it.
 /// Test: this test itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_daemon_era_snapshot_is_served_without_migration() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path().to_path_buf();
@@ -139,7 +140,7 @@ async fn a_daemon_era_snapshot_is_served_without_migration() {
 /// Asserts the run happened (the skip did not fire), the new text is findable
 /// and the old text no longer matches.
 /// Test: this test itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_daemon_era_snapshot_without_revisions_serves_then_upgrades() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path().to_path_buf();

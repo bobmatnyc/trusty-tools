@@ -10,8 +10,9 @@
 //!
 //! What: [`McpToolSet::load`](crate::mcp::McpToolSet::load) is the whole
 //! lifecycle and runs ONCE per task run, before the agent loop — resolve the
-//! two tiers ([`config`](crate::mcp::config)), gate the untrusted project tier
-//! ([`trust`](crate::mcp::trust)), spawn each enabled stdio server in isolation
+//! tiers ([`config`](crate::mcp::config), plus the project's approved
+//! `.mcp.json` through [`mcp_json`](crate::mcp::mcp_json), #12707), gate the
+//! untrusted project tiers ([`trust`](crate::mcp::trust)), spawn each enabled stdio server in isolation
 //! ([`spawn`](crate::mcp::spawn)), and wrap each advertised tool as a
 //! `ToolExecutor` ([`tool`](crate::mcp::tool)).
 //! [`register_configured_tools`](crate::mcp::register_configured_tools) is the
@@ -34,6 +35,7 @@
 //! — spawn, register and dispatch against a real stdio MCP server.
 
 pub mod config;
+pub mod mcp_json;
 pub mod spawn;
 pub mod tool;
 pub mod trust;
@@ -77,6 +79,11 @@ pub(crate) fn shared_servers_path_from(
 /// cannot describe the same condition two different ways.
 /// Test: `tests::config_tests::a_remote_transport_is_reported_not_usable`.
 pub const REMOTE_UNSUPPORTED: &str = "remote transports not supported in this slice";
+
+/// Why a server whose name would make composed tool names ambiguous is not
+/// connected (#12707).
+/// Test: `tests::config_tests::an_ambiguous_server_name_is_reported_not_usable`.
+pub const AMBIGUOUS_SERVER_NAME: &str = "server name contains `__` or starts or ends with `_`, which makes `mcp__<server>__<tool>` ambiguous";
 
 /// What a run should say about its MCP configuration.
 ///

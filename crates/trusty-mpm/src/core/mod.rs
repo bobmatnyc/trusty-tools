@@ -280,6 +280,9 @@ pub mod mcp_provenance;
 // arguments injected into a workspace `.mcp.json` (ADR-0042).
 pub mod mcp_session_env;
 pub mod mcp_test;
+// #12715: a session's trusty-* MCP server older than the installed binary.
+pub mod mcp_version_drift;
+pub mod mcp_version_drift_render;
 pub mod memory;
 pub mod memory_import;
 // #7685: `tm memory import-auto-memory` — the migration that makes zeroing
@@ -500,6 +503,10 @@ pub mod standalone;
 pub mod standing_rules;
 // #11398: the PM's per-turn `Task: <id>@<MMDD>` stamp from datg's `current`.
 pub mod turn_task_stamp;
+// #9389: the human-prompt predicate and the `tm hook --capture-prompt` drawer.
+pub mod prompt_capture;
+pub mod prompt_capture_transcript;
+pub mod prompt_shape;
 // #10575: the completion-standard check behind `tm hook --completion-evidence`.
 pub mod completion_evidence;
 #[cfg(test)]

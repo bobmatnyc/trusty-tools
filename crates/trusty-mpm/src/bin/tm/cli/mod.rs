@@ -656,6 +656,11 @@ pub(crate) enum Command {
         /// invented size target. Warn-only; always exits 0.
         #[arg(long)]
         completion_evidence: bool,
+        /// Run in prompt-capture mode (#9389): on `UserPromptSubmit`, store a
+        /// human prompt in the `owner-profile` palace's `prompts` room. PM
+        /// sessions only. Always exits 0.
+        #[arg(long)]
+        capture_prompt: bool,
     },
     /// Read back the prompt critiques `tm hook --prompt-feedback` captured
     /// (#7688).

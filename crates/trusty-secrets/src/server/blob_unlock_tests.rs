@@ -551,6 +551,10 @@ async fn unlock_past_its_deadline_answers_the_prompt_and_opens_no_grant() {
 /// its idle exit, and once the prompt is answered the reply carries the
 /// re-pin and the blob trusts the designated requirement. With the old
 /// 15 s deadline the request has already failed at the 25 s mark.
+/// It does not exercise the per-call bound in `migrate_bounds`: that waits
+/// on the real clock, and here the read is held only milliseconds of real
+/// time (#12479). `migrate_blob_read_held_25s_still_saves_its_approval`
+/// covers it.
 /// Test: itself.
 #[tokio::test(start_paused = true)]
 async fn migrate_held_past_the_old_bound_still_saves_and_defers_idle_exit() {
@@ -602,6 +606,57 @@ async fn migrate_held_past_the_old_bound_still_saves_and_defers_idle_exit() {
     assert_eq!(answer["repinned"], 1, "{answer}");
     assert_eq!(items.trusted_by(&ItemId::blob()).as_deref(), Some(DR));
     assert!(!migrate::keeps_serving(&state));
+}
+
+/// Why: #12479 AC2 — a person may take longer than the 20 s per-call
+/// cut-off (`KEYCHAIN_CALL_TIMEOUT`) to answer a migrate Keychain prompt.
+/// The virtual-time test above cannot see that cut-off: `migrate_bounds`
+/// waits on a real `recv_timeout`, so this one holds the blob read 25 real
+/// seconds under the real `secrets.migrate` deadline.
+/// What: once answered, the re-pin is saved and the blob trusts the DR.
+/// Test: itself.
+#[test]
+fn migrate_blob_read_held_25s_still_saves_its_approval() {
+    use crate::server::deadline::request_deadline;
+    use crate::store::deadline::within;
+    use crate::store::mem_items::FakeCaller;
+    use std::time::{Duration, Instant};
+    const DR: &str = "identifier \"com.trusty.trusty-secrets\" and anchor apple generic";
+
+    let fx = fixture();
+    let (items, state, _) = blob_state(&fx);
+    step(&state, "migrate", false).unwrap();
+    items.act_as(FakeCaller::Signed(DR.to_owned()));
+    // #12479: the prompt stays open 25 s, past the 20 s per-call cut-off.
+    *items.read_hook.lock().unwrap() = Some(ReadHook(
+        ItemId::blob(),
+        Box::new(|| std::thread::sleep(Duration::from_secs(25))),
+    ));
+    let started = Instant::now();
+    let answer = within(started + request_deadline(method::MIGRATE), || {
+        step(&state, "migrate", false)
+    });
+    let took = started.elapsed();
+    let answer = answer.unwrap_or_else(|e| panic!("migrate gave up after {took:?}: {e:?}"));
+    assert!(took >= Duration::from_secs(25), "no 25 s hold: {took:?}");
+    // #12479: the blob only; a backup is never re-pinned.
+    assert_eq!(answer["repinned"], 1, "{answer}");
+    assert_eq!(items.trusted_by(&ItemId::blob()).as_deref(), Some(DR));
+}
+
+/// Why: #12479 — migrate's reads now wait the whole migrate deadline; a
+/// non-migrate read (unlock's blob read) must still give up at the 20 s
+/// `KEYCHAIN_CALL_TIMEOUT`, even under a deadline as long as migrate's.
+/// What: `unlock::keychain_wait` under a 300 s deadline is the cut-off.
+/// Test: itself.
+#[test]
+fn unlock_read_keeps_the_20s_cut_off_under_a_long_deadline() {
+    use crate::server::deadline::request_deadline;
+    use crate::store::KEYCHAIN_CALL_TIMEOUT;
+    use crate::store::deadline::within;
+
+    let long = std::time::Instant::now() + request_deadline(method::MIGRATE);
+    assert_eq!(within(long, unlock::keychain_wait), KEYCHAIN_CALL_TIMEOUT);
 }
 
 /// Why: #12479 HIGH 1 — the unlock read took no lock, so between a

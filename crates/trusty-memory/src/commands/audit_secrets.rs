@@ -56,7 +56,7 @@ pub struct AuditArgs {
 
 /// Actions under `trusty-memory audit` (#8645).
 ///
-/// What: `Secrets` is the only action and is read-only.
+/// What: `Secrets` and `Hygiene` (#12742); both are read-only.
 /// Test: `count_only_flag_is_required`.
 #[derive(Debug, Subcommand)]
 pub enum AuditAction {
@@ -80,6 +80,22 @@ pub enum AuditAction {
         #[arg(long)]
         json: bool,
     },
+    /// Count stale (expired or superseded) and duplicate drawers per palace.
+    ///
+    /// READ-ONLY and COUNT ONLY, like `secrets`: reads a private copy of each
+    /// palace store and prints counts and rates, never drawer text or ids.
+    /// Definitions: `trusty_memory::commands::audit_hygiene` (#12742).
+    ///
+    ///   trusty-memory audit hygiene
+    ///   trusty-memory audit hygiene --palace trusty-tools --json
+    Hygiene {
+        /// Restrict the scan to one palace id.
+        #[arg(long, value_name = "ID")]
+        palace: Option<String>,
+        /// Emit JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// Run one [`AuditAction`].
@@ -91,6 +107,10 @@ pub async fn dispatch(args: AuditArgs) -> Result<()> {
     match args.action {
         AuditAction::Secrets { palace, json, .. } => {
             handle_audit_secrets(AuditSecretsOptions { palace, json }).await
+        }
+        // #12742: the checkup's stale + duplicate metric.
+        AuditAction::Hygiene { palace, json } => {
+            super::audit_hygiene::handle_audit_hygiene(palace, json).await
         }
     }
 }
