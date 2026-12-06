@@ -603,7 +603,8 @@ jobs:
             AL2023_FEATURES=""
 
           elif [[ "$CRATE" == "trusty-summarizer" ]]; then
-            # See #12262: 2.0.0 ships the summarizer.
+            # See #12262: the trusty-mpm 2.0.0 release ships the summarizer,
+            # first as crate 0.2.0 (tag `trusty-summarizer-v0.2.0`).
             # Single [[bin]] `trusty-summarizer` at src/main.rs, no
             # required-features. No UI embedding: no SKIP_UI_BUILD.
             # Bundles ORT: its fastembed dependency enables

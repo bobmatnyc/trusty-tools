@@ -263,7 +263,13 @@ async fn spawn_failure_isolates_the_healthy_server() {
     let ghost = &diagnostics.statuses[0];
     assert_eq!(ghost.name, "ghost");
     assert!(!ghost.usable);
-    assert!(ghost.detail.as_deref().is_some_and(|d| d.contains("xyzzy")));
+    // #12707: the detail gives the reason, never the command it tried.
+    assert!(
+        ghost
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.contains("could not start") && !d.contains("xyzzy"))
+    );
     assert!(diagnostics.statuses[1].usable, "the sibling is unaffected");
 
     let result = registry

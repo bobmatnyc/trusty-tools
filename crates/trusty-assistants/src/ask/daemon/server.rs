@@ -20,7 +20,7 @@ use trusty_common::uds::{UdsSecurityError, bind_singleton_hardened, peer_uid};
 
 use super::{
     AskDaemonError, AskReply, AskRequest, MAX_LINE_BYTES, MIN_PROTOCOL_VERSION, OwnedSocketPath,
-    PROTOCOL_VERSION, ReplyErrorKind, ReplyOutcome,
+    ReplyErrorKind, ReplyOutcome, THREAD_PROTOCOL_VERSION,
 };
 use crate::ask::{AskEngine, AskError, SharedMcp};
 
@@ -424,7 +424,7 @@ async fn handle(stream: UnixStream, shared: &Shared) {
         Ok(request) => request,
         Err((kind, message)) => {
             let outcome = ReplyOutcome::Error { kind, message };
-            write_reply(&mut write, PROTOCOL_VERSION, outcome).await;
+            write_reply(&mut write, THREAD_PROTOCOL_VERSION, outcome).await;
             return;
         }
     };
@@ -488,15 +488,15 @@ fn parse_request(line: &str) -> Result<AskRequest, (ReplyErrorKind, String)> {
     let value: serde_json::Value =
         serde_json::from_str(line).map_err(|e| bad(format!("not JSON: {e}")))?;
     let theirs = value.get("protocol").and_then(serde_json::Value::as_u64);
-    // #12453: version 1 (no kind) and version 2 are both accepted.
-    let spoken = u64::from(MIN_PROTOCOL_VERSION)..=u64::from(PROTOCOL_VERSION);
+    // #12453: version 1 (no kind), 2 (kind) and 3 (thread, M23) are accepted.
+    let spoken = u64::from(MIN_PROTOCOL_VERSION)..=u64::from(THREAD_PROTOCOL_VERSION);
     if !theirs.is_some_and(|v| spoken.contains(&v)) {
         let theirs = theirs.map_or_else(|| "none".to_string(), |v| v.to_string());
         return Err((
             ReplyErrorKind::ProtocolMismatch,
             format!(
                 "the client speaks protocol {theirs}, this daemon speaks \
-                 {MIN_PROTOCOL_VERSION} to {PROTOCOL_VERSION}"
+                 {MIN_PROTOCOL_VERSION} to {THREAD_PROTOCOL_VERSION}"
             ),
         ));
     }
@@ -520,9 +520,13 @@ async fn run_ask(
     }
     // #12518: the usage log is the client's, per ask.
     // #12453: the kind is the client's too; absent is a plain ask.
+    // #12453 M23: a thread request answers in its thread file; `ask_lock`
+    // is held, so an `open` turn found here is an orphan.
     let engine = (shared.factory)()?
         .with_request_usage_log(request.usage_log)
-        .with_kind(request.kind.unwrap_or_default());
+        .with_kind(request.kind.unwrap_or_default())
+        .with_thread(request.thread)
+        .under_ask_lock();
     engine.ask_with_cancel(&request.question, cancel).await
 }
 

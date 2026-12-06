@@ -125,6 +125,8 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
         let mut inner = core.lock();
         inner.sessions.retain(|s| s.id != session.id);
         core.close_session(&mut inner, &session.grant, session.id);
+        // #12716: the tabs it opened stay open; later sessions see them as orphaned.
+        crate::pages_orphans::record(&mut inner, &session.opened);
         let held: Vec<_> = inner
             .claims
             .iter()

@@ -15,14 +15,14 @@ use tokio::net::UnixStream;
 use tokio::process::{Child, ChildStdin, Command};
 use trusty_common::uds::{UdsSecurityError, connect_hardened};
 
-use crate::ask::AskKind;
 use crate::ask::request_usage::usage_log_from_env;
+use crate::ask::{AskKind, ThreadRef};
 use crate::assistants::AssistantHome;
 
 use super::{
     AskDaemonError, AskReply, AskRequest, BUSY_LINE, DAEMON_VERB, MAX_LINE_BYTES, READY_LINE,
-    ReplyErrorKind, ReplyOutcome, data_dir, instance_log_in, instance_socket_in, request_protocol,
-    resolve_home,
+    ReplyErrorKind, ReplyOutcome, THREAD_PROTOCOL_VERSION, data_dir, instance_log_in,
+    instance_socket_in, request_protocol, resolve_home,
 };
 
 /// How long a client waits for a spawned daemon's readiness line.
@@ -129,7 +129,37 @@ pub async fn ask_instance(
     launcher: &DaemonLauncher,
 ) -> Result<String, AskDaemonError> {
     let home = resolve_home(root, raw_id)?;
-    ask_home_in(&home, &data_dir()?, question, kind, launcher).await
+    ask_home_in(&home, &data_dir()?, question, kind, None, launcher).await
+}
+
+/// Post `text` to instance `raw_id` in `thread`, starting its daemon if none
+/// is running (#12453 M23).
+///
+/// Why: the `post_decision` MCP tool. The daemon owns the thread file, so a
+/// thread turn has the same single writer as every other ask.
+/// What: refuses an unknown id through [`resolve_home`] before anything is
+/// written or started, then asks as [`ask_instance`] does with the thread in
+/// the request (protocol 3). The reply is the turn's answer, or its stored
+/// answer when the key's turn is already done.
+/// Test: `mcp_post_decision_makes_one_thread_per_key` (`tests/ask_daemon.rs`),
+/// `crate::mcp_serve::mcp_serve_tests::post_decision_refuses_an_unknown_instance_and_writes_nothing`.
+pub async fn post_to_thread(
+    root: Option<&Path>,
+    raw_id: &str,
+    text: &str,
+    thread: &ThreadRef,
+    launcher: &DaemonLauncher,
+) -> Result<String, AskDaemonError> {
+    let home = resolve_home(root, raw_id)?;
+    ask_home_in(
+        &home,
+        &data_dir()?,
+        text,
+        AskKind::Ask,
+        Some(thread),
+        launcher,
+    )
+    .await
 }
 
 /// [`ask_instance`] for a resolved home and an explicit data directory.
@@ -139,6 +169,7 @@ pub(super) async fn ask_home_in(
     dir: &Path,
     question: &str,
     kind: AskKind,
+    thread: Option<&ThreadRef>,
     launcher: &DaemonLauncher,
 ) -> Result<String, AskDaemonError> {
     let socket = instance_socket_in(dir, home.id());
@@ -147,7 +178,7 @@ pub(super) async fn ask_home_in(
     let mut announced = !launcher.progress;
     for _ in 0..MAX_STARTS {
         if let Some(stream) = connect(&socket).await? {
-            return exchange(stream, question, kind).await;
+            return exchange(stream, question, kind, thread).await;
         }
         if !announced {
             // #11742: the cold-start notice; stderr, so stdout stays the answer.
@@ -161,7 +192,7 @@ pub(super) async fn ask_home_in(
                 // exit once this connection closes.
                 drop(lease);
                 if let Some(stream) = stream {
-                    return exchange(stream, question, kind).await;
+                    return exchange(stream, question, kind, thread).await;
                 }
             }
             Started::Busy => {}
@@ -179,7 +210,7 @@ pub(super) async fn ask_home_in(
 /// `super::tests::a_protocol_mismatch_is_refused_both_ways`.
 pub async fn ask_at(socket: &Path, question: &str) -> Result<String, AskDaemonError> {
     match connect(socket).await? {
-        Some(stream) => exchange(stream, question, AskKind::Ask).await,
+        Some(stream) => exchange(stream, question, AskKind::Ask, None).await,
         None => Err(AskDaemonError::Disconnected),
     }
 }
@@ -220,10 +251,11 @@ async fn exchange(
     stream: UnixStream,
     question: &str,
     kind: AskKind,
+    thread: Option<&ThreadRef>,
 ) -> Result<String, AskDaemonError> {
     let (read, mut write) = stream.into_split();
     // #12518: the usage log travels in the request; see `AskRequest::usage_log`.
-    let (line, sent) = request_line(question, usage_log_from_env(), kind)?;
+    let (line, sent) = thread_request_line(question, usage_log_from_env(), kind, thread)?;
     write
         .write_all(line.as_bytes())
         .await
@@ -275,18 +307,37 @@ pub(super) fn parse_reply(line: &str, sent: u32) -> Result<String, AskDaemonErro
 /// version 1, so its bytes are the pre-#12453 request.
 /// Test: `super::tests::a_request_without_a_usage_log_is_unchanged_on_the_wire`,
 /// `super::tests::a_brief_is_refused_by_a_version_1_daemon`.
+// #12453 M23: production builds go through `thread_request_line`; this wrapper is test-only.
+#[cfg(test)]
 pub(super) fn request_line(
     question: &str,
     usage_log: Option<PathBuf>,
     kind: AskKind,
 ) -> Result<(String, u32), AskDaemonError> {
+    thread_request_line(question, usage_log, kind, None)
+}
+
+/// The request line with an optional thread (#12453 M23). A request with a
+/// thread goes at [`THREAD_PROTOCOL_VERSION`]; without one its bytes are
+/// exactly the test-only `request_line`'s.
+/// Test: `super::tests::a_thread_request_goes_at_version_3_and_writes_only_its_thread`.
+pub(super) fn thread_request_line(
+    question: &str,
+    usage_log: Option<PathBuf>,
+    kind: AskKind,
+    thread: Option<&ThreadRef>,
+) -> Result<(String, u32), AskDaemonError> {
     let kind = (kind != AskKind::Ask).then_some(kind);
-    let protocol = request_protocol(kind);
+    let protocol = match thread {
+        Some(_) => THREAD_PROTOCOL_VERSION,
+        None => request_protocol(kind),
+    };
     let request = AskRequest {
         protocol,
         question: question.to_string(),
         usage_log,
         kind,
+        thread: thread.cloned(),
     };
     let mut line =
         serde_json::to_string(&request).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;

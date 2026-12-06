@@ -49,6 +49,7 @@ mod adapter;
 mod atlascloud;
 mod bedrock;
 mod fireworks;
+pub mod model_selection;
 mod openrouter;
 // #12738: per-route output-token limits for an agent turn.
 pub mod output_limit;
@@ -68,6 +69,8 @@ pub use adapter::provider_for;
 pub use atlascloud::AtlasCloudProvider;
 pub use bedrock::BedrockProvider;
 pub use fireworks::FireworksProvider;
+// #12707: the run-task/tui model flags, shared.
+pub use model_selection::{ENGINEER_MODEL_ENV_VAR, ModelSelection};
 pub use openrouter::OpenRouterProvider;
 pub use pair::{
     PairCapabilities, RouteProvider, UnknownProvider, pair_capabilities, route_slug, shape_request,
@@ -80,5 +83,8 @@ pub use routing::{
     resolve_model_with_override, resolve_pinned_route, resolve_pm_model_override,
     resolve_routed_model,
 };
+// #12707: assets tests set `TCODE_PM_MODEL` under the same lock.
+#[cfg(test)]
+pub(crate) use routing::TOP_LEVEL_OVERRIDE_ENV_LOCK;
 pub use together::TogetherProvider;
 pub use traits::{Provider, ToolChoice};

@@ -76,8 +76,14 @@ jobs:
 
       # #11094: the OKF extraction worker is its own workspace with its own
       # lock, which a plain `cargo audit` never reads.
+      # Owner ruling D40 (2026-12-05), expires 2026-12-19: RUSTSEC-2026-0628 is
+      # waived for this lockfile only. The affected readers (.xls/.xlsb/.ods) are
+      # unreachable: okf-extract routes only pdf/docx/xlsx/pptx
+      # (workers/okf-extract/src/extract.rs:39-52) and xberg 1.4.0 calls only
+      # calamine::Xlsx. The script drops the waiver on 2026-12-19, so the step
+      # fails again after that. Removal is tracked in #12778.
       - name: Run cargo audit (workers/okf-extract/Cargo.lock)
-        run: cargo audit --file workers/okf-extract/Cargo.lock
+        run: ./scripts/okf_extract_advisory_waiver.sh audit
 
       # The trusty-summarizer converter worker's own lock, likewise outside the
       # root workspace.

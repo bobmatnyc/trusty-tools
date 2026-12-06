@@ -172,12 +172,13 @@ pub fn extract_triples(input: &ExtractInput<'_>) -> Vec<Triple> {
 /// can override the deny-list without touching the function signature.
 /// What: First checks whether any of the drawer's tags appear in
 /// `config.deny_tags` (case-insensitive); when a match is found the function
-/// returns immediately with an empty vec and logs a debug message. Otherwise
+/// returns immediately with an empty vec and logs a debug message. A drawer in
+/// a write-only room (#9389) also yields an empty vec. Otherwise
 /// walks `tags`, content tokens, and a small pattern list to emit `Triple`s;
 /// deduplicates so the same `(subject, predicate, object)` never appears twice
 /// in a single pass.
 /// Test: `extract_triples_skips_denied_tags`, `extract_triples_emits_tag_triples`,
-/// plus all other tests in this file.
+/// `remember_into_prompts_extracts_no_triples`, plus all other tests in this file.
 pub fn extract_triples_with_config(
     input: &ExtractInput<'_>,
     config: &KgExtractConfig<'_>,
@@ -195,6 +196,13 @@ pub fn extract_triples_with_config(
             tags = ?input.tags,
             "kg_extract: skipping drawer — tag matches deny-list"
         );
+        return Vec::new();
+    }
+    // #9389: no knowledge is derived from a write-only room.
+    if input
+        .room
+        .is_some_and(crate::engine::excluded_rooms::is_excluded_room_label)
+    {
         return Vec::new();
     }
     let now = Utc::now();

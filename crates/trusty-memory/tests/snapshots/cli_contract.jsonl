@@ -112,6 +112,9 @@
 {"kind":"arg","command":"trusty-memory audit secrets","key":"--count-only","required":true,"action":"SetTrue","min_values":0,"max_values":0}
 {"kind":"arg","command":"trusty-memory audit secrets","key":"--palace","action":"Set","min_values":1,"max_values":1,"value_type":"String"}
 {"kind":"arg","command":"trusty-memory audit secrets","key":"--json","action":"SetTrue","min_values":0,"max_values":0}
+{"kind":"command","path":"trusty-memory audit hygiene"}
+{"kind":"arg","command":"trusty-memory audit hygiene","key":"--palace","action":"Set","min_values":1,"max_values":1,"value_type":"String"}
+{"kind":"arg","command":"trusty-memory audit hygiene","key":"--json","action":"SetTrue","min_values":0,"max_values":0}
 {"kind":"command","path":"trusty-memory backfill-report"}
 {"kind":"arg","command":"trusty-memory backfill-report","key":"--palace","action":"Set","min_values":1,"max_values":1,"value_type":"String"}
 {"kind":"arg","command":"trusty-memory backfill-report","key":"--limit","action":"Set","min_values":1,"max_values":1,"value_type":"usize"}

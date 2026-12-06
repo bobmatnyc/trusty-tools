@@ -5,17 +5,23 @@ Why: dashboard_harness.py passed the 500-SLOC cap; the status mapping, the tmux 
 cohesive block.
 What: collect_messages, resolve_target, dir_mtime, architect_state, map_state, the four STATUSES with
 session_status and fleet_status (POLLER, the Architect's own poller session, is never a managed session),
-tmux_sessions, and the factory task helpers. dashboard_harness.py re-exports every name.
-Test: tests/test_dashboard_harness.py, tests/test_dashboard_routes.py
+tmux_sessions, the factory task helpers, and the session worktree list (pane_cwds, parse_worktrees,
+collect_worktrees: read-only `git worktree list --porcelain`, one row per worktree of a session's repository; session_sid_dirs, session_agent_ids and
+agent_worktrees: the rows that are agent-<id> worktrees of the session's own subagents, read from events.jsonl ids and the subagents dirs;
+earlier_agent_worktrees: those still on disk of sessions no shown row owns, per repository, with owner and last event time).
+dashboard_harness.py re-exports every name.
+Test: tests/test_dashboard_harness.py, tests/test_dashboard_routes.py, tests/test_dashboard_worktrees.py
 """
 import glob
+import math
 import os
 import re
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 
-from dashboard_harness_base import ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, WINDOW_S, _iso, one_line, tail_json
+from dashboard_harness_base import ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, WINDOW_S, _iso, encode_cwd, fold_worktree, one_line, tail_json
 
 
 def collect_messages(inbox, now):
@@ -163,3 +169,336 @@ def session_tasks(name, item_docs, factory):
     return out
 
 
+
+
+def pane_cwds(run=subprocess.run):
+    """{tmux session: pane_current_path} from one `list-panes -a`; the active pane of the active window wins, else the first pane.
+    {} when tmux cannot be asked. Read-only: list-panes changes nothing."""
+    fmt = "#{session_name}\t#{window_active}#{pane_active}\t#{pane_current_path}"
+    try:
+        r = run(["tmux", "list-panes", "-a", "-F", fmt], capture_output=True, text=True, errors="replace", timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if r.returncode != 0:
+        return {}
+    out, active = {}, set()
+    for line in r.stdout.splitlines():
+        name, _, rest = line.partition("\t")
+        flags, _, path = rest.partition("\t")
+        if not name or not path:
+            continue
+        if name not in out or (flags == "11" and name not in active):
+            out[name] = path
+            if flags == "11":
+                active.add(name)
+    return out
+
+
+def parse_worktrees(text):
+    """Rows from `git worktree list --porcelain`: {path, head, branch, detached, bare, locked, prunable}.
+    Blocks are separated by a blank line; `branch refs/heads/x` gives branch "x" (None when detached or bare); `locked` and
+    `prunable` may carry a reason, which is dropped. A block without a `worktree <path>` line is skipped."""
+    rows = []
+    for block in re.split(r"\n\s*\n", text or ""):
+        row = {"path": "", "head": "", "branch": None, "detached": False, "bare": False, "locked": False, "prunable": False}
+        for line in block.splitlines():
+            key, _, val = line.partition(" ")
+            if key == "worktree":
+                row["path"] = val
+            elif key == "HEAD":
+                row["head"] = val.strip()
+            elif key == "branch":
+                row["branch"] = val[len("refs/heads/"):] if val.startswith("refs/heads/") else val
+            elif key in ("detached", "bare", "locked", "prunable"):
+                row[key] = True
+        if row["path"]:
+            rows.append(row)
+    return rows
+
+
+_WT_LOGGED = set()   # (session, reason) already on stderr: the 4 s cache would repeat a standing failure forever
+
+
+def _wt_log(name, reason):
+    if (name, reason) not in _WT_LOGGED:
+        _WT_LOGGED.add((name, reason))
+        sys.stderr.write(f"dashboard: worktrees for {name}: {reason}\n")
+
+
+def _list_worktrees(name, cwd, run, timeout=3):
+    """Parsed worktrees of the repository holding `cwd`; [] for a cwd that is no directory or no git repo, and when git fails (logged once).
+    Output is decoded with errors="replace": a non-UTF-8 path or branch name shows U+FFFD instead of raising."""
+    if not cwd or not os.path.isdir(cwd):
+        return []
+    try:
+        r = run(["git", "-C", cwd, "worktree", "list", "--porcelain"], capture_output=True, text=True, errors="replace",
+                timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as e:
+        _wt_log(name, f"git failed ({type(e).__name__})")
+        return []
+    if r.returncode != 0:
+        if "not a git repository" not in (r.stderr or ""):
+            _wt_log(name, f"git exited {r.returncode}: {(r.stderr or '').strip()[:200]}")
+        return []
+    return parse_worktrees(r.stdout)
+
+
+def _inside(cwd, path):
+    return cwd == path or cwd.startswith(path.rstrip(os.sep) + os.sep)
+
+
+WT_BUDGET_S = 5.0   # total time one collect_worktrees may spend in git; each call gets min(3 s, what is left)
+
+
+class Worktrees(dict):
+    """collect_worktrees result, {session: rows}; `partial` is True when the time budget skipped a cwd, so a [] may mean "not collected"."""
+    partial = False
+
+
+def collect_worktrees(names, pane, recorded, run=subprocess.run, budget_s=WT_BUDGET_S, clock=time.monotonic):
+    """{session: [row + short + current]} for `names`: the repository of its pane cwd (`pane`), else of its recorded project path (`recorded`).
+    `short` is the 7-character HEAD; `current` marks the one worktree holding the session's cwd (the deepest, as worktrees nest).
+    A session whose cwd is not a git repo, or where git fails, gets [] and never raises. Read-only: only `git worktree list` runs.
+    One collection spends at most `budget_s` seconds in git: the deadline is checked between calls and a call's timeout is min(3, time left).
+    A cwd reached after the budget is spent shows [] this round, one stderr line says so, and the result's `partial` is True."""
+    memo, out = {}, Worktrees()
+    deadline = clock() + budget_s
+    for n in names:
+        cwd = pane.get(n) or (recorded or {}).get(n)
+        if not cwd:
+            out[n] = []
+            continue
+        if cwd not in memo:
+            left = deadline - clock()
+            if left <= 0:
+                _wt_log("all sessions", "time budget spent; later sessions show no worktrees this round")
+                out.partial = True
+                memo[cwd] = []
+            else:
+                memo[cwd] = _list_worktrees(n, cwd, run, min(3, left))
+        real = os.path.realpath(cwd)
+        rows = [dict(r, short=r["head"][:7], current=False) for r in memo[cwd]]
+        hits = [r for r in rows if not r["bare"] and _inside(real, os.path.realpath(r["path"]))]
+        if hits:
+            max(hits, key=lambda r: len(os.path.realpath(r["path"])))["current"] = True
+        out[n] = rows
+    return out
+
+
+# ---- the worktrees a session's own subagents created (#12663) ----
+# Claude Code puts a subagent's worktree at <repo>/.claude/worktrees/agent-<agentId> and records the subagent at
+# <claude config>/projects/<encoded cwd>/<claude session id>/subagents/agent-<agentId>.jsonl; the agent id joins the two.
+# Gap: only ids in the events tail the caller passes are known, and a session with no event there shows no agent worktrees.
+_AGENT_FILE = re.compile(r"^agent-([A-Za-z0-9]+)\.jsonl$")
+_AGENT_CWD = re.compile(r"/\.claude/worktrees/agent-([A-Za-z0-9]+)(?:/|$)")
+
+
+def _safe(part):
+    return isinstance(part, str) and bool(part) and part not in (".", "..") and "/" not in part and "\x00" not in part
+
+
+def session_sid_dirs(rows, names):
+    """{tmux session: {(Claude session id, encoded transcript dir)}} for the sessions in `names`, from events.jsonl rows.
+    Pre: rows are events.jsonl dicts. A row with a bad session id, a non-text cwd or a session outside `names` is skipped; a worktree cwd folds into its repo's dir.
+    Test: tests/test_dashboard_former.py::TestEra::test_agent_worktrees_carry_their_session_and_era"""
+    seen = {}
+    for r in rows or []:
+        s, sid, cwd = (r.get("tmux_session"), r.get("session_id"), r.get("cwd")) if isinstance(r, dict) else (None, None, None)
+        if isinstance(s, str) and s in names and isinstance(cwd, str) and _safe(sid):
+            seen.setdefault(s, set()).add((sid, fold_worktree(encode_cwd(cwd))))
+    return seen
+
+
+def session_agent_ids(projects_dir, rows, names, sid_of=None):
+    """{tmux session: {agent id}} for the sessions in `names`. Pre: rows are events.jsonl dicts; an id is the text after `agent-`.
+    sid_of, when a dict, is filled with {(tmux session, agent id): Claude session id or None}: the subagents dir is authoritative, else the event row's id.
+    Test: tests/test_dashboard_former.py::TestEra::test_agent_worktrees_carry_their_session_and_era"""
+    out = {n: set() for n in names}
+    sid_of = {} if sid_of is None else sid_of
+    for r in rows or []:
+        s, cwd = (r.get("tmux_session"), r.get("cwd")) if isinstance(r, dict) else (None, None)
+        m = _AGENT_CWD.search(cwd) if isinstance(s, str) and s in out and isinstance(cwd, str) else None
+        if m:
+            out[s].add(m.group(1))   # the subagent's own hook event: its cwd is the worktree it created
+            sid_of.setdefault((s, m.group(1)), r.get("session_id") if _safe(r.get("session_id")) else None)
+    for s, pairs in session_sid_dirs(rows, out).items():
+        for sid, d in pairs:
+            try:
+                for e in os.scandir(os.path.join(projects_dir, d, sid, "subagents")):
+                    m = _AGENT_FILE.match(e.name)
+                    if m:
+                        out[s].add(m.group(1))
+                        sid_of[(s, m.group(1))] = sid
+            except OSError:
+                continue   # no subagents dir: the session spawned none
+    return out
+
+
+def agent_worktrees(rows, ids):
+    """The rows (current one excluded: it is the session's own line) whose directory is agent-<id> for an id in `ids`, sorted by path."""
+    hit = []
+    for r in rows or []:
+        m = re.match(r"^agent-([A-Za-z0-9]+)$", os.path.basename((r.get("path") or "").rstrip(os.sep)))
+        if m and m.group(1) in ids and not r.get("current") and not r.get("bare"):
+            hit.append(r)
+    return sorted(hit, key=lambda r: r["path"])
+
+
+# ---- agent worktrees whose session is no longer a shown row (#12663) ----
+# Why: a row lists only its own subagents' worktrees; those left by a tmux session that is not running or not shown matched no row.
+# What: earlier_agent_worktrees lists them per repository of the shown sessions, for worktrees that are or were attached to a Claude
+# session: an events row names the owner (tmux name, Claude session id, that id's last event time), else agent-<id>.jsonl exists under
+# <projects>/<encoded repo>/*/subagents/ (session id and file mtime, tmux unknown). No git call; bounded by SID_SCANS, DIR_SCANS and
+# EARLIER_ROWS. A failure (unreadable dir, missing subagents dir, bad mtime, non-UTF-8 name) gives fewer rows or a null time and one
+# deduped stderr line; nothing raises.
+# Test: tests/test_dashboard_earlier_worktrees.py
+EARLIER_ROWS = 200   # worktrees served in all
+SID_SCANS = 200      # (Claude session id, dir) subagents dirs listed from events rows
+DIR_SCANS = 300      # newest session dirs listed per repository in the projects fallback
+_WT_DIR = re.compile(r"^agent-([A-Za-z0-9]+)$")
+_scandir, _stat = os.scandir, os.stat   # seams for the failure-arm tests
+_WHO = "earlier agent worktrees"
+
+
+def _ok_name(name):
+    """True for a name that is valid UTF-8 text (a surrogate-escaped byte from the filesystem is not) and safe as a path part."""
+    if not isinstance(name, str):   # #12663: an events row's session_id may be missing or not text
+        return False
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        _wt_log(_WHO, "a non-UTF-8 directory name was skipped")
+        return False
+    return _safe(name)
+
+
+def _mtime(path):
+    """Finite positive mtime as int, or None (logged once) when the file cannot be read or the time is not a usable number."""
+    try:
+        m = _stat(path).st_mtime
+        if not isinstance(m, (int, float)) or not math.isfinite(m) or m <= 0:
+            raise ValueError(m)
+        return int(m)
+    except (OSError, ValueError, OverflowError):
+        _wt_log(_WHO, "a subagent file has no usable modification time")
+        return None
+
+
+def _agent_files(dirpath, quiet_missing=False):
+    """{agent id: file path} under one subagents dir; {} (logged once) when it cannot be listed.
+    quiet_missing: an absent dir is silent (an events row names a session that may have spawned no agent); other errors still log."""
+    out = {}
+    try:
+        with _scandir(dirpath) as it:
+            for e in it:
+                m = _AGENT_FILE.match(e.name)
+                if m:
+                    out[m.group(1)] = os.path.join(dirpath, e.name)
+    except FileNotFoundError:
+        if not quiet_missing:
+            _wt_log(_WHO, "a session directory has no readable subagents directory")
+    except OSError:
+        _wt_log(_WHO, "a session directory has no readable subagents directory")
+    return out
+
+
+class _Events:
+    """What the events rows say: last event per Claude session id, and owners found by event cwd or by subagents dir."""
+
+    def __init__(self, projects_dir, rows, wanted):
+        self.last, self.owner = {}, {}   # sid -> (epoch|None, tmux); agent id -> (sid, tmux)
+        pairs = {}
+        for r in rows or []:
+            if not isinstance(r, dict):
+                continue
+            s, sid, cwd, t = r.get("tmux_session"), r.get("session_id"), r.get("cwd"), _iso(r.get("ts"))
+            if not isinstance(s, str) or not isinstance(cwd, str) or not _ok_name(sid):
+                continue
+            m = _AGENT_CWD.search(cwd)
+            if m and m.group(1) in wanted:
+                self.owner.setdefault(m.group(1), (sid, s))
+            if sid not in self.last or (t or 0) >= (self.last[sid][0] or 0):
+                self.last[sid] = (int(t) if t else None, s)
+            pairs[(sid, fold_worktree(encode_cwd(cwd)))] = self.last[sid][0] or 0
+        for (sid, d), _ in sorted(pairs.items(), key=lambda kv: -kv[1])[:SID_SCANS]:
+            if wanted <= set(self.owner):
+                break
+            for aid in _agent_files(os.path.join(projects_dir, d, sid, "subagents"), quiet_missing=True):
+                if aid in wanted:
+                    self.owner.setdefault(aid, (sid, self.last[sid][1]))
+
+
+def _dir_scan(projects_dir, repo_path, wanted):
+    """{agent id: (sid, mtime)} for `wanted` ids found under <projects>/<encoded repo>/*/subagents/, newest session dirs first."""
+    base, found, dirs = os.path.join(projects_dir, encode_cwd(repo_path)), {}, []
+    try:
+        with _scandir(base) as it:
+            for e in it:
+                if e.is_dir() and _ok_name(e.name):
+                    dirs.append((e.stat().st_mtime, e.name))
+    except OSError:
+        if os.path.isdir(projects_dir):
+            _wt_log(_WHO, "a projects directory for a repository cannot be listed")
+        return found
+    for _, sid in sorted(dirs, reverse=True)[:DIR_SCANS]:
+        for aid, p in _agent_files(os.path.join(base, sid, "subagents")).items():
+            if aid in wanted and aid not in found:
+                found[aid] = (sid, _mtime(p))
+        if wanted <= set(found):
+            break
+    return found
+
+
+def earlier_agent_worktrees(projects_dir, ev_rows, sessions):
+    """[{repo, worktrees: [{path, branch, short, detached, locked, tmux_session, session_id, last_event, last_event_from}]}], repos by path.
+    Pre: `sessions` are build()'s session dicts (their `worktrees` rows carry `current`, `agent_worktrees` the listed agent rows).
+    Post: no path that a session row shows (own line or Agent worktrees) is returned, nor a non-agent worktree, a prunable one (git lists it,
+    the directory is gone) or one with no known owner;
+    last_event is epoch seconds or None; last_event_from is "events", "subagent_file" or None; tmux_session is None when unknown.
+    Test: test_a_former_sessions_agent_worktrees_are_listed_with_owner_and_time, test_no_event_row_falls_back_to_the_subagent_file"""
+    shown, repos = set(), {}
+    for s in sessions or []:
+        rows = s.get("worktrees") or []
+        shown.update(r["path"] for r in rows if r.get("current"))
+        shown.update(r["path"] for r in s.get("agent_worktrees") or [])
+        if rows:
+            repos.setdefault(rows[0]["path"], rows)
+    cand = {}   # repo -> [(id, row)]
+    for key, rows in repos.items():
+        hit = [(m.group(1), r) for r in rows for m in [_WT_DIR.match(os.path.basename((r.get("path") or "").rstrip(os.sep)))]
+               if m and not r.get("bare") and not r.get("prunable") and r["path"] not in shown]
+        if hit:
+            cand[key] = hit
+    if not cand:
+        return []
+    ev = _Events(projects_dir, ev_rows, {i for hit in cand.values() for i, _ in hit})
+    out = []
+    for key in sorted(cand):
+        rows, hit = repos[key], cand[key]
+        todo = {i for i, _ in hit if i not in ev.owner}
+        base = next((r["path"] for r in rows if not r.get("bare")), key)
+        files = _dir_scan(projects_dir, base, todo) if todo else {}
+        items = []
+        for aid, r in hit:
+            tmux = sid = when = src = None
+            if aid in ev.owner:
+                sid, tmux = ev.owner[aid]
+            elif aid in files:
+                sid, when = files[aid]
+                src = "subagent_file" if when else None
+            else:
+                continue   # attached to no session: not listed
+            if sid in ev.last:
+                when, tmux = ev.last[sid][0], ev.last[sid][1]
+                src = "events" if when else src
+            items.append({"path": r["path"], "branch": r.get("branch"), "short": r.get("short") or (r.get("head") or "")[:7],
+                          "detached": bool(r.get("detached")), "locked": bool(r.get("locked")), "tmux_session": tmux, "session_id": sid,
+                          "last_event": when, "last_event_from": src if when else None})
+        if items:
+            items.sort(key=lambda w: (-(w["last_event"] or 0), w["path"]))
+            out.append({"repo": key, "worktrees": items})
+    left = EARLIER_ROWS
+    for g in out:
+        g["worktrees"] = g["worktrees"][:left]
+        left -= len(g["worktrees"])
+    return [g for g in out if g["worktrees"]]

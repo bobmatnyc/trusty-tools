@@ -158,11 +158,13 @@ fn the_wire_structs_match_the_source() {
     assert_eq!(
         struct_fields(&path, &text, "AskRequest"),
         // #12633: #12624 added `usage_log`; #12453 added `kind`.
+        // #12453 M23: `thread`, sent at protocol 3; the console sends none.
         [
             "protocol: u32",
             "question: String",
             "usage_log: Option<PathBuf>",
-            "kind: Option<AskKind>"
+            "kind: Option<AskKind>",
+            "thread: Option<ThreadRef>"
         ]
     );
     // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.
@@ -471,9 +473,10 @@ fn the_ledger_mirror_matches_the_source() {
     ] {
         declares(LEDGER, needle);
     }
+    // #12453 M22: `Target` gained `Architect`; the console's `Harness` mirrors it.
     declares(
         HANDOFF,
-        "#[serde(rename_all = \"snake_case\")]\npub enum Target {\n    /// trusty-mpm, through its durable managed session.\n    Tm,\n    /// trusty-code, through `task.run`.\n    Tc,\n}",
+        "#[serde(rename_all = \"snake_case\")]\npub enum Target {\n    /// trusty-mpm, through its durable managed session.\n    Tm,\n    /// trusty-code, through `task.run`.\n    Tc,\n    /// The Architect, through `architect_send`; only `ta approve` sends to it.\n    // #12453 M22\n    Architect,\n}",
     );
 }
 
