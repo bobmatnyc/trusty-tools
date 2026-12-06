@@ -640,7 +640,7 @@ assert_eq "live: codesign install-trusty-mpm-signed.sh -> trusty-common" \
 # The job's helper scripts select the canary. The Tauri UI crates the
 # relevance union may add are that rule's business, not this assertion's.
 live_canary() {
-  live_run "$1" | grep -vxE 'trusty-(agents-ui|audit-ui|code-gui)'
+  live_run "$1" | grep -vxE 'trusty-(agents-ui|audit-ui|code-gui|assistants-app)'
 }
 for helper in ci-create-local-main.sh ci-free-disk-space.sh ci-apt-install.sh; do
   assert_eq "live: helper ${helper} -> canary trusty-common + trusty-mpm" \

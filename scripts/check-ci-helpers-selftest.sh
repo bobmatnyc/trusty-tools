@@ -1269,7 +1269,8 @@ assert_eq "release.yml calls the wrapper"           "1" \
 # 13 -> 12: the `mpm-gui` job left with trusty-mpm-gui (#7964).
 # 12 -> 13: the trusty-okf bubblewrap step in `affected-test` (#10822).
 # 13 -> 12: the `agents-ui` job left with trusty-agents-ui (#11632).
-assert_eq "every apt step routes through the wrapper" "12" \
+# 12 -> 13: the `assistants-app` job for trusty-assistants-app (#12453).
+assert_eq "every apt step routes through the wrapper" "13" \
   "$(grep -c 'bash scripts/ci-apt-install.sh' .github/workflows/ci.yml || true)"
 
 # ---------------------------------------------------------------------------

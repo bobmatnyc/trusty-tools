@@ -142,6 +142,7 @@ fi
 # runs an ignored test of theirs.
 EXCLUDES=(
   --exclude trusty-code-gui
+  --exclude trusty-assistants-app
 )
 
 # #9663: the non-default features whose `#[ignore]` tests the enumeration

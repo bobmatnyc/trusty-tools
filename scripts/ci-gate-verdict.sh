@@ -50,6 +50,7 @@ msrv|MSRV check|-
 affected|Rust tests (affected crates)|-
 trusty-common-lanes|trusty-common coverage lanes|-
 code-gui|trusty-code-gui clippy|-
+assistants-app|trusty-assistants-app clippy|-
 search-daemon-smoke|trusty-search daemon smoke test|-
 rustdoc-links|Rustdoc intra-doc links|-
 teardown-guard|Durable writes hold the teardown guard|teardown_guard_relevant

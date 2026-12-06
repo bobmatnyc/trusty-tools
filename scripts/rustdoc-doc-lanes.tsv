@@ -40,8 +40,8 @@
 #       Same bar as scripts/semver-checks-feature-exclusions.tsv, which carries
 #       the matching rows for the same features.
 #
-# The two Tauri GUI crates the gate excludes outright (trusty-code-gui,
-# trusty-agents-ui) need no rows: they are never documented,
+# The Tauri GUI crates the gate excludes outright (trusty-code-gui,
+# trusty-agents-ui, trusty-assistants-app) need no rows: they are never documented,
 # and carrying a row for a crate the run excludes is a claim about
 # documentation that never happens.
 #
