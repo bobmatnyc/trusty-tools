@@ -46,8 +46,20 @@ pub fn server_reachable(addr: SocketAddr, timeout: Duration) -> bool {
 /// Test: `wait_until_reachable_returns_once_the_port_opens`,
 /// `wait_until_reachable_returns_zero_when_the_port_is_open`.
 pub fn wait_until_reachable(addr: SocketAddr, timeout: Duration, interval: Duration) -> u32 {
+    wait_until_reachable_at(|| addr, timeout, interval)
+}
+
+/// [`wait_until_reachable`] with the probed address read from `target` before
+/// each probe. #12453: lets a test open a fresh ephemeral port mid-wait instead
+/// of rebinding a probed one (`scripts/check_no_tcp_listeners.sh`).
+/// Test: `wait_until_reachable_returns_once_the_port_opens`.
+fn wait_until_reachable_at(
+    mut target: impl FnMut() -> SocketAddr,
+    timeout: Duration,
+    interval: Duration,
+) -> u32 {
     let mut failed: u32 = 0;
-    while !server_reachable(addr, timeout) {
+    while !server_reachable(target(), timeout) {
         failed = failed.saturating_add(1);
         thread::sleep(interval);
     }
@@ -90,6 +102,7 @@ pub fn run() -> tauri::Result<()> {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+    use std::sync::mpsc;
     use std::time::Instant;
 
     const FAST: Duration = Duration::from_millis(200);
@@ -123,26 +136,43 @@ mod tests {
 
     #[test]
     fn wait_until_reachable_returns_once_the_port_opens() {
-        let addr = closed_addr();
+        let closed = closed_addr();
+        let (opened_tx, opened_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel::<()>();
         let opener = thread::spawn(move || {
             thread::sleep(Duration::from_millis(300));
-            let listener = TcpListener::bind(addr).expect("rebind the probed port");
-            // Hold the port open long enough for the next probe to land.
-            thread::sleep(Duration::from_secs(2));
+            // A fresh ephemeral port: a test may not rebind a probed one.
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral port");
+            let addr = listener.local_addr().expect("listener has an address");
+            opened_tx.send(addr).expect("publish the opened port");
+            // Hold the port open until the test has probed it.
+            let _ = done_rx.recv_timeout(Duration::from_secs(5));
             drop(listener);
         });
+        let mut target = closed;
         let started = Instant::now();
-        let failed = wait_until_reachable(addr, FAST, Duration::from_millis(50));
+        let failed = wait_until_reachable_at(
+            || {
+                if let Ok(opened) = opened_rx.try_recv() {
+                    target = opened;
+                }
+                target
+            },
+            FAST,
+            Duration::from_millis(50),
+        );
         assert!(
             failed >= 1,
-            "the port was closed at first, got {failed} failures"
+            "no port was open at first, got {failed} failures"
         );
         // Returned because the port opened, not after a fixed number of tries.
+        assert_ne!(target, closed, "returned before the port opened");
         assert!(
-            server_reachable(addr, FAST),
-            "returned before the port opened"
+            server_reachable(target, FAST),
+            "the opened port is reachable"
         );
         assert!(started.elapsed() < Duration::from_secs(2));
+        done_tx.send(()).expect("release the opener");
         opener.join().expect("opener thread");
     }
 }

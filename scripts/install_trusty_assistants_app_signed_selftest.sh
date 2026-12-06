@@ -33,7 +33,10 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 SCRIPT="$ROOT/scripts/install-trusty-assistants-app-signed.sh"
-TEMPLATE="$ROOT/crates/trusty-assistants-app/launchd/com.bobmatnyc.ta-app.plist.in"
+# Same values as the script under test (#12453).
+readonly APP_IDENTIFIER="com.trusty.trusty-assistants.gui"
+readonly LABEL="com.bobmatnyc.ta-app"
+TEMPLATE="$ROOT/crates/trusty-assistants-app/launchd/$LABEL.plist.in"
 SHA="0123456789abcdef0123456789abcdef01234567"
 APP="Trusty Assistants.app"
 TMP="$(mktemp -d)"
@@ -73,7 +76,7 @@ mkdir -p "$exe"; echo new > "$exe/Trusty Assistants"'
 write_stub codesign '
 echo "codesign $*" >> "$STUB_LOG"
 if [ "$1" = "--verify" ]; then exit "${STUB_VERIFY_RC:-0}"; fi
-echo "Identifier=com.trusty.trusty-assistants.gui" >&2
+echo "Identifier=$STUB_IDENTIFIER" >&2
 if [ -n "${STUB_ADHOC:-}" ]; then echo "Signature=adhoc" >&2; echo "TeamIdentifier=not set" >&2
 else echo "Authority=${STUB_AUTHORITY:-Developer ID Application}: Test (ABCDE12345)" >&2; echo "TeamIdentifier=ABCDE12345" >&2; fi'
 write_stub launchctl '
@@ -92,7 +95,7 @@ run_case() {
     while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do envs+=("$1"); shift; done
     shift
     env "${envs[@]+"${envs[@]}"}" HOME="$CASE/home" PATH="$STUBS:$PATH" TMPDIR="$CASE" \
-        STUB_LOG="$CASE/log" STUB_DIR="$CASE" STUB_SHA="$SHA" STUB_TEMPLATE="$TEMPLATE" \
+        STUB_LOG="$CASE/log" STUB_DIR="$CASE" STUB_SHA="$SHA" STUB_TEMPLATE="$TEMPLATE" STUB_IDENTIFIER="$APP_IDENTIFIER" \
         bash "$SCRIPT" "$@" > "$CASE/out" 2> "$CASE/err"
     RC=$?
 }
@@ -141,7 +144,7 @@ check "authority-refused: names the authority" 'grep -q "not signed by a Develop
 # launch-agent (job already loaded)
 CASE="$TMP/agent"; mkdir -p "$CASE/home"; touch "$CASE/loaded"
 run_case agent -- --git-rev "$SHA" --launch-agent
-PL="$CASE/home/Library/LaunchAgents/com.bobmatnyc.ta-app.plist"
+PL="$CASE/home/Library/LaunchAgents/$LABEL.plist"
 check "launch-agent: exit 0" '[ "$RC" = 0 ]'
 check "launch-agent: plist written" '[ -f "$PL" ]'
 check "launch-agent: HOME substituted" '! grep -q __HOME__ "$PL" && grep -q "<string>$CASE/home/Applications/Trusty Assistants.app/Contents/MacOS/Trusty Assistants</string>" "$PL"'

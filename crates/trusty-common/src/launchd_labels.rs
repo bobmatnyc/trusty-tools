@@ -160,6 +160,14 @@ pub const ARCHITECT_SCHED: &str = agent!("architect-sched");
 /// The trusty-computer desktop control service.
 pub const COMPUTER: &str = agent!("computer");
 
+/// The Trusty Assistants desktop window (`trusty-assistants-app`, #12453).
+///
+/// Outside the `com.trusty.<stem>` convention: it joins the `com.bobmatnyc.ta-*`
+/// family of the `com.bobmatnyc.ta-chat` job whose server it frames, and hosts
+/// already load it under this label. It lives in [`OFF_CONVENTION_SERVICES`],
+/// never [`SERVICES`]. Its codesign identifier is a different namespace.
+pub const TA_APP: &str = "com.bobmatnyc.ta-app";
+
 /// A launchd-managed service: its member name, canonical label, and the labels
 /// earlier installs used for the same service.
 ///
@@ -303,6 +311,24 @@ pub const RETIRED_SERVICES: &[Service] = &[
     },
 ];
 
+/// Services a workspace script installs under a label outside the
+/// `com.trusty.<stem>` convention (#12453).
+///
+/// Why: a build or install script may name only a label the registry owns, and
+/// [`SERVICES`] holds every row to the convention. A label that hosts already
+/// load under another name gets this table, so the convention test stays strict
+/// and each exception is named.
+/// What: the same [`Service`] shape. [`service_for_label`] searches it, so
+/// [`is_canonical_label`] accepts its labels; `tctl`'s install table
+/// (`trusty-installer::commands::plist_label`) reads [`SERVICES`] only.
+/// Test: `off_convention_services_stay_off_the_convention`.
+pub const OFF_CONVENTION_SERVICES: &[Service] = &[Service {
+    member: "trusty-assistants-app",
+    sub_unit: None,
+    label: TA_APP,
+    legacy: &[],
+}];
+
 /// Derive a member's canonical main-daemon label from the convention.
 ///
 /// Why: the convention has to exist as executable code, or "the convention"
@@ -331,8 +357,8 @@ pub fn sub_label(base: &str, sub_unit: &str) -> String {
 
 /// Look up a service by its canonical label.
 ///
-/// What: returns the [`SERVICES`] or [`RETIRED_SERVICES`] entry whose `label`
-/// matches, or `None`.
+/// What: returns the [`SERVICES`], [`RETIRED_SERVICES`] or
+/// [`OFF_CONVENTION_SERVICES`] entry whose `label` matches, or `None`.
 ///
 /// #6290, #6350 — why retired rows are searched too: the eviction of a retired
 /// unit needs its `legacy` list exactly as an install needs a live one's, and
@@ -343,12 +369,14 @@ pub fn sub_label(base: &str, sub_unit: &str) -> String {
 /// the other direction.
 /// Test: `every_legacy_label_resolves_to_one_service`,
 /// `retired_review_carries_both_its_labels`,
-/// `retired_analyze_carries_both_its_labels`.
+/// `retired_analyze_carries_both_its_labels`,
+/// `off_convention_services_stay_off_the_convention`.
 #[must_use]
 pub fn service_for_label(label: &str) -> Option<&'static Service> {
     SERVICES
         .iter()
         .chain(RETIRED_SERVICES)
+        .chain(OFF_CONVENTION_SERVICES)
         .find(|s| s.label == label)
 }
 
@@ -402,7 +430,8 @@ pub fn legacy_labels_for(label: &str) -> &'static [&'static str] {
 /// — `trusty-search::commands::service::LAUNCHD_LABEL` was exactly such a
 /// literal, and a membership test that accepted it would have passed while the
 /// installer bootstrapped a unit launchd does not have.
-/// What: true iff some [`SERVICES`] entry's `label` equals `candidate`.
+/// What: true iff [`service_for_label`] finds `candidate` as some row's
+/// `label` — never as a legacy alias.
 /// Test: `no_stray_launchd_label_literals_in_workspace_sources` calls it to
 /// decide whether a Makefile / shell / plist literal is acceptable — those
 /// files cannot import a Rust constant, so naming the canonical label is the

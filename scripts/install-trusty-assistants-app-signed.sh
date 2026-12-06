@@ -57,7 +57,9 @@ set -euo pipefail
 
 readonly CRATE_DIR="crates/trusty-assistants-app"
 readonly APP_NAME="Trusty Assistants.app"
-readonly BUNDLE_ID="com.trusty.trusty-assistants.gui"
+# Codesign identifier (tauri.conf.json `identifier`); the launchd label is
+# LABEL, from trusty_common::launchd_labels::TA_APP (#12453).
+readonly APP_IDENTIFIER="com.trusty.trusty-assistants.gui"
 readonly LABEL="com.bobmatnyc.ta-app"
 readonly REPO_URL="${TRUSTY_INSTALL_GIT_URL:-https://github.com/bobmatnyc/trusty-tools}"
 
@@ -132,7 +134,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # check_bundle PATH — fails unless PATH is a strictly valid bundle signed as
-# BUNDLE_ID by a Developer ID Application certificate (or ad-hoc when
+# APP_IDENTIFIER by a Developer ID Application certificate (or ad-hoc when
 # APPLE_SIGNING_IDENTITY=-). Same authority test as
 # install-trusty-assistants-signed.sh `slack_signed`.
 check_bundle() {
@@ -142,8 +144,8 @@ check_bundle() {
         return 1
     fi
     details="$(codesign -dvv "$app" 2>&1)" || { error "codesign -dvv failed: $app"; return 1; }
-    if ! grep -qx "Identifier=$BUNDLE_ID" <<<"$details"; then
-        error "bundle identifier is not $BUNDLE_ID: $app"
+    if ! grep -qx "Identifier=$APP_IDENTIFIER" <<<"$details"; then
+        error "bundle identifier is not $APP_IDENTIFIER: $app"
         return 1
     fi
     if [ "${APPLE_SIGNING_IDENTITY:-}" != "-" ]; then
