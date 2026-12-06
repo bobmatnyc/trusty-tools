@@ -35,6 +35,8 @@
 //!   title read, and the writing answer check: source path, no invented
 //!   path, no "handed off" without a done record (#12832).
 //! - `request_usage` — the per-request usage log, `TA_ASK_USAGE_LOG` (#12518).
+//! - `save_markdown` — [`SaveMarkdownTool`], the one write: markdown into the
+//!   thread's own file store (#12832).
 //! - `threads` — [`ThreadStore`], origin-labelled threads, one file each
 //!   (#12453 M23).
 //! - `daemon` — the per-instance daemon and the `ta ask` client (#11650).
@@ -63,6 +65,8 @@ pub mod recall;
 pub mod recall_concepts;
 // #12518: per-request provider usage as JSON Lines.
 pub mod request_usage;
+// #12832: the ask path's one write tool.
+pub mod save_markdown;
 // #12453: Slack read tools without direct messages.
 pub mod slack_read;
 // #12453 M23: origin-labelled threads.
@@ -97,9 +101,11 @@ pub use error::AskError;
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
 pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
+pub use save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 pub use threads::{Origin, ThreadRef, ThreadStore};
 pub use tools::{
-    AskTools, Exclusion, READ_ONLY_MCP_TOOLS, build_registry, classify, serves_read_only_tools,
+    ASK_WRITE_TOOL, AskTools, Exclusion, READ_ONLY_MCP_TOOLS, build_registry, classify,
+    serves_read_only_tools,
 };
 pub use turn_log::{LoadedLog, Recovery, TURN_LOG_FILE, TurnLog, TurnRecord, replay_window};
 
@@ -405,6 +411,8 @@ impl AskEngine {
         let answer = live_state::guard_answer(&answer, &turn, question, &instructions);
         // #12832: the found document and the approvals ledger settle it too.
         let answer = writing::settle(&answer, question, &turn.calls, &self.home).await;
+        // #12832: each saved file is named in the reply the log records.
+        let answer = save_markdown::settle_files(&answer, &turn.calls);
         log.append(&TurnRecord::now(question, &answer))?;
         Ok(answer)
     }
@@ -453,6 +461,7 @@ impl AskEngine {
                 let answer = live_state::guard_answer(&answer, &turn, &text, instructions);
                 // #12832: as in a plain ask.
                 let answer = writing::settle(&answer, &text, &turn.calls, &self.home).await;
+                let answer = save_markdown::settle_files(&answer, &turn.calls);
                 open.done(&answer)?;
                 Ok(answer)
             }
@@ -488,7 +497,8 @@ impl AskEngine {
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
         let mcp = self.mcp_tools(project_root).await;
-        let tools = build_registry(&self.home, &mcp);
+        // #12832: `save_markdown` writes into this thread's own file store.
+        let tools = build_registry(&self.home, &mcp, &self.file_session());
         // #11650: a dead or broken MCP server must not be silent.
         tools.diagnostics.log();
         if !tools.excluded.is_empty() {
@@ -544,6 +554,16 @@ impl AskEngine {
         }
         let turn = live_state::Turn { engine_read, calls };
         Ok((answer.to_string(), turn))
+    }
+
+    /// The attachments session this ask's files go to: the thread's id, or the
+    /// plain ask's one conversation id ([`crate::handoff::architect::ask_thread_id`]).
+    /// Test: `tests::save_markdown_tests::a_thread_ask_saves_into_that_threads_store`.
+    fn file_session(&self) -> String {
+        match &self.thread {
+            Some(thread) => threads::thread_id(thread.origin, &thread.key),
+            None => crate::handoff::architect::ask_thread_id(self.home.id()),
+        }
     }
 
     /// The project root `config.toml` names, read for [`AskEngine::start_mcp`].
@@ -640,16 +660,21 @@ pub fn ask_log_line(
 /// requests to the Architect. #12832: the reply says the request is proposed
 /// and awaiting approval, with the approve command, never "handed off".
 /// #12830: it says replayed turns are not live state and a live-state answer
-/// needs a tool call in this turn.
+/// needs a tool call in this turn. #12832: it names `save_markdown`, the one
+/// write, and when to use it.
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
-/// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`.
+/// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`,
+/// `tests::save_markdown_tests::the_system_prompt_says_when_to_save_markdown`.
 pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
     let id = home.id();
     format!(
         "{instructions}\n\n---\n\
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
-         Your tools are read-only: you cannot run commands, change files or send messages.\n\
+         Your tools are read-only: you cannot run commands, change files or send messages. \
+         The one exception is `{SAVE_MARKDOWN_TOOL_NAME}`: when the user asks you to write, \
+         draft or save a document, save it with that tool (content and a short title, never a \
+         path; markdown text only) and name the saved file in your reply.\n\
          To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
          Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
          reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \

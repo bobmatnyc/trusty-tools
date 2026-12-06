@@ -390,7 +390,7 @@ impl AttachmentStore {
 }
 
 /// Lowercase hex SHA-256 of `bytes`.
-fn hex_digest(bytes: &[u8]) -> String {
+pub(super) fn hex_digest(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     format!("{:x}", hasher.finalize())
