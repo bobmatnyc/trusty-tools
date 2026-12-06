@@ -2137,21 +2137,162 @@ fn a_deployment_gap_runs_the_repair_once_and_names_what_it_wrote_12893() {
             record.display()
         )]
     );
+    assert_eq!(report.tm_repair_not_read_back, None);
     assert!(report.tm_deployment.is_none(), "{:?}", report.tm_deployment);
     assert_eq!(report.deployment.as_ref().map(|a| a.state), Some("clean"));
     assert_eq!(report.exit_code(), 0);
 }
 
-/// Why (#12893) Fail-Open Check: no branch may print "wrote" or report the
-/// install clean when the repair's write did not happen.
-/// What: the repair cannot start, exits non-zero, or exits 0 while `tm
-/// validate` still reports the gap and nothing was written. In each, the
-/// repair ran once, no write is claimed, the finding names the first check's
+/// Why (#12893): inside a git checkout tm writes its launch-settings record
+/// under the repository top level, which the read-back does not check. The
+/// Architect ruled that repair exit 0 plus re-check exit 0 is a clean install.
+/// What: the check runs in a subdirectory of the temp dir, and the fake repair
+/// writes its record at the temp dir's top, outside the three checked
+/// locations; the re-check then passes. The repair ran once, the install is
+/// clean with exit 0, `tm_repair` claims no write, and the statement says the
+/// file is outside the checked locations, names them, and names no record.
+/// Test: This is the test.
+#[test]
+fn a_repair_written_outside_the_checked_locations_is_a_clean_install_12893() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    let top = tempfile::tempdir().expect("tempdir");
+    let checkout = top.path().join("sub");
+    std::fs::create_dir_all(&checkout).expect("the checkout dir");
+    let record = top
+        .path()
+        .join(".trusty-mpm")
+        .join("launch-settings")
+        .join("0123abcd.json");
+    let target = record.clone();
+    let runner = FakeRunner::by_program(move |_, args| {
+        Ok(match args {
+            [.., "--repair"] => {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&target, REPAIRED_RECORD)?;
+                tm_ok()
+            }
+            ["validate"] if !target.is_file() => real_gap_validate(),
+            _ => tm_ok(),
+        })
+    });
+    let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+    let placed = placed_with_mpm(top.path());
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(checkout.as_path()))
+        .finish_deployment(&[], false, &clean_binaries);
+    let calls = runner.calls();
+    let repairs = calls
+        .iter()
+        .filter(|(_, a)| a.last().is_some_and(|arg| arg == "--repair"))
+        .count();
+    assert_eq!(repairs, 1, "the repair ran exactly once: {calls:?}");
+    let written = std::fs::read_to_string(&record).expect("the repair wrote the record");
+    assert_eq!(written, REPAIRED_RECORD);
+    assert!(report.tm_repair.is_empty(), "{:?}", report.tm_repair);
+    let said = report
+        .tm_repair_not_read_back
+        .as_deref()
+        .expect("the not-read-back statement");
+    let settings = checkout
+        .join(".claude")
+        .join("settings.json")
+        .display()
+        .to_string();
+    let launch = checkout
+        .join(".trusty-mpm")
+        .join("launch-settings")
+        .display()
+        .to_string();
+    for part in [
+        "succeeded",
+        "now passes",
+        "outside the checked locations",
+        "so it is not named",
+        settings.as_str(),
+        launch.as_str(),
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert!(!said.contains("wrote outputStyle"), "{said}");
+    assert!(!said.contains(&record.display().to_string()), "{said}");
+    assert!(report.tm_deployment.is_none(), "{:?}", report.tm_deployment);
+    assert_eq!(report.deployment.as_ref().map(|a| a.state), Some("clean"));
+    assert_eq!(report.exit_code(), 0);
+}
+
+/// Why (#12893) Fail-Open Check: a write the read-back found does not make the
+/// install clean while the re-check still reports the gap.
+/// What: the fake repair writes a launch-settings record inside the checked
+/// locations and exits 0, but `tm validate` keeps reporting the gap. The
+/// repair ran once, `tm_repair` claims no write, the finding names the
+/// re-check's gap, the file the read-back found and the exact repair command,
+/// and the install exits 2.
+/// Test: This is the test.
+#[test]
+fn a_repair_whose_write_leaves_the_gap_is_never_reported_clean_12893() {
+    use crate::commands::agent_skill_step::repair_command;
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let record = dir
+        .path()
+        .join(".trusty-mpm")
+        .join("launch-settings")
+        .join("0123abcd.json");
+    let target = record.clone();
+    let runner = FakeRunner::by_program(move |_, args| {
+        Ok(match args {
+            [.., "--repair"] => {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&target, REPAIRED_RECORD)?;
+                tm_ok()
+            }
+            ["validate"] => real_gap_validate(),
+            _ => tm_ok(),
+        })
+    });
+    let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+    let placed = placed_with_mpm(dir.path());
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()))
+        .finish_deployment(&[], false, &clean_binaries);
+    let calls = runner.calls();
+    let repairs = calls
+        .iter()
+        .filter(|(_, a)| a.last().is_some_and(|arg| arg == "--repair"))
+        .count();
+    assert_eq!(repairs, 1, "{calls:?}");
+    assert!(record.is_file(), "the repair wrote the record");
+    assert!(report.tm_repair.is_empty(), "{:?}", report.tm_repair);
+    assert_eq!(report.tm_repair_not_read_back, None);
+    let quoted = format!("`{}`", repair_command(&dir.path().join("tm"), dir.path()));
+    let path = record.display().to_string();
+    let finding = report.tm_deployment.as_ref().expect("a finding");
+    for part in [
+        REAL_GAP,
+        "still reports: ",
+        "the read-back found: ",
+        path.as_str(),
+        quoted.as_str(),
+    ] {
+        assert!(finding.detail.contains(part), "{part}: {finding:?}");
+    }
+    assert_ne!(report.deployment.as_ref().map(|a| a.state), Some("clean"));
+    assert_eq!(report.exit_code(), 2);
+}
+
+/// Why (#12893) Fail-Open Check: a repair that did not run, failed, or left
+/// the gap is never a clean install and never claims a write.
+/// What: the repair cannot start; exits non-zero; or exits 0 and writes
+/// nothing, but the re-check `tm validate` still reports the gap, so the
+/// re-check is what fails it. In each, the repair ran once, no write is claimed
+/// and no not-read-back statement is set, the finding names the first check's
 /// gap, what the repair left and the exact repair command, the footer names
 /// that command, and the install exits 2.
 /// Test: This is the test.
 #[test]
-fn a_repair_that_wrote_nothing_is_never_reported_clean_12893() {
+fn a_repair_that_fails_or_leaves_the_gap_is_never_reported_clean_12893() {
     use crate::commands::agent_skill_step::repair_command;
     use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
     use crate::commands::content_step::RunOutput;
@@ -2178,7 +2319,12 @@ fn a_repair_that_wrote_nothing_is_never_reported_clean_12893() {
             exits_non_zero,
             "exited with code 1 and left: ",
         ),
-        ("exits 0, gap stays", exits_zero, "still reports: "),
+        // The re-check fails this case: it still reports the gap.
+        (
+            "exits 0, re-check still fails",
+            exits_zero,
+            "still reports: ",
+        ),
     ] {
         let dir = tempfile::tempdir().expect("tempdir");
         let runner = FakeRunner::by_program(move |_, args| match args {
@@ -2201,6 +2347,7 @@ fn a_repair_that_wrote_nothing_is_never_reported_clean_12893() {
             "{case}: {:?}",
             report.tm_repair
         );
+        assert_eq!(report.tm_repair_not_read_back, None, "{case}");
         let exact = repair_command(&dir.path().join("tm"), dir.path());
         let quoted = format!("`{exact}`");
         let finding = report.tm_deployment.as_ref().expect("a finding");

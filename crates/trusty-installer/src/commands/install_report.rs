@@ -197,6 +197,10 @@ pub struct InstallReport {
     /// disk; empty when no repair ran or it did not pass.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tm_repair: Vec<String>,
+    /// #12893: set when the repair passed but wrote no file the read-back
+    /// checks; it names those locations and is never a write line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tm_repair_not_read_back: Option<String>,
     /// #10607: what the machine holds against what install placed; `None` when
     /// `--no-verify` skipped the audit and the record was written.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -271,6 +275,7 @@ impl InstallReport {
             agents_skills: None,
             tm_deployment: None,
             tm_repair: Vec::new(),
+            tm_repair_not_read_back: None,
             deployment: None,
             signing: Vec::new(),
         }
@@ -864,7 +869,8 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
 /// `a_failed_content_update_keeps_the_install_and_exits_non_zero`,
 /// `install_fails_when_content_is_older_than_a_placed_binary`,
 /// `install_deploys_agents_and_skills_after_tm_lands_12488`,
-/// `a_deployment_gap_runs_the_repair_once_and_names_what_it_wrote_12893`.
+/// `a_deployment_gap_runs_the_repair_once_and_names_what_it_wrote_12893`,
+/// `a_repair_written_outside_the_checked_locations_is_a_clean_install_12893`.
 pub(super) fn report_with_content(
     outcomes: Vec<InstallOutcome>,
     placed: &[(String, std::path::PathBuf)],
@@ -893,8 +899,10 @@ pub(super) fn report_with_content(
         .with_content(content)
         .with_agents_skills(deploy)
         .with_tm_deployment(checked.finding);
-    // #12893: what the repair wrote, read back from disk.
+    // #12893: what the repair wrote, read back from disk; or, for a passing
+    // repair whose write was not read back, the statement that names no file.
     report.tm_repair = checked.wrote;
+    report.tm_repair_not_read_back = checked.not_read_back;
     report
 }
 

@@ -16,7 +16,8 @@
 //! #12488: [`check_tm_deployment`] then runs `tm validate`, the engine behind
 //! `tm doctor`'s `deployment` row, and returns a deployment finding.
 //! #12893: on a gap it runs `tm validate --repair` once and names, read back
-//! from disk, each settings file the repair wrote.
+//! from disk, each settings file the repair wrote; a passing repair whose
+//! write lies outside the checked locations is clean and names no file.
 //! Test: `agent_skill_step_tests.rs`, and the report folding in
 //! `install_tests.rs`.
 
@@ -143,6 +144,9 @@ pub struct TmDeploymentCheck {
     pub finding: Option<DriftFinding>,
     /// One line per settings file the repair wrote, read back from disk.
     pub wrote: Vec<String>,
+    /// #12893: set when the repair passed but no checked location changed; it
+    /// says the write is outside them, names them, and claims no write.
+    pub not_read_back: Option<String>,
 }
 
 /// tm's own deployment check after the deploy, and its repair (#12488, #12893).
@@ -165,7 +169,8 @@ pub struct TmDeploymentCheck {
 /// `an_unchecked_tm_deployment_is_never_reported_clean_12488`,
 /// `a_fresh_home_tm_deployment_keeps_the_install_clean_12488`,
 /// `a_deployment_gap_runs_the_repair_once_and_names_what_it_wrote_12893`,
-/// `a_repair_that_wrote_nothing_is_never_reported_clean_12893`.
+/// `a_repair_written_outside_the_checked_locations_is_a_clean_install_12893`,
+/// `a_repair_that_fails_or_leaves_the_gap_is_never_reported_clean_12893`.
 pub fn check_tm_deployment(
     placed: &[(String, PathBuf)],
     deploy: Option<&ContentStepOutcome>,
@@ -182,7 +187,7 @@ pub fn check_tm_deployment(
             kind,
             detail,
         }),
-        wrote: Vec::new(),
+        ..TmDeploymentCheck::default()
     };
     // #12488 Fail-Open Check: a skipped check is never a pass.
     if !deploy.is_some_and(|d| d.ok) {
@@ -251,13 +256,17 @@ pub fn check_tm_deployment(
 /// wrote, from what happened, never from what tm is expected to do.
 /// What: snapshots [`readback_files`], runs the repair, snapshots again, and
 /// names each file whose bytes changed with the `outputStyle` it now holds. A
-/// pass needs all three: the repair exited 0, a second `<tm> validate` exited
-/// 0, and the read-back found a write. Anything else is
-/// [`DriftKind::TmDeploymentIncomplete`] naming the first check's gaps, what
-/// the repair left, any write it found, and `remedy`. Fail-Open Check: only the
-/// pass arm returns `wrote` lines, so no failed arm prints "wrote".
+/// pass needs two: the repair exited 0 and a second `<tm> validate` exited 0.
+/// A pass with no checked file changed returns `not_read_back` instead of
+/// `wrote` lines: tm writes under its harness root, which in a git checkout
+/// is not `dir`. Anything else is [`DriftKind::TmDeploymentIncomplete`] naming
+/// the first check's gaps, what the repair left, any write it found, and
+/// `remedy`, even when a checked file changed. Fail-Open Check: only the pass
+/// arm returns `wrote` lines, and only the lines it read back.
 /// Test: `a_deployment_gap_runs_the_repair_once_and_names_what_it_wrote_12893`,
-/// `a_repair_that_wrote_nothing_is_never_reported_clean_12893`,
+/// `a_repair_written_outside_the_checked_locations_is_a_clean_install_12893`,
+/// `a_repair_that_fails_or_leaves_the_gap_is_never_reported_clean_12893`,
+/// `a_repair_whose_write_leaves_the_gap_is_never_reported_clean_12893`,
 /// `a_real_tm_deployment_gap_is_never_reported_clean_12488`.
 fn repair_gap(
     tm: &Path,
@@ -291,20 +300,32 @@ fn repair_gap(
             gaps(&out)
         ),
         Ok(_) => match runner.run(tm, &VALIDATE_ARGS) {
-            Ok(again) if again.success && !wrote.is_empty() => {
-                for line in &wrote {
-                    let _ = narr.info(line);
-                }
-                let _ = narr.info(&format!("read back from {}", readback_scope(dir)));
+            // #12893: repair exit 0 plus re-check exit 0 is clean whether or not
+            // the read-back found the write; a write not read back is not named.
+            Ok(again) if again.success => {
+                let scope = readback_scope(dir);
+                let not_read_back = if wrote.is_empty() {
+                    let line = format!(
+                        "`{repair}` succeeded and `{command}` now passes; the file it \
+                         wrote is outside the checked locations ({scope}), so it is not named"
+                    );
+                    let _ = narr.info(&line);
+                    Some(line)
+                } else {
+                    for line in &wrote {
+                        let _ = narr.info(line);
+                    }
+                    let _ = narr.info(&format!(
+                        "read back from {scope} (other files the repair may write were not checked)"
+                    ));
+                    None
+                };
                 return TmDeploymentCheck {
                     finding: None,
                     wrote,
+                    not_read_back,
                 };
             }
-            Ok(again) if again.success => format!(
-                "`{repair}` exited 0, but no file it wrote was found among {}",
-                readback_scope(dir)
-            ),
             Ok(again) => format!(
                 "`{repair}` exited 0, but `{command}` still reports: {}",
                 gaps(&again)
@@ -326,7 +347,7 @@ fn repair_gap(
                 gaps(first)
             ),
         }),
-        wrote: Vec::new(),
+        ..TmDeploymentCheck::default()
     }
 }
 
@@ -350,11 +371,11 @@ fn readback_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// [`readback_files`] as prose, for a finding that found no write.
+/// [`readback_files`] as prose: the three locations the read-back checks.
 fn readback_scope(dir: &Path) -> String {
     let claude = dir.join(".claude");
     format!(
-        "{}, {} and {} (other files the repair may write were not checked)",
+        "{}, {} and {}",
         claude.join("settings.json").display(),
         claude.join("settings.local.json").display(),
         dir.join(".trusty-mpm").join("launch-settings").display()
