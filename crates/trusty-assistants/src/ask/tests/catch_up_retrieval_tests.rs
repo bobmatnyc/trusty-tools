@@ -204,3 +204,112 @@ async fn a_catch_up_turn_shows_and_keeps_the_inbox_deadline() {
     assert!(answer.contains(INBOX_LINE), "{answer}");
     assert!(answer.contains("(sources/inbox.md)"), "{answer}");
 }
+
+/// How the source list of a search with no hit begins (Architect ruling (a)).
+const OTHER_SOURCES: &str =
+    "nothing matched the query; other sources in this OKG, not search results:";
+
+/// Criterion 2, Architect ruling (a): a query no file matches lists other
+/// OKG sources, path and first line, under a no-match label and never in the
+/// `path:N: line` hit shape; `coverage` behaves the same.
+#[tokio::test]
+async fn a_zero_hit_query_lists_other_sources_under_a_no_match_label() {
+    for query in ["outstanding decisions deadlines", "coverage"] {
+        let found = search(json!({ "query": query })).await;
+        assert!(
+            found.starts_with("no matches in this assistant's OKG"),
+            "{found}"
+        );
+        let (_, list) = found
+            .split_once(&format!("\n{OTHER_SOURCES}\n"))
+            .unwrap_or_else(|| panic!("{query}: {found}"));
+        assert!(
+            list.contains(&format!("- sources/inbox.md, first line: {INBOX_LINE}")),
+            "{query}: {found}"
+        );
+        assert_eq!(list.lines().filter(|l| l.starts_with("- ")).count(), 5);
+        assert!(!found.contains(".md:"), "{query}: {found}");
+    }
+}
+
+/// One scripted turn of [`PROMPT`]: the model searches `query`, then answers
+/// `reply`. The answer returned and the tool text the model was shown.
+async fn turn(query: &str, reply: &str) -> (String, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    seed(&home.okg_dir());
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": query })),
+        text(reply),
+    ]));
+    let answer = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .ask(PROMPT)
+        .await
+        .unwrap();
+    let seen: Vec<String> = llm.requests()[1]
+        .messages
+        .iter()
+        .filter(|m| m.role == "tool")
+        .filter_map(|m| m.content.clone())
+        .collect();
+    (answer, seen.join("\n"))
+}
+
+/// Criterion 3, answer side: after a fewer-terms result that returned
+/// `sources/inbox.md`, an answer naming it, as the result did, as this
+/// instance's `okg://` path (live mistral-small3.2 did) or by file name, is
+/// kept byte for byte.
+#[tokio::test]
+async fn an_answer_naming_a_fewer_terms_result_path_is_kept() {
+    for cite in [
+        "okg://izzie/sources/inbox.md",
+        "sources/inbox.md",
+        "inbox.md",
+    ] {
+        let reply = format!("Deadline: \"{INBOX_LINE}\" ({cite}).");
+        let (answer, seen) = turn("thursday june dietary", &reply).await;
+        assert!(
+            seen.starts_with("note: no file holds all 3 terms"),
+            "{seen}"
+        );
+        assert_eq!(answer, reply, "{cite}");
+    }
+}
+
+/// Architect ruling (a), answer side: a source the no-match list named may
+/// be cited.
+#[tokio::test]
+async fn an_answer_naming_a_listed_source_after_no_match_is_kept() {
+    let reply = format!(
+        "No search matched. The inbox (okg://izzie/sources/inbox.md) says: \"{INBOX_LINE}\""
+    );
+    let (answer, seen) = turn("outstanding decisions deadlines", &reply).await;
+    assert!(seen.contains(OTHER_SOURCES), "{seen}");
+    assert_eq!(answer, reply);
+}
+
+/// Fail-open check: after a fewer-terms or a no-match search, a path no
+/// result returned and that does not exist is still replaced, whatever its
+/// form: another instance's `okg://` path, a `..` path, a missing file, or a
+/// name that is only part of a returned one.
+#[tokio::test]
+async fn an_invented_path_after_a_partial_search_is_still_replaced() {
+    for query in ["thursday june dietary", "coverage"] {
+        for cite in [
+            "okg://izzie/sources/facilities.md",
+            "okg://other/sources/inbox.md",
+            "okg://izzie/../okg/sources/inbox.md",
+            "sources/facilities.md",
+            "nbox.md",
+        ] {
+            let reply = format!("Facilities booked the room ({cite}).");
+            let (answer, _) = turn(query, &reply).await;
+            assert!(
+                answer.starts_with("No document in my OKG matched that"),
+                "{query} {cite}: {answer}"
+            );
+            assert!(!answer.contains(".md"), "{query} {cite}: {answer}");
+        }
+    }
+}

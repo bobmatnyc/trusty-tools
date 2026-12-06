@@ -15,6 +15,8 @@
 //! hit names the closest document titles.
 //! #12869: files holding fewer of the terms are kept after those holding
 //! the most, while the result has room, and a limit that cuts them says so.
+//! A search with no hit lists up to [`MAX_OTHER_SOURCES`] other OKG files,
+//! path and first line, under [`OTHER_SOURCES`] (Architect ruling (a)).
 //! Test: `super::tests::tools_tests::okg_search_finds_lines_under_the_okg_only`,
 //! `super::tests::catch_up_retrieval_tests::a_catch_up_query_keeps_a_file_holding_fewer_terms`,
 //! `super::tests::tools_tests::okg_search_rejects_an_empty_query`,
@@ -66,6 +68,13 @@ pub const MAX_FILES_SCANNED: usize = 2_000;
 
 /// Unreadable paths named in a result; the rest are only counted.
 const MAX_ERRORS_SHOWN: usize = 5;
+
+/// #12869, Architect ruling (a): most other sources a search with no hit lists.
+const MAX_OTHER_SOURCES: usize = 5;
+
+/// #12869: the label over that list; its lines never take the hit shape.
+pub const OTHER_SOURCES: &str =
+    "nothing matched the query; other sources in this OKG, not search results:";
 
 /// File extensions searched: the OKG tree is markdown.
 const EXTENSIONS: &[&str] = &["md", "markdown", "txt"];
@@ -187,6 +196,8 @@ struct Scan {
     cut: Option<String>,
     /// #12832: with no hit or a retry, the document titles closest to the query.
     closest: Vec<String>,
+    /// #12869: the first [`MAX_OTHER_SOURCES`] files read, as list lines.
+    others: Vec<String>,
 }
 
 impl Scan {
@@ -198,7 +209,9 @@ impl Scan {
     }
 
     /// The tool result. No hits plus an unreadable path is an error, never
-    /// "no matches" (#11650); every other gap is stated in a note.
+    /// "no matches" (#11650); every other gap is stated in a note. #12869:
+    /// no hits lists the other sources read, under [`OTHER_SOURCES`].
+    /// Test: `super::tests::catch_up_retrieval_tests::a_zero_hit_query_lists_other_sources_under_a_no_match_label`.
     fn into_result(self) -> ToolResult {
         let mut notes = Vec::new();
         if self.budget_hit {
@@ -228,9 +241,13 @@ impl Scan {
             }
             notes.insert(0, NO_MATCHES.to_string());
             // #12832: a reply naming no match can name the nearest titles.
-            if let Some(line) = closest_line(&self.closest) {
-                notes.insert(1, line);
+            let mut head: Vec<String> = closest_line(&self.closest).into_iter().collect();
+            // #12869, Architect ruling (a): sources the model can open instead.
+            if !self.others.is_empty() {
+                head.push(OTHER_SOURCES.to_string());
+                head.extend(self.others);
             }
+            notes.splice(1..1, head);
             return ToolResult::ok(notes.join("\n"));
         }
         if let Some(unreadable) = unreadable {
@@ -424,6 +441,23 @@ fn closest_line(titles: &[String]) -> Option<String> {
     (!quoted.is_empty()).then(|| format!("{CLOSEST_TITLES} {}", quoted.join(", ")))
 }
 
+/// The first non-blank line of `text` after any front matter, cut like a
+/// hit line; `(empty)` when there is none.
+fn first_line(text: &str) -> String {
+    let mut lines = text.lines();
+    if text.starts_with("---\n") {
+        lines.next();
+        for line in lines.by_ref() {
+            if matches!(line.trim_end(), "---" | "...") {
+                break;
+            }
+        }
+    }
+    lines
+        .find(|l| !l.trim().is_empty())
+        .map_or_else(|| "(empty)".to_string(), shown)
+}
+
 /// One matching line, trimmed and cut to [`MAX_LINE_CHARS`].
 fn shown(line: &str) -> String {
     line.trim().chars().take(MAX_LINE_CHARS).collect()
@@ -534,7 +568,12 @@ fn walk(
                 continue;
             }
         };
-        if each(scan, &rel(path), &text) {
+        let relpath = rel(path);
+        if scan.others.len() < MAX_OTHER_SOURCES {
+            scan.others
+                .push(format!("- {relpath}, first line: {}", first_line(&text)));
+        }
+        if each(scan, &relpath, &text) {
             return;
         }
     }
