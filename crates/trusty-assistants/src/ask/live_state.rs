@@ -1,27 +1,35 @@
-//! Tool-call logging, the live-state read and the answer check for one ask
+//! Tool-call logging, the engine read and the answer check for one ask
 //! turn (#12830).
 //!
 //! Why: after replayed turns a model answered a live-state question (the
 //! first open task) from the replayed history: a stale title, an invented id
-//! and no tool call. The ask path logged no tool call, so a run could not
-//! show whether a tool was used.
+//! and no tool call. A corrective turn asking it to call the tool did not
+//! help a local model, so the engine now reads the connector itself.
 //! What:
 //! - [`logged`] wraps every registered tool so each call is logged as
 //!   [`tool_call_log_line`] and its result kept for the turn ([`ToolCalls`]).
-//! - [`wanted_tools`] is the conservative live-state test: the question names
-//!   a [`LIVE_TOPICS`] tool, or holds a topic word and a [`STATE_CUES`] word.
-//! - [`corrective_prompt`] is the one extra user turn the engine sends when
-//!   such a question's connector is registered and the model did not call it.
-//! - [`guard_answer`] settles the answer: a live-state question whose
-//!   connector was not read successfully gets a plain "cannot read live
-//!   state" reply ([`unread_reply`]); otherwise, on a turn that read a live
-//!   connector, each id or title the answer claims that the connector, the
-//!   question and the instructions do not contain is replaced at its own span
-//!   by [`UNVERIFIED`], outside fenced code ([`claims`]).
+//! - [`read_named`] is the engine read: when the question names a registered
+//!   [`ENGINE_READS`] tool that takes no required argument (today only
+//!   `list_tasks`), the engine calls it with `{}` before the model runs and
+//!   appends the call and its result to the transcript after the question.
+//!   A named tool that is not registered, or a read that fails, ends the ask
+//!   with [`unavailable_reply`] or [`failed_reply`] and no model request.
+//! - [`guard_answer`] settles the answer on a turn that read a
+//!   [`LIVE_TOOLS`] connector: after an engine read, an answer holding no
+//!   value the read returned is replaced by [`render_read`]; otherwise each
+//!   id or title the answer claims that the read, the question and the
+//!   instructions do not contain is replaced at its own span by
+//!   [`UNVERIFIED`], outside fenced code ([`claims`]).
+//!
+//! A question that does not name `list_tasks` (for example "what is my
+//! first open task?") triggers no engine read and no reply swap: the model
+//! answers as it chooses, and its ids and titles are checked only when it
+//! called a connector itself in that turn.
 //!
 //! Evidence is only the live connectors' successful results, the question and
 //! the instructions. Replayed turns, the recall block and `okg_search` results
 //! are history, not live state, so an id they hold is marked unverified.
+//! Logs carry tool names and outcomes only, never arguments or result text.
 //! Test: `super::tests::live_state_tests`, `super::tests::live_state_unit_tests`.
 
 use std::ops::Range;
@@ -30,6 +38,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use async_trait::async_trait;
 use regex::Regex;
 use serde_json::Value;
+use trusty_code::agent_loop::Transcript;
+use trusty_code::llm::{FunctionCall, ToolCall};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
@@ -43,49 +53,22 @@ pub const UNVERIFIED: &str = "[unverified]";
 pub const UNVERIFIED_NOTE: &str = "I cannot read live state for the items marked [unverified]: \
      no tool call in this turn returned them, so they may be stale or wrong.";
 
-/// Live-state topics: the question words that name one, and the connector
-/// tool (server, tool) that reads it. Deliberately short (#12830).
-pub const LIVE_TOPICS: &[(&[&str], &str, &str)] = &[
-    (
-        &["task", "tasks", "todo", "todos", "to-do", "to-dos"],
-        "gworkspace",
-        "list_tasks",
-    ),
-    (
-        &["inbox", "email", "emails", "gmail"],
-        "gworkspace",
-        "search_gmail_messages",
-    ),
+/// Connector tools (server, tool) whose successful results are live-state
+/// evidence for [`guard_answer`].
+pub const LIVE_TOOLS: &[(&str, &str)] = &[
+    ("gworkspace", "list_tasks"),
+    ("gworkspace", "search_gmail_messages"),
 ];
 
-/// Words that ask for the current state of a topic, not its history.
-/// #12830 review: `my`, `now` and `today` are not cues; they turn up in
-/// drafts and recaps as often as in live-state questions.
-pub const STATE_CUES: &[&str] = &[
-    "open",
-    "current",
-    "currently",
-    "pending",
-    "due",
-    "latest",
-    "unread",
-    "outstanding",
-];
+/// Connector tools (server, tool) the engine reads itself when the question
+/// names one; each must take no required argument. Explicit and narrow.
+pub const ENGINE_READS: &[(&str, &str)] = &[("gworkspace", "list_tasks")];
 
-/// Words that mark a recap of the conversation or a writing request; with
-/// one, a topic word and a state cue do not make a live-state question,
-/// though naming the tool still does (#12830 review).
-pub const NOT_LIVE_WORDS: &[&str] = &[
-    "above",
-    "earlier",
-    "previously",
-    "draft",
-    "drafting",
-    "write",
-    "writing",
-    "rewrite",
-    "compose",
-];
+/// The most characters of an engine read [`render_read`] quotes.
+pub const READ_RENDER_CAP: usize = 1500;
+
+/// The tool call id the engine read carries in the transcript.
+const ENGINE_READ_CALL_ID: &str = "engine-read-1";
 
 /// One tool call made during an ask turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,11 +104,9 @@ impl ToolCalls {
 /// What one ask turn read, for [`guard_answer`].
 #[derive(Debug, Clone, Default)]
 pub struct Turn {
-    /// The connector tools the question asks to read ([`wanted_tools`]).
-    pub wanted: Vec<String>,
-    /// The subset of `wanted` registered for this ask.
-    pub readable: Vec<String>,
-    /// Every tool call of the turn, the corrective turn included.
+    /// The tool the engine read successfully before the model ran, if any.
+    pub engine_read: Option<String>,
+    /// Every tool call of the turn, the engine read included.
     pub calls: Vec<ToolCallRecord>,
 }
 
@@ -178,24 +159,22 @@ impl ToolExecutor for LoggedTool {
     }
 }
 
-/// `registry` with every tool wrapped to log and record its calls, the
-/// shared call record, and the registered tool names.
+/// `registry` with every tool wrapped to log and record its calls, and the
+/// shared call record.
 ///
 /// What: the same names and schemas; each call goes through the original
 /// tool. A schema without a function name cannot be dispatched by name and
 /// is warned about and left out.
 /// Test: `super::tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`.
-pub fn logged(registry: ToolRegistry) -> (ToolRegistry, ToolCalls, Vec<String>) {
+pub fn logged(registry: ToolRegistry) -> (ToolRegistry, ToolCalls) {
     let inner = Arc::new(registry);
     let calls = ToolCalls::default();
     let mut out = ToolRegistry::new();
-    let mut names = Vec::new();
     for schema in inner.schemas() {
         let Some(name) = schema["function"]["name"].as_str().map(str::to_string) else {
             tracing::warn!(%schema, "ask: a tool schema has no function name; not registered");
             continue;
         };
-        names.push(name.clone());
         out.register(Arc::new(LoggedTool {
             server: server_of(&name).to_string(),
             name,
@@ -204,96 +183,147 @@ pub fn logged(registry: ToolRegistry) -> (ToolRegistry, ToolCalls, Vec<String>) 
             calls: calls.clone(),
         }));
     }
-    (out, calls, names)
+    (out, calls)
 }
 
-/// Whether `name` is a [`LIVE_TOPICS`] connector tool.
+/// Whether `name` is a [`LIVE_TOOLS`] connector tool.
 fn is_live_tool(name: &str) -> bool {
-    LIVE_TOPICS
+    LIVE_TOOLS
         .iter()
-        .any(|(_, server, tool)| composed_name(server, tool) == name)
+        .any(|(server, tool)| composed_name(server, tool) == name)
 }
 
-/// The connector tools `question` asks to read, composed
-/// (`mcp__<server>__<tool>`); empty for an ordinary question.
+/// The [`ENGINE_READS`] tool `question` names, composed
+/// (`mcp__<server>__<tool>`); `None` when it names none.
 ///
-/// Why: #12830 — conservative, so an ordinary question never costs an extra
-/// model turn.
-/// What: a topic matches when the question names its tool (`list_tasks`),
-/// always; or when it holds one of the topic's words and a [`STATE_CUES`]
-/// word and no [`NOT_LIVE_WORDS`] word. #12830 review: by design, a
-/// topic-and-cue question with a recap or drafting word ("which tasks are
-/// open that I wrote earlier") is treated as not live; naming the tool makes
-/// it live. Words are lower-cased runs of letters, digits, `_` and `-`. An empty
-/// result means [`guard_answer`] never returns [`unread_reply`], whether or
-/// not a connector is registered.
-/// Test: `super::tests::live_state_unit_tests::only_a_live_state_question_wants_a_connector`.
-pub fn wanted_tools(question: &str) -> Vec<String> {
+/// What: a tool is named when its bare name (`list_tasks`) is one of the
+/// question's words: lower-cased runs of letters, digits, `_` and `-`.
+/// Test: `super::tests::live_state_unit_tests::only_a_question_naming_the_tool_is_an_engine_read`.
+pub fn named_read(question: &str) -> Option<String> {
     let lower = question.to_lowercase();
     let words: Vec<&str> = lower
         .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
-        .map(|w| w.trim_matches('-'))
         .filter(|w| !w.is_empty())
         .collect();
-    // #12830 review: the recap/draft veto applies to the topic-and-cue route
-    // only; a named tool always counts.
-    let cued = words.iter().any(|w| STATE_CUES.contains(w))
-        && !words.iter().any(|w| NOT_LIVE_WORDS.contains(w));
-    let mut out: Vec<String> = Vec::new();
-    for (topic, server, tool) in LIVE_TOPICS {
-        let named = words.contains(tool);
-        let asked = cued && words.iter().any(|w| topic.contains(w));
-        let composed = composed_name(server, tool);
-        if (named || asked) && !out.contains(&composed) {
-            out.push(composed);
-        }
-    }
-    out
-}
-
-/// The one corrective user turn, when `readable` connector tools exist and
-/// `calls` holds no call to any of them; `None` otherwise.
-/// Test: `super::tests::live_state_tests::a_live_task_question_after_replayed_turns_reads_the_connector`.
-pub fn corrective_prompt(readable: &[String], calls: &[ToolCallRecord]) -> Option<String> {
-    if readable.is_empty() || calls.iter().any(|c| readable.contains(&c.name)) {
-        return None;
-    }
-    let tools = readable
+    ENGINE_READS
         .iter()
-        .map(|t| format!("`{t}`"))
-        .collect::<Vec<_>>()
-        .join(" or ");
-    Some(format!(
-        "You answered without reading live state. Earlier turns are history, not the current \
-         state. Call {tools} now and answer only from what it returns. If the call fails, say so \
-         and give no id or title from earlier turns."
-    ))
+        .find(|(_, tool)| words.contains(tool))
+        .map(|(server, tool)| composed_name(server, tool))
 }
 
-/// The plain reply for a live-state question whose connector was not read.
+/// What [`read_named`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Read {
+    /// The question names no engine-read tool; the ask runs as before.
+    NotNamed,
+    /// The named tool is not registered, or takes a required argument.
+    Unavailable,
+    /// The named tool's call failed.
+    Failed(String),
+    /// The named tool was read; its call and result are in the transcript.
+    Done(String),
+}
+
+/// Whether the registered `schema` lists a required argument.
+fn has_required_args(schema: &Value) -> bool {
+    schema["function"]["parameters"]["required"]
+        .as_array()
+        .is_some_and(|r| !r.is_empty())
+}
+
+/// The engine read: call the tool `question` names before the model runs.
 ///
-/// What: names why — no connector registered, its call failed, or it was
-/// not called — and gives no id or title.
+/// Why: #12830 — after replayed turns a model ignored both the tool and a
+/// corrective turn naming it; a read the engine makes needs no compliance.
+/// What: [`named_read`] picks the tool. Not registered, or with a required
+/// argument: [`Read::Unavailable`]. Otherwise it is dispatched with `{}`
+/// through `registry` (the [`logged`] one, so the call is logged and
+/// recorded), `ask: engine read tool=<name> result=ok|error` is logged, and
+/// on success an assistant tool call plus its result are appended to
+/// `transcript` after the question.
+/// Test: `super::tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
+/// `super::tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`,
+/// `super::tests::live_state_tests::a_question_that_does_not_name_the_tool_reads_nothing`.
+pub async fn read_named(
+    question: &str,
+    registry: &ToolRegistry,
+    transcript: &mut Transcript,
+) -> Read {
+    let Some(tool) = named_read(question) else {
+        return Read::NotNamed;
+    };
+    let usable = registry
+        .schema_for(&tool)
+        .is_some_and(|s| !has_required_args(&s));
+    if !usable {
+        tracing::info!(tool = %tool, "ask: engine read tool not available");
+        return Read::Unavailable;
+    }
+    let result = registry
+        .dispatch(&tool, Value::Object(Default::default()))
+        .await;
+    let ok = matches!(result, ToolResult::Success { .. });
+    tracing::info!(
+        "ask: engine read tool={tool} result={}",
+        if ok { "ok" } else { "error" }
+    );
+    if !ok {
+        return Read::Failed(tool);
+    }
+    let call = ToolCall {
+        id: ENGINE_READ_CALL_ID.into(),
+        kind: "function".into(),
+        function: FunctionCall {
+            name: tool.clone(),
+            arguments: "{}".into(),
+        },
+    };
+    transcript.push_assistant(None, std::slice::from_ref(&call));
+    transcript.push_tool_result(ENGINE_READ_CALL_ID, &tool, result.content());
+    Read::Done(tool)
+}
+
+/// The reply when the question names a connector tool that is not available.
 /// Test: `super::tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`.
-pub fn unread_reply(turn: &Turn) -> String {
-    let Some(tool) = turn.readable.first() else {
-        return "I cannot read live state for this: no tool that reads it is available to me \
-                in this ask, so I am not giving any id or title from earlier turns."
-            .to_string();
-    };
-    let failed = turn
-        .calls
-        .iter()
-        .any(|c| !c.ok && turn.readable.contains(&c.name));
-    let why = if failed {
-        format!("the call to `{tool}` failed in this turn")
-    } else {
-        format!("I made no call to `{tool}` in this turn")
-    };
+pub fn unavailable_reply() -> String {
+    "I cannot read live state for this: no tool that reads it is available to me in this \
+     ask, so I am not giving any id or title from earlier turns."
+        .to_string()
+}
+
+/// The reply when the engine read of `tool` failed (criterion 6).
+/// Test: `super::tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`.
+pub fn failed_reply(tool: &str) -> String {
     format!(
-        "I cannot read live state for this: {why}, so I am not giving any id or title from \
-         earlier turns."
+        "I cannot read live state for this: the call to `{tool}` failed in this turn, so I \
+         am not giving any id or title from earlier turns."
     )
+}
+
+/// The capped quote of an engine read that replaces an answer ignoring it.
+/// Test: `super::tests::live_state_unit_tests::a_rendered_read_is_capped`.
+pub fn render_read(tool: &str, text: &str) -> String {
+    let bare = tool.rsplit("__").next().unwrap_or(tool);
+    let mut quoted: String = text.chars().take(READ_RENDER_CAP).collect();
+    if text.chars().count() > READ_RENDER_CAP {
+        quoted.push('…');
+    }
+    format!("`{bare}` returned just now:\n\n{quoted}")
+}
+
+/// The values a read returned: its JSON string leaves, or its non-empty
+/// lines when it is not JSON; values `given` already holds are left out.
+fn read_values(text: &str, given: &str) -> Vec<String> {
+    let mut leaves = String::new();
+    match serde_json::from_str::<Value>(text) {
+        Ok(value) => json_strings(&value, &mut leaves),
+        Err(_) => leaves.push_str(text),
+    }
+    leaves
+        .lines()
+        .map(|l| l.trim().to_lowercase())
+        .filter(|l| l.chars().count() >= 3 && !backed(l, given))
+        .collect()
 }
 
 /// A value the answer labels as an id: "ID is X", "id: X", "IDs X".
@@ -440,30 +470,20 @@ fn json_strings(value: &Value, out: &mut String) {
 ///
 /// Why: #12830 — a live-state answer must come from this turn's connector
 /// read, never from replayed turns or from nothing.
-/// What: a live-state question ([`Turn::wanted`] not empty) with no
-/// successful call to a wanted tool returns [`unread_reply`]. A turn with a
-/// successful [`LIVE_TOPICS`] call replaces each [`claims`] span not
-/// [`backed`] by those results, `question` or `instructions` with
-/// [`UNVERIFIED`] and appends [`UNVERIFIED_NOTE`]. Any other turn's answer
-/// is returned byte for byte.
-/// Test: `super::tests::live_state_tests::every_task_id_in_the_answer_comes_from_this_turns_tool_result`,
+/// What: a turn with no successful [`LIVE_TOOLS`] call returns `answer`
+/// byte for byte. After an engine read ([`Turn::engine_read`]), an answer
+/// that holds none of the read's values ([`backed`], whole token) is
+/// replaced by [`render_read`]. Otherwise each [`claims`] span not backed by
+/// the live results, `question` or `instructions` becomes [`UNVERIFIED`] and
+/// [`UNVERIFIED_NOTE`] is appended; with none, `answer` is returned as is.
+/// Test: `super::tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
+/// `super::tests::live_state_tests::a_compliant_answer_after_the_engine_read_is_kept_byte_for_byte`,
+/// `super::tests::live_state_tests::every_task_id_in_the_answer_comes_from_this_turns_tool_result`,
 /// `super::tests::live_state_tests::a_non_task_answer_is_left_byte_identical`,
-/// `super::tests::live_state_tests::a_fenced_code_block_is_left_untouched`,
-/// `super::tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`.
+/// `super::tests::live_state_tests::a_fenced_code_block_is_left_untouched`.
 pub fn guard_answer(answer: &str, turn: &Turn, question: &str, instructions: &str) -> String {
-    if !turn.wanted.is_empty()
-        && !turn
-            .calls
-            .iter()
-            .any(|c| c.ok && turn.wanted.contains(&c.name))
-    {
-        tracing::warn!(
-            tool_calls = turn.calls.len(),
-            "ask: live-state question with no successful connector read; answer replaced",
-        );
-        return unread_reply(turn);
-    }
-    let mut evidence = format!("{question}\n{instructions}");
+    let given = format!("{question}\n{instructions}").to_lowercase();
+    let mut evidence = given.clone();
     let mut read = false;
     for call in turn.calls.iter().filter(|c| c.ok && is_live_tool(&c.name)) {
         read = true;
@@ -476,6 +496,16 @@ pub fn guard_answer(answer: &str, turn: &Turn, question: &str, instructions: &st
     }
     if !read {
         return answer.to_string();
+    }
+    let lower = answer.to_lowercase();
+    if let Some(tool) = &turn.engine_read
+        && let Some(call) = turn.calls.iter().find(|c| c.ok && &c.name == tool)
+        && !read_values(&call.text, &given)
+            .iter()
+            .any(|v| backed(v, &lower))
+    {
+        tracing::warn!(tool = %tool, "ask: the answer used nothing the engine read returned; read rendered");
+        return render_read(tool, &call.text);
     }
     let evidence = evidence.to_lowercase();
     let unbacked: Vec<Range<usize>> = claims(answer)

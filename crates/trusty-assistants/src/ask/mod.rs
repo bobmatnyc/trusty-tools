@@ -28,8 +28,8 @@
 //! - `recall_concepts` — the concept groups that let recall match a
 //!   paraphrase (#12453 M2).
 //! - `error` — [`AskError`].
-//! - `live_state` — tool-call logging, the one corrective turn for an
-//!   unread live-state question, and the answer check (#12830).
+//! - `live_state` — tool-call logging, the engine read of a named task
+//!   connector, and the answer check (#12830).
 //! - `request_usage` — the per-request usage log, `TA_ASK_USAGE_LOG` (#12518).
 //! - `threads` — [`ThreadStore`], origin-labelled threads, one file each
 //!   (#12453 M23).
@@ -452,13 +452,13 @@ impl AskEngine {
     /// Run the loop over `window` and `question` under `system`; the trimmed,
     /// non-empty answer and what the turn read, or the error. Writes no log.
     /// #12830: every tool is wrapped by [`live_state::logged`], so each call is
-    /// logged and one line gives the turn's call count. A live-state question
-    /// ([`live_state::wanted_tools`]) whose registered connector the model did
-    /// not call gets one corrective user turn ([`live_state::corrective_prompt`])
-    /// and one more loop run; the second run's answer is returned.
+    /// logged and one line gives the turn's call count. A question naming an
+    /// engine-read tool gets [`live_state::read_named`] before the model runs;
+    /// a named tool that is unavailable or fails ends the ask with a plain
+    /// reply and no model request.
     /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,
-    /// `tests::live_state_tests::a_live_task_question_after_replayed_turns_reads_the_connector`,
-    /// `tests::live_state_tests::a_non_task_answer_is_left_byte_identical`.
+    /// `tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
+    /// `tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`.
     async fn run_turns(
         &self,
         system: &str,
@@ -491,25 +491,27 @@ impl AskEngine {
             model: limits.model,
             ..AgentLoopConfig::default()
         };
-        let (registry, calls, names) = live_state::logged(tools.registry);
-        let wanted = live_state::wanted_tools(question);
-        let readable: Vec<String> = wanted
-            .iter()
-            .filter(|t| names.contains(t))
-            .cloned()
-            .collect();
+        let (registry, calls) = live_state::logged(tools.registry);
+        // #12830: the engine reads a named connector itself, before the model.
+        let engine_read = match live_state::read_named(question, &registry, &mut transcript).await {
+            live_state::Read::NotNamed => None,
+            live_state::Read::Done(tool) => Some(tool),
+            live_state::Read::Unavailable => {
+                return Ok((live_state::unavailable_reply(), live_state::Turn::default()));
+            }
+            live_state::Read::Failed(tool) => {
+                let turn = live_state::Turn {
+                    engine_read: None,
+                    calls: calls.snapshot(),
+                };
+                return Ok((live_state::failed_reply(&tool), turn));
+            }
+        };
         let agent = AgentLoop::new(loop_config, Arc::clone(&self.llm), Arc::new(registry))
             .with_cancel_flag(cancel)
             // #12453 M22: the same thread id an Architect handoff carries.
             .with_session_id(crate::handoff::architect::ask_thread_id(self.home.id()));
-        let mut output = agent.run_with_transcript(&mut transcript, question).await?;
-        // #12830: a live-state question answered without its connector is
-        // asked once more, telling the model to read it.
-        if let Some(prompt) = live_state::corrective_prompt(&readable, &calls.snapshot()) {
-            tracing::info!(tools = ?readable, "ask: live-state question with no connector call; one corrective turn");
-            transcript.push_user(&prompt);
-            output = agent.run_with_transcript(&mut transcript, &prompt).await?;
-        }
+        let output = agent.run_with_transcript(&mut transcript, question).await?;
         let calls = calls.snapshot();
         // #12830: a run shows whether any tool was used, zero included.
         tracing::info!("ask: tool calls={}", calls.len());
@@ -518,11 +520,7 @@ impl AskEngine {
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }
-        let turn = live_state::Turn {
-            wanted,
-            readable,
-            calls,
-        };
+        let turn = live_state::Turn { engine_read, calls };
         Ok((answer.to_string(), turn))
     }
 

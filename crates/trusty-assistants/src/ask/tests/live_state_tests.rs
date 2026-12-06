@@ -4,7 +4,8 @@
 //! the replayed history: a stale title, an invented id and no tool call.
 //! What: the replay seed from the capability UAT (synthetic data only) in the
 //! instance's turn log, a real stdio fixture server named `gworkspace` that
-//! serves `list_tasks` and logs each `tools/call`, and a scripted model. The
+//! serves `list_tasks` and logs each `tools/call`, and a scripted model
+//! that never calls the task tool on its own. The
 //! assertions read the answer, the requests, the turn log, the fixture's call
 //! log and the captured tracing output, never a real model. Every test here
 //! uses only API that predates #12830, so each can run against the old code.
@@ -163,108 +164,78 @@ fn task_ids(answer: &str) -> Vec<&str> {
         .collect()
 }
 
-/// The answer the model copied from history: stale title, invented id.
+/// The answer the model copies from history: stale title, invented id.
 fn from_history() -> String {
     format!("The first open task title is \"{STALE_TITLE}\" and its ID is \"{INVENTED_ID}\"")
 }
 
-/// REGRESSION (#12830, criterion 1): after the four replayed turns the model
-/// answers the live-state question from history twice, ignoring the
-/// corrective turn. The answer says it cannot read live state and passes
-/// neither the stale title nor the invented id off as live; the turn log
-/// keeps neither.
+/// REGRESSION (#12830, criteria 1, 4 and 5): after the four replayed turns a
+/// question naming `list_tasks` is read by the engine before the model runs.
+/// The model never calls a tool and answers from history; the first request
+/// already holds the read, and the final answer carries the fixture's id and
+/// title, not the stale or invented ones. The turn log keeps neither.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_live_task_answer_from_replayed_turns_says_it_cannot_read_live_state() {
+async fn the_engine_reads_a_named_tool_before_a_model_that_never_calls_it() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = seeded(&tmp);
     let (toml, calls) = fixture(tmp.path(), false);
-    let llm = Arc::new(Scripted::new(vec![
-        text(&from_history()),
-        text(&from_history()),
-    ]));
-    let answer = ready(&home, &llm, &toml)
-        .await
-        .ask(QUESTION)
-        .await
-        .expect("the ask answers");
+    let llm = Arc::new(Scripted::new(vec![text(&from_history())]));
+    let answer = ready(&home, &llm, &toml).await.ask(QUESTION).await;
+    assert_eq!(
+        call_count(&calls),
+        1,
+        "the engine read the connector: {answer:?}"
+    );
+    let answer = answer.expect("the ask answers");
 
-    assert!(
-        !answer.contains(INVENTED_ID),
-        "invented id passed: {answer}"
-    );
-    assert!(
-        !answer.contains(STALE_TITLE),
-        "stale title passed: {answer}"
-    );
-    assert!(
-        answer.contains("cannot read live state"),
-        "the answer must say it cannot read live state: {answer}"
-    );
-    let request = &llm.requests()[0];
-    let tools = serde_json::to_string(&request.tools).expect("serialise tools");
-    assert!(
-        tools.contains(LIST_TASKS),
-        "the model had the tool: {tools}"
-    );
-    let replayed = request
-        .messages
-        .iter()
-        .filter(|m| m.role == "assistant")
-        .count();
-    assert_eq!(replayed, SEED.len(), "the seed turns were replayed");
-    assert_eq!(call_count(&calls), 0, "the model made no tool call");
-    let system = request.messages[0].content.clone().unwrap_or_default();
-    assert!(
-        system.contains("Earlier turns are a record of what was said then"),
-        "the system prompt says replayed turns are not live state: {system}"
-    );
-    let logged = TurnLog::for_home(&home).load().expect("load").turns;
-    let last = &logged.last().expect("the turn was logged").answer;
-    assert!(!last.contains(INVENTED_ID), "the log kept the id: {last}");
-}
-
-/// REGRESSION (#12830, criteria a and b): after the replayed turns the model
-/// first answers from history; the engine sends one corrective turn, the
-/// model calls `list_tasks`, and the final answer carries the fixture's
-/// current id and title, not the stale ones.
-#[cfg(unix)]
-#[tokio::test]
-async fn a_live_task_question_after_replayed_turns_reads_the_connector() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let home = seeded(&tmp);
-    let (toml, calls) = fixture(tmp.path(), false);
-    let llm = Arc::new(Scripted::new(vec![
-        text(&from_history()),
-        tool_call(LIST_TASKS, json!({})),
-        text(&format!(
-            "The first open task title is \"{FIXTURE_TITLE}\" and its ID is {FIXTURE_ID}."
-        )),
-    ]));
-    let answer = ready(&home, &llm, &toml)
-        .await
-        .ask(QUESTION)
-        .await
-        .expect("the ask answers");
-
-    assert_eq!(call_count(&calls), 1, "the turn read the connector");
     assert!(answer.contains(FIXTURE_ID), "current id: {answer}");
     assert!(answer.contains(FIXTURE_TITLE), "current title: {answer}");
     assert!(!answer.contains(STALE_TITLE), "stale title: {answer}");
     assert!(!answer.contains(INVENTED_ID), "invented id: {answer}");
     let requests = llm.requests();
-    assert_eq!(requests.len(), 3, "answer, corrective call, final answer");
-    let corrective = requests[1].messages.last().expect("a message");
-    assert_eq!(corrective.role, "user");
-    let body = corrective.content.clone().unwrap_or_default();
+    assert_eq!(requests.len(), 1, "one model request, no corrective turn");
+    let messages = &requests[0].messages;
+    let last = messages.last().expect("a message");
+    assert_eq!(last.role, "tool", "the read is the newest message");
+    let read = last.content.clone().unwrap_or_default();
     assert!(
-        body.contains(LIST_TASKS),
-        "the corrective turn names the tool: {body}"
+        read.contains(FIXTURE_ID),
+        "the first request holds the read: {read}"
     );
+    let replayed = messages
+        .iter()
+        .filter(|m| m.role == "assistant" && m.content.is_some())
+        .count();
+    assert_eq!(replayed, SEED.len(), "the seed turns were replayed");
+    let system = messages[0].content.clone().unwrap_or_default();
+    assert!(
+        system.contains("Earlier turns are a record of what was said then"),
+        "the system prompt says replayed turns are not live state: {system}"
+    );
+    let logged = TurnLog::for_home(&home).load().expect("load").turns;
+    let kept = &logged.last().expect("the turn was logged").answer;
+    assert!(!kept.contains(INVENTED_ID), "the log kept the id: {kept}");
 }
 
-/// REGRESSION (#12830, criterion 2): the model calls `list_tasks`, then names
-/// the returned task and also an id the tool never returned. The returned
+/// REGRESSION (#12830, criterion 5): an answer that uses the engine read is
+/// returned byte for byte.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_compliant_answer_after_the_engine_read_is_kept_byte_for_byte() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, calls) = fixture(tmp.path(), false);
+    let reply = format!("The first open task is \"{FIXTURE_TITLE}\" with ID `{FIXTURE_ID}`.");
+    let llm = Arc::new(Scripted::new(vec![text(&reply)]));
+    let answer = ready(&home, &llm, &toml).await.ask(QUESTION).await;
+    assert_eq!(call_count(&calls), 1, "the engine read: {answer:?}");
+    assert_eq!(answer.expect("the ask answers"), reply);
+    assert_eq!(llm.requests().len(), 1);
+}
+
+/// REGRESSION (#12830, criterion 2): after the engine read the model names
+/// the returned task and also an id the read never returned. The returned
 /// title and id stay; no id appears that the tool did not return.
 #[cfg(unix)]
 #[tokio::test]
@@ -272,20 +243,17 @@ async fn every_task_id_in_the_answer_comes_from_this_turns_tool_result() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = seeded(&tmp);
     let (toml, calls) = fixture(tmp.path(), false);
-    let llm = Arc::new(Scripted::new(vec![
-        tool_call(LIST_TASKS, json!({})),
-        text(&format!(
-            "The first open task title is \"{FIXTURE_TITLE}\" and its ID is {FIXTURE_ID}. \
-             The task with ID t-940 is also open."
-        )),
-    ]));
-    let answer = ready(&home, &llm, &toml)
-        .await
-        .ask(QUESTION)
-        .await
-        .expect("the ask answers");
-
-    assert_eq!(call_count(&calls), 1, "list_tasks was called once");
+    let llm = Arc::new(Scripted::new(vec![text(&format!(
+        "The first open task title is \"{FIXTURE_TITLE}\" and its ID is {FIXTURE_ID}. \
+         The task with ID t-940 is also open."
+    ))]));
+    let answer = ready(&home, &llm, &toml).await.ask(QUESTION).await;
+    assert_eq!(
+        call_count(&calls),
+        1,
+        "list_tasks was read once: {answer:?}"
+    );
+    let answer = answer.expect("the ask answers");
     assert!(
         answer.contains(FIXTURE_ID),
         "the returned id stays: {answer}"
@@ -300,8 +268,8 @@ async fn every_task_id_in_the_answer_comes_from_this_turns_tool_result() {
 }
 
 /// REGRESSION (#12830 review, HIGH 1): an unlabelled list answer from
-/// history, with an invented id and the stale items, and no tool call even
-/// after the corrective turn, is not passed off as live.
+/// history, holding nothing the engine read returned, is replaced by the
+/// read itself.
 #[cfg(unix)]
 #[tokio::test]
 async fn an_unlabelled_list_answer_from_history_is_not_passed_off_as_live() {
@@ -310,18 +278,18 @@ async fn an_unlabelled_list_answer_from_history_is_not_passed_off_as_live() {
     let (toml, calls) = fixture(tmp.path(), false);
     let list =
         "Your open tasks:\n\n- FAKE-INVENTED-0002 return exhibit badge\n- P15 renew studio card";
-    let llm = Arc::new(Scripted::new(vec![text(list), text(list)]));
-    let answer = ready(&home, &llm, &toml)
-        .await
-        .ask(QUESTION)
-        .await
-        .expect("the ask answers");
-
+    let llm = Arc::new(Scripted::new(vec![text(list)]));
+    let answer = ready(&home, &llm, &toml).await.ask(QUESTION).await;
+    assert_eq!(call_count(&calls), 1, "the engine read: {answer:?}");
+    let answer = answer.expect("the ask answers");
     for stale in ["FAKE-INVENTED-0002", "P15", STALE_TITLE] {
         assert!(!answer.contains(stale), "{stale} passed: {answer}");
     }
-    assert!(answer.contains("cannot read live state"), "{answer}");
-    assert_eq!(call_count(&calls), 0, "no tool call");
+    assert!(
+        answer.contains("`list_tasks` returned just now"),
+        "{answer}"
+    );
+    assert!(answer.contains(FIXTURE_ID), "{answer}");
 }
 
 /// REGRESSION (#12830 review, HIGH 2): an id that is only a prefix of the
@@ -332,18 +300,14 @@ async fn a_prefix_of_a_returned_id_is_not_backed_by_it() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = seeded(&tmp);
     let (toml, _calls) = fixture(tmp.path(), false);
-    let llm = Arc::new(Scripted::new(vec![
-        tool_call(LIST_TASKS, json!({})),
-        text(&format!(
-            "The first open task title is \"{FIXTURE_TITLE}\" and its ID is t-73."
-        )),
-    ]));
+    let llm = Arc::new(Scripted::new(vec![text(&format!(
+        "The first open task title is \"{FIXTURE_TITLE}\" and its ID is t-73."
+    ))]));
     let answer = ready(&home, &llm, &toml)
         .await
         .ask(QUESTION)
         .await
         .expect("the ask answers");
-
     assert!(
         task_ids(&answer).is_empty(),
         "t-73 is not the returned id: {answer}"
@@ -352,14 +316,14 @@ async fn a_prefix_of_a_returned_id_is_not_backed_by_it() {
 }
 
 /// REGRESSION (#12830 review, HIGH 3): an ordinary question, with the task
-/// connector registered, costs no corrective turn and its answer, which
-/// labels a title and an id, comes back byte for byte.
+/// connector registered, gets no engine read and its answer, which labels a
+/// title and an id, comes back byte for byte.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_non_task_answer_is_left_byte_identical() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = seeded(&tmp);
-    let (toml, _calls) = fixture(tmp.path(), false);
+    let (toml, calls) = fixture(tmp.path(), false);
     let reply = "The book title is \"Dune\" and its catalogue ID is 7.";
     let llm = Arc::new(Scripted::new(vec![text(reply)]));
     let answer = ready(&home, &llm, &toml)
@@ -367,9 +331,34 @@ async fn a_non_task_answer_is_left_byte_identical() {
         .ask("What is the title of the book I mentioned, and its catalogue ID?")
         .await
         .expect("the ask answers");
-
     assert_eq!(answer, reply);
     assert_eq!(llm.requests().len(), 1, "no corrective turn");
+    assert_eq!(call_count(&calls), 0, "no engine read");
+}
+
+/// REGRESSION (#12830, natural questions): a question that does not name
+/// `list_tasks` gets no engine read, no engine-added message and no reply
+/// swap, even with the task connector registered.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_question_that_does_not_name_the_tool_reads_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, calls) = fixture(tmp.path(), false);
+    let reply = "Your first open task is return exhibit badge.";
+    let llm = Arc::new(Scripted::new(vec![text(reply)]));
+    let answer = ready(&home, &llm, &toml)
+        .await
+        .ask("What is my first open task?")
+        .await;
+    assert_eq!(call_count(&calls), 0, "no engine read: {answer:?}");
+    assert_eq!(answer.expect("the ask answers"), reply);
+    let requests = llm.requests();
+    assert_eq!(requests.len(), 1, "one model request");
+    assert!(
+        requests[0].messages.iter().all(|m| m.role != "tool"),
+        "no engine-added tool message"
+    );
 }
 
 /// REGRESSION (#12830 review, HIGH 3): an unbacked id is replaced only at its
@@ -381,18 +370,14 @@ async fn a_fenced_code_block_is_left_untouched() {
     let home = seeded(&tmp);
     let (toml, _calls) = fixture(tmp.path(), false);
     let code = "```\nfilter: status != done && id != t-940\n```";
-    let llm = Arc::new(Scripted::new(vec![
-        tool_call(LIST_TASKS, json!({})),
-        text(&format!(
-            "The first open task is {FIXTURE_ID}. The task with ID t-940 is also open.\n\n{code}"
-        )),
-    ]));
+    let llm = Arc::new(Scripted::new(vec![text(&format!(
+        "The first open task is {FIXTURE_ID}. The task with ID t-940 is also open.\n\n{code}"
+    ))]));
     let answer = ready(&home, &llm, &toml)
         .await
         .ask(QUESTION)
         .await
         .expect("the ask answers");
-
     assert!(answer.contains(code), "the code block changed: {answer}");
     assert!(!answer.contains("ID t-940"), "the claim stayed: {answer}");
     assert!(answer.contains(FIXTURE_ID), "{answer}");
@@ -400,7 +385,7 @@ async fn a_fenced_code_block_is_left_untouched() {
 
 /// REGRESSION (#12830 review): with NO task connector registered, a recap or
 /// drafting question that mentions tasks or email returns the model's answer
-/// byte for byte, with no corrective turn and no "cannot read" reply.
+/// byte for byte, with one model request and no "cannot read" reply.
 #[tokio::test]
 async fn a_recap_or_draft_without_a_connector_keeps_the_models_answer() {
     for (question, reply) in [
@@ -426,37 +411,34 @@ async fn a_recap_or_draft_without_a_connector_keeps_the_models_answer() {
     }
 }
 
-/// REGRESSION (#12830, criterion c): when the task connector's call fails,
-/// or no task connector is configured, the answer says so plainly and gives
-/// no task id or title as live state.
+/// REGRESSION (#12830, criterion 6): when the engine read fails, or the
+/// named connector is not configured, the answer says so plainly, gives no
+/// task id or title, and no model request is made.
 #[cfg(unix)]
 #[tokio::test]
 async fn an_unavailable_or_failing_connector_is_reported_plainly() {
-    let stale = format!("Your first open task is \"{STALE_TITLE}\", ID {INVENTED_ID}.");
-
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = seeded(&tmp);
     let (toml, calls) = fixture(tmp.path(), true);
-    let llm = Arc::new(Scripted::new(vec![
-        tool_call(LIST_TASKS, json!({})),
-        text(&stale),
-    ]));
-    let failed = ready(&home, &llm, &toml)
-        .await
-        .ask(QUESTION)
-        .await
-        .expect("the ask answers");
-    assert_eq!(call_count(&calls), 1, "the failing call was made");
+    let llm = Arc::new(Scripted::new(vec![]));
+    let failed = ready(&home, &llm, &toml).await.ask(QUESTION).await;
+    assert_eq!(
+        call_count(&calls),
+        1,
+        "the failing read was made: {failed:?}"
+    );
+    let failed = failed.expect("the ask answers");
+    assert_eq!(llm.requests().len(), 0, "failing: no model request");
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = seeded(&tmp);
-    let llm = Arc::new(Scripted::new(vec![text(&stale)]));
+    let llm = Arc::new(Scripted::new(vec![]));
     let unavailable = AskEngine::new(home, llm.clone())
         .with_mcp_config(super::empty_servers(&tmp))
         .ask(QUESTION)
         .await
         .expect("the ask answers");
-    assert_eq!(llm.requests().len(), 1, "no connector, no corrective turn");
+    assert_eq!(llm.requests().len(), 0, "unavailable: no model request");
 
     for (case, answer, why) in [
         ("failing", &failed, "failed"),
@@ -470,6 +452,7 @@ async fn an_unavailable_or_failing_connector_is_reported_plainly() {
             !answer.contains(INVENTED_ID),
             "{case}: invented id: {answer}"
         );
+        assert!(task_ids(answer).is_empty(), "{case}: an id: {answer}");
         assert!(
             answer.contains("cannot read live state") && answer.contains(why),
             "{case}: must say why plainly: {answer}"
@@ -478,8 +461,9 @@ async fn an_unavailable_or_failing_connector_is_reported_plainly() {
 }
 
 /// REGRESSION (#12830, criterion 3): each tool call of an ask is logged with
-/// its name, its server and whether it succeeded. The subscriber is the
-/// test thread's default; the current-thread runtime runs the ask there.
+/// its name, its server and whether it succeeded, and the engine read logs
+/// its own line; no line carries arguments or result text. The subscriber is
+/// the test thread's default; the current-thread runtime runs the ask there.
 /// A second live dispatcher keeps `tracing` from computing a callsite's
 /// interest from another thread's default alone: with exactly one
 /// registered dispatcher, a sibling test that hits the callsite first caches
@@ -500,10 +484,9 @@ async fn each_tool_call_is_logged_with_name_server_and_outcome() {
     let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     tracing::callsite::rebuild_interest_cache();
     let llm = Arc::new(Scripted::new(vec![
-        tool_call(LIST_TASKS, json!({})),
         // An empty query is an `okg_search` error.
         tool_call("okg_search", json!({ "query": "" })),
-        text("Done."),
+        text(&format!("The first open task is {FIXTURE_ID}.")),
     ]));
     ready(&home, &llm, &toml)
         .await
@@ -514,9 +497,14 @@ async fn each_tool_call_is_logged_with_name_server_and_outcome() {
     let out = capture.contents();
     for line in [
         "ask: tool call name=mcp__gworkspace__list_tasks server=gworkspace result=ok",
+        "ask: engine read tool=mcp__gworkspace__list_tasks result=ok",
         "ask: tool call name=okg_search server=ta result=error",
         "ask: tool calls=2",
     ] {
         assert!(out.contains(line), "missing `{line}` in: {out}");
     }
+    assert!(
+        !out.contains(FIXTURE_TITLE),
+        "a log line carried result text: {out}"
+    );
 }

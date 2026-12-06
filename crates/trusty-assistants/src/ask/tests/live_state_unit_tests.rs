@@ -3,38 +3,50 @@
 //! Test: this module IS the test surface.
 
 use crate::ask::live_state::{
-    ToolCallRecord, Turn, UNVERIFIED, backed, claims, guard_answer, wanted_tools,
+    READ_RENDER_CAP, ToolCallRecord, Turn, UNVERIFIED, backed, claims, guard_answer, named_read,
+    render_read,
 };
 
 const LIST_TASKS: &str = "mcp__gworkspace__list_tasks";
 
-/// A topic word needs a state cue; naming the tool is enough on its own; an
-/// ordinary question, a recap or a drafting request wants nothing.
+/// Only a question that names `list_tasks` is an engine read (#12830);
+/// natural task questions, recaps and drafts are not.
 #[test]
-fn only_a_live_state_question_wants_a_connector() {
+fn only_a_question_naming_the_tool_is_an_engine_read() {
     let cases: &[(&str, bool)] = &[
-        ("What are my open tasks?", true),
         ("Run list_tasks please.", true),
-        ("Anything unread in my inbox?", true),
-        ("Review this task list one at a time: P14, P15.", false),
-        ("What is the title of the book I mentioned?", false),
-        ("Summarise the document above.", false),
-        // #12830 review: recaps and drafts are not live-state questions.
-        ("summarise my emails above", false),
-        ("draft an email to my boss", false),
-        ("help me write my task description", false),
-        ("what task did we finish earlier, now that you know?", false),
-        ("Draft a reply about my open tasks.", false),
-        // #12830 review: a named tool beats the recap/draft veto; a topic and
-        // cue with a veto word stay not live, by design.
         ("run list_tasks and write the open ones", true),
-        ("which tasks are open that I wrote earlier", false),
+        (
+            "Check my tasks via list_tasks, any new ones above the earlier list?",
+            true,
+        ),
+        ("What is my first open task?", false),
+        ("What are my open tasks?", false),
+        ("draft an email to my boss", false),
+        ("Summarise the document above.", false),
+        ("list tasks", false),
     ];
-    for (question, live) in cases {
-        let wanted = wanted_tools(question);
-        assert_eq!(!wanted.is_empty(), *live, "{question:?}: {wanted:?}");
+    for (question, read) in cases {
+        let named = named_read(question);
+        assert_eq!(named.is_some(), *read, "{question:?}: {named:?}");
     }
-    assert_eq!(wanted_tools("What are my open tasks?"), [LIST_TASKS]);
+    assert_eq!(named_read("Run list_tasks.").as_deref(), Some(LIST_TASKS));
+}
+
+/// A rendered engine read names the tool and quotes at most
+/// [`READ_RENDER_CAP`] characters of the result.
+#[test]
+fn a_rendered_read_is_capped() {
+    let long = "x".repeat(READ_RENDER_CAP + 50);
+    let rendered = render_read(LIST_TASKS, &long);
+    assert!(
+        rendered.starts_with("`list_tasks` returned just now:"),
+        "{rendered}"
+    );
+    assert_eq!(rendered.matches('x').count(), READ_RENDER_CAP);
+    assert!(rendered.ends_with('…'));
+    let short = render_read(LIST_TASKS, "{\"tasks\":[]}");
+    assert!(short.ends_with("{\"tasks\":[]}"), "{short}");
 }
 
 /// Claims are found at their own spans: labelled ids and titles, id-shaped
