@@ -23,6 +23,8 @@
 
 // #12453 M25: account binding only. The poller that turns the owner's direct
 // messages into event turns (M24) is the first caller of `resolve_for_event`.
+use crate::ask::bound_account::{AccountBinding, AccountError as BindingError};
+use crate::ask::gw_backend::GWORKSPACE_PROVIDER as GWORKSPACE;
 use crate::operations::agent_channels::Binding;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -48,79 +50,6 @@ pub struct AccountEntry {
     /// Credential name this account signs in as; absent for gworkspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_ref: Option<String>,
-    /// #12453: which calendars the calendar tools use; gworkspace rows only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub calendar: Option<CalendarSettings>,
-    /// #12453: the task list the task-list tool uses; gworkspace rows only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_list: Option<String>,
-}
-
-/// The calendar a bound gworkspace account's own calendar defaults to.
-pub const DEFAULT_OWN_CALENDAR: &str = "primary";
-
-/// The task list a bound gworkspace account's tasks default to: Google's
-/// name for the account's default list.
-pub const DEFAULT_TASK_LIST: &str = "@default";
-
-/// Whether `id` can name a Google task list in a URL path: [`DEFAULT_TASK_LIST`]
-/// or 1..=1024 of `[A-Za-z0-9_-]`.
-///
-/// Why: trusty-gworkspace puts the list id into the request path without
-/// percent-encoding, so a `/`, `?` or `..` would change the request (#12453).
-/// Test: `task_list_settings_are_refused_where_they_cannot_apply`.
-pub fn is_task_list_id(id: &str) -> bool {
-    id == DEFAULT_TASK_LIST
-        || (!id.is_empty()
-            && id.len() <= 1024
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
-}
-
-/// Calendar settings on a gworkspace accounts row (#12453).
-///
-/// Why: the calendar tools write only to the assistant's own calendar, and the
-/// owner names it here by hand, in the file that already binds the account, so
-/// no tool argument and no new config file can redirect a write.
-/// What: `own` is the calendar the tools read and write; absent means
-/// [`DEFAULT_OWN_CALENDAR`]. `owner` is one calendar the conflict tool may
-/// also read, never write; absent means none.
-/// Test: `calendar_settings_default_to_primary_and_no_owner_calendar`,
-/// `calendar_settings_are_refused_where_they_cannot_apply`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CalendarSettings {
-    /// The assistant's own calendar id.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub own: Option<String>,
-    /// One owner calendar id the conflict tool reads.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner: Option<String>,
-}
-
-impl AccountEntry {
-    /// The calendar this account's tools write to: the `own` setting, or
-    /// [`DEFAULT_OWN_CALENDAR`]. Test: `calendar_settings_default_to_primary_and_no_owner_calendar`.
-    pub fn own_calendar(&self) -> &str {
-        self.calendar
-            .as_ref()
-            .and_then(|c| c.own.as_deref())
-            .unwrap_or(DEFAULT_OWN_CALENDAR)
-    }
-
-    /// The one owner calendar the conflict tool may read, when the owner set
-    /// one. Test: `calendar_settings_default_to_primary_and_no_owner_calendar`.
-    pub fn owner_calendar(&self) -> Option<&str> {
-        self.calendar.as_ref().and_then(|c| c.owner.as_deref())
-    }
-
-    /// The task list this account's task tool reads and writes: the
-    /// `task_list` setting, or [`DEFAULT_TASK_LIST`].
-    /// Test: `task_list_setting_defaults_to_the_default_list`.
-    pub fn own_task_list(&self) -> &str {
-        self.task_list.as_deref().unwrap_or(DEFAULT_TASK_LIST)
-    }
 }
 
 /// Why an account was not resolved for a channel event.
@@ -151,13 +80,6 @@ pub enum AccountError {
     /// The table binds this account more than once.
     #[error("`{provider}` account `{identity}` is bound more than once; keep one entry")]
     Ambiguous { provider: String, identity: String },
-    /// #12453: the table binds no account for this provider.
-    #[error("this assistant has no `{provider}` account; the owner binds one by hand")]
-    NoAccountForProvider { provider: String },
-    /// #12453: the table binds several accounts for this provider, so no one
-    /// of them is THE account a tool may act as.
-    #[error("this assistant binds more than one `{provider}` account; keep exactly one")]
-    SeveralAccountsForProvider { provider: String },
     /// The entry cannot be acted on as written.
     #[error("`{provider}` account `{identity}` is misconfigured: {cause}")]
     InvalidEntry {
@@ -337,27 +259,6 @@ fn sign_in_check(entry: &AccountEntry) -> Result<SignInCheck<'_>, AccountError> 
         ));
     };
     if adapter.provider() == "gworkspace" {
-        // #12453: a blank calendar id would reach the service's `primary` default.
-        if let Some(settings) = &entry.calendar {
-            let ids = [settings.own.as_deref(), settings.owner.as_deref()];
-            if ids.iter().flatten().any(|id| id.trim().is_empty()) {
-                return Err(invalid("a calendar id is empty"));
-            }
-            if settings.owner.is_some() && settings.owner.as_deref() == Some(entry.own_calendar()) {
-                return Err(invalid(
-                    "the owner calendar must differ from the own calendar",
-                ));
-            }
-        }
-        // #12453: a blank or path-shaped list id would reach another list.
-        if let Some(list) = entry.task_list.as_deref() {
-            if list.trim().is_empty() {
-                return Err(invalid("the task list id is empty"));
-            }
-            if !is_task_list_id(list) {
-                return Err(invalid("the task list id is not a task list id"));
-            }
-        }
         return match entry.credential_ref {
             None => Ok(SignInCheck::AccountStore {
                 identity: &entry.identity,
@@ -366,16 +267,6 @@ fn sign_in_check(entry: &AccountEntry) -> Result<SignInCheck<'_>, AccountError> 
                 "this provider signs in through its account store; remove credential_ref",
             )),
         };
-    }
-    if entry.calendar.is_some() {
-        return Err(invalid(
-            "calendar settings apply only to a gworkspace account",
-        ));
-    }
-    if entry.task_list.is_some() {
-        return Err(invalid(
-            "a task list setting applies only to a gworkspace account",
-        ));
     }
     let allowed = adapter.credential_providers();
     if allowed.is_empty() {
@@ -505,53 +396,229 @@ pub async fn resolve_for_event(
     resolve_in(accounts.as_deref(), provider, identity, probe)
 }
 
-/// THE one account of `provider` an assistant's table binds, signed in.
+/// The calendar an assistant's own calendar defaults to.
+pub const DEFAULT_OWN_CALENDAR: &str = "primary";
+
+/// The task list an assistant's tasks default to: Google's default list.
+pub const DEFAULT_TASK_LIST: &str = "@default";
+
+/// Whether `id` can name a Google calendar in a URL path: `primary` or
+/// 1..=1024 of `[A-Za-z0-9@._-]`.
 ///
-/// Why: #12453 — a tool acts as the assistant's own account and nothing else,
-/// and it has no identity to ask for; the table must name exactly one.
-/// What: zero rows for `provider` is `NoAccountForProvider`, two or more is
-/// `SeveralAccountsForProvider`, both before any store is read. The one row
-/// then goes through [`resolve_in`], so every refusal there applies. There
-/// is no default: no environment variable and no default profile.
-/// Test: `the_bound_account_is_the_one_row_for_the_provider`,
-/// `no_row_or_several_rows_for_the_provider_refuse_unprobed`,
-/// `the_bound_account_refuses_when_not_signed_in_or_unavailable`.
-pub fn bound_in(
-    accounts: Option<&[AccountEntry]>,
-    provider: &str,
-    probe: &dyn SignInProbe,
-) -> Result<AccountEntry, AccountError> {
-    let Some(rows) = accounts else {
-        return Err(AccountError::NoAccountsTable);
-    };
-    let mut matches = rows.iter().filter(|entry| entry.provider == provider);
-    let Some(entry) = matches.next() else {
-        return Err(AccountError::NoAccountForProvider {
-            provider: provider.to_string(),
-        });
-    };
-    if matches.next().is_some() {
-        return Err(AccountError::SeveralAccountsForProvider {
-            provider: provider.to_string(),
-        });
-    }
-    resolve_in(Some(rows), provider, &entry.identity, probe)
+/// Why: trusty-gworkspace puts the calendar id into the write paths without
+/// percent-encoding, so a `#`, `?` or `/` would send a write elsewhere (#12453).
+/// Test: `bad_gworkspace_settings_refuse_with_a_cause`.
+pub fn is_calendar_id(id: &str) -> bool {
+    id == DEFAULT_OWN_CALENDAR
+        || (!id.is_empty()
+            && id.len() <= 1024
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'@' | b'.' | b'_' | b'-')))
 }
 
-/// [`bound_in`] over `assistant`'s own channels file, read fresh each call.
+/// Whether `id` can name a Google task list in a URL path: [`DEFAULT_TASK_LIST`]
+/// or 1..=1024 of `[A-Za-z0-9_-]`.
 ///
-/// What: an unknown assistant, an unreadable or malformed file, and a missing
-/// table all refuse with their own [`AccountError`].
-/// Test: `the_bound_account_reads_only_the_asking_assistants_file`,
-/// `an_unreadable_or_malformed_file_refuses`.
-pub async fn bound_account(
-    dirs: &[PathBuf],
-    assistant: &str,
-    provider: &str,
-    probe: &dyn SignInProbe,
-) -> Result<AccountEntry, AccountError> {
-    let accounts = load_accounts(dirs, assistant).await?;
-    bound_in(accounts.as_deref(), provider, probe)
+/// Why: trusty-gworkspace puts the list id into the request path without
+/// percent-encoding, so a `/`, `?` or `..` would change the request (#12453).
+/// Test: `bad_gworkspace_settings_refuse_with_a_cause`.
+pub fn is_task_list_id(id: &str) -> bool {
+    id == DEFAULT_TASK_LIST
+        || (!id.is_empty()
+            && id.len() <= 1024
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+}
+
+/// The `[gworkspace]` table of an assistant home's `config.toml` (#12453).
+///
+/// Why: the owner binds an assistant to a gworkspace-mcp connector profile in
+/// the assistant's own config, the way `[memory]` binds its palace; no tool
+/// argument and no other file can name the account or the calendars.
+/// What: `account` is the connector profile name. `calendar` (default
+/// [`DEFAULT_OWN_CALENDAR`]) is the calendar the tools read and write,
+/// `owner_calendar` (default none) the one calendar the conflict tool also
+/// reads, and `task_list` (default [`DEFAULT_TASK_LIST`]) the task list.
+/// Test: `a_config_account_resolves_through_forced_account`,
+/// `gworkspace_settings_default_and_validate`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct GworkspaceConfig {
+    /// The connector profile this assistant acts as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// The assistant's own calendar id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<String>,
+    /// One owner calendar id the conflict tool reads, never writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_calendar: Option<String>,
+    /// The assistant's own task list id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_list: Option<String>,
+}
+
+/// The calendar and task-list ids of a `[gworkspace]` table, checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GworkspaceSettings {
+    /// The own calendar id.
+    pub calendar: String,
+    /// The owner calendar id, when the owner set one.
+    pub owner_calendar: Option<String>,
+    /// The own task list id.
+    pub task_list: String,
+}
+
+impl GworkspaceConfig {
+    /// The checked ids, defaults applied, or the cause they cannot be used.
+    ///
+    /// Why: #12453 — a blank id would reach the service's own default, and a
+    /// badly shaped one another resource; both refuse before any call.
+    /// What: each set id must pass its shape check; the own and owner
+    /// calendars must differ after trim and ASCII lowercase.
+    /// Test: `gworkspace_settings_default_and_validate`,
+    /// `bad_gworkspace_settings_refuse_with_a_cause`.
+    pub fn settings(&self) -> Result<GworkspaceSettings, &'static str> {
+        let calendar = match self.calendar.as_deref() {
+            None => DEFAULT_OWN_CALENDAR,
+            Some(id) if id.trim().is_empty() => return Err("the calendar id is empty"),
+            Some(id) if !is_calendar_id(id) => return Err("the calendar id is not a calendar id"),
+            Some(id) => id,
+        };
+        let owner_calendar = match self.owner_calendar.as_deref() {
+            None => None,
+            Some(id) if id.trim().is_empty() => return Err("the owner calendar id is empty"),
+            Some(id) if !is_calendar_id(id) => {
+                return Err("the owner calendar id is not a calendar id");
+            }
+            Some(id) => Some(id),
+        };
+        let fold = |id: &str| id.trim().to_ascii_lowercase();
+        if owner_calendar.is_some_and(|owner| fold(owner) == fold(calendar)) {
+            return Err("the owner calendar must differ from the own calendar");
+        }
+        let task_list = match self.task_list.as_deref() {
+            None => DEFAULT_TASK_LIST,
+            Some(id) if id.trim().is_empty() => return Err("the task list id is empty"),
+            Some(id) if !is_task_list_id(id) => {
+                return Err("the task list id is not a task list id");
+            }
+            Some(id) => id,
+        };
+        Ok(GworkspaceSettings {
+            calendar: calendar.to_string(),
+            owner_calendar: owner_calendar.map(str::to_string),
+            task_list: task_list.to_string(),
+        })
+    }
+}
+
+/// The gworkspace account binding of one assistant home's `config.toml`.
+///
+/// Why: #12453 — the one account lookup of the crate. Every tool takes its
+/// account through `crate::ask::bound_account::forced_account` over this.
+/// What: [`AccountBinding::resolve`] answers the `[gworkspace] account`
+/// profile of this home, read fresh each call, only for this home's own
+/// assistant id and the `gworkspace` provider, and only when the connector's
+/// token store holds it signed in. There is no fallback: no channels file,
+/// no environment variable, no default profile. Two homes may name one
+/// profile.
+/// Test: `a_config_account_resolves_through_forced_account`,
+/// `an_unbound_or_signed_out_config_account_refuses`,
+/// `another_assistant_or_provider_is_refused`,
+/// `the_channels_accounts_table_is_ignored_for_tool_binding`,
+/// `two_assistants_may_name_one_profile`.
+pub struct ConfigAccountBinding {
+    home: crate::assistants::AssistantHome,
+    probe: std::sync::Arc<dyn SignInProbe>,
+}
+
+/// The refusal for `assistant` and `provider` with a fixed `reason`.
+fn binding_refusal(assistant: &str, provider: &str, reason: String) -> BindingError {
+    BindingError::Resolve {
+        assistant: assistant.to_string(),
+        provider: provider.to_string(),
+        reason,
+    }
+}
+
+impl ConfigAccountBinding {
+    /// The live binding for `home`, over this host's token store.
+    pub fn for_home(home: &crate::assistants::AssistantHome) -> Self {
+        Self::with_probe(home, std::sync::Arc::new(HostProbe))
+    }
+
+    /// A binding over an explicit sign-in probe (the test seam).
+    pub fn with_probe(
+        home: &crate::assistants::AssistantHome,
+        probe: std::sync::Arc<dyn SignInProbe>,
+    ) -> Self {
+        Self {
+            home: home.clone(),
+            probe,
+        }
+    }
+
+    /// The assistant id this binding answers for.
+    pub fn assistant(&self) -> &str {
+        self.home.id().as_str()
+    }
+
+    /// This home's `[gworkspace]` table; a missing file or table is `None`.
+    fn table(&self) -> Result<Option<GworkspaceConfig>, BindingError> {
+        let refuse = |reason: &str| binding_refusal(self.assistant(), GWORKSPACE, reason.into());
+        let raw = match std::fs::read_to_string(self.home.config_path()) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(refuse("the assistant's config.toml could not be read")),
+        };
+        toml::from_str::<crate::assistants::AssistantHomeConfig>(&raw)
+            .map(|config| config.gworkspace)
+            .map_err(|_| refuse("the assistant's config.toml is malformed"))
+    }
+
+    /// The checked calendar and task-list ids of this home's `[gworkspace]`
+    /// table, defaults applied; a bad id refuses with its cause.
+    /// Test: `bad_gworkspace_settings_refuse_with_a_cause`.
+    pub fn settings(&self) -> Result<GworkspaceSettings, BindingError> {
+        self.table()?
+            .unwrap_or_default()
+            .settings()
+            .map_err(|cause| binding_refusal(self.assistant(), GWORKSPACE, cause.into()))
+    }
+}
+
+impl AccountBinding for ConfigAccountBinding {
+    fn resolve(&self, assistant: &str, provider: &str) -> Result<String, BindingError> {
+        let unbound = || BindingError::NoBinding {
+            assistant: assistant.to_string(),
+            provider: provider.to_string(),
+        };
+        // #12453: this home answers for its own assistant and gworkspace only.
+        if assistant != self.assistant() || provider != GWORKSPACE {
+            return Err(unbound());
+        }
+        let Some(account) = self.table()?.and_then(|table| table.account) else {
+            return Err(unbound());
+        };
+        let account = account.trim();
+        if account.is_empty() {
+            return Err(BindingError::Empty {
+                assistant: assistant.to_string(),
+                provider: provider.to_string(),
+            });
+        }
+        // #12453: the existing signed-in check against the connector's store.
+        let entry = AccountEntry {
+            provider: GWORKSPACE.to_string(),
+            identity: account.to_string(),
+            credential_ref: None,
+        };
+        check_entry(&entry, self.probe.as_ref())
+            .map_err(|e| binding_refusal(assistant, provider, e.to_string()))?;
+        Ok(account.to_string())
+    }
 }
 
 /// Each bound account's state, for the assistant's channel view.

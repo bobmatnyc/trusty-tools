@@ -14,7 +14,9 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::*;
 use crate::ask::gw_backend::BackendError;
-use crate::ask::gw_backend::tests::{ALPHA_ACCOUNT, RecordingCalendar, alpha_row, alpha_source};
+use crate::ask::gw_backend::tests::{
+    ALPHA_ACCOUNT, RecordingCalendar, alpha_row, alpha_source, organized_event,
+};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
 fn tool(accounts: &str, fake: Arc<RecordingCalendar>) -> (tempfile::TempDir, CalendarTool) {
@@ -98,10 +100,11 @@ async fn a_model_supplied_calendar_or_account_is_refused_and_never_sent() {
 }
 
 /// B, C: every action names the bound account and the own calendar, from
-/// the accounts row, default `primary` and a set `own`.
+/// the `[gworkspace]` config, default `primary` and a set `calendar`.
 #[tokio::test]
 async fn every_call_names_the_bound_account_and_own_calendar() {
-    let own = r#","calendar":{"own":"assistant-cal@example.com","owner":"owner-cal@example.com"}"#;
+    let own = "calendar = \"assistant-cal@example.com\"\n\
+               owner_calendar = \"owner-cal@example.com\"\n";
     for (row, calendar) in [
         (alpha_row(""), "primary"),
         (alpha_row(own), "assistant-cal@example.com"),
@@ -121,7 +124,8 @@ async fn every_call_names_the_bound_account_and_own_calendar() {
         }
         let seen = fake.calls();
         let ops: Vec<&str> = seen.iter().map(|c| c.op).collect();
-        assert_eq!(ops, ["list", "create", "update", "delete"]);
+        // #12453: update and delete read the event first, on the own calendar.
+        assert_eq!(ops, ["list", "create", "get", "update", "get", "delete"]);
         for call in &seen {
             assert_eq!(call.account, ALPHA_ACCOUNT, "{call:?}");
             assert_eq!(call.calendar_id, calendar, "{call:?}");
@@ -131,34 +135,40 @@ async fn every_call_names_the_bound_account_and_own_calendar() {
         assert_eq!(seen[0].fields["time_min"], "2026-12-06T23:00:00+00:00");
         assert_eq!(seen[1].fields["event"]["summary"], "Synthetic sync");
         assert_eq!(seen[2].event_id.as_deref(), Some("evt001"));
-        assert_eq!(seen[2].fields["updates"]["summary"], "Renamed");
+        assert_eq!(seen[3].event_id.as_deref(), Some("evt001"));
+        assert_eq!(seen[3].fields["updates"]["summary"], "Renamed");
     }
 }
 
-/// A, B, fail-closed: with no single signed-in bound account the tool
-/// refuses before any call, naming the cause.
+/// A, B, fail-closed: with no signed-in account bound in `config.toml`, or
+/// with a bad calendar setting, the tool refuses before any call, naming
+/// the cause.
 #[tokio::test]
 async fn an_unbound_or_signed_out_account_refuses_before_any_call() {
-    let two = r#"[{"provider":"gworkspace","identity":"alpha-one"},
-                  {"provider":"gworkspace","identity":"alpha-two"}]"#;
     let one = alpha_row("");
+    let blank = "[gworkspace]\naccount = \"  \"\n";
+    let hash = alpha_row("calendar = \"cal#x@example.com\"\n");
+    let same = alpha_row("calendar = \"Cal@example.com\"\nowner_calendar = \"cal@EXAMPLE.com\"\n");
     let cases = [
-        ("[]", Ok(true), "no `gworkspace` account"),
-        (two, Ok(true), "more than one"),
+        ("id = \"alpha\"\n", Ok(true), "no gworkspace account bound"),
+        (blank, Ok(true), "empty account"),
+        ("[gworkspace\n", Ok(true), "malformed"),
         (one.as_str(), Ok(false), "sign-in needed"),
         (
             one.as_str(),
             Err("the account store could not be read"),
             "unavailable",
         ),
+        (hash.as_str(), Ok(true), "not a calendar id"),
+        (same.as_str(), Ok(true), "must differ"),
     ];
-    for (accounts, probe, cause) in cases {
+    for (config, probe, cause) in cases {
         let fake = Arc::new(RecordingCalendar::default());
-        let (_dir, source) = alpha_source(accounts, probe);
+        let (_dir, source) = alpha_source(config, probe);
         let tool = CalendarTool::new(source, fake.clone());
         let text = error_text(&tool.execute(create_args()).await);
-        assert!(text.contains(cause), "{accounts}: {text}");
-        assert!(fake.calls().is_empty(), "{accounts}: {:?}", fake.calls());
+        assert!(text.contains(cause), "{config}: {text}");
+        assert!(fake.calls().is_empty(), "{config}: {:?}", fake.calls());
     }
 }
 
@@ -204,6 +214,59 @@ async fn a_backend_failure_is_an_error_naming_the_cause() {
                          "time_max": "2026-12-08T00:00:00Z"}))
         .await;
     assert!(error_text(&listed).contains("too many events"));
+}
+
+/// #12453, fail-closed: update and delete on an event the bound account does
+/// not organize, or with no organizer data, are errors and make no write.
+#[tokio::test]
+async fn a_change_to_an_event_not_organized_by_the_account_makes_no_write() {
+    let answers = [
+        (
+            Ok(organized_event("evt001", false)),
+            "organized by someone else",
+        ),
+        (Ok(json!({"id": "evt001"})), "no organizer"),
+    ];
+    for (answer, cause) in answers {
+        let fake = Arc::new(RecordingCalendar {
+            get: Some(answer),
+            ..RecordingCalendar::default()
+        });
+        let (_dir, tool) = tool(&alpha_row(""), fake.clone());
+        for args in [
+            json!({"action": "update", "event_id": "evt001", "summary": "Moved"}),
+            json!({"action": "delete", "event_id": "evt001"}),
+        ] {
+            let text = error_text(&tool.execute(args.clone()).await);
+            assert!(text.contains(cause), "{args} -> {text}");
+        }
+        let ops: Vec<&str> = fake.calls().iter().map(|c| c.op).collect();
+        assert_eq!(ops, ["get", "get"], "no write may follow the read");
+    }
+}
+
+/// #12453, fail-closed: a failed or refused event read makes no write.
+#[tokio::test]
+async fn a_failed_event_read_makes_no_write() {
+    for (answer, cause) in [
+        (Err(BackendError::Request), "request failed"),
+        (Err(BackendError::Rejected(404)), "HTTP 404"),
+    ] {
+        let fake = Arc::new(RecordingCalendar {
+            get: Some(answer),
+            ..RecordingCalendar::default()
+        });
+        let (_dir, tool) = tool(&alpha_row(""), fake.clone());
+        for args in [
+            json!({"action": "update", "event_id": "evt001", "summary": "Moved"}),
+            json!({"action": "delete", "event_id": "evt001"}),
+        ] {
+            let text = error_text(&tool.execute(args.clone()).await);
+            assert!(text.contains(cause), "{args} -> {text}");
+        }
+        let ops: Vec<&str> = fake.calls().iter().map(|c| c.op).collect();
+        assert_eq!(ops, ["get", "get"], "no write may follow a failed read");
+    }
 }
 
 /// H: event text is returned as JSON fields, unchanged and unexecuted.

@@ -177,6 +177,26 @@ async fn require_same_origin(
 #[serde(deny_unknown_fields)]
 struct AskBody {
     question: String,
+    /// #12453: the window-thread key, forwarded to the daemon; absent is the
+    /// instance's one plain-ask thread.
+    #[serde(default)]
+    thread_key: Option<String>,
+}
+
+/// Longest window-thread key; a mirror of trusty-assistants'
+/// `ask/owner_turns.rs` `MAX_THREAD_KEY_LEN`.
+/// Test: `assistants_uds::tests::the_mirrored_constants_match_the_source`.
+pub(crate) const MAX_THREAD_KEY_LEN: usize = 64;
+
+/// Whether `key` is 1 to [`MAX_THREAD_KEY_LEN`] ASCII letters, digits, `_`
+/// or `-`: trusty-assistants' `valid_thread_key`, checked here for a `400`.
+/// Test: `ask_with_a_bad_thread_key_is_400` (`tests/assistants_ask.rs`).
+fn valid_thread_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= MAX_THREAD_KEY_LEN
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// What the per-ask log line records; filled in as the ask proceeds.
@@ -188,10 +208,12 @@ struct AskLog {
 
 /// `POST /api/console/assistants/{id}/ask` — one question to a running instance.
 ///
-/// What: `{"question":"…"}` in; `200 {"instance","answer"}` out. Refusals, in
+/// What: `{"question":"…", "thread_key"?:"…"}` in; `200 {"instance","answer"}`
+/// out. `thread_key` (#12453) names the window thread; it is forwarded to the
+/// daemon. Refusals, in
 /// order: `400` invalid id (before any filesystem or socket access); `413`
 /// body over [`MAX_ASK_BODY_BYTES`] or question over [`MAX_QUESTION_BYTES`];
-/// `400` malformed body or blank question; `404` an id `ta list` does not
+/// `400` malformed body, blank question or bad `thread_key`; `404` an id `ta list` does not
 /// name, with `available`; `503` with a `ta ask-daemon` hint when no daemon serves
 /// the socket (the console never starts one); `504` on a connect or ask
 /// timeout; `502` with a `kind` for a daemon error or a bad reply; `500` when
@@ -270,8 +292,8 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
         )
             .into_response();
     };
-    let question = match parse_question(body) {
-        Ok(q) => q,
+    let (question, thread_key) = match parse_question(body) {
+        Ok(parsed) => parsed,
         Err((status, outcome, message)) => {
             log.outcome = outcome;
             return error(status, message);
@@ -315,7 +337,8 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
         }
     };
     let socket = socket_path_in(&data_dir, &id);
-    match ask_socket(&socket, &question, state.assistants_ask_limits).await {
+    let limits = state.assistants_ask_limits;
+    match ask_socket(&socket, &question, thread_key.as_deref(), limits).await {
         Ok(answer) => {
             log.outcome = "answer";
             Json(json!({ "instance": id, "answer": answer })).into_response()
@@ -363,10 +386,10 @@ async fn read_body(body: Body) -> Result<Bytes, Refusal> {
         })
 }
 
-/// The question in `body`, or why it is refused.
-/// Test: `ask_with_an_oversize_question_is_413`, `ask_with_a_blank_question_is_400`
-/// (`tests/assistants_ask.rs`).
-fn parse_question(body: Result<Bytes, Refusal>) -> Result<String, Refusal> {
+/// The question and window-thread key in `body`, or why it is refused.
+/// Test: `ask_with_an_oversize_question_is_413`, `ask_with_a_blank_question_is_400`,
+/// `ask_with_a_bad_thread_key_is_400` (`tests/assistants_ask.rs`).
+fn parse_question(body: Result<Bytes, Refusal>) -> Result<(String, Option<String>), Refusal> {
     let bytes = body?;
     let parsed: AskBody = serde_json::from_slice(&bytes).map_err(|e| {
         (
@@ -389,7 +412,20 @@ fn parse_question(body: Result<Bytes, Refusal>) -> Result<String, Refusal> {
             format!("a question is at most {MAX_QUESTION_BYTES} bytes"),
         ));
     }
-    Ok(parsed.question)
+    if parsed
+        .thread_key
+        .as_deref()
+        .is_some_and(|k| !valid_thread_key(k))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "bad_thread_key",
+            format!(
+                "thread_key must be 1 to {MAX_THREAD_KEY_LEN} ASCII letters, digits, `_` or `-`"
+            ),
+        ));
+    }
+    Ok((parsed.question, parsed.thread_key))
 }
 
 /// Map an [`AskFailure`] to a status, a log outcome and a body naming no path.

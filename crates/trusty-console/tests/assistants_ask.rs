@@ -218,6 +218,33 @@ async fn ask_returns_the_answer_and_holds_the_write_half_open() {
     );
 }
 
+/// #12453: the window-thread key reaches the daemon request as is.
+#[tokio::test]
+async fn ask_forwards_the_window_thread_key() {
+    let fx = Fixture::new(&["izzie"]);
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, answer("ok"));
+    let body = json!({ "question": "yes", "thread_key": "win-1" }).to_string();
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let seen = daemon.await.expect("daemon task");
+    assert_eq!(
+        seen.request,
+        json!({ "protocol": 1, "question": "yes", "thread_key": "win-1" })
+    );
+}
+
+/// #12453: a malformed window-thread key is refused before any dial.
+#[tokio::test]
+async fn ask_with_a_bad_thread_key_is_400() {
+    let fx = Fixture::new(&["izzie"]);
+    let long = "k".repeat(65);
+    for key in ["", "../x", "a b", long.as_str()] {
+        let body = json!({ "question": "yes", "thread_key": key }).to_string();
+        let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{key:?}: {got}");
+    }
+}
+
 #[tokio::test]
 async fn ask_with_a_daemon_error_is_502_with_its_kind() {
     let fx = Fixture::new(&["izzie"]);

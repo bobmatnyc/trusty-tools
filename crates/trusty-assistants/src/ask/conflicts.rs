@@ -5,13 +5,15 @@
 //! events and proposes a resolution". The tool only reads: the assistant
 //! applies a change to its own event with `own_calendar`, and changes an
 //! owner event only after an explicit yes, which this tool never asks for.
-//! What: reads the bound account's own calendar and, when the accounts row
-//! names one, the owner calendar (both from [`AccountEntry`]). The day's
+//! What: reads the bound account's own calendar and, when the `[gworkspace]`
+//! config names one, the owner calendar (both from [`BoundAccount`]). The day's
 //! bounds come from an explicit IANA zone, defaulting to the own calendar's
 //! zone. Cancelled, declined and free events are excluded; all-day events
-//! are listed apart and never conflict. Each conflicting pair gets a
-//! proposal that changes the OWN event when one side is own; between two
-//! owner events it is marked as needing the owner's approval.
+//! are listed apart and never conflict. An event is own only when read from
+//! the own calendar and organized by the bound account ([`is_own`]); each
+//! event says whether it is. Each conflicting pair gets a proposal that
+//! changes the own event when one side is own; a proposal to change any
+//! other event is marked as needing the owner's approval.
 //! Test: `crate::ask::conflicts::tests` — the whole module.
 
 use std::sync::Arc;
@@ -24,10 +26,10 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::calendar::STEERING_KEYS;
 use super::gw_backend::{
-    AccountSource, BackendError, CalendarBackend, LiveCalendar, account_refusal,
+    AccountSource, BackendError, BoundAccount, CalendarBackend, LiveCalendar, account_refusal,
+    own_event,
 };
 use crate::assistants::AssistantHome;
-use crate::channels::accounts::AccountEntry;
 
 /// The tool's registered name.
 pub const CONFLICTS_TOOL_NAME: &str = "calendar_conflicts";
@@ -49,7 +51,7 @@ pub fn register_conflicts(registry: &mut ToolRegistry, home: &AssistantHome) {
 pub enum Source {
     /// The assistant's own calendar.
     Own,
-    /// The owner calendar named on the accounts row.
+    /// The owner calendar named in the `[gworkspace]` config.
     Owner,
 }
 
@@ -70,8 +72,23 @@ pub struct TimedEvent {
     pub ical_uid: Option<String>,
     pub summary: Value,
     pub source: Source,
+    /// #12453: read from the own calendar AND organized by the bound account.
+    pub own: bool,
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
+}
+
+/// Whether `event`, read from `source`, is the assistant's own event.
+///
+/// Why: #12453 — the calendar an event was read from does not make it own:
+/// an invitation sits on the own calendar too.
+/// What: read from the own calendar and [`own_event`] holds. Google's
+/// `organizer.self` is relative to the calendar read, so an event read from
+/// the owner calendar is never own. Fail closed on missing organizer data.
+/// Test: `an_invite_on_both_calendars_is_never_moved_without_approval`,
+/// `a_strangers_invite_on_the_own_calendar_is_never_the_mover`.
+pub fn is_own(event: &Value, source: Source) -> bool {
+    source == Source::Own && own_event(event).is_ok()
 }
 
 /// What one Google event is for conflict purposes.
@@ -130,6 +147,7 @@ pub fn classify(event: &Value, source: Source) -> Classified {
             ical_uid: field("iCalUID").map(str::to_string),
             summary: event.get("summary").cloned().unwrap_or(Value::Null),
             source,
+            own: is_own(event, source),
             start,
             end,
         }),
@@ -179,15 +197,17 @@ pub fn conflicting_pairs(events: &[TimedEvent]) -> Vec<(usize, usize)> {
 
 /// The proposed resolution for one conflicting pair, as data.
 ///
-/// Why: #12453 F — an owner event is never the default to move.
-/// What: the event to change is the own one when exactly one side is own;
-/// otherwise the later-starting one. If it starts first, shorten it to end
-/// where the other starts; else move it, same length, to the first time
-/// after the other ends that is clear of every event that day. No room
-/// left that day proposes another day. Between two owner events the
-/// proposal carries `needs_owner_approval: true`.
+/// Why: #12453 F — only the assistant's own event is changed without asking;
+/// an event someone else organizes is never the default to change.
+/// What: the event to change is the own one ([`TimedEvent::own`]) when
+/// exactly one side is own; otherwise the later-starting one. If it starts
+/// first, shorten it to end where the other starts; else move it, same
+/// length, to the first time after the other ends that is clear of every
+/// event that day. No room left that day proposes another day. A proposal
+/// whose event is not own carries `needs_owner_approval: true`.
 /// Test: `an_own_event_is_moved_never_the_owners`,
-/// `owner_events_need_the_owners_approval`.
+/// `owner_events_need_the_owners_approval`,
+/// `an_invite_on_both_calendars_is_never_moved_without_approval`.
 pub fn propose(
     a: &TimedEvent,
     b: &TimedEvent,
@@ -195,9 +215,10 @@ pub fn propose(
     day_end: DateTime<Utc>,
     zone: Tz,
 ) -> Value {
-    let (mover, anchor) = match (a.source, b.source) {
-        (Source::Own, Source::Owner) => (a, b),
-        (Source::Owner, Source::Own) => (b, a),
+    // #12453: ownership comes from the organizer, never from the calendar read.
+    let (mover, anchor) = match (a.own, b.own) {
+        (true, false) => (a, b),
+        (false, true) => (b, a),
         _ if b.start > a.start || (b.start == a.start && b.end < a.end) => (b, a),
         _ => (a, b),
     };
@@ -205,7 +226,8 @@ pub fn propose(
     let mut proposal = json!({
         "event_id": mover.id,
         "calendar": mover.source.as_str(),
-        "needs_owner_approval": mover.source == Source::Owner,
+        "own": mover.own,
+        "needs_owner_approval": !mover.own,
     });
     if mover.start < anchor.start {
         proposal["action"] = json!("shorten");
@@ -276,7 +298,7 @@ impl ConflictsTool {
     /// List the calendars, then compute the day's conflicts. Writes nothing.
     async fn report(
         &self,
-        account: &AccountEntry,
+        account: &BoundAccount,
         date: NaiveDate,
         zone: Option<Tz>,
     ) -> Result<Value, String> {
@@ -320,9 +342,11 @@ impl ConflictsTool {
                 match classify(item, *source) {
                     Classified::Timed(e) if e.start < day_end && day_start < e.end => timed.push(e),
                     Classified::Timed(_) => {}
-                    Classified::AllDay { start, end } if start <= date && date < end => all_day.push(
-                        json!({"id": item.get("id"), "summary": item.get("summary"), "calendar": source.as_str()}),
-                    ),
+                    Classified::AllDay { start, end } if start <= date && date < end => {
+                        let own = is_own(item, *source);
+                        all_day.push(json!({"id": item.get("id"), "summary": item.get("summary"),
+                                            "calendar": source.as_str(), "own": own}));
+                    }
                     Classified::AllDay { .. } => {}
                     Classified::Excluded => excluded += 1,
                     Classified::Unreadable => unreadable += 1,
@@ -337,6 +361,7 @@ impl ConflictsTool {
                 json!({
                     "events": [a.id, b.id],
                     "calendars": [a.source.as_str(), b.source.as_str()],
+                    "own": [a.own, b.own],
                     "overlap_start": local(a.start.max(b.start)),
                     "overlap_end": local(a.end.min(b.end)),
                     "proposal": propose(a, b, &timed, day_end, zone),
@@ -347,7 +372,7 @@ impl ConflictsTool {
             .iter()
             .map(|e| {
                 json!({"id": e.id, "summary": e.summary, "calendar": e.source.as_str(),
-                            "start": local(e.start), "end": local(e.end)})
+                            "own": e.own, "start": local(e.start), "end": local(e.end)})
             })
             .collect();
         Ok(json!({
@@ -356,8 +381,9 @@ impl ConflictsTool {
             "calendars": lists.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(),
             "events": events, "all_day": all_day, "conflicts": conflicts,
             "excluded_events": excluded, "unreadable_events": unreadable,
-            "writes": "none: apply an own-event change with own_calendar; an owner \
-                       event changes only after the owner's explicit yes",
+            "writes": "none: a change to an event with `own`: true may be applied with \
+                       own_calendar; any other event changes only after the owner's \
+                       explicit yes",
         }))
     }
 }

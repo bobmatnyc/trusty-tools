@@ -18,21 +18,33 @@ use crate::assistants::{AssistantHome, AssistantInstanceId};
 
 const OWNER_CAL: &str = "owner-cal@example.com";
 
+/// The `[gworkspace]` line naming [`OWNER_CAL`] as the owner calendar.
+fn owner_line() -> String {
+    format!("owner_calendar = \"{OWNER_CAL}\"\n")
+}
+
 fn at(hhmm: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(&format!("2026-12-07T{hhmm}:00Z"))
         .expect("time")
         .with_timezone(&Utc)
 }
 
+/// A timed event; one read from the own calendar is organized by the account.
 fn ev(id: &str, source: Source, start: &str, end: &str) -> TimedEvent {
     TimedEvent {
         id: id.into(),
         ical_uid: None,
         summary: json!(id),
         source,
+        own: source == Source::Own,
         start: at(start),
         end: at(end),
     }
+}
+
+/// `organizer` with `self` set, as Google marks the reading calendar's own.
+fn organizer(email: &str, organizer_self: bool) -> Value {
+    json!({"organizer": {"email": email, "self": organizer_self}})
 }
 
 fn google(id: &str, start: &str, end: &str, extra: Value) -> Value {
@@ -173,7 +185,8 @@ fn conflicts_tool(row: &str, fake: Arc<RecordingCalendar>) -> (tempfile::TempDir
 /// event's calendar, proposes moving the own event, and writes nothing.
 #[tokio::test]
 async fn the_tool_reads_both_calendars_and_writes_nothing() {
-    let own = json!({"timeZone": "UTC", "items": [google("own1", "09:30", "10:30", json!({}))]});
+    let mine = organizer("alpha-cal@example.com", true);
+    let own = json!({"timeZone": "UTC", "items": [google("own1", "09:30", "10:30", mine)]});
     let owner = json!({"timeZone": "UTC", "items": [google("own2", "09:00", "10:00", json!({}))]});
     let fake = Arc::new(RecordingCalendar {
         lists: HashMap::from([
@@ -182,7 +195,7 @@ async fn the_tool_reads_both_calendars_and_writes_nothing() {
         ]),
         ..RecordingCalendar::default()
     });
-    let row = alpha_row(&format!(r#","calendar":{{"owner":"{OWNER_CAL}"}}"#));
+    let row = alpha_row(&owner_line());
     let (_dir, tool) = conflicts_tool(&row, fake.clone());
     let result = tool.execute(json!({"date": "2026-12-07"})).await;
     assert!(!result.is_error(), "{result:?}");
@@ -190,6 +203,10 @@ async fn the_tool_reads_both_calendars_and_writes_nothing() {
     assert_eq!(body["calendars"], json!(["own", "owner"]));
     assert_eq!(body["conflicts"][0]["proposal"]["event_id"], "own1");
     assert_eq!(body["conflicts"][0]["proposal"]["calendar"], "own");
+    assert_eq!(
+        body["conflicts"][0]["proposal"]["needs_owner_approval"],
+        false
+    );
     let calls = fake.calls();
     let seen: Vec<(&str, &str, &str)> = calls
         .iter()
@@ -226,7 +243,7 @@ async fn bad_arguments_refuse_before_any_call() {
         lists: HashMap::from([(OWNER_CAL.to_string(), Err(BackendError::Request))]),
         ..RecordingCalendar::default()
     });
-    let row = alpha_row(&format!(r#","calendar":{{"owner":"{OWNER_CAL}"}}"#));
+    let row = alpha_row(&owner_line());
     let (_dir, tool) = conflicts_tool(&row, fake.clone());
     for args in [
         json!({}),
@@ -242,6 +259,133 @@ async fn bad_arguments_refuse_before_any_call() {
         failed.is_error() && failed.content().contains("request failed"),
         "{failed:?}"
     );
+}
+
+/// Run the tool on 2026-12-07 over fixed own and owner listings.
+async fn report_for(own: Value, owner: Option<Value>) -> Value {
+    let mut lists = HashMap::from([("primary".to_string(), Ok(own))]);
+    let mut row = alpha_row("");
+    if let Some(owner) = owner {
+        lists.insert(OWNER_CAL.to_string(), Ok(owner));
+        row = alpha_row(&owner_line());
+    }
+    let fake = Arc::new(RecordingCalendar {
+        lists,
+        ..RecordingCalendar::default()
+    });
+    let (_dir, tool) = conflicts_tool(&row, fake);
+    let result = tool.execute(json!({"date": "2026-12-07"})).await;
+    assert!(!result.is_error(), "{result:?}");
+    serde_json::from_str(result.content()).expect("json")
+}
+
+/// #12453 item 1: the owner organizes M and invites the assistant, so M is on
+/// both calendars; owner event N overlaps it. M is not own on either
+/// calendar, so no proposal changes M (or anything) without the owner's yes.
+#[tokio::test]
+async fn an_invite_on_both_calendars_is_never_moved_without_approval() {
+    let uid = json!({"iCalUID": "uid-m@example.com"});
+    let mut m_own = google("m", "09:30", "10:30", organizer("owner@example.com", false));
+    let mut m_owner = google("m", "09:30", "10:30", organizer("owner@example.com", true));
+    for event in [&mut m_own, &mut m_owner] {
+        if let (Some(map), Some(more)) = (event.as_object_mut(), uid.as_object()) {
+            map.extend(more.clone());
+        }
+    }
+    let n = google("n", "09:00", "10:00", organizer("owner@example.com", true));
+    let body = report_for(
+        json!({"timeZone": "UTC", "items": [m_own]}),
+        Some(json!({"timeZone": "UTC", "items": [m_owner, n]})),
+    )
+    .await;
+    let conflicts = body["conflicts"].as_array().expect("conflicts");
+    assert!(!conflicts.is_empty(), "{body}");
+    for conflict in conflicts {
+        let proposal = &conflict["proposal"];
+        assert_eq!(proposal["needs_owner_approval"], true, "{conflict}");
+        assert_eq!(proposal["own"], false, "{conflict}");
+    }
+    let events = body["events"].as_array().expect("events");
+    assert!(events.iter().all(|e| e["own"] == false), "{body}");
+    assert!(
+        body["writes"]
+            .as_str()
+            .expect("writes")
+            .contains("`own`: true"),
+        "{body}"
+    );
+}
+
+/// #12453 item 1: a stranger's invite on the own calendar overlapping an own
+/// event is never the event to change; the own event is.
+#[tokio::test]
+async fn a_strangers_invite_on_the_own_calendar_is_never_the_mover() {
+    let mine = google(
+        "mine",
+        "09:00",
+        "10:00",
+        organizer("alpha-cal@example.com", true),
+    );
+    let invite = google(
+        "inv",
+        "09:30",
+        "10:30",
+        organizer("stranger@example.com", false),
+    );
+    let body = report_for(json!({"timeZone": "UTC", "items": [mine, invite]}), None).await;
+    let proposal = &body["conflicts"][0]["proposal"];
+    assert_eq!(proposal["event_id"], "mine", "{body}");
+    assert_eq!(proposal["own"], true, "{body}");
+    assert_eq!(proposal["needs_owner_approval"], false, "{body}");
+    assert_eq!(proposal["action"], "shorten", "{body}");
+    let own: Vec<(&Value, &Value)> = body["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .map(|e| (&e["id"], &e["own"]))
+        .collect();
+    assert_eq!(
+        own,
+        [
+            (&json!("mine"), &json!(true)),
+            (&json!("inv"), &json!(false))
+        ]
+    );
+}
+
+/// #12453 item 2, fail-closed: a failed own listing, an own listing without
+/// `items`, and no time zone given or reported are each an error, never a
+/// report of "no conflicts".
+#[tokio::test]
+async fn a_broken_own_listing_is_an_error_never_an_empty_report() {
+    let cases = [
+        (
+            Err(BackendError::Request),
+            json!({"date": "2026-12-07"}),
+            "request failed",
+        ),
+        (
+            Ok(json!({"timeZone": "UTC"})),
+            json!({"date": "2026-12-07"}),
+            "unexpected response",
+        ),
+        (
+            Ok(json!({"items": []})),
+            json!({"date": "2026-12-07"}),
+            "no time zone",
+        ),
+    ];
+    for (answer, args, cause) in cases {
+        let fake = Arc::new(RecordingCalendar {
+            lists: HashMap::from([("primary".to_string(), answer)]),
+            ..RecordingCalendar::default()
+        });
+        let (_dir, tool) = conflicts_tool(&alpha_row(""), fake.clone());
+        let result = tool.execute(args.clone()).await;
+        assert!(result.is_error(), "{args} -> {result:?}");
+        assert!(result.content().contains(cause), "{args} -> {result:?}");
+        assert_eq!(fake.calls().len(), 1, "one own listing, no owner read");
+    }
 }
 
 /// The tool registers under its const name and nothing else.

@@ -1,4 +1,4 @@
-//! The recording calendar and tasks fakes, the roster fixture, and the
+//! The recording calendar and tasks fakes, the assistant-home fixture, and the
 //! shared helpers' tests (#12453).
 //!
 //! Why: the calendar, conflict and task tool tests assert which account and
@@ -8,11 +8,10 @@
 //! Test: this module IS the test.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::channels::accounts::SignInCheck;
+use crate::channels::accounts::{SignInCheck, SignInProbe};
 
 /// One call the fake received.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +35,15 @@ pub(crate) struct RecordingCalendar {
     pub write: Option<Result<Value, BackendError>>,
     /// The answer to every delete.
     pub delete: Option<BackendError>,
+    /// #12453: the answer to every event read; `None` is an event the bound
+    /// account organizes.
+    pub get: Option<Result<Value, BackendError>>,
+}
+
+/// An event as Google returns it to its organizer's calendar.
+pub(crate) fn organized_event(id: &str, organizer_self: bool) -> Value {
+    json!({"id": id, "status": "confirmed",
+           "organizer": {"email": "organizer@example.com", "self": organizer_self}})
 }
 
 impl RecordingCalendar {
@@ -77,6 +85,14 @@ impl CalendarBackend for RecordingCalendar {
         match self.lists.get(calendar_id) {
             Some(answer) => answer.clone(),
             None => Ok(json!({"timeZone": "UTC", "items": []})),
+        }
+    }
+
+    async fn get_event(&self, account: &str, cal: &str, id: &str) -> Result<Value, BackendError> {
+        self.record("get", account, cal, Some(id), json!({}));
+        match &self.get {
+            Some(answer) => answer.clone(),
+            None => Ok(organized_event(id, true)),
         }
     }
 
@@ -217,25 +233,34 @@ impl SignInProbe for FixedProbe {
     }
 }
 
-/// One assistant `alpha` whose channels file holds `accounts_json`.
+/// The home of assistant `alpha` under `root`, with `config` as its
+/// `config.toml`.
+pub(crate) fn alpha_home(root: &std::path::Path, config: &str) -> AssistantHome {
+    let id = crate::assistants::AssistantInstanceId::new("alpha").expect("id");
+    let home = AssistantHome::under(root, id);
+    std::fs::create_dir_all(home.path()).expect("home dir");
+    std::fs::write(home.config_path(), config).expect("config.toml");
+    home
+}
+
+/// One assistant `alpha` whose `config.toml` is `config`.
 pub(crate) fn alpha_source(
-    accounts_json: &str,
+    config: &str,
     probe: Result<bool, &'static str>,
 ) -> (tempfile::TempDir, AccountSource) {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("alpha.toml"), "[agent]\nname='alpha'\n").expect("manifest");
-    let channels = format!(r#"{{"bindings":[],"accounts":{accounts_json}}}"#);
-    std::fs::write(dir.path().join("alpha.channels.json"), channels).expect("channels");
-    let dirs: Vec<PathBuf> = vec![dir.path().to_path_buf()];
-    let source = AccountSource::new(dirs, "alpha", Arc::new(FixedProbe(probe)));
-    (dir, source)
+    let home = alpha_home(dir.path(), config);
+    let binding = ConfigAccountBinding::with_probe(&home, Arc::new(FixedProbe(probe)));
+    (dir, AccountSource::new(binding))
 }
 
-/// The one-gworkspace-row table the tool tests start from.
+/// The connector profile the tool tests bind.
 pub(crate) const ALPHA_ACCOUNT: &str = "alpha-cal";
 
-pub(crate) fn alpha_row(calendar: &str) -> String {
-    format!(r#"[{{"provider":"gworkspace","identity":"{ALPHA_ACCOUNT}"{calendar}}}]"#)
+/// A `config.toml` binding [`ALPHA_ACCOUNT`], plus `extra` lines of the
+/// `[gworkspace]` table.
+pub(crate) fn alpha_row(extra: &str) -> String {
+    format!("id = \"alpha\"\n\n[gworkspace]\naccount = \"{ALPHA_ACCOUNT}\"\n{extra}")
 }
 
 /// #12453 B: an empty account never reaches trusty-gworkspace.
@@ -320,4 +345,68 @@ fn a_task_page_without_items_is_empty_only_for_a_task_listing() {
     ] {
         assert_eq!(task_page(&body), Err(BackendError::Unexpected), "{body}");
     }
+}
+
+/// #12453, fail-closed: only `organizer.self == true` is own; another
+/// organizer is not, and missing or malformed organizer data is not either.
+#[test]
+fn organizer_self_alone_makes_an_event_own() {
+    assert_eq!(own_event(&organized_event("evt001", true)), Ok(()));
+    let cases = [
+        (organized_event("evt001", false), BackendError::NotOwnEvent),
+        (
+            json!({"id": "evt001", "organizer": {"email": "someone@example.com"}}),
+            BackendError::NotOwnEvent,
+        ),
+        (json!({"id": "evt001"}), BackendError::NoOrganizer),
+        (
+            json!({"id": "evt001", "organizer": "organizer@example.com"}),
+            BackendError::NoOrganizer,
+        ),
+        (
+            json!({"id": "evt001", "organizer": {"self": "true"}}),
+            BackendError::NoOrganizer,
+        ),
+        (json!(null), BackendError::NoOrganizer),
+    ];
+    for (event, want) in cases {
+        assert_eq!(own_event(&event), Err(want), "{event}");
+    }
+}
+
+/// #12453: the events-list URL encodes every component, carries
+/// `singleEvents=true`, and holds no query key beyond its own.
+#[test]
+fn the_events_list_url_is_encoded_and_carries_only_its_keys() {
+    let url = events_list_url(
+        "cal@example.com",
+        "2026-12-07T00:00:00+01:00",
+        "2026-12-08T00:00:00+01:00",
+        None,
+    );
+    let (path, query) = url.split_once('?').expect("a query");
+    assert_eq!(
+        path,
+        format!("{CALENDAR_API_BASE}/calendars/cal%40example.com/events")
+    );
+    let pairs: Vec<&str> = query.split('&').collect();
+    assert_eq!(
+        pairs,
+        [
+            "timeMin=2026-12-07T00%3A00%3A00%2B01%3A00",
+            "timeMax=2026-12-08T00%3A00%3A00%2B01%3A00",
+            "singleEvents=true",
+            "orderBy=startTime",
+            "maxResults=250",
+        ]
+    );
+    let paged = events_list_url("primary", "a", "b", Some("tok/en=1&x"));
+    let (_, query) = paged.split_once('?').expect("a query");
+    let pairs: Vec<&str> = query.split('&').collect();
+    assert_eq!(pairs.len(), 6, "{paged}");
+    assert_eq!(pairs[5], "pageToken=tok%2Fen%3D1%26x");
+    assert_eq!(
+        event_url("cal@example.com", "evt001"),
+        format!("{CALENDAR_API_BASE}/calendars/cal%40example.com/events/evt001")
+    );
 }
