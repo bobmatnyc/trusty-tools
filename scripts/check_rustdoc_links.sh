@@ -315,7 +315,7 @@ done
 # and MSRV jobs all carry the same flags): they need WebKit2GTK, which no
 # headless CI runner has. They are not published to crates.io, so they have no
 # docs.rs page for a broken link to land on.
-EXCLUDES=(--exclude trusty-code-gui)
+EXCLUDES=(--exclude trusty-code-gui --exclude trusty-assistants-app)
 
 # Cleanup is the EXIT trap armed at the top of this script, which also writes
 # the terminal VERDICT line (#7633).
@@ -650,6 +650,7 @@ for lane_id, json_path, lane_rc, _lane_feats in lanes:
 EXCLUDED_CRATES = {
     "trusty-code-gui",
     "trusty-agents-ui",
+    "trusty-assistants-app",
 }
 
 lane_members = collections.defaultdict(set)   # lane id -> {crate}

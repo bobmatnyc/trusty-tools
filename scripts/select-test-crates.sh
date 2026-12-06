@@ -381,7 +381,7 @@ trusty-console crates/trusty-search/src # linux_lifecycle/tests.rs joins a bare 
 "
 # The crates ci.yml's detect-ui step asks ci-crate-relevance.sh about. Same
 # list as that step's UI_CRATES and ci-affected-test-plan.sh's UI_CRATES.
-RELEVANCE_CRATES="trusty-code-gui"
+RELEVANCE_CRATES="trusty-code-gui trusty-assistants-app"
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # fallback_all_crates — last-resort crate-name scan needing neither cargo nor

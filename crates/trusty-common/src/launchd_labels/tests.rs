@@ -82,7 +82,11 @@ fn every_legacy_label_resolves_to_one_service() {
     // #6290: across BOTH tables. A retired label colliding with a live one is
     // the worst version of this — an install would evict the unit it is about
     // to need.
-    for svc in SERVICES.iter().chain(RETIRED_SERVICES) {
+    for svc in SERVICES
+        .iter()
+        .chain(RETIRED_SERVICES)
+        .chain(OFF_CONVENTION_SERVICES)
+    {
         for label in std::iter::once(&svc.label).chain(svc.legacy.iter()) {
             assert!(
                 !seen.contains(label),
@@ -119,6 +123,44 @@ fn retired_services_are_not_installed() {
         members,
         vec!["trusty-review", "trusty-analyze", "trusty-assistants"],
         "adding a retirement is a deliberate act — update this pin with it"
+    );
+}
+
+/// Why (#12453): the off-convention table must not become a way around the
+/// convention. A `com.trusty.*` label parked there would skip
+/// `canonical_consts_match_the_convention`, and a member listed in two tables
+/// would be both installed and exempt.
+/// What: every row's label is outside the `com.trusty` domain, its member is in
+/// no other table, the scripts' label resolves through the registry, and the
+/// member list is pinned.
+/// Test: this is the test.
+#[test]
+fn off_convention_services_stay_off_the_convention() {
+    for svc in OFF_CONVENTION_SERVICES {
+        assert!(
+            !svc.label.starts_with(&format!("{DOMAIN}.")),
+            "{} is in the `{DOMAIN}` domain — it belongs in `SERVICES` under the \
+             convention, not in the off-convention table",
+            svc.label
+        );
+        assert!(
+            !SERVICES
+                .iter()
+                .chain(RETIRED_SERVICES)
+                .any(|s| s.member == svc.member),
+            "{} is listed in another table too",
+            svc.member
+        );
+    }
+    assert!(
+        is_canonical_label(TA_APP),
+        "the ta-app install script names this label; the registry must own it"
+    );
+    let members: Vec<&str> = OFF_CONVENTION_SERVICES.iter().map(|s| s.member).collect();
+    assert_eq!(
+        members,
+        vec!["trusty-assistants-app"],
+        "adding an off-convention label is a deliberate act — update this pin with it"
     );
 }
 
