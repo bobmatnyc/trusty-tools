@@ -20,7 +20,9 @@
 //!
 //! Test: `service::reindex::root_hijack_tests`, `service::server::tests_5357`,
 //! `core::symbol_graph::contrib_tests`, `service::server::tests_contrib_graph`
-//! and `service::vector_gap::tests` are the only callers.
+//! and `service::vector_gap::tests` are the only callers of the injectors; the
+//! #12819 fixtures and real-time waiters serve `open_guard::tests_12819` and
+//! `service::server::tests_12819`.
 
 use anyhow::{Context, Result};
 
@@ -248,6 +250,42 @@ pub(crate) fn write_unclean_corpus(
         ),
         Err(_) => Ok(()),
     }
+}
+
+/// Real-time pause for a paused-clock test (#12819). It runs on the blocking
+/// pool, so it yields the runtime thread and the paused clock does not move.
+pub(crate) async fn real_pause(ms: u64) {
+    tokio::task::spawn_blocking(move || std::thread::sleep(std::time::Duration::from_millis(ms)))
+        .await
+        .expect("join");
+}
+
+/// Wait in real time, up to `bound`, until `cond` holds; `false` if it never
+/// did (#12819). The bound only fails a hung implementation.
+pub(crate) async fn real_wait_until<F, Fut>(bound: std::time::Duration, mut cond: F) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let by = std::time::Instant::now() + bound;
+    while !cond().await {
+        if std::time::Instant::now() >= by {
+            return false;
+        }
+        real_pause(5).await;
+    }
+    true
+}
+
+/// Wait in real time, up to `bound`, for `task` to finish; `None` if it has
+/// not (#12819).
+pub(crate) async fn finished_within<T>(
+    task: tokio::task::JoinHandle<T>,
+    bound: std::time::Duration,
+) -> Option<tokio::task::JoinHandle<T>> {
+    real_wait_until(bound, || std::future::ready(task.is_finished()))
+        .await
+        .then_some(task)
 }
 
 /// One small Rust chunk with id `id`, for corpus fixtures (#12819).
