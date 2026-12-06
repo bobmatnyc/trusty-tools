@@ -122,7 +122,8 @@ class ThreadClientTests(unittest.TestCase):
         cls.got = json.loads(run.stdout.strip().splitlines()[-1])
 
     def test_no_thread_shows_no_project(self) -> None:
-        self.assertEqual(self.got["before"], {"title": "", "row_hidden": True})
+        # #12453: an assistant with no thread opens an untitled one; it has no project until its first message.
+        self.assertEqual(self.got["before"], {"title": "Untitled thread", "row_hidden": True})
 
     def test_the_header_and_message_box_show_the_thread_project(self) -> None:
         self.assertEqual(self.got["first"], {"title": "plan the fixture", "project": "Unsorted",

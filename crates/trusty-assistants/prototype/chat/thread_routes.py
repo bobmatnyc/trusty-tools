@@ -11,10 +11,12 @@ What:
   ``root_name`` turns the document root id of a picked file into the root's
   name (400 when unknown).
 - ``GET /api/threads[?assistant=<id>]`` lists every registered assistant's
-  threads, newest first, without turns.
+  threads, newest first, without turns, and ``projects``: one entry per
+  document root and per project those threads use (``project_entries``).
 - ``GET <prefix>/projects`` answers the projects a thread may be moved to:
   each document root's name, the assistant's default, ``Unsorted`` and every
-  project the assistant's threads already use.
+  project the assistant's threads already use; ``entries`` gives each one's
+  formal title and home folder (#12453, ``project_registry.py``).
 - ``POST <prefix>/threads/<id>/project`` ``{"project"}`` is the owner's
   choice, one of those projects; it is recorded as ``manual``.
 - ``POST <prefix>/threads`` ``{"parent"?, "from_turn"?, "from_part"?, "origin"?}``
@@ -32,7 +34,8 @@ What:
   stream. The answer is ``{"turn_id", "state"}``, the state the thread saved,
   or ``cancelling`` when the turn is still ``open`` after ``CANCEL_WAIT``.
 
-Test: ``test_threads.ProjectTests``, ``test_threads_view.ThreadRouteTests``, ``test_cancel``.
+Test: ``test_threads.ProjectTests``, ``test_threads_view.ThreadRouteTests``, ``test_cancel``,
+``test_header_projects.ProjectRouteTests``.
 
 All custom prototype code will be ported to Tauri and Rust.
 """
@@ -47,6 +50,7 @@ import urllib.parse
 from http import HTTPStatus
 from typing import Any, Optional
 
+import project_registry
 from app_dirs import check_assistant_id
 from threads import UNSORTED, ThreadError, check_project, root_project
 
@@ -127,6 +131,11 @@ def projects(server: Any, assistant: Any) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+def project_entries(server: Any, names: list[str]) -> list[dict[str, Any]]:
+    """#12453: each project's ``{"name", "title", "path"}`` from the read-only registry."""
+    return project_registry.entries(names, server.doc_roots.folders(), getattr(server, "registry_home", None))
+
+
 def serve_global(handler: Any) -> bool:
     """``GET /api/threads``: every registered assistant's threads; False for any other path."""
     url = urllib.parse.urlsplit(handler.path)
@@ -136,14 +145,17 @@ def serve_global(handler: Any) -> bool:
     listed = [a for a in handler.server.assistants.refresh_quiet() if want in (None, a.id)]
     items = [t for a in listed for t in a.threads.summaries()]
     items.sort(key=lambda t: t["updated"], reverse=True)
-    handler._json(HTTPStatus.OK, {"threads": items, "assistants": [a.id for a in listed]})
+    names = [r["name"] for r in handler.server.doc_roots.describe()] + [t["project"] for t in items]
+    handler._json(HTTPStatus.OK, {"threads": items, "assistants": [a.id for a in listed],
+                                  "projects": project_entries(handler.server, names)})  # #12453
     return True
 
 
 def serve_get(handler: Any, assistant: Any, path: str) -> bool:
     """A per-assistant thread GET; False when ``path`` is not one."""
     if path == "/api/projects":
-        handler._json(HTTPStatus.OK, {"projects": projects(handler.server, assistant)})
+        names = projects(handler.server, assistant)
+        handler._json(HTTPStatus.OK, {"projects": names, "entries": project_entries(handler.server, names)})  # #12453
         return True
     m = THREAD_PATH_RE.match(path)
     if m is None:

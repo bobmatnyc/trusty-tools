@@ -15,13 +15,15 @@ projects. ``ContractTests`` runs it on an in-process server and compares the
 JSON shape (keys and value types, never values) with the fixture's.
 ``python3 test_tui_contract.py --write`` captures the fixture again from
 ``server.py`` run as its own process in mock mode, on a free loopback port
-with a temp run dir and a temp document root, stopped by its pid.
+with a temp run dir, a temp document root and a temp ``HOME`` (so no real
+project registry is read, #12453), stopped by its pid.
 Run: ``python3 -m unittest -v test_tui_contract`` from this directory.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -168,7 +170,8 @@ def write_fixture() -> None:
         port = _free_port()
         proc = subprocess.Popen([sys.executable, str(HERE / "server.py"), "--backend", "mock", "--port", str(port),
                                  "--delay", "0", "--run-dir", str(Path(tmp) / "state"), "--doc-root", str(doc)],
-                                cwd=HERE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                cwd=HERE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                env={**os.environ, "HOME": tmp})  # #12453: no real project registry
         try:
             base = f"http://127.0.0.1:{port}"
             for _ in range(100):

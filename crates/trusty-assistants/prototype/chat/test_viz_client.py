@@ -60,12 +60,15 @@ const RAW = "HIST takeaway\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nSource: s";
 const histOk = { kind: "table", title: "", columns: ["a", "b"], rows: [["1", "2"]], source: "s", text: "HIST takeaway" };
 const histBad = { kind: "table", title: "", columns: ["1","2","3","4","5","6","7","8","9"], rows: [["1"]], source: "s", text: "HIST takeaway" };
 let turnN = 0;
+// #12453: uat's saved thread holds three answered turns; other has no thread (an untitled one opens).
+const SAVED = { id: "thr_" + "1".repeat(16), assistant: "uat", name: "Saved", name_source: "model", project: "p", updated: 1,
+  turns: [{ turn_id: "h1", at: 1, text: "q", attachments: [], reply: "a", viz: histViz, state: "done" },
+    { turn_id: "h2", at: 2, text: "q", attachments: [], reply: RAW, viz: histOk, state: "done" },
+    { turn_id: "h3", at: 3, text: "q", attachments: [], reply: RAW, viz: histBad, state: "done" }] };
 global.fetch = async (url, opts) => {
-  const m = /\/api\/assistants\/([^/]+)\/chat\/history/.exec(url);
   let body;
-  if (m) body = { backend: "fixture", turns: m[1] === "uat" ? [{ turn_id: "h1", at: "09:00", question: "q", answer: "a", viz: histViz },
-    { turn_id: "h2", at: "09:01", question: "q", answer: RAW, viz: histOk },
-    { turn_id: "h3", at: "09:02", question: "q", answer: RAW, viz: histBad }] : [] };
+  if (url.startsWith("/api/threads?assistant=")) body = { threads: url.endsWith("=uat") ? [SAVED] : [] };
+  else if (url === "/api/assistants/uat/threads/" + SAVED.id) body = SAVED;
   else if (/chat\/turn/.test(url)) body = { turn_id: "T" + (++turnN), attachments: [] };
   else body = { mode: "console", backend: "console", default: "uat",
     assistants: [{ id: "uat", name: "Uat", instructions: "", answering: 0 }, { id: "other", name: "Other", instructions: "", answering: 0 }] };
@@ -170,7 +173,7 @@ class VizClientTests(unittest.TestCase):
         self.assertEqual(self.got["draft"], "draft kept")
 
     def test_switch_never_shows_another_assistants_viz(self) -> None:
-        self.assertEqual(self.got["history_figures"], 3, "history turns redraw their viz")
+        self.assertEqual(self.got["history_figures"], 3, "saved thread turns redraw their viz")
         self.assertEqual(self.got["other_figures"], 0)
         self.assertEqual(self.got["uat_figures"], 6, "history + turns 1, 2 and 3, all in uat's thread")
 
@@ -183,8 +186,8 @@ class VizClientTests(unittest.TestCase):
         self.assertIn("| 1 | 2 |", got["table_before_viz"], "the raw chunk is the fallback until the draw")
         self.assertEqual(got["table_drawn"]["text"], "HIST takeaway")
         self.assertIn("ab12", got["table_drawn"]["figure"], "the viz holds the rows")
-        self.assertEqual(got["history_bubbles"][0], "HIST takeaway", "history follows the same rule")
-        self.assertIn("| 1 | 2 |", got["history_bubbles"][1], "a failed history draw keeps the raw table")
+        self.assertEqual(got["history_bubbles"][0], "HIST takeaway", "a saved turn follows the same rule")
+        self.assertIn("| 1 | 2 |", got["history_bubbles"][1], "a failed saved-turn draw keeps the raw table")
 
     def test_failed_draw_shows_the_raw_table(self) -> None:
         self.assertIn("| 1 | 2 |", self.got["table_failed"]["text"])
