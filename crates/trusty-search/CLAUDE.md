@@ -1650,7 +1650,7 @@ representative host in each row is one point on a line, not a bucket.
 |------|-----------|-------------------|-------------------|----------------|------------------------|---------------------|
 | **Degraded** (#6820) | < 16 GB | 500 | 50 000 | 75 000 | 2 | 64 |
 | Medium | 16–31 GB | 1 000 | 100 000 | 150 000 | 8 | 128 |
-| Large | 32–63 GB | 10 000 | 200 000 | 300 000 | 12 | 256 |
+| Large | 32–63 GB | 10 000 | 400 000 | 300 000 | 12 | 256 |
 | XLarge | ≥ 64 GB | 20 000 | 400 000 | 500 000 | 16 | 512 |
 
 🔴 **The `MAX_RESIDENT_INDEXES` column is new in #6821 and it is the one cap
