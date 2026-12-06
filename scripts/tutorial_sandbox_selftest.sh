@@ -7,10 +7,11 @@
 #   failing step, lets a step write outside its root, or prints a token would
 #   pass a tutorial that does not work, or leak.
 # What: runs scripts/tutorial_sandbox.py on the fixtures in
-#   scripts/test-data/tutorial-sandbox/ in mac mode, with --watch pointed at a
-#   scratch dir (the real ~/.trusty-mpm changes under a live daemon). No
-#   network, no install, no daemon.
+#   scripts/test-data/tutorial-sandbox/ in mac mode, with the default host
+#   check on and --watch adding a scratch dir. It must pass with a live host
+#   tm daemon running. No network, no install, no daemon.
 #     shared-state         two ```bash steps share cd and an exported variable
+#     default-host-check   the default watch list is in force and saw no change
 #     text-not-run         a ```text block holding a command never runs
 #     platform-mac         `On Linux:` skipped, `On macOS:` run in mac mode
 #     plan-linux           --plan --platform linux: `On Linux:` run, `On macOS:` skip
@@ -19,6 +20,9 @@
 #     fail-stops           step 2 exits 3: run exits 1, names step 2, step 3 not run
 #     write-denied         a write outside the root fails and leaves no file
 #     env-local-denied     a ".env.local" outside the root cannot be read
+#     tm-state-denied      a write into the real ~/.trusty-mpm is refused by
+#                          sandbox-exec (Operation not permitted), not only
+#                          caught afterwards by the host check
 #     redact               a --pass-env token and a step-exported secret never
 #                          appear in the transcript
 #     host-change-detected snapshot/diff flags an added and a changed path
@@ -127,6 +131,11 @@ case "$ROOT" in
   /private/tmp/tutorial-sandbox.*) if [ ! -e "$ROOT" ]; then ok root-removed; else bad root-removed; fi ;;
   *) bad "root-removed: unexpected root path $ROOT" ;;
 esac
+if tj "$T" '"~/.trusty-mpm/config.toml" in t["host_check"]["watched"] and "~/.cargo/bin" in t["host_check"]["watched"] and t["host_check"]["changed_count"] == 0'; then
+  ok default-host-check
+else
+  bad default-host-check "$T"
+fi
 
 # ------------------------------------------------------------------ failing run
 runit fail "$FIX/fail.md" --platform mac --out "$WORK/fail" --watch "$WORK/watched"
@@ -153,6 +162,24 @@ if tj "$T" '"selftest-envlocal-value" not in json.dumps(t) and "Operation not pe
   ok env-local-denied
 else
   bad env-local-denied "$T"
+fi
+
+# ------------------------------------------------------------------ real tm state folder
+PROBE="$HOME/.trusty-mpm/tutorial-sandbox-selftest-probe"
+if [ ! -d "$HOME/.trusty-mpm" ]; then
+  echo "  skip tm-state-denied: no ~/.trusty-mpm on this host"
+else
+  TS_SELFTEST_REAL_HOME="$HOME" runit tmstate "$FIX/daemon-state.md" --platform mac \
+    --out "$WORK/tmstate" --watch "$WORK/watched" --pass-env TS_SELFTEST_REAL_HOME
+  T="$WORK/tmstate/transcript.json"
+  if [ "$(rc tmstate)" = 1 ] && [ ! -e "$PROBE" ] \
+    && tj "$T" 't["failed_step"]["index"] == 1 and "Operation not permitted" in t["steps"][0]["output"]'; then
+    ok tm-state-denied
+  else
+    bad tm-state-denied "$WORK/tmstate.stderr"
+    # Only reached if the sandbox let the write through: remove the probe it made.
+    [ -e "$PROBE" ] && rm -f "$PROBE"
+  fi
 fi
 
 # ------------------------------------------------------------------ redaction

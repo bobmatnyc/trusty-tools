@@ -23,10 +23,14 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only
   profile that denies file writes outside the root and /dev, denies reads of
   ~/Library/Keychains and of any ".env.local" file, and denies exec of
   /bin/launchctl (a step must not register a job in the real user's launchd
-  domain). Network is allowed. The watched host paths (--watch, default
-  ~/.trusty-mpm, ~/.cargo/bin, ~/.config/trusty*, from the password-database
-  home) are listed with size and mtime before and after; any difference
-  fails the run.
+  domain). Network is allowed. That write denial is the guard; the host
+  check is its backstop. The watched host paths (DEFAULT_WATCH, plus each
+  --watch; `~/` is the password-database home) are listed with size and
+  mtime before and after; any difference fails the run. DEFAULT_WATCH holds
+  the install and config paths a leaked step would write, and in
+  ~/.trusty-mpm only the config and project-registry files: a live host
+  daemon rewrites its logs, sockets, pid files and session state every few
+  seconds, so watching all of ~/.trusty-mpm failed every run.
   --platform linux: Linux only, and only inside a container (/.dockerenv or
   /run/.containerenv). Same session and environment, no sandbox-exec, no host
   check: the container is the sandbox.
@@ -75,7 +79,14 @@ MIN_SECRET_LEN = 4
 FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)")
 PLATFORM_MARKERS = {"On macOS:": "mac", "On Linux:": "linux"}
 DONE = "__TS_DONE__"
-DEFAULT_WATCH = ["~/.trusty-mpm", "~/.cargo/bin", "~/.config/trusty*"]
+# The ~/.trusty-mpm files are tm's config (core/config.rs), the project
+# registry (project/worktree_policy.rs REGISTRY_DIR_NAME), the alias store
+# (core/project_aliases.rs) and the standalone registry (core/standalone/registry.rs).
+DEFAULT_WATCH = [
+    "~/.cargo/bin", "~/.local/bin", "/usr/local/bin", "~/.config/trusty*",
+    "~/.trusty-mpm/config.toml", "~/.trusty-mpm/project-registry/projects.json",
+    "~/.trusty-mpm/project-paths.json", "~/.trusty-mpm/registry.json",
+]
 ROOT_PREFIX = "tutorial-sandbox."
 
 PROFILE = """(version 1)
@@ -233,20 +244,29 @@ def read_envdump(path: Path) -> dict[str, str]:
 
 
 def snapshot(patterns: list[str], home: Path) -> dict[str, tuple[str, int, int]]:
-    """List every path under the watched patterns: path -> (kind, size, mtime_ns)."""
+    """List each watched path, and everything under a watched directory.
+
+    Returns path -> (kind, size, mtime_ns). A pattern may name a file, a
+    directory or a glob; one matching nothing contributes nothing, so a path
+    created during the run shows up as added.
+    """
     out: dict[str, tuple[str, int, int]] = {}
+
+    def record(p: str) -> None:
+        try:
+            st = os.lstat(p)
+        except OSError:
+            return
+        kind = "d" if os.path.isdir(p) and not os.path.islink(p) else "f"
+        out[p] = (kind, st.st_size, st.st_mtime_ns)
+
     for pat in patterns:
         expanded = str(home) + pat[1:] if pat.startswith("~/") else pat
         for top in sorted(glob.glob(expanded)):
+            record(top)
             for dirpath, dirnames, filenames in os.walk(top):
-                for name in [""] + dirnames + filenames:
-                    p = os.path.join(dirpath, name) if name else dirpath
-                    try:
-                        st = os.lstat(p)
-                    except FileNotFoundError:
-                        continue
-                    kind = "d" if os.path.isdir(p) and not os.path.islink(p) else "f"
-                    out[p] = (kind, st.st_size, st.st_mtime_ns)
+                for name in dirnames + filenames:
+                    record(os.path.join(dirpath, name))
     return out
 
 
@@ -490,7 +510,7 @@ def run(args: argparse.Namespace) -> int:
         return 0
     check_host(args)
     args.out.mkdir(parents=True, exist_ok=True)
-    watch = (args.watch or DEFAULT_WATCH) if args.platform == "mac" else []
+    watch = DEFAULT_WATCH + (args.watch or []) if args.platform == "mac" else []
     before = snapshot(watch, real_home())
     sb = make_sandbox(args.platform, args.pass_env)
     results: list[StepResult] = []
