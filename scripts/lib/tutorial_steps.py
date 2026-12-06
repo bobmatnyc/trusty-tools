@@ -11,7 +11,8 @@ What: the tutorial fence parser (parse_blocks, which rejects a fence it cannot
   snapshot and diff used by the macOS host check, the OS label, the lsof
   check for processes still holding files under the root (root_holders) and
   the daemon socket-path budget for the sandbox HOME (socket_budget_error) and
-  the 0700, own-user check of the sandbox parent (private_dir).
+  the 0700, own-user check of the sandbox parent (private_dir), and the refusal
+  of a --pass-env/--set-env NAME the sandbox sets itself (managed_clash).
 Test: scripts/tutorial_sandbox_selftest.sh
 """
 
@@ -300,14 +301,32 @@ def private_dir(path: Path) -> str | None:
         pass
     except OSError as exc:
         return f"cannot create the sandbox parent {path}: {exc}"
-    st = os.lstat(path)
-    if not stat.S_ISDIR(st.st_mode):
-        return f"the sandbox parent {path} is not a directory (a symlink or file); remove it"
-    if st.st_uid != os.getuid():
-        return (f"the sandbox parent {path} is owned by uid {st.st_uid}, not this user "
-                f"(uid {os.getuid()}); another user's folder is never used")
-    os.chmod(path, 0o700)
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISDIR(st.st_mode):
+            return f"the sandbox parent {path} is not a directory (a symlink or file); remove it"
+        if st.st_uid != os.getuid():
+            return (f"the sandbox parent {path} is owned by uid {st.st_uid}, not this user "
+                    f"(uid {os.getuid()}); another user's folder is never used")
+        os.chmod(path, 0o700)
+    except OSError as exc:
+        return f"cannot use the sandbox parent {path}: {exc}"
     return None
+
+
+def managed_clash(managed: dict[str, str], pass_env: list[str],
+                  settings: dict[str, str]) -> str | None:
+    """None, or one line naming each --pass-env/--set-env NAME already in `managed`.
+
+    `managed` is the environment the sandbox built for itself, so the refused set
+    follows populate() and cannot drift: an override would move HOME off the
+    checked socket budget or hide tmux servers from teardown.
+    """
+    clash = sorted((set(pass_env) | set(settings)) & set(managed))
+    if not clash:
+        return None
+    return (f"--pass-env/--set-env {', '.join(clash)}: the sandbox sets "
+            f"{'this' if len(clash) == 1 else 'these'} itself; it cannot be overridden")
 
 
 def os_label(platform: str) -> str:

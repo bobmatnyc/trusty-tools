@@ -60,7 +60,8 @@
 #                          the transcript and is not redacted
 #     refuse-*             linux mode outside a container, an unset or short
 #                          --pass-env, a --set-env that conflicts with --pass-env,
-#                          names a secret, or is malformed
+#                          names a secret, or is malformed, and a --set-env or
+#                          --pass-env NAME the sandbox sets itself (one line, exit 2)
 #     socket-budget-paths  the HOME that overflowed sun_path on Linux is refused;
 #                          ~/.tsb/t.XXXXXXXX/h (Linux) and /Users/Shared/.tsb/t.XXXXXXXX/h
 #                          (macOS, 94-byte socket path) fit
@@ -175,6 +176,16 @@ print(link)
 assert link and "is not a directory" in link, link
 assert s.private_dir(work / "parent-own") is None and (work / "parent-own").stat().st_mode & 0o777 == 0o700
 assert s.private_dir(work / "parent-new") is None and (work / "parent-new").stat().st_mode & 0o777 == 0o700
+real_lstat = os.lstat
+def denied(p):
+    raise PermissionError(13, "Permission denied", str(p))
+os.lstat = denied
+try:
+    failed = s.private_dir(work / "parent-own")
+finally:
+    os.lstat = real_lstat
+print(failed)
+assert failed and failed.startswith("cannot use the sandbox parent") and "\n" not in failed, failed
 if os.getuid() != 0:
     other = s.private_dir(Path(os.path.realpath("/tmp")))
     print(other)
@@ -569,6 +580,31 @@ if [ "$bad_ok" = 1 ]; then
   ok refuse-set-env-malformed
 else
   bad refuse-set-env-malformed "$WORK/semal.stderr"
+fi
+# A NAME the sandbox sets itself (HOME, TMUX_TMPDIR, TUTORIAL_TMUX_SOCKET, ...)
+# cannot be overridden: an override moves HOME off the checked socket budget
+# and hides tmux servers from teardown.
+managed_ok=1
+: >"$WORK/semanaged.all"
+for arg in "--set-env HOME=$WORK/elsewhere" "--set-env TMUX_TMPDIR=$WORK/elsewhere" \
+  "--pass-env TUTORIAL_TMUX_SOCKET"; do
+  # shellcheck disable=SC2086  # $arg is two words on purpose
+  TUTORIAL_TMUX_SOCKET=selftest-socket runit semanaged "$FIX/setenv.md" --platform mac \
+    --out "$WORK/semanaged" --watch "$WORK/watched" $arg
+  name="${arg#--* }"
+  name="${name%%=*}"
+  if [ "$(rc semanaged)" != 2 ] || [ "$(wc -l <"$WORK/semanaged.stderr" | tr -d ' ')" != 1 ] \
+    || ! grep -q "^tutorial_sandbox: refused: --pass-env/--set-env $name: the sandbox sets" "$WORK/semanaged.stderr" \
+    || [ -e "$WORK/semanaged/transcript.json" ]; then
+    managed_ok=0
+  fi
+  { echo "[$arg] rc $(rc semanaged)"; cat "$WORK/semanaged.stderr"; } >>"$WORK/semanaged.all"
+  rm -rf "$WORK/semanaged"
+done
+if [ "$managed_ok" = 1 ]; then
+  ok refuse-sandbox-managed-name
+else
+  bad refuse-sandbox-managed-name "$WORK/semanaged.all"
 fi
 
 echo "tutorial_sandbox_selftest: ${CASES} cases, ${FAILURES} failures"
