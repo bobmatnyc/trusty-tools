@@ -7,6 +7,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" id="theme-color" content="">
+<!-- #12453: server.py writes the id of the build that served this page here (build_id.py). -->
+<meta name="ta-build" id="ta-build" content="">
 <!-- Foundry design system, served from the repo by design_assets.py: tokens, components, favicon, fonts. -->
 <link rel="icon" href="/design/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/design/tokens.css">
@@ -50,7 +52,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 /* issue 12453: the popover reads in the page's sans, not the kit's mono capitals. */
 #more, #more :is(button, select, .badge) { font-family: var(--trusty-font); text-transform: none; letter-spacing: normal; }
 .more-row { display: flex; flex-wrap: wrap; gap: var(--trusty-space-2); align-items: center; }
-#assistant { width: auto; max-width: 14rem; padding: 5px 10px; }
+/* issue 12453: the assistant on screen heads the chat, beside the thread title; its menu switches assistant. */
+#hdr-line { display: flex; align-items: baseline; gap: var(--trusty-space-2); min-width: 0; }
+#hdr-line > h1 { flex: 1 1 auto; }
+#assistant { flex: none; width: auto; max-width: 12rem; padding: 2px 6px; font-family: var(--trusty-font); font-size: 15px; font-weight: 700; text-transform: none; letter-spacing: normal; color: var(--trusty-accent); }
 .mono { font-family: var(--trusty-mono); font-size: var(--trusty-fs-xs); color: var(--trusty-text-muted); }
 .muted { font-size: 13px; color: var(--trusty-text-muted); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--trusty-text-muted); margin-right: var(--trusty-space-1); }
@@ -89,6 +94,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
    The attach "+" and the round send button sit inside it; the field grows to 8 lines, then scrolls. */
 :root { --compose-line: 20px; --compose-icon: 36px; }
 #compose { width: 100%; max-width: calc(var(--col) + 2 * var(--side)); margin: 0 auto; box-sizing: border-box; padding: var(--trusty-space-2) var(--side) max(24px, calc(env(safe-area-inset-bottom) + 12px)); }
+/* issue 12453: a new build is served. A bar above the composer, never a dialog; Later leaves a small button. */
+#update-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--trusty-space-2); margin: 0 0 var(--trusty-space-2); padding: var(--trusty-space-2) var(--trusty-space-3); border: 1px solid var(--trusty-accent); border-radius: var(--trusty-radius-lg); background: var(--trusty-accent-soft); font-size: 13px; }
+#update-bar[hidden], #update-chip[hidden] { display: none; }
+#update-note { flex-basis: 100%; color: var(--trusty-danger); }
+#update-note:empty { display: none; }
+#update-chip { display: block; margin: 0 0 var(--trusty-space-2) auto; }
 #compose-box { display: flex; align-items: flex-end; gap: var(--trusty-space-1); width: 100%; box-sizing: border-box; min-height: 48px; padding: 5px; border: 1px solid var(--trusty-border); border-radius: 28px; background: var(--trusty-surface-raised); transition: border-color 0.15s ease, box-shadow 0.15s ease; }
 #compose-box:focus-within { border-color: var(--trusty-accent); box-shadow: 0 0 0 3px var(--trusty-accent-soft); }
 #compose-box.drop { border-style: dashed; border-color: var(--trusty-accent); background: var(--trusty-accent-soft); }
@@ -136,6 +147,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 /* Document picker (issue 12595): a modal dialog over the page; it lists and reads, nothing else. */
 #docs-btn[hidden] { display: none; }
 #docs-link[hidden] { display: none; }
+#docs-link { color: var(--trusty-accent); font-weight: 600; }
 #docs-dialog { width: min(36rem, calc(100vw - 24px)); max-height: min(36rem, calc(100dvh - 24px)); padding: 0; border: 1.5px solid var(--trusty-border-strong); border-radius: var(--trusty-radius); background: var(--trusty-card-bg); color: var(--trusty-text-primary); }
 #docs-dialog[open] { display: flex; flex-direction: column; }
 #docs-dialog::backdrop { background: color-mix(in srgb, var(--trusty-content-bg) 70%, transparent); }
@@ -193,6 +205,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .trow { all: unset; cursor: pointer; display: block; padding: 6px 0; overflow-wrap: anywhere; }
 .trow .tname { color: var(--trusty-text-primary); }
 .trow .tsub { display: block; font-family: var(--trusty-mono); font-size: 11px; color: var(--trusty-text-muted); }
+/* issue 12453: a project shows its formal title and, under it, its home folder. */
+.ppath { display: block; font-family: var(--trusty-mono); font-size: 11px; font-weight: 400; color: var(--trusty-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* issue 12453: iPad portrait (about 700-820 px) gets the reading spacing; phones keep the 640 px rule. */
 @media (max-width: 820px) {
   :root { --side: 48px; }
@@ -201,6 +215,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   :root { --side: 16px; }
   body { font-size: 16px; }
   #mode { display: none; }
+  #assistant { max-width: 8rem; }
   .ev.owner { max-width: 92%; }
 }
 </style>
@@ -209,7 +224,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 <header>
   <button type="button" class="icon-btn" id="menu-btn" aria-label="Threads" title="All threads" aria-controls="threads-screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
   <button type="button" class="icon-btn" id="back-btn" aria-label="Back to threads" title="Back to threads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg></button>
-  <div id="hdr-thread"><h1 id="thread-title"></h1><span id="thread-sub"><span id="hdr-host"></span><span id="hdr-project" hidden></span></span></div>
+  <div id="hdr-thread"><div id="hdr-line"><select id="assistant" class="select" aria-label="Assistant" title="Switch assistant"></select><h1 id="thread-title"></h1></div><span id="thread-sub"><span id="hdr-host"></span><span id="hdr-project" hidden></span></span></div>
   <div class="hdr-pill">
     <button type="button" class="icon-btn" id="new-btn" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
     <button type="button" class="icon-btn" id="more-btn" aria-label="More" title="More" aria-haspopup="true" aria-expanded="false" aria-controls="more"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
@@ -217,8 +232,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   <!-- #12453: the More popover. refreshHeader and the other painters write to these ids, so they stay in the DOM.
        Pending attachments sit by the composer, not here: a user who attaches a file must see it. -->
   <div id="more" role="group" aria-label="More" hidden>
-    <div class="more-row"><select id="assistant" class="select" aria-label="Assistant"></select><span id="state" class="badge badge-muted">idle</span><span id="build" class="badge badge-info" hidden></span></div>
-    <div class="more-row muted"><span id="conn"><span class="dot"></span>idle</span><span id="mode">(prototype · loading)</span><a id="docs-link" href="/docs" hidden>documents</a></div>
+    <a id="docs-link" href="/docs" hidden>Artifacts</a><!-- #12453: the /docs editor, shown once a --doc-root is listed -->
+    <div class="more-row"><span id="state" class="badge badge-muted">idle</span><span id="build" class="badge badge-info" hidden></span></div>
+    <div class="more-row muted"><span id="conn"><span class="dot"></span>idle</span><span id="mode">(prototype · loading)</span></div>
     <div class="muted" id="instr"></div>
     <div id="project-row" hidden><span class="muted">project</span><button type="button" id="project-btn" aria-haspopup="dialog" title="This thread's project. Tap to change it."></button></div>
     <div id="tools">
@@ -239,6 +255,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   </div>
 </section>
 <form id="compose">
+  <div id="update-bar" role="status" hidden><span>A new version of this page is ready.</span>
+    <button type="button" class="btn btn-sm btn-primary" id="update-reload">Reload</button>
+    <button type="button" class="btn btn-sm" id="update-later">Later</button>
+    <span id="update-note"></span></div>
+  <button type="button" class="btn btn-sm" id="update-chip" title="A new version of this page is ready" hidden>New version: reload</button>
   <input type="file" id="file" hidden>
   <div id="pending" class="chips" aria-label="Attachments to send"></div>
   <div id="compose-box">
@@ -352,17 +373,19 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 
   // #12453: a reply as DOM, never as markup. Paragraphs split on blank lines, **bold** becomes
   // <strong>, and a bare http(s) URL becomes a link; every other character stays literal text.
-  const URL_RE = /https?:\/\/[^\s<>"'`]+/g;
+  // #12832: so does a same-origin editor link, `/docs?file=<path>`, at a word start.
+  // #12832: a Markdown link whose text is its own docs URL, `[U](U)`, is one link to U.
+  const URL_RE = /\[(\/docs\?file=[^\s<>"'`()[\]]+)\]\(\1\)|https?:\/\/[^\s<>"'`]+|(?<![\w/])\/docs\?file=[^\s<>"'`]+/g;
   function linkify(parent, s) {
     let at = 0;
     for (const m of s.matchAll(URL_RE)) {
-      const url = m[0].replace(/[.,;:!?)\]]+$/, ""); // trailing punctuation belongs to the sentence
+      const url = m[1] || m[0].replace(/[.,;:!?)\]]+$/, ""); // trailing punctuation belongs to the sentence
       if (m.index > at) parent.append(document.createTextNode(s.slice(at, m.index)));
       const a = el("a", "ref");
       a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
       a.append(icon("globe"), document.createTextNode(url));
       parent.append(a);
-      at = m.index + url.length;
+      at = m.index + (m[1] ? m[0].length : url.length);
     }
     if (at < s.length) parent.append(document.createTextNode(s.slice(at)));
   }
@@ -520,17 +543,20 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     $("conn").append(d, document.createTextNode(v && v.inflight ? "streaming" : "idle"));
     $("instr").textContent = v && v.info ? v.info.instructions : "";
     paintThread();
-    const host = $("hdr-host").textContent; // #12453: "Work on <host>"; no host, the assistant's name
-    $("text").placeholder = host ? "Work on " + host : "Message " + (v && v.info ? v.info.name : "the assistant") + "\u2026";
+    // #12453: the selected assistant's display name, never the machine's host name.
+    $("text").placeholder = "Message " + (v && v.info ? v.info.name : "the assistant") + "\u2026";
   }
 
   // #12617: the open thread's name and project. The name is the model's, else the start of the
   // first message; the project shows in the header and above the message box, where a tap re-selects it.
+  // #12453: a thread with no name of its own yet, and the empty view of an assistant with no thread.
+  const UNTITLED = "Untitled thread";
+  const threadName = (t) => (!t.name || t.name_source === "new" ? UNTITLED : t.name);
   const HOW = { root: "from a document folder", "assistant-default": "the assistant's default", manual: "chosen by you", unsorted: "no folder or default" };
   function paintThread() {
     const v = current && views.get(current);
     const t = v && v.threadInfo;
-    $("thread-title").textContent = t ? t.name : "";
+    $("thread-title").textContent = t ? threadName(t) : v ? UNTITLED : "";
     $("hdr-host").textContent = typeof location !== "undefined" && location.hostname ? location.hostname : ""; // #12615
     $("hdr-project").hidden = !t; $("hdr-project").textContent = t ? t.project : ""; // #12453: "host \u2022 project"
     $("project-row").hidden = !t; $("project-btn").textContent = t ? t.project : "";
@@ -549,12 +575,13 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const aid = current, v = aid && views.get(aid);
     if (!v || !v.threadId) return;
     const tid = v.threadId;
-    let names = [];
-    try { names = (await getJson(route(aid, "/api/projects"))).projects || []; }
+    let names = [], entries = new Map();
+    try { const d = await getJson(route(aid, "/api/projects")); names = d.projects || []; entries = entryMap(d.entries); }
     catch (e) { say("project list failed: " + e.message, aid); return; }
     $("project-list").replaceChildren(...names.map((name) => {
       const b = document.createElement("button");
-      b.type = "button"; b.textContent = name; b.dataset.project = name;
+      b.type = "button"; b.dataset.project = name;
+      b.append(projectLabel("span", name, entries.get(name))); // #12453: title, then the home folder
       if (v.threadInfo && v.threadInfo.project === name) b.setAttribute("aria-current", "true");
       b.onclick = async () => {
         $("project-dialog").close();
@@ -570,12 +597,25 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 
   // #12616: the full-screen threads view. One list from /api/threads (newest first), shown two
   // ways: Projects (each project, then its threads) and Threads (each parent, its children nested).
-  const tv = { tab: "projects", items: [] };
+  const tv = { tab: "projects", items: [], projects: new Map(), entries: [] };
+  // #12453: a project's formal title and home folder ("~/..."), from the server's entries. An entry
+  // with no path (no registry entry) says so; no entry at all (the server sent none) is the label alone.
+  // Unsorted is never a folder, so it has no path line.
+  const NO_HOME = "home directory not set", UNSORTED = "Unsorted";
+  const entryMap = (list) => new Map((Array.isArray(list) ? list : []).map((e) => [e.name, e]));
+  function projectLabel(tag, name, entry) {
+    const n = line(tag, (entry && entry.title) || name);
+    if (!entry) return n;
+    if (!entry.path && name === UNSORTED) return n;
+    const p = line("span", entry.path || NO_HOME); p.className = "ppath"; if (entry.path) p.title = entry.path;
+    n.append(p);
+    return n;
+  }
   const when = (t) => (typeof t === "number" ? new Date(t * 1000).toLocaleString() : "");
   function threadRow(t) {
     const b = document.createElement("button");
     b.type = "button"; b.className = "trow"; b.dataset.threadId = t.id;
-    const name = document.createElement("span"); name.className = "tname"; name.textContent = t.name;
+    const name = document.createElement("span"); name.className = "tname"; name.textContent = threadName(t);
     const sub = document.createElement("span"); sub.className = "tsub";
     sub.textContent = [t.assistant, t.project, when(t.updated)].filter(Boolean).join(" \u00b7 ");
     b.append(name, sub);
@@ -587,7 +627,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const list = $("threads-list"), items = tv.items;
     $("tab-projects").setAttribute("aria-selected", String(tv.tab === "projects"));
     $("tab-threads").setAttribute("aria-selected", String(tv.tab === "threads"));
-    if (!items.length) { list.replaceChildren(line("div", "No threads yet")); return; }
+    if (!items.length && tv.tab !== "projects") { list.replaceChildren(line("div", "No threads yet")); return; }
     // #12616: both views nest a child under its parent (from the list's "parent" field). Rows go in
     // a <ul> so a child's list is "#threads-list ul ul", the indented and bordered one.
     const ids = new Set(items.map((t) => t.id)), kids = new Map();
@@ -606,10 +646,15 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       const rootOf = (t, seen = new Set()) => (t.parent && byTid.has(t.parent) && !seen.has(t.id) ? rootOf(byTid.get(t.parent), seen.add(t.id)) : t);
       items.forEach((t) => { const p = rootOf(t).project; if (!groups.has(p)) groups.set(p, []); });
       roots.forEach((t) => groups.get(t.project).push(t));
-      list.replaceChildren(...[...groups.entries()].map(([project, ts]) => {
-        const sec = document.createElement("section"); sec.append(line("h3", project), tree(ts));
+      const secs = [...groups.entries()].map(([project, ts]) => {
+        const sec = document.createElement("section"); sec.append(projectLabel("h3", project, tv.projects.get(project)), tree(ts));
         return sec;
-      }));
+      });
+      // #12453: then every other project the server lists (the registry's too), with no thread yet.
+      tv.entries.filter((e) => !groups.has(e.name)).forEach((e) => {
+        const sec = document.createElement("section"); sec.append(projectLabel("h3", e.name, e)); secs.push(sec);
+      });
+      list.replaceChildren(...(secs.length ? secs : [line("div", "No threads yet")]));
       return;
     }
     list.replaceChildren(tree(roots));
@@ -619,7 +664,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     try {
       const d = await getJson("/api/threads" + (want ? "?assistant=" + encodeURIComponent(want) : ""));
       tv.items = Array.isArray(d.threads) ? d.threads : [];
-    } catch (e) { tv.items = []; say("thread list failed: " + e.message); }
+      tv.entries = Array.isArray(d.projects) ? d.projects : []; tv.projects = entryMap(tv.entries);
+    } catch (e) { tv.items = []; tv.entries = []; say("thread list failed: " + e.message); }
     paintThreads();
   }
   function fillThreadFilter() {
@@ -706,14 +752,15 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const b = addAction(ev, "branch", "Branch from here", () => { if (!view(aid).inflight) startThread(aid, { parent: tid, from_turn: turnId, from_part: part, origin: "branch" }); });
     b.dataset.branch = turnId; b.dataset.branchPart = part; // #12453: an icon in the action row
   }
-  // First visit to an assistant: its newest thread, else the console's history as before.
+  // First visit to an assistant: its last used thread (the newest by "updated", the server's order),
+  // else an untitled one that the first message creates (#12453). A later switch keeps the open one.
   async function openLatest(aid) {
     view(aid).loaded = true;
     let items = [];
     try { const d = await getJson("/api/threads?assistant=" + encodeURIComponent(aid)); items = Array.isArray(d.threads) ? d.threads : []; }
     catch (e) { items = []; }
     const newest = items.find((t) => t.assistant === aid);
-    if (newest) openThread(aid, newest.id); else loadHistory(aid);
+    if (newest) openThread(aid, newest.id);
   }
 
   function renderSelector() {
@@ -872,8 +919,44 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     attachFiles(files);
   };
   // The field grows with its text; the CSS max-height (8 lines) caps it, then it scrolls.
-  const fitText = () => { const t = $("text"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; };
+  const fitText = () => { const t = $("text"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; paintUpdate(); };
   $("text").addEventListener("input", fitText);
+
+  // #12453: a chat deploy or restart serves a new build. Every BUILD_CHECK_MS the page asks the
+  // server for its build id; one that differs from the id stamped into this page shows the bar.
+  // Only the owner's click reloads. Later hides the bar for that build and leaves the small button.
+  // Typed text: the bar says it will be lost, and the first Reload click only asks to confirm.
+  const BUILD_CHECK_MS = 30000;
+  const builtAs = $("ta-build").content, BUILD = typeof builtAs === "string" ? builtAs : "";
+  const upd = { build: "", later: "", armed: false };
+  const typed = () => $("text").value.trim() !== "";
+  function paintUpdate() {
+    const ready = upd.build !== "", later = ready && upd.later === upd.build;
+    $("update-bar").hidden = !ready || later;
+    $("update-chip").hidden = !later;
+    if (!typed()) upd.armed = false;
+    $("update-note").textContent = !typed() ? "" : upd.armed
+      ? "Reload again to reload now. The message you are typing will be lost."
+      : "Reloading clears the message you are typing.";
+    $("update-reload").textContent = upd.armed ? "Reload anyway" : "Reload";
+  }
+  async function checkBuild() {
+    try {
+      const r = await fetch("/api/build");
+      const d = await r.json();
+      const next = r.ok && typeof d.build === "string" && d.build !== BUILD ? d.build : "";
+      if (r.ok && next !== upd.build) { upd.build = next; upd.armed = false; paintUpdate(); }
+    } catch (e) { /* the server is restarting; the next check asks again */ }
+    setTimeout(checkBuild, BUILD_CHECK_MS);
+  }
+  $("update-reload").onclick = () => {
+    if (typed() && !upd.armed) { upd.armed = true; paintUpdate(); return; } // the text stays until a second click
+    location.reload();
+  };
+  $("update-later").onclick = () => { upd.later = upd.build; upd.armed = false; paintUpdate(); };
+  $("update-chip").onclick = () => { upd.later = ""; paintUpdate(); };
+  paintUpdate();
+  if (BUILD) setTimeout(checkBuild, BUILD_CHECK_MS); // no stamped id (an old server): no checks
 
   // Selected text inside one reply, with the tool markers left out.
   function selectionIn(bubble) {
@@ -1217,34 +1300,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("compose").requestSubmit(); }
   });
 
-  // History: in live mode, the turns the console has logged for this assistant.
-  async function loadHistory(aid) {
-    const v = view(aid);
-    v.loaded = true;
-    try {
-      const r = await fetch(route(aid, "/api/chat/history"));
-      const d = await r.json();
-      if (!r.ok) throw new Error(r.status + " " + (d.error || ""));
-      d.turns.forEach((t) => {
-        addEvent(v.thread, "owner", "you", t.question);
-        const a = addEvent(v.thread, "assistant", aid, t.answer, t.at);
-        addCopyButton(aid, a.ev, a.bubble);
-        addClipButton(aid, a.ev, a.bubble, t.turn_id);
-        // re-derived by the server on every history load; same once-only rule as a live turn
-        if (t.viz && drawViz(a.ev, t.viz) && typeof t.viz.text === "string") renderReply(a.bubble, t.viz.text);
-      });
-      if (d.turns.length) say(d.turns.length + " earlier turns from " + d.backend, aid);
-    } catch (e) {
-      failureIn(addEvent(v.thread, "assistant", "history", "").bubble, "history failed: " + e.message);
-    }
-  }
-
   function select(aid) {
     current = aid;
     views.forEach((v, id) => { v.thread.hidden = id !== aid; });
     const v = view(aid);
     v.unread = false;
-    if (!v.loaded) openLatest(aid); // #12616: the newest thread, else the console history
+    if (!v.loaded) openLatest(aid); // #12453: the last used thread, else an untitled one
     renderPending(); refreshHeader(); renderSelector(); paintStatus(); paintActivity();
     clearDrawer(); if (drawerOpen) loadDrawer(aid);
     scrollEnd(v.thread);

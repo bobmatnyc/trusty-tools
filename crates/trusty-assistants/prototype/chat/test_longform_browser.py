@@ -6,13 +6,16 @@ accept or undo the reply, settle a conflict, and see another app's edit on
 return to the window. Only a real browser runs that script end to end.
 What: an in-process mock server with one temp ``--doc-root``; a test-only
 handler also serves ``/probe.html`` from the same origin, which loads
-``/docs?root=0&path=notes/plan.md`` in an iframe and drives it through the
-DOM. Steps: edit block 3 and save; open block 1 and press Esc; open block 4,
+``/docs?file=<absolute path of notes/plan.md>`` in an iframe (#12832: the
+editor link an assistant gives, located through ``/api/docs/locate``) and
+drives it through the DOM. Steps: edit block 3 and save; open block 1 and press Esc; open block 4,
 change it on disk through the write route (a stand-in for another app),
 then save, see the conflict panel and keep the typed text; ask on block 5,
 accept the before/after diff, then undo it; change block 0 through the
 route and fire ``focus`` on the window. The test reads the probe's record
-and the file on disk after Chrome exits.
+and the file on disk after Chrome exits. A second probe loads bare
+``/docs``, as the chat page's Artifacts entry does (#12453), and reads the
+Open picker's listing, then picks a file and reads its blocks.
 Limits: one width; layout is not measured here. Skipped when Chrome is not
 installed.
 Run: ``python3 -m unittest -v test_longform_browser`` from this directory.
@@ -22,12 +25,14 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -41,7 +46,7 @@ from test_longform import DOC  # noqa: E402
 server.ChatHandler.log_message = lambda *_args: None
 
 PROBE = r"""<!doctype html><html><body>
-<iframe id="f" style="width:1000px;height:900px;border:0" src="/docs?root=0&path=notes/plan.md"></iframe>
+<iframe id="f" style="width:1000px;height:900px;border:0" src="@SRC@"></iframe>
 <pre id="out"></pre>
 <script>
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -101,12 +106,67 @@ addEventListener("load", async () => {
 </script></body></html>"""
 
 
+# #12453: the Artifacts menu entry opens bare /docs; the page lists the root and a pick renders the file.
+LIST_PROBE = r"""<!doctype html><html><body>
+<iframe id="f" style="width:1000px;height:900px;border:0" src="/docs"></iframe>
+<pre id="out"></pre>
+<script>
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const D = () => document.getElementById("f").contentWindow.document;
+const out = {};
+addEventListener("load", async () => {
+  try {
+    await sleep(800);
+    out.dialog_open = D().getElementById("pick-dialog").open;
+    const items = [...D().querySelectorAll("#pick-list button")];
+    out.listed = items.map((b) => b.textContent);
+    const md = items.find((b) => b.textContent === "a.md");
+    if (md) { md.click(); await sleep(600); }
+    out.closed = !D().getElementById("pick-dialog").open;
+    out.title = D().getElementById("doc-title").textContent;
+    out.blocks = [...D().querySelectorAll(".block .block-body")].map((b) => b.textContent);
+  } catch (e) { out.error = String(e && e.stack || e); }
+  document.getElementById("out").textContent = JSON.stringify(out);
+});
+</script></body></html>"""
+
+
 class ProbeHandler(server.ChatHandler):
+    src = ""  # the iframe's document URL, set per run
+
     def do_GET(self) -> None:  # noqa: N802
-        if self.path == "/probe.html":
-            self._send_bytes(200, PROBE.encode("utf-8"), "text/html; charset=utf-8")
+        if self.path in ("/probe.html", "/list-probe.html"):
+            probe = PROBE.replace("@SRC@", html.escape(self.src)) if self.path == "/probe.html" else LIST_PROBE
+            self._send_bytes(200, probe.encode("utf-8"), "text/html; charset=utf-8")
             return
         super().do_GET()
+
+
+def run_probe(root: Path, run: Path, probe: str, src: str = "") -> dict:
+    """Serve ``root`` as the only doc root, load ``probe`` in headless Chrome, answer its JSON record.
+
+    ``src`` is the iframe URL ``/probe.html`` loads (#12832); ``/list-probe.html`` fixes its own.
+    """
+    srv = server.make_server(port=0, delay=0.0, run_dir=run)
+    srv.RequestHandlerClass = ProbeHandler
+    ProbeHandler.src = src
+    srv.doc_roots = doc_roots.DocRoots([root])
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = "http://127.0.0.1:%d%s" % (srv.server_address[1], probe)
+        with tempfile.TemporaryDirectory() as d:
+            done = subprocess.run(
+                [chrome(), "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+                 "--use-mock-keychain", "--password-store=basic", "--disable-extensions", f"--user-data-dir={d}/profile",
+                 "--window-size=1200,1000", "--virtual-time-budget=20000", "--dump-dom", url],
+                capture_output=True, text=True, timeout=120, check=False,
+            )
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    m = re.search(r'<pre id="out">([^<]*)</pre>', done.stdout)
+    assert m and m.group(1), f"no probe output; stderr: {done.stderr[-500:]}"
+    return json.loads(html.unescape(m.group(1)))
 
 
 @unittest.skipUnless(chrome(), "Chrome is not installed")
@@ -122,23 +182,9 @@ class DocumentViewBrowserTests(unittest.TestCase):
         (base / "root" / "notes").mkdir(parents=True)
         doc = base / "root" / "notes" / "plan.md"
         doc.write_bytes(DOC + b"\nFourth paragraph.\n")
-        srv = server.make_server(port=0, delay=0.0, run_dir=base / "run")
-        srv.RequestHandlerClass = ProbeHandler
-        srv.doc_roots = doc_roots.DocRoots([base / "root"])
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        cls.addClassCleanup(srv.server_close)
-        cls.addClassCleanup(srv.shutdown)
-        url = "http://127.0.0.1:%d/probe.html" % srv.server_address[1]
-        with tempfile.TemporaryDirectory() as d:
-            run = subprocess.run(
-                [chrome(), "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-                 "--use-mock-keychain", "--password-store=basic", "--disable-extensions", f"--user-data-dir={d}/profile",
-                 "--window-size=1200,1000", "--virtual-time-budget=20000", "--dump-dom", url],
-                capture_output=True, text=True, timeout=120, check=False,
-            )
-        m = re.search(r'<pre id="out">([^<]*)</pre>', run.stdout)
-        assert m and m.group(1), f"no probe output; stderr: {run.stderr[-500:]}"
-        cls.got = json.loads(html.unescape(m.group(1)))
+        # #12832: open the document as an assistant's editor link names it, by absolute path.
+        src = "/docs?file=" + urllib.parse.quote(os.path.realpath(doc), safe="/-._~")
+        cls.got = run_probe(base / "root", base / "run", "/probe.html", src)
         cls.disk = doc.read_bytes()
         cls.start = DOC + b"\nFourth paragraph.\n"
 
@@ -172,6 +218,35 @@ class DocumentViewBrowserTests(unittest.TestCase):
     def test_window_focus_reloads_another_apps_edit(self) -> None:
         self.assertEqual(self.got["after_focus"][0], "# Heading, renamed elsewhere")
         self.assertTrue(self.disk.startswith(b"# Heading, renamed elsewhere\n"))
+
+
+@unittest.skipUnless(chrome(), "Chrome is not installed")
+class ArtifactsListBrowserTests(unittest.TestCase):
+    """#12453: bare ``/docs`` with one root lists that folder's folders and ``.md`` files, and a pick renders."""
+
+    got: dict
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="ta-artifacts-ui-")
+        cls.addClassCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        root = base / "root"
+        (root / "notes").mkdir(parents=True)
+        (root / "a.md").write_bytes(b"# A\n\nFirst paragraph.\n")
+        (root / "b.txt").write_bytes(b"not markdown\n")
+        (root / ".hidden.md").write_bytes(b"# hidden\n")
+        cls.got = run_probe(root, base / "run", "/list-probe.html")
+
+    def test_bare_docs_opens_the_picker_on_the_roots_folders_and_md_files(self) -> None:
+        self.assertNotIn("error", self.got)
+        self.assertTrue(self.got["dialog_open"])
+        self.assertEqual(self.got["listed"], ["notes/", "a.md"])
+
+    def test_picking_a_file_renders_its_blocks(self) -> None:
+        self.assertTrue(self.got["closed"])
+        self.assertTrue(self.got["title"].endswith("/ a.md"), self.got["title"])
+        self.assertEqual(self.got["blocks"], ["# A", "First paragraph."])
 
 
 if __name__ == "__main__":

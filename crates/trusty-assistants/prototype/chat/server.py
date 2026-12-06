@@ -16,6 +16,8 @@ origins to the POST check; ``--label`` is a build label for the page header.
 
 - ``GET /`` serves ``static/index.html``; ``GET /design/...`` serves the
   Foundry tokens, styles, favicon and fonts from the repo (``design_assets.py``).
+- ``GET /api/build`` answers ``{"build": <id>}``, the id ``build_id.py`` computed at start;
+  ``GET /`` carries the same id in its ``ta-build`` meta tag.
 - ``GET /api/assistants`` answers ``{"mode", "backend", "default",
   "assistants": [{"id", "name", "instructions", "state", "answering"}]}``;
   live mode reads the list from the console on every call.
@@ -45,7 +47,7 @@ origins to the POST check; ``--label`` is a build label for the page header.
 Every GET checks ``Host`` first (``host_allowed``) and every POST checks ``Origin``
 (``origin_allowed``), both in ``origin_guard.py``. Tool names, arguments and results go only to ``ToolLedger``, the server-side
 stand-in for the Intent Ledger, keyed by turn id. No route serves it.
-Test: ``test_server.py``, ``test_workspace.py``, ``test_live.py``, ``test_assistants.py``, ``test_viz.py``, ``test_drawer.py``, ``test_doc_roots.py``, ``test_longform.py``, ``test_get_host.py``, ``test_threads.py``.
+Test: ``test_server.py``, ``test_workspace.py``, ``test_live.py``, ``test_assistants.py``, ``test_viz.py``, ``test_drawer.py``, ``test_doc_roots.py``, ``test_longform.py``, ``test_get_host.py``, ``test_threads.py``, ``test_reload.py``.
 
 All custom prototype code will be ported to Tauri and Rust.
 """
@@ -68,6 +70,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import app_dirs
+import build_id
 import design_assets
 import doc_routes
 import doc_write_routes
@@ -127,7 +130,9 @@ class ChatServer(ThreadingHTTPServer):
         self.assistants_dir: Optional[Path] = None  # ta homes; the delegated-tasks ledger fallback (drawer_routes)
         self.doc_roots = doc_routes.DocRoots(())  # #12595: --doc-root folders; none by default
         self.default_projects: dict[str, str] = {}  # #12617: --default-project, per assistant
+        self.registry_home: Optional[Path] = None  # #12453: home of the read-only project registry; None reads none
         self.ledger = ledger
+        self.build_id = build_id.compute(HERE)  # #12453: fixed at start; the page asks for it to offer a reload
 
     def server_close(self) -> None:
         super().server_close()
@@ -254,6 +259,7 @@ class ChatHandler(BaseHTTPRequestHandler):
             return
         if self.path in ("/", "/index.html"):
             page = design_assets.versioned_page(INDEX_HTML.read_bytes())  # #12453: ?v= on CSS URLs
+            page = build_id.stamp(page, self.server.build_id)  # #12453: the build this page came from
             self._send_bytes(HTTPStatus.OK, page, "text/html; charset=utf-8")
             return
         if self.path.startswith("/design/"):
@@ -263,6 +269,9 @@ class ChatHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/assistants":
             self._list_assistants()
+            return
+        if self.path == "/api/build":  # #12453: the page compares this with its stamped id
+            self._json(HTTPStatus.OK, {"build": self.server.build_id})
             return
         if thread_routes.serve_global(self):  # #12617: threads of every assistant
             return
@@ -474,6 +483,7 @@ def build(argv: Optional[list[str]] = None) -> tuple[ChatServer, Optional[Path]]
     )
     srv.assistants_dir, srv.doc_roots = args.assistants_dir, doc_routes.configure(parser, args.doc_root)
     srv.default_projects = thread_routes.configure(parser, args.default_project)  # #12617
+    srv.registry_home = Path.home()  # #12453: project titles and folders (project_registry.py)
     thread_routes.check_state_dir(parser, srv.doc_roots, plan.run_dir)  # #12617: never under a root
     return srv, plan.pid_file
 

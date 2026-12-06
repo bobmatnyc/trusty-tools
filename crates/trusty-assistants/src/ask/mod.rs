@@ -12,6 +12,7 @@
 //!   injectable; [`AskEngine::ask_with_cancel`] takes a per-ask cancel flag.
 //! - [`SharedMcp`] — the MCP set one daemon starts once for all its asks
 //!   (#12655).
+//! - `cited_sources` — every file an answer cites must exist (#12831).
 //! - `config` — the `[ask]` table ([`AskSettings`]).
 //! - `tools` — the read-only registry ([`build_registry`]).
 //! - `okg_search` — [`OkgSearchTool`].
@@ -30,6 +31,9 @@
 //! - `error` — [`AskError`].
 //! - `live_state` — tool-call logging, the engine read of a named task
 //!   connector, and the answer check (#12830).
+//! - `okg_docs`, `writing`, `handoff_claims` — document titles, the engine's
+//!   title read, and the writing answer check: source path, no invented
+//!   path, no "handed off" without a done record (#12832).
 //! - `request_usage` — the per-request usage log, `TA_ASK_USAGE_LOG` (#12518).
 //! - `threads` — [`ThreadStore`], origin-labelled threads, one file each
 //!   (#12453 M23).
@@ -37,14 +41,20 @@
 //!
 //! Test: `tests` — the submodules under `ask/tests/`.
 
+// #12831: a cited file that does not exist is not presented as a source.
+pub mod cited_sources;
 pub mod config;
 // #11650: slice 3b, the per-instance daemon and the `ta ask` client.
 pub mod daemon;
 pub mod error;
+// #12832: handoff claims checked against the approvals ledger.
+pub mod handoff_claims;
 // #12830: tool-call logging and the live-state answer check.
 pub mod live_state;
 // #12453: per-instance `[mcp]` scope for the ask engine.
 pub mod mcp_scope;
+// #12832: query terms and document titles over the OKG.
+pub mod okg_docs;
 pub mod okg_search;
 // #12453 M10: the approval-gated handoff tool.
 pub mod propose_handoff;
@@ -59,6 +69,8 @@ pub mod slack_read;
 pub mod threads;
 pub mod tools;
 pub mod turn_log;
+// #12832: the title read and the writing answer check.
+pub mod writing;
 
 #[cfg(test)]
 mod tests;
@@ -391,6 +403,8 @@ impl AskEngine {
             .await?;
         // #12830: settle the answer against what this turn actually read.
         let answer = live_state::guard_answer(&answer, &turn, question, &instructions);
+        // #12832: the found document and the approvals ledger settle it too.
+        let answer = writing::settle(&answer, question, &turn.calls, &self.home).await;
         log.append(&TurnRecord::now(question, &answer))?;
         Ok(answer)
     }
@@ -437,6 +451,8 @@ impl AskEngine {
             Ok((answer, turn)) => {
                 // #12830: as in a plain ask.
                 let answer = live_state::guard_answer(&answer, &turn, &text, instructions);
+                // #12832: as in a plain ask.
+                let answer = writing::settle(&answer, &text, &turn.calls, &self.home).await;
                 open.done(&answer)?;
                 Ok(answer)
             }
@@ -455,7 +471,8 @@ impl AskEngine {
     /// logged and one line gives the turn's call count. A question naming an
     /// engine-read tool gets [`live_state::read_named`] before the model runs;
     /// a named tool that is unavailable or fails ends the ask with a plain
-    /// reply and no model request.
+    /// reply and no model request. #12832: a question naming a document title
+    /// gets [`writing::read_titled`] too.
     /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,
     /// `tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
     /// `tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`.
@@ -509,6 +526,8 @@ impl AskEngine {
                     return Ok((live_state::failed_reply(&tool), turn));
                 }
             };
+        // #12832: a question naming a document title gets the engine's search.
+        writing::read_titled(question, &self.home, &registry, &mut transcript, bound).await;
         let agent = AgentLoop::new(loop_config, Arc::clone(&self.llm), Arc::new(registry))
             .with_cancel_flag(cancel)
             // #12453 M22: the same thread id an Architect handoff carries.
@@ -518,7 +537,8 @@ impl AskEngine {
         // #12830: a run shows whether any tool was used, zero included.
         tracing::info!("ask: tool calls={}", calls.len());
 
-        let answer = output.content.trim();
+        // #12831: a cited file this ask could not read is not a source.
+        let answer = cited_sources::checked(output.content.trim(), &self.home, question, &calls);
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }
@@ -617,7 +637,8 @@ pub fn ask_log_line(
 
 /// The system prompt: the instance's instructions, then a note naming its
 /// primary OKG and the read-only tool scope. #12453 M22: it steers coding
-/// requests to the Architect and has the reply say the work was handed off.
+/// requests to the Architect. #12832: the reply says the request is proposed
+/// and awaiting approval, with the approve command, never "handed off".
 /// #12830: it says replayed turns are not live state and a live-state answer
 /// needs a tool call in this turn.
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
@@ -632,7 +653,9 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
          Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
          reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
-         the call, tell the user you handed the request off and did not do the work yourself.\n\
+         the call, tell the user the request is proposed and awaiting their approval, give the \
+         `approve_command` it returned, and say you did not do the work yourself. Never say it \
+         was handed off.\n\
          Earlier turns are a record of what was said then, not current state. To report anything \
          a tool reads (tasks, messages, files, calendars), call that tool in this turn and quote \
          only what it returns; if you cannot call it, say you cannot read live state.\n",
