@@ -23,7 +23,8 @@
 //! `an_opted_in_launch_without_claude_config_dir_uses_the_tm_managed_dir_12501`,
 //! `an_opted_in_connect_without_claude_config_dir_uses_the_tm_managed_dir_12501`,
 //! `an_opted_in_launch_off_the_workspace_server_is_refused_12077`,
-//! `an_opted_in_connect_off_the_workspace_server_is_refused_12077`.
+//! `an_opted_in_connect_off_the_workspace_server_is_refused_12077`,
+//! `an_opted_in_meta_run_off_the_workspace_server_is_refused_12077`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -372,4 +373,39 @@ fn an_opted_in_launch_off_the_workspace_server_is_refused_12077() {
 #[test]
 fn an_opted_in_connect_off_the_workspace_server_is_refused_12077() {
     assert_refused_off_the_workspace_server(&["connect"]);
+}
+
+/// #12077 AC3, `tm meta run`: refused naming the workspace server before it
+/// deploys the session files, creates its tmux session or writes a record.
+/// Its create passes no sandbox opt-in, so without the refusal the pane would
+/// land on the default tmux server.
+#[test]
+fn an_opted_in_meta_run_off_the_workspace_server_is_refused_12077() {
+    let s = Scratch::new();
+    let project = s.project_arg();
+    let (_daemon, ok, stderr) =
+        s.tm_opted_in_with(&["meta", "run", "--project", &project], false, false);
+    assert!(!ok, "must refuse; stderr: {stderr}");
+    let server = trusty_mpm::session_manager::launch_server::server_name_for(&s.project);
+    assert!(stderr.contains("TM_WORKSPACE_TMUX"), "{stderr}");
+    assert!(stderr.contains(&server), "names {server}: {stderr}");
+    let log = std::fs::read_to_string(s.root.join("tmux.log")).unwrap_or_default();
+    assert!(
+        !log.contains("new-session"),
+        "a tmux session was created: {log}"
+    );
+    let store = s
+        .project
+        .join(".trusty-mpm/meta-sessions/sessions.json")
+        .to_string_lossy()
+        .into_owned();
+    let records = std::fs::read_to_string(&store).unwrap_or_default();
+    assert!(
+        !records.contains("tmux_name"),
+        "a session record was written: {records}"
+    );
+    assert!(
+        !s.project.join(".claude").exists(),
+        "the session files were deployed before the refusal"
+    );
 }
