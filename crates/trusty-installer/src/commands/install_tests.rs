@@ -1711,7 +1711,13 @@ fn install_runs_content_update_after_tm_lands() {
         outcome("trusty-search", true, "installed"),
         outcome("trusty-mpm", true, "installed"),
     ];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    );
     // #12488: `tm install` follows; its own test is
     // `install_deploys_agents_and_skills_after_tm_lands_12488`.
     assert_eq!(
@@ -1743,7 +1749,13 @@ fn a_failed_content_update_keeps_the_install_and_exits_non_zero() {
         outcome("trusty-search", true, "installed"),
         outcome("trusty-mpm", true, "installed"),
     ];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    );
     assert_eq!(runner.calls().len(), 1, "the step ran once, after the loop");
     assert!(
         report
@@ -1781,7 +1793,7 @@ fn install_fails_when_content_is_older_than_a_placed_binary() {
         outcome("trusty-review", true, "installed"),
     ];
     let placed = placed_with_mpm_and_review(dir.path());
-    let report = report_with_content(outcomes, &placed, &runner, true);
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()));
     let args = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
     assert_eq!(
         runner.calls(),
@@ -1814,7 +1826,7 @@ fn install_passes_when_content_serves_every_placed_binary() {
         outcome("trusty-review", true, "installed"),
     ];
     let placed = placed_with_mpm_and_review(dir.path());
-    let report = report_with_content(outcomes, &placed, &runner, true);
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()));
     // #12488: then `tm install`, then `tm validate`.
     assert_eq!(
         runner.calls().len(),
@@ -1839,7 +1851,7 @@ fn a_failed_content_update_skips_the_content_check() {
     let runner = FakeRunner::failing();
     let outcomes = vec![outcome("trusty-review", true, "installed")];
     let placed = placed_with_mpm_and_review(dir.path());
-    let report = report_with_content(outcomes, &placed, &runner, true);
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()));
     assert_eq!(runner.calls().len(), 1, "only the update ran");
     let content = report.content.as_ref().expect("the content step ran");
     assert!(content.detail.contains("could not reach"), "{content:?}");
@@ -1855,7 +1867,7 @@ fn a_placed_trusty_review_alone_checks_the_installed_content() {
     let runner = FakeRunner::review_newer_than_content();
     let placed = vec![("trusty-review".to_owned(), dir.path().join("trusty-review"))];
     let outcomes = vec![outcome("trusty-review", true, "installed")];
-    let report = report_with_content(outcomes, &placed, &runner, true);
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()));
     assert_eq!(runner.calls().len(), 1, "only the check ran");
     let content = report.content.as_ref().expect("the check ran");
     assert!(content.detail.contains(PRINCIPLES), "{content:?}");
@@ -1871,7 +1883,13 @@ fn install_deploys_agents_and_skills_after_tm_lands_12488() {
     let dir = tempfile::tempdir().expect("tempdir");
     let runner = FakeRunner::succeeding();
     let outcomes = vec![outcome("trusty-mpm", true, "installed")];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    );
     let tm = dir.path().join("tm");
     assert_eq!(
         runner.calls(),
@@ -1909,7 +1927,13 @@ fn a_failed_agent_skill_deploy_keeps_the_install_and_exits_non_zero_12488() {
         })
     });
     let outcomes = vec![outcome("trusty-mpm", true, "installed")];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    );
     assert!(report.members.iter().all(|m| m.ok), "{:?}", report.members);
     assert!(report.content.as_ref().is_some_and(|c| c.ok));
     let deploy = report.agents_skills.as_ref().expect("the deploy ran");
@@ -1932,7 +1956,13 @@ fn a_failed_content_step_skips_the_deploy_and_names_tm_install_12488() {
     let dir = tempfile::tempdir().expect("tempdir");
     let runner = FakeRunner::failing();
     let outcomes = vec![outcome("trusty-mpm", true, "installed")];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    );
     assert_eq!(runner.calls().len(), 1, "only `tm content update` ran");
     let deploy = report.agents_skills.as_ref().expect("the step reported");
     assert!(!deploy.ok);
@@ -1996,6 +2026,8 @@ fn clean_binaries(
 /// What: a `tm` whose `validate` answers a real gap, and a clean binary audit;
 /// the install's deployment verdict is not `clean`, names the gap and `tm
 /// validate --repair`, the footer names the repair, and the run exits 2.
+/// #12893: the install now runs the repair, which this `tm` answers with exit
+/// 0 while its `validate` still reports the gap, so the gap stays unrepaired.
 /// Test: This is the test.
 #[test]
 fn a_real_tm_deployment_gap_is_never_reported_clean_12488() {
@@ -2009,8 +2041,14 @@ fn a_real_tm_deployment_gap_is_never_reported_clean_12488() {
         })
     });
     let outcomes = vec![outcome("trusty-mpm", true, "installed")];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true)
-        .finish_deployment(&[], false, &clean_binaries);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    )
+    .finish_deployment(&[], false, &clean_binaries);
     let audit = report.deployment.as_ref().expect("the audit ran");
     assert_ne!(audit.state, "clean", "{audit:?}");
     assert!(
@@ -2032,48 +2070,170 @@ fn a_real_tm_deployment_gap_is_never_reported_clean_12488() {
     );
 }
 
-/// Why (#12893): a fresh Linux install ended `run tm validate --repair`, which
-/// names neither the placed `tm` nor the directory the check ran in.
-/// What: `tm validate` answers a gap; every recorded `tm` call is the check or
-/// an earlier step, none carries `--repair`, and the finding and the footer
-/// both carry [`repair_command`] for the placed `tm` and the working directory.
+/// The launch-settings record the fake `tm validate --repair` writes (#12893).
+const REPAIRED_RECORD: &str = r#"{"issue":12127,"settings":{"outputStyle":"trusty-mpm"}}"#;
+
+/// Why (#12893): the owner ruled that the installer runs `tm validate
+/// --repair` itself and prints what it wrote.
+/// What: a fake `tm` whose `validate` reports the gap until `validate --path
+/// <dir> --repair` writes a launch-settings record inside the temp dir; the
+/// record holds what was written, the repair ran exactly once with the placed
+/// `tm` and the check's directory, the report names the record's path and its
+/// `outputStyle` value, and the install is clean with exit 0.
 /// Test: This is the test.
 #[test]
-fn a_tm_deployment_gap_names_the_exact_repair_and_never_runs_it_12893() {
-    use crate::commands::agent_skill_step::repair_command;
+fn a_deployment_gap_runs_the_repair_once_and_names_what_it_wrote_12893() {
     use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
     let dir = tempfile::tempdir().expect("tempdir");
-    let runner = FakeRunner::by_program(|_, args| {
-        Ok(if args.first() == Some(&"validate") {
-            real_gap_validate()
-        } else {
-            tm_ok()
+    let record = dir
+        .path()
+        .join(".trusty-mpm")
+        .join("launch-settings")
+        .join("0123abcd.json");
+    let target = record.clone();
+    let runner = FakeRunner::by_program(move |_, args| {
+        Ok(match args {
+            ["validate", "--path", _, "--repair"] => {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&target, REPAIRED_RECORD)?;
+                tm_ok()
+            }
+            ["validate"] if !target.is_file() => real_gap_validate(),
+            _ => tm_ok(),
         })
     });
     let outcomes = vec![outcome("trusty-mpm", true, "installed")];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true)
+    let placed = placed_with_mpm(dir.path());
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()))
         .finish_deployment(&[], false, &clean_binaries);
     let tm = dir.path().join("tm");
+    let path = dir.path().to_str().expect("a UTF-8 temp dir").to_owned();
     let calls = runner.calls();
-    let args: Vec<String> = calls.iter().flat_map(|(_, a)| a.clone()).collect();
-    assert!(!args.contains(&"--repair".to_owned()), "{calls:?}");
+    let repairs: Vec<_> = calls
+        .iter()
+        .filter(|(_, a)| a.iter().any(|arg| arg == "--repair"))
+        .collect();
+    let expected: Vec<String> = ["validate", "--path", path.as_str(), "--repair"]
+        .map(str::to_owned)
+        .to_vec();
+    assert_eq!(
+        repairs,
+        vec![&(tm.clone(), expected)],
+        "the repair ran exactly once: {calls:?}"
+    );
     assert_eq!(
         calls.last(),
-        Some(&(tm.clone(), vec!["validate".to_owned()]))
+        Some(&(tm, vec!["validate".to_owned()])),
+        "the re-check ran last"
     );
-    let cwd = std::env::current_dir().expect("cwd");
-    let exact = repair_command(&tm, &cwd);
-    let finding = report.tm_deployment.as_ref().expect("a gap is a finding");
-    assert!(finding.detail.contains(&format!("`{exact}`")), "{finding:?}");
-    let lines = install_report::summary_lines(&report);
-    assert!(lines.errors.iter().any(|l| l.contains(&exact)), "{lines:?}");
-    assert_eq!(report.exit_code(), 2);
+    let written = std::fs::read_to_string(&record).expect("the repair wrote the record");
+    assert_eq!(written, REPAIRED_RECORD);
+    assert_eq!(
+        report.tm_repair,
+        vec![format!(
+            "tm validate --repair wrote outputStyle \"trusty-mpm\" to {}",
+            record.display()
+        )]
+    );
+    assert!(report.tm_deployment.is_none(), "{:?}", report.tm_deployment);
+    assert_eq!(report.deployment.as_ref().map(|a| a.state), Some("clean"));
+    assert_eq!(report.exit_code(), 0);
+}
+
+/// Why (#12893) Fail-Open Check: no branch may print "wrote" or report the
+/// install clean when the repair's write did not happen.
+/// What: the repair cannot start, exits non-zero, or exits 0 while `tm
+/// validate` still reports the gap and nothing was written. In each, the
+/// repair ran once, no write is claimed, the finding names the first check's
+/// gap, what the repair left and the exact repair command, the footer names
+/// that command, and the install exits 2.
+/// Test: This is the test.
+#[test]
+fn a_repair_that_wrote_nothing_is_never_reported_clean_12893() {
+    use crate::commands::agent_skill_step::repair_command;
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    use crate::commands::content_step::RunOutput;
+    type Repair = fn() -> std::io::Result<RunOutput>;
+    let cannot_start: Repair = || {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no such file",
+        ))
+    };
+    let exits_non_zero: Repair = || {
+        Ok(RunOutput {
+            success: false,
+            code: Some(1),
+            stdout: format!("auto-repair ran (1 gap(s) found before repair)\n  - {REAL_GAP}\n"),
+            stderr: "auto-repair did NOT restore the workspace\n".to_owned(),
+        })
+    };
+    let exits_zero: Repair = || Ok(tm_ok());
+    for (case, repair, left) in [
+        ("cannot start", cannot_start, "could not run `"),
+        (
+            "exits non-zero",
+            exits_non_zero,
+            "exited with code 1 and left: ",
+        ),
+        ("exits 0, gap stays", exits_zero, "still reports: "),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let runner = FakeRunner::by_program(move |_, args| match args {
+            [.., "--repair"] => repair(),
+            ["validate"] => Ok(real_gap_validate()),
+            _ => Ok(tm_ok()),
+        });
+        let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+        let placed = placed_with_mpm(dir.path());
+        let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()))
+            .finish_deployment(&[], false, &clean_binaries);
+        let calls = runner.calls();
+        let repairs = calls
+            .iter()
+            .filter(|(_, a)| a.last().is_some_and(|arg| arg == "--repair"))
+            .count();
+        assert_eq!(repairs, 1, "{case}: {calls:?}");
+        assert!(
+            report.tm_repair.is_empty(),
+            "{case}: {:?}",
+            report.tm_repair
+        );
+        let exact = repair_command(&dir.path().join("tm"), dir.path());
+        let quoted = format!("`{exact}`");
+        let finding = report.tm_deployment.as_ref().expect("a finding");
+        for part in [
+            REAL_GAP,
+            left,
+            "no write was found",
+            "run `tm validate --repair`",
+            quoted.as_str(),
+        ] {
+            assert!(finding.detail.contains(part), "{case}: {part}: {finding:?}");
+        }
+        assert!(!finding.detail.contains("wrote outputStyle"), "{case}");
+        let lines = install_report::summary_lines(&report);
+        assert!(
+            lines.errors.iter().any(|l| l.contains(&exact)),
+            "{case}: {lines:?}"
+        );
+        assert_ne!(report.deployment.as_ref().map(|a| a.state), Some("clean"));
+        assert_eq!(report.exit_code(), 2, "{case}");
+    }
+}
+
+/// #12893: the printed repair keeps a path with a space and a quote one word.
+#[test]
+fn the_printed_repair_quotes_a_path_with_a_space_and_a_quote_12893() {
+    use crate::commands::agent_skill_step::repair_command;
     assert_eq!(
         repair_command(
             std::path::Path::new("/opt/my bin/tm"),
-            std::path::Path::new("/home/a'b")
+            std::path::Path::new("/home/alice/a'b dir")
         ),
-        r"'/opt/my bin/tm' validate --path '/home/a'\''b' --repair"
+        r"'/opt/my bin/tm' validate --path '/home/alice/a'\''b dir' --repair"
     );
 }
 
@@ -2111,8 +2271,14 @@ fn an_unchecked_tm_deployment_is_never_reported_clean_12488() {
     for (case, runner) in [("unrunnable", unrunnable), ("failed deploy", failed_deploy)] {
         let dir = tempfile::tempdir().expect("tempdir");
         let outcomes = vec![outcome("trusty-mpm", true, "installed")];
-        let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true)
-            .finish_deployment(&[], false, &clean_binaries);
+        let report = report_with_content(
+            outcomes,
+            &placed_with_mpm(dir.path()),
+            &runner,
+            true,
+            Some(dir.path()),
+        )
+        .finish_deployment(&[], false, &clean_binaries);
         let audit = report.deployment.as_ref().expect("the audit ran");
         assert_ne!(audit.state, "clean", "{case}: {audit:?}");
         assert_eq!(report.exit_code(), 2, "{case}");
@@ -2136,8 +2302,14 @@ fn a_fresh_home_tm_deployment_keeps_the_install_clean_12488() {
         })
     });
     let outcomes = vec![outcome("trusty-mpm", true, "installed")];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true)
-        .finish_deployment(&[], false, &clean_binaries);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    )
+    .finish_deployment(&[], false, &clean_binaries);
     assert_eq!(
         runner.calls().last(),
         Some(&(dir.path().join("tm"), vec!["validate".to_owned()])),

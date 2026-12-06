@@ -193,6 +193,10 @@ pub struct InstallReport {
     /// deploy; `None` when trusty-mpm was not placed or the check passed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tm_deployment: Option<crate::commands::deployment_record::DriftFinding>,
+    /// #12893: each settings file `tm validate --repair` wrote, read back from
+    /// disk; empty when no repair ran or it did not pass.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tm_repair: Vec<String>,
     /// #10607: what the machine holds against what install placed; `None` when
     /// `--no-verify` skipped the audit and the record was written.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -266,6 +270,7 @@ impl InstallReport {
             architect_setup: None,
             agents_skills: None,
             tm_deployment: None,
+            tm_repair: Vec::new(),
             deployment: None,
             signing: Vec::new(),
         }
@@ -853,16 +858,19 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
 /// steps finished, and its failure only adds to the report.
 /// What: [`InstallReport::build`] then [`InstallReport::with_content`] over
 /// [`crate::commands::content_step::run_content_steps`], then the deploy and
-/// tm's own deployment check (#12488).
+/// tm's own deployment check (#12488), with its repair run in `check_dir`
+/// (#12893).
 /// Test: `install_runs_content_update_after_tm_lands`,
 /// `a_failed_content_update_keeps_the_install_and_exits_non_zero`,
 /// `install_fails_when_content_is_older_than_a_placed_binary`,
-/// `install_deploys_agents_and_skills_after_tm_lands_12488`.
+/// `install_deploys_agents_and_skills_after_tm_lands_12488`,
+/// `a_deployment_gap_runs_the_repair_once_and_names_what_it_wrote_12893`.
 pub(super) fn report_with_content(
     outcomes: Vec<InstallOutcome>,
     placed: &[(String, std::path::PathBuf)],
     runner: &dyn CommandRunner,
     json: bool,
+    check_dir: Option<&std::path::Path>,
 ) -> InstallReport {
     // #10588: the update, then a check that the content serves each placed binary.
     let content = crate::commands::content_step::run_content_steps(placed, runner, json);
@@ -874,16 +882,20 @@ pub(super) fn report_with_content(
         json,
     );
     // #12488: then tm's own deployment check, the engine `tm doctor` runs.
-    let tm_deployment = crate::commands::agent_skill_step::check_tm_deployment(
+    let checked = crate::commands::agent_skill_step::check_tm_deployment(
         placed,
         deploy.as_ref(),
         runner,
         json,
+        check_dir,
     );
-    InstallReport::build(outcomes)
+    let mut report = InstallReport::build(outcomes)
         .with_content(content)
         .with_agents_skills(deploy)
-        .with_tm_deployment(tm_deployment)
+        .with_tm_deployment(checked.finding);
+    // #12893: what the repair wrote, read back from disk.
+    report.tm_repair = checked.wrote;
+    report
 }
 
 /// Shorten an install error to a single-line reason for the live checklist row.
