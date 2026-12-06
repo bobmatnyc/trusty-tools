@@ -387,7 +387,7 @@ describe('the site header stays one row', () => {
 				const label = `${width}px: ${JSON.stringify(header)}`;
 				expect(header.inlineNav, label).toBe(width >= 768);
 				expect(header.menu, label).toBe(width < 768);
-				if (header.inlineNav) expect(header.links, label).toBe(6);
+				if (header.inlineNav) expect(header.links, label).toBe(7);
 				expect(header.maxTop, `${label} — an item sits on a second row`).toBeLessThan(
 					header.minBottom
 				);
@@ -408,7 +408,15 @@ describe('the site header stays one row', () => {
 			const links = await page.$$eval('header details nav a', (anchors) =>
 				anchors.filter((a) => a.getBoundingClientRect().width > 0).map((a) => a.textContent?.trim())
 			);
-			expect(links).toEqual(['Home', 'Docs', 'Roadmap', "What's new", 'From claude-mpm', 'GitHub']);
+			expect(links).toEqual([
+				'Home',
+				'Docs',
+				'Learn',
+				'Roadmap',
+				"What's new",
+				'From claude-mpm',
+				'GitHub'
+			]);
 		} finally {
 			await page.close();
 		}
