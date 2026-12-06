@@ -463,7 +463,8 @@ async fn a_failed_change_call_is_read_back_and_reported_as_possibly_changed() {
         ignore_writes: true,
         ..OwnerCalendar::holding(owner_event())
     });
-    let rig = rig(fake.clone());
+    // #12453: the local `rig` above shadows the builder fn; name it by path.
+    let rig = self::rig(fake.clone());
     let id = id_of(&draft(&rig, move_args()).await);
     let text = error_text(&say(&rig.tool, Some("yes"), with_id(move_args(), &id)).await);
     assert!(

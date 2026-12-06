@@ -73,9 +73,7 @@ pub fn file_id(raw: &str, kind: FileKind) -> Result<String, String> {
         let rest = raw
             .strip_prefix(kind.url_prefix())
             .ok_or_else(|| format!("`file` is not a {} URL", kind.noun()))?;
-        rest.split(|c: char| matches!(c, '/' | '?' | '#'))
-            .next()
-            .unwrap_or_default()
+        rest.split(['/', '?', '#']).next().unwrap_or_default()
     } else {
         raw
     };
