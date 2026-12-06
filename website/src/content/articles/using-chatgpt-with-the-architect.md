@@ -1,15 +1,29 @@
 ---
 title: "Using ChatGPT with the Architect"
 slug: using-chatgpt-with-the-architect
-summary: "Connect a local Codex chat to your running Architect. See what needs your decision, ask a project question, and pick up the reply in the same conversation."
+summary: "Use ChatGPT as a personal assistant for your projects. Get a briefing before a meeting or talk through a decision with the Architect while you walk."
 kind: how-to
 status: ready
 author: Bob
 ---
 
-Suppose you're reviewing a release in Codex. A test has failed, and you want to know whether another project is already fixing it. The Architect supervises those project sessions. With the Architect Communication plugin, you can ask from the chat where you have the test result. The Architect gets the evidence, and its answer comes back to that conversation.
+I want to be able to ask two questions in one breath: “How much time do I have before my next meeting, and what does the Architect need from me?” My calendar knows the first answer. The Architect knows the second. Connecting the Architect to ChatGPT lets me use the personal assistant I already talk to for both.
 
-This guide uses **Codex on the computer running your Architect**. The plugin connects over local MCP (Model Context Protocol). The ChatGPT website and mobile app cannot load this local plugin. The connection to the Architect stays on your machine. Any status or reply you bring into the chat becomes part of that chat’s context.
+## Get a briefing that fits your day
+
+Give ChatGPT a time budget and a reason for asking. If your calendar is connected in the same chat, try:
+
+> Check my calendar and ask the Architect what’s waiting on me. Which decision can I settle before my next call? Leave me five minutes to prepare.
+
+The calendar supplies the window. The Architect supplies the open questions and which projects they affect. ChatGPT can put those together and explain why one decision deserves the time. You can also give it the constraint yourself: “I have ten minutes before I leave. Which question would unblock someone today?” The plugin supplies the project context. Calendar access comes from the connection you choose in ChatGPT.
+
+## Talk to the Architect on a walk or a drive
+
+Sometimes I want a conversation I can have with my hands full. On a walk, I might ask, “What’s the one thing waiting on me?” After hearing the answer, I can interrupt: “Hang on. What happens if we wait until tomorrow?” Then: “Ask the Architect who that would hold up. Read me the reply when you get it.” That last turn matters. I can change my question as I learn something, and the Architect can answer back.
+
+Start on the computer running the Architect. After installing the plugin below, open a local Codex chat in the ChatGPT desktop app, select Voice, and ask it to read the Architect’s current status aloud. For use away from the desk, pair your phone with the host and open that desktop chat from the mobile app’s **Remote** tab. Leave the host awake, online and running Codex. Before heading out, check that your selected chat offers Voice and can both fetch a fresh Architect reply and speak it back. Mobile Remote access and desktop Voice are documented separately; availability of that full hands-free path depends on your client. For a drive, set it up while parked and leave anything that needs an on-screen approval until you stop. [ChatGPT Work and Codex](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex) · [ChatGPT Voice](https://help.openai.com/en/articles/20001274-chatgpt-voice)
+
+The plugin runs on the host and talks to the Architect over local MCP (Model Context Protocol). The phone doesn’t need the ZIP or a public Architect endpoint. Any status or reply you bring into the conversation becomes part of that chat’s context.
 
 ## Install the plugin
 
@@ -30,7 +44,7 @@ A working connection returns a status digest from the Architect’s intent ledge
 
 ## Use it during a project
 
-Say you have the failing test open. Ask Codex:
+Say you have a failing test open. Ask Codex:
 
 > Ask the Architect whether anyone already owns this test failure. Include the test name and the error from this chat. Check for its reply.
 
