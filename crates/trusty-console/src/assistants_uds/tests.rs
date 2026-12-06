@@ -56,6 +56,7 @@ const HOME: &str = "trusty-assistants/src/assistants/home.rs";
 const INSTANCE: &str = "trusty-assistants/src/assistants/instance.rs";
 const HEALTH: &str = "trusty-agents-common/src/health.rs";
 const ASK_CONFIG: &str = "trusty-assistants/src/ask/config.rs";
+const SAVE_MARKDOWN: &str = "trusty-assistants/src/ask/save_markdown.rs";
 
 #[test]
 fn the_mirrored_constants_match_the_source() {
@@ -71,6 +72,19 @@ fn the_mirrored_constants_match_the_source() {
     declares(
         DAEMON,
         "pub fn request_protocol(kind: Option<AskKind>) -> u32 {\n    if kind.is_some() {\n        PROTOCOL_VERSION\n    } else {\n        MIN_PROTOCOL_VERSION\n    }\n}",
+    );
+    // #12832 Dc4: a files session goes at version 4, under ta's thread-id rule.
+    declares(
+        DAEMON,
+        &format!("pub const FILES_PROTOCOL_VERSION: u32 = {FILES_PROTOCOL_VERSION};"),
+    );
+    declares(
+        SAVE_MARKDOWN,
+        "let hex = raw.strip_prefix(\"thr_\").unwrap_or_default();\n        if hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {",
+    );
+    declares(
+        SAVE_MARKDOWN,
+        "#[serde(try_from = \"String\", into = \"String\")]\npub struct FilesSession(String);",
     );
     declares(
         HOME,
@@ -159,12 +173,14 @@ fn the_wire_structs_match_the_source() {
         struct_fields(&path, &text, "AskRequest"),
         // #12633: #12624 added `usage_log`; #12453 added `kind`.
         // #12453 M23: `thread`, sent at protocol 3; the console sends none.
+        // #12832 Dc4: `files_session`, sent at protocol 4; mirrored.
         [
             "protocol: u32",
             "question: String",
             "usage_log: Option<PathBuf>",
             "kind: Option<AskKind>",
-            "thread: Option<ThreadRef>"
+            "thread: Option<ThreadRef>",
+            "files_session: Option<FilesSession>"
         ]
     );
     // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.
@@ -187,8 +203,24 @@ fn the_wire_structs_match_the_source() {
     }
     assert_eq!(
         struct_fields(&path, &text, "AskReply"),
-        ["protocol: u32", "daemon_pid: u32", "outcome: ReplyOutcome"]
+        [
+            "protocol: u32",
+            "daemon_pid: u32",
+            "outcome: ReplyOutcome",
+            "files: Vec<String>"
+        ]
     );
+    // #12832 Dc4: both new fields are omitted when empty, both ways.
+    for field in [
+        "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub files_session: Option<FilesSession>,",
+        "#[serde(default, skip_serializing_if = \"Vec::is_empty\")]\n    pub files: Vec<String>,",
+    ] {
+        assert!(
+            text.contains(field),
+            "`{field}` is not in {}",
+            path.display()
+        );
+    }
     for needle in [
         "#[serde(tag = \"outcome\", rename_all = \"snake_case\")]\npub enum ReplyOutcome {",
         "Answer { answer: String },",
@@ -228,6 +260,7 @@ fn the_wire_shapes_are_pinned() {
         question: "q".into(),
         usage_log: None,
         kind: None,
+        files_session: None,
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
@@ -237,6 +270,7 @@ fn the_wire_shapes_are_pinned() {
         protocol: 1,
         daemon_pid: 7,
         outcome: ReplyOutcome::Answer { answer: "a".into() },
+        files: vec![],
     };
     assert_eq!(
         serde_json::to_value(&answer).expect("ser"),
@@ -274,6 +308,7 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         question: "q".into(),
         usage_log: None,
         kind: None,
+        files_session: None,
     };
     let line = serde_json::to_string(&req).expect("ser");
     assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);
@@ -288,6 +323,45 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         serde_json::from_value(json!({"protocol": 2, "question": "q", "kind": "brief"}))
             .expect("de");
     assert_eq!(brief.kind, Some(AskKind::Brief));
+}
+
+/// #12832 Dc4: a thread id rides at version 4 as `files_session`; anything
+/// else is refused before it reaches the wire; a reply's files parse.
+#[test]
+fn a_files_session_goes_at_version_4_and_a_bad_one_is_refused() {
+    let session = FilesSession::parse("thr_0123456789abcdef").expect("a thread id");
+    assert_eq!(sent_protocol(None), 1);
+    assert_eq!(sent_protocol(Some(&session)), 4);
+    let req = AskRequest {
+        protocol: sent_protocol(Some(&session)),
+        question: "q".into(),
+        usage_log: None,
+        kind: None,
+        files_session: Some(session),
+    };
+    let wire = json!({"protocol": 4, "question": "q", "files_session": "thr_0123456789abcdef"});
+    assert_eq!(serde_json::to_value(&req).expect("ser"), wire);
+    assert_eq!(serde_json::from_value::<AskRequest>(wire).expect("de"), req);
+    for bad in [
+        "",
+        "thr_",
+        "thr_0123456789ABCDEF",
+        "thr_0123456789abcde",
+        "thr_0123456789abcdef0",
+        "ta-ask:izzie",
+        "thr_../../etc/passw",
+        "x_0123456789abcdef",
+    ] {
+        assert!(FilesSession::parse(bad).is_err(), "{bad}");
+        let line = json!({"protocol": 4, "question": "q", "files_session": bad});
+        assert!(serde_json::from_value::<AskRequest>(line).is_err(), "{bad}");
+    }
+    let reply: AskReply = serde_json::from_value(json!({
+        "protocol": 4, "daemon_pid": 7, "outcome": "answer", "answer": "a",
+        "files": ["article.md", "teaser.md"]
+    }))
+    .expect("de");
+    assert_eq!(reply.files, ["article.md", "teaser.md"]);
 }
 
 #[test]
