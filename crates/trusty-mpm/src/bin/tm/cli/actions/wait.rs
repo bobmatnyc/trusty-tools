@@ -113,7 +113,10 @@ pub(crate) struct WaitArgs {
     /// Seconds ONE call may block before it returns `pending` (exit 75) with
     /// budget left: not a timeout and not a failure (default 100, clamped to
     /// 5..=500 to stay under the harness ceiling). Re-run to keep waiting.
+    /// 0 means no slice: block to the deadline; for run_in_background calls
+    /// only.
     // #10339: keep the default; the pending line explains the slice.
+    // #12607: 0 is the opt-in no-slice mode.
     #[arg(long, default_value_t = 100)]
     pub(crate) slice: u64,
 
