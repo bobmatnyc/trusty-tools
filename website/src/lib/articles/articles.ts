@@ -7,7 +7,8 @@
  * What: pure functions over already-read sources: `buildArticleSite` parses
  * every file, drops drafts unless `preview`, renders each body, resolves the
  * hero/video/poster through the media map, and sorts newest first.
- * `homeSections` groups the result for the home page. No filesystem access
+ * `homeSections` groups the result for the home page, tutorials excluded;
+ * `tutorialList` is the `/tutorials` page's list. No filesystem access
  * here; `source.ts` supplies the files.
  *
  * Test: `articles.test.ts`; the real corpus in `articles.corpus.test.ts`.
@@ -29,7 +30,9 @@ export const DELIVERY_ORDER: readonly string[] = [
 	'trusty-summarizer',
 	'trusty-browser',
 	'trusty-code',
-	'trusty-assistants'
+	'trusty-assistants',
+	'install-trusty-tools',
+	'set-up-a-project'
 ];
 
 export interface ArticleSource {
@@ -131,10 +134,14 @@ export interface HomeSections {
 	guides: Article[];
 }
 
-/** Groups an already-sorted list for the home page; every article lands once. */
+/**
+ * Groups an already-sorted list for the home page; every article lands once.
+ * Tutorials land nowhere: they are listed on `/tutorials` instead.
+ */
 export function homeSections(articles: Article[]): HomeSections {
-	const lead = articles.find((article) => article.kind === 'feature');
-	const rest = articles.filter((article) => article !== lead);
+	const newsletter = articles.filter((article) => article.kind !== 'tutorial');
+	const lead = newsletter.find((article) => article.kind === 'feature');
+	const rest = newsletter.filter((article) => article !== lead);
 	return {
 		lead,
 		coming: rest.filter((article) => article.coming),
@@ -142,6 +149,14 @@ export function homeSections(articles: Article[]): HomeSections {
 		howTos: rest.filter((article) => article.kind === 'how-to' && !article.coming),
 		guides: rest.filter((article) => article.kind === 'guide' && !article.coming)
 	};
+}
+
+/** The `kind: tutorial` articles by `order`, unordered ones last, ties by slug. */
+export function tutorialList(articles: Article[]): Article[] {
+	const at = (article: Article) => article.order ?? Number.POSITIVE_INFINITY;
+	return articles
+		.filter((article) => article.kind === 'tutorial')
+		.sort((a, b) => at(a) - at(b) || a.slug.localeCompare(b.slug));
 }
 
 /** `2026-12-05` → `5 December 2026`, fixed to UTC so the build host's zone never shifts it. */

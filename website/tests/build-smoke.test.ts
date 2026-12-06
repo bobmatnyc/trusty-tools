@@ -189,14 +189,15 @@ beforeAll(() => {
  * `VERCEL_ENV`, so it is a preview build and every draft renders
  * (`$lib/articles/articles` showDrafts).
  */
-function articlePages(): { name: string; status: string }[] {
+function articlePages(): { name: string; status: string; kind: string }[] {
 	const dir = path.join(WEBSITE_ROOT, 'src/content/articles');
 	return readdirSync(dir)
 		.filter((file) => file.endsWith('.md'))
 		.map((file) => {
 			const { fields } = splitFrontMatter(readFileSync(path.join(dir, file), 'utf8'), file);
 			const slug = file.replace(/\.md$/, '');
-			return { name: `articles/${slug}.html`, status: parseArticleMeta(fields, file, slug).status };
+			const { status, kind } = parseArticleMeta(fields, file, slug);
+			return { name: `articles/${slug}.html`, status, kind };
 		});
 }
 
@@ -693,11 +694,12 @@ describe('production build', () => {
 		expect(pages.map((page) => page.name).sort()).toEqual(
 			DELIVERY_ORDER.map((slug) => `articles/${slug}.html`).sort()
 		);
-		for (const { name, status } of pages) {
+		for (const { name, status, kind } of pages) {
 			const html = readFileSync(path.join(STATIC, name), 'utf8');
 			expect((html.match(/<h1\b/g) ?? []).length, name).toBe(1);
 			expect(html, name).toContain('class="doc-prose article-prose');
-			expect(html, name).toContain('href="/#articles"');
+			// A tutorial links back to its own list, not the home page.
+			expect(html, name).toContain(kind === 'tutorial' ? 'href="/tutorials"' : 'href="/#articles"');
 			if (status === 'draft') {
 				expect(html, name).toContain('<meta name="robots" content="noindex"');
 			} else {

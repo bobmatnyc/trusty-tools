@@ -12,7 +12,8 @@
 	const KIND_LABEL: Record<Article['kind'], string> = {
 		feature: 'Feature',
 		'how-to': 'How-to',
-		guide: 'Guide'
+		guide: 'Guide',
+		tutorial: 'Tutorial'
 	};
 </script>
 
