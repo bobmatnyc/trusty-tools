@@ -14,7 +14,8 @@
 //! Module map: `http` (framing), `ctx` (`_send`/`_err`), `route` (the
 //! dispatch table), `api` (the store API), `docs` (files, doc reader, media
 //! files), `live` (the harness and fleet routes over `dashboard::harness`),
-//! `page` (shim, rev, nav), `guard`, `gzip`, `url`, the caches and `events`.
+//! `page` (shim, rev, nav), `guard`, `gzip`, `url`, the caches and `events`;
+//! `annotate` is the items list's reader cost (#12717).
 //! Known gaps: the SSE stream `GET /api/events` is not served (it answers
 //! 404 `no such path`; the [`Broker`] stays for the slice that serves it),
 //! and the brief listing (`list_briefs`), the project allowlist reader
@@ -23,6 +24,7 @@
 //! Test: `tests/dashboard_serve_parity.rs` (goldens from the frozen Python),
 //! `src/dashboard/serve/tests.rs`.
 
+pub mod annotate; // #12717: the items annotate cost (step 2)
 mod api;
 mod ctx;
 // #12302: the cache's reader is the W4b viz view (#12299), behind the seam.
