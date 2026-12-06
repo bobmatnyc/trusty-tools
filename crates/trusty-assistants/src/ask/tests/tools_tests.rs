@@ -323,8 +323,9 @@ async fn propose_handoff_to_the_architect_needs_no_project_dir() {
     assert_eq!(proposals["a-1"].decision, None);
 }
 
-/// Why: #12453 M22 item 4 — the assistant says it handed off and did not do
-/// the work, coding requests go to the Architect, and the shipped templates
+/// Why: #12453 M22 item 4 — the assistant says it did not do the work
+/// (#12832: the request is proposed, awaiting approval, not handed off),
+/// coding requests go to the Architect, and the shipped templates
 /// still say the assistant is not a coder.
 /// Test: itself.
 #[test]
@@ -332,10 +333,13 @@ fn the_system_prompt_says_a_handoff_is_not_doing_the_work() {
     let tmp = tempfile::tempdir().unwrap();
     let prompt = crate::ask::system_prompt(&instance(&tmp), "be brief");
     assert!(prompt.contains("target `architect`"), "{prompt}");
+    // #12832: proposed and awaiting approval, never "handed off".
     assert!(
-        prompt.contains("handed the request off and did not do the work yourself"),
+        prompt.contains("proposed and awaiting their approval"),
         "{prompt}"
     );
+    assert!(prompt.contains("did not do the work yourself"), "{prompt}");
+    assert!(!prompt.contains("you handed the request off"), "{prompt}");
     for template in [
         include_str!("../../assistants/templates/cto.md"),
         include_str!("../../assistants/templates/personal.md"),

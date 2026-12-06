@@ -6,8 +6,9 @@ accept or undo the reply, settle a conflict, and see another app's edit on
 return to the window. Only a real browser runs that script end to end.
 What: an in-process mock server with one temp ``--doc-root``; a test-only
 handler also serves ``/probe.html`` from the same origin, which loads
-``/docs?root=0&path=notes/plan.md`` in an iframe and drives it through the
-DOM. Steps: edit block 3 and save; open block 1 and press Esc; open block 4,
+``/docs?file=<absolute path of notes/plan.md>`` in an iframe (#12832: the
+editor link an assistant gives, located through ``/api/docs/locate``) and
+drives it through the DOM. Steps: edit block 3 and save; open block 1 and press Esc; open block 4,
 change it on disk through the write route (a stand-in for another app),
 then save, see the conflict panel and keep the typed text; ask on block 5,
 accept the before/after diff, then undo it; change block 0 through the
@@ -22,12 +23,14 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -41,7 +44,7 @@ from test_longform import DOC  # noqa: E402
 server.ChatHandler.log_message = lambda *_args: None
 
 PROBE = r"""<!doctype html><html><body>
-<iframe id="f" style="width:1000px;height:900px;border:0" src="/docs?root=0&path=notes/plan.md"></iframe>
+<iframe id="f" style="width:1000px;height:900px;border:0" src="@SRC@"></iframe>
 <pre id="out"></pre>
 <script>
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -102,9 +105,12 @@ addEventListener("load", async () => {
 
 
 class ProbeHandler(server.ChatHandler):
+    src = ""  # the iframe's document URL, set per run
+
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/probe.html":
-            self._send_bytes(200, PROBE.encode("utf-8"), "text/html; charset=utf-8")
+            page = PROBE.replace("@SRC@", html.escape(self.src))
+            self._send_bytes(200, page.encode("utf-8"), "text/html; charset=utf-8")
             return
         super().do_GET()
 
@@ -124,6 +130,8 @@ class DocumentViewBrowserTests(unittest.TestCase):
         doc.write_bytes(DOC + b"\nFourth paragraph.\n")
         srv = server.make_server(port=0, delay=0.0, run_dir=base / "run")
         srv.RequestHandlerClass = ProbeHandler
+        # #12832: open the document as an assistant's editor link names it, by absolute path.
+        ProbeHandler.src = "/docs?file=" + urllib.parse.quote(os.path.realpath(doc), safe="/-._~")
         srv.doc_roots = doc_roots.DocRoots([base / "root"])
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         cls.addClassCleanup(srv.server_close)

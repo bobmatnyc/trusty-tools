@@ -315,7 +315,8 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   holds the state, mode, connection, build label, documents link,
   instructions, project, the brief and drawer buttons, pending files and
   the status line. An answer is unframed, full column width, 17 px: blank
-  lines split paragraphs, `**bold**` is bold, and a bare http(s) URL is a
+  lines split paragraphs, `**bold**` is bold, and a bare http(s) URL, or an
+  editor link `/docs?file=<path>` at a word start (#12832), is a
   new-tab link; anything else stays literal text (DOM only, no HTML
   strings). Under each answer: copy (browser clipboard, no request),
   branch, clip, then the time. The owner's message is a grey pill.
@@ -569,7 +570,8 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /api/docs/roots` | `{"roots": [{"id", "name"}]}`; empty without `--doc-root`. Not per assistant |
 | `GET /api/docs/list?root=<id>&path=<rel>` | `{"root", "path", "entries": [{"name", "dir", "size"}]}`, folders first, no dotfiles; 400 or 403 on a refusal (see "Document roots") |
 | `GET /api/docs/read?root=<id>&path=<rel>` | the file's bytes; 413 over 5 MB; 400 or 403 on a refusal |
-| `GET /docs` | the document view (`static/docs.html`) |
+| `GET /api/docs/locate?file=<absolute path>` | `{"root", "path"}` for a file whose realpath is inside a root, checked by the same guard; 400 for a path that is not absolute, 403 for a hidden name, 404 for a path under no root or no file (#12832) |
+| `GET /docs` | the document view (`static/docs.html`); `?root=<id>&path=<rel>` opens a file, and `?file=<absolute path>` opens one through `locate`, the editor link an assistant's reply gives (#12832) |
 | `GET /api/docs/blocks?root=<id>&path=<rel>` | `{"root", "path", "name", "file_hash", "blocks": [{"index", "kind", "start_line", "end_line", "hash", "text"}]}`; `.md` only |
 | `GET /api/docs/recent` | `{"recent": [{"root", "path"}], "writer"}` |
 | `POST /api/docs/create` `{root, folder, name}` | `{"root", "path"}`; 409 when the file exists |
