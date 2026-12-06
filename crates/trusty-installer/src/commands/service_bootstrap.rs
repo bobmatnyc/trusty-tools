@@ -312,8 +312,11 @@ pub trait ServiceEnv {
     /// #12849: clear launchd's disabled override for the member's label
     /// (`launchctl enable gui/<uid>/<label>`). A disabled label is not loaded
     /// at login and `launchctl bootstrap` refuses it. `Err` carries launchctl's
-    /// stderr. No default: a fake must never reach the real `launchctl`.
-    fn enable(&self, binary: &str) -> anyhow::Result<()>;
+    /// stderr. The default returns `Err` and runs nothing, so an implementor
+    /// that does not override it never reaches the real `launchctl`.
+    fn enable(&self, binary: &str) -> anyhow::Result<()> {
+        anyhow::bail!("ServiceEnv::enable is not implemented for this environment ({binary})")
+    }
     /// #4470: may this member be bootstrapped, or does a process launchd does
     /// not supervise already hold its port? `Err` carries the operator-facing
     /// refusal.

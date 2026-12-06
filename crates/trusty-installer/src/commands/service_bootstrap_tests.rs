@@ -1114,3 +1114,51 @@ fn release_skew_message_without_a_version() {
         "no doubled space where the version went: {msg}"
     );
 }
+
+/// #12849: a [`ServiceEnv`] that overrides every required method but not
+/// `enable`, so it runs the trait's default body.
+struct NoEnableEnv(FakeServiceEnv);
+
+impl ServiceEnv for NoEnableEnv {
+    fn plist_present(&self, binary: &str) -> bool {
+        self.0.plist_present(binary)
+    }
+    fn run_service_install(
+        &self,
+        binary: &str,
+        exe_path: Option<&std::path::Path>,
+    ) -> anyhow::Result<()> {
+        self.0.run_service_install(binary, exe_path)
+    }
+    fn is_loaded(&self, binary: &str) -> bool {
+        self.0.is_loaded(binary)
+    }
+    fn bootstrap_fallback(&self, binary: &str) -> anyhow::Result<()> {
+        self.0.bootstrap_fallback(binary)
+    }
+    fn port_guard(&self, binary: &str) -> Result<(), String> {
+        self.0.port_guard(binary)
+    }
+    fn evict_retired(&self, binary: &str) -> Vec<LabelEviction> {
+        self.0.evict_retired(binary)
+    }
+}
+
+/// Why: #12849 added `enable` to the public `ServiceEnv` trait; a default body
+/// keeps an external implementor compiling (SemVer).
+/// What: an implementor that does not override `enable` gets `Err` naming the
+/// method, and the default touches no other seam method.
+#[test]
+fn service_env_enable_default_errs_naming_the_method() {
+    let env = NoEnableEnv(FakeServiceEnv::new(false, false));
+    let err = env
+        .enable("trusty-console")
+        .expect_err("the default `enable` must never return Ok");
+    assert!(
+        err.to_string().contains("ServiceEnv::enable"),
+        "error must name the method: {err}"
+    );
+    assert!(env.0.installed.borrow().is_empty());
+    assert!(env.0.fallback_calls.borrow().is_empty());
+    assert!(env.0.evicted.borrow().is_empty());
+}
