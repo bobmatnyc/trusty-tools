@@ -4,11 +4,11 @@
 //! Why: the owner's goal — "an assistant lists, creates, changes and deletes
 //! events on its own calendar". A write to the assistant's own calendar needs
 //! no approval, so the tool must make "own" a fact, not a request: the
-//! account and the calendar come from the assistant's accounts row, never
+//! account and the calendar come from the assistant's `[gworkspace]` config, never
 //! from the model.
 //! What: [`CalendarTool`] resolves the bound account
 //! ([`super::gw_backend::AccountSource`]), validates every argument, then
-//! makes one backend call on [`AccountEntry::own_calendar`]. `update` and
+//! makes one backend call on [`BoundAccount::own_calendar`]. `update` and
 //! `delete` first read the event and act only when the bound account
 //! organizes it ([`super::gw_backend::own_event`]). An argument naming an
 //! account or a calendar is refused before anything else.
@@ -23,11 +23,10 @@ use serde_json::{Map, Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::gw_backend::{
-    AccountSource, BackendError, CalendarBackend, LiveCalendar, account_refusal, backend_refusal,
-    own_event,
+    AccountSource, BackendError, BoundAccount, CalendarBackend, LiveCalendar, account_refusal,
+    backend_refusal, own_event,
 };
 use crate::assistants::AssistantHome;
-use crate::channels::accounts::AccountEntry;
 
 /// The tool's registered name.
 pub const CALENDAR_TOOL_NAME: &str = "own_calendar";
@@ -47,7 +46,7 @@ const MAX_LIST_DAYS: i64 = 92;
 /// `propose_handoff` are registered.
 /// Test: `register_calendar_adds_exactly_the_named_tools`.
 pub fn register_calendar(registry: &mut ToolRegistry, home: &AssistantHome) {
-    // #12453: the account is resolved per call from `home`'s own channels file.
+    // #12453: the account is resolved per call from `home`'s own config.toml.
     registry.register(Arc::new(CalendarTool::new(
         AccountSource::for_home(home),
         Arc::new(LiveCalendar),
@@ -258,7 +257,7 @@ impl CalendarTool {
     /// Run one validated request as `account` on its own calendar.
     async fn run(
         &self,
-        account: &AccountEntry,
+        account: &BoundAccount,
         request: CalendarRequest,
     ) -> Result<Value, BackendError> {
         let who = account.identity.as_str();

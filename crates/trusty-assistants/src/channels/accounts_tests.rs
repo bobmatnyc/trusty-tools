@@ -8,6 +8,9 @@
 //! Test: this module IS the test.
 
 use super::*;
+use crate::ask::bound_account::forced_account;
+use crate::assistants::{AssistantHome, AssistantInstanceId};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A probe with one fixed answer that counts every lookup.
@@ -40,8 +43,6 @@ fn slack(identity: &str) -> AccountEntry {
         provider: "slack".into(),
         identity: identity.into(),
         credential_ref: Some(format!("slack/{identity}")),
-        calendar: None,
-        task_list: None,
     }
 }
 
@@ -50,8 +51,6 @@ fn gworkspace(identity: &str) -> AccountEntry {
         provider: "gworkspace".into(),
         identity: identity.into(),
         credential_ref: None,
-        calendar: None,
-        task_list: None,
     }
 }
 
@@ -587,187 +586,234 @@ fn the_host_probe_never_reads_a_failed_store_as_signed_in() {
     );
 }
 
-fn with_calendar(entry: AccountEntry, own: Option<&str>, owner: Option<&str>) -> AccountEntry {
-    AccountEntry {
-        calendar: Some(CalendarSettings {
-            own: own.map(Into::into),
-            owner: owner.map(Into::into),
-        }),
-        ..entry
+// #12453: the gworkspace tool binding lives in the assistant's config.toml.
+
+/// The home of assistant `name` under `root`, with `config` as config.toml.
+fn home_with(root: &Path, name: &str, config: Option<&str>) -> AssistantHome {
+    let home = AssistantHome::under(root, AssistantInstanceId::new(name).expect("id"));
+    std::fs::create_dir_all(home.path()).expect("home dir");
+    if let Some(config) = config {
+        std::fs::write(home.config_path(), config).expect("config.toml");
     }
+    home
 }
 
-/// #12453 A: the one gworkspace row, signed in, is THE bound account.
+fn bound_config(account: &str) -> String {
+    format!("id = \"alpha\"\n\n[gworkspace]\naccount = \"{account}\"\n")
+}
+
+/// #12453: the `[gworkspace] account` profile, signed in, is the account,
+/// and it comes through `forced_account`.
 #[test]
-fn the_bound_account_is_the_one_row_for_the_provider() {
-    let probe = FakeProbe::new(Ok(true));
-    let rows = [slack("alpha-team"), gworkspace("alpha-mail")];
+fn a_config_account_resolves_through_forced_account() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let home = home_with(root.path(), "alpha", Some(&bound_config(" alpha-mail ")));
+    let probe = Arc::new(FakeProbe::new(Ok(true)));
+    let binding = ConfigAccountBinding::with_probe(&home, probe.clone());
+    assert_eq!(binding.assistant(), "alpha");
     assert_eq!(
-        bound_in(Some(&rows[..]), "gworkspace", &probe),
-        Ok(gworkspace("alpha-mail"))
+        forced_account(&binding, "alpha", "gworkspace"),
+        Ok("alpha-mail".to_string())
     );
     assert_eq!(probe.calls(), 1);
 }
 
-/// #12453 A, fail-closed: no row, several rows or no table refuse, unprobed.
+/// #12453, fail-closed: unset, blank, unreadable, malformed, not signed in
+/// and an unreadable store each refuse with their cause; no fallback.
 #[test]
-fn no_row_or_several_rows_for_the_provider_refuse_unprobed() {
-    let probe = FakeProbe::new(Ok(true));
-    let none = [slack("alpha-team")];
+fn an_unbound_or_signed_out_config_account_refuses() {
+    let unbound = |assistant: &str| BindingError::NoBinding {
+        assistant: assistant.into(),
+        provider: "gworkspace".into(),
+    };
+    let cases: [(Option<&str>, Result<bool, &'static str>, &str); 7] = [
+        (None, Ok(true), "no gworkspace account bound"),
+        (
+            Some("id = \"alpha\"\n"),
+            Ok(true),
+            "no gworkspace account bound",
+        ),
+        (
+            Some("[gworkspace]\ncalendar = \"primary\"\n"),
+            Ok(true),
+            "no gworkspace account bound",
+        ),
+        (
+            Some("[gworkspace]\naccount = \"  \"\n"),
+            Ok(true),
+            "empty account",
+        ),
+        (Some("[gworkspace\n"), Ok(true), "config.toml is malformed"),
+        (
+            Some("[gworkspace]\naccount = \"alpha-mail\"\n"),
+            Ok(false),
+            "sign-in needed",
+        ),
+        (
+            Some("[gworkspace]\naccount = \"alpha-mail\"\n"),
+            Err("the account store could not be read"),
+            "the account store could not be read",
+        ),
+    ];
+    for (config, answer, cause) in cases {
+        let root = tempfile::tempdir().expect("tempdir");
+        let home = home_with(root.path(), "alpha", config);
+        let probe = Arc::new(FakeProbe::new(answer));
+        let binding = ConfigAccountBinding::with_probe(&home, probe.clone());
+        let refused = forced_account(&binding, "alpha", "gworkspace").expect_err("refused");
+        assert!(refused.to_string().contains(cause), "{config:?}: {refused}");
+        if cause.starts_with("no gworkspace") {
+            assert_eq!(refused, unbound("alpha"));
+            assert_eq!(probe.calls(), 0, "an unbound home reads no store");
+        }
+    }
+    let root = tempfile::tempdir().expect("tempdir");
+    let home = home_with(root.path(), "alpha", None);
+    std::fs::create_dir(home.config_path()).expect("a directory where config.toml belongs");
+    let binding = ConfigAccountBinding::with_probe(&home, Arc::new(FakeProbe::new(Ok(true))));
+    let refused = forced_account(&binding, "alpha", "gworkspace").expect_err("refused");
+    assert!(
+        refused.to_string().contains("could not be read"),
+        "{refused}"
+    );
+}
+
+/// #12453, fail-closed: a home answers only for its own assistant and only
+/// for gworkspace, before any store is read.
+#[test]
+fn another_assistant_or_provider_is_refused() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let home = home_with(root.path(), "alpha", Some(&bound_config("alpha-mail")));
+    let probe = Arc::new(FakeProbe::new(Ok(true)));
+    let binding = ConfigAccountBinding::with_probe(&home, probe.clone());
     assert_eq!(
-        bound_in(Some(&none[..]), "gworkspace", &probe),
-        Err(AccountError::NoAccountForProvider {
+        binding.resolve("beta", "gworkspace"),
+        Err(BindingError::NoBinding {
+            assistant: "beta".into(),
             provider: "gworkspace".into()
         })
     );
-    let several = [gworkspace("alpha-mail"), gworkspace("alpha-other")];
     assert_eq!(
-        bound_in(Some(&several[..]), "gworkspace", &probe),
-        Err(AccountError::SeveralAccountsForProvider {
+        forced_account(&binding, "alpha", "slack"),
+        Err(BindingError::NoBinding {
+            assistant: "alpha".into(),
+            provider: "slack".into()
+        })
+    );
+    assert_eq!(probe.calls(), 0);
+}
+
+/// #12453: a gworkspace row in the channels accounts table binds no tool
+/// account; only `config.toml` does.
+#[test]
+fn the_channels_accounts_table_is_ignored_for_tool_binding() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let home = home_with(root.path(), "alpha", Some("id = \"alpha\"\n"));
+    let row = r#"{"bindings":[],"accounts":[{"provider":"gworkspace","identity":"alpha-mail"}]}"#;
+    std::fs::create_dir_all(home.agents_dir()).expect("agents dir");
+    for dir in [home.path().to_path_buf(), home.agents_dir()] {
+        std::fs::write(dir.join("alpha.toml"), "[agent]\nname='alpha'\n").expect("manifest");
+        std::fs::write(dir.join("alpha.channels.json"), row).expect("channels");
+    }
+    let probe = Arc::new(FakeProbe::new(Ok(true)));
+    let binding = ConfigAccountBinding::with_probe(&home, probe.clone());
+    assert_eq!(
+        forced_account(&binding, "alpha", "gworkspace"),
+        Err(BindingError::NoBinding {
+            assistant: "alpha".into(),
             provider: "gworkspace".into()
         })
     );
-    assert_eq!(
-        bound_in(None, "gworkspace", &probe),
-        Err(AccountError::NoAccountsTable)
-    );
-    assert_eq!(
-        probe.calls(),
-        0,
-        "a refused account must not reach any store"
-    );
-}
-
-/// #12453 A, fail-closed: not signed in and a failed lookup both refuse.
-#[test]
-fn the_bound_account_refuses_when_not_signed_in_or_unavailable() {
-    let rows = [gworkspace("alpha-mail")];
-    let out = FakeProbe::new(Ok(false));
-    assert!(matches!(
-        bound_in(Some(&rows[..]), "gworkspace", &out),
-        Err(AccountError::SignInNeeded { .. })
-    ));
-    let down = FakeProbe::new(Err("the account store could not be read"));
-    assert!(matches!(
-        bound_in(Some(&rows[..]), "gworkspace", &down),
-        Err(AccountError::Unavailable { .. })
-    ));
-}
-
-/// #12453 A: each assistant gets only its own file's account; a bad file or an
-/// unknown assistant refuses.
-#[tokio::test]
-async fn the_bound_account_reads_only_the_asking_assistants_file() {
-    let (dir, dirs) = roster(
-        &tabled(&[gworkspace("alpha-mail")]),
-        &tabled(&[gworkspace("beta-mail")]),
-    );
-    let probe = FakeProbe::new(Ok(true));
-    let alpha = bound_account(&dirs, "alpha", "gworkspace", &probe).await;
-    assert_eq!(alpha, Ok(gworkspace("alpha-mail")));
-    let beta = bound_account(&dirs, "beta", "gworkspace", &probe).await;
-    assert_eq!(beta, Ok(gworkspace("beta-mail")));
-    assert_eq!(
-        bound_account(&dirs, "gamma", "gworkspace", &probe).await,
-        Err(AccountError::UnknownAssistant("gamma".into()))
-    );
-    std::fs::write(dir.path().join("alpha.channels.json"), "{not json").expect("write");
-    assert_eq!(
-        bound_account(&dirs, "alpha", "gworkspace", &probe).await,
-        Err(AccountError::Malformed)
-    );
-}
-
-/// #12453 C: no setting is `primary` and no owner calendar; set ones are read.
-#[test]
-fn calendar_settings_default_to_primary_and_no_owner_calendar() {
-    let plain = gworkspace("alpha-mail");
-    assert_eq!(plain.own_calendar(), DEFAULT_OWN_CALENDAR);
-    assert_eq!(plain.owner_calendar(), None);
-    let raw = r#"{"provider":"gworkspace","identity":"alpha-mail",
-        "calendar":{"own":"assistant-cal@example.com","owner":"owner-cal@example.com"}}"#;
-    let set: AccountEntry = serde_json::from_str(raw).expect("row");
-    assert_eq!(set.own_calendar(), "assistant-cal@example.com");
-    assert_eq!(set.owner_calendar(), Some("owner-cal@example.com"));
-    let unknown = r#"{"provider":"gworkspace","identity":"alpha-mail","calendar":{"other":"x"}}"#;
-    assert!(serde_json::from_str::<AccountEntry>(unknown).is_err());
-}
-
-/// #12453 C, fail-closed: calendar settings that cannot apply refuse unprobed.
-#[test]
-fn calendar_settings_are_refused_where_they_cannot_apply() {
-    let probe = FakeProbe::new(Ok(true));
-    let rows = [
-        with_calendar(slack("alpha-team"), Some("primary"), None),
-        with_calendar(gworkspace("alpha-mail"), Some(" "), None),
-        with_calendar(gworkspace("alpha-mail"), None, Some("")),
-        with_calendar(gworkspace("alpha-mail"), None, Some("primary")),
-    ];
-    for entry in rows {
-        let outcome = resolve_in(
-            Some(std::slice::from_ref(&entry)),
-            &entry.provider,
-            &entry.identity,
-            &probe,
-        );
-        assert!(
-            matches!(outcome, Err(AccountError::InvalidEntry { .. })),
-            "{entry:?} -> {outcome:?}"
-        );
-    }
     assert_eq!(probe.calls(), 0);
 }
 
-fn with_task_list(entry: AccountEntry, list: &str) -> AccountEntry {
-    AccountEntry {
-        task_list: Some(list.into()),
-        ..entry
+/// #12453: two assistants may name one profile; both resolve to it.
+#[test]
+fn two_assistants_may_name_one_profile() {
+    let root = tempfile::tempdir().expect("tempdir");
+    for name in ["alpha", "beta"] {
+        let config = "[gworkspace]\naccount = \"shared-mail\"\n";
+        let home = home_with(root.path(), name, Some(config));
+        let binding = ConfigAccountBinding::with_probe(&home, Arc::new(FakeProbe::new(Ok(true))));
+        assert_eq!(
+            forced_account(&binding, name, "gworkspace"),
+            Ok("shared-mail".to_string()),
+            "{name}"
+        );
     }
 }
 
-/// #12453 C: no setting means Google's default list; a set id is used as is.
+/// #12453: absent ids take their defaults; set ids are returned as written.
 #[test]
-fn task_list_setting_defaults_to_the_default_list() {
-    assert_eq!(gworkspace("alpha-mail").own_task_list(), DEFAULT_TASK_LIST);
-    let raw = r#"{"provider":"gworkspace","identity":"alpha-mail","task_list":"TL-synthetic_01"}"#;
-    let set: AccountEntry = serde_json::from_str(raw).expect("row");
-    assert_eq!(set.own_task_list(), "TL-synthetic_01");
-    let probe = FakeProbe::new(Ok(true));
-    let outcome = resolve_in(
-        Some(std::slice::from_ref(&set)),
-        "gworkspace",
-        "alpha-mail",
-        &probe,
+fn gworkspace_settings_default_and_validate() {
+    let defaults = GworkspaceConfig::default().settings().expect("defaults");
+    assert_eq!(defaults.calendar, DEFAULT_OWN_CALENDAR);
+    assert_eq!(defaults.owner_calendar, None);
+    assert_eq!(defaults.task_list, DEFAULT_TASK_LIST);
+    let set = GworkspaceConfig {
+        account: Some("alpha-mail".into()),
+        calendar: Some("assistant-cal@example.com".into()),
+        owner_calendar: Some("owner-cal@example.com".into()),
+        task_list: Some("AssistantList01".into()),
+    };
+    assert_eq!(
+        set.settings(),
+        Ok(GworkspaceSettings {
+            calendar: "assistant-cal@example.com".into(),
+            owner_calendar: Some("owner-cal@example.com".into()),
+            task_list: "AssistantList01".into(),
+        })
     );
-    assert_eq!(outcome, Ok(set));
 }
 
-/// #12453 C, fail-closed: a task list setting that cannot apply refuses
-/// unprobed: a non-gworkspace row, a blank id, or an id that would change
-/// the request path.
+/// #12453 item 4, fail-closed: blank, badly shaped or equal ids refuse with
+/// a cause, and the binding surfaces that cause before any backend call.
 #[test]
-fn task_list_settings_are_refused_where_they_cannot_apply() {
-    let probe = FakeProbe::new(Ok(true));
-    let rows = [
-        with_task_list(slack("alpha-team"), "TL001"),
-        with_task_list(gworkspace("alpha-mail"), " "),
-        with_task_list(gworkspace("alpha-mail"), ""),
-        with_task_list(gworkspace("alpha-mail"), "../users/@me/lists"),
-        with_task_list(gworkspace("alpha-mail"), "TL001?showHidden=true"),
+fn bad_gworkspace_settings_refuse_with_a_cause() {
+    let long = "a".repeat(1025);
+    let table =
+        |calendar: Option<&str>, owner: Option<&str>, list: Option<&str>| GworkspaceConfig {
+            account: Some("alpha-mail".into()),
+            calendar: calendar.map(Into::into),
+            owner_calendar: owner.map(Into::into),
+            task_list: list.map(Into::into),
+        };
+    let cases = [
+        (table(Some(" "), None, None), "the calendar id is empty"),
+        (
+            table(Some("cal#x@example.com"), None, None),
+            "not a calendar id",
+        ),
+        (table(Some("cal?x"), None, None), "not a calendar id"),
+        (table(Some("a/b"), None, None), "not a calendar id"),
+        (table(Some(long.as_str()), None, None), "not a calendar id"),
+        (table(None, Some(""), None), "owner calendar id is empty"),
+        (
+            table(None, Some("o wner"), None),
+            "owner calendar id is not",
+        ),
+        (table(None, Some("PRIMARY"), None), "must differ"),
+        (
+            table(Some("Cal@example.com"), Some("cal@EXAMPLE.com"), None),
+            "must differ",
+        ),
+        (table(None, None, Some("")), "task list id is empty"),
+        (
+            table(None, None, Some("../users/@me/lists")),
+            "not a task list id",
+        ),
     ];
-    for entry in rows {
-        let outcome = resolve_in(
-            Some(std::slice::from_ref(&entry)),
-            &entry.provider,
-            &entry.identity,
-            &probe,
-        );
-        assert!(
-            matches!(outcome, Err(AccountError::InvalidEntry { .. })),
-            "{entry:?} -> {outcome:?}"
-        );
+    for (config, cause) in cases {
+        let refused = config.settings().expect_err("refused");
+        assert!(refused.contains(cause), "{config:?}: {refused}");
     }
-    assert_eq!(probe.calls(), 0);
-    assert!(is_task_list_id(DEFAULT_TASK_LIST));
-    assert!(!is_task_list_id("@me"));
+    let root = tempfile::tempdir().expect("tempdir");
+    let config = format!("{}calendar = \"a/b\"\n", bound_config("alpha-mail"));
+    let home = home_with(root.path(), "alpha", Some(&config));
+    let binding = ConfigAccountBinding::with_probe(&home, Arc::new(FakeProbe::new(Ok(true))));
+    let refused = binding.settings().expect_err("refused");
+    assert!(
+        refused.to_string().contains("not a calendar id"),
+        "{refused}"
+    );
 }

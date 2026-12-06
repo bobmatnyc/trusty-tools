@@ -1,4 +1,4 @@
-//! The recording calendar and tasks fakes, the roster fixture, and the
+//! The recording calendar and tasks fakes, the assistant-home fixture, and the
 //! shared helpers' tests (#12453).
 //!
 //! Why: the calendar, conflict and task tool tests assert which account and
@@ -8,11 +8,10 @@
 //! Test: this module IS the test.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::channels::accounts::SignInCheck;
+use crate::channels::accounts::{SignInCheck, SignInProbe};
 
 /// One call the fake received.
 #[derive(Debug, Clone, PartialEq)]
@@ -234,25 +233,34 @@ impl SignInProbe for FixedProbe {
     }
 }
 
-/// One assistant `alpha` whose channels file holds `accounts_json`.
+/// The home of assistant `alpha` under `root`, with `config` as its
+/// `config.toml`.
+pub(crate) fn alpha_home(root: &std::path::Path, config: &str) -> AssistantHome {
+    let id = crate::assistants::AssistantInstanceId::new("alpha").expect("id");
+    let home = AssistantHome::under(root, id);
+    std::fs::create_dir_all(home.path()).expect("home dir");
+    std::fs::write(home.config_path(), config).expect("config.toml");
+    home
+}
+
+/// One assistant `alpha` whose `config.toml` is `config`.
 pub(crate) fn alpha_source(
-    accounts_json: &str,
+    config: &str,
     probe: Result<bool, &'static str>,
 ) -> (tempfile::TempDir, AccountSource) {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("alpha.toml"), "[agent]\nname='alpha'\n").expect("manifest");
-    let channels = format!(r#"{{"bindings":[],"accounts":{accounts_json}}}"#);
-    std::fs::write(dir.path().join("alpha.channels.json"), channels).expect("channels");
-    let dirs: Vec<PathBuf> = vec![dir.path().to_path_buf()];
-    let source = AccountSource::new(dirs, "alpha", Arc::new(FixedProbe(probe)));
-    (dir, source)
+    let home = alpha_home(dir.path(), config);
+    let binding = ConfigAccountBinding::with_probe(&home, Arc::new(FixedProbe(probe)));
+    (dir, AccountSource::new(binding))
 }
 
-/// The one-gworkspace-row table the tool tests start from.
+/// The connector profile the tool tests bind.
 pub(crate) const ALPHA_ACCOUNT: &str = "alpha-cal";
 
-pub(crate) fn alpha_row(calendar: &str) -> String {
-    format!(r#"[{{"provider":"gworkspace","identity":"{ALPHA_ACCOUNT}"{calendar}}}]"#)
+/// A `config.toml` binding [`ALPHA_ACCOUNT`], plus `extra` lines of the
+/// `[gworkspace]` table.
+pub(crate) fn alpha_row(extra: &str) -> String {
+    format!("id = \"alpha\"\n\n[gworkspace]\naccount = \"{ALPHA_ACCOUNT}\"\n{extra}")
 }
 
 /// #12453 B: an empty account never reaches trusty-gworkspace.

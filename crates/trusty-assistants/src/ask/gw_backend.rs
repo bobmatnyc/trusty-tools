@@ -5,7 +5,8 @@
 //! trusty-gworkspace's `GWORKSPACE_ACCOUNT` or default-profile lookup. One
 //! place owns that rule, so a new tool cannot get it wrong.
 //! What: [`AccountSource`] resolves the bound gworkspace account fresh on each
-//! call through [`crate::channels::accounts::bound_account`]. [`CalendarBackend`]
+//! call through [`forced_account`] over the assistant's `config.toml`
+//! ([`ConfigAccountBinding`], `[gworkspace]` table). [`CalendarBackend`]
 //! is the seam over Google Calendar; every method takes the account and the
 //! calendar id explicitly, and [`LiveCalendar`] passes both to
 //! `trusty_gworkspace` on every request. [`TasksBackend`] and [`LiveTasks`] do
@@ -19,9 +20,6 @@
 //! `crate::ask::calendar::tests`, `crate::ask::conflicts::tests`,
 //! `crate::ask::tasks::tests`.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use trusty_code::tools::ToolResult;
@@ -31,10 +29,9 @@ use trusty_gworkspace::api::constants::CALENDAR_API_BASE;
 use trusty_gworkspace::api::services::calendar::manage_events;
 use trusty_gworkspace::api::services::tasks::{complete_task as complete_one, manage_tasks};
 
+use super::bound_account::{AccountError, forced_account};
 use crate::assistants::AssistantHome;
-use crate::channels::accounts::{
-    AccountEntry, AccountError, HostProbe, SignInProbe, bound_account,
-};
+use crate::channels::accounts::ConfigAccountBinding;
 
 /// The accounts-table provider id of a Google Workspace account.
 pub const GWORKSPACE_PROVIDER: &str = "gworkspace";
@@ -109,46 +106,74 @@ pub fn own_event(event: &Value) -> Result<(), BackendError> {
     }
 }
 
+/// The bound gworkspace account a tool acts as, with its checked ids.
+///
+/// What: `identity` is the connector profile from `[gworkspace] account`;
+/// the ids come from the same table, defaults applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundAccount {
+    /// The connector profile name every backend call passes as `account`.
+    pub identity: String,
+    /// The own calendar id the calendar tools read and write.
+    pub calendar: String,
+    /// The one owner calendar the conflict tool reads, when set.
+    pub owner_calendar: Option<String>,
+    /// The own task list id.
+    pub task_list: String,
+}
+
+impl BoundAccount {
+    /// The calendar this account's tools write to.
+    pub fn own_calendar(&self) -> &str {
+        &self.calendar
+    }
+
+    /// The one owner calendar the conflict tool may read, when set.
+    pub fn owner_calendar(&self) -> Option<&str> {
+        self.owner_calendar.as_deref()
+    }
+
+    /// The task list this account's task tool reads and writes.
+    pub fn own_task_list(&self) -> &str {
+        &self.task_list
+    }
+}
+
 /// The assistant whose bound account a tool acts as.
 ///
-/// Why: the account comes from the assistant's own channels file and from no
+/// Why: the account comes from the assistant's own `config.toml` and from no
 /// tool argument; it is re-read on each call, so an owner edit takes effect
 /// at once and a removed binding stops the tool.
+/// What: the identity comes only through [`forced_account`] over a
+/// [`ConfigAccountBinding`], the crate's one account lookup (#12453); the
+/// ids come from the same `[gworkspace]` table and refuse when malformed.
 /// Test: `crate::ask::calendar::tests::an_unbound_or_signed_out_account_refuses_before_any_call`.
 pub struct AccountSource {
-    dirs: Vec<PathBuf>,
-    assistant: String,
-    probe: Arc<dyn SignInProbe>,
+    binding: ConfigAccountBinding,
 }
 
 impl AccountSource {
-    /// The live source for `home`: this host's agent dirs and stores.
+    /// The live source for `home`: its `config.toml` and this host's store.
     pub fn for_home(home: &AssistantHome) -> Self {
-        Self::new(
-            crate::agents::agents_dir_candidates(),
-            home.id().as_str(),
-            Arc::new(HostProbe),
-        )
+        Self::new(ConfigAccountBinding::for_home(home))
     }
 
-    /// A source over explicit dirs and probe (the test seam).
-    pub fn new(dirs: Vec<PathBuf>, assistant: &str, probe: Arc<dyn SignInProbe>) -> Self {
-        Self {
-            dirs,
-            assistant: assistant.to_string(),
-            probe,
-        }
+    /// A source over an explicit binding (the test seam).
+    pub fn new(binding: ConfigAccountBinding) -> Self {
+        Self { binding }
     }
 
     /// THE bound gworkspace account, or the reason there is none.
-    pub async fn resolve(&self) -> Result<AccountEntry, AccountError> {
-        bound_account(
-            &self.dirs,
-            &self.assistant,
-            GWORKSPACE_PROVIDER,
-            self.probe.as_ref(),
-        )
-        .await
+    pub async fn resolve(&self) -> Result<BoundAccount, AccountError> {
+        let identity =
+            forced_account(&self.binding, self.binding.assistant(), GWORKSPACE_PROVIDER)?;
+        let settings = self.binding.settings()?;
+        Ok(BoundAccount {
+            identity,
+            calendar: settings.calendar,
+            owner_calendar: settings.owner_calendar,
+            task_list: settings.task_list,
+        })
     }
 }
 
@@ -488,7 +513,7 @@ pub trait TasksBackend: Send + Sync {
 ///
 /// Why: same store rule as [`LiveCalendar`]. trusty-gworkspace puts the list
 /// and task ids into the URL path unencoded, so the tool admits only
-/// `[A-Za-z0-9_-]` task ids and the accounts row only such list ids.
+/// `[A-Za-z0-9_-]` task ids and the `[gworkspace]` table only such list ids.
 /// Test: integration only (network); its refusals are pinned through
 /// [`rejected_status`], [`require_account`] and [`task_page`].
 pub struct LiveTasks;

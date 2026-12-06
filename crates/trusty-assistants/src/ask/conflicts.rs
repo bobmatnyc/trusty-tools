@@ -5,8 +5,8 @@
 //! events and proposes a resolution". The tool only reads: the assistant
 //! applies a change to its own event with `own_calendar`, and changes an
 //! owner event only after an explicit yes, which this tool never asks for.
-//! What: reads the bound account's own calendar and, when the accounts row
-//! names one, the owner calendar (both from [`AccountEntry`]). The day's
+//! What: reads the bound account's own calendar and, when the `[gworkspace]`
+//! config names one, the owner calendar (both from [`BoundAccount`]). The day's
 //! bounds come from an explicit IANA zone, defaulting to the own calendar's
 //! zone. Cancelled, declined and free events are excluded; all-day events
 //! are listed apart and never conflict. An event is own only when read from
@@ -26,10 +26,10 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::calendar::STEERING_KEYS;
 use super::gw_backend::{
-    AccountSource, BackendError, CalendarBackend, LiveCalendar, account_refusal, own_event,
+    AccountSource, BackendError, BoundAccount, CalendarBackend, LiveCalendar, account_refusal,
+    own_event,
 };
 use crate::assistants::AssistantHome;
-use crate::channels::accounts::AccountEntry;
 
 /// The tool's registered name.
 pub const CONFLICTS_TOOL_NAME: &str = "calendar_conflicts";
@@ -51,7 +51,7 @@ pub fn register_conflicts(registry: &mut ToolRegistry, home: &AssistantHome) {
 pub enum Source {
     /// The assistant's own calendar.
     Own,
-    /// The owner calendar named on the accounts row.
+    /// The owner calendar named in the `[gworkspace]` config.
     Owner,
 }
 
@@ -298,7 +298,7 @@ impl ConflictsTool {
     /// List the calendars, then compute the day's conflicts. Writes nothing.
     async fn report(
         &self,
-        account: &AccountEntry,
+        account: &BoundAccount,
         date: NaiveDate,
         zone: Option<Tz>,
     ) -> Result<Value, String> {

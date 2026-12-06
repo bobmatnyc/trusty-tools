@@ -18,6 +18,11 @@ use crate::assistants::{AssistantHome, AssistantInstanceId};
 
 const OWNER_CAL: &str = "owner-cal@example.com";
 
+/// The `[gworkspace]` line naming [`OWNER_CAL`] as the owner calendar.
+fn owner_line() -> String {
+    format!("owner_calendar = \"{OWNER_CAL}\"\n")
+}
+
 fn at(hhmm: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(&format!("2026-12-07T{hhmm}:00Z"))
         .expect("time")
@@ -190,7 +195,7 @@ async fn the_tool_reads_both_calendars_and_writes_nothing() {
         ]),
         ..RecordingCalendar::default()
     });
-    let row = alpha_row(&format!(r#","calendar":{{"owner":"{OWNER_CAL}"}}"#));
+    let row = alpha_row(&owner_line());
     let (_dir, tool) = conflicts_tool(&row, fake.clone());
     let result = tool.execute(json!({"date": "2026-12-07"})).await;
     assert!(!result.is_error(), "{result:?}");
@@ -238,7 +243,7 @@ async fn bad_arguments_refuse_before_any_call() {
         lists: HashMap::from([(OWNER_CAL.to_string(), Err(BackendError::Request))]),
         ..RecordingCalendar::default()
     });
-    let row = alpha_row(&format!(r#","calendar":{{"owner":"{OWNER_CAL}"}}"#));
+    let row = alpha_row(&owner_line());
     let (_dir, tool) = conflicts_tool(&row, fake.clone());
     for args in [
         json!({}),
@@ -262,7 +267,7 @@ async fn report_for(own: Value, owner: Option<Value>) -> Value {
     let mut row = alpha_row("");
     if let Some(owner) = owner {
         lists.insert(OWNER_CAL.to_string(), Ok(owner));
-        row = alpha_row(&format!(r#","calendar":{{"owner":"{OWNER_CAL}"}}"#));
+        row = alpha_row(&owner_line());
     }
     let fake = Arc::new(RecordingCalendar {
         lists,

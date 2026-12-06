@@ -94,10 +94,10 @@ async fn a_model_supplied_task_list_or_account_is_refused_and_never_sent() {
 }
 
 /// A, B, C: every action names the bound account and the own task list, from
-/// the accounts row: Google's `@default`, or the row's `task_list`.
+/// the `[gworkspace]` config: Google's `@default`, or its `task_list`.
 #[tokio::test]
 async fn every_call_names_the_bound_account_and_own_task_list() {
-    let own = r#","task_list":"AssistantList01""#;
+    let own = "task_list = \"AssistantList01\"\n";
     for (row, list) in [
         (alpha_row(""), "@default"),
         (alpha_row(own), "AssistantList01"),
@@ -135,34 +135,34 @@ async fn every_call_names_the_bound_account_and_own_task_list() {
     }
 }
 
-/// A, B, E, fail-closed: with no single signed-in bound account the tool
-/// refuses before any call, naming the cause.
+/// A, B, E, fail-closed: with no signed-in account bound in `config.toml`,
+/// or with a bad task-list setting, the tool refuses before any call.
 #[tokio::test]
 async fn an_unbound_or_signed_out_account_refuses_before_any_call() {
-    let two = r#"[{"provider":"gworkspace","identity":"alpha-one"},
-                  {"provider":"gworkspace","identity":"alpha-two"}]"#;
     let one = alpha_row("");
-    let bad_list = alpha_row(r#","task_list":"../users/@me/lists""#);
+    let bad_list = alpha_row("task_list = \"../users/@me/lists\"\n");
+    let blank_list = alpha_row("task_list = \" \"\n");
     let cases = [
-        ("[]", Ok(true), "no `gworkspace` account"),
-        (two, Ok(true), "more than one"),
+        ("id = \"alpha\"\n", Ok(true), "no gworkspace account bound"),
+        ("[gworkspace]\naccount = \"\"\n", Ok(true), "empty account"),
         (one.as_str(), Ok(false), "sign-in needed"),
         (
             one.as_str(),
             Err("the account store could not be read"),
             "unavailable",
         ),
-        (bad_list.as_str(), Ok(true), "misconfigured"),
+        (bad_list.as_str(), Ok(true), "not a task list id"),
+        (blank_list.as_str(), Ok(true), "task list id is empty"),
     ];
-    for (accounts, probe, cause) in cases {
+    for (config, probe, cause) in cases {
         let fake = Arc::new(RecordingTasks::default());
-        let (_dir, source) = alpha_source(accounts, probe);
+        let (_dir, source) = alpha_source(config, probe);
         let tool = TasksTool::new(source, fake.clone());
         for args in [create_args(), json!({"action": "list"})] {
             let text = error_text(&tool.execute(args).await);
-            assert!(text.contains(cause), "{accounts}: {text}");
+            assert!(text.contains(cause), "{config}: {text}");
         }
-        assert!(fake.calls().is_empty(), "{accounts}: {:?}", fake.calls());
+        assert!(fake.calls().is_empty(), "{config}: {:?}", fake.calls());
     }
 }
 

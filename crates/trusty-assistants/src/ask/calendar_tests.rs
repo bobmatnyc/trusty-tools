@@ -100,10 +100,11 @@ async fn a_model_supplied_calendar_or_account_is_refused_and_never_sent() {
 }
 
 /// B, C: every action names the bound account and the own calendar, from
-/// the accounts row, default `primary` and a set `own`.
+/// the `[gworkspace]` config, default `primary` and a set `calendar`.
 #[tokio::test]
 async fn every_call_names_the_bound_account_and_own_calendar() {
-    let own = r#","calendar":{"own":"assistant-cal@example.com","owner":"owner-cal@example.com"}"#;
+    let own = "calendar = \"assistant-cal@example.com\"\n\
+               owner_calendar = \"owner-cal@example.com\"\n";
     for (row, calendar) in [
         (alpha_row(""), "primary"),
         (alpha_row(own), "assistant-cal@example.com"),
@@ -139,30 +140,35 @@ async fn every_call_names_the_bound_account_and_own_calendar() {
     }
 }
 
-/// A, B, fail-closed: with no single signed-in bound account the tool
-/// refuses before any call, naming the cause.
+/// A, B, fail-closed: with no signed-in account bound in `config.toml`, or
+/// with a bad calendar setting, the tool refuses before any call, naming
+/// the cause.
 #[tokio::test]
 async fn an_unbound_or_signed_out_account_refuses_before_any_call() {
-    let two = r#"[{"provider":"gworkspace","identity":"alpha-one"},
-                  {"provider":"gworkspace","identity":"alpha-two"}]"#;
     let one = alpha_row("");
+    let blank = "[gworkspace]\naccount = \"  \"\n";
+    let hash = alpha_row("calendar = \"cal#x@example.com\"\n");
+    let same = alpha_row("calendar = \"Cal@example.com\"\nowner_calendar = \"cal@EXAMPLE.com\"\n");
     let cases = [
-        ("[]", Ok(true), "no `gworkspace` account"),
-        (two, Ok(true), "more than one"),
+        ("id = \"alpha\"\n", Ok(true), "no gworkspace account bound"),
+        (blank, Ok(true), "empty account"),
+        ("[gworkspace\n", Ok(true), "malformed"),
         (one.as_str(), Ok(false), "sign-in needed"),
         (
             one.as_str(),
             Err("the account store could not be read"),
             "unavailable",
         ),
+        (hash.as_str(), Ok(true), "not a calendar id"),
+        (same.as_str(), Ok(true), "must differ"),
     ];
-    for (accounts, probe, cause) in cases {
+    for (config, probe, cause) in cases {
         let fake = Arc::new(RecordingCalendar::default());
-        let (_dir, source) = alpha_source(accounts, probe);
+        let (_dir, source) = alpha_source(config, probe);
         let tool = CalendarTool::new(source, fake.clone());
         let text = error_text(&tool.execute(create_args()).await);
-        assert!(text.contains(cause), "{accounts}: {text}");
-        assert!(fake.calls().is_empty(), "{accounts}: {:?}", fake.calls());
+        assert!(text.contains(cause), "{config}: {text}");
+        assert!(fake.calls().is_empty(), "{config}: {:?}", fake.calls());
     }
 }
 

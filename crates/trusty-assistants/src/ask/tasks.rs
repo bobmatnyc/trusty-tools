@@ -4,13 +4,13 @@
 //! Why: the owner's goal — "an assistant lists, creates, changes and deletes
 //! items on its own task list". A write to the assistant's own list needs no
 //! approval, so "own" must be a fact, not a request: the account and the list
-//! come from the assistant's accounts row, never from the model.
+//! come from the assistant's `[gworkspace]` config, never from the model.
 //! What: [`TasksTool`] validates every argument, resolves the bound account
 //! ([`super::gw_backend::AccountSource`]), then makes exactly one backend
-//! call on [`AccountEntry::own_task_list`] (Google's `@default` unless the
-//! row sets `task_list`). An argument naming an account, a calendar or a task
-//! list is refused before anything else. Task text from Google comes back as
-//! JSON fields only.
+//! call on [`BoundAccount::own_task_list`] (Google's `@default` unless the
+//! config sets `task_list`). An argument naming an account, a calendar or a
+//! task list is refused before anything else. Task text from Google comes
+//! back as JSON fields only.
 //! Test: `crate::ask::tasks::tests` — the whole module.
 
 use std::sync::Arc;
@@ -22,10 +22,10 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::calendar::STEERING_KEYS;
 use super::gw_backend::{
-    AccountSource, BackendError, LiveTasks, TasksBackend, account_refusal, backend_refusal,
+    AccountSource, BackendError, BoundAccount, LiveTasks, TasksBackend, account_refusal,
+    backend_refusal,
 };
 use crate::assistants::AssistantHome;
-use crate::channels::accounts::AccountEntry;
 
 /// The tool's registered name.
 pub const TASKS_TOOL_NAME: &str = "own_tasks";
@@ -51,7 +51,7 @@ pub const TASK_LIST_KEYS: &[&str] = &[
 /// Why: one line in `build_registry`, matching `register_calendar`.
 /// Test: `register_tasks_adds_exactly_the_named_tools`.
 pub fn register_tasks(registry: &mut ToolRegistry, home: &AssistantHome) {
-    // #12453: the account is resolved per call from `home`'s own channels file.
+    // #12453: the account is resolved per call from `home`'s own config.toml.
     registry.register(Arc::new(TasksTool::new(
         AccountSource::for_home(home),
         Arc::new(LiveTasks),
@@ -215,7 +215,7 @@ impl TasksTool {
     /// Run one validated request as `account` on its own task list.
     async fn run(
         &self,
-        account: &AccountEntry,
+        account: &BoundAccount,
         request: TasksRequest,
     ) -> Result<Value, BackendError> {
         let who = account.identity.as_str();
