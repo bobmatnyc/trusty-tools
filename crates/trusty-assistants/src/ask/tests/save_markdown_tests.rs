@@ -17,7 +17,7 @@ use crate::ask::{
     AskEngine, Origin, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, ThreadRef, ThreadStore, TurnLog,
     system_prompt,
 };
-use crate::attachments::AttachmentStore;
+use crate::attachments::{AttachmentStore, MAX_ATTACHMENTS_PER_TURN};
 use crate::handoff::architect::ask_thread_id;
 
 const ARTICLE: &str = "# The Blue Shelf\n\nAn article with the author's saved edit.\n";
@@ -242,6 +242,50 @@ fn a_claimed_file_that_was_not_written_is_corrected() {
     let calls = [saved("article.md", "/p/article.md")];
     let out = settle_files("I saved it to article.md.", &calls);
     assert!(!out.contains("Not saved"), "{out}");
+
+    // Code-critic round: a typographic apostrophe, no save made.
+    let out = settle_files("I\u{2019}ve saved the teaser to teaser.md.", &[]);
+    assert!(out.contains("Not saved: `teaser.md`"), "{out}");
+    let out = settle_files("I\u{2019}ve saved it for you.", &[]);
+    assert!(out.ends_with("No file was saved this turn."), "{out}");
+    // A non-.md claim next to a real save.
+    let out = settle_files(
+        "I saved the article to article.md and the hero image to hero.png.",
+        &calls,
+    );
+    assert!(out.contains("Not saved: `hero.png`"), "{out}");
+    assert!(!out.contains("`article.md`. No such"), "{out}");
+    // No subject.
+    let out = settle_files("Here it is, saved as draft.md.", &[]);
+    assert!(out.contains("Not saved: `draft.md`"), "{out}");
+}
+
+/// Why: #12832 — at most `MAX_ATTACHMENTS_PER_TURN` saves per ask; the next
+/// one is refused with a clear message and writes nothing.
+#[tokio::test]
+async fn a_ninth_save_in_one_ask_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let tool = SaveMarkdownTool::new(&home, "thr_00000000000000bb");
+    for n in 0..MAX_ATTACHMENTS_PER_TURN {
+        let result = tool
+            .execute(json!({ "content": "# x\n", "title": format!("part {n}") }))
+            .await;
+        assert!(!result.is_error(), "{n}: {}", result.content());
+    }
+    let result = tool
+        .execute(json!({ "content": "# x\n", "title": "one too many" }))
+        .await;
+    assert!(result.is_error(), "{}", result.content());
+    assert!(
+        result.content().contains("at most 8 files per ask"),
+        "{}",
+        result.content()
+    );
+    let listed = AttachmentStore::for_home(&home)
+        .list("thr_00000000000000bb")
+        .unwrap();
+    assert_eq!(listed.len(), MAX_ATTACHMENTS_PER_TURN);
 }
 
 /// Why: #12832 — the instructions say when to use the tool, briefly.

@@ -224,3 +224,35 @@ fn oversize_or_empty_content_writes_nothing() {
     let fits = "word ".repeat(MAX_MARKDOWN_BYTES as usize / 5);
     assert!(store.save_markdown(SESSION, Some("fits"), &fits).is_ok());
 }
+
+/// Why: #12832, Dc4 "no image" — SVG markup anywhere in the text is an
+/// image and is refused, in any case.
+#[test]
+fn svg_anywhere_in_the_content_is_refused() {
+    let (_temp, store) = fixture();
+    for content in [
+        "# Hero\n\nIntro text.\n\n<svg viewBox=\"0 0 10 10\"><circle r=\"4\"/></svg>\n",
+        "Prose first, then <SVG width=\"1\"></SVG>",
+    ] {
+        let err = store
+            .save_markdown(SESSION, Some("hero"), content)
+            .unwrap_err();
+        assert!(matches!(err, AttachmentError::NotMarkdown { .. }), "{err}");
+    }
+    assert!(entries(&store.root().join(SESSION)).is_empty());
+}
+
+/// Why: #12832 rung 5 — a corrupt manifest is an error, and the failed save
+/// leaves no `.md` file and no temp file behind.
+#[test]
+fn a_corrupt_manifest_fails_and_leaves_no_file() {
+    let (_temp, store) = fixture();
+    let dir = store.root().join(SESSION);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("manifest.json"), "{ not json").unwrap();
+    let err = store
+        .save_markdown(SESSION, Some("article"), "# A\n")
+        .unwrap_err();
+    assert!(matches!(err, AttachmentError::Manifest { .. }), "{err}");
+    assert_eq!(entries(&dir), ["manifest.json"]);
+}
