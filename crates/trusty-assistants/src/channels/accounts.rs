@@ -207,7 +207,7 @@ struct TabledOut<'a> {
 /// `a_tabled_file_round_trips_its_accounts`,
 /// `a_duplicated_key_is_a_parse_error`.
 pub(crate) fn parse_file(raw: &str) -> Result<ChannelsFile, serde_json::Error> {
-    // #12453: typed parse from the text; a `Value` pass keeps a duplicate key.
+    // #12453: typed parse from the text; a `Value` pass collapses a duplicate key.
     if raw.trim_start().starts_with('[') {
         return Ok(ChannelsFile {
             bindings: serde_json::from_str(raw)?,

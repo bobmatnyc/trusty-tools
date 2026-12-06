@@ -548,6 +548,28 @@ fn the_host_probe_never_reads_a_failed_store_as_signed_in() {
     let store = store_dir.join("tokens.json");
     std::fs::write(&store, "{}").expect("empty store");
     assert_eq!(HostProbe.signed_in(&mailbox), Ok(false), "no such profile");
+    // #12453: `Ok(true)` only while the probe's copied path is the file
+    // `TokenStorage::new` reads. The field set is `StoredToken`'s serde shape.
+    let profile = r#"{"fixture-mail": {
+        "version": 1,
+        "metadata": {
+            "service_name": "gworkspace-mcp",
+            "provider": "google",
+            "created_at": "2026-01-01T00:00:00Z",
+            "last_refreshed": null,
+            "email": "fixture-mail@example.com",
+            "is_default": true
+        },
+        "token": {
+            "access_token": "fixture-access-12453-not-a-real-token",
+            "refresh_token": "fixture-refresh-12453-not-a-real-token",
+            "expires_at": "2099-01-01T00:00:00Z",
+            "scopes": [],
+            "token_type": "Bearer"
+        }
+    }}"#;
+    std::fs::write(&store, profile).expect("valid store");
+    assert_eq!(HostProbe.signed_in(&mailbox), Ok(true), "a stored profile");
     std::fs::write(&store, "{not json").expect("corrupt store");
     assert_eq!(
         HostProbe.signed_in(&mailbox),

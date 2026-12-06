@@ -142,12 +142,16 @@ pub(crate) fn resolve_credential(
 /// Whether the credential `reference` names is stored on this host. The value
 /// never leaves this function.
 ///
-/// Why (#12453 M25): the account view and account resolution must tell "the
-/// owner has not signed this account in" from "the store could not answer".
-/// [`resolve_credential`] flattens both into one string.
+/// Why (#12453 M25): where the authority reports a store failure as an error,
+/// the account view and account resolution must not read it as "the owner
+/// has not signed this account in". [`resolve_credential`] flattens every
+/// error into one string.
 /// What: confines the reference as [`validate_credential_ref`] does, then asks
 /// the same authority. A resolved value is dropped at once and answers
 /// `Ok(true)`; `Missing` is `Ok(false)`; any other authority error is an `Err`.
+/// An unreadable keystore is not an `Err`: `KeyStore::get` returns an
+/// `Option`, so the authority reports that keystore as `Missing`, and this
+/// function answers `Ok(false)`.
 /// Test: `credential_presence_tells_missing_from_present`,
 /// `the_host_probe_never_reads_a_failed_store_as_signed_in`.
 pub(crate) fn credential_present(
@@ -161,8 +165,7 @@ pub(crate) fn credential_present(
     })?;
     match trusty_common::credentials::authority::resolve(&parsed, &principal(), &Scope::write()) {
         Ok(_value) => Ok(true),
-        // #12453: `KeyStore::get` answers `None` for a keystore it cannot read
-        // too, so an unreadable Slack/Telegram keystore lands here as `Ok(false)`.
+        // #12453: an unreadable keystore lands here too; see the rustdoc.
         Err(trusty_common::credentials::CredentialError::Missing { .. }) => Ok(false),
         Err(e) => Err(ChannelError::Credential(e.to_string())),
     }
