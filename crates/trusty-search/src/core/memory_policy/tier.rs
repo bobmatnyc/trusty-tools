@@ -28,7 +28,8 @@ use trusty_common::machine_tier::{compute_max_batch_size, compute_max_chunks, Me
 /// capacity scales with the working-set budget rather than fixed tier buckets
 /// (issue #120). The remaining fields keep their tier-based defaults since
 /// they're driven more by index size than absolute RAM.
-/// Test: `test_tier_defaults_table`, `test_degraded_tier_defaults_are_reduced`.
+/// Test: `test_tier_defaults_table`, `test_degraded_tier_defaults_are_reduced`,
+/// `test_bm25_corpus_cap_per_tier`.
 pub(super) fn tier_defaults(
     tier: MemoryTier,
     memory_limit_mb: usize,
@@ -45,7 +46,8 @@ pub(super) fn tier_defaults(
         // entries cover the working set of any active session. Operators
         // who need a larger cache can raise it via TRUSTY_EMBEDDING_CACHE.
         MemoryTier::Medium => (1_000, 100_000, 150_000),
-        MemoryTier::Large => (10_000, 200_000, 300_000),
+        // #12844: D70 Large-tier BM25 cap 400,000
+        MemoryTier::Large => (10_000, 400_000, 300_000),
         MemoryTier::XLarge => (20_000, 400_000, 500_000),
     };
     // Batch size scales with the indexing-pipeline budget (not the global
