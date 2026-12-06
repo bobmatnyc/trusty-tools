@@ -40,6 +40,7 @@ fn slack(identity: &str) -> AccountEntry {
         provider: "slack".into(),
         identity: identity.into(),
         credential_ref: Some(format!("slack/{identity}")),
+        calendar: None,
     }
 }
 
@@ -48,6 +49,7 @@ fn gworkspace(identity: &str) -> AccountEntry {
         provider: "gworkspace".into(),
         identity: identity.into(),
         credential_ref: None,
+        calendar: None,
     }
 }
 
@@ -581,4 +583,135 @@ fn the_host_probe_never_reads_a_failed_store_as_signed_in() {
         HostProbe.signed_in(&mailbox),
         Err("the account store could not be read")
     );
+}
+
+fn with_calendar(entry: AccountEntry, own: Option<&str>, owner: Option<&str>) -> AccountEntry {
+    AccountEntry {
+        calendar: Some(CalendarSettings {
+            own: own.map(Into::into),
+            owner: owner.map(Into::into),
+        }),
+        ..entry
+    }
+}
+
+/// #12453 A: the one gworkspace row, signed in, is THE bound account.
+#[test]
+fn the_bound_account_is_the_one_row_for_the_provider() {
+    let probe = FakeProbe::new(Ok(true));
+    let rows = [slack("alpha-team"), gworkspace("alpha-mail")];
+    assert_eq!(
+        bound_in(Some(&rows[..]), "gworkspace", &probe),
+        Ok(gworkspace("alpha-mail"))
+    );
+    assert_eq!(probe.calls(), 1);
+}
+
+/// #12453 A, fail-closed: no row, several rows or no table refuse, unprobed.
+#[test]
+fn no_row_or_several_rows_for_the_provider_refuse_unprobed() {
+    let probe = FakeProbe::new(Ok(true));
+    let none = [slack("alpha-team")];
+    assert_eq!(
+        bound_in(Some(&none[..]), "gworkspace", &probe),
+        Err(AccountError::NoAccountForProvider {
+            provider: "gworkspace".into()
+        })
+    );
+    let several = [gworkspace("alpha-mail"), gworkspace("alpha-other")];
+    assert_eq!(
+        bound_in(Some(&several[..]), "gworkspace", &probe),
+        Err(AccountError::SeveralAccountsForProvider {
+            provider: "gworkspace".into()
+        })
+    );
+    assert_eq!(
+        bound_in(None, "gworkspace", &probe),
+        Err(AccountError::NoAccountsTable)
+    );
+    assert_eq!(
+        probe.calls(),
+        0,
+        "a refused account must not reach any store"
+    );
+}
+
+/// #12453 A, fail-closed: not signed in and a failed lookup both refuse.
+#[test]
+fn the_bound_account_refuses_when_not_signed_in_or_unavailable() {
+    let rows = [gworkspace("alpha-mail")];
+    let out = FakeProbe::new(Ok(false));
+    assert!(matches!(
+        bound_in(Some(&rows[..]), "gworkspace", &out),
+        Err(AccountError::SignInNeeded { .. })
+    ));
+    let down = FakeProbe::new(Err("the account store could not be read"));
+    assert!(matches!(
+        bound_in(Some(&rows[..]), "gworkspace", &down),
+        Err(AccountError::Unavailable { .. })
+    ));
+}
+
+/// #12453 A: each assistant gets only its own file's account; a bad file or an
+/// unknown assistant refuses.
+#[tokio::test]
+async fn the_bound_account_reads_only_the_asking_assistants_file() {
+    let (dir, dirs) = roster(
+        &tabled(&[gworkspace("alpha-mail")]),
+        &tabled(&[gworkspace("beta-mail")]),
+    );
+    let probe = FakeProbe::new(Ok(true));
+    let alpha = bound_account(&dirs, "alpha", "gworkspace", &probe).await;
+    assert_eq!(alpha, Ok(gworkspace("alpha-mail")));
+    let beta = bound_account(&dirs, "beta", "gworkspace", &probe).await;
+    assert_eq!(beta, Ok(gworkspace("beta-mail")));
+    assert_eq!(
+        bound_account(&dirs, "gamma", "gworkspace", &probe).await,
+        Err(AccountError::UnknownAssistant("gamma".into()))
+    );
+    std::fs::write(dir.path().join("alpha.channels.json"), "{not json").expect("write");
+    assert_eq!(
+        bound_account(&dirs, "alpha", "gworkspace", &probe).await,
+        Err(AccountError::Malformed)
+    );
+}
+
+/// #12453 C: no setting is `primary` and no owner calendar; set ones are read.
+#[test]
+fn calendar_settings_default_to_primary_and_no_owner_calendar() {
+    let plain = gworkspace("alpha-mail");
+    assert_eq!(plain.own_calendar(), DEFAULT_OWN_CALENDAR);
+    assert_eq!(plain.owner_calendar(), None);
+    let raw = r#"{"provider":"gworkspace","identity":"alpha-mail",
+        "calendar":{"own":"assistant-cal@example.com","owner":"owner-cal@example.com"}}"#;
+    let set: AccountEntry = serde_json::from_str(raw).expect("row");
+    assert_eq!(set.own_calendar(), "assistant-cal@example.com");
+    assert_eq!(set.owner_calendar(), Some("owner-cal@example.com"));
+    let unknown = r#"{"provider":"gworkspace","identity":"alpha-mail","calendar":{"other":"x"}}"#;
+    assert!(serde_json::from_str::<AccountEntry>(unknown).is_err());
+}
+
+/// #12453 C, fail-closed: calendar settings that cannot apply refuse unprobed.
+#[test]
+fn calendar_settings_are_refused_where_they_cannot_apply() {
+    let probe = FakeProbe::new(Ok(true));
+    let rows = [
+        with_calendar(slack("alpha-team"), Some("primary"), None),
+        with_calendar(gworkspace("alpha-mail"), Some(" "), None),
+        with_calendar(gworkspace("alpha-mail"), None, Some("")),
+        with_calendar(gworkspace("alpha-mail"), None, Some("primary")),
+    ];
+    for entry in rows {
+        let outcome = resolve_in(
+            Some(std::slice::from_ref(&entry)),
+            &entry.provider,
+            &entry.identity,
+            &probe,
+        );
+        assert!(
+            matches!(outcome, Err(AccountError::InvalidEntry { .. })),
+            "{entry:?} -> {outcome:?}"
+        );
+    }
+    assert_eq!(probe.calls(), 0);
 }

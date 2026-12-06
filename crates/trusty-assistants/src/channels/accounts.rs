@@ -48,6 +48,50 @@ pub struct AccountEntry {
     /// Credential name this account signs in as; absent for gworkspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_ref: Option<String>,
+    /// #12453: which calendars the calendar tools use; gworkspace rows only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<CalendarSettings>,
+}
+
+/// The calendar a bound gworkspace account's own calendar defaults to.
+pub const DEFAULT_OWN_CALENDAR: &str = "primary";
+
+/// Calendar settings on a gworkspace accounts row (#12453).
+///
+/// Why: the calendar tools write only to the assistant's own calendar, and the
+/// owner names it here by hand, in the file that already binds the account, so
+/// no tool argument and no new config file can redirect a write.
+/// What: `own` is the calendar the tools read and write; absent means
+/// [`DEFAULT_OWN_CALENDAR`]. `owner` is one calendar the conflict tool may
+/// also read, never write; absent means none.
+/// Test: `calendar_settings_default_to_primary_and_no_owner_calendar`,
+/// `calendar_settings_are_refused_where_they_cannot_apply`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CalendarSettings {
+    /// The assistant's own calendar id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<String>,
+    /// One owner calendar id the conflict tool reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+}
+
+impl AccountEntry {
+    /// The calendar this account's tools write to: the `own` setting, or
+    /// [`DEFAULT_OWN_CALENDAR`]. Test: `calendar_settings_default_to_primary_and_no_owner_calendar`.
+    pub fn own_calendar(&self) -> &str {
+        self.calendar
+            .as_ref()
+            .and_then(|c| c.own.as_deref())
+            .unwrap_or(DEFAULT_OWN_CALENDAR)
+    }
+
+    /// The one owner calendar the conflict tool may read, when the owner set
+    /// one. Test: `calendar_settings_default_to_primary_and_no_owner_calendar`.
+    pub fn owner_calendar(&self) -> Option<&str> {
+        self.calendar.as_ref().and_then(|c| c.owner.as_deref())
+    }
 }
 
 /// Why an account was not resolved for a channel event.
@@ -78,6 +122,13 @@ pub enum AccountError {
     /// The table binds this account more than once.
     #[error("`{provider}` account `{identity}` is bound more than once; keep one entry")]
     Ambiguous { provider: String, identity: String },
+    /// #12453: the table binds no account for this provider.
+    #[error("this assistant has no `{provider}` account; the owner binds one by hand")]
+    NoAccountForProvider { provider: String },
+    /// #12453: the table binds several accounts for this provider, so no one
+    /// of them is THE account a tool may act as.
+    #[error("this assistant binds more than one `{provider}` account; keep exactly one")]
+    SeveralAccountsForProvider { provider: String },
     /// The entry cannot be acted on as written.
     #[error("`{provider}` account `{identity}` is misconfigured: {cause}")]
     InvalidEntry {
@@ -257,6 +308,18 @@ fn sign_in_check(entry: &AccountEntry) -> Result<SignInCheck<'_>, AccountError> 
         ));
     };
     if adapter.provider() == "gworkspace" {
+        // #12453: a blank calendar id would reach the service's `primary` default.
+        if let Some(settings) = &entry.calendar {
+            let ids = [settings.own.as_deref(), settings.owner.as_deref()];
+            if ids.iter().flatten().any(|id| id.trim().is_empty()) {
+                return Err(invalid("a calendar id is empty"));
+            }
+            if settings.owner.is_some() && settings.owner.as_deref() == Some(entry.own_calendar()) {
+                return Err(invalid(
+                    "the owner calendar must differ from the own calendar",
+                ));
+            }
+        }
         return match entry.credential_ref {
             None => Ok(SignInCheck::AccountStore {
                 identity: &entry.identity,
@@ -265,6 +328,11 @@ fn sign_in_check(entry: &AccountEntry) -> Result<SignInCheck<'_>, AccountError> 
                 "this provider signs in through its account store; remove credential_ref",
             )),
         };
+    }
+    if entry.calendar.is_some() {
+        return Err(invalid(
+            "calendar settings apply only to a gworkspace account",
+        ));
     }
     let allowed = adapter.credential_providers();
     if allowed.is_empty() {
@@ -392,6 +460,55 @@ pub async fn resolve_for_event(
 ) -> Result<AccountEntry, AccountError> {
     let accounts = load_accounts(dirs, assistant).await?;
     resolve_in(accounts.as_deref(), provider, identity, probe)
+}
+
+/// THE one account of `provider` an assistant's table binds, signed in.
+///
+/// Why: #12453 — a tool acts as the assistant's own account and nothing else,
+/// and it has no identity to ask for; the table must name exactly one.
+/// What: zero rows for `provider` is `NoAccountForProvider`, two or more is
+/// `SeveralAccountsForProvider`, both before any store is read. The one row
+/// then goes through [`resolve_in`], so every refusal there applies. There
+/// is no default: no environment variable and no default profile.
+/// Test: `the_bound_account_is_the_one_row_for_the_provider`,
+/// `no_row_or_several_rows_for_the_provider_refuse_unprobed`,
+/// `the_bound_account_refuses_when_not_signed_in_or_unavailable`.
+pub fn bound_in(
+    accounts: Option<&[AccountEntry]>,
+    provider: &str,
+    probe: &dyn SignInProbe,
+) -> Result<AccountEntry, AccountError> {
+    let Some(rows) = accounts else {
+        return Err(AccountError::NoAccountsTable);
+    };
+    let mut matches = rows.iter().filter(|entry| entry.provider == provider);
+    let Some(entry) = matches.next() else {
+        return Err(AccountError::NoAccountForProvider {
+            provider: provider.to_string(),
+        });
+    };
+    if matches.next().is_some() {
+        return Err(AccountError::SeveralAccountsForProvider {
+            provider: provider.to_string(),
+        });
+    }
+    resolve_in(Some(rows), provider, &entry.identity, probe)
+}
+
+/// [`bound_in`] over `assistant`'s own channels file, read fresh each call.
+///
+/// What: an unknown assistant, an unreadable or malformed file, and a missing
+/// table all refuse with their own [`AccountError`].
+/// Test: `the_bound_account_reads_only_the_asking_assistants_file`,
+/// `an_unreadable_or_malformed_file_refuses`.
+pub async fn bound_account(
+    dirs: &[PathBuf],
+    assistant: &str,
+    provider: &str,
+    probe: &dyn SignInProbe,
+) -> Result<AccountEntry, AccountError> {
+    let accounts = load_accounts(dirs, assistant).await?;
+    bound_in(accounts.as_deref(), provider, probe)
 }
 
 /// Each bound account's state, for the assistant's channel view.
