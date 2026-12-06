@@ -30,6 +30,15 @@ use crate::assistants::AssistantHome;
 /// Test: `super::tests::tick_tests::a_slot_fired_but_never_settled_is_posted_again_with_its_key`.
 pub const RETRY_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 
+/// The error a slot is settled with when the next slot fires first.
+/// Test: `super::tests::tick_tests::an_unsettled_slot_is_failed_and_counted_when_the_next_slot_fires`.
+pub const NOT_SETTLED: &str = "not settled before the next slot fired";
+
+/// The longest one plan post may take: the ask daemon's start budget, its
+/// 120 s turn budget, and a margin. A post past it is settled `failed`.
+/// Test: `super::tests::tick_tests::a_post_past_the_limit_is_settled_failed`.
+pub const POST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(150);
+
 /// Posts one thread turn to an assistant.
 ///
 /// Why: the tick is tested with a fake; the real poster starts the
@@ -139,20 +148,37 @@ fn claims_in(fold: &PlanFold, now: DateTime<Utc>) -> (Vec<Claim>, Vec<PlanRecord
     let mut claims = Vec::new();
     let mut records = Vec::new();
     for plan in fold.live() {
-        // A slot fired long ago and never settled: post it again under its key.
-        if plan.last_state == Some(RunState::Running)
-            && plan.fired_at.is_some_and(|at| now - at > RETRY_AFTER)
-            && let (Some(slot), Some(thread)) = (plan.last_slot, plan.last_thread.clone())
-        {
-            claims.push(Claim {
-                plan: plan.clone(),
-                slot,
-                key: slot_key(&plan.id, slot),
-                thread,
-            });
+        let pending = match plan.last_state {
+            Some(RunState::Running) => plan.last_slot.zip(plan.last_thread.clone()),
+            _ => None,
+        };
+        let decision = decide(plan, now);
+        // #12836 critic fix 1: a newer slot fires while an older one is
+        // unsettled. The older one is recorded failed and counted as a miss,
+        // so its late result can never be dropped silently.
+        let abandoned = matches!(decision, Decision::Fire { .. }) && pending.is_some();
+        if let Some((slot, thread)) = pending {
+            if abandoned {
+                records.push(PlanRecord::Settled {
+                    v: PLAN_RECORD_VERSION,
+                    id: plan.id.clone(),
+                    at: now,
+                    slot,
+                    state: RunState::Failed,
+                    error: Some(NOT_SETTLED.to_string()),
+                });
+            } else if plan.fired_at.is_some_and(|at| now - at > RETRY_AFTER) {
+                // Fired long ago and never settled: post it again under its key.
+                claims.push(Claim {
+                    plan: plan.clone(),
+                    slot,
+                    key: slot_key(&plan.id, slot),
+                    thread,
+                });
+            }
         }
         // #12837: the missed-run rule picks the slot, or skips the gap.
-        let (slot, skipped, next) = match decide(plan, now) {
+        let (slot, skipped, next) = match decision {
             Decision::Wait => continue,
             Decision::Skip { count, next_run } => {
                 records.push(PlanRecord::Skipped {
@@ -180,7 +206,7 @@ fn claims_in(fold: &PlanFold, now: DateTime<Utc>) -> (Vec<Claim>, Vec<PlanRecord
             key: key.clone(),
             thread: thread.clone(),
             next_run: next,
-            skipped,
+            skipped: skipped.saturating_add(u32::from(abandoned)),
         });
         claims.push(Claim {
             plan: plan.clone(),
@@ -203,6 +229,17 @@ pub async fn tick_store(
     poster: &dyn Poster,
     now: DateTime<Utc>,
 ) -> Result<Vec<RunOutcome>, PlanError> {
+    tick_store_within(store, poster, now, POST_TIMEOUT).await
+}
+
+/// [`tick_store`] with each post bounded by `limit` (#12836 critic fix 2).
+/// Test: `super::tests::tick_tests::a_post_past_the_limit_is_settled_failed`.
+pub(crate) async fn tick_store_within(
+    store: &PlanStore,
+    poster: &dyn Poster,
+    now: DateTime<Utc>,
+    limit: std::time::Duration,
+) -> Result<Vec<RunOutcome>, PlanError> {
     if !store.path().exists() {
         return Ok(Vec::new());
     }
@@ -221,7 +258,10 @@ pub async fn tick_store(
             key: claim.key.clone(),
         };
         let text = turn_text(&claim.plan, claim.slot);
-        let result = poster.post(&claim.plan.assistant, &text, &thread_ref).await;
+        let post = poster.post(&claim.plan.assistant, &text, &thread_ref);
+        let result = tokio::time::timeout(limit, post)
+            .await
+            .unwrap_or_else(|_| Err(format!("no reply within {} s", limit.as_secs_f32())));
         let (state, error) = match result {
             Ok(_) => (RunState::Done, None),
             Err(e) => (RunState::Failed, Some(e)),

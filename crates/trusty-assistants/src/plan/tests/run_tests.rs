@@ -104,3 +104,75 @@ async fn run_picks_up_a_plan_added_by_another_writer() {
         .expect("join");
     assert_eq!(poster.keys().len(), 1);
 }
+
+/// A poster whose post never returns, as a model turn that hangs.
+#[derive(Default)]
+struct BlockingPoster {
+    called: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl crate::plan::tick::Poster for BlockingPoster {
+    async fn post(
+        &self,
+        _assistant: &str,
+        _text: &str,
+        _thread: &crate::ask::ThreadRef,
+    ) -> Result<String, String> {
+        self.called.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::future::pending().await
+    }
+}
+
+/// Critic fix 2: a shutdown during a post ends the loop at once, well under
+/// the agent's 30 s `ExitTimeOut`; the claim is left to the retry path.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_during_a_post_returns_at_once() {
+    let root = tempfile::tempdir().expect("root");
+    let home = root.path().join("demo-a");
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::write(home.join("instructions.md"), "You help.\n").expect("md");
+    PlanStore::at(home.join("stores").join("plans.jsonl"))
+        .add(
+            NewPlan {
+                assistant: "demo-a".to_string(),
+                title: "t".to_string(),
+                instruction: "i".to_string(),
+                rule: Rule::Every {
+                    secs: parse_every("1m").expect("1m"),
+                },
+                tz: Tz::UTC,
+                monitor: false,
+            },
+            Utc::now() - chrono::Duration::minutes(2),
+        )
+        .await
+        .expect("add");
+    let poster = Arc::new(BlockingPoster::default());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = {
+        let root = root.path().to_path_buf();
+        let poster = Arc::clone(&poster);
+        tokio::spawn(async move {
+            let shutdown = async move {
+                let _ = stopped.await;
+            };
+            run_loop(&root, poster.as_ref(), RESCAN, shutdown, |_| {}).await;
+        })
+    };
+    for _ in 0..50 {
+        if poster.called.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        poster.called.load(std::sync::atomic::Ordering::SeqCst),
+        "the post started"
+    );
+    stop.send(()).expect("stop");
+    tokio::time::timeout(Duration::from_secs(2), runner)
+        .await
+        .expect("the loop returns within 2 s of the shutdown")
+        .expect("join");
+}

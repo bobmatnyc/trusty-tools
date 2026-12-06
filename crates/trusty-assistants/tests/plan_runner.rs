@@ -139,3 +139,106 @@ fn install_agent_writes_the_plist_under_home_only() {
     assert!(stdout.contains("not loaded"), "{stdout}");
     assert_eq!(std::fs::read_to_string(&file).expect("plist"), plist);
 }
+
+/// Stub `ta` and `trusty-console` in one directory; the PATH for it.
+fn stub_path(bins: &Path) -> std::ffi::OsString {
+    std::fs::create_dir_all(bins).expect("dir");
+    for name in ["ta", "trusty-console"] {
+        let path = bins.join(name);
+        std::fs::write(&path, "#!/bin/sh\n").expect("stub");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    std::env::join_paths([bins]).expect("PATH")
+}
+
+/// An ask agent plist like the live ones, with `data` as its data dir.
+fn ask_agent(home: &Path, id: &str, data: Option<&Path>) {
+    let dir = home.join("Library/LaunchAgents");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let env = data.map_or(String::new(), |d| {
+        format!(
+            "\t\t<key>TRUSTY_DATA_DIR_OVERRIDE</key>\n\t\t<string>{}</string>\n",
+            d.display()
+        )
+    });
+    let body = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n{env}\t</dict>\n\t<key>Label</key>\n\t<string>com.trusty.assistants.ask.{id}</string>\n</dict>\n</plist>\n"
+    );
+    std::fs::write(
+        dir.join(format!("com.trusty.assistants.ask.{id}.plist")),
+        body,
+    )
+    .expect("plist");
+}
+
+/// Critic fix 3: the runner's data dir is the live ask agents' one, printed,
+/// and a different one is refused.
+#[test]
+fn install_agent_takes_the_live_ask_agents_data_dir() {
+    let home = home();
+    let bins = tempfile::tempdir().expect("bins");
+    let path = stub_path(&bins.path().join("bin"));
+    let live = home.path().join("live-data");
+    ask_agent(home.path(), "demo-a", Some(&live));
+    ask_agent(home.path(), "demo-b", Some(&live));
+    let plist = home
+        .path()
+        .join("Library/LaunchAgents/com.trusty.assistants.plan.plist");
+
+    let other = home.path().join("other-data");
+    let refused = common::ta(&home)
+        .args(["plan", "install-agent", "--data-dir"])
+        .arg(&other)
+        .env("PATH", &path)
+        .output()
+        .expect("refused");
+    assert_eq!(
+        refused.status.code(),
+        Some(2),
+        "a dir other than the live one"
+    );
+    assert!(!plist.exists(), "a refused install writes nothing");
+
+    for extra in [&[][..], &["--data-dir".as_ref(), live.as_os_str()][..]] {
+        let out = common::ta(&home)
+            .args(["plan", "install-agent"])
+            .args(extra)
+            .env("PATH", &path)
+            .output()
+            .expect("install");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            stdout.contains(&format!("data dir: {}", live.display())),
+            "{stdout}"
+        );
+        let body = std::fs::read_to_string(&plist).expect("plist");
+        let want = format!(
+            "<key>TRUSTY_DATA_DIR_OVERRIDE</key><string>{}</string>",
+            live.display()
+        );
+        assert!(body.contains(&want), "{body}");
+    }
+}
+
+/// Critic fix 3: ask agents that disagree on the data dir are refused.
+#[test]
+fn install_agent_refuses_ask_agents_that_disagree() {
+    let home = home();
+    let bins = tempfile::tempdir().expect("bins");
+    let path = stub_path(&bins.path().join("bin"));
+    ask_agent(home.path(), "demo-a", Some(&home.path().join("one")));
+    ask_agent(home.path(), "demo-b", None);
+    let out = common::ta(&home)
+        .args(["plan", "install-agent"])
+        .env("PATH", &path)
+        .output()
+        .expect("install");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("data dir"));
+}

@@ -8,7 +8,9 @@
 //! next to the console binary (`trusty-console`) on `PATH` first, then the
 //! first `ta` on `PATH`. [`render_plist`] writes `ta plan run` with
 //! `RunAtLoad`, `KeepAlive` on a failed exit, and the home, `PATH`,
-//! assistants root and (when set) ask data directory. [`install`] writes
+//! assistants root and (when set) ask data directory, which
+//! [`choose_data_dir`] takes from the live ask agents' plists
+//! ([`ask_agent_data_dirs`]). [`install`] writes
 //! the plist under `<home>/Library/LaunchAgents/` and nothing else; loading
 //! it (`launchctl bootstrap`) is the operator's step.
 //! Test: `super::tests::agent_tests` — the whole module;
@@ -53,6 +55,104 @@ pub fn resolve_ta(path: Option<&OsStr>) -> Option<PathBuf> {
         .map(|d| d.join("ta"))
 }
 
+/// The live ask agents' label prefix: `<assistants>.ask`.
+fn ask_prefix() -> String {
+    sub_label(&canonical_label("trusty-assistants"), "ask")
+}
+
+/// Every ask agent plist under `<home>/Library/LaunchAgents`, with the data
+/// dir it sets (`None`: the platform default), sorted by path.
+///
+/// Why: #12836 critic fix 3 — the runner must reach the same daemon
+/// sockets as the live ask agents, so their plists are the source of truth.
+/// What: the files named `<ask prefix>.<id>.plist`; a missing directory is
+/// no agents.
+/// Test: `tests/plan_runner.rs` (`install_agent_takes_the_live_ask_agents_data_dir`).
+pub fn ask_agent_data_dirs(home: &Path) -> std::io::Result<Vec<(PathBuf, Option<PathBuf>)>> {
+    let dir = home.join("Library/LaunchAgents");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let prefix = format!("{}.", ask_prefix());
+    let mut found = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        let name = path.file_name().and_then(OsStr::to_str).unwrap_or("");
+        if name.starts_with(&prefix) && name.ends_with(".plist") {
+            let body = std::fs::read_to_string(&path)?;
+            found.push((path, plist_string(&body, DATA_DIR_ENV).map(PathBuf::from)));
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// The `<string>` that follows `<key>{key}</key>` in a plist body, unescaped.
+fn plist_string(body: &str, key: &str) -> Option<String> {
+    let after = body.split_once(&format!("<key>{key}</key>"))?.1;
+    let value = after.trim_start().strip_prefix("<string>")?;
+    let raw = value.split_once("</string>")?.0;
+    let text = raw
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
+    Some(text).filter(|t| !t.is_empty())
+}
+
+/// The data dir the runner's plist sets.
+///
+/// What: the chosen dir is `flag`, else `env` (the installer's own
+/// `TRUSTY_DATA_DIR_OVERRIDE`). When live ask agents exist they must agree,
+/// and a chosen dir must equal theirs; with none chosen, theirs is used.
+/// With no live agents the chosen dir (or the default) stands. `Err` names
+/// the conflict.
+/// Test: `tests/plan_runner.rs` (`install_agent_refuses_ask_agents_that_disagree`).
+pub fn choose_data_dir(
+    flag: Option<&Path>,
+    env: Option<PathBuf>,
+    live: &[(PathBuf, Option<PathBuf>)],
+) -> Result<Option<PathBuf>, String> {
+    if let Some(dir) = flag
+        && !dir.is_absolute()
+    {
+        return Err(format!(
+            "--data-dir {} is not an absolute path",
+            dir.display()
+        ));
+    }
+    let shown = |d: &Option<PathBuf>| {
+        d.as_ref()
+            .map_or("the default".to_string(), |p| p.display().to_string())
+    };
+    let mut dirs: Vec<&Option<PathBuf>> = live.iter().map(|(_, d)| d).collect();
+    dirs.sort();
+    dirs.dedup();
+    if dirs.len() > 1 {
+        let each: Vec<String> = live
+            .iter()
+            .map(|(p, d)| format!("{} uses {}", p.display(), shown(d)))
+            .collect();
+        return Err(format!(
+            "the ask agents disagree on the data dir: {}",
+            each.join("; ")
+        ));
+    }
+    let chosen = flag.map(Path::to_path_buf).or(env);
+    match dirs.first() {
+        Some(&theirs) if chosen.is_some() && chosen != *theirs => Err(format!(
+            "data dir {} differs from the live ask agents' data dir ({})",
+            shown(&chosen),
+            shown(theirs)
+        )),
+        Some(&theirs) => Ok(theirs.clone()),
+        None => Ok(chosen),
+    }
+}
+
 /// What the plist needs to know.
 #[derive(Debug, Clone)]
 pub struct AgentSpec {
@@ -65,19 +165,6 @@ pub struct AgentSpec {
 }
 
 impl AgentSpec {
-    /// The spec from this process's environment, with `ta` already resolved.
-    pub fn from_env(ta: PathBuf, home: PathBuf, assistants_root: PathBuf) -> Self {
-        let data_dir = std::env::var_os(DATA_DIR_ENV)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from);
-        Self {
-            ta,
-            home,
-            assistants_root,
-            data_dir,
-        }
-    }
-
     /// The plist's path under the home.
     pub fn plist_path(&self) -> PathBuf {
         self.home

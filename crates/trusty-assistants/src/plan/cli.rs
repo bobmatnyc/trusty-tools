@@ -41,7 +41,7 @@ pub const PLAN_USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " plan run                       Tick until SIGTERM; wakes at the next run\n  ",
     env!("TA_BIN_NAME"),
-    " plan install-agent [--dry-run] Write the macOS launchd agent for `plan run`\n\n\
+    " plan install-agent [--data-dir <dir>] [--dry-run]\n                                 Write the macOS launchd agent for `plan run`\n\n\
 Schedule an instruction for an assistant. Exactly one rule:\n  \
 --once YYYY-MM-DDTHH:MM   One run at that local time\n  \
 --every <N>m | <N>h       Every N minutes or hours, counted from creation\n  \
@@ -58,7 +58,8 @@ slots it stood in for as misses; with --monitor the gap is skipped instead.\n\
 A --once plan more than 24 h overdue is marked missed and not run.\n\
 A refused request (bad rule, zone or flag, unknown assistant or plan) exits 2.\n\
 A due plan posts one thread turn (origin task, key plan_<id>@<slot>) to its\n\
-assistant. install-agent writes the plist only; load it with\n\
+assistant. install-agent writes the plist only, with the data dir of the\n\
+live ask agents (--data-dir must match it); load it with\n\
 `launchctl bootstrap gui/$(id -u) <plist>`.\n",
 );
 
@@ -71,6 +72,7 @@ const ONE_VALUE: &[&str] = &[
     "--every",
     "--daily",
     "--tz",
+    "--data-dir",
 ];
 
 /// Flags that take two values.
@@ -105,7 +107,7 @@ pub(crate) struct Flags {
 }
 
 impl Flags {
-    fn one(&self, flag: &str) -> Option<&str> {
+    pub(crate) fn one(&self, flag: &str) -> Option<&str> {
         self.values
             .get(flag)
             .and_then(|v| v.first())

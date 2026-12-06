@@ -13,7 +13,7 @@ use crate::plan::rule::{Rule, parse_clock};
 use crate::plan::store::{
     NewPlan, PLAN_RECORD_VERSION, PlanRecord, PlanState, PlanStore, RunState,
 };
-use crate::plan::tick::{Poster, slot_key, tick_store};
+use crate::plan::tick::{Poster, slot_key, tick_store, tick_store_within};
 
 /// Records every post; fails each one when `fail` is set.
 #[derive(Default)]
@@ -323,5 +323,101 @@ async fn a_slot_fired_but_never_settled_is_posted_again_with_its_key() {
     assert_eq!(
         fold.get(&p.id).expect("plan").last_state,
         Some(RunState::Done)
+    );
+}
+
+/// Critic fix 1: a slot fired and never settled must not be lost when the
+/// next slot fires before the retry age. It is recorded failed and counted.
+#[tokio::test]
+async fn an_unsettled_slot_is_failed_and_counted_when_the_next_slot_fires() {
+    let (_dir, store) = store();
+    let p = store
+        .add(
+            plan(Rule::Every { secs: 300 }, Tz::UTC),
+            utc("2027-01-01T09:00:00Z"),
+        )
+        .await
+        .expect("add");
+    let a = utc("2027-01-01T09:05:00Z");
+    let key_a = slot_key(&p.id, a);
+    // Slot A fired; its post never settled (the tick was killed mid-post).
+    store
+        .apply_many(|_| {
+            Ok(vec![PlanRecord::Fired {
+                v: PLAN_RECORD_VERSION,
+                id: p.id.clone(),
+                at: a,
+                slot: a,
+                key: key_a.clone(),
+                thread: crate::ask::threads::thread_id(Origin::Task, &key_a),
+                next_run: Some(utc("2027-01-01T09:10:00Z")),
+                skipped: 0,
+            }])
+        })
+        .await
+        .expect("fired");
+    let poster = FakePoster::default();
+    let b = utc("2027-01-01T09:10:00Z");
+    let runs = tick_store(&store, &poster, b).await.expect("tick");
+    assert_eq!(poster.keys(), vec![slot_key(&p.id, b)], "slot B runs");
+    assert_eq!(runs.len(), 1);
+    let text = std::fs::read_to_string(store.path()).expect("store");
+    let settled_a = text
+        .lines()
+        .map(|l| serde_json::from_str::<PlanRecord>(l).expect("record"))
+        .find_map(|r| match r {
+            PlanRecord::Settled {
+                slot, state, error, ..
+            } if slot == a => Some((state, error)),
+            _ => None,
+        });
+    let (state, error) = settled_a.expect("slot A is recorded, not dropped");
+    assert_eq!(state, RunState::Failed);
+    assert!(
+        error.as_deref().is_some_and(|e| e.contains("not settled")),
+        "{error:?}"
+    );
+    let fold = store.fold().await.expect("fold");
+    let after = fold.get(&p.id).expect("plan");
+    assert_eq!(after.misses, 1, "slot A counts as a miss");
+    assert_eq!(after.last_slot, Some(b));
+    assert_eq!(after.last_state, Some(RunState::Done));
+}
+
+/// Critic fix 2: a post that never replies is cut off at the limit and the
+/// slot is settled failed, so one hung turn cannot hold the runner.
+#[tokio::test]
+async fn a_post_past_the_limit_is_settled_failed() {
+    struct Hung;
+    #[async_trait::async_trait]
+    impl Poster for Hung {
+        async fn post(&self, _: &str, _: &str, _: &ThreadRef) -> Result<String, String> {
+            std::future::pending().await
+        }
+    }
+    let (_dir, store) = store();
+    let p = store
+        .add(
+            plan(Rule::Every { secs: 300 }, Tz::UTC),
+            utc("2027-01-01T09:00:00Z"),
+        )
+        .await
+        .expect("add");
+    let limit = std::time::Duration::from_millis(50);
+    let runs = tick_store_within(&store, &Hung, utc("2027-01-01T09:05:00Z"), limit)
+        .await
+        .expect("tick");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].state, RunState::Failed);
+    let fold = store.fold().await.expect("fold");
+    let after = fold.get(&p.id).expect("plan");
+    assert_eq!(after.last_state, Some(RunState::Failed));
+    assert!(
+        after
+            .last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("no reply within")),
+        "{:?}",
+        after.last_error
     );
 }

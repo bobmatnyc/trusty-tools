@@ -6,7 +6,9 @@ use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use crate::plan::agent::{AgentSpec, agent_label, install, render_plist, resolve_ta};
+use crate::plan::agent::{
+    AgentSpec, agent_label, choose_data_dir, install, render_plist, resolve_ta,
+};
 
 fn exe(path: &Path) {
     std::fs::write(path, "#!/bin/sh\n").expect("write");
@@ -97,4 +99,29 @@ fn install_writes_only_under_the_home() {
         .collect();
     assert_eq!(agents.len(), 1, "no temp file left: {agents:?}");
     assert!(home.path().join("Library/Logs/trusty-assistants").is_dir());
+}
+
+/// Critic fix 3: the runner's data dir, from the flag, the installer's
+/// environment and the live ask agents. Placeholder paths only.
+#[test]
+fn the_data_dir_follows_the_live_ask_agents() {
+    let live = |d: Option<&str>| (PathBuf::from("/h/ask.a.plist"), d.map(PathBuf::from));
+    let one = [live(Some("/d/live"))];
+    let p = |s: &str| Some(PathBuf::from(s));
+    // No live agents: the flag, else the environment, else the default.
+    assert_eq!(
+        choose_data_dir(Some(Path::new("/d/x")), p("/d/y"), &[]),
+        Ok(p("/d/x"))
+    );
+    assert_eq!(choose_data_dir(None, p("/d/y"), &[]), Ok(p("/d/y")));
+    assert_eq!(choose_data_dir(None, None, &[]), Ok(None));
+    // Live agents: theirs, and nothing else.
+    assert_eq!(choose_data_dir(None, None, &one), Ok(p("/d/live")));
+    assert_eq!(
+        choose_data_dir(Some(Path::new("/d/live")), None, &one),
+        Ok(p("/d/live"))
+    );
+    assert!(choose_data_dir(None, p("/d/y"), &one).is_err());
+    assert!(choose_data_dir(None, p("/d/y"), &[live(None)]).is_err());
+    assert!(choose_data_dir(Some(Path::new("rel")), None, &[]).is_err());
 }

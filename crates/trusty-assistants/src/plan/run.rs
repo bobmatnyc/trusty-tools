@@ -57,9 +57,12 @@ pub fn wait_for(earliest: Option<DateTime<Utc>>, now: DateTime<Utc>, rescan: Dur
 /// Tick every home under `root` until `shutdown` completes.
 ///
 /// What: each pass ticks with the wall clock, hands the report to
-/// `report`, then sleeps [`wait_for`]. `shutdown` is polled during the
-/// sleep and during nothing else, so a pass in progress finishes first.
-/// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`.
+/// `report`, then sleeps [`wait_for`]. `shutdown` is polled during the pass
+/// and the sleep; a pass it interrupts is dropped, and the slot it had
+/// claimed stays `running` (retried, or settled failed when the next slot
+/// fires).
+/// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
+/// `super::tests::run_tests::shutdown_during_a_post_returns_at_once`.
 pub async fn run_loop<S, R>(
     root: &Path,
     poster: &dyn Poster,
@@ -79,7 +82,12 @@ pub async fn run_loop<S, R>(
             });
             Vec::new()
         });
-        let pass = tick_homes(&homes, poster, Utc::now()).await;
+        // #12836 critic fix 2: a signal mid-pass ends the loop at once; the
+        // claim in flight is left `running` for the next runner to settle.
+        let pass = tokio::select! {
+            () = &mut shutdown => return,
+            pass = tick_homes(&homes, poster, Utc::now()) => pass,
+        };
         report(&pass);
         let wait = wait_for(earliest(root).await, Utc::now(), rescan);
         tokio::select! {

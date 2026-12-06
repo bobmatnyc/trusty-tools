@@ -15,7 +15,9 @@ use chrono::Utc;
 use tokio::signal::unix::{SignalKind, signal};
 
 use super::PlanError;
-use super::agent::{AgentSpec, install, render_plist, resolve_ta};
+use super::agent::{
+    AgentSpec, ask_agent_data_dirs, choose_data_dir, install, render_plist, resolve_ta,
+};
 use super::cli::{Flags, no_positional, root};
 use super::run::{RESCAN, run_loop};
 use super::tick::{DaemonPoster, TickReport, homes_under, tick_homes};
@@ -85,12 +87,32 @@ pub(crate) fn install_agent(flags: &Flags) -> Result<()> {
         .filter(|h| !h.is_empty())
         .map(std::path::PathBuf::from)
         .ok_or_else(|| PlanError::Homes("HOME is not set".to_string()))?;
-    let spec = AgentSpec::from_env(ta, home, root()?);
+    // #12836 critic fix 3: the data dir is explicit and must match the
+    // live ask agents', so the runner reaches their sockets.
+    let live = ask_agent_data_dirs(&home)
+        .map_err(|e| PlanError::Homes(format!("read the ask agent plists: {e}")))?;
+    let env = std::env::var_os("TRUSTY_DATA_DIR_OVERRIDE")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from);
+    let flag = flags.one("--data-dir").map(std::path::Path::new);
+    let data_dir = choose_data_dir(flag, env, &live).map_err(PlanError::DataDir)?;
+    let shown = data_dir.as_ref().map_or_else(
+        || "the platform default (TRUSTY_DATA_DIR_OVERRIDE unset)".to_string(),
+        |d| d.display().to_string(),
+    );
+    let spec = AgentSpec {
+        ta,
+        home,
+        assistants_root: root()?,
+        data_dir,
+    };
     if flags.has("--dry-run") {
+        eprintln!("data dir: {shown}");
         print!("{}", render_plist(&spec));
         return Ok(());
     }
     let path = install(&spec)?;
+    println!("data dir: {shown}");
     println!("wrote {}", path.display());
     println!(
         "not loaded; to start it: launchctl bootstrap gui/$(id -u) {}",
