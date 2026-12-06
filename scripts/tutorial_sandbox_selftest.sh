@@ -93,6 +93,9 @@ rc() { cat "$WORK/$1.rc"; }
 # The parent of every sandbox root: the password-database home, physical path.
 SBPARENT="$(python3 -c 'import os,pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))')/.tutorial-sandbox"
 
+# The home itself: a transcript records host paths as ~/..., never this.
+REALHOME="${SBPARENT%/.tutorial-sandbox}"
+
 mkdir -p "$WORK/watched"
 
 # ------------------------------------------------------------------ plan
@@ -156,7 +159,13 @@ if grep -Eq '^Checked on tm n/a, macOS [0-9.]+ (arm64|x86_64)$' "$WORK/pass.stdo
 else
   bad summary-line "$WORK/pass.stdout"
 fi
+if ! grep -qF "$REALHOME" "$T" && tj "$T" 't["root"].startswith("~/.tutorial-sandbox/")'; then
+  ok transcript-no-home-path
+else
+  bad "transcript-no-home-path: $REALHOME found, or root not ~/-relative" "$T"
+fi
 ROOT="$(tjv "$T" 't["root"]')"
+ROOT="${ROOT/#\~/$REALHOME}"
 if [ -n "$ROOT" ] && [ ! -e "$ROOT" ]; then ok root-removed; else bad "root-removed: $ROOT"; fi
 # tm's is_ephemeral_build_path (crates/trusty-common/src/bin_resolve.rs):
 # the SYSTEM_TEMP_ROOTS prefixes and the EPHEMERAL_PATH_SEGMENTS substrings.
@@ -263,6 +272,7 @@ else
   bad redact-before-truncate "$T"
 fi
 KEPT="$(tjv "$T" 't["root"]')"
+KEPT="${KEPT/#\~/$REALHOME}"
 case "$KEPT" in
   "$SBPARENT"/tutorial-sandbox.* | /private/tmp/tutorial-sandbox.*)
     if [ -d "$KEPT" ] && ! grep -rqa -e pat-Qz7Wv3Lm2Rx8Kd4 -e fake-token-abc123 "$KEPT"; then

@@ -42,28 +42,35 @@ What: reads a tutorial (website/src/content/articles/<slug>.md) and runs only
   every few seconds, so watching all of ~/.trusty-mpm failed every run.
   --platform linux: Linux only, and only inside a container (/.dockerenv or
   /run/.containerenv). Same session and environment, no sandbox-exec, no host
-  check: the container is the sandbox. Run it on the Linux build host, never
-  on the Mac, from a directory holding the tutorial and the two runner files:
+  check: the container is the sandbox. Run it on the Linux build host,
+  never on the Mac, from a directory holding the tutorial and the two runner
+  files, in a derived image (docker/tutorial-sandbox/Dockerfile: python3,
+  curl, ca-certificates, git, tmux, non-root user `reader`). Build, then pin
+  the image by the built image's digest:
+    docker build -t tm-dogfood-tut:<tag> -f docker/tutorial-sandbox/Dockerfile \\
+      docker/tutorial-sandbox
+    docker image inspect --format '{{index .RepoDigests 0}}' tm-dogfood-tut:<tag>
+  Run it by that digest (<image> below); no apt or root step at run time:
     docker run --rm --name tm-dogfood-tut-<run> --cpus 4 --memory 8g \\
-      --network bridge --user ubuntu \\
+      --network bridge --user reader \\
       -v "$PWD/tutorial.md:/work/tutorial.md:ro" \\
       -v "$PWD/tutorial_sandbox.py:/work/tutorial_sandbox.py:ro" \\
       -v "$PWD/lib/tutorial_steps.py:/work/lib/tutorial_steps.py:ro" \\
-      [-e GH_TOKEN] ubuntu:24.04@sha256:<digest> sh -c \\
+      [-e GH_TOKEN] <image> sh -c \\
       'python3 /work/tutorial_sandbox.py /work/tutorial.md --platform linux \\
          --out "$HOME/out" [--pass-env GH_TOKEN]; rc=$?;
        cat "$HOME/out/transcript.json" >&2; exit $rc'
   Never add --network host, -p/-P, --privileged, the docker socket or any
   credential mount; GH_TOKEN goes in by name with `-e GH_TOKEN`, and only for
-  a tutorial that needs it. The image must provide python3 3.9+ and the
-  tutorial's prerequisites; stock ubuntu:24.04 has neither python3 nor curl.
+  a tutorial that needs it.
   Teardown: tmux servers under TMUX_TMPDIR are killed by socket path, the
   session's process group gets TERM and then, always, KILL; processes still
   holding files in the root (macOS, lsof) are named and sent TERM by pid, and
   an lsof that fails or times out fails the run. The root is removed by its
   recorded literal path unless --keep, also when startup fails; a root that
   cannot be removed is reported with its path.
-  Output: <out>/transcript.json with, per step, the heading, command, exit
+  Output: <out>/transcript.json (every path under the password-database home
+  is written as ~/..., so the file carries no account name) with, per step, the heading, command, exit
   code, combined stdout+stderr (head and tail kept, --max-output bytes), and
   duration. Every --pass-env value, whatever its name, and the value of every
   variable whose name matches TOKEN|SECRET|KEY|PASSWORD (any case, value of 4+
@@ -106,8 +113,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import tutorial_steps as steps  # noqa: E402
 from tutorial_steps import (  # noqa: E402
-    MIN_SECRET_LEN, PROFILE, Block, FenceError, diff_snapshots, os_label, parse_blocks,
-    read_envdump, redact, scrub_runner, secret_values, snapshot, step_output,
+    MIN_SECRET_LEN, PROFILE, Block, FenceError, diff_snapshots, home_relative, os_label,
+    parse_blocks, read_envdump, redact, scrub_runner, secret_values, snapshot, step_output,
 )
 
 DONE = "__TS_DONE__"
@@ -516,6 +523,7 @@ def check_steps(args: argparse.Namespace, blocks: list[Block], expected: int,
         "leftover_processes": leftovers, "root": str(sb.root), "root_kept": args.keep,
         "steps": [r.__dict__ for r in results],
     }
+    transcript = home_relative(transcript, real_home())  # no account name in the file
     (args.out / "transcript.json").write_text(json.dumps(transcript, indent=2) + "\n")
     if failed is not None:
         print(f"FAIL: step {failed.index} (line {failed.line}, '{failed.heading}') "

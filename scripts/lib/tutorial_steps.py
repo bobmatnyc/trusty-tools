@@ -131,6 +131,29 @@ def redact(text: str, values: dict[str, str]) -> str:
     return text
 
 
+def home_relative(obj, home: Path):
+    """Return obj (nested dict/list/str) with each path under home written as ~/...
+
+    Both the given and the physical spelling of home are rewritten, so the
+    account name never reaches a transcript. A longer sibling name (home "ab" for
+    home "a") is left alone.
+    """
+    spellings = {str(home), os.path.realpath(home)} - {"", "/"}
+    pat = re.compile("|".join(re.escape(h) for h in sorted(spellings, key=len, reverse=True))
+                     + r"(?![\w.-])") if spellings else None
+
+    def walk(x):
+        if isinstance(x, str):
+            return pat.sub("~", x) if pat else x
+        if isinstance(x, list):
+            return [walk(i) for i in x]
+        if isinstance(x, dict):
+            return {k: walk(v) for k, v in x.items()}
+        return x
+
+    return walk(obj)
+
+
 def step_output(path: Path, values: dict[str, str], limit: int) -> tuple[str, int]:
     """Return (text, bytes dropped): the file redacted in full, THEN cut to head and tail.
 
