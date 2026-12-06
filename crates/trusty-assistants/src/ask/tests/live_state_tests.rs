@@ -398,6 +398,34 @@ async fn a_fenced_code_block_is_left_untouched() {
     assert!(answer.contains(FIXTURE_ID), "{answer}");
 }
 
+/// REGRESSION (#12830 review): with NO task connector registered, a recap or
+/// drafting question that mentions tasks or email returns the model's answer
+/// byte for byte, with no corrective turn and no "cannot read" reply.
+#[tokio::test]
+async fn a_recap_or_draft_without_a_connector_keeps_the_models_answer() {
+    for (question, reply) in [
+        (
+            "Draft an email to my boss about my open tasks.",
+            "Hi, here is where my open tasks stand: the badge is returned.",
+        ),
+        (
+            "Summarise my emails above.",
+            "You mentioned two emails: one about the badge, one about the card.",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = seeded(&tmp);
+        let llm = Arc::new(Scripted::new(vec![text(reply)]));
+        let answer = AskEngine::new(home, llm.clone())
+            .with_mcp_config(super::empty_servers(&tmp))
+            .ask(question)
+            .await
+            .expect("the ask answers");
+        assert_eq!(answer, reply, "{question:?}");
+        assert_eq!(llm.requests().len(), 1, "{question:?}: no corrective turn");
+    }
+}
+
 /// REGRESSION (#12830, criterion c): when the task connector's call fails,
 /// or no task connector is configured, the answer says so plainly and gives
 /// no task id or title as live state.

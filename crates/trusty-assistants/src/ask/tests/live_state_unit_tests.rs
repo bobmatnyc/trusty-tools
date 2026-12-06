@@ -9,7 +9,7 @@ use crate::ask::live_state::{
 const LIST_TASKS: &str = "mcp__gworkspace__list_tasks";
 
 /// A topic word needs a state cue; naming the tool is enough on its own; an
-/// ordinary question, or one about the conversation, wants nothing.
+/// ordinary question, a recap or a drafting request wants nothing.
 #[test]
 fn only_a_live_state_question_wants_a_connector() {
     let cases: &[(&str, bool)] = &[
@@ -19,6 +19,12 @@ fn only_a_live_state_question_wants_a_connector() {
         ("Review this task list one at a time: P14, P15.", false),
         ("What is the title of the book I mentioned?", false),
         ("Summarise the document above.", false),
+        // #12830 review: recaps and drafts are not live-state questions.
+        ("summarise my emails above", false),
+        ("draft an email to my boss", false),
+        ("help me write my task description", false),
+        ("what task did we finish earlier, now that you know?", false),
+        ("Draft a reply about my open tasks.", false),
     ];
     for (question, live) in cases {
         let wanted = wanted_tools(question);

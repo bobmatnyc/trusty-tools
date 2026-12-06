@@ -59,8 +59,9 @@ pub const LIVE_TOPICS: &[(&[&str], &str, &str)] = &[
 ];
 
 /// Words that ask for the current state of a topic, not its history.
+/// #12830 review: `my`, `now` and `today` are not cues; they turn up in
+/// drafts and recaps as often as in live-state questions.
 pub const STATE_CUES: &[&str] = &[
-    "my",
     "open",
     "current",
     "currently",
@@ -68,9 +69,21 @@ pub const STATE_CUES: &[&str] = &[
     "due",
     "latest",
     "unread",
-    "today",
-    "now",
     "outstanding",
+];
+
+/// Words that mark a recap of the conversation or a writing request; a
+/// question holding one is never a live-state question (#12830 review).
+pub const NOT_LIVE_WORDS: &[&str] = &[
+    "above",
+    "earlier",
+    "previously",
+    "draft",
+    "drafting",
+    "write",
+    "writing",
+    "rewrite",
+    "compose",
 ];
 
 /// One tool call made during an ask turn.
@@ -205,9 +218,12 @@ fn is_live_tool(name: &str) -> bool {
 ///
 /// Why: #12830 — conservative, so an ordinary question never costs an extra
 /// model turn.
-/// What: a topic matches when the question names its tool (`list_tasks`), or
-/// holds one of its words and a [`STATE_CUES`] word. Words are lower-cased
-/// runs of letters, digits, `_` and `-`.
+/// What: a question holding a [`NOT_LIVE_WORDS`] word wants nothing.
+/// Otherwise a topic matches when the question names its tool
+/// (`list_tasks`), or holds one of its words and a [`STATE_CUES`] word.
+/// Words are lower-cased runs of letters, digits, `_` and `-`. An empty
+/// result means [`guard_answer`] never returns [`unread_reply`], whether or
+/// not a connector is registered.
 /// Test: `super::tests::live_state_unit_tests::only_a_live_state_question_wants_a_connector`.
 pub fn wanted_tools(question: &str) -> Vec<String> {
     let lower = question.to_lowercase();
@@ -216,6 +232,9 @@ pub fn wanted_tools(question: &str) -> Vec<String> {
         .map(|w| w.trim_matches('-'))
         .filter(|w| !w.is_empty())
         .collect();
+    if words.iter().any(|w| NOT_LIVE_WORDS.contains(w)) {
+        return Vec::new();
+    }
     let cued = words.iter().any(|w| STATE_CUES.contains(w));
     let mut out: Vec<String> = Vec::new();
     for (topic, server, tool) in LIVE_TOPICS {
