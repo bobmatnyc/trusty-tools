@@ -247,11 +247,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   </div>
 </header>
 <div id="events"></div>
-<section id="drawer" aria-label="Briefs and delegated tasks" inert>
+<section id="drawer" aria-label="Briefs, delegated tasks and scheduled plans" inert>
   <div class="inner">
     <h2>Briefs</h2>
     <ul id="brief-links"></ul>
     <div id="tasks" data-state=""></div>
+    <div id="plans" data-state=""></div>
   </div>
 </section>
 <form id="compose">
@@ -1162,15 +1163,35 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     more.append(line("summary", "details"), line("div", reason));
     box.replaceChildren(line("div", "Harness status unavailable on this test stack"), more);
   }
+  // Scheduled plans (#12865), from the console's plan route only: a list, verified empty, or
+  // unavailable with its reason behind a closed toggle. A row is title, next run, cadence, zone, state.
+  function renderPlans(d) {
+    const box = $("plans");
+    if (d && d.state === "ok" && Array.isArray(d.plans)) {
+      box.dataset.state = d.plans.length ? "list" : "empty";
+      if (!d.plans.length) { box.replaceChildren(line("h2", "Scheduled plans"), line("div", "No scheduled plans"), ...sourceLine(d)); return; }
+      const ul = document.createElement("ul");
+      d.plans.forEach((p) => ul.append(line("li", [String(p.title), "next " + (p.next_run_local || "none"), String(p.cadence), String(p.tz), String(p.state)].join(" \u00b7 "))));
+      box.replaceChildren(line("h2", "Scheduled plans"), ul, ...sourceLine(d));
+      return;
+    }
+    box.dataset.state = "unavailable";
+    const reason = d && typeof d.reason === "string" ? d.reason : (d && d.error) || "no plan source answered";
+    const more = document.createElement("details");
+    more.append(line("summary", "details"), line("div", reason));
+    box.replaceChildren(line("div", "Scheduled plans unavailable"), more);
+  }
   async function loadDrawer(aid) {
     const fail = (e) => ({ error: e.message });
-    const [briefs, tasks] = await Promise.all([getJson(route(aid, "/api/briefs")).catch(fail), getJson(route(aid, "/api/tasks")).catch(fail)]);
+    const [briefs, tasks, plans] = await Promise.all([getJson(route(aid, "/api/briefs")).catch(fail),
+      getJson(route(aid, "/api/tasks")).catch(fail), getJson(route(aid, "/api/plans")).catch(fail)]);
     if (aid !== current || !drawerOpen) return; // a late answer for another assistant never paints
-    renderBriefLinks(aid, briefs); renderTasks(tasks);
+    renderBriefLinks(aid, briefs); renderTasks(tasks); renderPlans(plans);
   }
   function clearDrawer() {
     $("brief-links").replaceChildren(line("li", "loading\u2026"));
     $("tasks").dataset.state = ""; $("tasks").replaceChildren();
+    $("plans").dataset.state = ""; $("plans").replaceChildren();
   }
 
   $("brief-chat").onclick = async () => {

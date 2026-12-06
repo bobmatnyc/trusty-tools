@@ -79,7 +79,7 @@ def check_port(port: object) -> int:
 
 
 class ConsoleBackend:
-    """The console's assistants routes (list, ask, turns, handoffs).
+    """The console's assistants routes (list, ask, turns, handoffs, plans).
 
     Why: the host is fixed to ``127.0.0.1``; ``port`` (``--console-port``,
     default 17954) picks which loopback console, so a Mac can run a second one.
@@ -224,6 +224,14 @@ class ConsoleBackend:
         ``drawer_routes.tasks_state`` checks its shape; a non-2xx answer raises ``BackendError``.
         """
         path = f"/api/console/assistants/{check_instance(instance)}/handoffs"
+        return self._call("GET", path, None, TURNS_TIMEOUT)
+
+    def plans(self, instance: str = INSTANCE) -> dict[str, Any]:
+        """The console's plan list body for ``instance``, unvalidated (#12865).
+
+        ``drawer_routes.plans_state`` checks its shape; a non-2xx answer raises ``BackendError``.
+        """
+        path = f"/api/console/assistants/{check_instance(instance)}/plans"
         return self._call("GET", path, None, TURNS_TIMEOUT)
 
 def _failure_text(method: str, path: str, status: int, parsed: Any, raw: bytes) -> str:
