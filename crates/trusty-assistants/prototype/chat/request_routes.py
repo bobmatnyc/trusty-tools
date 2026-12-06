@@ -60,8 +60,11 @@ def answer(server: Any, assistant: Any, tid: str, turn_id: str, body: dict[str, 
 
 
 def serve_post(handler: Any, assistant: Any, path: str) -> bool:
-    """The answer or dismiss route; False when ``path`` is neither. Raises ``ThreadError``."""
-    m = REQUEST_PATH_RE.match(path)
+    """The answer or dismiss route; False when ``path`` is neither. Raises ``ThreadError``.
+
+    Test: ``test_requests.RouteTests.test_a_request_path_with_a_trailing_newline_is_no_route``.
+    """
+    m = REQUEST_PATH_RE.fullmatch(path)  # #12453: ``$`` would also match before a trailing newline
     if m is None:
         return False
     tid, turn_id, action = m.groups()

@@ -394,7 +394,9 @@ language is `ta-request` and whose body is one JSON object:
 - Field keys, exactly: `name`, `label`, `kind`, `required`, plus `choices`
   for a `choice` field only.
   - `name`: matches `^[A-Za-z0-9_-]{1,64}$`.
-  - `label`: one line, 1 to 200 characters, no control characters.
+  - `label`: 1 to 200 characters, not only whitespace, none below U+0020
+    (so no newline or tab; DEL and other control characters at or above
+    U+007F are not refused).
   - `kind`: `text`, `choice` or `bool`.
   - `required`: `true` or `false`.
   - `choices` (`choice` only): a list of 1 to 20 unique strings, each one
@@ -532,7 +534,15 @@ rows as for an answer. A dismissed request cannot be reopened or answered.
 Every thread summary (`GET /api/threads`, and the `thread` in the answers
 above and in `POST /api/chat/turn`) carries `waiting`: the number of `open`
 requests on that thread's turns, `0` for a thread with none. The server sends
-no per-project count; the page sums `waiting` over a project's threads.
+no per-project count; a project's badge is the sum of `waiting` over the rows
+the page shows under that project's heading, a nested child thread included
+even when it carries another project's label.
+
+A branched thread never holds an actionable request: "Branch from here"
+copies turns with their reply text, fence included, but with no `request`, so
+a copied turn adds nothing to `waiting`, its answer and dismiss routes answer
+404 `unknown request`, and the parent's requests are unchanged. A new turn in
+the child raises a request as usual.
 
 ### On the page
 

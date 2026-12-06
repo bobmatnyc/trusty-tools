@@ -23,8 +23,10 @@ also sent as one ``file`` event ``{"name", "size", "kind", "url",
 ``interrupted`` and ends with ``done`` only, or with one ``failure`` event
 before ``done`` when that save fails.
 #12453 Part F: a turn that finishes ``done`` records the ``ta-request`` fence
-its text ends with as ``request`` (``owner_requests.finished``).
-Test: ``test_requests.RecordTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_transcript.WorkRecordTests``,
+its text ends with as ``request`` (``owner_requests.finished``). A failed
+live ask whose ``failed`` save also fails sends one ``failure`` event whose
+error carries both the ask error and the save error.
+Test: ``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_transcript.WorkRecordTests``,
 ``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``.
 
 All custom prototype code will be ported to Tauri and Rust.
@@ -106,8 +108,9 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         # #12453 I7: a failed `interrupted` save is sent as a failure event, never dropped.
         _settle(handler, *_try_store(assistant, turn_id, "", None, state="interrupted", **work.record()))
     except BackendError as e:
-        _try_store(assistant, turn_id, "", None, state="failed", error=str(e), **work.record())
-        handler._send_event("failure", {"error": str(e)})
+        _, lost = _try_store(assistant, turn_id, "", None, state="failed", error=str(e), **work.record())
+        # #12453 Part F: a failed `failed` save rides on the one failure event; stderr alone hides it.
+        handler._send_event("failure", {"error": f"{e}; {lost}" if lost else str(e)})
     else:
         body, name = thread_names.split_name(reply)  # #12617: the name line is never shown
         text, found = viz.extract(body)

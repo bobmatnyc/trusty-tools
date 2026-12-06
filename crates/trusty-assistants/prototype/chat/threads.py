@@ -109,13 +109,16 @@ def branch_turns(source: dict[str, Any], from_turn: str, part: str) -> list[dict
     Why: a child thread started with "Branch from here" opens with the transcript so far (#12616).
     What: ``part`` ``reply`` keeps the last turn whole, reply and state included (a failed turn
     too); ``message`` keeps only the owner's message and attachments, state ``unanswered``.
-    Turn ids are kept, so produced-file links still point at the parent's files.
-    Test: ``test_threads_view.ThreadRouteTests.test_branch_from_here_copies_the_transcript_up_to_that_message``.
+    Turn ids are kept, so produced-file links still point at the parent's files. No copy
+    holds a ``request`` (#12453 Part F), so one question is answered in one thread only.
+    Test: ``test_requests.BranchTests.test_a_branch_copies_no_request``, ``test_threads_view.ThreadRouteTests.test_branch_from_here_copies_the_transcript_up_to_that_message``.
     """
     ids = [t.get("turn_id") for t in source["turns"]]
     if from_turn not in ids:
         raise ThreadError(404, f"turn {from_turn} is not in thread {source['id']}")
     turns = copy.deepcopy(source["turns"][: ids.index(from_turn) + 1])
+    for t in turns:  # #12453 Part F: a branch never holds an actionable request; the reply text is kept
+        t.pop("request", None)
     if part == "message":
         last = turns[-1]
         turns[-1] = {"turn_id": last["turn_id"], "text": last.get("text", ""), "attachments": last.get("attachments", []),

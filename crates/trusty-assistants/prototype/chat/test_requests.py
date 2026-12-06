@@ -17,15 +17,18 @@ import json
 import os
 import sys
 import threading
+import types
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import console_backend  # noqa: E402
 import mock_stream  # noqa: E402
 import owner_requests  # noqa: E402
+import request_routes  # noqa: E402
 import test_live  # noqa: E402
 import threads  # noqa: E402
 import turn_stream  # noqa: E402
@@ -80,6 +83,8 @@ class ParseTests(unittest.TestCase):
             "bad id": fence(with_(id="has space")),
             "long id": fence(with_(id="r" * 65)),
             "bad field name": fence(with_(fields=[field(name="a/b")])),
+            "id with a trailing newline": fence(with_(id="pick\n")),  # #12453: the whole string must match
+            "field name with a trailing newline": fence(with_(fields=[field(name="slot\n")])),
             "empty question": fence(with_(question="  ")),
             "question over cap": fence(with_(question="q" * (owner_requests.MAX_QUESTION + 1))),
             "no fields": fence(with_(fields=[])),
@@ -99,6 +104,28 @@ class ParseTests(unittest.TestCase):
         for name, text in cases.items():
             self.assertIsNone(owner_requests.parse(text), name)
             self.assertEqual(owner_requests.finished(text), {}, name)
+
+
+    def test_a_parser_recursion_error_records_none(self) -> None:
+        # #12453: a stand-in for a deeply nested body; the depth that raises varies by Python version.
+        with mock.patch.object(owner_requests, "json", overflowing_json()):
+            self.assertIsNone(owner_requests.parse(fence(REQ)))
+            self.assertEqual(owner_requests.finished(fence(REQ)), {})
+
+
+def overflowing_json() -> types.SimpleNamespace:
+    """``owner_requests``'s ``json`` with a ``loads`` that raises ``RecursionError``."""
+    def loads(_text: str) -> Any:
+        raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+    return types.SimpleNamespace(loads=loads, dumps=json.dumps)
+
+
+class RouteTests(unittest.TestCase):
+    def test_a_request_path_with_a_trailing_newline_is_no_route(self) -> None:
+        # #12453: the path pattern matches the whole string; no handler is touched for a near miss.
+        path = "/api/threads/thr_0000000000000001/turns/turn_1/request/answer"
+        self.assertIsNotNone(request_routes.REQUEST_PATH_RE.fullmatch(path))
+        self.assertFalse(request_routes.serve_post(None, None, path + "\n"))
 
 
 class AnswerFormatTests(unittest.TestCase):
@@ -201,6 +228,19 @@ class RecordTests(RequestCase):
         self.assertNotIn("request", turn)
 
 
+    def test_a_parser_recursion_error_records_none_and_saves_the_turn(self) -> None:
+        # #12453: the error must not end the turn before it is saved.
+        self.say(fence(REQ))
+        d = self.turn(self.aid, "plan the fixture review")
+        with mock.patch.object(owner_requests, "json", overflowing_json()):
+            events = self.stream(self.aid, d["turn_id"])
+        self.assertEqual(events[-1][0], "done")
+        turn = self.turn_of(d["thread"]["id"], d["turn_id"])
+        self.assertEqual((turn["state"], turn["reply"]), ("done", fence(REQ)))
+        self.assertNotIn("request", turn)
+        self.assertEqual(self.listed()[d["thread"]["id"]]["waiting"], 0)
+
+
 class LiveCase(RequestCase):
     aid = "uat"
 
@@ -277,6 +317,60 @@ class LiveAnswerTests(LiveCase):
         self.assertEqual(self.listed()[tid]["waiting"], 1)
         self.fake.status = 200
         self.assertEqual(self.answer(tid, turn_id)[0], 200)  # the owner can answer again
+
+
+    def test_a_failed_answer_turn_whose_save_fails_reports_the_save_error(self) -> None:
+        # #12453: the client learns the request could not be reopened; stderr alone is not enough.
+        tid, turn_id = self.asked(fence(REQ))
+        status, d = self.answer(tid, turn_id)
+        self.assertEqual(status, 200, d)
+        self.fake.status = 409  # the ask fails ...
+        folder = self.run_dir / self.aid / "threads"
+        folder.chmod(0o500)  # ... and so does the write of its `failed` state
+        self.addCleanup(folder.chmod, 0o700)
+        events = self.stream(self.aid, d["turn_id"])
+        failures = [e[1]["error"] for e in events if e[0] == "failure"]
+        self.assertEqual(len(failures), 1, events)
+        self.assertIn("not saved", failures[0])
+        self.assertEqual(events[-1][0], "done")
+
+
+class InterruptedAnswerTests(RequestCase):
+    def test_an_interrupted_answer_turn_reopens_the_request(self) -> None:
+        # #12453: a cancelled answer turn that never streamed puts its request back exactly as stored.
+        tid, turn_id = self.asked()
+        status, d = self.answer(tid, turn_id)
+        self.assertEqual(status, 200, d)
+        status, body = self.call(f"/api/assistants/{self.aid}/chat/cancel/{d['turn_id']}", {})
+        self.assertEqual((status, body.get("state")), (200, "interrupted"), body)
+        self.assertEqual(self.turn_of(tid, d["turn_id"])["state"], "interrupted")
+        self.assertEqual(self.turn_of(tid, turn_id)["request"], STORED)
+        self.assertEqual(self.listed()[tid]["waiting"], 1)
+
+
+class BranchTests(RequestCase):
+    def test_a_branch_copies_no_request(self) -> None:
+        # #12453: one question is answerable in one thread; the copied reply keeps its fence.
+        tid, asked = self.asked()
+        self.say("Plain reply.")
+        later = self.turn(self.aid, "and then", thread=tid)
+        self.stream(self.aid, later["turn_id"])
+        parent_before = self.thread(tid)
+        status, child = self.call(f"/api/assistants/{self.aid}/threads",
+                                  {"parent": tid, "from_turn": later["turn_id"], "from_part": "reply"})
+        self.assertEqual(status, 200, child)
+        cid = child["id"]
+        self.assertEqual((child["waiting"], self.listed()[cid]["waiting"]), (0, 0))
+        copied = self.turn_of(cid, asked)
+        self.assertNotIn("request", copied)
+        self.assertEqual(copied["reply"], fence(REQ))  # the fence text is copied as is
+        self.assertEqual(self.answer(cid, asked), (404, {"error": "unknown request"}))
+        self.assertEqual(self.act(cid, asked, "dismiss", {"id": "pick-slot"}), (404, {"error": "unknown request"}))
+        self.assertEqual(self.thread(tid), parent_before)  # the parent's request is untouched
+        self.assertEqual(self.listed()[tid]["waiting"], 1)
+        _, raised = self.asked(thread=cid)  # a new turn in the child raises a request as usual
+        self.assertEqual(self.listed()[cid]["waiting"], 1)
+        self.assertEqual(self.answer(cid, raised)[0], 200)
 
 
 class AnswerRefusalTests(RequestCase):
@@ -422,6 +516,22 @@ class StoreTests(unittest.TestCase):
                 store.folder.chmod(0o700)
             item = store.get(tid)
             self.assertEqual(([t["turn_id"] for t in item["turns"]], item["turns"][0]["request"]), (["turn_1"], STORED))
+
+    def test_a_second_answer_at_the_store_is_refused_under_the_lock(self) -> None:
+        # #12453: a racing answer passes the route's check; the store's check under the lock refuses it.
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            store = threads.ThreadStore(Path(tmp), "mock-a")
+            tid = store.create()["id"]
+            store.add_turn(tid, "turn_1", "q", [])
+            store.finish_turn(tid, "turn_1", fence(REQ), None, **owner_requests.finished(fence(REQ)))
+            store.add_turn(tid, "turn_2", ANSWER, [], answers=("turn_1", "pick-slot", VALUES))
+            path = Path(tmp) / f"{tid}.json"
+            on_disk, before = path.read_bytes(), store.get(tid)
+            with self.assertRaises(threads.ThreadError) as refused:
+                store.add_turn(tid, "turn_3", ANSWER, [], answers=("turn_1", "pick-slot", VALUES))
+            self.assertEqual(refused.exception.status, 409)
+            self.assertEqual((path.read_bytes(), store.get(tid)), (on_disk, before))
 
 
 if __name__ == "__main__":

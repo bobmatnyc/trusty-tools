@@ -55,7 +55,7 @@ class RequestError(ValueError):
 
 
 def _line(value: Any, cap: int, what: str) -> str:
-    """One line of 1 to ``cap`` characters with no control character."""
+    """One line of 1 to ``cap`` characters with no character below U+0020."""
     if not isinstance(value, str) or not value.strip() or len(value) > cap or any(c < " " for c in value):
         raise RequestError(f"{what} is 1 to {cap} plain characters")
     return value
@@ -68,7 +68,8 @@ def _field(raw: Any) -> dict[str, Any]:
     allowed = FIELD_KEYS | ({"choices"} if kind == "choice" else set())
     if set(raw) - allowed or FIELD_KEYS - set(raw):
         raise RequestError(f"a {kind} field has exactly the keys {sorted(allowed)}")
-    if not isinstance(raw["name"], str) or not ID_RE.match(raw["name"]):
+    # #12453: fullmatch; ``$`` would also match before a trailing newline.
+    if not isinstance(raw["name"], str) or not ID_RE.fullmatch(raw["name"]):
         raise RequestError("a field name matches ^[A-Za-z0-9_-]{1,64}$")
     if kind not in KINDS:
         raise RequestError(f"a field kind is one of {', '.join(KINDS)}")
@@ -90,7 +91,8 @@ def validate(raw: Any) -> dict[str, Any]:
     """The request to store, status ``open``; ``RequestError`` when ``raw`` is not a valid request."""
     if not isinstance(raw, dict) or set(raw) != REQUEST_KEYS:
         raise RequestError(f"a request has exactly the keys {sorted(REQUEST_KEYS)}")
-    if not isinstance(raw["id"], str) or not ID_RE.match(raw["id"]):
+    # #12453: fullmatch; ``$`` would also match before a trailing newline.
+    if not isinstance(raw["id"], str) or not ID_RE.fullmatch(raw["id"]):
         raise RequestError("a request id matches ^[A-Za-z0-9_-]{1,64}$")
     question = raw["question"]
     if not isinstance(question, str) or not question.strip() or len(question) > MAX_QUESTION:
@@ -119,7 +121,8 @@ def parse(text: str) -> Optional[dict[str, Any]]:
         return None
     try:
         return validate(json.loads(m.group(1)))
-    except (ValueError, RequestError):  # JSONDecodeError is a ValueError
+    # #12453: a deeply nested body can raise RecursionError; it records no request, never ends the turn.
+    except (ValueError, RecursionError, RequestError):  # JSONDecodeError is a ValueError
         return None
 
 
