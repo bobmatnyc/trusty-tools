@@ -170,6 +170,15 @@ fn a_failed_lookup_applies_nothing_and_exits_one() {
 /// The stable-set member crates.io has no release of today (#12846).
 const UNPUBLISHED: &str = "trusty-summarizer";
 
+/// Whether `tctl upgrade` asks crates.io about a member: it is not internal.
+/// Destructured, not `m.<field>`, so the public-leak scan's hostname pattern
+/// does not read the field access as a host name (#12846).
+fn looked_up(
+    &crate::commands::stable_set::StableMember { internal, .. }: &crate::commands::stable_set::StableMember,
+) -> bool {
+    !internal
+}
+
 /// `check_candidates_with` over the full stable set against a stubbed
 /// registry: every member reads as installed at 1.0.0, and `answer` stands in
 /// for crates.io (`Ok(None)` is its typed 404).
@@ -179,7 +188,7 @@ async fn check_with_stub_registry(
     let set = crate::commands::stable_set::stable_set();
     assert!(
         set.iter()
-            .any(|m| m.crate_name == UNPUBLISHED && !m.internal),
+            .any(|m| m.crate_name == UNPUBLISHED && looked_up(m)),
         "{UNPUBLISHED} must be a looked-up stable-set member for these tests"
     );
     crate::commands::update_engine::check_candidates_with(
@@ -209,7 +218,7 @@ async fn a_crates_io_404_skips_the_member_and_upgrades_the_rest_12846() {
     let checked = check_with_stub_registry(registry_without_unpublished).await;
     let expected: Vec<String> = crate::commands::stable_set::stable_set()
         .into_iter()
-        .filter(|m| !m.internal && m.crate_name != UNPUBLISHED)
+        .filter(|m| looked_up(m) && m.crate_name != UNPUBLISHED)
         .map(|m| m.crate_name)
         .collect();
     let candidates =
