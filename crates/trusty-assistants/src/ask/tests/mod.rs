@@ -8,6 +8,8 @@
 
 // #12841: no unbacked creation claim, no source file as an artifact.
 mod artifact_claims_tests;
+// #12869: a catch-up search keeps files holding fewer of its terms.
+mod catch_up_retrieval_tests;
 // #12831: a cited file must exist.
 mod cited_sources_tests;
 mod config_tests;
