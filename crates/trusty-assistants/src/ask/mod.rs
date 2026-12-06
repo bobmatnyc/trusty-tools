@@ -83,6 +83,7 @@ pub mod tasks;
 pub mod threads;
 pub mod tools;
 pub mod turn_log;
+pub mod workspace_edit;
 // #12832: the title read and the writing answer check.
 pub mod writing;
 

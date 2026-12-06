@@ -1,0 +1,2 @@
+Added
+- `workspace_edit` ask tool: reads a Google Doc's text or a Sheet range, appends to or finds-and-replaces in a Doc, and writes a value grid to a Sheet range, on the assistant's bound Google account only. Every write first returns an approval id and changes nothing; it runs only after the owner's permission for that exact edit, then reads the change back and reports it as verified, unverified or not shown. Sheet values are written as literal values, never as formulas. Not yet registered in the ask engine (#12453).
