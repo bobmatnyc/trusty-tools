@@ -57,7 +57,8 @@
 //!  - **A repair is waited for, not timed out (#12819).** An open that runs
 //!    redb's repair after an unclean shutdown reports it through
 //!    `repair_watch`; its caller keeps waiting past the timeout (up to
-//!    `REPAIR_WAIT_CAP`), and other openers are refused until it returns.
+//!    `REPAIR_WAIT_CAP`), and other openers are refused until it returns. A
+//!    caller still queued behind that repair is released at its own timeout.
 //!  - **Syscall-isolated, stable gate key.** The gate key is derived by
 //!    canonicalizing the file's PARENT directory (never the file itself,
 //!    which may not exist yet) inside `spawn_blocking` — never on the calling
@@ -86,6 +87,8 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use tokio::sync::Mutex as AsyncMutex;
+
+use crate::core::corpus::repair_watch::RepairFlags;
 
 /// Typed marker: this caller gave up waiting for an in-flight corpus open
 /// (issue #4333, on top of #3659's timeout).
@@ -173,10 +176,6 @@ impl PathGate {
     /// `true` while a new opener must be refused rather than queued.
     fn refusing(&self) -> bool {
         self.latch().wedged || self.repairing.load(Ordering::Acquire)
-    }
-
-    fn repairing(&self) -> bool {
-        self.repairing.load(Ordering::Acquire)
     }
 
     /// Latch the path for a caller that gave up; a no-op once no attempt is
@@ -353,7 +352,8 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 /// `tests::wedge_clears_once_the_slow_opener_finishes_ok`,
 /// `tests::wedge_clears_once_the_slow_opener_finishes_err`,
 /// `unclean_stop_corpus_reopens_through_its_repair_without_timing_out`,
-/// `slow_open_of_a_clean_corpus_still_times_out`.
+/// `slow_open_of_a_clean_corpus_still_times_out`,
+/// `an_opener_queued_before_a_repair_is_released_at_its_own_timeout`.
 pub(crate) async fn open_serialized<F, T>(path: &Path, open_fn: F) -> Result<T>
 where
     F: FnOnce() -> Result<T> + Send + 'static,
@@ -374,7 +374,13 @@ where
     let timeout_dur = corpus_open_timeout();
     let gate_for_task = Arc::clone(&gate);
     let path_for_task = path_display.clone();
-    let repairing = Arc::clone(&gate.repairing);
+    // #12819: only this call's own attempt earns the repair allowance; the
+    // gate flag, set by any attempt's repair, only refuses new openers.
+    let flags = RepairFlags {
+        attempt: Arc::new(AtomicBool::new(false)),
+        gate: Arc::clone(&gate.repairing),
+    };
+    let own_repair = Arc::clone(&flags.attempt);
     let attempt = Attempt::begin(Arc::clone(&gate));
 
     // Issue #3659 review finding #1: the gate-acquire + blocking open run as
@@ -389,7 +395,7 @@ where
         let _permit = gate_for_task.mutex.lock().await;
         let mut attempt = attempt;
         attempt.ran = true;
-        run_open(open_fn, path_for_task, repairing).await
+        run_open(open_fn, path_for_task, flags).await
     });
 
     let started = std::time::Instant::now();
@@ -409,7 +415,11 @@ where
             }
             // #12819: a repair is progress this daemon started, not a hung
             // volume. Wait it out rather than report a timeout, up to the cap.
-            Err(_elapsed) if gate.repairing() && started.elapsed() < REPAIR_WAIT_CAP => {
+            // A caller still queued behind another attempt's repair has no
+            // repair of its own and is released at its timeout.
+            Err(_elapsed)
+                if own_repair.load(Ordering::Acquire) && started.elapsed() < REPAIR_WAIT_CAP =>
+            {
                 if !repair_logged {
                     repair_logged = true;
                     tracing::warn!(
@@ -466,9 +476,9 @@ pub(crate) async fn open_refused(path: &Path) -> bool {
 }
 
 /// Run the actual blocking `open_fn` on the blocking pool, converting a
-/// panic into a typed `Err` (issue #3659). `repairing` is the gate's flag,
-/// made current for any corpus the open repairs (#12819).
-async fn run_open<F, T>(open_fn: F, path_display: String, repairing: Arc<AtomicBool>) -> Result<T>
+/// panic into a typed `Err` (issue #3659). `flags` are made current for any
+/// corpus the open repairs (#12819).
+async fn run_open<F, T>(open_fn: F, path_display: String, flags: RepairFlags) -> Result<T>
 where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
@@ -476,7 +486,7 @@ where
     #[cfg(test)]
     let hook_path = path_display.clone();
     let join_result = tokio::task::spawn_blocking(move || {
-        crate::core::corpus::repair_watch::run_watched(repairing, || {
+        crate::core::corpus::repair_watch::run_watched(flags, || {
             let opened = std::panic::catch_unwind(AssertUnwindSafe(open_fn));
             #[cfg(test)]
             test_open_delay(&hook_path);

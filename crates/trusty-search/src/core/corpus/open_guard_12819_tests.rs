@@ -135,3 +135,82 @@ async fn slow_open_of_a_clean_corpus_still_times_out() {
     // Let the detached attempt finish before the tempdir goes away.
     tokio::time::sleep(Duration::from_millis(800)).await;
 }
+
+/// A caller queued behind another attempt's repair is released at its own
+/// open timeout, while the repairing attempt's caller waits it out.
+///
+/// Why (#12819 critic finding): the repair allowance read the gate-wide flag,
+/// so an opener that queued before the repair callback fired inherited the
+/// up-to-1 h wait of an attempt that was not its own, defeating the #3659
+/// bounded wait. At 2beaa0a563 the queued caller returns only after the first
+/// attempt ends, about 3 s in.
+/// What: the first attempt sleeps 600 ms, then opens an unclean corpus (the
+/// repair callback fires) and holds the attempt 2.5 s more. A second opener
+/// arrives at 100 ms, before the callback, and queues. Under a 1 s timeout it
+/// must get `CorpusOpenTimeout` within 2 s; a third opener after that is
+/// refused at once; the first returns the store.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn an_opener_queued_before_a_repair_is_released_at_its_own_timeout() {
+    let _timeout = OpenTimeoutGuard::one_second();
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("index.redb");
+    write_unclean_corpus(&path, &[sample_chunk("queued-1")]).expect("unclean corpus fixture");
+
+    let first_path = path.clone();
+    let first = tokio::spawn(async move {
+        let open_path = first_path.clone();
+        open_serialized(&first_path, move || {
+            std::thread::sleep(Duration::from_millis(600));
+            let store = CorpusStore::open(&open_path)?;
+            std::thread::sleep(Duration::from_millis(2_500));
+            Ok(store)
+        })
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let started = Instant::now();
+    let queued_path = path.clone();
+    let queued = open_serialized(&path, move || CorpusStore::open(&queued_path)).await;
+    let waited = started.elapsed();
+    let Err(err) = queued else {
+        panic!("the queued opener must not open the file (#3659)");
+    };
+    assert!(
+        waited < Duration::from_secs(2),
+        "a caller queued behind another attempt's repair must be released at its own \
+         1 s timeout, not wait out that repair: {waited:?}"
+    );
+    assert!(
+        err.downcast_ref::<super::CorpusOpenTimeout>().is_some(),
+        "the queued caller gets the existing timeout error: {err:#}"
+    );
+
+    let started = Instant::now();
+    let late_path = path.clone();
+    let late = open_serialized(&path, move || CorpusStore::open(&late_path)).await;
+    assert!(
+        late.is_err(),
+        "a new opener is refused while the repair runs"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(300),
+        "the refusal must be immediate: {:?}",
+        started.elapsed()
+    );
+
+    let store = first
+        .await
+        .expect("the opener task must not panic")
+        .expect("the repairing attempt's own caller waits it out (#12819)");
+    assert_eq!(store.chunk_count().expect("chunk count"), 1);
+    drop(store);
+    // Let the queued attempt run and end before the tempdir goes away.
+    let idle_by = Instant::now() + Duration::from_secs(10);
+    while super::open_refused(&path).await {
+        assert!(Instant::now() < idle_by, "the gate never went idle");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
