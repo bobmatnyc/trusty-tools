@@ -76,6 +76,7 @@ pub mod request_usage;
 pub mod slack_read;
 // #12841: a request built on a named document searches the OKG first.
 pub mod source_lookup;
+pub mod tasks;
 // #12453 M23: origin-labelled threads.
 pub mod threads;
 pub mod tools;

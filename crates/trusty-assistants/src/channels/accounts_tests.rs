@@ -41,6 +41,7 @@ fn slack(identity: &str) -> AccountEntry {
         identity: identity.into(),
         credential_ref: Some(format!("slack/{identity}")),
         calendar: None,
+        task_list: None,
     }
 }
 
@@ -50,6 +51,7 @@ fn gworkspace(identity: &str) -> AccountEntry {
         identity: identity.into(),
         credential_ref: None,
         calendar: None,
+        task_list: None,
     }
 }
 
@@ -714,4 +716,58 @@ fn calendar_settings_are_refused_where_they_cannot_apply() {
         );
     }
     assert_eq!(probe.calls(), 0);
+}
+
+fn with_task_list(entry: AccountEntry, list: &str) -> AccountEntry {
+    AccountEntry {
+        task_list: Some(list.into()),
+        ..entry
+    }
+}
+
+/// #12453 C: no setting means Google's default list; a set id is used as is.
+#[test]
+fn task_list_setting_defaults_to_the_default_list() {
+    assert_eq!(gworkspace("alpha-mail").own_task_list(), DEFAULT_TASK_LIST);
+    let raw = r#"{"provider":"gworkspace","identity":"alpha-mail","task_list":"TL-synthetic_01"}"#;
+    let set: AccountEntry = serde_json::from_str(raw).expect("row");
+    assert_eq!(set.own_task_list(), "TL-synthetic_01");
+    let probe = FakeProbe::new(Ok(true));
+    let outcome = resolve_in(
+        Some(std::slice::from_ref(&set)),
+        "gworkspace",
+        "alpha-mail",
+        &probe,
+    );
+    assert_eq!(outcome, Ok(set));
+}
+
+/// #12453 C, fail-closed: a task list setting that cannot apply refuses
+/// unprobed: a non-gworkspace row, a blank id, or an id that would change
+/// the request path.
+#[test]
+fn task_list_settings_are_refused_where_they_cannot_apply() {
+    let probe = FakeProbe::new(Ok(true));
+    let rows = [
+        with_task_list(slack("alpha-team"), "TL001"),
+        with_task_list(gworkspace("alpha-mail"), " "),
+        with_task_list(gworkspace("alpha-mail"), ""),
+        with_task_list(gworkspace("alpha-mail"), "../users/@me/lists"),
+        with_task_list(gworkspace("alpha-mail"), "TL001?showHidden=true"),
+    ];
+    for entry in rows {
+        let outcome = resolve_in(
+            Some(std::slice::from_ref(&entry)),
+            &entry.provider,
+            &entry.identity,
+            &probe,
+        );
+        assert!(
+            matches!(outcome, Err(AccountError::InvalidEntry { .. })),
+            "{entry:?} -> {outcome:?}"
+        );
+    }
+    assert_eq!(probe.calls(), 0);
+    assert!(is_task_list_id(DEFAULT_TASK_LIST));
+    assert!(!is_task_list_id("@me"));
 }

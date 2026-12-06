@@ -8,13 +8,16 @@
 //! call through [`crate::channels::accounts::bound_account`]. [`CalendarBackend`]
 //! is the seam over Google Calendar; every method takes the account and the
 //! calendar id explicitly, and [`LiveCalendar`] passes both to
-//! `trusty_gworkspace` on every request. [`BackendError`] carries fixed text
-//! only: no token, no credential reference, no Google response body.
+//! `trusty_gworkspace` on every request. [`TasksBackend`] and [`LiveTasks`] do
+//! the same for Google Tasks with the account and the task list id.
+//! [`BackendError`] carries fixed text only: no token, no credential
+//! reference, no Google response body.
 //! Pattern for a new tool: hold an `AccountSource` and an `Arc<dyn …Backend>`,
 //! resolve the account first, validate every argument, then call the backend
 //! with `account.identity`. Tests swap in a recording fake.
-//! Test: `crate::ask::gw_backend::tests` (fake + helpers),
-//! `crate::ask::calendar::tests`, `crate::ask::conflicts::tests`.
+//! Test: `crate::ask::gw_backend::tests` (fakes + helpers),
+//! `crate::ask::calendar::tests`, `crate::ask::conflicts::tests`,
+//! `crate::ask::tasks::tests`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -26,6 +29,7 @@ use trusty_gworkspace::api::auth::TokenStorage;
 use trusty_gworkspace::api::client::BaseClient;
 use trusty_gworkspace::api::constants::CALENDAR_API_BASE;
 use trusty_gworkspace::api::services::calendar::manage_events;
+use trusty_gworkspace::api::services::tasks::{complete_task as complete_one, manage_tasks};
 
 use crate::assistants::AssistantHome;
 use crate::channels::accounts::{
@@ -38,6 +42,9 @@ pub const GWORKSPACE_PROVIDER: &str = "gworkspace";
 /// Pages of events read before a listing is refused as too large.
 const MAX_LIST_PAGES: usize = 8;
 
+/// Pages of 100 tasks read before a task listing is refused as too large.
+const MAX_TASK_PAGES: usize = 8;
+
 /// Why a Google call did not complete. Fixed text only (#12453 H).
 ///
 /// Test: `a_rejected_response_is_an_error_never_a_result`.
@@ -49,18 +56,22 @@ pub enum BackendError {
     /// The Google client could not be built on this host.
     #[error("the Google client could not start on this host")]
     Client,
+    // #12453: the texts name Google, not one service: the task tool shares them.
     /// The request failed: network, authorization or a server error.
-    #[error("the Google Calendar request failed")]
+    #[error("the Google request failed")]
     Request,
     /// Google answered with a refusal status.
-    #[error("Google Calendar refused the request (HTTP {0})")]
+    #[error("Google refused the request (HTTP {0})")]
     Rejected(u16),
     /// Google answered with a shape this tool does not understand.
-    #[error("Google Calendar answered with an unexpected response")]
+    #[error("Google answered with an unexpected response")]
     Unexpected,
     /// A listing spans more events than the tool reads.
     #[error("too many events in this range; ask for a shorter range")]
     TooManyEvents,
+    /// The task list holds more tasks than the tool reads.
+    #[error("too many tasks on the task list to read at once")]
+    TooManyTasks,
 }
 
 /// The assistant whose bound account a tool acts as.
@@ -333,6 +344,198 @@ impl CalendarBackend for LiveCalendar {
             map.insert("event_id".into(), json!(event_id));
         }
         let body = manage_events(&client, args)
+            .await
+            .map_err(|_| BackendError::Request)?;
+        let body = accepted(body)?;
+        match body.get("deleted").and_then(Value::as_bool) {
+            Some(true) => Ok(()),
+            _ => Err(BackendError::Unexpected),
+        }
+    }
+}
+
+/// Google Tasks, as the task tool needs it. Account and task list explicit.
+///
+/// Why: the seam the tests replace, so they can assert which account and
+/// which task list every call named (#12453 B, C, F).
+/// What: `list_tasks` returns `{"items": [<task>...]}` with every page read,
+/// completed and hidden tasks included. The write methods return the task
+/// Google stored; `fields` holds flat `title`, `notes`, `due` only.
+#[async_trait]
+pub trait TasksBackend: Send + Sync {
+    /// Every task on one task list.
+    async fn list_tasks(&self, account: &str, task_list: &str) -> Result<Value, BackendError>;
+
+    /// Create a task from `fields`.
+    async fn create_task(
+        &self,
+        account: &str,
+        task_list: &str,
+        fields: Value,
+    ) -> Result<Value, BackendError>;
+
+    /// Patch one task with `fields`.
+    async fn update_task(
+        &self,
+        account: &str,
+        task_list: &str,
+        task_id: &str,
+        fields: Value,
+    ) -> Result<Value, BackendError>;
+
+    /// Mark one task completed.
+    async fn complete_task(
+        &self,
+        account: &str,
+        task_list: &str,
+        task_id: &str,
+    ) -> Result<Value, BackendError>;
+
+    /// Delete one task.
+    async fn delete_task(
+        &self,
+        account: &str,
+        task_list: &str,
+        task_id: &str,
+    ) -> Result<(), BackendError>;
+}
+
+/// The live tasks backend: trusty-gworkspace's tasks code, on the user store.
+///
+/// Why: same store rule as [`LiveCalendar`]. trusty-gworkspace puts the list
+/// and task ids into the URL path unencoded, so the tool admits only
+/// `[A-Za-z0-9_-]` task ids and the accounts row only such list ids.
+/// Test: integration only (network); its refusals are pinned through
+/// [`rejected_status`], [`require_account`] and [`task_page`].
+pub struct LiveTasks;
+
+/// The `manage_tasks` / `complete_task` argument object: `fields` plus the
+/// keys this module alone sets, which win over anything in `fields`.
+/// Test: `task_arguments_always_carry_the_bound_account_and_list`.
+pub fn task_args(
+    action: &str,
+    account: &str,
+    task_list: &str,
+    task_id: Option<&str>,
+    fields: Value,
+) -> Value {
+    let mut args = match fields {
+        Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
+    args.insert("action".into(), json!(action));
+    args.insert("account".into(), json!(account));
+    args.insert("tasklist_id".into(), json!(task_list));
+    if let Some(id) = task_id {
+        args.insert("task_id".into(), json!(id));
+    } else {
+        args.remove("task_id");
+    }
+    Value::Object(args)
+}
+
+/// One page of a task listing: its tasks and the next page token.
+///
+/// Why: Google omits `items` on an empty list; anything else without an
+/// `items` array is not a listing and must not read as "no tasks".
+/// Test: `a_task_page_without_items_is_empty_only_for_a_task_listing`.
+pub fn task_page(body: &Value) -> Result<(Vec<Value>, Option<String>), BackendError> {
+    let items = match body.get("items") {
+        Some(Value::Array(items)) => items.clone(),
+        None if body.get("kind").and_then(Value::as_str) == Some("tasks#tasks") => Vec::new(),
+        _ => return Err(BackendError::Unexpected),
+    };
+    let next = body
+        .get("nextPageToken")
+        .and_then(Value::as_str)
+        .filter(|token| !token.is_empty())
+        .map(str::to_string);
+    Ok((items, next))
+}
+
+#[async_trait]
+impl TasksBackend for LiveTasks {
+    async fn list_tasks(&self, account: &str, task_list: &str) -> Result<Value, BackendError> {
+        let account = require_account(account)?;
+        let client = user_client()?;
+        let mut items = Vec::new();
+        let mut page: Option<String> = None;
+        for _ in 0..MAX_TASK_PAGES {
+            // #12453: `page_token` is percent-encoded by `manage_tasks`.
+            let mut fields = json!({"max_results": 100, "show_hidden": true});
+            if let Some(token) = &page {
+                fields["page_token"] = json!(token);
+            }
+            let args = task_args("list", account, task_list, None, fields);
+            let body = manage_tasks(&client, args)
+                .await
+                .map_err(|_| BackendError::Request)?;
+            let (batch, next) = task_page(&accepted(body)?)?;
+            items.extend(batch);
+            match next {
+                Some(token) => page = Some(token),
+                None => return Ok(json!({"items": items})),
+            }
+        }
+        Err(BackendError::TooManyTasks)
+    }
+
+    async fn create_task(
+        &self,
+        account: &str,
+        task_list: &str,
+        fields: Value,
+    ) -> Result<Value, BackendError> {
+        let account = require_account(account)?;
+        let client = user_client()?;
+        let args = task_args("create", account, task_list, None, fields);
+        let body = manage_tasks(&client, args)
+            .await
+            .map_err(|_| BackendError::Request)?;
+        accepted(body)
+    }
+
+    async fn update_task(
+        &self,
+        account: &str,
+        task_list: &str,
+        task_id: &str,
+        fields: Value,
+    ) -> Result<Value, BackendError> {
+        let account = require_account(account)?;
+        let client = user_client()?;
+        let args = task_args("update", account, task_list, Some(task_id), fields);
+        let body = manage_tasks(&client, args)
+            .await
+            .map_err(|_| BackendError::Request)?;
+        accepted(body)
+    }
+
+    async fn complete_task(
+        &self,
+        account: &str,
+        task_list: &str,
+        task_id: &str,
+    ) -> Result<Value, BackendError> {
+        let account = require_account(account)?;
+        let client = user_client()?;
+        let args = task_args("complete", account, task_list, Some(task_id), json!({}));
+        let body = complete_one(&client, args)
+            .await
+            .map_err(|_| BackendError::Request)?;
+        accepted(body)
+    }
+
+    async fn delete_task(
+        &self,
+        account: &str,
+        task_list: &str,
+        task_id: &str,
+    ) -> Result<(), BackendError> {
+        let account = require_account(account)?;
+        let client = user_client()?;
+        let args = task_args("delete", account, task_list, Some(task_id), json!({}));
+        let body = manage_tasks(&client, args)
             .await
             .map_err(|_| BackendError::Request)?;
         let body = accepted(body)?;

@@ -51,10 +51,32 @@ pub struct AccountEntry {
     /// #12453: which calendars the calendar tools use; gworkspace rows only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calendar: Option<CalendarSettings>,
+    /// #12453: the task list the task-list tool uses; gworkspace rows only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_list: Option<String>,
 }
 
 /// The calendar a bound gworkspace account's own calendar defaults to.
 pub const DEFAULT_OWN_CALENDAR: &str = "primary";
+
+/// The task list a bound gworkspace account's tasks default to: Google's
+/// name for the account's default list.
+pub const DEFAULT_TASK_LIST: &str = "@default";
+
+/// Whether `id` can name a Google task list in a URL path: [`DEFAULT_TASK_LIST`]
+/// or 1..=1024 of `[A-Za-z0-9_-]`.
+///
+/// Why: trusty-gworkspace puts the list id into the request path without
+/// percent-encoding, so a `/`, `?` or `..` would change the request (#12453).
+/// Test: `task_list_settings_are_refused_where_they_cannot_apply`.
+pub fn is_task_list_id(id: &str) -> bool {
+    id == DEFAULT_TASK_LIST
+        || (!id.is_empty()
+            && id.len() <= 1024
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+}
 
 /// Calendar settings on a gworkspace accounts row (#12453).
 ///
@@ -91,6 +113,13 @@ impl AccountEntry {
     /// one. Test: `calendar_settings_default_to_primary_and_no_owner_calendar`.
     pub fn owner_calendar(&self) -> Option<&str> {
         self.calendar.as_ref().and_then(|c| c.owner.as_deref())
+    }
+
+    /// The task list this account's task tool reads and writes: the
+    /// `task_list` setting, or [`DEFAULT_TASK_LIST`].
+    /// Test: `task_list_setting_defaults_to_the_default_list`.
+    pub fn own_task_list(&self) -> &str {
+        self.task_list.as_deref().unwrap_or(DEFAULT_TASK_LIST)
     }
 }
 
@@ -320,6 +349,15 @@ fn sign_in_check(entry: &AccountEntry) -> Result<SignInCheck<'_>, AccountError> 
                 ));
             }
         }
+        // #12453: a blank or path-shaped list id would reach another list.
+        if let Some(list) = entry.task_list.as_deref() {
+            if list.trim().is_empty() {
+                return Err(invalid("the task list id is empty"));
+            }
+            if !is_task_list_id(list) {
+                return Err(invalid("the task list id is not a task list id"));
+            }
+        }
         return match entry.credential_ref {
             None => Ok(SignInCheck::AccountStore {
                 identity: &entry.identity,
@@ -332,6 +370,11 @@ fn sign_in_check(entry: &AccountEntry) -> Result<SignInCheck<'_>, AccountError> 
     if entry.calendar.is_some() {
         return Err(invalid(
             "calendar settings apply only to a gworkspace account",
+        ));
+    }
+    if entry.task_list.is_some() {
+        return Err(invalid(
+            "a task list setting applies only to a gworkspace account",
         ));
     }
     let allowed = adapter.credential_providers();

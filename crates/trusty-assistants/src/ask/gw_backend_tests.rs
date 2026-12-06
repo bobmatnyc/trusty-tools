@@ -1,8 +1,9 @@
-//! The recording calendar fake, the roster fixture, and the shared helpers'
-//! tests (#12453).
+//! The recording calendar and tasks fakes, the roster fixture, and the
+//! shared helpers' tests (#12453).
 //!
-//! Why: the calendar and conflict tool tests assert which account and which
-//! calendar every backend call named, so the fake records both, and nothing
+//! Why: the calendar, conflict and task tool tests assert which account and
+//! which calendar or task list every backend call named, so the fakes record
+//! both, and nothing
 //! here reaches a network or a real token store. All names are synthetic.
 //! Test: this module IS the test.
 
@@ -26,7 +27,9 @@ pub(crate) struct Call {
 /// A calendar backend that records every call and answers from fixtures.
 #[derive(Default)]
 pub(crate) struct RecordingCalendar {
-    calls: Mutex<Vec<Call>>,
+    // #12453: visible so sibling tests can write `..RecordingCalendar::default()`
+    // (E0451 otherwise); read it through `calls()`.
+    pub(crate) calls: Mutex<Vec<Call>>,
     /// Listing answers by calendar id; an absent id answers no events.
     pub lists: HashMap<String, Result<Value, BackendError>>,
     /// The answer to every create and update; `None` echoes an event.
@@ -107,6 +110,104 @@ impl CalendarBackend for RecordingCalendar {
     }
 }
 
+/// One call the tasks fake received.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TaskCall {
+    pub op: &'static str,
+    pub account: String,
+    pub task_list: String,
+    pub task_id: Option<String>,
+    pub fields: Value,
+}
+
+/// A tasks backend that records every call and answers from fixtures.
+#[derive(Default)]
+pub(crate) struct RecordingTasks {
+    // #12453: visible for `..RecordingTasks::default()`; read it through `calls()`.
+    pub(crate) calls: Mutex<Vec<TaskCall>>,
+    /// The answer to every listing; `None` answers no tasks.
+    pub list: Option<Result<Value, BackendError>>,
+    /// The answer to every create, update and complete; `None` echoes a task.
+    pub write: Option<Result<Value, BackendError>>,
+    /// The answer to every delete.
+    pub delete: Option<BackendError>,
+}
+
+impl RecordingTasks {
+    pub(crate) fn calls(&self) -> Vec<TaskCall> {
+        self.calls.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    fn record(&self, op: &'static str, account: &str, list: &str, id: Option<&str>, f: Value) {
+        if let Ok(mut calls) = self.calls.lock() {
+            calls.push(TaskCall {
+                op,
+                account: account.to_string(),
+                task_list: list.to_string(),
+                task_id: id.map(str::to_string),
+                fields: f,
+            });
+        }
+    }
+
+    fn written(&self) -> Result<Value, BackendError> {
+        match &self.write {
+            Some(answer) => answer.clone(),
+            None => Ok(json!({"id": "task001", "title": "Synthetic", "status": "needsAction"})),
+        }
+    }
+}
+
+#[async_trait]
+impl TasksBackend for RecordingTasks {
+    async fn list_tasks(&self, account: &str, list: &str) -> Result<Value, BackendError> {
+        self.record("list", account, list, None, json!({}));
+        match &self.list {
+            Some(answer) => answer.clone(),
+            None => Ok(json!({"items": []})),
+        }
+    }
+
+    async fn create_task(
+        &self,
+        account: &str,
+        list: &str,
+        f: Value,
+    ) -> Result<Value, BackendError> {
+        self.record("create", account, list, None, f);
+        self.written()
+    }
+
+    async fn update_task(
+        &self,
+        account: &str,
+        list: &str,
+        task_id: &str,
+        f: Value,
+    ) -> Result<Value, BackendError> {
+        self.record("update", account, list, Some(task_id), f);
+        self.written()
+    }
+
+    async fn complete_task(
+        &self,
+        account: &str,
+        list: &str,
+        id: &str,
+    ) -> Result<Value, BackendError> {
+        self.record("complete", account, list, Some(id), json!({}));
+        self.written()
+    }
+
+    async fn delete_task(&self, account: &str, list: &str, id: &str) -> Result<(), BackendError> {
+        self.record("delete", account, list, Some(id), json!({}));
+        match &self.delete {
+            Some(e) => Err(e.clone()),
+            None => Ok(()),
+        }
+    }
+}
+
 /// A probe with one fixed answer.
 pub(crate) struct FixedProbe(pub Result<bool, &'static str>);
 
@@ -176,4 +277,47 @@ fn components_are_percent_encoded() {
     );
     assert_eq!(encode_component("a/b&c=d"), "a%2Fb%26c%3Dd");
     assert_eq!(encode_component("cal@example.com"), "cal%40example.com");
+}
+
+/// #12453 B, C: the account, list and task id the backend sets win over
+/// anything in `fields`; a call with no task id carries none.
+#[test]
+fn task_arguments_always_carry_the_bound_account_and_list() {
+    let stray = json!({"account": "other", "tasklist_id": "other-list",
+                       "task_id": "other-task", "title": "T"});
+    let args = task_args(
+        "update",
+        ALPHA_ACCOUNT,
+        "@default",
+        Some("task001"),
+        stray.clone(),
+    );
+    assert_eq!(args["account"], ALPHA_ACCOUNT);
+    assert_eq!(args["tasklist_id"], "@default");
+    assert_eq!(args["task_id"], "task001");
+    assert_eq!(args["action"], "update");
+    assert_eq!(args["title"], "T");
+    let args = task_args("create", ALPHA_ACCOUNT, "@default", None, stray);
+    assert!(args.get("task_id").is_none(), "{args}");
+}
+
+/// #12453 E, fail-closed: only a task listing may lack `items`; any other
+/// body is an error, never an empty list.
+#[test]
+fn a_task_page_without_items_is_empty_only_for_a_task_listing() {
+    let page = json!({"kind": "tasks#tasks", "items": [{"id": "task001"}],
+                      "nextPageToken": "page-2"});
+    let (items, next) = task_page(&page).expect("a page");
+    assert_eq!(items.len(), 1);
+    assert_eq!(next.as_deref(), Some("page-2"));
+    let (items, next) = task_page(&json!({"kind": "tasks#tasks"})).expect("empty list");
+    assert!(items.is_empty() && next.is_none());
+    for body in [
+        json!({}),
+        json!(null),
+        json!({"kind": "tasks#task"}),
+        json!({"items": {}}),
+    ] {
+        assert_eq!(task_page(&body), Err(BackendError::Unexpected), "{body}");
+    }
 }
