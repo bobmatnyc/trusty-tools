@@ -8,8 +8,9 @@ What: the tutorial fence parser (parse_blocks, which rejects a fence it cannot
   runner's files (scrub_runner), the macOS sandbox profile (PROFILE), the
   session prelude (PRELUDE), the --set-env parser (parse_set_env), the
   env-dump reader, the host
-  snapshot and diff used by the macOS host check, the OS label and the lsof
-  check for processes still holding files under the root (root_holders).
+  snapshot and diff used by the macOS host check, the OS label, the lsof
+  check for processes still holding files under the root (root_holders) and
+  the daemon socket-path budget for the sandbox HOME (socket_budget_error).
 Test: scripts/tutorial_sandbox_selftest.sh
 """
 
@@ -247,6 +248,42 @@ def diff_snapshots(before: dict, after: dict) -> list[str]:
     changes += [f"+ {p}" for p in after if p not in before]
     changes += [f"~ {p}" for p in before if p in after and before[p] != after[p]]
     return sorted(changes, key=lambda c: c[2:])
+
+
+# ar-Te5: sockaddr_un.sun_path bytes, NUL included (trusty-common uds::sun_path_capacity).
+SUN_PATH = {"mac": 104, "linux": 108}
+SOCKET_MARGIN = 8
+# The data dir under HOME (dirs::data_dir; the session sets XDG_DATA_HOME on Linux).
+DATA_DIR = {"mac": "Library/Application Support", "linux": ".local/share"}
+# Daemons that bind trusty_common::daemon_socket_path: <data>/<app>/<app>.sock.
+SOCKET_APPS = ("trusty-analyze", "trusty-console", "trusty-events", "trusty-memory",
+               "trusty-search", "trusty-mpm")
+# Sockets at a fixed place under HOME (trusty-secrets SOCKET_SUBPATH, trusty-browser state).
+HOME_SOCKETS = (".trusty-tools/trusty-secrets/secrets.sock", ".trusty/browser/enrollment.sock")
+
+
+def longest_socket(home: str, platform: str) -> str:
+    """The longest known daemon socket path under `home`; the first listed wins a tie."""
+    data = f"{home}/{DATA_DIR[platform]}"
+    paths = [f"{data}/{a}/{a}.sock" for a in SOCKET_APPS] + [f"{home}/{p}" for p in HOME_SOCKETS]
+    return max(paths, key=lambda p: len(os.fsencode(p)))
+
+
+def socket_budget_error(home: str, platform: str) -> str | None:
+    """None when every known socket under `home` fits sun_path with SOCKET_MARGIN to spare.
+
+    Else one line naming the longest socket path, its byte count and the budget:
+    sun_path less the NUL less the margin (95 bytes on macOS, 99 on Linux).
+    """
+    path = longest_socket(home, platform)
+    size, cap = len(os.fsencode(path)), SUN_PATH[platform]
+    budget = cap - 1 - SOCKET_MARGIN
+    if size <= budget:
+        return None
+    label = "macOS" if platform == "mac" else "Linux"
+    return (f"sandbox HOME is too long for a daemon socket: {path} is {size} bytes, over the "
+            f"{budget}-byte budget ({cap}-byte {label} sun_path, less the NUL and an "
+            f"{SOCKET_MARGIN}-byte margin)")
 
 
 def os_label(platform: str) -> str:
