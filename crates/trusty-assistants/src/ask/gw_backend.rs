@@ -72,6 +72,41 @@ pub enum BackendError {
     /// The task list holds more tasks than the tool reads.
     #[error("too many tasks on the task list to read at once")]
     TooManyTasks,
+    /// #12453: the event is organized by someone else, so it is not the
+    /// assistant's own event and this tool does not change it.
+    #[error(
+        "the event is organized by someone else; this tool changes or removes only \
+         events this assistant's account organizes"
+    )]
+    NotOwnEvent,
+    /// #12453: Google gave no organizer for the event; nothing is changed.
+    #[error("Google gave no organizer for the event, so it is not changed")]
+    NoOrganizer,
+}
+
+/// Whether the bound account organizes `event`, as read from its own calendar.
+///
+/// Why: #12453 — an event is the assistant's own only when its account
+/// organizes it; an invitation on the own calendar is someone else's event.
+/// What: Google's `organizer.self` is `true`. Missing or malformed organizer
+/// data is `NoOrganizer`, `false` is `NotOwnEvent`: fail closed. `self` is
+/// relative to the calendar the event was read from, so only a read of the
+/// own calendar can prove an event own.
+/// Test: `organizer_self_alone_makes_an_event_own`.
+pub fn own_event(event: &Value) -> Result<(), BackendError> {
+    let organizer_self = event
+        .get("organizer")
+        .and_then(Value::as_object)
+        .and_then(|organizer| organizer.get("self"));
+    match organizer_self {
+        Some(Value::Bool(true)) => Ok(()),
+        Some(Value::Bool(false)) => Err(BackendError::NotOwnEvent),
+        // #12453: Google omits `self` when false; an organizer without it is not own.
+        None if event.get("organizer").and_then(Value::as_object).is_some() => {
+            Err(BackendError::NotOwnEvent)
+        }
+        _ => Err(BackendError::NoOrganizer),
+    }
 }
 
 /// The assistant whose bound account a tool acts as.
@@ -145,6 +180,14 @@ pub trait CalendarBackend: Send + Sync {
         calendar_id: &str,
         time_min: &str,
         time_max: &str,
+    ) -> Result<Value, BackendError>;
+
+    /// #12453: one event, as stored on one calendar; read before a change.
+    async fn get_event(
+        &self,
+        account: &str,
+        calendar_id: &str,
+        event_id: &str,
     ) -> Result<Value, BackendError>;
 
     /// Create an event from `fields` (the `manage_events` create shape).
@@ -249,6 +292,44 @@ pub fn event_args(action: &str, account: &str, calendar_id: &str, fields: Value)
     Value::Object(args)
 }
 
+/// The events-list URL for one page of one calendar's range.
+///
+/// Why: `manage_events` list sets neither `singleEvents` nor encoding, so the
+/// URL is built here (#12453); a pure function so its shape is tested.
+/// What: every component percent-encoded; `singleEvents=true` so a recurring
+/// event's instances are listed, `orderBy=startTime`, `maxResults=250`, and
+/// `pageToken` only when `page` is given.
+/// Test: `the_events_list_url_is_encoded_and_carries_only_its_keys`.
+pub fn events_list_url(
+    calendar_id: &str,
+    time_min: &str,
+    time_max: &str,
+    page: Option<&str>,
+) -> String {
+    let mut url = format!(
+        "{CALENDAR_API_BASE}/calendars/{}/events?timeMin={}&timeMax={}\
+         &singleEvents=true&orderBy=startTime&maxResults=250",
+        encode_component(calendar_id),
+        encode_component(time_min),
+        encode_component(time_max),
+    );
+    if let Some(token) = page {
+        url.push_str("&pageToken=");
+        url.push_str(&encode_component(token));
+    }
+    url
+}
+
+/// The URL of one event on one calendar, both components encoded.
+/// Test: `the_events_list_url_is_encoded_and_carries_only_its_keys`.
+pub fn event_url(calendar_id: &str, event_id: &str) -> String {
+    format!(
+        "{CALENDAR_API_BASE}/calendars/{}/events/{}",
+        encode_component(calendar_id),
+        encode_component(event_id),
+    )
+}
+
 #[async_trait]
 impl CalendarBackend for LiveCalendar {
     async fn list_events(
@@ -260,23 +341,11 @@ impl CalendarBackend for LiveCalendar {
     ) -> Result<Value, BackendError> {
         let account = require_account(account)?;
         let client = user_client()?;
-        // #12453: built here, encoded, with `singleEvents` so a recurring
-        // event's instances are listed; `manage_events` list sets neither.
-        let base = format!(
-            "{CALENDAR_API_BASE}/calendars/{}/events?timeMin={}&timeMax={}\
-             &singleEvents=true&orderBy=startTime&maxResults=250",
-            encode_component(calendar_id),
-            encode_component(time_min),
-            encode_component(time_max),
-        );
         let mut items = Vec::new();
         let mut time_zone = Value::Null;
         let mut page: Option<String> = None;
         for _ in 0..MAX_LIST_PAGES {
-            let url = match &page {
-                Some(token) => format!("{base}&pageToken={}", encode_component(token)),
-                None => base.clone(),
-            };
+            let url = events_list_url(calendar_id, time_min, time_max, page.as_deref());
             let body = client
                 .get(&url, Some(account))
                 .await
@@ -295,6 +364,21 @@ impl CalendarBackend for LiveCalendar {
             }
         }
         Err(BackendError::TooManyEvents)
+    }
+
+    async fn get_event(
+        &self,
+        account: &str,
+        calendar_id: &str,
+        event_id: &str,
+    ) -> Result<Value, BackendError> {
+        let account = require_account(account)?;
+        let client = user_client()?;
+        let body = client
+            .get(&event_url(calendar_id, event_id), Some(account))
+            .await
+            .map_err(|_| BackendError::Request)?;
+        accepted(body)
     }
 
     async fn create_event(

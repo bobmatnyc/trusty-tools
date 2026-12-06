@@ -14,7 +14,9 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::*;
 use crate::ask::gw_backend::BackendError;
-use crate::ask::gw_backend::tests::{ALPHA_ACCOUNT, RecordingCalendar, alpha_row, alpha_source};
+use crate::ask::gw_backend::tests::{
+    ALPHA_ACCOUNT, RecordingCalendar, alpha_row, alpha_source, organized_event,
+};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
 fn tool(accounts: &str, fake: Arc<RecordingCalendar>) -> (tempfile::TempDir, CalendarTool) {
@@ -121,7 +123,8 @@ async fn every_call_names_the_bound_account_and_own_calendar() {
         }
         let seen = fake.calls();
         let ops: Vec<&str> = seen.iter().map(|c| c.op).collect();
-        assert_eq!(ops, ["list", "create", "update", "delete"]);
+        // #12453: update and delete read the event first, on the own calendar.
+        assert_eq!(ops, ["list", "create", "get", "update", "get", "delete"]);
         for call in &seen {
             assert_eq!(call.account, ALPHA_ACCOUNT, "{call:?}");
             assert_eq!(call.calendar_id, calendar, "{call:?}");
@@ -131,7 +134,8 @@ async fn every_call_names_the_bound_account_and_own_calendar() {
         assert_eq!(seen[0].fields["time_min"], "2026-12-06T23:00:00+00:00");
         assert_eq!(seen[1].fields["event"]["summary"], "Synthetic sync");
         assert_eq!(seen[2].event_id.as_deref(), Some("evt001"));
-        assert_eq!(seen[2].fields["updates"]["summary"], "Renamed");
+        assert_eq!(seen[3].event_id.as_deref(), Some("evt001"));
+        assert_eq!(seen[3].fields["updates"]["summary"], "Renamed");
     }
 }
 
@@ -204,6 +208,59 @@ async fn a_backend_failure_is_an_error_naming_the_cause() {
                          "time_max": "2026-12-08T00:00:00Z"}))
         .await;
     assert!(error_text(&listed).contains("too many events"));
+}
+
+/// #12453, fail-closed: update and delete on an event the bound account does
+/// not organize, or with no organizer data, are errors and make no write.
+#[tokio::test]
+async fn a_change_to_an_event_not_organized_by_the_account_makes_no_write() {
+    let answers = [
+        (
+            Ok(organized_event("evt001", false)),
+            "organized by someone else",
+        ),
+        (Ok(json!({"id": "evt001"})), "no organizer"),
+    ];
+    for (answer, cause) in answers {
+        let fake = Arc::new(RecordingCalendar {
+            get: Some(answer),
+            ..RecordingCalendar::default()
+        });
+        let (_dir, tool) = tool(&alpha_row(""), fake.clone());
+        for args in [
+            json!({"action": "update", "event_id": "evt001", "summary": "Moved"}),
+            json!({"action": "delete", "event_id": "evt001"}),
+        ] {
+            let text = error_text(&tool.execute(args.clone()).await);
+            assert!(text.contains(cause), "{args} -> {text}");
+        }
+        let ops: Vec<&str> = fake.calls().iter().map(|c| c.op).collect();
+        assert_eq!(ops, ["get", "get"], "no write may follow the read");
+    }
+}
+
+/// #12453, fail-closed: a failed or refused event read makes no write.
+#[tokio::test]
+async fn a_failed_event_read_makes_no_write() {
+    for (answer, cause) in [
+        (Err(BackendError::Request), "request failed"),
+        (Err(BackendError::Rejected(404)), "HTTP 404"),
+    ] {
+        let fake = Arc::new(RecordingCalendar {
+            get: Some(answer),
+            ..RecordingCalendar::default()
+        });
+        let (_dir, tool) = tool(&alpha_row(""), fake.clone());
+        for args in [
+            json!({"action": "update", "event_id": "evt001", "summary": "Moved"}),
+            json!({"action": "delete", "event_id": "evt001"}),
+        ] {
+            let text = error_text(&tool.execute(args.clone()).await);
+            assert!(text.contains(cause), "{args} -> {text}");
+        }
+        let ops: Vec<&str> = fake.calls().iter().map(|c| c.op).collect();
+        assert_eq!(ops, ["get", "get"], "no write may follow a failed read");
+    }
 }
 
 /// H: event text is returned as JSON fields, unchanged and unexecuted.
