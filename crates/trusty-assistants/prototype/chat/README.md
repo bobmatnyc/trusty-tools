@@ -723,6 +723,13 @@ inside its own box at phone width, and shows its source as a caption. The
 server stores it per turn per assistant and re-derives it from the answer on
 every history load. Mock mode: ask `Mock A` for a chart or table.
 
+A Pending action block is shown as stored (#12453, `pending_action.py`). It
+starts at the first line that starts with `Pending action ` (case-sensitive)
+and runs to the end of the reply. In it the window changes nothing: a
+`thread-name:` line stays and names no thread, a `viz` span and table rows
+stay text and make no viz, a `Source` line stays. Text before the header is
+handled as above. The live stream, the mock stream and history share the rule.
+
 ## Test
 
 No browser needed:
@@ -953,6 +960,7 @@ the files are written only. No route serves it.
 - `mock_stream.py`: the scripted reply and tool calls (mock mode, tests only).
 - `threads.py`: `ThreadStore`, the per-assistant thread files, names and projects.
 - `thread_names.py`: the `thread-name:` request and the filter that strips the line.
+- `pending_action.py`: where a Pending action block starts; the transforms leave it as stored.
 - `thread_routes.py`: the thread and project routes, `--default-project`.
 - `owner_requests.py`: the `ta-request` fence, its checks, the answer's value checks and text.
 - `request_routes.py`: the answer and dismiss routes.
@@ -965,6 +973,6 @@ the files are written only. No route serves it.
 - `doc_roots.py`: the document-root guard (`DocRoots.resolve`, `listdir`, `read`, the fd walk `walk_dirs` with `open_folder` and `open_parent`, `DocRootError`).
 - `doc_routes.py`: the read-only `/api/docs/` routes and the `--doc-root` flag.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
-- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_requests.py`, `test_request_form.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
+- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_pending_action.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_requests.py`, `test_request_form.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.

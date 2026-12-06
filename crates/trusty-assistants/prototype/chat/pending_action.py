@@ -1,0 +1,93 @@
+"""The Pending action block is shown as stored (#12453).
+
+Why: the assistant engine ends an answer that needs the owner's approval with
+a ``Pending action <id> (reply yes to approve):`` header and the stored
+display text in a fence. The owner approves on the strength of that block, so
+the window must not remove or redraw any part of it. Every text transform
+(the ``thread-name:`` strip, the viz extraction, the table and ``Source``
+handling) would otherwise change it.
+What: the block starts at the FIRST line that starts with ``Pending action ``
+(case-sensitive, at the line start) and runs to the end of the reply. This
+module is the one place that decides where it starts. ``split`` cuts a whole
+reply into ``(head, block)``; ``PendingGate`` does the same on a stream and
+holds back only a partial line that could still become the header. ``process``
+is the whole-reply pipeline (name strip, then viz extraction, on the head
+only) used by the live stream and by history. The mock stream uses the gate.
+Test: ``test_pending_action``.
+
+All custom prototype code will be ported to Tauri and Rust.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+
+import thread_names
+import viz
+
+HEADER = "Pending action "
+
+
+class PendingGate:
+    """Streamed reply text in, ``(head_text, block_text)`` out; the block starts at the header line.
+
+    Why: a mock chunk can end inside the header (``"Pending "`` then ``"action ..."``).
+    What: ``feed`` returns text before the block and text of the block; once the
+    block has started every later chunk is block text, untouched. ``finish``
+    returns a held partial line that never became a header, as head text.
+    Test: ``test_pending_action.GateTests``.
+    """
+
+    def __init__(self) -> None:
+        self.in_block = False
+        self._held = ""
+        self._bol = True  # the next text begins a line
+
+    def feed(self, chunk: str) -> tuple[str, str]:
+        if self.in_block:
+            return "", chunk
+        buf, self._held = self._held + chunk, ""
+        for i in range(len(buf)):
+            if (i > 0 and buf[i - 1] == "\n" or i == 0 and self._bol) and buf.startswith(HEADER, i):
+                self.in_block = True
+                return buf[:i], buf[i:]
+        last = buf.rfind("\n") + 1 if "\n" in buf else (0 if self._bol else -1)
+        tail = buf[last:] if last >= 0 else ""
+        if tail and HEADER.startswith(tail):  # a line start that may still become the header
+            self._held, self._bol = tail, True
+            return buf[:last], ""
+        self._bol = buf.endswith("\n") if buf else self._bol
+        return buf, ""
+
+    def finish(self) -> str:
+        held, self._held = self._held, ""
+        return held
+
+
+def split(text: str) -> tuple[str, str]:
+    """A whole reply as ``(head, block)``; the block is empty when there is no header line."""
+    gate = PendingGate()
+    head, block = gate.feed(text)
+    return head + gate.finish(), block
+
+
+def attach(out: str, block: str) -> str:
+    """Transformed text followed by the block, a blank line between them; the block alone when the text is blank."""
+    return out.rstrip() + "\n\n" + block if out.strip() else block
+
+
+def _join(out: str, block: str, head: str) -> str:
+    """The transformed head followed by the block; an unchanged head keeps its own newlines."""
+    return out + block if out == head and out.strip() else attach(out, block)
+
+
+def process(reply: str) -> tuple[str, Optional[dict[str, Any]], Optional[str]]:
+    """A whole reply as ``(text to show, viz, thread name)``; only the text before the block is transformed."""
+    head, block = split(reply)
+    body, name = thread_names.split_name(head)
+    text, found = viz.extract(body)
+    if not block:
+        return text, found, name
+    if found is not None and "text" in found:  # a table viz: the page redraws the reply from this takeaway
+        found = {**found, "text": attach(found["text"], block)}
+    return _join(text, block, head), found, name

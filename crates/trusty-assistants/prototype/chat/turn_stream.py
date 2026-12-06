@@ -40,6 +40,7 @@ from typing import Any, Optional
 
 import mock_stream
 import owner_requests
+import pending_action
 import thread_names
 import turn_files
 import viz
@@ -112,8 +113,8 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         # #12453 Part F: a failed `failed` save rides on the one failure event; stderr alone hides it.
         handler._send_event("failure", {"error": f"{e}; {lost}" if lost else str(e)})
     else:
-        body, name = thread_names.split_name(reply)  # #12617: the name line is never shown
-        text, found = viz.extract(body)
+        # #12617: the name line is never shown. #12453: a Pending action block is left as stored.
+        text, found, name = pending_action.process(reply)
         assistant.set_reply(turn_id, text, found)
         work.segment.append(text)
         # #12453 Part F: a closing ta-request fence is recorded on the turn; the text is stored as is.
@@ -136,17 +137,40 @@ def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
     stored = False
     work = Work()  # #12615
     tid = assistant.thread_of(turn_id)
+    gate = pending_action.PendingGate()
+
+    def send(text: str) -> None:
+        if text:
+            handler._send_event("chunk", {"text": text})
+            sent.append(text)
+            work.segment.append(text)
+
+    def show_head(text: str) -> None:
+        nonlocal shown
+        text, found = viz.extract(text)
+        shown = shown or found
+        send(names.feed(text))
+
+    def show_block(text: str) -> None:
+        blocks.append(text)
+        if not gate_open:  # the first block text: settle the name filter, keep a blank line before the block
+            gate_open.append(True)
+            send(names.finish()[0])
+            done = "".join(sent)
+            if done.strip():
+                send("\n" * max(0, 2 - (len(done) - len(done.rstrip("\n")))))
+        send(text)
+
+    gate_open: list[bool] = []
+    blocks: list[str] = []
     try:
         for seq, step in enumerate(script):
             time.sleep(srv.delay)
             if isinstance(step, mock_stream.Text):
-                text, found = viz.extract(step.text)
-                shown = shown or found
-                text = names.feed(text)
-                if text:
-                    handler._send_event("chunk", {"text": text})
-                    sent.append(text)
-                    work.segment.append(text)
+                head, block = gate.feed(step.text)  # #12453: a Pending action block is left as stored
+                show_head(head)
+                if block:
+                    show_block(block)
                 continue
             # Tool content goes to the ledger only; the browser gets a marker.
             base = {"turn_id": turn_id, "assistant": assistant.id, "seq": seq, "tool": step.name}
@@ -160,11 +184,11 @@ def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
             if step.produces and tid:  # #12615: the file is stored with the thread, then linked
                 work.files.append(turn_files.save_produced(assistant, tid, *step.produces))
                 handler._send_event("file", work.files[-1])
+        show_head(gate.finish())  # a held partial line that never became a header
         tail, name = names.finish()
-        if tail:
-            handler._send_event("chunk", {"text": tail})
-            sent.append(tail)
-            work.segment.append(tail)
+        send(tail)
+        if shown and blocks and "text" in shown:  # a table viz redraws the reply from its takeaway
+            shown = {**shown, "text": pending_action.attach(shown["text"], "".join(blocks))}
         if shown:
             handler._send_event("viz", shown)
         stored = True

@@ -76,12 +76,12 @@ import design_assets
 import doc_routes
 import doc_write_routes
 import drawer_routes
+import pending_action
 import request_routes
 import thread_names
 import thread_routes
 import turn_files
 import turn_stream
-import viz
 from assistants import Assistant, Registry
 from console_backend import CONSOLE_PORT, BackendError, ConsoleBackend, check_port
 from origin_guard import check_origin, host_allowed, origin_allowed
@@ -425,7 +425,7 @@ class ChatHandler(BaseHTTPRequestHandler):
             return
         for t in turns:  # the viz is re-derived from the stored answer on every load
             t["question"] = thread_names.strip_request(t["question"])  # #12617: as the owner typed it
-            t["answer"], t["viz"] = viz.extract(thread_names.split_name(t["answer"])[0])
+            t["answer"], t["viz"], _ = pending_action.process(t["answer"])  # #12453: a Pending action block stays as stored
             t["turn_id"] = assistant.new_turn(t["question"], [], history_id(t), t["answer"], t["viz"])
         self._json(HTTPStatus.OK, {"mode": "console", "backend": backend.describe(assistant.id), "turns": turns})
 
