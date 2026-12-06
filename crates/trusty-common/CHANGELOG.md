@@ -6,6 +6,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.71.1] — 2026-12-06
+
+### Added
+
+- `log_drain::upload_prepared` uploads caller-built bodies with the same manifest skip and put as `run_once`, under a key the caller names, and calls a hook after each confirmed put; a hook error keeps the file out of the manifest so the next pass retries it. `log_drain::load_local_manifest` and `log_drain::save_local_manifest` keep that manifest in a local file and never read the bucket, so a `s3:PutObject`-only uploader works. Also adds `log_drain::gzip_body`, a `log_drain::Bytes` re-export, and the `launchd_labels::ARCHIVE` label (#12739).
+- `credentials::shape_redact::{redact, Redacted}`: the credential-shape detectors from trusty-delegation-guard, moved unchanged; the `credentials` feature now enables `regex` (#12739).
+
+### Fixed
+
+- The `chat` Bedrock client (`BedrockProvider`, `bedrock` feature) now bounds each `ConverseStream` attempt at 240 s, with the same policy and code path as the `inference` Bedrock adapter. A stalled stream is retried with a fresh signature, up to the SDK's default 3 attempts, and then fails with an error that says `ConverseStream timed out` instead of an expired-signature error (#12677).
+
+### Documentation
+
+- The docs.rs build no longer fails on intra-doc links to feature-gated items (`update`, `mpm_rpc`, `search_index`, `uds`, the `crate-config` workspace-layout resolvers, `init_tracing_with_buffer_and_capture`). These links now name the item and its feature as plain code, so the default-feature docs.rs build resolves every link (#11455).
+
 ## [0.71.0] — 2026-12-05
 
 ### Breaking
