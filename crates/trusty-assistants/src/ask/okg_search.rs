@@ -109,6 +109,12 @@ impl ToolExecutor for OkgSearchTool {
         })
     }
 
+    /// Why: #12832, Architect ruling (c): a UAT log must show whether a
+    /// search returned a source.
+    /// What: runs the search, then logs one debug line per call with the
+    /// query, the limit, the raw arguments, the hit count and the OKG paths
+    /// the hits came from; never a line's text.
+    /// Test: `super::tests::writing_tests::an_okg_search_logs_its_arguments_and_returned_paths`.
     async fn execute(&self, args: Value) -> ToolResult {
         let query = args
             .get("query")
@@ -116,26 +122,36 @@ impl ToolExecutor for OkgSearchTool {
             .map(str::trim)
             .unwrap_or_default()
             .to_lowercase();
-        if query.is_empty() {
-            return ToolResult::err("okg_search needs a non-empty `query`");
-        }
         let limit = args
             .get("max_results")
             .and_then(Value::as_u64)
             .map_or(DEFAULT_MAX_RESULTS, |n| (n as usize).clamp(1, MAX_RESULTS));
+        let scan = self.scan(&query, limit).await;
+        let (hits, paths) = scan
+            .as_ref()
+            .map_or((0, &[][..]), |s| (s.hits.len(), &s.paths[..]));
+        tracing::debug!(query = ?query, limit, args = %args, hits, paths = ?paths, "ask: okg_search");
+        scan.map_or_else(|err| err, Scan::into_result)
+    }
+}
+
+impl OkgSearchTool {
+    /// The search for `query` (already lowercased), or the error result.
+    async fn scan(&self, query: &str, limit: usize) -> Result<Scan, ToolResult> {
+        if query.is_empty() {
+            return Err(ToolResult::err("okg_search needs a non-empty `query`"));
+        }
         if !self.root.is_dir() {
-            return ToolResult::err(format!(
+            return Err(ToolResult::err(format!(
                 "this assistant's OKG directory `{}` does not exist",
                 self.root.display()
-            ));
+            )));
         }
         let root = self.root.clone();
-        match tokio::task::spawn_blocking(move || search(&root, &query, limit, MAX_FILES_SCANNED))
+        let query = query.to_string();
+        tokio::task::spawn_blocking(move || search(&root, &query, limit, MAX_FILES_SCANNED))
             .await
-        {
-            Ok(scan) => scan.into_result(),
-            Err(e) => ToolResult::err(format!("okg_search failed: {e}")),
-        }
+            .map_err(|e| ToolResult::err(format!("okg_search failed: {e}")))
     }
 }
 
@@ -146,6 +162,8 @@ impl ToolExecutor for OkgSearchTool {
 struct Scan {
     /// `relpath:line: text` matches.
     hits: Vec<String>,
+    /// #12832: the relpath of each file `hits` came from, in order.
+    paths: Vec<String>,
     /// Files read.
     scanned: usize,
     /// The file budget ran out with files left unread.
@@ -238,6 +256,9 @@ fn search(root: &Path, query: &str, limit: usize, budget: usize) -> Scan {
         walk(root, budget, &mut scan, |scan, rel, text| {
             for (n, line) in text.lines().enumerate() {
                 if line.to_lowercase().contains(query) {
+                    if scan.paths.last().map(String::as_str) != Some(rel) {
+                        scan.paths.push(rel.to_string());
+                    }
                     scan.hits.push(format!("{rel}:{}: {}", n + 1, shown(line)));
                     if scan.hits.len() >= limit {
                         return true;
@@ -249,7 +270,7 @@ fn search(root: &Path, query: &str, limit: usize, budget: usize) -> Scan {
     } else {
         let sources = okg_docs::Sources::load(root);
         let mut best = 0;
-        let mut found: Vec<Vec<String>> = Vec::new();
+        let mut found: Vec<(String, Vec<String>)> = Vec::new();
         walk(root, budget, &mut scan, |_, rel, text| {
             let lower = text.to_lowercase();
             let held: Vec<String> = words
@@ -264,7 +285,7 @@ fn search(root: &Path, query: &str, limit: usize, budget: usize) -> Scan {
                 best = held.len();
                 found.clear();
             }
-            found.push(file_hits(root, rel, text, &held, &sources));
+            found.push((rel.to_string(), file_hits(root, rel, text, &held, &sources)));
             best == words.len() && found.len() >= limit
         });
         if best > 0 && best < words.len() {
@@ -275,7 +296,16 @@ fn search(root: &Path, query: &str, limit: usize, budget: usize) -> Scan {
                 words.join(", ")
             ));
         }
-        scan.hits = found.into_iter().flatten().take(limit).collect();
+        for (rel, lines) in found {
+            let room = limit.saturating_sub(scan.hits.len());
+            if room == 0 {
+                break;
+            }
+            if !lines.is_empty() {
+                scan.paths.push(rel);
+                scan.hits.extend(lines.into_iter().take(room));
+            }
+        }
     }
     if scan.hits.is_empty() || scan.lead.is_some() {
         scan.closest = okg_docs::closest_titles(query, &okg_docs::documents(root, budget));

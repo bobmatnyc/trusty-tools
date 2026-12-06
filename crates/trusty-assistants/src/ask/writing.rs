@@ -9,8 +9,11 @@
 //!   more words ([`okg_docs::named_title`]), the engine runs `okg_search`
 //!   for that title before the model, through the logged registry, and puts
 //!   the call and its result in the transcript after the question.
-//! - [`settle`]: a question naming a title gets that document's source file
-//!   and editor link appended when the answer lacks them. When no
+//! - [`settle`]: an editor link the model put under a host
+//!   (`http://localhost:8080/docs?file=…`) loses the host, so only the
+//!   relative `/docs?file=…` link shows. A question naming a title gets that
+//!   document's source file and editor link appended when the answer lacks
+//!   them; the link is never added twice. When no
 //!   `okg_search` of the turn found a file holding every term (each found
 //!   nothing, or only retried with fewer terms), an answer naming a `.md`,
 //!   `.markdown` or `.txt` path that no tool result or the question holds,
@@ -47,6 +50,13 @@ const THREAD_NAME_TAG: &str = "thread-name:";
 /// A file path ending in a text extension.
 static PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[A-Za-z0-9_~./-]*[A-Za-z0-9_-]\.(?:md|markdown|txt)\b").expect("static regex")
+});
+
+/// #12832: an editor link under a host: `<scheme>://<host>` right before
+/// `/docs?file=`. Group 1 is the relative link's start.
+static HOSTED_LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\b[a-z][a-z0-9+.-]*://[^\s/?#<>()\[\]`'"]+(/docs\?file=)"#)
+        .expect("static regex")
 });
 
 /// The documents under `home`'s OKG, read off the async runtime.
@@ -142,8 +152,8 @@ fn names(text: &str, path: &Path) -> bool {
     text.contains(&path.display().to_string())
 }
 
-/// Whether `text` holds the same-origin `link` on its own: not inside a
-/// URL with a host the model made up (`http://localhost:8000/docs?file=…`).
+/// Whether `text` holds the same-origin `link` on its own, not as the tail
+/// of a longer path.
 /// Test: `super::tests::writing_tests::a_link_under_an_invented_host_gets_the_real_one`.
 fn has_link(text: &str, link: &str) -> bool {
     text.match_indices(link).any(|(i, _)| {
@@ -167,25 +177,35 @@ pub async fn settle(
     calls: &[ToolCallRecord],
     home: &AssistantHome,
 ) -> String {
-    let mut out = answer.to_string();
+    let mut out = relative_links(answer);
     let docs = documents(home).await;
     if let Some((doc, title)) = okg_docs::named_title(question, &docs) {
         let link = okg_docs::editor_link(&doc.source);
+        let linked = has_link(&out, &link);
         if !names(&out, &doc.source) {
-            append_note(
-                &mut out,
-                &format!(
-                    "The document \"{title}\" is at `{}`. Open it in the editor: {link}",
-                    doc.source.display()
-                ),
-            );
-        } else if !has_link(&out, &link) {
+            let mut note = format!("The document \"{title}\" is at `{}`.", doc.source.display());
+            if !linked {
+                note.push_str(&format!(" Open it in the editor: {link}"));
+            }
+            append_note(&mut out, &note);
+        } else if !linked {
             append_note(&mut out, &format!("Open it in the editor: {link}"));
         }
     } else if let Some(reply) = unmatched_path(&out, question, calls, &home.okg_dir()) {
         out = reply;
     }
     handoff_claims::guard(&out, calls, home)
+}
+
+/// `answer` with every editor link under a host made relative: only the
+/// same-origin `/docs?file=…` link may show (#12832, Architect ruling).
+/// Test: `super::tests::writing_tests::a_link_under_an_invented_host_gets_the_real_one`.
+fn relative_links(answer: &str) -> String {
+    let out = HOSTED_LINK.replace_all(answer, "$1");
+    if out != answer {
+        tracing::info!("ask: an editor link under a host was made relative");
+    }
+    out.into_owned()
 }
 
 /// Whether `path` names a file or folder: absolute, or relative to `okg`

@@ -188,20 +188,27 @@ async fn a_found_manuscript_is_handed_to_the_editor() {
     assert!(text.starts_with(&format!("# {TITLE}")), "{text}");
 }
 
-/// Criterion 3: a model that puts the right path under a host it made up
-/// (live mistral-small3.2 did) still gets the same-origin editor link.
+/// Criterion 3, gap 1 (Architect ruling: only the real link may show): a
+/// model that puts the editor link under a host it made up (live
+/// mistral-small3.2 did) gets exactly one link to the document, the
+/// relative one, and no host-prefixed one.
 #[tokio::test]
 async fn a_link_under_an_invented_host_gets_the_real_one() {
     let tmp = tempfile::tempdir().unwrap();
     let (home, source) = manuscript_home(&tmp).await;
-    let reply = format!("Edit it here: http://localhost:8000{}.", link(&source));
-    let llm = Arc::new(Scripted::new(vec![text(&reply)]));
-    let answer = ask(&home, &tmp, llm, TITLE_QUESTION).await;
-    assert!(answer.starts_with(&reply), "{answer}");
-    assert!(
-        answer.ends_with(&format!("Open it in the editor: {}", link(&source))),
-        "{answer}"
-    );
+    let real = link(&source);
+    for host in ["http://localhost:8080", "https://x.example"] {
+        let reply = format!("Edit it here: {host}{real}.");
+        let llm = Arc::new(Scripted::new(vec![text(&reply)]));
+        let answer = ask(&home, &tmp, llm, TITLE_QUESTION).await;
+        assert!(
+            answer.starts_with(&format!("Edit it here: {real}.")),
+            "{answer}"
+        );
+        assert_eq!(answer.matches("/docs?file=").count(), 1, "{answer}");
+        assert!(!answer.contains("://"), "{answer}");
+        assert!(answer.contains(&source.display().to_string()), "{answer}");
+    }
 }
 
 /// Criteria 1 and 2: the title's words in another order, or with an extra
@@ -545,4 +552,155 @@ async fn a_failed_title_read_still_names_the_source() {
     let answer = ask(&home, &tmp, llm.clone(), TITLE_QUESTION).await;
     assert!(tool_messages(&llm, 0).is_empty());
     assert!(answer.contains(&source.display().to_string()), "{answer}");
+}
+
+/// A capture of the test thread's `tracing` output at `filter`, and the
+/// guards that keep it installed. A second live dispatcher keeps a sibling
+/// test that hit a callsite first from caching "never" for this thread
+/// (see `crate::test_env::CaptureWriter`).
+fn capture_logs(
+    filter: &str,
+) -> (
+    crate::test_env::CaptureWriter,
+    tracing::subscriber::DefaultGuard,
+    tracing::Dispatch,
+) {
+    let capture = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::callsite::rebuild_interest_cache();
+    (capture, guard, second)
+}
+
+/// Review round, criterion 1: with no proposal this turn and no handoff in
+/// the ledger, prose that only shares a word with a handoff claim is
+/// returned byte for byte: a third-person handing over, a passive
+/// "proposed", a first-person "proposed" with no approval in sight, and a
+/// first-person claim inside fenced code, inline code or a quotation.
+#[tokio::test]
+async fn ordinary_prose_is_never_rewritten() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let mut changed = Vec::new();
+    for reply in [
+        "She handed the keys over to Mara.",
+        "The motion was proposed by the council.",
+        "I proposed a toast.",
+        "The scene's log line:\n\n```text\nI handed it off to the Architect.\n```\n\nThen the rain.",
+        "Her note read `I handed it off` and nothing more.",
+        "\"I handed it off,\" the ferryman said, and left.",
+    ] {
+        let llm = Arc::new(Scripted::new(vec![text(reply)]));
+        let answer = ask(&home, &tmp, llm, "Write me a short harbor scene.").await;
+        if answer != reply {
+            changed.push(format!("{reply:?} -> {answer:?}"));
+        }
+    }
+    assert!(changed.is_empty(), "rewritten: {changed:#?}");
+}
+
+/// Review round, criterion 2: a first-person claim after a comma-less
+/// lead-in clause is still corrected when no done record exists; an
+/// explicit negation is kept byte for byte.
+#[tokio::test]
+async fn a_first_person_claim_is_corrected_whatever_clause_leads_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let nothing = "Nothing has been handed off, and no handoff was proposed in this turn.";
+    for reply in [
+        "After you asked I handed it off.",
+        "As you can see I handed it off.",
+    ] {
+        let llm = Arc::new(Scripted::new(vec![text(reply)]));
+        let answer = ask(&home, &tmp, llm, "Did the draft go out?").await;
+        assert_eq!(answer, nothing, "{reply}");
+    }
+    for reply in ["I have not handed it off.", "Nothing was handed off."] {
+        let llm = Arc::new(Scripted::new(vec![text(reply)]));
+        assert_eq!(ask(&home, &tmp, llm, "Did it go?").await, reply);
+    }
+}
+
+/// Review round, criterion 3, error arm: a ledger with a garbled line and a
+/// line of an unknown kind cannot confirm a handoff, so the reply says that
+/// instead of "Nothing has been handed off"; the skipped lines are counted
+/// in a warning that carries none of their content.
+#[tokio::test]
+async fn a_garbled_ledger_line_is_counted_and_never_denies_a_handoff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let path = Approvals::path_for(&home);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        "{\"kind\":\"decided\",\"key\":\"k-garbled-lantern\n\
+         {\"kind\":\"rescinded\",\"v\":1,\"key\":\"k-unknown-lantern\"}\n",
+    )
+    .unwrap();
+    let (logs, _guard, _second) = capture_logs("warn");
+    let llm = Arc::new(Scripted::new(vec![text(
+        "I handed it off to the Architect.",
+    )]));
+    let answer = ask(&home, &tmp, llm, "Did it go?").await;
+
+    assert!(!answer.contains("I handed it off"), "{answer}");
+    assert!(!answer.contains("Nothing has been handed off"), "{answer}");
+    assert!(
+        answer.contains("the approvals ledger could not confirm"),
+        "{answer}"
+    );
+    let out = logs.contents();
+    assert!(out.contains("skipped=2"), "{out}");
+    assert!(
+        !out.contains("lantern"),
+        "a log line carried ledger content: {out}"
+    );
+}
+
+/// Review round, criterion 6 (Architect ruling (c)): each `okg_search` call
+/// logs at debug level its arguments, its hit count and the OKG paths it
+/// returned, never a line's text.
+#[tokio::test]
+async fn an_okg_search_logs_its_arguments_and_returned_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let okg = instance(&tmp).okg_dir();
+    std::fs::create_dir_all(okg.join("feed")).unwrap();
+    for name in ["inbox", "notes"] {
+        std::fs::write(
+            okg.join(format!("feed/{name}.md")),
+            format!("Aster catch-up | {name}: a saffron kettle item.\n"),
+        )
+        .unwrap();
+    }
+    let (logs, _guard, _second) = capture_logs("trusty_assistants=debug");
+    let found = ok_text(
+        OkgSearchTool::new(&okg)
+            .execute(json!({ "query": "Aster catch-up sources", "max_results": 7 }))
+            .await,
+    );
+    assert!(found.contains("saffron kettle"), "{found}");
+
+    let out = logs.contents();
+    let line = out
+        .lines()
+        .find(|l| l.contains("ask: okg_search"))
+        .unwrap_or_else(|| panic!("no okg_search line in: {out}"));
+    for field in [
+        "DEBUG",
+        "query=\"aster catch-up sources\"",
+        "limit=7",
+        "hits=2",
+        "paths=[\"feed/inbox.md\", \"feed/notes.md\"]",
+    ] {
+        assert!(line.contains(field), "missing `{field}` in: {line}");
+    }
+    assert!(
+        !out.contains("saffron"),
+        "a log line carried line text: {out}"
+    );
 }

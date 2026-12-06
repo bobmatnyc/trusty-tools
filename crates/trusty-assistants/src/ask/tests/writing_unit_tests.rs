@@ -201,9 +201,22 @@ fn claims_skip_hedged_and_negated_sentences() {
         "It hasn't been handed off.",
         "It will be handed off once approved.",
         "I proposed a handoff to the Architect.",
+        // Review round: grammar, not a hedge list, decides.
+        "She handed the keys over to Mara.",
+        "Nothing has been handed off yet.",
+        "The keys had been handed over to Mara.",
+        "Her note read `I handed it off` verbatim.",
     ] {
         assert!(spans(hedged).is_empty(), "{hedged}");
     }
+    assert_eq!(
+        spans("After you asked I handed it off."),
+        ["After you asked I handed it off."]
+    );
+    assert_eq!(
+        spans("Done. Your request has been handed off to the Architect."),
+        ["Your request has been handed off to the Architect."]
+    );
 }
 
 #[test]
@@ -267,10 +280,9 @@ fn pending_claims_skip_hedged_sentences() {
         spans("Task: \"Export it.\" It is awaiting your approval. Next."),
         ["It is awaiting your approval."]
     );
-    assert_eq!(
-        spans("He wrote \"It is awaiting your approval.\" Then."),
-        ["He wrote \"It is awaiting your approval.\""]
-    );
+    // Review round, criterion 1: a quotation is not the assistant's own
+    // statement, so it is never a claim.
+    assert!(spans("He wrote \"It is awaiting your approval.\" Then.").is_empty());
     for hedged in [
         "Nothing is pending your approval.",
         "Once proposed, it will be awaiting your approval.",
