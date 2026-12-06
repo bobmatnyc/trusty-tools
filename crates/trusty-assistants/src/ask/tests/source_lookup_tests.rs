@@ -425,3 +425,26 @@ async fn an_ordinary_ask_keeps_its_answer() {
     let note = not_found_note("Juniper meeting", None);
     assert_eq!(answer, format!("{paraphrase}\n\n{note}"));
 }
+
+/// #12841 delta critic: a title made only of document nouns ("Meeting
+/// Notes") keeps its words as name words, so a found title read is `Found`
+/// and a summary built from it stands.
+#[tokio::test]
+async fn a_title_of_only_document_nouns_is_found() {
+    let tmp = tempfile::tempdir().unwrap();
+    let doc = "---\ntitle: notes\n---\n# Meeting Notes\n\nGoal: ship the Birch rehearsal.\n";
+    let home = home_with(&tmp, &[("notes.md", doc)]);
+    let reply = "The notes set one goal: ship the Birch rehearsal.";
+    let (answer, requests) = ask(
+        &home,
+        &tmp,
+        "Summarize the meeting notes.",
+        vec![text(reply)],
+    )
+    .await;
+
+    assert_eq!(tool_results(&requests, 0).len(), 1, "the title read only");
+    assert!(answer.starts_with(reply), "{answer}");
+    assert!(!answer.contains("I searched my knowledge base"), "{answer}");
+    assert!(!answer.contains("knowledge-base search"), "{answer}");
+}

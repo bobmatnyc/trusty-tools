@@ -262,13 +262,17 @@ pub fn classify(query: String, names: Vec<String>, text: &str, ok: bool) -> Look
 }
 
 /// The query and name words of a document `title`: its words that are not
-/// [`DOC_NOUNS`].
+/// [`DOC_NOUNS`], or all its words when every one is ("Meeting Notes").
+/// Test: `super::tests::source_lookup_tests::a_title_of_only_document_nouns_is_found`.
 fn title_names(title: &str) -> (String, Vec<String>) {
-    let names = title
-        .split_whitespace()
-        .map(str::to_lowercase)
+    let words: Vec<String> = title.split_whitespace().map(str::to_lowercase).collect();
+    let names: Vec<String> = words
+        .iter()
         .filter(|w| !DOC_NOUNS.contains(&w.as_str()))
+        .cloned()
         .collect();
+    // #12841: a title of only document nouns would match no hit line.
+    let names = if names.is_empty() { words } else { names };
     (title.to_string(), names)
 }
 
