@@ -25,6 +25,7 @@ use std::sync::Arc;
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
 
+use super::live_state::ToolCalls;
 use super::okg_search::OkgSearchTool;
 use super::propose_handoff::ProposeHandoffTool;
 use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
@@ -252,6 +253,9 @@ pub struct AskTools {
     pub excluded: Vec<Exclusion>,
     /// The MCP loader's own findings (servers down, bad files).
     pub diagnostics: McpDiagnostics,
+    /// The turn's tool-call record, held by `save_markdown`; the ask logs
+    /// into it ([`super::live_state::logged_into`], #12832 crit 7).
+    pub calls: ToolCalls,
 }
 
 /// Build the ask registry from a loaded MCP set for the instance at `home`,
@@ -268,7 +272,11 @@ pub struct AskTools {
 pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> AskTools {
     let mut scratch = ToolRegistry::new();
     let diagnostics = register_configured_tools(&mut scratch, set);
-    scratch.register(Arc::new(SaveMarkdownTool::new(home, session)));
+    let calls = ToolCalls::default();
+    // #12832 crit 7: `save_markdown` sees which documents this ask read.
+    scratch.register(Arc::new(
+        SaveMarkdownTool::new(home, session).with_calls(calls.clone()),
+    ));
     let mut loaded = diagnostics.tools.clone();
     loaded.push(ASK_WRITE_TOOL.to_string());
     let (mut registry, excluded) = read_only_view(&scratch, &loaded);
@@ -279,6 +287,7 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> 
         registry,
         excluded,
         diagnostics,
+        calls,
     }
 }
 

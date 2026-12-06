@@ -26,3 +26,11 @@ Added
   (`files_session`, a `thr_` id, ask protocol 4), and the reply lists the
   saved files (`files`). Any other value is refused as a bad request; it never
   falls back to the instance's default ask store.
+- `save_markdown` refuses `content` for an existing document: when the file
+  title or the text's first heading is a document's title (ignoring case,
+  spacing and punctuation), or names a document the ask read through
+  `okg_search`, the model gets an error telling it to pass that document as
+  `source`. A `source` export starts with a short header naming the
+  document's OKG path and its Notebook link, when it has one, followed by the
+  document's bytes unchanged; a `content` file starts with a line saying the
+  assistant wrote it.

@@ -546,7 +546,9 @@ impl AskEngine {
             model: limits.model,
             ..AgentLoopConfig::default()
         };
-        let (registry, calls) = live_state::logged(tools.registry);
+        // #12832 crit 7: the record `save_markdown` already holds.
+        let calls = tools.calls;
+        let registry = live_state::logged_into(tools.registry, calls.clone());
         // #12830: the engine reads a named connector itself, before the model.
         let bound = std::time::Duration::from_secs(loop_config.timeout_secs);
         let engine_read =

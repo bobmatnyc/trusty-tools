@@ -11,7 +11,10 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use super::writing_unit_tests::registry;
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names};
 use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
-use crate::ask::save_markdown::{SAVED_FILES_HEAD, settle_files};
+use crate::ask::okg_search::OKG_SEARCH_TOOL_NAME;
+use crate::ask::save_markdown::{
+    ASSISTANT_WRITTEN, SAVED_FILES_HEAD, retyped_document, settle_files,
+};
 use crate::ask::threads::thread_id;
 use crate::ask::tools::{REASON_UNLISTED, REASON_WRITES, read_only_view};
 use crate::ask::{
@@ -59,7 +62,9 @@ async fn an_ask_saves_markdown_into_its_thread_store() {
     let logged = TurnLog::for_home(&home).read().unwrap();
     for (row, (file, body)) in listed.iter().zip(expected) {
         assert_eq!(row.stored_path, dir.join(file));
-        assert_eq!(std::fs::read_to_string(&row.stored_path).unwrap(), body);
+        // #12832 crit 7: a `content` file is labelled assistant-written.
+        let want = format!("{ASSISTANT_WRITTEN}\n\n{body}");
+        assert_eq!(std::fs::read_to_string(&row.stored_path).unwrap(), want);
         let named = format!("`{file}` at `{}`", row.stored_path.display());
         assert!(answer.contains(&named), "{answer}");
         assert!(logged[0].answer.contains(&named), "{:?}", logged[0].answer);
@@ -314,7 +319,12 @@ fn the_system_prompt_says_when_to_save_markdown() {
 }
 
 /// The author's current text, in the doc store, after an editor save.
-const CURRENT: &str = "# The Blue Shelf\n\nSeven shelves, and the author's saved edit.\n";
+const CURRENT: &str = "# The Blue Shelf\n\nSeven shelves, and the author's saved edit. \
+                       [Notebook](https://example.invalid/notebook)\n";
+
+/// The provenance header a `source` export of `CURRENT` starts with.
+const HEADER: &str = "> Exported unchanged from OKG `sources/draft.md`. \
+                      Notebook: <https://example.invalid/notebook>\n\n";
 
 /// An OKG whose ingested copy of `draft.md` is stale beside the doc store's
 /// current file, as in the Dc4 UAT (the mirror was not re-ingested).
@@ -335,7 +345,8 @@ fn stale_okg(home: &crate::assistants::AssistantHome, root: &std::path::Path) {
 
 /// Why: #12832 criterion 7 (Dc4 UAT) — an export held invented text because
 /// the model retyped a stale OKG copy. With `source`, by title or OKG path,
-/// the stored bytes are the doc store's current file, unchanged.
+/// the stored bytes are the doc store's current file, unchanged, after a
+/// header naming its OKG path and Notebook link (crit 7, UAT at 6c575d4cf9).
 #[tokio::test]
 async fn a_source_export_copies_the_doc_store_file_not_the_stale_okg_copy() {
     let tmp = tempfile::tempdir().unwrap();
@@ -347,13 +358,85 @@ async fn a_source_export_copies_the_doc_store_file_not_the_stale_okg_copy() {
         let result = tool.execute(json!({ "source": source })).await;
         assert!(!result.is_error(), "{source}: {}", result.content());
         let body: Value = serde_json::from_str(result.content()).unwrap();
-        let stored = std::fs::read(body["path"].as_str().unwrap()).unwrap();
-        assert_eq!(stored, CURRENT.as_bytes(), "{source}");
+        let stored = std::fs::read_to_string(body["path"].as_str().unwrap()).unwrap();
+        assert_eq!(stored, format!("{HEADER}{CURRENT}"), "{source}");
     }
     let listed = AttachmentStore::for_home(&home).list(session).unwrap();
     assert_eq!(listed.len(), 2);
     // The file name comes from the document's title when none is given.
     assert!(listed[0].stored_path.ends_with("the-blue-shelf.md"));
+}
+
+/// Why: #12832 crit 7 (owner UAT at 6c575d4cf9) — on the natural prompt the
+/// model searched the OKG, then saved invented `content` for the document it
+/// found. A `content` save whose heading or title is a document's title, or
+/// names a document this ask read, is refused with the `source` to pass; the
+/// `source` export then keeps the exact bytes behind its provenance header.
+#[tokio::test]
+async fn inline_content_for_a_known_document_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    stale_okg(&home, tmp.path());
+    let retyped = "# The Blue Shelf\n\nSeven rings, retyped and invented.\n";
+    let teaser = "A shelf, a letter, and a summer that would not end.\n";
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "blue shelf" })),
+        tool_call(
+            SAVE_MARKDOWN_TOOL_NAME,
+            json!({ "content": retyped, "title": "Blue Shelf article" }),
+        ),
+        tool_call(
+            SAVE_MARKDOWN_TOOL_NAME,
+            json!({ "content": teaser, "title": "The Blue Shelf: teaser" }),
+        ),
+        tool_call(
+            SAVE_MARKDOWN_TOOL_NAME,
+            json!({ "source": "The Blue Shelf", "title": "Blue Shelf article" }),
+        ),
+        text("Saved the article."),
+    ]));
+    AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .ask("Save the current author-edited The Blue Shelf as an article and a teaser.")
+        .await
+        .unwrap();
+
+    let last = format!("{:?}", llm.requests().last().unwrap());
+    let refusal = "existing document: pass source=\\\"The Blue Shelf\\\"";
+    assert_eq!(last.matches(refusal).count(), 2, "{last}");
+    let listed = AttachmentStore::for_home(&home)
+        .list(&ask_thread_id(home.id()))
+        .unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    let stored = std::fs::read_to_string(&listed[0].stored_path).unwrap();
+    assert_eq!(stored, format!("{HEADER}{CURRENT}"));
+
+    // The teaser was refused for naming the document this ask read; with no
+    // such read it is new writing, saved and labelled.
+    let okg = home.okg_dir();
+    let title = Some("The Blue Shelf: teaser");
+    assert_eq!(retyped_document(&okg, title, teaser, &[]), None);
+    let read = ToolCallRecord {
+        name: OKG_SEARCH_TOOL_NAME.into(),
+        server: BUILTIN_SERVER.into(),
+        ok: true,
+        text: "sources/draft.md:6: # The Blue Shelf".into(),
+    };
+    let named = retyped_document(&okg, title, teaser, std::slice::from_ref(&read));
+    assert_eq!(named.as_deref(), Some("The Blue Shelf"));
+    // Case, spacing and punctuation do not hide a title; another title is new text.
+    for (title, body, want) in [
+        (
+            Some("  the BLUE   shelf! "),
+            "plain text\n",
+            Some("The Blue Shelf"),
+        ),
+        (None, "## The blue-shelf\n\nx\n", Some("The Blue Shelf")),
+        (Some("Shelf notes"), "# Notes\n", None),
+    ] {
+        let got = retyped_document(&okg, title, body, std::slice::from_ref(&read));
+        assert_eq!(got.as_deref(), want, "{title:?} {body:?}");
+    }
 }
 
 /// Why: #12832 criterion 7 and Dc4 — exactly one of `content` or `source`;

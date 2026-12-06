@@ -17,6 +17,10 @@
 //! so the turn log records it, and corrects a reply that claims a file this
 //! turn did not write. [`FilesSession`] is the UI thread id a request may name
 //! as the store (Dc4).
+//! #12832 crit 7 (UAT at 6c575d4cf9): the model still passed retyped
+//! `content` for an existing document, so such a save is refused
+//! ([`retyped_document`]); a `source` file starts with its provenance
+//! ([`provenance`]) and a `content` file with [`ASSISTANT_WRITTEN`].
 //! Test: `super::tests::save_markdown_tests`.
 
 use std::path::{Path, PathBuf};
@@ -29,9 +33,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use trusty_code::tools::{ToolExecutor, ToolResult};
 
-use super::live_state::ToolCallRecord;
-use super::okg_docs::{self, Document};
-use super::okg_search::MAX_FILES_SCANNED;
+use super::live_state::{ToolCallRecord, ToolCalls};
+use super::okg_docs::{self, Document, normalize};
+use super::okg_search::{MAX_FILES_SCANNED, OKG_SEARCH_TOOL_NAME};
 use super::writing::append_note;
 use crate::assistants::AssistantHome;
 use crate::attachments::{AttachmentStore, MAX_ATTACHMENTS_PER_TURN};
@@ -41,6 +45,15 @@ pub const SAVE_MARKDOWN_TOOL_NAME: &str = "save_markdown";
 
 /// The note's head that names the turn's saved files in a reply.
 pub const SAVED_FILES_HEAD: &str = "Saved to this conversation's files:";
+
+/// The first line of a file saved from `content` (#12832 crit 7).
+pub const ASSISTANT_WRITTEN: &str =
+    "> Written by the assistant; not an export of a saved document.";
+
+/// A markdown link labelled `Notebook`; group 1 is its URL.
+static NOTEBOOK_LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\[\s*notebook[^\]]*\]\((https?://[^)\s]+)\)").expect("static regex")
+});
 
 /// A save verb; the rest of its sentence is a claim about saved files.
 static SAVE_VERB: LazyLock<Regex> =
@@ -123,6 +136,8 @@ pub struct SaveMarkdownTool {
     okg: PathBuf,
     session: String,
     writes: AtomicUsize,
+    /// This ask's tool calls so far, for [`retyped_document`].
+    calls: ToolCalls,
 }
 
 impl SaveMarkdownTool {
@@ -134,7 +149,15 @@ impl SaveMarkdownTool {
             okg: home.okg_dir(),
             session: session.into(),
             writes: AtomicUsize::new(0),
+            calls: ToolCalls::default(),
         }
+    }
+
+    /// Read this ask's tool calls from `calls`, the record the ask logs into.
+    #[must_use]
+    pub fn with_calls(mut self, calls: ToolCalls) -> Self {
+        self.calls = calls;
+        self
     }
 }
 
@@ -187,6 +210,18 @@ fn parse_args(args: &Value) -> Result<(Body, Option<String>), String> {
     Ok((body, title))
 }
 
+/// A document copied for a `source` save.
+pub struct Exported {
+    /// The document's first title.
+    pub heading: Option<String>,
+    /// Its OKG path.
+    pub rel: String,
+    /// The Notebook link in its text or its OKG record, if any.
+    pub notebook: Option<String>,
+    /// Its source file's text, unchanged.
+    pub text: String,
+}
+
 /// The first title and the unchanged text of the document `source` names.
 ///
 /// Why: #12832 criterion 7 — an export must hold the author's saved text,
@@ -196,10 +231,11 @@ fn parse_args(args: &Value) -> Result<(Body, Option<String>), String> {
 /// match is `Err` with the closest titles; matches standing for different
 /// files are `Err` naming their OKG paths. The match's [`Document::source`]
 /// (the doc store's file when it exists, else the OKG file) is read whole as
-/// UTF-8 and returned byte for byte.
+/// UTF-8 and returned byte for byte, with the first [`NOTEBOOK_LINK`] URL in
+/// that text, else in the OKG record.
 /// Test: `super::tests::save_markdown_tests::a_source_export_copies_the_doc_store_file_not_the_stale_okg_copy`,
 /// `super::tests::save_markdown_tests::content_and_source_are_one_or_the_other`.
-pub fn read_source(okg: &Path, source: &str) -> Result<(Option<String>, String), String> {
+pub fn read_source(okg: &Path, source: &str) -> Result<Exported, String> {
     let want = source.trim();
     let docs = okg_docs::documents(okg, MAX_FILES_SCANNED);
     let mut found: Vec<&Document> = docs.iter().filter(|d| d.rel == want).collect();
@@ -235,7 +271,93 @@ pub fn read_source(okg: &Path, source: &str) -> Result<(Option<String>, String),
     let text = std::fs::read_to_string(&doc.source)
         .map_err(|e| format!("the document `{}` could not be read as text: {e}", doc.rel))?;
     tracing::info!(document = %doc.rel, bytes = text.len(), "ask: {SAVE_MARKDOWN_TOOL_NAME} copies a document");
-    Ok((doc.titles.first().cloned(), text))
+    let link = |t: &str| NOTEBOOK_LINK.captures(t).map(|c| c[1].to_string());
+    let notebook = link(&text).or_else(|| {
+        let record = std::fs::read_to_string(okg.join(&doc.rel)).ok()?;
+        link(&record)
+    });
+    Ok(Exported {
+        heading: doc.titles.first().cloned(),
+        rel: doc.rel.clone(),
+        notebook,
+        text,
+    })
+}
+
+/// `exported`'s text after a short header naming its OKG path and Notebook
+/// link (#12832 crit 7: the saved file keeps where it came from).
+/// Test: `super::tests::save_markdown_tests::a_source_export_copies_the_doc_store_file_not_the_stale_okg_copy`.
+pub fn provenance(exported: &Exported) -> String {
+    let notebook = exported
+        .notebook
+        .as_deref()
+        .map_or_else(String::new, |url| format!(" Notebook: <{url}>"));
+    format!(
+        "> Exported unchanged from OKG `{}`.{notebook}\n\n{}",
+        exported.rel, exported.text
+    )
+}
+
+/// The first `#` heading of `content`, without its `#`s.
+fn first_heading(content: &str) -> Option<&str> {
+    content
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with('#'))
+        .map(|l| l.trim_start_matches('#').trim())
+}
+
+/// The title of the existing document a `content` save with `title` retypes.
+///
+/// Why: #12832 crit 7 (owner UAT at 6c575d4cf9) — on the natural prompt the
+/// model passed invented `content` for an existing document, so the saved
+/// file held neither its text nor its source.
+/// What: the `title` and the first heading of `content`, each [`normalize`]d,
+/// name a document when one equals any title in [`okg_docs::documents`], or
+/// holds, as whole words, a title of two or more words of a document a
+/// successful `okg_search` (or other `okg` tool) call of this ask returned a
+/// `rel:` line for. Returns that document's first title; `None` otherwise.
+/// Test: `super::tests::save_markdown_tests::inline_content_for_a_known_document_is_refused`.
+pub fn retyped_document(
+    okg: &Path,
+    title: Option<&str>,
+    content: &str,
+    calls: &[ToolCallRecord],
+) -> Option<String> {
+    let names: Vec<String> = [title, first_heading(content)]
+        .into_iter()
+        .flatten()
+        .map(normalize)
+        .filter(|n| !n.is_empty())
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let docs = okg_docs::documents(okg, MAX_FILES_SCANNED);
+    let first = |d: &Document| d.titles.first().cloned();
+    if let Some(doc) = docs
+        .iter()
+        .find(|d| d.titles.iter().any(|t| names.contains(&normalize(t))))
+    {
+        return first(doc);
+    }
+    let read = |d: &Document| {
+        let line = format!("{}:", d.rel);
+        calls.iter().any(|c| {
+            c.ok && (c.name == OKG_SEARCH_TOOL_NAME || c.name.contains("okg"))
+                && c.text.contains(&line)
+        })
+    };
+    let holds = |t: &String| {
+        let t = normalize(t);
+        t.contains(' ')
+            && names
+                .iter()
+                .any(|n| format!(" {n} ").contains(&format!(" {t} ")))
+    };
+    docs.iter()
+        .find(|d| read(d) && d.titles.iter().any(holds))
+        .and_then(first)
 }
 
 #[async_trait]
@@ -289,12 +411,23 @@ impl ToolExecutor for SaveMarkdownTool {
             ));
         }
         let (root, okg, session) = (self.root.clone(), self.okg.clone(), self.session.clone());
+        let calls = self.calls.snapshot();
         let saved = tokio::task::spawn_blocking(move || {
             let (title, content) = match body {
-                Body::Content(content) => (title, content),
+                Body::Content(content) => {
+                    // #12832 crit 7: an existing document is exported, never retyped.
+                    if let Some(doc) = retyped_document(&okg, title.as_deref(), &content, &calls) {
+                        return Err(format!(
+                            "existing document: pass source=\"{doc}\" to export it unchanged. \
+                             Never retype a document into `content`; `content` is only for new \
+                             text you wrote, under a title that is not the document's"
+                        ));
+                    }
+                    (title, format!("{ASSISTANT_WRITTEN}\n\n{content}"))
+                }
                 Body::Source(source) => {
-                    let (heading, text) = read_source(&okg, &source)?;
-                    (title.or(heading), text)
+                    let exported = read_source(&okg, &source)?;
+                    (title.or(exported.heading.clone()), provenance(&exported))
                 }
             };
             AttachmentStore::new(root)

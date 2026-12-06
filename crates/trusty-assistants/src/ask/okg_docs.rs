@@ -259,7 +259,7 @@ pub fn rel_path(root: &Path, path: &Path) -> String {
 }
 
 /// Lower-cased letters and digits of `s`, every other run one space.
-fn normalize(s: &str) -> String {
+pub fn normalize(s: &str) -> String {
     let spaced: String = s
         .to_lowercase()
         .chars()
