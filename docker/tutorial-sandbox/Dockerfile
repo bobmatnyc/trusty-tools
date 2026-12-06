@@ -11,7 +11,7 @@
 #     (a local-only image has no RepoDigest; use `{{.Id}}` = sha256:<digest>)
 # The exact run line is in the docstring of scripts/tutorial_sandbox.py.
 
-# TODO(df-T91): PLACEHOLDER digest. Replace <digest> with the output of
+# PLACEHOLDER digest. Replace <digest> with the output of
 # `docker pull ubuntu:24.04` / `docker buildx imagetools inspect ubuntu:24.04`
 # before the first build. The build fails until then, on purpose.
 FROM ubuntu:24.04@sha256:<digest>
@@ -27,4 +27,3 @@ RUN apt-get update \
     && useradd --create-home --shell /bin/bash reader
 
 USER reader
-WORKDIR /home/reader
