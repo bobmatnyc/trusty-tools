@@ -136,6 +136,32 @@ async fn slow_open_of_a_clean_corpus_still_times_out() {
     tokio::time::sleep(Duration::from_millis(800)).await;
 }
 
+/// Real-time pause for a paused-clock test. It runs on the blocking pool, so
+/// it yields the runtime thread and the paused clock does not move.
+async fn real_pause(ms: u64) {
+    tokio::task::spawn_blocking(move || std::thread::sleep(Duration::from_millis(ms)))
+        .await
+        .expect("join");
+}
+
+/// Wait in real time, up to `bound`, for `task` to finish; `None` if it has not.
+async fn finished_within<T>(
+    task: tokio::task::JoinHandle<T>,
+    bound: Duration,
+) -> Option<tokio::task::JoinHandle<T>> {
+    let by = Instant::now() + bound;
+    while !task.is_finished() {
+        if Instant::now() >= by {
+            return None;
+        }
+        real_pause(2).await;
+    }
+    Some(task)
+}
+
+/// One open-timeout tick of the paused clock, with 5 ms for timer rounding.
+const TICK: Duration = Duration::from_millis(1_005);
+
 /// A caller queued behind another attempt's repair is released at its own
 /// open timeout, while the repairing attempt's caller waits it out.
 ///
@@ -143,17 +169,19 @@ async fn slow_open_of_a_clean_corpus_still_times_out() {
 /// so an opener that queued before the repair callback fired inherited the
 /// up-to-1 h wait of an attempt that was not its own, defeating the #3659
 /// bounded wait. At 2beaa0a563 the queued caller returns only after the first
-/// attempt ends, about 3 s in.
-/// What: the first attempt takes the gate, then blocks until a second opener
-/// is counted on the gate, so the second queues before the repair callback
-/// fires; only then does the first open an unclean corpus and hold the
-/// attempt 2.5 s more. The handshake replaces a fixed 600 ms head start, which
-/// left the open 400 ms to reach redb's callback inside the first caller's 1 s
-/// timeout (#12819: too little on Linux). Under a 1 s timeout the second must
-/// get `CorpusOpenTimeout` within 2 s; a third opener after that is refused at
-/// once; the first returns the store.
+/// attempt ends.
+/// What: the first attempt takes the gate, blocks until a second opener is
+/// counted on the gate, then opens an unclean corpus and holds the attempt
+/// until the test releases it. Both callers' 1 s timeouts run on tokio's
+/// paused clock, which does not move while a blocking open runs, and the test
+/// advances it one tick only once the open has returned; so redb's I/O before
+/// the repair callback, however slow, never reaches a timeout. After the tick
+/// the second must get `CorpusOpenTimeout` with 1 s to 2 s of clock elapsed; a
+/// third opener is refused at once; the first, still waiting after a second
+/// tick, returns the store once released.
 /// Test: this test.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+// #12819: paused clock, so the gate's ticks fall after the repair callback on any disk.
+#[tokio::test(start_paused = true)]
 #[serial_test::serial]
 async fn an_opener_queued_before_a_repair_is_released_at_its_own_timeout() {
     let _timeout = OpenTimeoutGuard::one_second();
@@ -163,6 +191,8 @@ async fn an_opener_queued_before_a_repair_is_released_at_its_own_timeout() {
 
     let (holding_tx, holding_rx) = std::sync::mpsc::channel::<()>();
     let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let (opened_tx, opened_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let first_path = path.clone();
     let first = tokio::spawn(async move {
         let open_path = first_path.clone();
@@ -172,15 +202,20 @@ async fn an_opener_queued_before_a_repair_is_released_at_its_own_timeout() {
                 .send(())
                 .map_err(|_| anyhow::anyhow!("test gone"))?;
             go_rx
-                .recv_timeout(Duration::from_secs(10))
+                .recv_timeout(Duration::from_secs(30))
                 .map_err(|_| anyhow::anyhow!("no go signal"))?;
             let store = CorpusStore::open(&open_path)?;
-            std::thread::sleep(Duration::from_millis(2_500));
+            opened_tx
+                .send(())
+                .map_err(|_| anyhow::anyhow!("test gone"))?;
+            release_rx
+                .recv_timeout(Duration::from_secs(30))
+                .map_err(|_| anyhow::anyhow!("no release signal"))?;
             Ok(store)
         })
         .await
     });
-    tokio::task::spawn_blocking(move || holding_rx.recv_timeout(Duration::from_secs(10)))
+    tokio::task::spawn_blocking(move || holding_rx.recv_timeout(Duration::from_secs(30)))
         .await
         .expect("join")
         .expect("the first attempt must take the gate");
@@ -188,7 +223,7 @@ async fn an_opener_queued_before_a_repair_is_released_at_its_own_timeout() {
     let queued_path = path.clone();
     let queued_open_path = path.clone();
     let queued = tokio::spawn(async move {
-        let started = Instant::now();
+        let started = tokio::time::Instant::now();
         let result =
             open_serialized(&queued_path, move || CorpusStore::open(&queued_open_path)).await;
         (result, started.elapsed())
@@ -197,7 +232,7 @@ async fn an_opener_queued_before_a_repair_is_released_at_its_own_timeout() {
     let queued_by = Instant::now() + Duration::from_secs(10);
     while gate.latch().live < 2 {
         assert!(Instant::now() < queued_by, "the second opener never queued");
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        real_pause(5).await;
     }
     assert!(
         !gate.refusing(),
@@ -206,13 +241,25 @@ async fn an_opener_queued_before_a_repair_is_released_at_its_own_timeout() {
     go_tx
         .send(())
         .expect("the first attempt waits for the go signal");
+    tokio::task::spawn_blocking(move || opened_rx.recv_timeout(Duration::from_secs(30)))
+        .await
+        .expect("join")
+        .expect("the first attempt must open and repair the corpus");
+    assert!(gate.refusing(), "the open must have run redb's repair");
 
+    tokio::time::advance(TICK).await;
+    let Some(queued) = finished_within(queued, Duration::from_secs(10)).await else {
+        panic!(
+            "a caller queued behind another attempt's repair must be released at its own \
+             1 s timeout, not wait out that repair"
+        );
+    };
     let (queued, waited) = queued.await.expect("the queued opener task must not panic");
     let Err(err) = queued else {
         panic!("the queued opener must not open the file (#3659)");
     };
     assert!(
-        waited < Duration::from_secs(2),
+        waited >= Duration::from_secs(1) && waited < Duration::from_secs(2),
         "a caller queued behind another attempt's repair must be released at its own \
          1 s timeout, not wait out that repair: {waited:?}"
     );
@@ -221,19 +268,30 @@ async fn an_opener_queued_before_a_repair_is_released_at_its_own_timeout() {
         "the queued caller gets the existing timeout error: {err:#}"
     );
 
-    let started = Instant::now();
     let late_path = path.clone();
-    let late = open_serialized(&path, move || CorpusStore::open(&late_path)).await;
+    let late_open_path = path.clone();
+    let late = tokio::spawn(async move {
+        open_serialized(&late_path, move || CorpusStore::open(&late_open_path)).await
+    });
+    let Some(late) = finished_within(late, Duration::from_millis(300)).await else {
+        panic!("the refusal must be immediate");
+    };
     assert!(
-        late.is_err(),
+        late.await
+            .expect("the late opener task must not panic")
+            .is_err(),
         "a new opener is refused while the repair runs"
     );
-    assert!(
-        started.elapsed() < Duration::from_millis(300),
-        "the refusal must be immediate: {:?}",
-        started.elapsed()
-    );
 
+    tokio::time::advance(TICK).await;
+    real_pause(50).await;
+    assert!(
+        !first.is_finished(),
+        "the repairing attempt's own caller keeps waiting past its second tick (#12819)"
+    );
+    release_tx
+        .send(())
+        .expect("the first attempt waits for the release signal");
     let store = first
         .await
         .expect("the opener task must not panic")
@@ -244,6 +302,6 @@ async fn an_opener_queued_before_a_repair_is_released_at_its_own_timeout() {
     let idle_by = Instant::now() + Duration::from_secs(10);
     while super::open_refused(&path).await {
         assert!(Instant::now() < idle_by, "the gate never went idle");
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        real_pause(50).await;
     }
 }
