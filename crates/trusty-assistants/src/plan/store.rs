@@ -1,0 +1,406 @@
+//! The plan store: `<home>/stores/plans.jsonl`, folded per plan id (#12835).
+//!
+//! Why: plans must survive a restart, and the CLI, the console (#12865) and
+//! the runner (#12836) all write the same file. An append-only log under an
+//! exclusive lock loses no record to a concurrent writer, and folding it
+//! gives every reader the same view.
+//! What: [`PlanRecord`] lines through [`LockedJsonl`] (the handoff ledger's
+//! format). Every operation opens and locks the file, reads it, appends at
+//! most one record, and drops the lock before returning; nothing holds it
+//! between operations. [`PlanFold`] folds the records: `created` makes a
+//! plan, `paused`/`resumed`/`deleted` change its state. A deleted plan stays
+//! in the fold as [`PlanState::Deleted`] so its id is never reused, but it is
+//! not live and never due. #12836 adds `fired`/`settled` records, which set
+//! the `last_*` fields and the next run.
+//! Test: `super::tests::store_tests` — the whole module.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
+use serde::{Deserialize, Serialize};
+
+use super::PlanError;
+use super::rule::{Rule, Schedule, next_run, parse_zone};
+use crate::assistants::AssistantHome;
+use crate::handoff::ledger::{JsonlRecord, LockedJsonl};
+
+/// File name of the plan store inside the home's `stores/` directory.
+pub const PLANS_FILE: &str = "plans.jsonl";
+
+/// Record format version written by this build.
+pub const PLAN_RECORD_VERSION: u32 = 1;
+
+/// Hex characters in a minted plan id.
+const PLAN_ID_LEN: usize = 12;
+
+/// One plan store line.
+/// Test: `super::tests::store_tests::a_restart_reads_the_same_fold`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PlanRecord {
+    /// A new plan, with its first next run.
+    Created {
+        v: u32,
+        id: String,
+        at: DateTime<Utc>,
+        assistant: String,
+        title: String,
+        instruction: String,
+        rule: Rule,
+        tz: String,
+        next_run: Option<DateTime<Utc>>,
+    },
+    /// The plan stops being due until resumed.
+    Paused {
+        v: u32,
+        id: String,
+        at: DateTime<Utc>,
+    },
+    /// The plan is active again from `next_run`, the first slot after `at`.
+    Resumed {
+        v: u32,
+        id: String,
+        at: DateTime<Utc>,
+        next_run: Option<DateTime<Utc>>,
+    },
+    /// The plan is gone for good.
+    Deleted {
+        v: u32,
+        id: String,
+        at: DateTime<Utc>,
+    },
+}
+
+impl PlanRecord {
+    /// The plan id the record is about.
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Created { id, .. }
+            | Self::Paused { id, .. }
+            | Self::Resumed { id, .. }
+            | Self::Deleted { id, .. } => id,
+        }
+    }
+}
+
+impl JsonlRecord for PlanRecord {
+    const VERSION: u32 = PLAN_RECORD_VERSION;
+    fn version(&self) -> u32 {
+        match self {
+            Self::Created { v, .. }
+            | Self::Paused { v, .. }
+            | Self::Resumed { v, .. }
+            | Self::Deleted { v, .. } => *v,
+        }
+    }
+}
+
+/// A plan's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanState {
+    Active,
+    Paused,
+    Deleted,
+}
+
+/// One plan, folded from its records.
+/// Test: `super::tests::store_tests::a_restart_reads_the_same_fold`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Plan {
+    pub id: String,
+    pub assistant: String,
+    pub title: String,
+    pub instruction: String,
+    pub rule: Rule,
+    /// The IANA zone the rule's wall-clock times are in.
+    pub tz: String,
+    pub state: PlanState,
+    pub created_at: DateTime<Utc>,
+    /// The next slot as a UTC instant; `None` while paused or when no slot is
+    /// left (a past `once`).
+    pub next_run: Option<DateTime<Utc>>,
+    /// #12836: the last fired slot, its state and its thread. Unset until then.
+    pub last_slot: Option<DateTime<Utc>>,
+    pub last_state: Option<String>,
+    pub last_thread: Option<String>,
+    /// #12837: slots skipped by catch-up. Zero until then.
+    pub misses: u32,
+}
+
+impl Plan {
+    /// The plan's rule bound to its zone and creation instant.
+    /// Test: `super::tests::store_tests::resume_skips_the_paused_slots`.
+    pub fn schedule(&self) -> Result<Schedule, PlanError> {
+        Ok(Schedule {
+            rule: self.rule.clone(),
+            tz: parse_zone(&self.tz)?,
+            anchor: self.created_at,
+        })
+    }
+}
+
+/// Every plan in one store, by id.
+/// Test: `super::tests::store_tests` — the whole module.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlanFold {
+    plans: BTreeMap<String, Plan>,
+}
+
+impl PlanFold {
+    /// Fold `records` in file order.
+    ///
+    /// What: `created` inserts a plan (a second `created` for a known id is
+    /// ignored); `paused` sets the state and clears the next run; `resumed`
+    /// sets the state and the recorded next run; `deleted` marks the plan
+    /// deleted and clears the next run. A record for an unknown or deleted
+    /// id changes nothing.
+    /// Test: `super::tests::store_tests::a_restart_reads_the_same_fold`,
+    /// `super::tests::store_tests::paused_and_deleted_plans_are_never_due`.
+    pub fn from_records(records: &[PlanRecord]) -> Self {
+        let mut plans: BTreeMap<String, Plan> = BTreeMap::new();
+        for record in records {
+            if let PlanRecord::Created {
+                id,
+                at,
+                assistant,
+                title,
+                instruction,
+                rule,
+                tz,
+                next_run,
+                ..
+            } = record
+            {
+                plans.entry(id.clone()).or_insert_with(|| Plan {
+                    id: id.clone(),
+                    assistant: assistant.clone(),
+                    title: title.clone(),
+                    instruction: instruction.clone(),
+                    rule: rule.clone(),
+                    tz: tz.clone(),
+                    state: PlanState::Active,
+                    created_at: *at,
+                    next_run: *next_run,
+                    last_slot: None,
+                    last_state: None,
+                    last_thread: None,
+                    misses: 0,
+                });
+                continue;
+            }
+            let Some(plan) = plans
+                .get_mut(record.id())
+                .filter(|p| p.state != PlanState::Deleted)
+            else {
+                continue;
+            };
+            let (state, next) = match record {
+                PlanRecord::Paused { .. } => (PlanState::Paused, None),
+                PlanRecord::Resumed { next_run, .. } => (PlanState::Active, *next_run),
+                PlanRecord::Deleted { .. } => (PlanState::Deleted, None),
+                PlanRecord::Created { .. } => continue,
+            };
+            plan.state = state;
+            plan.next_run = next;
+        }
+        Self { plans }
+    }
+
+    /// A plan that is not deleted.
+    pub fn get(&self, id: &str) -> Option<&Plan> {
+        self.plans.get(id).filter(|p| p.state != PlanState::Deleted)
+    }
+
+    /// Every plan that is not deleted, by id.
+    pub fn live(&self) -> impl Iterator<Item = &Plan> {
+        self.plans
+            .values()
+            .filter(|p| p.state != PlanState::Deleted)
+    }
+
+    /// The plans to run at `now`: active, with a next run at or before it.
+    ///
+    /// Why: the one due query the runner (#12836) uses; a paused or deleted
+    /// plan never fires because it is never in this list.
+    /// Test: `super::tests::store_tests::paused_and_deleted_plans_are_never_due`.
+    pub fn due(&self, now: DateTime<Utc>) -> Vec<&Plan> {
+        self.live()
+            .filter(|p| p.state == PlanState::Active && p.next_run.is_some_and(|t| t <= now))
+            .collect()
+    }
+}
+
+/// What `ta plan add` asks for, already validated.
+#[derive(Debug, Clone)]
+pub struct NewPlan {
+    pub assistant: String,
+    pub title: String,
+    pub instruction: String,
+    pub rule: Rule,
+    pub tz: Tz,
+}
+
+/// One store file. Holds no lock and no open file.
+/// Test: `super::tests::store_tests` — the whole module.
+#[derive(Debug, Clone)]
+pub struct PlanStore {
+    path: PathBuf,
+}
+
+impl PlanStore {
+    /// The store of an assistant instance home. Touches no filesystem.
+    pub fn for_home(home: &AssistantHome) -> Self {
+        Self::at(home.stores_dir().join(PLANS_FILE))
+    }
+
+    /// The store at an explicit path. Touches no filesystem.
+    pub fn at(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    /// The store file's path.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Read and fold the store; a missing file is an empty fold and is not
+    /// created.
+    /// Test: `super::tests::store_tests::a_restart_reads_the_same_fold`.
+    pub async fn fold(&self) -> Result<PlanFold, PlanError> {
+        if !self.path.exists() {
+            return Ok(PlanFold::default());
+        }
+        let log = LockedJsonl::<PlanRecord>::open(&self.path).await?;
+        Ok(PlanFold::from_records(log.records()))
+    }
+
+    /// Add a plan whose first run is the first slot after `now`.
+    ///
+    /// What: refuses a rule with no slot after `now` (a past `once`), mints
+    /// a 12-hex id unused in this store, and appends one `created` record.
+    /// Test: `super::tests::store_tests::a_restart_reads_the_same_fold`,
+    /// `super::tests::store_tests::a_past_once_is_refused`.
+    pub async fn add(&self, new: NewPlan, now: DateTime<Utc>) -> Result<Plan, PlanError> {
+        let schedule = Schedule {
+            rule: new.rule.clone(),
+            tz: new.tz,
+            anchor: now,
+        };
+        let Some(first) = next_run(&schedule, now) else {
+            return Err(PlanError::InvalidRule(
+                "the time is in the past; the plan would never run".to_string(),
+            ));
+        };
+        let mut minted = String::new();
+        let fold = self
+            .apply(|fold| {
+                minted = loop {
+                    let id = uuid::Uuid::new_v4().simple().to_string()[..PLAN_ID_LEN].to_string();
+                    if !fold.plans.contains_key(&id) {
+                        break id;
+                    }
+                };
+                Ok(Some(PlanRecord::Created {
+                    v: PLAN_RECORD_VERSION,
+                    id: minted.clone(),
+                    at: now,
+                    assistant: new.assistant,
+                    title: new.title,
+                    instruction: new.instruction,
+                    rule: new.rule,
+                    tz: new.tz.name().to_string(),
+                    next_run: Some(first),
+                }))
+            })
+            .await?;
+        found(&fold, &minted)
+    }
+
+    /// Pause a live plan; pausing a paused plan changes nothing.
+    /// Test: `super::tests::store_tests::paused_and_deleted_plans_are_never_due`.
+    pub async fn pause(&self, id: &str, now: DateTime<Utc>) -> Result<Plan, PlanError> {
+        let fold = self
+            .apply(|fold| {
+                let plan = fold.get(id).ok_or_else(|| unknown(id))?;
+                Ok(
+                    (plan.state == PlanState::Active).then(|| PlanRecord::Paused {
+                        v: PLAN_RECORD_VERSION,
+                        id: id.to_string(),
+                        at: now,
+                    }),
+                )
+            })
+            .await?;
+        found(&fold, id)
+    }
+
+    /// Resume a paused plan from the first slot after `now`; the slots it
+    /// missed while paused are skipped. Resuming an active plan changes
+    /// nothing.
+    /// Test: `super::tests::store_tests::resume_skips_the_paused_slots`.
+    pub async fn resume(&self, id: &str, now: DateTime<Utc>) -> Result<Plan, PlanError> {
+        let fold = self
+            .apply(|fold| {
+                let plan = fold.get(id).ok_or_else(|| unknown(id))?;
+                if plan.state == PlanState::Active {
+                    return Ok(None);
+                }
+                Ok(Some(PlanRecord::Resumed {
+                    v: PLAN_RECORD_VERSION,
+                    id: id.to_string(),
+                    at: now,
+                    next_run: next_run(&plan.schedule()?, now),
+                }))
+            })
+            .await?;
+        found(&fold, id)
+    }
+
+    /// Delete a live plan. Returns it as it was, marked deleted.
+    /// Test: `super::tests::store_tests::paused_and_deleted_plans_are_never_due`.
+    pub async fn delete(&self, id: &str, now: DateTime<Utc>) -> Result<Plan, PlanError> {
+        let fold = self
+            .apply(|fold| {
+                fold.get(id).ok_or_else(|| unknown(id))?;
+                Ok(Some(PlanRecord::Deleted {
+                    v: PLAN_RECORD_VERSION,
+                    id: id.to_string(),
+                    at: now,
+                }))
+            })
+            .await?;
+        fold.plans.get(id).cloned().ok_or_else(|| unknown(id))
+    }
+
+    /// One locked operation: open, fold, decide, append at most one record,
+    /// fold again, drop the lock.
+    ///
+    /// Why: the check and the append must see the same file, and the lock
+    /// must never outlive the operation (#12835 criterion 4).
+    /// Test: `super::tests::store_tests::the_lock_is_free_between_operations`,
+    /// `super::tests::store_tests::concurrent_writers_lose_no_record`.
+    async fn apply<F>(&self, decide: F) -> Result<PlanFold, PlanError>
+    where
+        F: FnOnce(&PlanFold) -> Result<Option<PlanRecord>, PlanError>,
+    {
+        let mut log = LockedJsonl::<PlanRecord>::open(&self.path).await?;
+        let fold = PlanFold::from_records(log.records());
+        let Some(record) = decide(&fold)? else {
+            return Ok(fold);
+        };
+        log.append(record)?;
+        Ok(PlanFold::from_records(log.records()))
+    }
+}
+
+/// The live-or-deleted plan `id` in `fold`.
+fn found(fold: &PlanFold, id: &str) -> Result<Plan, PlanError> {
+    fold.plans.get(id).cloned().ok_or_else(|| unknown(id))
+}
+
+fn unknown(id: &str) -> PlanError {
+    PlanError::UnknownPlan(id.to_string())
+}
