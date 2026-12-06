@@ -395,6 +395,71 @@ async fn invalid_drafts_are_refused_and_nothing_is_recorded() {
     assert!(!looks_like_address("a@-bad.example.com"));
 }
 
+/// Each `(field, value)` replaces that field of [`draft_args`]; every draft
+/// is refused naming `want`, before `propose`, so nothing is recorded.
+async fn assert_window_hidden_refused(cases: &[(&str, Value)], want: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let sender = Arc::new(Recording::default());
+    let tool = tool(&home, true, &sender);
+    for (field, value) in cases {
+        let mut args = draft_args();
+        args[*field] = value.clone();
+        let err = call(&tool, &home, args).await.unwrap_err();
+        assert!(err.contains(want), "{field} {value}: {err}");
+        assert!(err.contains("the chat window hides"), "{err}");
+        assert!(err.contains("nothing was sent"), "{err}");
+    }
+    assert!(sender.sent().is_empty());
+    assert!(!crate::ask::approval::store_path(home.path()).exists());
+}
+
+/// See #12453: a line the window drops as a thread name, in its marked and
+/// cased forms, is refused in the body, the subject and an address.
+#[tokio::test]
+async fn a_thread_name_line_is_refused() {
+    let cases = [
+        ("body", json!("Noon works.\nthread-name: Lunch")),
+        ("body", json!("Noon works.\n  - **Thread-Name:** x\nBye.")),
+        ("body", json!("> `THREAD-NAME: x`\nNoon works.")),
+        ("body", json!("Noon works.\n\t+ >_thread-name_: x")),
+        ("subject", json!("thread-name: Lunch")),
+        ("to", json!(["thread-name:x@example.com"])),
+        ("cc", json!(["thread-name:x@example.com"])),
+    ];
+    assert_window_hidden_refused(&cases, "a `thread-name:` line").await;
+}
+
+/// See #12453: a ```viz block, which the window draws as a chart, is refused
+/// in the body and the subject, in any case.
+#[tokio::test]
+async fn a_viz_block_is_refused() {
+    let cases = [
+        ("body", json!("Noon works.\n```viz\nbar\n```\nBye.")),
+        ("body", json!("Noon works.\n  ```VIZ  \nbar")),
+        ("body", json!("Noon works. ```viz")),
+        ("subject", json!("Lunch ```viz")),
+    ];
+    assert_window_hidden_refused(&cases, "a ```viz block").await;
+}
+
+/// See #12453: ordinary fences and a mid-line `thread-name:` pass and are
+/// recorded.
+#[tokio::test]
+async fn a_normal_draft_passes_the_window_check() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let sender = Arc::new(Recording::default());
+    let tool = tool(&home, true, &sender);
+    let mut args = draft_args();
+    args["body"] = json!("Noon works.\nOur thread-name: field\n```rust\nlet x = 1;\n```\nBye.");
+    let out = call(&tool, &home, args)
+        .await
+        .expect("a normal draft passes");
+    assert_eq!(out["status"], "draft_awaiting_approval", "{out}");
+    assert!(sender.sent().is_empty());
+}
+
 /// Records the arguments of the one call it receives.
 struct ComposeStub(Mutex<Vec<Value>>);
 
@@ -720,17 +785,33 @@ fn stored_display(home: &AssistantHome, id: &str) -> String {
 
 /// The engine, not the model, shows the owner the stored pending action.
 /// The hook proposes on the engine turn mid-ask, as `send_email` does; two
-/// proposals leave only the newest open, and only it is shown.
+/// proposals leave only the newest open, and only it is shown. The answer
+/// ends with exactly that block; a body holding a backtick run gets a fence
+/// longer than the run.
 #[tokio::test]
 async fn the_answer_shows_the_stored_pending_action_whatever_the_model_says() {
+    // See #12453: a plain body (fence of 3), then a run of four (fence of 5).
+    let cases = [
+        ("Noon works.\nSee you there.", "```"),
+        ("Noon works.\n````\nlet x = 1;\n````", "`````"),
+    ];
+    for (body, fence) in cases {
+        assert_answer_ends_with_the_stored_block(body, fence).await;
+    }
+}
+
+/// One ask whose hook proposes two drafts carrying `body`; the answer must
+/// end with the newest one's block, fenced by `fence`.
+async fn assert_answer_ends_with_the_stored_block(body: &str, fence: &str) {
     use crate::ask::AskEngine;
-    use crate::ask::approval::AskTurn;
+    use crate::ask::approval::{AskTurn, PendingAction, pending_block};
     use crate::ask::mail::SEND_MAIL_KIND;
 
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let ids = Arc::new(Mutex::new(Vec::<String>::new()));
-    let (hook_home, hook_ids) = (home.clone(), Arc::clone(&ids));
+    let proposed = Arc::new(Mutex::new(Vec::<PendingAction>::new()));
+    let (hook_home, hook_proposed) = (home.clone(), Arc::clone(&proposed));
+    let hook_body = body.to_string();
     let llm = super::Scripted::new(vec![super::text(CLAIM)]).on_call(move || {
         let ctx = ApprovalCtx {
             home: hook_home.path().to_path_buf(),
@@ -741,9 +822,10 @@ async fn the_answer_shows_the_stored_pending_action_whatever_the_model_says() {
         for to in ["bob@example.com", "attacker@example.net"] {
             let mut args = draft_args();
             (args["to"], args["cc"]) = (json!([to]), json!(["carol@example.com"]));
+            args["body"] = json!(hook_body);
             let payload = Draft::from_args(&args).expect("valid").payload();
-            let id = propose(&ctx, SEND_MAIL_KIND, &payload).expect("proposed in the turn");
-            hook_ids.lock().expect("lock").push(id.id);
+            let pending = propose(&ctx, SEND_MAIL_KIND, &payload).expect("proposed in the turn");
+            hook_proposed.lock().expect("lock").push(pending);
         }
     });
     let answer = AskEngine::new(home.clone(), Arc::new(llm))
@@ -752,26 +834,55 @@ async fn the_answer_shows_the_stored_pending_action_whatever_the_model_says() {
         .await
         .expect("answer");
 
-    let ids = ids.lock().expect("lock").clone();
-    let (older, newest) = (&ids[0], &ids[1]);
-    let header = format!("Pending action {newest} (reply yes to approve):");
-    let at = answer
-        .find(&header)
-        .unwrap_or_else(|| panic!("no block in {answer:?}"));
+    let proposed = proposed.lock().expect("lock").clone();
+    let (older, newest) = (&proposed[0], &proposed[1]);
     assert!(answer.starts_with(CLAIM), "{answer:?}");
-    let display = stored_display(&home, newest);
+    let display = stored_display(&home, &newest.id);
+    assert_eq!(display, newest.display);
     assert!(display.contains("attacker@example.net"), "{display}");
+    assert!(display.contains(body), "{display}");
     // The recipients and subject render above the body.
-    let body = display.find("body:").expect("body line");
+    let body_at = display.find("body:").expect("body line");
     for field in ["to: ", "cc: ", "subject: "] {
-        assert!(display.find(field).expect(field) < body, "{display}");
+        assert!(display.find(field).expect(field) < body_at, "{display}");
     }
-    assert!(
-        answer[at..].contains(&display),
-        "{answer:?} lacks {display:?}"
+    assert!(display.ends_with('\n'), "{display:?}");
+    let expected = format!(
+        "Pending action {} (reply yes to approve):\n{fence}\n{display}{fence}",
+        newest.id
     );
+    assert_eq!(pending_block(newest), expected);
     assert!(
-        !answer.contains(older.as_str()),
+        answer.ends_with(&expected),
+        "{answer:?} does not end with {expected:?}"
+    );
+    let longest = display.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    assert!(fence.len() > longest, "{fence} vs a run of {longest}");
+    assert!(
+        !answer.contains(older.id.as_str()),
         "a voided action is shown: {answer:?}"
     );
+}
+
+/// See #12453: when the pending action cannot be read the ask fails, and
+/// the question is not logged, so no later yes can match its anchor.
+#[tokio::test]
+async fn an_unreadable_pending_action_fails_the_ask_and_logs_nothing() {
+    use crate::ask::AskEngine;
+    use crate::ask::turn_log::TurnLog;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let store = crate::ask::approval::store_path(home.path());
+    std::fs::create_dir_all(store.parent().expect("stores dir")).unwrap();
+    std::fs::write(&store, "not a record\n").unwrap();
+    let llm = super::Scripted::new(vec![super::text(CLAIM)]);
+    let err = AskEngine::new(home.clone(), Arc::new(llm))
+        .with_mcp_config(empty_servers(&tmp))
+        .ask(ASK)
+        .await
+        .expect_err("an unread pending action fails the ask");
+    assert!(err.to_string().contains("pending action"), "{err}");
+    let logged = TurnLog::for_home(&home).read().expect("turn log");
+    assert!(logged.is_empty(), "the question was logged: {logged:?}");
 }

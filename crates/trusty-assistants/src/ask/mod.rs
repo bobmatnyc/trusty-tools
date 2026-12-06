@@ -456,7 +456,7 @@ impl AskEngine {
         let answer = writing::settle(&answer, question, &turn.calls, &self.home).await;
         // #12841: the final answer: no unbacked claim, no source file as artifact.
         let answer = artifact_claims::checked(&answer, &self.home, &turn.calls).into_owned();
-        let answer = self.with_pending_action(answer, pending_turn).await;
+        let answer = self.with_pending_action(answer, pending_turn).await?;
         log.append(&TurnRecord::now(question, &answer).with_thread_key(self.thread_key.clone()))?;
         Ok(answer)
     }
@@ -500,7 +500,7 @@ impl AskEngine {
         let ask_turn = turn_for(self.home.id(), Some(thread), None, &text);
         let pending_turn = ask_turn.clone();
         let run = self.run_turns(&system, window, &text, project_root, limits, cancel);
-        match owner_turns::in_turn(ask_turn, run).await {
+        let settled = match owner_turns::in_turn(ask_turn, run).await {
             Ok((answer, turn)) => {
                 // #12830: as in a plain ask.
                 let answer = live_state::guard_answer(&answer, &turn, &text, instructions);
@@ -509,7 +509,13 @@ impl AskEngine {
                 // #12841: as in a plain ask.
                 let answer =
                     artifact_claims::checked(&answer, &self.home, &turn.calls).into_owned();
-                let answer = self.with_pending_action(answer, pending_turn).await;
+                // See #12453: an unread pending action fails the turn.
+                self.with_pending_action(answer, pending_turn).await
+            }
+            Err(e) => Err(e),
+        };
+        match settled {
+            Ok(answer) => {
                 open.done(&answer)?;
                 Ok(answer)
             }
@@ -626,10 +632,16 @@ impl AskEngine {
     /// What: [`approval::pending_in_turn`] on a blocking task; an action found
     /// is appended as [`approval::pending_block`] after every answer check,
     /// so no check or model text edits it. Only the newest proposal is open,
-    /// so only it is shown. A failed read appends a fixed do-not-approve line.
-    /// Test: `tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
-    async fn with_pending_action(&self, answer: String, turn: owner_turns::AskTurn) -> String {
-        // See #12453
+    /// so only it is shown. A failed read is [`AskError::PendingAction`]: the
+    /// caller logs no question, so no later yes can match the anchor.
+    /// Test: `tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`,
+    /// `tests::mail_tests::an_unreadable_pending_action_fails_the_ask_and_logs_nothing`.
+    async fn with_pending_action(
+        &self,
+        answer: String,
+        turn: owner_turns::AskTurn,
+    ) -> Result<String, AskError> {
+        // See #12453: fail closed; the owner never approves an unseen action.
         let home = self.home.path().to_path_buf();
         let instance = self.home.id().as_str().to_string();
         let found =
@@ -638,13 +650,11 @@ impl AskEngine {
                 .map_err(|e| e.to_string())
                 .and_then(|r| r.map_err(|e| e.to_string()));
         match found {
-            Ok(None) => answer,
-            Ok(Some(action)) => format!("{answer}\n\n{}", approval::pending_block(&action)),
+            Ok(None) => Ok(answer),
+            Ok(Some(action)) => Ok(format!("{answer}\n\n{}", approval::pending_block(&action))),
             Err(e) => {
                 tracing::warn!(error = %e, "ask: the pending action could not be read");
-                format!(
-                    "{answer}\n\nPending action: the engine could not read it; do not reply yes."
-                )
+                Err(AskError::PendingAction(e))
             }
         }
     }

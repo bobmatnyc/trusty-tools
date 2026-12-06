@@ -432,7 +432,13 @@ pub fn pending_in_turn(
     instance: &str,
     turn: &AskTurn,
 ) -> Result<Option<PendingAction>, ApprovalError> {
-    if !store_path(home).exists() {
+    // See #12453: a metadata error is an error, never "no pending action".
+    let exists = store_path(home)
+        .try_exists()
+        .map_err(|e| ApprovalError::Store {
+            reason: e.to_string(),
+        })?;
+    if !exists {
         return Ok(None);
     }
     let log = open_store(home).map_err(|reason| ApprovalError::Store { reason })?;

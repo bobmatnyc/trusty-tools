@@ -18,9 +18,10 @@
 //! `action: send` directly, from a private registry the model never sees.
 //! Test: `super::tests::mail_tests` — the whole module.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
+use regex::Regex;
 use serde_json::{Value, json};
 use thiserror::Error;
 use trusty_code::mcp::composed_name;
@@ -113,6 +114,36 @@ fn refuse_hidden(key: &str, text: &str) -> Result<(), MailError> {
     }
 }
 
+// See #12453: the chat window strips these from every answer, so a draft
+// holding one would hide text from the owner who approves it.
+/// A line the window drops as a thread name: `thread_names.py` `_LINE_RE`,
+/// any case, after optional whitespace and `-`/`+`/`>` markers.
+static THREAD_NAME_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\s*(?:[-+]\s+|>\s*)*[*_`]{0,3}thread-name[*_`]{0,3}:").expect("static regex")
+});
+/// The opening of a block the window renders as a chart, not text:
+/// `viz.py` `BLOCK_RE`, widened to any case and any following text.
+static VIZ_OPEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)```viz").expect("static regex"));
+
+/// Refuse `text` (argument `key`) holding a line the chat window would hide.
+/// Test: `super::tests::mail_tests::a_thread_name_line_is_refused`,
+/// `super::tests::mail_tests::a_viz_block_is_refused`,
+/// `super::tests::mail_tests::a_normal_draft_passes_the_window_check`.
+fn refuse_window_hidden(key: &str, text: &str) -> Result<(), MailError> {
+    let hidden = if VIZ_OPEN.is_match(text) {
+        "a ```viz block"
+    } else if text.split('\n').any(|line| THREAD_NAME_LINE.is_match(line)) {
+        "a `thread-name:` line"
+    } else {
+        return Ok(());
+    };
+    Err(MailError::Invalid(format!(
+        "`{key}` holds {hidden}, which the chat window hides; the owner must see exactly \
+         what is sent"
+    )))
+}
+
 /// A validated email draft. Addresses are trimmed; order is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Draft {
@@ -131,7 +162,8 @@ impl Draft {
     /// characters (a line break would add a header); `body` non-empty, at most
     /// 50,000 bytes, CRLF normalised to LF, then no control character but LF
     /// and tab (a lone CR is refused). Neither may hold an
-    /// [`is_hidden_format`] character. Every other argument, `account`
+    /// [`is_hidden_format`] character, and no field may hold a line the chat
+    /// window hides ([`refuse_window_hidden`]). Every other argument, `account`
     /// included, is ignored. Runs before `propose`, so a refusal records
     /// nothing.
     /// Test: `super::tests::mail_tests::invalid_drafts_are_refused_and_nothing_is_recorded`,
@@ -143,6 +175,8 @@ impl Draft {
             return Err(invalid("`to` must list at least one address".into()));
         }
         let cc = address_list(args, "cc")?.unwrap_or_default();
+        refuse_window_hidden("to", &to.join(", "))?;
+        refuse_window_hidden("cc", &cc.join(", "))?;
         if to.len() + cc.len() > MAX_RECIPIENTS {
             return Err(invalid(format!(
                 "at most {MAX_RECIPIENTS} recipients are allowed"
@@ -160,6 +194,7 @@ impl Draft {
             ));
         }
         refuse_hidden("subject", &subject)?;
+        refuse_window_hidden("subject", &subject)?;
         // #12453: CRLF becomes LF; a lone CR left after that is refused.
         let body = text_arg(args, "body")?.replace("\r\n", "\n");
         if body.trim().is_empty() || body.len() > MAX_BODY_BYTES {
@@ -181,6 +216,7 @@ impl Draft {
             ));
         }
         refuse_hidden("body", &body)?;
+        refuse_window_hidden("body", &body)?;
         Ok(Self {
             to,
             cc,
