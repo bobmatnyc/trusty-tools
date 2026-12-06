@@ -12,8 +12,8 @@
 //! What: [`READ_ONLY_MCP_TOOLS`] keyed by configured server name;
 //! [`classify`] splits loaded tool names into kept and [`Exclusion`]s;
 //! [`build_registry`] registers the loaded set into a scratch registry, keeps
-//! only the allowlisted tools, and adds [`OkgSearchTool`] and
-//! [`ProposeHandoffTool`]. No trusty-code coding tool (bash, file edit,
+//! only the allowlisted tools, and adds [`OkgSearchTool`],
+//! [`ProposeHandoffTool`] and the read-only [`WebSearchTool`] (#12453). No trusty-code coding tool (bash, file edit,
 //! delegate, finish) is ever registered.
 //! Test: `super::tests::tools_tests` — the whole module.
 
@@ -25,6 +25,7 @@ use trusty_code::tools::ToolRegistry;
 use super::okg_search::OkgSearchTool;
 use super::propose_handoff::ProposeHandoffTool;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
+use super::web_search::WebSearchTool;
 use crate::assistants::AssistantHome;
 
 /// Known read-only MCP tools, by the server name in `servers.toml`.
@@ -257,7 +258,7 @@ pub fn classify(loaded: &[String]) -> (Vec<String>, Vec<Exclusion>) {
 
 /// The registry one ask runs with, and what was left out.
 pub struct AskTools {
-    /// Allowlisted MCP tools, `okg_search` and `propose_handoff`.
+    /// Allowlisted MCP tools, `okg_search`, `propose_handoff` and `web_search`.
     pub registry: ToolRegistry,
     /// Loaded MCP tools that were not registered.
     pub excluded: Vec<Exclusion>,
@@ -270,7 +271,8 @@ pub struct AskTools {
 /// What: registers every loaded tool into a scratch registry through
 /// trusty-code's own [`register_configured_tools`], keeps the allowlisted ones
 /// with [`ToolRegistry::gated`], then registers [`OkgSearchTool`] rooted at
-/// the home's OKG and [`ProposeHandoffTool`] bound to the home (#12453).
+/// the home's OKG, [`ProposeHandoffTool`] bound to the home and
+/// [`WebSearchTool`] (#12453).
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
 /// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`.
 pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
@@ -280,6 +282,8 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #12453 M10: proposes only; `ta approve` dispatches.
     registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
+    // #12453: read-only; with no `brave` key it answers "no search key is set".
+    registry.register(Arc::new(WebSearchTool::brave()));
     AskTools {
         registry,
         excluded,

@@ -1,0 +1,2 @@
+Added
+- `ta ask`: a read-only `web_search` tool for simple lookups (query, up to 5 results: title, URL, snippet). It uses Brave Search with the `brave` credential resolved by reference at call time (`BRAVE_API_KEY` or the credential store); with no key it answers "no search key is set" and makes no request. Requests have a 10 s timeout and a 256 KiB response cap; failures come back as plain error text (#12453).
