@@ -53,15 +53,15 @@
 #   The sandbox directory is kept; its path is printed.
 #   --aws-profile NAME --aws-region REGION (#12832, off by default): one
 #   Bedrock test turn. Adds AWS_PROFILE=NAME, AWS_REGION and
-#   AWS_DEFAULT_REGION=REGION, and AWS_CONFIG_FILE=<real home>/.aws/config
-#   (the sandbox HOME holds no ~/.aws, so the profile name alone resolves
-#   nothing). That path is the one read the sandbox gains: the config file,
-#   which names profiles, regions and SSO start URLs, never a secret. No
-#   key, token or credentials file is forwarded, copied or written, and
-#   AWS_SHARED_CREDENTIALS_FILE is not set. The SDK finds its SSO token cache
-#   under $HOME/.aws/sso/cache, so an SSO profile fails in the sandbox; use a
-#   profile that resolves from the config file alone (a role chain, a
-#   credential_process). The launcher appends aws_config=warn,
+#   AWS_DEFAULT_REGION=REGION, AWS_CONFIG_FILE=<real home>/.aws/config and
+#   AWS_SHARED_CREDENTIALS_FILE=<real home>/.aws/credentials (the sandbox HOME
+#   holds no ~/.aws, so the profile name alone resolves nothing). The child
+#   reads those two real files by path; nothing is copied or written, and the
+#   launcher only tests that each exists, never reads or prints its content.
+#   No key or token value is forwarded. Intended for profile `default`, region
+#   us-east-1; never a work or client profile. The SDK finds its SSO token cache under
+#   $HOME/.aws/sso/cache, so an SSO profile fails in the sandbox. The launcher
+#   appends aws_config=warn,
 #   aws_smithy_runtime=warn,aws_sdk_bedrockruntime=warn,aws_runtime=warn to
 #   RUST_LOG and prints no other AWS value.
 #   Binary freshness (#10755): a cargo build artifact older than the
@@ -80,7 +80,8 @@
 #   --warm         keep one daemon for two asks, then stop it by pid
 #   --allow-stale  run a build artifact older than its sources, with a warning
 #   --aws-profile NAME  with --aws-region REGION (both or neither): pass them
-#                  and AWS_CONFIG_FILE to the child; see above
+#                  plus AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE
+#                  (paths to the real ~/.aws files) to the child; see above
 #   --dry-run      print the exact env and argv, then exit 0; runs nothing
 # Exit: the ask's status; 1 on a refusal or when the daemon did not exit idle;
 #   2 on a usage error.
@@ -286,10 +287,12 @@ for name in $FORWARDED; do
     ENV_WORDS+=("$name=${!name}")
   fi
 done
-# #12832: the profile and region only; the config file path is the one added read.
+# #12832: the profile and region, plus the two ~/.aws file paths (by reference).
 if [ -n "$AWS_PROFILE_OPT" ]; then
   AWS_CFG="$REAL_HOME/.aws/config"
   [ -f "$AWS_CFG" ] || die "--aws-profile: no $AWS_CFG to point AWS_CONFIG_FILE at"
+  AWS_CREDS="$REAL_HOME/.aws/credentials"
+  [ -f "$AWS_CREDS" ] || die "--aws-profile: no $AWS_CREDS to point AWS_SHARED_CREDENTIALS_FILE at"
   AWS_LOGS="aws_config=warn,aws_smithy_runtime=warn,aws_sdk_bedrockruntime=warn,aws_runtime=warn"
   if [ "${EXPORTED#* RUST_LOG }" != "$EXPORTED" ] && [ -n "${RUST_LOG:-}" ]; then
     ENV_WORDS+=("RUST_LOG=$RUST_LOG,$AWS_LOGS")
@@ -297,7 +300,8 @@ if [ -n "$AWS_PROFILE_OPT" ]; then
     ENV_WORDS+=("RUST_LOG=$AWS_LOGS")
   fi
   ENV_WORDS+=("AWS_PROFILE=$AWS_PROFILE_OPT" "AWS_REGION=$AWS_REGION_OPT"
-    "AWS_DEFAULT_REGION=$AWS_REGION_OPT" "AWS_CONFIG_FILE=$AWS_CFG")
+    "AWS_DEFAULT_REGION=$AWS_REGION_OPT" "AWS_CONFIG_FILE=$AWS_CFG"
+    "AWS_SHARED_CREDENTIALS_FILE=$AWS_CREDS")
 fi
 # #12655: the record mock's log is the launcher's to place.
 RECORD_LOG=""
