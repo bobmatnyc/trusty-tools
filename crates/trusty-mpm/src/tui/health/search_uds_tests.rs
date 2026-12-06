@@ -96,7 +96,9 @@ fn refuses_all(_method: &str, _params: &Value) -> Result<Value, RpcError> {
 /// refused status contributes no chunks but still counts as an index).
 /// Test: this IS the test.
 #[tokio::test]
+// #12689: the default key, and the search socket it writes.
 #[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn search_poll_over_the_socket_is_online_with_index_counts() {
     let (daemon, calls) = search_mock(healthy).await;
     unsafe {

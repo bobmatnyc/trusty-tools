@@ -1,0 +1,2 @@
+Fixed
+- The Architect dashboard server raises its open-file soft limit to 8192, or to the hard limit when that is lower, at startup and logs the change to stderr. Under launchd it ran at a soft limit of 256, and request spikes reached it, giving `Too many open files` and HTTP 500 on `/api/items` and `/api/fleet`. It never lowers a higher soft limit and never changes the hard limit; a failed raise writes one stderr line and the server starts anyway. `tm fleet init` refreshes an unedited `dashboard-serve.py`.

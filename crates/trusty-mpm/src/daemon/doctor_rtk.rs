@@ -104,19 +104,15 @@ pub(super) fn build_rtk_check(
 /// Test: side-effecting (spawns a process); the fold's tests inject a fake
 /// version probe instead — `build_rtk_check_present_without_version_is_ok`.
 fn probe_rtk_version(path: &Path) -> Option<String> {
-    let path = path.to_path_buf();
-    crate::core::gh_account::run_bounded(RTK_VERSION_TIMEOUT, move || {
-        let out = std::process::Command::new(&path)
-            .arg("--version")
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let text = String::from_utf8_lossy(&out.stdout);
-        let first = text.lines().next()?.trim().to_owned();
-        (!first.is_empty()).then_some(first)
-    })
+    let mut cmd = std::process::Command::new(path);
+    cmd.arg("--version").stdin(std::process::Stdio::null());
+    // #12689: killed at the timeout, not left running on a detached thread.
+    let out = crate::core::bounded_proc::run_bounded(cmd, RTK_VERSION_TIMEOUT).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let first = out.stdout.lines().next()?.trim().to_owned();
+    (!first.is_empty()).then_some(first)
 }
 
 #[cfg(test)]

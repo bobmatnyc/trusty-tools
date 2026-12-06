@@ -1,0 +1,2 @@
+Fixed
+- The Architect live view no longer serves a stale harness snapshot silently: a failed or overdue rebuild records `meta.error`, `meta.last_ok_epoch` and `meta.build_s` on the snapshot it keeps serving; a snapshot restored after a restart reports the real `refreshing` state and is marked `stale` when old; only one rebuild runs at a time; the rebuild keeps only the store rows and fields it reads; and the docs scan is skipped while another build holds it (#12718).

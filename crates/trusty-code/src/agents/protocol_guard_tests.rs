@@ -91,17 +91,31 @@ async fn create_refuses_claude_agents_dir() {
     assert!(!project.path().join(".trusty-code").exists());
 }
 
-/// A projectless daemon resolves `~/.claude/agents`; the home is injected.
+/// #12779: a projectless daemon's agents dir is `~/.trusty-code/agents`,
+/// read-only; create is refused and nothing is created under the home.
 #[tokio::test]
-async fn create_refuses_projectless_home_claude_dir() {
+async fn create_refuses_projectless() {
     let home = tempfile::tempdir().expect("home");
-    let dir = resolved_dir(home.path(), ".claude");
+    let dir = crate::binding::projectless_agents_dir_at(home.path());
     let s = AgentsCatalogState::new(dir.clone(), false);
     let err = agents_create(&s, json!({"name": "my-agent", "content": BODY}), ctx())
         .await
-        .expect_err("must refuse ~/.claude/agents");
-    assert_refused(&err, &dir.join("my-agent.md"));
-    assert!(!dir.join("my-agent.md").exists(), "nothing may be written");
+        .expect_err("a projectless create must be refused");
+    assert_projectless_refused(&err, "agents.create");
+    assert!(
+        !home.path().join(".trusty-code").exists(),
+        "nothing created"
+    );
+}
+
+fn assert_projectless_refused(err: &RpcError, method: &str) {
+    assert_eq!(err.code, -32001, "{}", err.message);
+    assert!(
+        err.message
+            .starts_with(&format!("{method}: no project bound")),
+        "{}",
+        err.message
+    );
 }
 
 /// Fail-closed: `.trusty-code/agents` is a regular file, so reading the
@@ -168,16 +182,28 @@ async fn delete_refuses_claude_agents_dir() {
     assert!(dir.join("my-agent.md").exists(), "nothing may be deleted");
 }
 
+/// #12779: projectless delete is refused, whether or not an operator
+/// created `~/.trusty-code/agents` by hand.
 #[tokio::test]
-async fn delete_refuses_projectless_home_claude_dir() {
+async fn delete_refuses_projectless() {
     let home = tempfile::tempdir().expect("home");
-    let dir = resolved_dir(home.path(), ".claude");
-    std::fs::write(dir.join("my-agent.md"), BODY).expect("write");
+    let dir = crate::binding::projectless_agents_dir_at(home.path());
     let s = AgentsCatalogState::new(dir.clone(), false);
     let err = agents_delete(&s, json!({"name": "my-agent"}), ctx())
         .await
-        .expect_err("must refuse ~/.claude/agents");
-    assert_refused(&err, &dir.join("my-agent.md"));
+        .expect_err("a projectless delete must be refused");
+    assert_projectless_refused(&err, "agents.delete");
+    assert!(
+        !home.path().join(".trusty-code").exists(),
+        "nothing created"
+    );
+
+    std::fs::create_dir_all(&dir).expect("operator-made dir");
+    std::fs::write(dir.join("my-agent.md"), BODY).expect("write");
+    let err = agents_delete(&s, json!({"name": "my-agent"}), ctx())
+        .await
+        .expect_err("a projectless delete must be refused");
+    assert_projectless_refused(&err, "agents.delete");
     assert!(dir.join("my-agent.md").exists(), "nothing may be deleted");
 }
 

@@ -13,22 +13,26 @@ fn no_env(_: &str) -> Option<String> {
     None
 }
 
-/// An MPM-shaped home: Claude user agents/skills, trusty-mpm's managed config
-/// folder, trusty-mpm's home with its config, and a project with `.claude`
-/// and `.trusty-mpm.toml`.
+/// An env lookup that sets only `CLAUDE_CONFIG_DIR` to `dir`.
+fn claude_env(dir: &Path) -> impl Fn(&str) -> Option<String> {
+    let value = dir.display().to_string();
+    move |n: &str| (n == "CLAUDE_CONFIG_DIR").then(|| value.clone())
+}
+
+/// An MPM-shaped home: Claude user agents/skills (an explicit
+/// `CLAUDE_CONFIG_DIR`), trusty-mpm's managed config folder, trusty-mpm's home
+/// with its config, and a project with `.claude` and `.trusty-mpm.toml`.
 pub(crate) fn mpm_home_fixture() -> (tempfile::TempDir, MpmPaths) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = tmp.path();
-    let paths = MpmPaths::resolve_with(no_env, home).expect("resolve");
+    let paths = MpmPaths::resolve_with(claude_env(&home.join(".claude")), home).expect("resolve");
+    let claude = paths.claude_user_dir.clone().expect("explicit Claude dir");
     let write = |path: PathBuf, body: &str| {
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         std::fs::write(path, body).expect("write");
     };
     let agent = |desc: &str| format!("---\nname: engineer\ndescription: {desc}\n---\n\nBody.\n");
-    write(
-        paths.claude_user_dir.join("agents/engineer.md"),
-        &agent("USER"),
-    );
+    write(claude.join("agents/engineer.md"), &agent("USER"));
     write(
         paths.mpm_config_dir.join("agents/engineer.md"),
         &agent("MPM"),
@@ -38,7 +42,7 @@ pub(crate) fn mpm_home_fixture() -> (tempfile::TempDir, MpmPaths) {
         "---\nname: mpm-skill\ndescription: from mpm\n---\nMPM BODY\n",
     );
     write(
-        paths.claude_user_dir.join("skills/user-skill/SKILL.md"),
+        claude.join("skills/user-skill/SKILL.md"),
         "---\nname: user-skill\ndescription: from claude\n---\nUSER BODY\n",
     );
     write(
@@ -55,7 +59,8 @@ fn defaults_follow_home() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = tmp.path();
     let paths = MpmPaths::resolve_with(no_env, home).expect("resolve");
-    assert_eq!(paths.claude_user_dir, home.join(".claude"));
+    // #12779 (D3g): no implicit `<home>/.claude` tier.
+    assert_eq!(paths.claude_user_dir, None);
     assert_eq!(
         paths.mpm_config_dir,
         home.join(".trusty-tools/trusty-mpm/claude-config") // path-literal: allow (fixture: the documented layout, named by hand)
@@ -83,7 +88,8 @@ fn install_file_relocates_every_mpm_path() {
     .expect("write install.toml");
 
     let paths = MpmPaths::resolve_with(no_env, &home).expect("resolve");
-    assert_eq!(paths.claude_user_dir, cc);
+    assert_eq!(paths.claude_user_dir.as_ref(), Some(&cc));
+    assert_eq!(paths.user_tier_dirs("agents")[0], cc.join("agents"));
     assert_eq!(
         paths.mpm_config_dir,
         alt.join(".trusty-tools/trusty-mpm/claude-config")
@@ -115,10 +121,46 @@ fn broken_install_file_is_an_error_not_a_guess() {
     assert!(MpmPaths::resolve_with(no_env, tmp.path()).is_err());
 }
 
+/// #12779 (D3g): with no `CLAUDE_CONFIG_DIR` and no install-file
+/// `claude_config_dir`, the user tier is the MPM tier only.
+#[test]
+fn no_claude_dir_means_mpm_tier_only() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path();
+    let paths = MpmPaths::resolve_with(no_env, home).expect("resolve");
+    for rel in ["agents", "skills"] {
+        assert_eq!(
+            paths.user_tier_dirs(rel),
+            vec![paths.mpm_config_dir.join(rel)],
+            "{rel}"
+        );
+        assert!(
+            !paths
+                .user_tier_dirs(rel)
+                .iter()
+                .any(|d| d.starts_with(home.join(".claude"))),
+            "{rel}: an implicit ~/.claude tier"
+        );
+    }
+}
+
+/// #12779: an explicit `CLAUDE_CONFIG_DIR` is the Claude tier, above MPM.
+#[test]
+fn claude_config_dir_env_is_the_claude_tier() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let cc = tmp.path().join("cc");
+    let paths = MpmPaths::resolve_with(claude_env(&cc), &home).expect("resolve");
+    assert_eq!(
+        paths.user_tier_dirs("skills"),
+        vec![cc.join("skills"), paths.mpm_config_dir.join("skills")]
+    );
+}
+
 #[test]
 fn user_tier_dirs_order_and_dedupe() {
     let paths = MpmPaths {
-        claude_user_dir: PathBuf::from("/h/.claude"),
+        claude_user_dir: Some(PathBuf::from("/h/.claude")),
         mpm_config_dir: PathBuf::from("/h/.trusty-tools/trusty-mpm/claude-config"),
         mpm_home: PathBuf::from("/h/.trusty-mpm"),
     };
@@ -130,7 +172,7 @@ fn user_tier_dirs_order_and_dedupe() {
         ]
     );
     let inside_mpm_session = MpmPaths {
-        claude_user_dir: paths.mpm_config_dir.clone(),
+        claude_user_dir: Some(paths.mpm_config_dir.clone()),
         ..paths
     };
     assert_eq!(inside_mpm_session.user_tier_dirs("skills").len(), 1);
@@ -172,6 +214,7 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, (Option<Vec<u8>>, SystemTime)> {
 fn no_write_lands_in_an_mpm_path() {
     let (tmp, paths) = mpm_home_fixture();
     let home = tmp.path();
+    let claude_dir = paths.claude_user_dir.clone().expect("explicit Claude dir");
     let project = home.join("project");
     let before = snapshot(home);
 
@@ -205,7 +248,7 @@ fn no_write_lands_in_an_mpm_path() {
     let after = snapshot(home);
     assert_eq!(before, after, "a tcode read changed a file under the home");
     for mpm_path in [
-        &paths.claude_user_dir,
+        &claude_dir,
         &paths.mpm_config_dir,
         &paths.mpm_home,
         &project.join(".claude"),

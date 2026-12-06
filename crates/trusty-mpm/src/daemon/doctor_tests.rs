@@ -139,7 +139,9 @@ async fn spawn_search_daemon(indexes: serde_json::Value) -> crate::uds_mock::Moc
 /// directory that cannot exist is refused by the kernel immediately (#6285).
 /// Test: itself.
 #[tokio::test]
+// #12689: the default key, and the search socket it writes.
 #[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn search_unreachable_is_fail() {
     let _override =
         SearchSocketOverride::point_at(std::path::Path::new("/nonexistent/trusty-search/ts.sock"));
@@ -152,7 +154,9 @@ async fn search_unreachable_is_fail() {
 /// `search.health` and lists the project's own index is `Ok`.
 /// Test: itself.
 #[tokio::test]
+// #12689: the default key, and the search socket it writes.
 #[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn search_reports_the_expected_index() {
     let project = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(project.path().join(".git")).unwrap();
@@ -172,7 +176,9 @@ async fn search_reports_the_expected_index() {
 /// nothing in that state.
 /// Test: itself.
 #[tokio::test]
+// #12689: the default key, and the search socket it writes.
 #[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn search_without_the_expected_index_is_warn() {
     let project = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(project.path().join(".git")).unwrap();
@@ -425,7 +431,11 @@ fn an_absent_path_still_matches_the_recorded_spelling_of_itself() {
 }
 
 #[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn run_doctor_produces_eighty_five_checks() {
+    let _env = super::hang_tests::HermeticDoctorEnv::enter();
     // Issue #2158 added the `deployment` probe (nine → ten); issue #2246
     // adds `oauth_token` (ten → eleven); issue #2876 adds `skill_staleness`
     // and `legacy_sources` (eleven → thirteen); DOC-42 / issue #2889 adds
@@ -1260,7 +1270,11 @@ fn a_root_with_no_file_name_yields_no_ids_and_no_panic() {
 /// An inventory that never finishes costs the `worktrees` row, which becomes
 /// the timeout row; the outer guard turns a missing bound into a failure.
 #[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn a_never_finishing_inventory_yields_the_worktrees_timeout_row() {
+    let _env = super::hang_tests::HermeticDoctorEnv::enter();
     let root = tempfile::tempdir().expect("repos root");
     let active = LiveClaims::foreign(Vec::new());
     let battery = battery_with_inventory(
@@ -1283,7 +1297,11 @@ async fn a_never_finishing_inventory_yields_the_worktrees_timeout_row() {
 /// #12218: a scan that stopped at its deadline costs only the `worktrees` row,
 /// which reads timed out rather than as a count, and every other check runs.
 #[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn a_deadline_reached_inventory_yields_the_timeout_row_and_the_rest_still_run() {
+    let _env = super::hang_tests::HermeticDoctorEnv::enter();
     let root = tempfile::tempdir().expect("repos root");
     let active = LiveClaims::foreign(Vec::new());
     let limit = std::time::Duration::from_secs(5);
@@ -1312,7 +1330,11 @@ async fn a_deadline_reached_inventory_yields_the_timeout_row_and_the_rest_still_
 /// #12218: the battery runs with no counts and its row is replaced, so a finished
 /// inventory's counts must still reach the `worktrees` row.
 #[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn a_finished_inventory_puts_its_counts_in_the_worktrees_row() {
+    let _env = super::hang_tests::HermeticDoctorEnv::enter();
     let root = tempfile::tempdir().expect("repos root");
     let active = LiveClaims::foreign(Vec::new());
     let counts = WorktreeOrphanCounts {

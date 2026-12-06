@@ -187,15 +187,18 @@ pub(crate) fn build_tmux_priority_check(probe: &TmuxPriority) -> DoctorCheck {
 }
 
 /// Run a real subprocess for [`probe_tmux_priority`].
+/// #12689: killed at [`crate::core::doctor_bounded::CHILD_BUDGET`]; a timeout
+/// is an `Err`, which the row reads as `Unknown`.
 fn run_real(program: &str, args: &[&str]) -> Result<CmdOut, String> {
-    let out = std::process::Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|e| e.to_string())?;
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
+    let out =
+        crate::core::bounded_proc::run_bounded(cmd, crate::core::doctor_bounded::CHILD_BUDGET)
+            .map_err(|e| format!("`{program}` {e}"))?;
     Ok(CmdOut {
         success: out.status.success(),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        stdout: out.stdout,
+        stderr: out.stderr,
     })
 }
 

@@ -169,7 +169,7 @@ name = "trusty-common"
 # 0.69.1: patch — 0.69.0 is live on crates.io (release #11028); post-release bump so pending `src/**` PRs clear the #4421 check.
 # 0.70.5 (Refs #11519): patch — 0.70.4 is live on crates.io; this PR edits src/**.
 # 0.70.9 (Refs #11821): patch — additive `install_paths` module; `thiserror` and `toml` become unconditional; 0.70.8 is live on crates.io.
-version = "0.71.0"
+version = "0.71.1"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -1029,7 +1029,8 @@ log-drain = [
 # `toml` (`FileKeyStore`'s on-disk format), and `dotenvy` (the `.env.local`
 # loader) — all already optional workspace deps. Does NOT pull in the OS
 # keychain backend; see `keyring-store` for that.
-credentials = ["dep:dotenvy"]
+# #12739: `dep:regex` for `credentials::shape_redact` (moved from trusty-delegation-guard).
+credentials = ["dep:dotenvy", "dep:regex"]
 # #9123: `credentials::test_sandbox` — the shared test-only credential sandbox
 # (empty credential env, temp HOME/config dirs, latched `.env.local` loader)
 # and the redacting `assert_secret_eq`. It mutates the process environment, so

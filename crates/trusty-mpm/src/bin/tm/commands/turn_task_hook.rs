@@ -33,9 +33,33 @@ pub(crate) fn turn_task_hook() {
         .map(|_| raw);
     let env = |name: &str| std::env::var_os(name);
     let tmux = || env("TMUX_PANE").and_then(|pane| turn_task_stamp::tmux_session(&pane));
-    if let Some(line) = respond(env, stdin.ok(), MpmConfig::load_default, tmux) {
-        println!("{line}");
+    let raw = stdin.ok();
+    let stamp = respond(env, raw.clone(), MpmConfig::load_default, tmux)
+        .and_then(|line| serde_json::from_str::<Value>(&line).ok());
+    // #12715: the stale-MCP-server notice rides on this turn's response.
+    let notice =
+        drift_payload(env, raw.as_deref()).and_then(|p| super::mcp_drift_hook::prompt_notice(&p));
+    let merged = trusty_mpm::core::mcp_version_drift_render::merge_notice(stamp, notice);
+    if let Some(out) = merged {
+        println!("{out}");
     }
+}
+
+/// The payload the stale-MCP check runs on: a main-agent `UserPromptSubmit`.
+///
+/// What: `None` for a sub-agent, an unreadable payload or another event.
+/// Test: `a_sub_agent_prompt_gets_no_drift_check`.
+pub(crate) fn drift_payload(
+    env: impl Fn(&str) -> Option<OsString>,
+    stdin: Option<&str>,
+) -> Option<Value> {
+    if env(trusty_common::claude_config::CLAUDE_MPM_SUB_AGENT_ENV_VAR).is_some() {
+        return None;
+    }
+    let payload: Value = serde_json::from_str(stdin?).ok()?;
+    (payload["hook_event_name"].as_str() == Some(turn_task_stamp::TURN_TASK_EVENT)
+        && payload["agent_id"].is_null())
+    .then_some(payload)
 }
 
 /// The stdout line for one hook call, or `None` to print nothing.

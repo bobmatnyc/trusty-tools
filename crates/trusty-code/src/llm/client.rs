@@ -152,7 +152,7 @@ impl OpenAiCompatClient {
     /// Construct with an explicit store AND explicit per-provider base URLs.
     ///
     /// Why: the offline black-box e2e points each provider at a
-    /// [`trusty_common::inference::test_support::MockInferenceServer`] without
+    /// `trusty_common::inference::test_support::MockInferenceServer` without
     /// mutating process env (so the test stays parallel-safe).
     /// What: stores all five inputs and an empty adapter cache.
     /// Test: `tests/inference_shared_adapter_e2e.rs`.

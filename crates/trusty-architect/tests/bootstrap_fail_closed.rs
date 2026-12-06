@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 
 use trusty_architect::bootstrap::{Deps, doctor, init, start};
 
+// #12630: stubs go through the crate's one ETXTBSY-safe writer.
+mod exec_stub;
+
 const TMUX: &str = "#!/bin/sh\n[ \"$1\" = has-session ] && exit 0\nexit 1\n";
 
 struct World {
@@ -58,10 +61,10 @@ impl World {
     }
 
     fn script(&self, rel: &str, text: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        self.write(rel, text);
-        std::fs::set_permissions(self.root.join(rel), std::fs::Permissions::from_mode(0o755))
-            .expect("chmod");
+        let p = self.root.join(rel);
+        std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+        // #12630: a plain fs::write fd leaks into a sibling test's fork; the exec fails ETXTBSY.
+        exec_stub::write_executable(&p, text).expect("write stub");
     }
 
     fn deps<'a>(

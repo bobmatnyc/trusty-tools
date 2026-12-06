@@ -232,6 +232,62 @@ fn unreadable_project_file_leaves_a_note_and_a_warning() {
     );
 }
 
+/// A project with an unreadable `.claude/CLAUDE.md`; `None` when running as root.
+#[cfg(unix)]
+fn unreadable_nested_fixture() -> Option<(tempfile::TempDir, PathBuf, PathBuf, PathBuf)> {
+    use std::os::unix::fs::PermissionsExt;
+    let (tmp, home, proj) = fixture();
+    let file = proj.join(".claude/CLAUDE.md");
+    put(&file, "NESTED RULES");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    if std::fs::read(&file).is_ok() {
+        // Running as root: permissions are not enforced, so no error arm exists.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        return None;
+    }
+    Some((tmp, home, proj, file))
+}
+
+/// #12707: an unreadable `<project>/.claude/CLAUDE.md` is a context warning.
+///
+/// Why: `resolve_project_entry` reported it only in `unreadable`, which the
+/// loader never read, so it vanished with only a log line.
+/// Test: this function IS the test.
+#[cfg(unix)]
+#[test]
+fn unreadable_nested_claude_md_is_a_context_warning() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some((tmp, home, proj, file)) = unreadable_nested_fixture() else {
+        return;
+    };
+    let ctx = load(tmp.path(), &home, &proj);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let shown = canonical(&file).display().to_string();
+    assert!(
+        ctx.warnings
+            .iter()
+            .any(|w| w.starts_with(&format!("could not read {shown}: "))),
+        "{:?}",
+        ctx.warnings
+    );
+}
+
+/// #12707: the same unreadable file named by `claudeMdExcludes` warns nothing.
+#[cfg(unix)]
+#[test]
+fn excluded_unreadable_nested_claude_md_warns_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some((tmp, home, proj, file)) = unreadable_nested_fixture() else {
+        return;
+    };
+    let settings = r#"{"claudeMdExcludes": ["**/proj/.claude/CLAUDE.md"]}"#;
+    put(&home.join(".claude/settings.json"), settings);
+    let ctx = load(tmp.path(), &home, &proj);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    assert!(ctx.warnings.is_empty(), "{:?}", ctx.warnings);
+    assert!(ctx.layers.is_empty(), "{:?}", ctx.layers.len());
+}
+
 /// #12707: a non-UTF-8 project file is decoded lossily, never dropped.
 ///
 /// Why: before, `read_to_string` failed and the whole file vanished.

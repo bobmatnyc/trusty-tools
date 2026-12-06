@@ -474,12 +474,15 @@ fn cli_sweep_prints_progress_on_stderr_only() {
         Some("task_ingest: sweep start, 60 fresh files"),
         "{err}"
     );
-    assert!(
-        lines
-            .iter()
-            .any(|l| l.starts_with("task_ingest: sweep 50/60 files, 50 rows, ")),
-        "{err}"
-    );
+    // #12658: a line is due every 50 files or every 5 s, whichever comes
+    // first, so N varies with speed. 60 files > 50 guarantees one N < 60.
+    let mid = |l: &&str| {
+        l.strip_prefix("task_ingest: sweep ")
+            .and_then(|r| r.split_once("/60 files, "))
+            .and_then(|(n, _)| n.parse::<usize>().ok())
+            .is_some_and(|n| 0 < n && n < 60)
+    };
+    assert!(lines.iter().any(mid), "{err}");
     let last = lines.last().copied().unwrap_or_default();
     assert!(
         last.starts_with("task_ingest: sweep 60/60 files, 60 rows, ") && last.ends_with('s'),

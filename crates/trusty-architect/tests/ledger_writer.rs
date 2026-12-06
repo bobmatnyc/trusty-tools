@@ -304,6 +304,28 @@ fn ledger_writer_done_needs_outcome_and_close_archives() -> R {
     Ok(())
 }
 
+/// #12704: `update --status parked` sets a task aside, as `datg_ops.py` and
+/// `il` allow; a parked task is not closed, and the store still loads. An add
+/// stays limited to open or running (`datg_ops.py` `apply_add`).
+#[test]
+fn ledger_writer_update_parks_a_task() -> R {
+    let s = Store::new()?;
+    s.ok(json!([task("t")]))?;
+    s.ok(json!([{"op": "update", "id": "th-T01", "status": "parked"}]))?;
+    assert_eq!(s.state()["tasks"][0]["status"], json!("parked"));
+    s.ok(json!([{"op": "update", "id": "th-T01", "status": "open"}]))?;
+    assert_eq!(s.ids("tasks"), ["th-T01"]);
+    let add =
+        json!([{"op": "add", "kind": "T", "title": "p", "goal": "th-G01", "status": "parked"}]);
+    assert_eq!(s.run(add).err().as_ref().map(exit), Some(2));
+    let err = s
+        .run(json!([{"op": "update", "id": "th-T01", "status": "bogus"}]))
+        .err()
+        .ok_or("bogus status accepted")?;
+    assert!(err.to_string().contains("'parked'"), "{err}");
+    Ok(())
+}
+
 /// #12622: `show` prints the ids `datg.py` allocates in base 34 (`th-D0g`);
 /// `update` and `close` take every one of them, and an explicit add may name
 /// one. `o` and `l` are still refused.

@@ -228,6 +228,9 @@ mod tests_4250;
 // #12365: a probe-skipped index loads once its volume answers.
 #[cfg(test)]
 mod tests_12365;
+// #12810: a lazy load that outlasts the deadline never latches failed.
+#[cfg(test)]
+mod tests_12810;
 // #4289: the create-index-time root-containment guard.
 #[cfg(test)]
 mod tests_4289;

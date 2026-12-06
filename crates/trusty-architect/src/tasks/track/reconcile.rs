@@ -387,8 +387,8 @@ fn datg_err(e: &crate::il::IlError) -> String {
     format!("DatgError: {e}")
 }
 
-fn write_pulses(shadow: &ShadowRoot, ops: &[Json], clock: &dyn Clock) -> Result<(), String> {
-    let ledger = Ledger::new(Paths::at(shadow.progress_il()));
+fn write_pulses(il: &Paths, ops: &[Json], clock: &dyn Clock) -> Result<(), String> {
+    let ledger = Ledger::new(il.clone());
     let mut ctx = Ctx {
         clock,
         env_session: String::new(),
@@ -405,7 +405,15 @@ fn write_pulses(shadow: &ShadowRoot, ops: &[Json], clock: &dyn Clock) -> Result<
 /// # Errors
 /// The ledger does not load.
 pub fn live_tasks(shadow: &ShadowRoot) -> Result<Vec<Json>, String> {
-    let st = load_ledger(&Paths::at(shadow.progress_il())).map_err(|e| datg_err(&e))?;
+    live_tasks_at(&Paths::at(shadow.progress_il()))
+}
+
+/// The live (`open`/`running`) tasks of the ledger at `il` (#12294: the sync's live IL).
+///
+/// # Errors
+/// The ledger does not load.
+pub fn live_tasks_at(il: &Paths) -> Result<Vec<Json>, String> {
+    let st = load_ledger(il).map_err(|e| datg_err(&e))?;
     Ok(st
         .arr("tasks")
         .iter()
@@ -429,13 +437,35 @@ pub fn push(
     dry: bool,
     clock: &dyn Clock,
 ) -> Result<Vec<Push>, String> {
+    push_at(
+        &Paths::at(shadow.progress_il()),
+        &shadow.reconcile_push_state(),
+        db,
+        dry,
+        clock,
+    )
+}
+
+/// Why: `il_dashboard_sync` pushes onto the live IL, the trial store onto its own (#12294 W3e-3).
+/// What: [`push`] on the ledger at `il` with the push times in `state`.
+/// Test: `test_sync_reports_a_failed_token_push_and_carries_on`, `reconcile_push_writes_only_the_shadow`.
+///
+/// # Errors
+/// As [`push`].
+pub fn push_at(
+    il: &Paths,
+    state: &Path,
+    db: &Path,
+    dry: bool,
+    clock: &dyn Clock,
+) -> Result<Vec<Push>, String> {
     let now = clock.now_unix();
     // #12293: a corrupt push state fails closed: reading it as {} re-pushes every task.
-    let mut last = read_state(&shadow.reconcile_push_state())?.unwrap_or(Json::Obj(Vec::new()));
+    let mut last = read_state(state)?.unwrap_or(Json::Obj(Vec::new()));
     if !matches!(last, Json::Obj(_)) {
         return Err("task-reconcile-push.json is not an object".to_owned());
     }
-    let plan = plan_push(db, &live_tasks(shadow)?, &last, now)?;
+    let plan = plan_push(db, &live_tasks_at(il)?, &last, now)?;
     if plan.is_empty() || dry {
         return Ok(plan);
     }
@@ -451,11 +481,11 @@ pub fn push(
             ])
         })
         .collect();
-    write_pulses(shadow, &ops, clock)?;
+    write_pulses(il, &ops, clock)?;
     for (tid, ..) in &plan {
         last.set(tid, Json::Float(now));
     }
-    atomic_write(&shadow.reconcile_push_state(), &dumps(&last))?;
+    atomic_write(state, &dumps(&last))?;
     Ok(plan)
 }
 
@@ -476,5 +506,5 @@ pub fn set_est(
         ("est_in", est_in.to_string().into()),
         ("est_out", est_out.to_string().into()),
     ]);
-    write_pulses(shadow, &[op], clock)
+    write_pulses(&Paths::at(shadow.progress_il()), &[op], clock)
 }

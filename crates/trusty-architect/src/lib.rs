@@ -81,12 +81,14 @@ pub mod ids36; // See #12029
 pub mod il_agent;
 pub mod ilarchive; // See #12294 W3e-2
 pub mod ilcron; // See #12294 W3e-2
+pub mod ilsync; // See #12294 W3e-3
 pub mod inbox; // See #12288
 pub mod instructions; // See #12283
 pub mod ledger;
 pub mod level_lint;
 pub mod lifecycle; // See #12287
 pub mod mcp; // See #12300
+pub mod metail; // See #12294 W3e-3
 mod pointer;
 pub mod poller;
 mod process;

@@ -8,7 +8,8 @@
 //! What: Probes crates.io for each stable-set member via
 //! `update_engine::check_candidates`, then renders the installed→latest diff —
 //! either a human table (rustup-style narration) or a `--json` envelope. Never
-//! mutates anything. Exit 0, or 1 when any lookup failed (#12474).
+//! mutates anything. Exit 0, or 1 when any lookup failed (#12474), or
+//! `EXIT_SKIPPED_UNPUBLISHED` when a member has no crates.io release (#12846).
 //!
 //! Test: `tests::report_serialises` covers the JSON shape;
 //! `tests::failed_lookups_render_could_not_check_and_exit_nonzero` the
@@ -18,7 +19,9 @@ use serde::Serialize;
 
 use super::runtime::block_on;
 use super::stable_set::stable_set;
-use super::update_engine::{check_candidates, CheckOutcome, LookupFailure, UpdateCandidate};
+use super::update_engine::{
+    check_candidates, CheckOutcome, LookupFailure, UpdateCandidate, EXIT_SKIPPED_UNPUBLISHED,
+};
 use crate::output::render_json;
 
 /// The `tctl updates` report.
@@ -37,6 +40,8 @@ pub struct UpdatesReport {
     pub count: usize,
     /// #12474: members whose crates.io lookup failed; non-empty means exit 1.
     pub failures: Vec<LookupFailure>,
+    /// #12846: members with no crates.io release — skipped, not up to date.
+    pub skipped: Vec<LookupFailure>,
 }
 
 impl UpdatesReport {
@@ -52,23 +57,30 @@ impl UpdatesReport {
             count: outcome.candidates.len(),
             candidates: outcome.candidates,
             failures: outcome.failures,
+            skipped: outcome.skipped,
         }
     }
 
-    /// Process exit code: 1 when any lookup failed, else 0 (#12474).
+    /// Process exit code: 1 when any lookup failed, else
+    /// `EXIT_SKIPPED_UNPUBLISHED` when a member was skipped, else 0.
     ///
     /// Why: with crates.io unreachable the check exited 0, so automation read
-    /// "up to date" from a check that never ran.
+    /// "up to date" from a check that never ran (#12474); a skipped member
+    /// must not read as up to date either (#12846).
     /// What: available updates alone still exit 0 (read-only listing).
     /// Test: `tests::failed_lookups_render_could_not_check_and_exit_nonzero`,
     /// `tests::all_current_keeps_up_to_date_line_and_exit_zero`,
-    /// `tests::available_updates_exit_zero`.
+    /// `tests::available_updates_exit_zero`,
+    /// `tests::check_reports_a_skip_not_up_to_date_12846`.
     fn exit_code(&self) -> i32 {
         // #12474: a failed lookup fails the check.
-        if self.failures.is_empty() {
-            0
-        } else {
+        if !self.failures.is_empty() {
             1
+        } else if !self.skipped.is_empty() {
+            // #12846: a skip is never a silent success.
+            EXIT_SKIPPED_UNPUBLISHED
+        } else {
+            0
         }
     }
 }
@@ -126,8 +138,8 @@ async fn gather() -> UpdatesReport {
 fn render_human(report: &UpdatesReport) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
-    // #12474: "up to date" only when every lookup answered.
-    if report.candidates.is_empty() && report.failures.is_empty() {
+    // #12474, #12846: "up to date" only when every lookup answered a version.
+    if report.candidates.is_empty() && report.failures.is_empty() && report.skipped.is_empty() {
         out.push_str("All stable-set tools are up to date.\n");
         return out;
     }
@@ -154,7 +166,18 @@ fn render_human(report: &UpdatesReport) -> String {
         out.push_str("Run `tctl upgrade` to apply (you will be asked to confirm).\n");
     }
     out.push_str(&render_failures(&report.failures));
+    out.push_str(&render_skips(&report.skipped));
     out
+}
+
+/// One warning line per member skipped for having no crates.io release
+/// (#12846); empty when none. Shared with `tctl upgrade`.
+/// Test: `tests::check_reports_a_skip_not_up_to_date_12846`.
+pub(super) fn render_skips(skipped: &[LookupFailure]) -> String {
+    skipped
+        .iter()
+        .map(|s| format!("warning: skipped {}: {}\n", s.crate_name, s.reason))
+        .collect()
 }
 
 /// The "could not check" block naming each failed member (#12474); empty when
@@ -204,6 +227,7 @@ mod tests {
         UpdatesReport::build(CheckOutcome {
             candidates,
             failures,
+            skipped: Vec::new(),
         })
     }
 
@@ -285,5 +309,34 @@ mod tests {
         assert_eq!(r.exit_code(), 0);
         assert!(text.starts_with("1 update(s) available:"), "{text}");
         assert!(!text.contains("could not check"), "{text}");
+    }
+
+    /// Why (#12846): `tctl upgrade --check` must report a member crates.io
+    /// has no release of, never "up to date" and never exit 0.
+    /// What: one skipped member, nothing else: one warning line naming it and
+    /// the reason, no up-to-date line, exit 5, JSON `skipped` (not
+    /// `candidates` or `failures`) names it.
+    /// Test: This is the test.
+    #[test]
+    fn check_reports_a_skip_not_up_to_date_12846() {
+        use crate::commands::update_engine::UNPUBLISHED_REASON;
+        let r = UpdatesReport::build(CheckOutcome {
+            skipped: vec![LookupFailure {
+                crate_name: "trusty-summarizer".to_owned(),
+                reason: UNPUBLISHED_REASON.to_owned(),
+            }],
+            ..CheckOutcome::default()
+        });
+        let text = render_human(&r);
+        assert_eq!(
+            text,
+            format!("warning: skipped trusty-summarizer: {UNPUBLISHED_REASON}\n")
+        );
+        assert_eq!(r.exit_code(), EXIT_SKIPPED_UNPUBLISHED);
+        assert_eq!(r.exit_code(), 5);
+        let v = serde_json::to_value(&r).expect("serialises");
+        assert_eq!(v["skipped"][0]["crate_name"], "trusty-summarizer");
+        assert_eq!(v["count"], 0);
+        assert_eq!(v["failures"].as_array().map(Vec::len), Some(0));
     }
 }

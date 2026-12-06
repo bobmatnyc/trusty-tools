@@ -132,6 +132,8 @@ pub(crate) mod first_run;
 pub(crate) mod env_file;
 // #8378 PR-C: `tm content install|update|status`.
 pub(crate) mod content;
+// #12739: `tm archive run`.
+pub(crate) mod archive;
 // #8939 fix round: `tm env`'s no-follow file access and its guard grant.
 pub(crate) mod env_file_fs;
 pub(crate) mod env_file_grant;
@@ -418,6 +420,8 @@ pub(crate) mod completion_evidence_hook;
 pub(crate) mod pm_guard_stale_copy;
 // #11398: `tm hook --turn-task`, the PM's per-turn task stamp.
 pub(crate) mod turn_task_hook;
+// #12715: stale trusty-* MCP server record, prompt notice and doctor rows.
+pub(crate) mod mcp_drift_hook;
 // #9389: `tm hook --capture-prompt`.
 pub(crate) mod prompt_capture_hook;
 // #11431: `tm hook --pm-guard-shadow`, the minimal fact-based guard, log-only.

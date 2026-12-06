@@ -1,0 +1,3 @@
+Fixed
+- `tctl upgrade` no longer aborts every upgrade when one stable-set member has no crates.io release (crates.io answers 404, as for trusty-summarizer before its first publish): it skips that member, upgrades the rest, prints one `warning: skipped <member>: no release on crates.io` line per skipped member, and exits 5 (`EXIT_SKIPPED_UNPUBLISHED`) instead of 0. Every other lookup failure (network, timeout, HTTP 5xx, parse) still stops the run with exit 1 and applies nothing, as in #12474. A failed member (2), a missing confirmation (3) or a decline (4) keeps its own code (#12846)
+- `tctl upgrade --check` (and `tctl updates`) reports such a member in a `skipped` list and the warning line, not as "up to date", and exits 5 when nothing else failed (#12846)

@@ -28,24 +28,9 @@ use super::shadow::ShadowRoot;
 use super::steer::Item;
 use super::tag_relay;
 use crate::dashboard::store::{Doc, Format, Snapshot};
-use crate::il::json::Json;
-use crate::pyjson_load::{PyInt, PyValue};
+use crate::pyval::to_json;
 use crate::tasks::store_read::list_docs;
 use crate::writers::{Outcome, outcome};
-
-/// A decoded Python JSON value as the crate's ordered JSON.
-fn to_json(v: &PyValue) -> Json {
-    match v {
-        PyValue::Null => Json::Null,
-        PyValue::Bool(b) => Json::Bool(*b),
-        PyValue::Int(PyInt::Small(i)) => Json::Int(*i),
-        PyValue::Int(PyInt::Big(s)) => Json::parse(s).unwrap_or(Json::Null),
-        PyValue::Float(f) => Json::Float(*f),
-        PyValue::Str(s) => Json::Str(s.clone()),
-        PyValue::List(l) => Json::Arr(l.iter().map(to_json).collect()),
-        PyValue::Dict(d) => Json::Obj(d.iter().map(|(k, v)| (k.clone(), to_json(v))).collect()),
-    }
-}
 
 /// The dashboard store root and format (`DASHBOARD_ROOT`, `DASHBOARD_FORMAT`).
 pub(super) fn store_of(

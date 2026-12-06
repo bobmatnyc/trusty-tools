@@ -2,8 +2,9 @@
 //!
 //! Why: the catalog handlers write to and delete from the directory
 //! `locate_agents_dir`/`locate_skills_dir` resolved, and that resolver falls
-//! back to `<project>/.claude/<kind>` (or `~/.claude/agents` when projectless)
-//! when `.trusty-code/<kind>` is absent. Listing from there is a read-only
+//! back to `<project>/.claude/<kind>` when `.trusty-code/<kind>` is absent.
+//! A projectless daemon's agents dir is `~/.trusty-code/agents`, read-only:
+//! `agents.create`/`agents.delete` refuse before this guard runs (#12779). Listing from there is a read-only
 //! compatibility input; writing there edits another product's files.
 //! What: [`guard_catalog_target`] refuses any target that is not beneath
 //! `<project>/.trusty-code/<kind>`, and fails CLOSED on any metadata or
@@ -38,7 +39,6 @@ use super::{AnchoredRoot, anchor_native_root, native_child, native_config_dir};
 ///
 /// Every refusal is `-32001 permission_denied` naming the refused path.
 /// Test: `create_refuses_claude_agents_dir`,
-/// `create_refuses_projectless_home_claude_dir`,
 /// `create_metadata_error_refuses`, `delete_unresolvable_target_refuses`,
 /// `create_refuses_claude_skills_dir`, `delete_refuses_claude_skills_dir`,
 /// `create_refuses_trusty_code_linked_to_claude`,

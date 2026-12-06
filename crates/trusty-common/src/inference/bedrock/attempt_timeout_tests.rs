@@ -8,77 +8,27 @@
 //! not bounded, and proves an open stream outlives the bound.
 //! Test: the tests below.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aws_sdk_bedrockruntime::Client as BedrockRuntimeClient;
 use aws_sdk_bedrockruntime::config::Credentials;
 use futures_util::StreamExt;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::AsyncWriteExt;
 
 use super::{ATTEMPT_TIMEOUT, BedrockAdapter, stream_attempt_override};
+// #12677: the harness is shared with the `chat::bedrock_impl` client's tests.
+use crate::bedrock_attempt::bedrock_attempt_tests::{
+    GUARD, SIGNING_ATTEMPT, SIGV4_WINDOW, assert_resigned_default_attempts, endpoint, header,
+    stalled_endpoint,
+};
 use crate::inference::error::{BedrockError, InferenceError};
 use crate::inference::streaming::{ChatStream, ChatStreamEvent};
 use crate::inference::types::{ChatMessage, ChatRequest};
 
-/// SigV4's validity window: Bedrock refuses a request signed longer ago.
-const SIGV4_WINDOW: Duration = Duration::from_secs(300);
 /// A short attempt bound so the network tests run in seconds.
 const TEST_ATTEMPT: Duration = Duration::from_millis(500);
-/// Over one second, SigV4's date resolution, so each re-signed attempt
-/// carries a new date and therefore a new signature.
-const SIGNING_ATTEMPT: Duration = Duration::from_millis(1100);
-/// Outer guard: a call the attempt bound fails to end fails the test here.
-const GUARD: Duration = Duration::from_secs(20);
-/// The SDK's default attempt count, which #12677 leaves unchanged.
-const SDK_DEFAULT_ATTEMPTS: usize = 3;
-
-/// Request heads the local endpoint received, one per attempt.
-type Heads = Arc<Mutex<Vec<String>>>;
-
-/// Read one HTTP request head (through the blank line) from `sock`.
-async fn read_head(sock: &mut TcpStream) -> String {
-    let mut buf = Vec::new();
-    let mut byte = [0u8; 1];
-    while !buf.ends_with(b"\r\n\r\n") {
-        match sock.read(&mut byte).await {
-            Ok(1) => buf.push(byte[0]),
-            _ => break,
-        }
-    }
-    String::from_utf8_lossy(&buf).to_lowercase()
-}
-
-/// Bind a local endpoint whose connections `serve` handles, recording heads.
-async fn endpoint<F, Fut>(serve: F) -> (String, Heads)
-where
-    F: Fn(TcpStream) -> Fut + Send + Sync + 'static,
-    Fut: std::future::Future<Output = ()> + Send + 'static,
-{
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let url = format!("http://{}", listener.local_addr().expect("addr"));
-    let heads: Heads = Arc::default();
-    let seen = Arc::clone(&heads);
-    tokio::spawn(async move {
-        while let Ok((mut sock, _)) = listener.accept().await {
-            let head = read_head(&mut sock).await;
-            seen.lock().expect("heads lock").push(head);
-            tokio::spawn(serve(sock));
-        }
-    });
-    (url, heads)
-}
-
-/// A local endpoint that accepts and never answers.
-async fn stalled_endpoint() -> (String, Heads) {
-    endpoint(|sock| async move {
-        tokio::time::sleep(GUARD).await;
-        drop(sock);
-    })
-    .await
-}
 
 /// An adapter for `url` with fake credentials and a short stream bound.
 ///
@@ -103,12 +53,6 @@ fn request() -> ChatRequest {
         "bedrock/us.anthropic.claude-sonnet-4-6",
         vec![ChatMessage::user("hi")],
     )
-}
-
-/// The value of header `name` in a lowercased request head.
-fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
-    head.lines()
-        .find_map(|l| l.strip_prefix(name)?.strip_prefix(':').map(str::trim))
 }
 
 /// The attempt bound is on the stream operation, not on the client.
@@ -178,25 +122,7 @@ async fn stalled_stream_is_retried_with_fresh_signatures_then_times_out() {
         "{err}"
     );
 
-    let heads = heads.lock().expect("heads lock").clone();
-    assert_eq!(
-        heads.len(),
-        SDK_DEFAULT_ATTEMPTS,
-        "the SDK's default attempts: {heads:?}"
-    );
-    let mut auths = Vec::new();
-    for (i, head) in heads.iter().enumerate() {
-        let attempt = header(head, "amz-sdk-request").unwrap_or_default();
-        assert!(attempt.contains(&format!("attempt={}", i + 1)), "{head}");
-        let auth = header(head, "authorization");
-        assert!(auth.is_some(), "attempt {} unsigned", i + 1);
-        assert!(
-            !auths.contains(&auth),
-            "attempt {} reused a signature",
-            i + 1
-        );
-        auths.push(auth);
-    }
+    assert_resigned_default_attempts(&heads);
 }
 
 /// A stalled first attempt is retried, and the second attempt streams.

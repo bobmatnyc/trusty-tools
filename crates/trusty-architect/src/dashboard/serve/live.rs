@@ -26,7 +26,7 @@ use crate::dashboard::harness::files::read_json;
 use crate::dashboard::harness::status::fleet_status;
 use crate::dashboard::store::py::PyStore;
 use crate::pyjson_load::PyValue;
-use crate::pyval::get;
+use crate::pyval::{get, truthy};
 
 fn s(v: &str) -> PyValue {
     PyValue::Str(v.to_owned())
@@ -46,6 +46,52 @@ fn data_of(store: &PyStore, coll: &str) -> Result<Vec<PyValue>, String> {
         .collect())
 }
 
+/// `d` cut to the `keys` the harness build reads.
+fn pick(d: PyValue, keys: &[&str]) -> PyValue {
+    match d {
+        PyValue::Dict(p) => PyValue::Dict(
+            p.into_iter()
+                .filter(|(k, _)| keys.contains(&k.as_str()))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+fn is(v: &PyValue, key: &str, want: &str) -> bool {
+    matches!(get(v, key), Some(PyValue::Str(x)) if x == want)
+}
+
+/// Why: #12718 — the build holds every row of three collections for its
+/// whole run, though it reads a few fields of a few rows.
+/// What: the `items` rows the build reads — tasks open or done
+/// (`session_tasks`) and open session blockers (`blocked_by`) — cut to the
+/// fields those read. A non-empty collection with no such row keeps one
+/// empty row, so the `items` source still reads `ok`.
+/// Test: `harness_items_keep_only_what_the_build_reads`.
+pub(crate) fn harness_items(rows: Vec<PyValue>) -> Vec<PyValue> {
+    let any = !rows.is_empty();
+    let mut out: Vec<PyValue> = rows
+        .into_iter()
+        .filter(|i| {
+            let task =
+                is(i, "kind", "task") && (is(i, "status", "open") || is(i, "status", "done"));
+            let blocker = is(i, "status", "open") && get(i, "blocks_session").is_some_and(truthy);
+            task || blocker
+        })
+        .map(|i| {
+            pick(
+                i,
+                &["kind", "status", "blocks_session", "session", "id", "title"],
+            )
+        })
+        .collect();
+    if any && out.is_empty() {
+        out.push(PyValue::Dict(Vec::new()));
+    }
+    out
+}
+
 /// `Handler._harness(fast)`.
 fn snapshot(
     store: &PyStore,
@@ -54,9 +100,17 @@ fn snapshot(
     state: &HarnessState,
     fast: bool,
 ) -> Result<PyValue, String> {
-    let sessions = data_of(store, "sessions")?;
-    let items = data_of(store, "items")?;
-    let goals = data_of(store, "goals")?;
+    // #12718: keep only the rows and fields the build reads.
+    let sessions: Vec<PyValue> = data_of(store, "sessions")?
+        .into_iter()
+        .map(|d| pick(d, &["name", "project", "goal", "summary", "state"]))
+        .collect();
+    let items = harness_items(data_of(store, "items")?);
+    let goals: Vec<PyValue> = data_of(store, "goals")?
+        .into_iter()
+        .filter(|g| is(g, "kind", "factory"))
+        .map(|g| pick(g, &["kind", "lifecycle", "sessions"]))
+        .collect();
     let roots: Vec<(String, String)> = (opts.projects)()
         .into_iter()
         .map(|(k, v)| (k, v.to_string_lossy().into_owned()))

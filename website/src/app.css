@@ -420,4 +420,40 @@
 	.doc-prose input[type='checkbox'] {
 		@apply mr-2 align-middle accent-foundry-primary;
 	}
+
+	/* Articles (`$lib/articles`). Only pairs already cleared above are used:
+	   text-primary on the card ground, text-secondary for quieter lines, and
+	   the accent for borders only (3:1 non-text minimum). */
+	.article-prose img,
+	.article-figure img {
+		@apply w-full rounded border-[1.5px] border-foundry-border;
+	}
+
+	/* Media the Blob map has no URL for yet: a visible box, never a broken
+	   image. Rendered by render.ts (screenshots) and ArticleMedia (video). */
+	.article-placeholder {
+		@apply flex flex-col gap-2 rounded-lg border-[1.5px] border-dashed border-foundry-primary bg-foundry-card p-6 text-center;
+	}
+
+	.article-placeholder-label {
+		@apply font-mono text-xs uppercase tracking-[0.18em] text-foundry-secondary;
+	}
+
+	.article-placeholder-caption {
+		@apply text-sm text-foundry-text;
+	}
+
+	.article-placeholder-file {
+		@apply break-all font-mono text-xs text-foundry-secondary;
+	}
+
+	/* A `[CONFIRM ...]` note in a draft preview. Production refuses to render
+	   one (render.ts), so this style never ships to a ready page. */
+	.article-confirm {
+		@apply rounded-sm border border-dashed border-foundry-primary bg-foundry-card px-1 text-foundry-text;
+	}
+
+	.article-draft-badge {
+		@apply border-foundry-primary text-foundry-text;
+	}
 }

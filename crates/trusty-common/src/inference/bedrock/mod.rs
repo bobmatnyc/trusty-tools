@@ -51,9 +51,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use aws_config::BehaviorVersion;
 use aws_config::meta::region::RegionProviderChain;
-use aws_config::timeout::TimeoutConfig;
 use aws_sdk_bedrockruntime::Client as BedrockRuntimeClient;
-use aws_sdk_bedrockruntime::config::Builder as BedrockConfigBuilder;
 use aws_sdk_bedrockruntime::types::{
     InferenceConfiguration, Message, SystemContentBlock, ToolConfiguration,
 };
@@ -80,39 +78,9 @@ const ENV_REGION_AWS: &str = "AWS_REGION";
 /// `BedrockProvider` — names this constant rather than repeating the literal.
 pub const DEFAULT_REGION: &str = "us-east-1";
 
-/// Per-attempt bound: 60 s inside SigV4's 300 s validity window, for clock skew.
-pub(crate) const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(240);
-
-/// Per-operation config override that bounds each `ConverseStream` attempt.
-///
-/// Why (#12677): with no timeout set, one stalled `ConverseStream` attempt
-/// reached Bedrock 598 s after it was signed, and Bedrock refused the expired
-/// signature with a non-retryable 403. Unary `Converse` stays unbounded: its
-/// response arrives only after the whole generation, which can outlast any
-/// bound inside the SigV4 window.
-/// What: an override carrying `base` with its operation-attempt timeout set
-/// to `attempt_timeout` (the override replaces the client's timeout config,
-/// so `base` keeps its connect timeout). Retries keep the SDK default of 3
-/// attempts, and the SDK signs inside each attempt, so a retry is re-signed.
-/// The bound ends when `send()` returns, which for `ConverseStream` is when
-/// the response headers arrive; the event stream after that is not bounded.
-/// Test: `super::attempt_timeout_tests::only_the_stream_operation_carries_the_attempt_bound`,
-/// `super::attempt_timeout_tests::stalled_stream_is_retried_with_fresh_signatures_then_times_out`,
-/// `super::attempt_timeout_tests::stalled_stream_attempt_is_retried_and_second_attempt_streams`,
-/// `super::attempt_timeout_tests::stalled_unary_call_has_no_attempt_bound`,
-/// `super::attempt_timeout_tests::open_stream_outlives_the_attempt_bound`.
-pub(crate) fn stream_attempt_override(
-    base: Option<&TimeoutConfig>,
-    attempt_timeout: Duration,
-) -> BedrockConfigBuilder {
-    let mut timeouts = TimeoutConfig::builder()
-        .operation_attempt_timeout(attempt_timeout)
-        .build();
-    if let Some(base) = base {
-        timeouts.take_defaults_from(base);
-    }
-    BedrockConfigBuilder::default().timeout_config(timeouts)
-}
+// #12677: the attempt policy is shared with `chat::bedrock_impl`, so it lives
+// in `crate::bedrock_attempt` and both clients call it.
+pub(crate) use crate::bedrock_attempt::{ATTEMPT_TIMEOUT, stream_attempt_override};
 
 /// Resolve the AWS region for the Bedrock client.
 ///

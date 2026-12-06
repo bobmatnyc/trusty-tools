@@ -55,9 +55,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 use trusty_common::console_metrics::{CONSOLE_METRICS_METHOD, ConsoleMetricsReport, parse_report};
 use trusty_common::stdio_mcp_client::StdioMcpClient;
+
+use crate::retry::{FailureEdge, warn_or_debug};
 
 #[cfg(test)]
 mod tests;
@@ -283,6 +285,8 @@ pub struct McpServiceHandle {
     /// The supervised client state plus backoff tracking, protected by an async
     /// mutex so the console and the poller task can share the same handle.
     pub(super) state: Arc<Mutex<(Option<HandleState>, SpawnBackoff)>>,
+    /// #12849: whether calls are in a failing run, so each run warns once.
+    pub(super) failing: FailureEdge,
 }
 
 impl McpServiceHandle {
@@ -297,7 +301,13 @@ impl McpServiceHandle {
             binary: binary.into(),
             args,
             state: Arc::new(Mutex::new((None, SpawnBackoff::new()))),
+            failing: FailureEdge::default(),
         }
+    }
+
+    /// The binary this handle supervises, for log fields.
+    pub fn binary(&self) -> &str {
+        &self.binary
     }
 
     /// The binary and args this handle spawns — test helper (#9979).
@@ -647,7 +657,8 @@ impl McpServiceHandle {
             // the window, fall through to the Degraded arm below which returns the
             // Degraded error so callers (and the UI) keep showing the hint.
             if matches!(state_opt, Some(HandleState::Degraded)) && backoff.should_attempt() {
-                warn!(
+                // #12849: a scheduled retry, not a new failure.
+                debug!(
                     binary = %self.binary,
                     "McpServiceHandle: Degraded handle backoff window elapsed — \
                      re-probing to attempt self-heal"
@@ -669,7 +680,8 @@ impl McpServiceHandle {
                         let next_in = backoff
                             .next_attempt
                             .saturating_duration_since(Instant::now());
-                        warn!(
+                        // #12849: every skip repeats the failure already logged.
+                        debug!(
                             binary = %self.binary,
                             failure_count = backoff.failure_count,
                             next_attempt_secs = ?next_in,
@@ -694,7 +706,8 @@ impl McpServiceHandle {
                                 Ok(info) => info,
                                 Err(e) => {
                                     backoff.record_failure();
-                                    warn!(
+                                    warn_or_debug!(
+                                        self.failing.fail(),
                                         binary = %self.binary,
                                         failure_count = backoff.failure_count,
                                         error = %e,
@@ -714,7 +727,8 @@ impl McpServiceHandle {
                         }
                         Err(e) => {
                             backoff.record_failure();
-                            warn!(
+                            warn_or_debug!(
+                                self.failing.fail(),
                                 binary = %self.binary,
                                 failure_count = backoff.failure_count,
                                 next_attempt_secs = ?backoff.next_attempt.saturating_duration_since(Instant::now()),
@@ -767,7 +781,8 @@ impl McpServiceHandle {
                         // triggered, so the UI shows the degraded badge for at
                         // least one full poll cycle.
                         backoff.record_failure();
-                        warn!(
+                        warn_or_debug!(
+                            self.failing.fail(),
                             binary = %self.binary,
                             failure_count = backoff.failure_count,
                             next_attempt_secs = ?backoff.next_attempt.saturating_duration_since(Instant::now()),
@@ -789,7 +804,8 @@ impl McpServiceHandle {
                     // tools/list failure is treated as a spawn failure so the
                     // backoff gate applies on the next attempt.
                     backoff.record_failure();
-                    warn!(
+                    warn_or_debug!(
+                        self.failing.fail(),
                         binary = %self.binary,
                         failure_count = backoff.failure_count,
                         error = %e,
@@ -827,6 +843,9 @@ impl McpServiceHandle {
         let mut guard = self.state.lock().await;
         let (_state_opt, backoff) = &mut *guard;
         backoff.reset();
+        if self.failing.recover() {
+            info!(binary = %self.binary, "McpServiceHandle: tool calls recovered");
+        }
     }
 
     /// Record a failed `call_tool` invocation: increment backoff and reset
@@ -865,7 +884,9 @@ impl McpServiceHandle {
         let (state_opt, backoff) = &mut *guard;
         backoff.record_failure();
         *state_opt = None;
-        warn!(
+        // #12849: WARN once per failing run; repeats are DEBUG.
+        warn_or_debug!(
+            self.failing.fail(),
             binary = %self.binary,
             failure_count = backoff.failure_count,
             next_attempt_secs = ?backoff.next_attempt.saturating_duration_since(Instant::now()),

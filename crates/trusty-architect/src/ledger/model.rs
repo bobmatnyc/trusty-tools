@@ -190,8 +190,9 @@ status_enum!(/// A goal's lifecycle.
     GoalStatus { Active = "active", Done = "done", Parked = "parked" });
 status_enum!(/// A D or A item's lifecycle.
     ItemStatus { Open = "open", Answered = "answered", Done = "done" });
+// #12704: `parked` (#11101) is set aside: outside the WIP cap, not done.
 status_enum!(/// A task's lifecycle (#10062 gap G3: `running` is kept).
-    TaskStatus { Open = "open", Running = "running", Done = "done" });
+    TaskStatus { Open = "open", Running = "running", Done = "done", Parked = "parked" });
 status_enum!(/// D items are questions, A items actions (#10062 gap G4).
     ItemKind { Question = "question", Action = "action" });
 
@@ -463,10 +464,20 @@ impl State {
 
     /// Parses `state.json` text.
     ///
+    /// Why: serde's "unknown variant" error gives a line and column, not the
+    /// record, so an operator cannot find the bad status (#12704).
+    /// What: on a parse failure, a second pass over the JSON names the first
+    /// goal, item or task whose `status` no lifecycle enum accepts.
+    /// Test: `ledger_unknown_status_error_names_the_item`,
+    /// `ledger_task_parked_status_round_trips`.
+    ///
     /// # Errors
-    /// [`LedgerError::Json`] when the text is not the contract's shape.
+    /// [`LedgerError::Invalid`] naming the record id when a status is
+    /// unknown; [`LedgerError::Json`] for any other departure from the
+    /// contract's shape.
     pub fn from_json(text: &str) -> Result<Self, LedgerError> {
-        Ok(serde_json::from_str(text)?)
+        serde_json::from_str(text)
+            .map_err(|e| unknown_status(text, &e).unwrap_or(LedgerError::Json(e)))
     }
 
     /// `state.json` text: compact JSON and a newline, the prototype's form.
@@ -534,6 +545,26 @@ impl State {
         *slot = next;
         Ok(id)
     }
+}
+
+/// #12704: the first record whose `status` its lifecycle enum refuses, as
+/// [`LedgerError::Invalid`] naming the id; `None` when every status parses.
+fn unknown_status(text: &str, cause: &serde_json::Error) -> Option<LedgerError> {
+    let root: Value = serde_json::from_str(text).ok()?;
+    let known = |list: &str, s: &Value| match list {
+        "goals" => GoalStatus::deserialize(s).is_ok(),
+        "items" => ItemStatus::deserialize(s).is_ok(),
+        _ => TaskStatus::deserialize(s).is_ok(),
+    };
+    ["goals", "items", "tasks"].into_iter().find_map(|list| {
+        root.get(list)?.as_array()?.iter().find_map(|r| {
+            let status = r.get("status").filter(|s| !known(list, s))?;
+            let id = r.get("id").and_then(Value::as_str).unwrap_or("?");
+            Some(LedgerError::Invalid(format!(
+                "{list} record {id} has unknown status {status} ({cause})"
+            )))
+        })
+    })
 }
 
 impl ArchiveLine {

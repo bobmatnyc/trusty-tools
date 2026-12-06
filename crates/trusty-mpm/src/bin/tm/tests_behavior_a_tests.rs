@@ -509,6 +509,18 @@ fn cli_parses_session_resume() {
     }
 }
 
+// #12715: the one command the stale-MCP-server notice names.
+#[test]
+fn cli_parses_session_restart_12715() {
+    let cli = Cli::try_parse_from(["trusty-mpm", "session", "restart", "tm-quiet-falcon"]).unwrap();
+    match cli.command.unwrap() {
+        Command::Session {
+            action: SessionAction::Restart { id_or_name },
+        } => assert_eq!(id_or_name, "tm-quiet-falcon"),
+        other => panic!("expected session restart, got {other:?}"),
+    }
+}
+
 #[test]
 fn cli_parses_session_run() {
     let cli = Cli::try_parse_from(["trusty-mpm", "session", "run", "abc-123", "help me"]).unwrap();

@@ -43,6 +43,8 @@ recorded from: `source` (an Architect freeze, checked by
 | `ctxwatch/golden.json` | ctx-watch | bundled `6ef3c3d5ad` |
 | `ilcron/golden.json` | il-cron | freeze `0fbbc81eed` (removals kept, see Cadence jobs) |
 | `ilarchive/golden.json` | il-archive | freeze `0fbbc81eed` |
+| `ilsync/golden.json` | il_dashboard_sync (not bundled) | freeze `57cb71a473` |
+| `metail/golden.json` | meta_il (not bundled) | freeze `57cb71a473` |
 | `hydrate/golden.json` | hydrate (not bundled) | freeze `0fbbc81eed` |
 | `bootstrap/golden.json` | init, doctor (not bundled), architect-start | freeze `0fbbc81eed`; bundled `6ef3c3d5ad` for architect-start, architect_config |
 | `secrets_client/dbro.json` | db-ro (not bundled) | freeze `0fbbc81eed` |
@@ -436,6 +438,57 @@ Departures from the Python:
   - `size-check` names the file and where its bytes are (`size_report`), and
     keeps the 8 KB default bar with a per-session `size_bar`; the bundled
     copy prints the session and size against `datg_store`'s bar (32 KB).
+
+## Dashboard sync (`ilsync`, `trusty-architect-il-jobs il-dashboard-sync`)
+
+The port of `il_dashboard_sync.py` (#12294 W3e-3): the one-way sync from
+the Architect's Intent Ledger to the dashboard items. In the script's order
+it pushes token actuals onto the IL, closes IL D/A items answered on the
+page, creates D/B items for open IL questions and actions and T items for
+open tasks, logs answered steering on its task, marks items done whose IL
+task closed, and syncs reminders, priorities, parking and the progress
+mirror (an overwritten hand edit is logged to `IL_SYNC_LOG`). `--pm-sweep`
+also mirrors open PM questions and actions; the PM ledgers are never
+written. A real run holds a lock keyed on the dashboard store. No poller
+or schedule runs it yet.
+
+```text
+trusty-architect-il-jobs il-dashboard-sync [--dry-run] [--il-project P] [--pm-sweep] [--pm-root R] [--tasks-db DB] [--root ROOT]
+```
+
+The owner name in steering entries is the config's `owner_name`, the PM
+root is `projects_root` and the skipped PM repos are the rig's
+`parked_projects`. `tests/ilsync_parity.rs` replays the frozen script's
+goldens, `tests/ilsync_ported.rs` and `tests/ilsync_e2e.rs` port its tests
+(the poller wiring test is not ported: the wiring is unchanged), and
+`tests/ilsync_fail_closed.rs` holds the departures.
+
+Departures from the Python:
+
+- A PM `log*.jsonl` that cannot be read fails that store and counts an
+  error. The script skips it, so every item in the store reads as old and
+  is mirrored.
+- A PM `show` that is not JSON is reported and counted; the script skips it
+  silently.
+- A config or rig that does not load, or no checkout, exits 1 before any
+  call.
+- Each child is bounded at 300 s (steering calls at 60 s, as the script's);
+  a child past its bound is a failed call.
+- The token push writes the IL in process (`task_reconcile` `push_at`), not
+  through a child.
+- `DATG_CMD` and `DASHBOARD_DB_CMD` default to the Rust ports.
+- An exception prints `<Class>: <message>`, exit 1, where the script prints
+  a traceback.
+
+## System-maintenance ledger (`metail`)
+
+The port of `meta_il.py` (#12294 W3e-3): `ensure`, `tasks` and `update` on
+the `sys` ledger at `local/meta/il`, one task per registry job with a
+`check` section under the goal `sys-G01`. The bytes of `state.json` are the
+script's. `tests/metail_parity.rs` replays the frozen script's goldens
+(`metail/golden.json`, freeze `57cb71a473`); `tests/metail_ported.rs` ports
+the ledger half of `test_meta_due.py`. Departures: the lock wait is bounded
+at 10 s (the script waits forever) and the clock is a parameter.
 
 ## Fleet report (`bootstrap::hydrate`, `trusty-architect-il-jobs hydrate`)
 

@@ -217,7 +217,9 @@ fn hold_blob(state: &State, generation: u64) -> Result<bool, ErrorKind> {
 
 /// [`KEYCHAIN_CALL_TIMEOUT`], cut to the request deadline when one is set
 /// (#11786), so unlock answers before the router gives up on it.
-fn keychain_wait() -> Duration {
+/// Test: `unlock_read_keeps_the_20s_cut_off_under_a_long_deadline`.
+// #12479: `pub(super)` so a server test pins the 20 s cut-off migrate dropped.
+pub(super) fn keychain_wait() -> Duration {
     deadline::remaining().map_or(KEYCHAIN_CALL_TIMEOUT, |left| {
         left.min(KEYCHAIN_CALL_TIMEOUT)
     })

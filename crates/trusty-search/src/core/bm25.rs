@@ -188,6 +188,36 @@ impl Bm25Truncation {
     }
 }
 
+/// The variable that raises the BM25 corpus cap, named in every load warning.
+pub const CORPUS_CAP_ENV: &str = "TRUSTY_BM25_CORPUS_CAP";
+
+/// Warn that one load of `index_id` left chunks out of the BM25 lane.
+///
+/// Why: #12809 — the shared core's cap warning fires once per process, so the
+/// second and later indexes over the cap loaded silently, and the dropped
+/// chunks (the alphabetically last files) quietly lost their lexical match.
+/// What: when `dropped > 0`, one `warn` naming the index, the `load` path, the
+/// cap in force, the `total` chunks loaded, `dropped`, and [`CORPUS_CAP_ENV`].
+/// Silent when nothing was dropped. Callers call it once per load.
+/// Test: `warm_boot_and_rehydrate_each_warn_on_bm25_truncation`,
+/// `a_load_under_the_bm25_cap_does_not_warn`.
+pub fn warn_load_truncation(index_id: &str, load: &str, total: usize, dropped: usize) {
+    if dropped == 0 {
+        return;
+    }
+    let cap = CodeBm25Index::corpus_cap();
+    tracing::warn!(
+        index_id,
+        load,
+        cap,
+        total,
+        dropped,
+        "index '{index_id}': BM25 corpus cap {cap} reached during {load} — {dropped} of \
+         {total} chunks are not lexically searchable; raise {CORPUS_CAP_ENV} to include \
+         them (#12809)"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Bm25Truncation, CodeBm25Index};

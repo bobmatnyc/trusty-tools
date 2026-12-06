@@ -1,6 +1,6 @@
 {
   "export_manifest": "scripts/architect_export_manifest.txt",
-  "export_manifest_sha256": "eae2ad62fecffa15bc22793d6fcce62ac9fb0ae08a14822d48502c5048fc03fc",
+  "export_manifest_sha256": "b6b7d9f1a2af4a989b3dc8fdeb82585af8949ba945a4813a5b66b13cb3abd935",
   "files": {
     "agents/drift-guard.md": "a1dc95370f2ba7c5a0dd22e505556b701c6f331a51c4e2e95fe0ee45cf40b9a6",
     "agents/event-extractor.md": "474a1373fa089e151d239f4f43c6aeb32cbdab362b985ca4db16ef59998ced2a",
@@ -36,7 +36,7 @@
     "scripts/ctx-watch.py": "5a8899415f24d9769a626bcc7be984ea19ed9c779b0b792adb4bdef454c82215",
     "scripts/ctx_bar.py": "4e59bf70569936eaca3b4ebbd1d2cac799ff2fd9d309c1d2d2d5912ac567ca2f",
     "scripts/dashboard-db.py": "dff38bb90eaaa341d1a5e8b10c76eaf285e8f4c913ab77c87ca5e60456443371",
-    "scripts/dashboard-serve.py": "9033a534823c9e983fd3e1c70c797fba444daa7fcd785ebbaed65b285ff7b352",
+    "scripts/dashboard-serve.py": "5386a5e0b04eeb13edad45a7190768d5332705061a45781457005569cc7cf8fe",
     "scripts/dashboard_agentmeta.py": "4ea6a583ca7a852a2962ec717e59dd653cd8bed259d5573edf449eb5ce9458e9",
     "scripts/dashboard_archctx.py": "a0671fd9ffe327462d6da12836a7c2d30554c27a8ff081ee218afcb2fae6807e",
     "scripts/dashboard_attach.py": "6182265ac53cd527377f3fb726d211d998dabd51584b6f75926c63822afed477",

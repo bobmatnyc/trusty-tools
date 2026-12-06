@@ -1,0 +1,2 @@
+Fixed
+- When `~/.trusty-tools/trusty-mpm/config.yaml` has an `archive:` section, the prompt-log retention prune deletes a file past retention only when `.archive-ledger.jsonl` in the prompt-log directory has a line naming that file with the sha256 of its current bytes. A missing, unreadable, malformed or mismatched ledger keeps the file, and a warning says so at most once a day. Without an `archive:` section the age-based prune is unchanged; a config that exists but cannot be read or parsed counts as having one (#12739).

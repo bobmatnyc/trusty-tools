@@ -218,19 +218,28 @@ pub(crate) fn build(st: &HarnessState, inp: &Input<'_>) -> Result<PyValue, Strin
     {
         dir_owner.push((a.clone(), "tm-architect".into()));
     }
-    let (doc_rows, sends) = if have_dir && !inp.fast {
+    let doc_rows = if have_dir && !inp.fast {
         let scan = DocScan {
             dir_owner: &dir_owner,
             roots: inp.roots,
             architect_dir: arch_dir.as_deref(),
             names: &names,
         };
-        let mut ds = st.docs.lock().unwrap_or_else(|p| p.into_inner());
-        ds.collect(inp.projects_dir, &scan, now)
+        // #12718: skip the scan while another build still holds it, rather
+        // than queue behind it.
+        match st.docs.try_lock() {
+            Ok(mut ds) => Some(ds.collect(inp.projects_dir, &scan, now)),
+            Err(std::sync::TryLockError::Poisoned(p)) => {
+                Some(p.into_inner().collect(inp.projects_dir, &scan, now))
+            }
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
     } else {
-        (Vec::new(), Vec::new())
+        Some((Vec::new(), Vec::new()))
     };
-    let docs_src = if inp.fast {
+    let scanned = doc_rows.is_some();
+    let (doc_rows, sends) = doc_rows.unwrap_or_default();
+    let docs_src = if inp.fast || !scanned {
         "pending"
     } else if !doc_rows.is_empty() {
         "ok"

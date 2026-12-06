@@ -361,11 +361,12 @@ fn apply_update(st: &mut State, u: &UpdateOp) -> Result<Vec<BatchEvent>, LedgerE
 }
 
 fn set_status(found: &mut Found<'_>, status: &str) -> Result<(), LedgerError> {
-    let parse = |letter: &str, allowed: [&str; 3]| {
+    // Python's tuple repr, `datg_ops.py` `apply_update`.
+    let parse = |letter: &str, allowed: &[&str]| {
         allowed.contains(&status).then_some(()).ok_or_else(|| {
             bad(format!(
-                "status for {letter} must be one of ('{}', '{}', '{}')",
-                allowed[0], allowed[1], allowed[2]
+                "status for {letter} must be one of ('{}')",
+                allowed.join("', '")
             ))
         })
     };
@@ -377,17 +378,18 @@ fn set_status(found: &mut Found<'_>, status: &str) -> Result<(), LedgerError> {
     let value = serde_json::Value::String(status.to_owned());
     match found {
         Found::Goal(g) => {
-            parse("G", ["active", "done", "parked"])?;
+            parse("G", &["active", "done", "parked"])?;
             g.status = serde_json::from_value(value)?;
             return Ok(());
         }
         Found::Item(i) => {
             parse(
                 &i.id[i.id.len() - 3..i.id.len() - 2],
-                ["open", "answered", "done"],
+                &["open", "answered", "done"],
             )?;
         }
-        Found::Task(_) => parse("T", ["open", "running", "done"])?,
+        // #12704: `parked` sets a task aside, as `datg_store.py` STATUS allows.
+        Found::Task(_) => parse("T", &["open", "running", "done", "parked"])?,
     }
     if status == "done" && outcome_missing {
         return Err(bad("done needs a verified one-line outcome"));

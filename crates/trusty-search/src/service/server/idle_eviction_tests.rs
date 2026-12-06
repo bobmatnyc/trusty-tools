@@ -201,3 +201,141 @@ async fn run_idle_eviction_tick_spares_a_warm_pinned_index() {
         .expect("registered");
     assert!(h.indexer.read().await.in_memory_chunk_count().await > 0);
 }
+
+/// Set or remove env vars for one test, restoring the prior values on drop.
+struct EnvOverride(Vec<(&'static str, Option<String>)>);
+
+impl EnvOverride {
+    fn apply(vars: &[(&'static str, Option<&str>)]) -> Self {
+        let mut prior = Vec::new();
+        for (key, value) in vars {
+            prior.push((*key, std::env::var(key).ok()));
+            // SAFETY: callers are #[serial_test::serial], so no other test
+            // reads or writes the environment concurrently.
+            unsafe {
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+        Self(prior)
+    }
+}
+
+impl Drop for EnvOverride {
+    fn drop(&mut self) {
+        for (key, value) in self.0.drain(..) {
+            // SAFETY: see `apply`.
+            unsafe {
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+}
+
+/// The #12108 bench corpora: `(index id, on-disk chunk count)`.
+const BENCH_CORPORA: [(&str, u64); 2] = [("bench-31k", 31_242), ("bench-204k", 204_168)];
+
+/// Register one corpus-backed index per bench corpus, each carrying that
+/// corpus's chunk-count rehydrate-cost estimate and idle for `idle`.
+async fn register_bench_indexes(state: &SearchAppState, dir: &std::path::Path, idle: Duration) {
+    for (id, chunk_count) in BENCH_CORPORA {
+        let handle = bare_corpus_handle(id, &dir.join(format!("{id}.redb")));
+        {
+            let mut idx = handle.indexer.write().await;
+            idx.index_files_batch(&[("src/a.rs".to_string(), "fn a() {}".to_string())])
+                .await
+                .expect("index");
+            idx.set_rehydrate_cost_ms_for_test(
+                crate::core::indexer::helpers::estimate_rehydrate_cost_ms(chunk_count),
+            );
+            idx.backdate_activity_for_test(idle);
+        }
+        state.registry.register(handle);
+    }
+}
+
+/// Resident chunk count of the registered index `id`.
+async fn resident_chunks(state: &SearchAppState, id: &str) -> usize {
+    let h = state
+        .registry
+        .get(&IndexId::new(id.to_string()))
+        .expect("registered");
+    let idx = h.indexer.read().await;
+    idx.in_memory_chunk_count().await
+}
+
+/// #12731: a set idle window evicts at the set time once cost scaling is off,
+/// and is scaled by rehydrate cost while the scale unit is unset.
+///
+/// Why: the #12108 bench set `TRUSTY_CHUNKS_IDLE_EVICT_SECS=60` and waited
+/// 305 s; the 204,168-chunk index never evicted, because its chunk-count cost
+/// estimate (20,416 ms) scaled the window to 60 × 21 = 1,260 s. That scaling
+/// is the documented design; `TRUSTY_REHYDRATE_COST_SCALE_UNIT_MS=0` is the
+/// flat-window setting.
+/// What: (1) scale unit `0`, both bench corpora idle 60 s: one tick evicts
+/// both. (2) scale unit unset: the 204k index's window is 1,260 s and it stays
+/// resident after 305 s idle.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn run_idle_eviction_tick_set_window_is_exact_only_with_scaling_off() {
+    // (1) Flat window: eviction fires at the set 60 s.
+    {
+        let _env = EnvOverride::apply(&[
+            ("TRUSTY_CHUNKS_IDLE_EVICT_SECS", Some("60")),
+            ("TRUSTY_REHYDRATE_COST_SCALE_UNIT_MS", Some("0")),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let state = SearchAppState::new(IndexRegistry::new());
+        register_bench_indexes(&state, dir.path(), Duration::from_secs(60)).await;
+
+        let base_secs = crate::core::indexer::idle_evict_secs();
+        assert_eq!(base_secs, 60, "precondition: the env window resolves");
+        let evicted = run_idle_eviction_tick(&Arc::new(state.clone()), base_secs).await;
+        assert!(evicted > 0, "the tick evicts");
+        for (id, chunk_count) in BENCH_CORPORA {
+            assert_eq!(
+                resident_chunks(&state, id).await,
+                0,
+                "{id} ({chunk_count} chunks) must evict after 60 s idle with scaling off"
+            );
+        }
+    }
+
+    // (2) Default scale unit: the 204k window is 1,260 s, so 305 s keeps it.
+    {
+        let _env = EnvOverride::apply(&[
+            ("TRUSTY_CHUNKS_IDLE_EVICT_SECS", Some("60")),
+            ("TRUSTY_REHYDRATE_COST_SCALE_UNIT_MS", None),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let state = SearchAppState::new(IndexRegistry::new());
+        register_bench_indexes(&state, dir.path(), Duration::from_secs(305)).await;
+
+        let large = state
+            .registry
+            .get(&IndexId::new("bench-204k".to_string()))
+            .expect("registered");
+        assert_eq!(
+            large.indexer.read().await.cost_scaled_idle_threshold(60),
+            Duration::from_secs(60 * (1 + 204_168 / 10 / 1_000)),
+            "the 204k window is base × (1 + chunks/10/1000) = 1,260 s"
+        );
+
+        run_idle_eviction_tick(&Arc::new(state.clone()), 60).await;
+        assert_eq!(
+            resident_chunks(&state, "bench-31k").await,
+            0,
+            "the 31k window (240 s) has passed at 305 s"
+        );
+        assert!(
+            resident_chunks(&state, "bench-204k").await > 0,
+            "the 204k window (1,260 s) has not passed at 305 s"
+        );
+    }
+}

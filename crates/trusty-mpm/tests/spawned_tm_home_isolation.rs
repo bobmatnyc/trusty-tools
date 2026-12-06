@@ -265,6 +265,9 @@ const RAW_BIN_BUDGET: &[(&str, usize)] = &[
     // #8980: a SessionEnd stales only for the `claude` above `tm hook`, so a
     // fake `claude` shell runs `tm` by path; the isolation goes on it.
     ("tests/tm_hook_session_end_8980.rs", 1),
+    // #12715: the MCP launch record is keyed by the `claude` above `tm hook`,
+    // so a fake `claude` shell runs `tm` by path; the isolation goes on it.
+    ("tests/tm_hook_mcp_drift_12715.rs", 1),
     // #9621: the `#[ignore]`d Keychain proof needs a fake `claude` above
     // `tm secrets exec`, so that shell runs `tm` by path; the isolation goes
     // on the shell.

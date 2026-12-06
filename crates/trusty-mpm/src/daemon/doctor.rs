@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 // #7685: `CheckStatus`/`DoctorCheck` moved out with the sidecar probes — this
 // file registers checks other modules construct, and no longer builds one.
 use crate::core::doctor::DoctorReport;
-use crate::core::doctor_bounded::{blocking_within, bounded};
+use crate::core::doctor_bounded::{blocking_within, bounded, inline_rows, unknown_on_timeout};
 use crate::core::paths::FrameworkPaths;
 // #7259: doctor's claim set now carries liveness, produced in one place by
 // `SessionManager::workspace_claims`.
@@ -392,6 +392,9 @@ use doctor_oauth_token::check_oauth_token_config;
 use doctor_oauth_token::{build_oauth_token_check, managed_tier_login};
 #[path = "doctor_tmux_options.rs"]
 mod doctor_tmux_options;
+// #12689: the subprocess rows, bounded and joined.
+#[path = "doctor_subprocess_rows.rs"]
+mod doctor_subprocess_rows;
 use doctor_tmux_options::check_tmux_options;
 
 // #7685: the trusty-memory / trusty-search health probes and their retry,
@@ -585,87 +588,100 @@ pub(crate) async fn run_doctor_with_claims(
     // references and informational prose-mention hints carry different
     // severities, so `check_agent_skills` now returns two independent
     // checks from one scan rather than folding both into a single `Warn`.
-    let (agent_skills, agent_skills_prose_hints) = check_agent_skills(&workspace_paths);
+    // #12689: the inline rows share one git budget; see `inline_rows`.
+    let mut git_hung = false;
+    let (mut checks, style_at) = inline_rows(&mut git_hung, || {
+        let (agent_skills, agent_skills_prose_hints) = check_agent_skills(&workspace_paths);
 
-    let mut checks = vec![
-        check_instructions(project_dir),
-        check_agents(&paths, project_dir),
-        // #4451: `check_agents` proves the files exist; this proves the tier
-        // they land in is one a managed session's harness actually scans.
-        check_agent_reachability(&paths, project_dir),
-        // #4442: and this proves nothing OUTSIDE that tier outranks it — a
-        // project-tier copy of a bundled agent shadows the canonical deploy
-        // while every presence-only probe above stays green.
-        check_asset_tier(&paths, project_dir, &home),
-        // #6649: and this proves neither tier holds one asset NAME twice —
-        // `foo.md` beside `foo/`, or two case-variant stems. Ownership is not
-        // the question, so it is its own row rather than a fold into the two
-        // above. Report-only: tm cannot know which entry the operator meant.
-        check_asset_duplicates(&paths, project_dir),
-        // #8992: files in the shared deploy dir the current bundle dropped.
-        check_agent_orphans(&paths),
-        // #4467: and this proves the spawn does not silently lose the session's
-        // own transcript, which costs it all native --resume/--continue/rewind
-        // recovery. No `project_dir`/`paths` input — the invariant is a property
-        // of the spawn command itself, identical for every project.
-        check_transcript_saving(),
-        check_skills(skills_root),
-        check_skill_source(&paths),
-        // #4947: `check_skills` above counts deployed files; this proves every
-        // skill the framework's own roster declares deployable actually reached
-        // a tier the harness reads, parses there, and resolves under its own
-        // name — and warns when two tiers hold the same one.
-        check_skill_reachability(&paths, project_dir),
-        check_output_style(project_dir, &home),
-        check_output_style_staleness(project_dir, &home, &paths),
-        check_output_style_legacy_ids(project_dir, &home),
-        check_deployment_completeness(&workspace_paths),
-        check_skill_staleness(&paths, project_dir),
-        // #4605: and this proves the manifest that check consults actually
-        // covers the deployed skills — an untracked bundled skill is
-        // unreachable by every deploy and invisible to staleness.
-        check_skill_unmanaged(&paths, project_dir),
-        // #6586: and this reports the duplicates the ruling retired — a bundled
-        // skill still sitting in a project's own tier, which no deploy refreshes.
-        check_skill_project_tier(&paths, project_dir),
-        // #10184: git skill sources, their last sync and any clash.
-        check_skill_sources(&FrameworkPaths::default().root),
-        check_legacy_instruction_sources(&home),
-        // #4286: the five `.trusty-mpm/` override files are no longer read. A
-        // leftover file means the project's instructions stopped reaching the
-        // PM, so this Fails loudly and names the CLAUDE.md migration.
-        check_legacy_overrides(project_dir),
-        // #8453: a project asking for the supervisor profile without the
-        // operator's `[supervisor] projects` entry runs as a PM; say why.
-        check_session_profile(project_dir, &home),
-        // #9018: and whether the PM guard that profile is enforced by is on.
-        check_pm_guard(&home),
-        // #9091: a broken table refuses clones and fails spawns closed.
-        check_org_accounts(&home),
-        // #10037: a plaintext gh token #8914 left in a tm account dir.
-        check_gh_account_dir_tokens(&FrameworkPaths::default().root),
-        // #7616: states whether the instruction fold is saving anything for this
-        // project, so a daemon-log line stops being the only evidence.
-        check_instruction_fold(project_dir),
-        // #7867: and this one states what the 💸 segment itself measures — the
-        // `compress` and `divert` rows on the ledger it folds. The row above
-        // answers a different question that used to share the word
-        // "compression".
-        check_tool_output_compression(&paths.root),
-        // #11033: compress rows per day, warns on a drop vs the 14-day median.
-        check_compress_rows(&paths.root),
-        // #7617: and this one reports whether the 💸 segment can render AT ALL —
-        // the `statusLine` entry in each tier, whether the ledger and the
-        // per-session record store are readable, and whether the render rule
-        // produces a figure. `tool_output_compression` above answers whether
-        // there is anything to show; this answers whether it could be shown.
-        check_statusline(&paths.root),
-        agent_skills,
-        agent_skills_prose_hints,
-    ];
+        let mut checks = vec![
+            check_instructions(project_dir),
+            check_agents(&paths, project_dir),
+            // #4451: `check_agents` proves the files exist; this proves the tier
+            // they land in is one a managed session's harness actually scans.
+            check_agent_reachability(&paths, project_dir),
+            // #4442: and this proves nothing OUTSIDE that tier outranks it — a
+            // project-tier copy of a bundled agent shadows the canonical deploy
+            // while every presence-only probe above stays green.
+            check_asset_tier(&paths, project_dir, &home),
+            // #6649: and this proves neither tier holds one asset NAME twice —
+            // `foo.md` beside `foo/`, or two case-variant stems. Ownership is not
+            // the question, so it is its own row rather than a fold into the two
+            // above. Report-only: tm cannot know which entry the operator meant.
+            check_asset_duplicates(&paths, project_dir),
+            // #8992: files in the shared deploy dir the current bundle dropped.
+            check_agent_orphans(&paths),
+            // #4467: and this proves the spawn does not silently lose the session's
+            // own transcript, which costs it all native --resume/--continue/rewind
+            // recovery. No `project_dir`/`paths` input — the invariant is a property
+            // of the spawn command itself, identical for every project.
+            check_transcript_saving(),
+            check_skills(skills_root),
+            check_skill_source(&paths),
+            // #4947: `check_skills` above counts deployed files; this proves every
+            // skill the framework's own roster declares deployable actually reached
+            // a tier the harness reads, parses there, and resolves under its own
+            // name — and warns when two tiers hold the same one.
+            check_skill_reachability(&paths, project_dir),
+        ];
+        // #12689: the three output-style rows run `git` through `harness_root` with
+        // no bound; they join below and are spliced back in at this index.
+        let style_at = checks.len();
+        checks.extend([
+            // #12689: its `harness_root` probe is bounded; a timeout is Unknown.
+            unknown_on_timeout("deployment", || {
+                check_deployment_completeness(&workspace_paths)
+            }),
+            check_skill_staleness(&paths, project_dir),
+            // #4605: and this proves the manifest that check consults actually
+            // covers the deployed skills — an untracked bundled skill is
+            // unreachable by every deploy and invisible to staleness.
+            check_skill_unmanaged(&paths, project_dir),
+            // #6586: and this reports the duplicates the ruling retired — a bundled
+            // skill still sitting in a project's own tier, which no deploy refreshes.
+            check_skill_project_tier(&paths, project_dir),
+            // #10184: git skill sources, their last sync and any clash.
+            check_skill_sources(&FrameworkPaths::default().root),
+            check_legacy_instruction_sources(&home),
+            // #4286: the five `.trusty-mpm/` override files are no longer read. A
+            // leftover file means the project's instructions stopped reaching the
+            // PM, so this Fails loudly and names the CLAUDE.md migration.
+            check_legacy_overrides(project_dir),
+            // #8453: a project asking for the supervisor profile without the
+            // operator's `[supervisor] projects` entry runs as a PM; say why.
+            check_session_profile(project_dir, &home),
+            // #9018: and whether the PM guard that profile is enforced by is on.
+            check_pm_guard(&home),
+            // #9091: a broken table refuses clones and fails spawns closed.
+            check_org_accounts(&home),
+            // #10037: a plaintext gh token #8914 left in a tm account dir.
+            check_gh_account_dir_tokens(&FrameworkPaths::default().root),
+            // #7616: states whether the instruction fold is saving anything for this
+            // project, so a daemon-log line stops being the only evidence.
+            check_instruction_fold(project_dir),
+            // #7867: and this one states what the 💸 segment itself measures — the
+            // `compress` and `divert` rows on the ledger it folds. The row above
+            // answers a different question that used to share the word
+            // "compression".
+            check_tool_output_compression(&paths.root),
+            // #11033: compress rows per day, warns on a drop vs the 14-day median.
+            check_compress_rows(&paths.root),
+            // #7617: and this one reports whether the 💸 segment can render AT ALL —
+            // the `statusLine` entry in each tier, whether the ledger and the
+            // per-session record store are readable, and whether the render rule
+            // produces a figure. `tool_output_compression` above answers whether
+            // there is anything to show; this answers whether it could be shown.
+            check_statusline(&paths.root),
+            agent_skills,
+            agent_skills_prose_hints,
+        ]);
+        (checks, style_at)
+    });
     // #12403: the slow rows run concurrently and each is bounded; awaited one
     // after another they cost about 35 s. Each result is pushed below in the
     // order it always printed.
+    // #12689: the synchronous subprocess rows, each bounded, join below.
+    let subprocess =
+        doctor_subprocess_rows::subprocess_rows(project_dir, repos_root, &home, &paths);
     let (project, paths, egress_home) = (
         project_dir.map(Path::to_path_buf),
         active_workspace_paths.to_vec(),
@@ -692,6 +708,7 @@ pub(crate) async fn run_doctor_with_claims(
         egress_guard,
         startup_context,
         auto_memory,
+        subprocess,
     ) = tokio::join!(
         check_memory(&home),
         check_search(&home, project_dir),
@@ -710,219 +727,215 @@ pub(crate) async fn run_doctor_with_claims(
         blocking_within("egress_guard", egress),
         blocking_within("startup_context", startup),
         auto_memory_row(project_dir, &home),
+        subprocess,
     );
-    checks.push(memory);
-    checks.push(search);
-    // #5045: `check_search` above reports the daemon and the DERIVED id; this
-    // resolves the id `.mcp.json` actually pins, which is what every `search`
-    // call in the session sends.
-    checks.push(search_pin);
-    // #9169: the project map — this project's index, live duplicates, second
-    // checkouts, and whether the daemon can read the map at all.
-    checks.extend(search_project);
-    // #10535: beside the `search_project_*` rows, never replacing them.
-    checks.extend(search_index_health);
-    // #10042: the trusty-events bus socket — one UDS connect, never TCP.
-    checks.push(events);
-    checks.push(worktrees);
-    // #2919: `check_worktrees` above counts ORPHANS and has never reported a
-    // byte, so it read identically whether the worktree store held 4 GiB or the
-    // 1.1 TiB measured on 2026-07-21. This is the disk half.
-    checks.push(worktree_disk);
-    // #7497: and this is the mount the store sits ON — the number the
-    // `disk.max_usage_pct` gate reads before creating the next worktree.
-    checks.push(disk_usage);
-    // #8994: what the worktree ledger records — no git, no filesystem walk.
-    checks.push(doctor_worktree_registry::check_worktree_registry(&home));
-    // See #6868: the rows above measure what disk has ALREADY gone; this one
-    // reports the Rust build settings that decide the next cold build's cost,
-    // and prints the `CARGO_TARGET_DIR=… CARGO_BUILD_JOBS=…` line a PM pastes
-    // into an engineer brief. Skips silently on a non-Rust project. Read-only:
-    // `tm doctor --fix` creates the directory and seeds the `build:` section,
-    // and neither ever touches `~/.cargo/config.toml`.
-    // #12218: off the runtime thread, so the walk cannot stall other rows' timers.
-    checks.push(rust_build_env);
-    checks.push(doctor_sccache_socket::check_sccache_socket(&home));
-    // #3605: and this is the identity half — a live worktree keeps its files
-    // when the base clone behind it loses its git internals, so every git
-    // command there fails while both probes above stay green.
-    checks.push(check_base_clones(active_workspace_paths));
-    checks.push(gh_account);
-    // #7311: whether `rtk` is on PATH. `tm compress` falls back to a slower
-    // native compressor without it and says nothing, so an install that never
-    // pulled rtk in is otherwise indistinguishable from one that did. Advisory:
-    // the fallback keeps compression working, so this never Fails. rtk is a
-    // BINARY dependency — `rtk init` installs a competing PreToolUse hook and
-    // is never run.
-    checks.push(check_rtk());
-    // #12263: whether `trusty-summarizer`, which agents use to outline large
-    // files, is on PATH with its converter (#12470). Advisory: Warn with the
-    // install command when either is absent.
-    checks.push(check_summarizer());
-    // #12266: whether the scheduler the Architect's cutover runs is installed,
-    // and from this release. Advisory: Warn when absent, with the install
-    // command; the version probe runs off the async worker.
-    checks.push(architect_sched);
-    // #7097: whether the issues opened this week actually carry the milestone,
-    // project and component label the ticketing standard requires. Advisory —
-    // Warn at worst, and UNDETERMINED (never Ok) when `gh` could not answer,
-    // since an audit that did not run has not found the tickets clean.
-    checks.push(issue_audit);
-    checks.push(check_oauth_token_config());
-    // #8236: the row above asks whether a credential is CONFIGURED; this asks
-    // whether one is sitting in plaintext in a user-readable LaunchAgent plist.
-    // Read-only and key-only — it never prints a credential value.
-    // `tm doctor --fix` removes the entries.
-    checks.push(crate::daemon::doctor_launchd_secrets::check_launchd_plist_secrets(&home));
-    // #10041: and the managed `.claude.json` — a credential in an MCP env
-    // block, or a file (or backup) readable beyond its owner.
-    checks.push(
-        crate::daemon::doctor_claude_json_secrets::check_claude_json_secrets(
-            crate::core::trusty_tools_config::managed_claude_config_dir().as_deref(),
-            // #11195: and the legacy `~/.trusty-mpm/claude-config` root's mode.
-            crate::daemon::doctor_claude_json_secrets::legacy_claude_config_dir().as_deref(),
-        ),
-    );
-    // #8236 item 8: and now the other half — once the value is OUT of the
-    // plist, can the daemon's own resolver still get it? Bounded, so this row
-    // cannot hang on a Keychain approval dialog either.
-    // #8236: `spawn_blocking`, because each provider can park on the store's
-    // 3 s bound and this runs on a tokio worker serving `GET /api/v1/doctor`.
-    checks.push(credential_reach);
-    // #7262: the third check names each hook/statusLine command whose binary
-    // lives in a Cargo build tree, which the file-counting check above cannot.
-    // #12077 part 4c: the #7490 `hooks_missing_tm_group` row is retired — a
-    // project file owes tm no hook group.
-    let (contamination, foreign_conflict, build_tree_binary) =
-        check_hooks_hygiene(project_dir, active_workspace_paths);
-    checks.extend([contamination, foreign_conflict, build_tree_binary]);
-    // #8454: and whether those files still register the egress guard.
-    checks.push(egress_guard);
-    // Issue #2997: surface whether managed panes disclaim TCC responsibility so
-    // the "trusty-mpm/tmux would like to access data…" prompt class is
-    // diagnosable rather than silent. Synchronous + instantaneous (no log scan).
-    checks.push(check_tcc_taint());
-    // Issue #3427: warn when a harness-scaffolding path is BOTH tracked in
-    // git and regenerated locally by tm — the precondition for a
-    // `git merge --ff-only` "would be overwritten" collision. Warn-only;
-    // never auto-modifies the git index.
-    checks.push(check_scaffold_tracking(project_dir));
-    // Issue #2867: the push guard installs on the CLONE path only, so a base
-    // clone that predates it is silently unprotected. Warn-only, naming the
-    // `tm repair push-guard` retrofit; doctor never writes into a repository.
-    checks.push(check_push_guard(project_dir));
-    // Issue #7171: an un-pinned base clone above the worktree threshold, and
-    // more than one live `git maintenance run` process — the detection half
-    // of the maintenance-storm fix (`trusty_common::git` and
-    // `core::git_maintenance` are the prevention half). Both read-only.
-    checks.push(check_maintenance_config(repos_root));
-    checks.push(check_live_maintenance_processes());
-    // #7965: each background sweep's kill switch, whether a pass is in flight,
-    // and how long the last one took — so an operator can SEE a sweep overrunning
-    // instead of inferring it from request latency.
-    // #8059: read from the framework root, not this process's memory — doctor
-    // runs daemonless, so the sweeps' own atomics are never set here.
-    checks.push(
-        crate::daemon::services::sweep_status::check_background_sweeps(
+    checks.splice(style_at..style_at, subprocess.output_style);
+    inline_rows(&mut git_hung, || {
+        checks.push(memory);
+        checks.push(search);
+        // #5045: `check_search` above reports the daemon and the DERIVED id; this
+        // resolves the id `.mcp.json` actually pins, which is what every `search`
+        // call in the session sends.
+        checks.push(search_pin);
+        // #9169: the project map — this project's index, live duplicates, second
+        // checkouts, and whether the daemon can read the map at all.
+        checks.extend(search_project);
+        // #10535: beside the `search_project_*` rows, never replacing them.
+        checks.extend(search_index_health);
+        // #10042: the trusty-events bus socket — one UDS connect, never TCP.
+        checks.push(events);
+        checks.push(worktrees);
+        // #2919: `check_worktrees` above counts ORPHANS and has never reported a
+        // byte, so it read identically whether the worktree store held 4 GiB or the
+        // 1.1 TiB measured on 2026-07-21. This is the disk half.
+        checks.push(worktree_disk);
+        // #7497: and this is the mount the store sits ON — the number the
+        // `disk.max_usage_pct` gate reads before creating the next worktree.
+        checks.push(disk_usage);
+        // #8994: what the worktree ledger records — no git, no filesystem walk.
+        checks.push(doctor_worktree_registry::check_worktree_registry(&home));
+        // See #6868: the rows above measure what disk has ALREADY gone; this one
+        // reports the Rust build settings that decide the next cold build's cost,
+        // and prints the `CARGO_TARGET_DIR=… CARGO_BUILD_JOBS=…` line a PM pastes
+        // into an engineer brief. Skips silently on a non-Rust project. Read-only:
+        // `tm doctor --fix` creates the directory and seeds the `build:` section,
+        // and neither ever touches `~/.cargo/config.toml`.
+        // #12218: off the runtime thread, so the walk cannot stall other rows' timers.
+        checks.push(rust_build_env);
+        checks.push(doctor_sccache_socket::check_sccache_socket(&home));
+        // #3605: and this is the identity half — a live worktree keeps its files
+        // when the base clone behind it loses its git internals, so every git
+        // command there fails while both probes above stay green.
+        checks.push(check_base_clones(active_workspace_paths));
+        checks.push(gh_account);
+        // #7311: whether `rtk` is on PATH. `tm compress` falls back to a slower
+        // native compressor without it and says nothing, so an install that never
+        // pulled rtk in is otherwise indistinguishable from one that did. Advisory:
+        // the fallback keeps compression working, so this never Fails. rtk is a
+        // BINARY dependency — `rtk init` installs a competing PreToolUse hook and
+        // is never run.
+        checks.push(check_rtk());
+        // #12263: whether `trusty-summarizer`, which agents use to outline large
+        // files, is on PATH with its converter (#12470). Advisory: Warn with the
+        // install command when either is absent.
+        checks.push(check_summarizer());
+        // #12266: whether the scheduler the Architect's cutover runs is installed,
+        // and from this release. Advisory: Warn when absent, with the install
+        // command; the version probe runs off the async worker.
+        checks.push(architect_sched);
+        // #7097: whether the issues opened this week actually carry the milestone,
+        // project and component label the ticketing standard requires. Advisory —
+        // Warn at worst, and UNDETERMINED (never Ok) when `gh` could not answer,
+        // since an audit that did not run has not found the tickets clean.
+        checks.push(issue_audit);
+        checks.push(check_oauth_token_config());
+        // #8236: the row above asks whether a credential is CONFIGURED; this asks
+        // whether one is sitting in plaintext in a user-readable LaunchAgent plist.
+        // Read-only and key-only — it never prints a credential value.
+        // `tm doctor --fix` removes the entries.
+        checks.push(crate::daemon::doctor_launchd_secrets::check_launchd_plist_secrets(&home));
+        // #10041: and the managed `.claude.json` — a credential in an MCP env
+        // block, or a file (or backup) readable beyond its owner.
+        checks.push(
+            crate::daemon::doctor_claude_json_secrets::check_claude_json_secrets(
+                crate::core::trusty_tools_config::managed_claude_config_dir().as_deref(),
+                // #11195: and the legacy `~/.trusty-mpm/claude-config` root's mode.
+                crate::daemon::doctor_claude_json_secrets::legacy_claude_config_dir().as_deref(),
+            ),
+        );
+        // #8236 item 8: and now the other half — once the value is OUT of the
+        // plist, can the daemon's own resolver still get it? Bounded, so this row
+        // cannot hang on a Keychain approval dialog either.
+        // #8236: `spawn_blocking`, because each provider can park on the store's
+        // 3 s bound and this runs on a tokio worker serving `GET /api/v1/doctor`.
+        checks.push(credential_reach);
+        // #7262: the third check names each hook/statusLine command whose binary
+        // lives in a Cargo build tree, which the file-counting check above cannot.
+        // #12077 part 4c: the #7490 `hooks_missing_tm_group` row is retired — a
+        // project file owes tm no hook group.
+        let (contamination, foreign_conflict, build_tree_binary) =
+            check_hooks_hygiene(project_dir, active_workspace_paths);
+        checks.extend([contamination, foreign_conflict, build_tree_binary]);
+        // #8454: and whether those files still register the egress guard.
+        checks.push(egress_guard);
+        // Issue #2997: surface whether managed panes disclaim TCC responsibility so
+        // the "trusty-mpm/tmux would like to access data…" prompt class is
+        // diagnosable rather than silent. Synchronous + instantaneous (no log scan).
+        checks.push(check_tcc_taint());
+        // Issue #3427: warn when a harness-scaffolding path is BOTH tracked in
+        // git and regenerated locally by tm — the precondition for a
+        // `git merge --ff-only` "would be overwritten" collision. Warn-only;
+        // never auto-modifies the git index.
+        checks.push(subprocess.scaffold_tracking);
+        // Issue #2867: the push guard installs on the CLONE path only, so a base
+        // clone that predates it is silently unprotected. Warn-only, naming the
+        // `tm repair push-guard` retrofit; doctor never writes into a repository.
+        // #12689: bounded in `doctor_subprocess_rows`; a timeout is Unknown.
+        checks.push(subprocess.push_guard);
+        // Issue #7171: an un-pinned base clone above the worktree threshold, and
+        // more than one live `git maintenance run` process — the detection half
+        // of the maintenance-storm fix (`trusty_common::git` and
+        // `core::git_maintenance` are the prevention half). Both read-only.
+        checks.push(subprocess.maintenance_config);
+        checks.push(subprocess.maintenance_processes);
+        // #7965: each background sweep's kill switch, whether a pass is in flight,
+        // and how long the last one took — so an operator can SEE a sweep overrunning
+        // instead of inferring it from request latency.
+        // #8059: read from the framework root, not this process's memory — doctor
+        // runs daemonless, so the sweeps' own atomics are never set here.
+        checks.push(
+            crate::daemon::services::sweep_status::check_background_sweeps(
+                &FrameworkPaths::default().root,
+            ),
+        );
+        // Issue #4033: where the RUNNING binary came from, and whether that source
+        // still exists. Reports UNKNOWN — never Ok — when provenance cannot be
+        // determined. Read-only; never installs, moves, or deletes.
+        checks.push(check_binary_provenance());
+        // #8482: and this is the half the row above cannot reach — the binary's
+        // own embedded skill assets against `origin/main`. Skips outside
+        // `bobmatnyc/trusty-tools`, where the comparison is meaningless; UNKNOWN,
+        // never Ok, whenever the source tree could not be read. Read-only: it
+        // never fetches, installs, or deploys.
+        checks.push(subprocess.bundled_asset_lag);
+        // #8378 PR-C: the runtime content source, pin and sha256 (ADR-0064).
+        checks.push(super::doctor_content::check_content(
+            project_dir,
+            trusty_common::content::default_cache_dir().as_deref(),
+        ));
+        // #8390: assets whose advisory `requires:` this binary does not satisfy.
+        // WARN at worst — the asset still deploys and runs (ADR-0064).
+        checks.push(super::doctor_content_requires::check_content_requires(
+            project_dir,
+            trusty_common::content::default_cache_dir().as_deref(),
+        ));
+        // Issue #5007: whether `sessions.json` still parses. A corrupt store blocks
+        // every write while `tm ls` keeps serving the daemon's in-memory copy, so
+        // without this probe the condition is invisible until someone attempts a
+        // mutation. Read-only; the repair is `tm repair session-store`.
+        checks.push(check_session_store(&FrameworkPaths::default().root));
+        // #8980: whether `session-claudes.json` is one the daemon trusts. An
+        // untrusted file seals the registry until the daemon restarts. Read-only.
+        checks.push(check_session_claudes(&FrameworkPaths::default().root));
+        // #6556: undelivered `SubagentStop` records waiting on disk, or a spool the
+        // hook cannot write into — the one branch where a stop is dropped outright
+        // and its delegation stays Running for six hours. Read-only.
+        checks.push(crate::core::stop_spool::check_stop_spool(
             &FrameworkPaths::default().root,
-        ),
-    );
-    // Issue #4033: where the RUNNING binary came from, and whether that source
-    // still exists. Reports UNKNOWN — never Ok — when provenance cannot be
-    // determined. Read-only; never installs, moves, or deletes.
-    checks.push(check_binary_provenance());
-    // #8482: and this is the half the row above cannot reach — the binary's
-    // own embedded skill assets against `origin/main`. Skips outside
-    // `bobmatnyc/trusty-tools`, where the comparison is meaningless; UNKNOWN,
-    // never Ok, whenever the source tree could not be read. Read-only: it
-    // never fetches, installs, or deploys.
-    checks.push(check_bundled_asset_lag(project_dir));
-    // #8378 PR-C: the runtime content source, pin and sha256 (ADR-0064).
-    checks.push(super::doctor_content::check_content(
-        project_dir,
-        trusty_common::content::default_cache_dir().as_deref(),
-    ));
-    // #8390: assets whose advisory `requires:` this binary does not satisfy.
-    // WARN at worst — the asset still deploys and runs (ADR-0064).
-    checks.push(super::doctor_content_requires::check_content_requires(
-        project_dir,
-        trusty_common::content::default_cache_dir().as_deref(),
-    ));
-    // Issue #5007: whether `sessions.json` still parses. A corrupt store blocks
-    // every write while `tm ls` keeps serving the daemon's in-memory copy, so
-    // without this probe the condition is invisible until someone attempts a
-    // mutation. Read-only; the repair is `tm repair session-store`.
-    checks.push(check_session_store(&FrameworkPaths::default().root));
-    // #8980: whether `session-claudes.json` is one the daemon trusts. An
-    // untrusted file seals the registry until the daemon restarts. Read-only.
-    checks.push(check_session_claudes(&FrameworkPaths::default().root));
-    // #6556: undelivered `SubagentStop` records waiting on disk, or a spool the
-    // hook cannot write into — the one branch where a stop is dropped outright
-    // and its delegation stays Running for six hours. Read-only.
-    checks.push(crate::core::stop_spool::check_stop_spool(
-        &FrameworkPaths::default().root,
-    ));
-    // A `.mcp.json` ABOVE the workspace is read by every session whose cwd is
-    // beneath it — including agent scratchpads under /tmp — and nothing else
-    // reports it. Read-only, and it names the provenance verdict per file so
-    // the operator can see which ones `--fix` will refuse to touch.
-    checks.push(check_stray_mcp_json(
-        &crate::core::mcp_provenance::default_framework_root(),
-        project_dir,
-        &home,
-    ));
-    // #7422: which shared MCP servers and installed plugins this project's
-    // sessions will NOT load, and where to opt each one back in. Informational
-    // — an excluded server is the designed outcome, never a fault.
-    checks.push(check_session_scope(
-        project_dir,
-        crate::core::trusty_tools_config::managed_claude_config_dir().as_deref(),
-    ));
-    // #6469: whether the live tmux server's globals still match tm's spec. Says
-    // nothing about panes already created — `history-limit` is captured at pane
-    // creation and cannot be grown in place.
-    checks.push(check_tmux_options());
-    // #8415: a tmux server inherits the launchd class of the job that started
-    // it; `Background` pinned every tm session to priority 4. Read-only.
-    checks.push(
-        super::doctor_launchd_process_type::check_launchd_process_type_in(
+        ));
+        // A `.mcp.json` ABOVE the workspace is read by every session whose cwd is
+        // beneath it — including agent scratchpads under /tmp — and nothing else
+        // reports it. Read-only, and it names the provenance verdict per file so
+        // the operator can see which ones `--fix` will refuse to touch.
+        checks.push(check_stray_mcp_json(
+            &crate::core::mcp_provenance::default_framework_root(),
+            project_dir,
+            &home,
+        ));
+        // #7422: which shared MCP servers and installed plugins this project's
+        // sessions will NOT load, and where to opt each one back in. Informational
+        // — an excluded server is the designed outcome, never a fault.
+        checks.push(check_session_scope(
+            project_dir,
+            crate::core::trusty_tools_config::managed_claude_config_dir().as_deref(),
+        ));
+        // #6469: whether the live tmux server's globals still match tm's spec. Says
+        // nothing about panes already created — `history-limit` is captured at pane
+        // creation and cannot be grown in place.
+        checks.push(subprocess.tmux_options);
+        // #8415: a tmux server inherits the launchd class of the job that started
+        // it; `Background` pinned every tm session to priority 4. Read-only.
+        checks.push(subprocess.launchd_process_type);
+        // #12267: a daemon plist still passing `--addr`. Read-only; `--fix` writes.
+        checks.push(super::doctor_launchd_addr_flag::check_launchd_addr_flag_in(
             &super::doctor_launchd_process_type::launch_agents_dir(&home),
-        ),
-    );
-    // #12267: a daemon plist still passing `--addr`. Read-only; `--fix` writes.
-    checks.push(super::doctor_launchd_addr_flag::check_launchd_addr_flag_in(
-        &super::doctor_launchd_process_type::launch_agents_dir(&home),
-    ));
-    checks.push(super::doctor_tmux_priority::check_tmux_priority());
-    // #8926: only trusty-console may listen on TCP (ADR-0032). Read-only.
-    checks.push(super::doctor_tcp_listeners::check_tcp_listeners());
-    // #6529: every tmux pane holds a pseudo-terminal and macOS caps the total,
-    // so a session leak becomes a bare ENXIO on the next spawn with nothing
-    // naming the cause. Read-only — it counts device nodes and reaps nothing.
-    checks.push(check_pty_headroom());
-    // #6535: whether the cloud log drain is on, where it points, and whether
-    // its last pass actually landed. Read-only — it never drains.
-    checks.push(check_log_drain(&FrameworkPaths::default().root, &home));
-    // #7424: this project's turn-1 startup context against its configured
-    // ceiling. Warn-only, and it opens no transcript — every reading was taken
-    // by the session that owned it, so the row cannot reach another project's
-    // session data. Declared in `daemon/mod.rs`; this file is AT the SLOC cap.
-    checks.push(startup_context);
-    // #7685: whether Claude Code's own auto memory is off for this project.
-    // trusty-memory is the memory here; read-only, `tm doctor --fix` writes.
-    checks.push(auto_memory);
-    // #7673: every `CLAUDE.md` ABOVE the project root, which Claude Code
-    // prepends to every session beneath it. No other row looks above the
-    // project. Read-only; `tm doctor --fix --yes` is the repair.
-    checks.push(check_ancestor_claude_md(
-        project_dir,
-        Some(home.as_path()),
-        crate::core::trusty_tools_config::managed_claude_config_dir().as_deref(),
-    ));
-    // #8988: a bad owner file never refuses a launch, so this row is the
-    // loud signal. Read-only.
-    checks.push(doctor_owner_config::check_owner_config(project_dir));
-
+        ));
+        checks.push(subprocess.tmux_priority);
+        // #8926: only trusty-console may listen on TCP (ADR-0032). Read-only.
+        checks.push(super::doctor_tcp_listeners::check_tcp_listeners());
+        // #6529: every tmux pane holds a pseudo-terminal and macOS caps the total,
+        // so a session leak becomes a bare ENXIO on the next spawn with nothing
+        // naming the cause. Read-only — it counts device nodes and reaps nothing.
+        checks.push(subprocess.pty_headroom);
+        // #6535: whether the cloud log drain is on, where it points, and whether
+        // its last pass actually landed. Read-only — it never drains.
+        checks.push(check_log_drain(&FrameworkPaths::default().root, &home));
+        // #7424: this project's turn-1 startup context against its configured
+        // ceiling. Warn-only, and it opens no transcript — every reading was taken
+        // by the session that owned it, so the row cannot reach another project's
+        // session data. Declared in `daemon/mod.rs`; this file is AT the SLOC cap.
+        checks.push(startup_context);
+        // #7685: whether Claude Code's own auto memory is off for this project.
+        // trusty-memory is the memory here; read-only, `tm doctor --fix` writes.
+        checks.push(auto_memory);
+        // #7673: every `CLAUDE.md` ABOVE the project root, which Claude Code
+        // prepends to every session beneath it. No other row looks above the
+        // project. Read-only; `tm doctor --fix --yes` is the repair.
+        checks.push(subprocess.ancestor_claude_md);
+        // #8988: a bad owner file never refuses a launch, so this row is the
+        // loud signal. Read-only.
+        checks.push(subprocess.owner_config);
+    });
     DoctorReport::from_checks(checks)
 }
 
@@ -1087,7 +1100,10 @@ async fn auto_memory_row(
     // #7685: the classified answer, so the row can say wedged versus unreachable.
     let memory = crate::core::memory_reachable::probe_memory_reachability().await;
     let config_dir = crate::core::trusty_tools_config::managed_claude_config_dir();
-    check_auto_memory(project_dir, home, config_dir.as_deref(), &memory)
+    // #12689: its `harness_root` probe is bounded; a timeout is Unknown.
+    unknown_on_timeout("auto_memory", || {
+        check_auto_memory(project_dir, home, config_dir.as_deref(), &memory)
+    })
 }
 
 /// Test: `live_workspace_paths_drops_only_claims_a_probe_found_gone`.
@@ -1137,6 +1153,11 @@ fn is_managed_workspace(project_dir: &Path, active_workspace_paths: &[PathBuf]) 
 #[cfg(test)]
 #[path = "doctor_tests.rs"]
 mod tests;
+
+// #12689: the hermetic `run_doctor` environment, and the hung-subprocess test.
+#[cfg(test)]
+#[path = "doctor_hang_tests.rs"]
+pub(crate) mod hang_tests;
 
 // #9169: the project-map rows end to end through `run_doctor`.
 #[cfg(test)]
