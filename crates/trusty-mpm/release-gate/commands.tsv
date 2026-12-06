@@ -49,7 +49,7 @@ sessions attach	SANDBOX	$H	sessions attach nosuch	-	1	managed session nosuch not
 sessions decommission	SANDBOX	$H	sessions decommission nosuch	-	1	managed session nosuch not found	D: removes a workspace dir; negative case only
 sessions delete	SANDBOX	$H	sessions delete nosuch	-	1	invalid session id: nosuch	D: negative case
 sessions archive	SANDBOX	$H	sessions archive nosuch	-	1	`nosuch` is not a session id	D: moves a project dir to $H/.trusty-tools/archive; negative case
-sessions rename	SANDBOX	$H	sessions rename nosuch new	-	1	managed session 'nosuch' not found	D: negative case
+sessions rename	SANDBOX	$H	sessions rename nosuch new	-	1	not found (neither a managed nor a launched session)	D: negative case; #11090 legacy-session fallback
 sessions rebind	SANDBOX	$H	sessions rebind nosuch	-	1	managed session 'nosuch' not found	DT: negative case
 sessions catchup	SAFE	$H	sessions catchup --json	-	0	-	reads git status + fail-open trusty-memory socket (absent in temp HOME)
 sessions sync-assets	SANDBOX	$H	sessions sync-assets nosuch	-	1	managed session 'nosuch' not found	D: negative case
@@ -75,8 +75,8 @@ manager digest	SKIP	-	-	-	-	-	calls an inference provider (needs key, outward); 
 manager chat	SKIP	-	-	-	-	-	LLM turn, needs a provider key
 manager route	SKIP	-	-	-	-	-	advisory route via LLM (needs a provider key); not verified to have a no-LLM path
 events	SANDBOX	$H	events	-	0	-	D
-doctor	SANDBOX	$H	doctor	-	0	-	D: any FAIL row exits non-zero, so a clean HOME with no installed content fails; run after install; runs read-only `launchctl list`; `--network` row spawns gcloud, never use
-validate	SAFE	$H	validate --path $H/ws	-	1	deployment is INCOMPLETE	pinned 1: an empty workspace reports an INCOMPLETE deployment. local diff engine; an empty workspace likely reports drift (pin on calibration run)
+doctor	SANDBOX	$H	doctor	-	1	one or more doctor checks failed	pinned 1: #12475 an empty sandbox HOME has no installed content, so the agents, skills, skill_source and deployment rows are ❌ (and memory/search, no daemons); any FAIL row exits non-zero. runs read-only `launchctl list`; `--network` row spawns gcloud, never use
+validate	SAFE	$H	validate --path $H/ws	-	0	no gaps found	pinned 0: #12488 `tm validate` exits 0 when a project has no launch record yet (CHANGELOG 1.16.0 entry). local diff engine
 hooks clean	SAFE	$H/proj	hooks clean	-	0	-	edits only project .claude/settings*.json in cwd
 agent list	SAFE	$H	agent list --json	-	0	-	after install
 agent show	SAFE	$H	agent show engineer --json	-	0	-	after install; name from agent list
