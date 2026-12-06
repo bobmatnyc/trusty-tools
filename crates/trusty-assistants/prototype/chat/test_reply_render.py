@@ -66,7 +66,10 @@ global.document = { getElementById: (id) => (byId[id] = byId[id] || node("div"))
   createElement: (tag) => node(tag), createElementNS: (ns, tag) => node(tag), createTextNode: text };
 global.window = global;
 const copied = [];
-Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async (s) => { copied.push(s); } } }, configurable: true });
+let clipFail = false; // #12453 Part G: set to make both clipboard paths fail
+Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async (s) => {
+  if (clipFail) throw new Error("denied"); copied.push(s); } } }, configurable: true });
+document.body = node("body"); document.execCommand = () => !clipFail;
 global.isSecureContext = true;
 const sources = [];
 global.EventSource = function (url) { this.l = {}; sources.push(this); };
@@ -117,6 +120,10 @@ const out = {};
     const before = copied.length; if (copyBtn) { await copyBtn.onclick(); await tick(); } rec.copied = copied.slice(before);
     out.blocks.push(rec);
   }
+  // #12453 Part G: a copy whose clipboard write and fallback both fail must not report success.
+  const failBtn = found.length ? found[0].children[0].children.find((x) => /\brb-copy\b/.test(x.className)) : null;
+  if (failBtn) { clipFail = true; const before = copied.length; await failBtn.onclick(); clipFail = false;
+    out.failed_copy = { label: failBtn.textContent, copied: copied.length - before }; }
   // #12453 Part G: the same component takes a DOM body (Part F puts a form in it).
   if (typeof globalThis.__replyBlock === "function") {
     const form = node("form"); form.append(node("input"));
@@ -344,6 +351,37 @@ class ReplyBlockTests(unittest.TestCase):
 
     def test_a_reply_without_blocks_renders_as_before(self) -> None:
         self.assert_plain("git is a tool.\n\nLogs sit in /srv/example/app.log today.\n\n/srv/example is it?\n\nls")
+
+    def test_a_url_line_inside_a_paragraph_is_a_url_block_between_its_neighbours(self) -> None:
+        got = render("Read more here:\nhttps://example.com/status\nThen restart **it** now.")
+        kids = got["history"]
+        self.assertEqual([k["tag"] for k in kids], ["p", "div", "p"])
+        self.assertEqual(kids[0]["kids"], ["Read more here:"])
+        last = kids[2]["kids"]
+        self.assertEqual((last[0], last[1]["tag"], last[1]["kids"], last[2]), ("Then restart ", "strong", ["it"], " now."))
+        self.assertEqual([(b["label"], b["links"], b["copied"]) for b in got["blocks"]],
+                         [("link", ["https://example.com/status"], ["https://example.com/status"])])
+        self.assertEqual([k["tag"] for k in render("Read more here:\nhttps://example.com/status")["history"]], ["p", "div"])
+
+    def test_prose_that_starts_with_a_tool_name_stays_a_paragraph(self) -> None:
+        self.assert_plain("git history shows three authors on this file\n\ncurl is not installed on that host\n\n"
+                          "$ 5 million was the budget")
+
+    def test_real_commands_still_render_as_command_blocks(self) -> None:
+        cmds = ["git status", "cargo test -p trusty-assistants --no-fail-fast", "$ ls -la", "./run.sh",
+                "curl -fsS https://example.com/health"]
+        got = render("\n\n".join(cmds))
+        self.assertEqual([(b["label"], b["body_text"], b["copied"]) for b in got["blocks"]],
+                         [("command", c, [c]) for c in cmds])
+
+    def test_a_crlf_fence_copies_without_a_trailing_carriage_return(self) -> None:
+        crlf = render("```bash\r\nls -la\r\necho hi\r\n```")["blocks"]
+        lf = render("```bash\nls -la\necho hi\n```")["blocks"]
+        self.assertEqual([b["copied"] for b in crlf], [["ls -la\r\necho hi"]])
+        self.assertEqual([b["copied"] for b in lf], [["ls -la\necho hi"]])
+
+    def test_a_failed_clipboard_write_does_not_report_success(self) -> None:
+        self.assertEqual(self.got["failed_copy"], {"label": "copy failed", "copied": 0})
 
 
 if __name__ == "__main__":

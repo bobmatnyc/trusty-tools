@@ -341,8 +341,11 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   new-tab link; anything else stays literal text (DOM only, no HTML
   strings). A closed ```` ``` ```` fence is a code block labelled with its
   language (`[\w+-]{1,20}`, else `code`); a paragraph that is one absolute
-  path, one command line or one bare URL is a `path`, `command` or `link`
-  block (#12453). A block has a wrap toggle (off for code, on for the rest)
+  path or one command line is a `path` or `command` block, and any line
+  that is one bare URL is a `link` block, splitting its paragraph around it
+  (#12453). A command line starts with `$ ` and a command word, with `./`,
+  or with a tool name followed by one argument or by a flag, path, `=` or
+  `.` argument; a tool name followed by plain words stays prose. A block has a wrap toggle (off for code, on for the rest)
   and a copy button that puts the exact original string on the clipboard.
   An unclosed fence stays plain text. Under each answer: copy (browser
   clipboard, no request), branch, clip, then the time. The owner's message is a grey pill.

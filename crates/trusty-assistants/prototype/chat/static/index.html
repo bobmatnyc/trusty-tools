@@ -404,12 +404,25 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     bubble.rawText = raw;
     // #12453: closed ``` fences become code blocks; the prose between them splits into paragraphs as before.
     bubble.replaceChildren(...replyParts(raw).flatMap((part) => typeof part === "string"
-      ? part.split(/\n[ \t]*\n/).filter((p) => p.trim()).map(paragraph)
+      ? part.split(/\n[ \t]*\n/).filter((p) => p.trim()).flatMap(paragraph)
       : [replyBlock("code", LANG_RE.test(part.lang) ? part.lang : "code", part.body, { copy: part.body, wrap: false })]));
   }
+  // #12453: a one-line paragraph may be a block; in a longer one, each bare-URL line is a url block
+  // between paragraphs holding the lines before and after it.
   function paragraph(para) {
     const block = lineBlock(para.trim());
-    if (block) return block;
+    if (block) return [block];
+    const out = [];
+    let run = [];
+    const flush = () => { if (run.join("\n").trim()) out.push(textPara(run.join("\n"))); run = []; };
+    for (const line of para.split("\n")) {
+      const url = urlBlock(line.trim());
+      if (url) { flush(); out.push(url); } else run.push(line);
+    }
+    flush();
+    return out;
+  }
+  function textPara(para) {
     const p = el("p");
     // split with one capture group: odd entries are the **bold** runs
     para.split(/(\*\*[^*\n]+\*\*)/).forEach((part, i) => {
@@ -428,7 +441,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       let end = -1;
       for (let j = i + 1; open && j < lines.length; j++) if (FENCE_CLOSE.test(lines[j])) { end = j; break; }
       if (end < 0) { prose.push(lines[i]); continue; }
-      parts.push(prose.join("\n"), { lang: open[1].trim().split(/\s+/)[0], body: lines.slice(i + 1, end).join("\n") });
+      // #12453: a CRLF reply leaves "\r" on the line before the closing fence; it is a line ending, not content.
+      const body = lines.slice(i + 1, end).join("\n").replace(/\r$/, "");
+      parts.push(prose.join("\n"), { lang: open[1].trim().split(/\s+/)[0], body });
       prose = []; i = end;
     }
     parts.push(prose.join("\n"));
@@ -436,16 +451,27 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   // #12453: a paragraph that is one bare URL, one absolute path or one command line is a block.
   const PATH_RE = /^~?\/(?!\/)\S+$/;
-  const CMD_RE = /^(?:\$ |\.\/|(?:git|cargo|npm|pnpm|npx|node|python3?|pip3?|brew|curl|ls|cd|grep|sudo|ssh|kubectl|ta|tm) )\S/;
+  const TOOL_RE = /^(?:git|cargo|npm|pnpm|npx|node|python3?|pip3?|brew|curl|ls|cd|grep|sudo|ssh|kubectl|ta|tm) (\S.*)$/;
+  // #12453: `$ ` then a command word, `./x`, or a tool with one argument or a flag, path, `=` or `.` argument;
+  // a tool name followed by plain words is prose.
+  function isCommand(line) {
+    if (/[.!?:,]$/.test(line)) return false;
+    if (/^\$ [A-Za-z_.\/~]/.test(line) || /^\.\/\S/.test(line)) return true;
+    const tool = TOOL_RE.exec(line), args = tool ? tool[1].split(/\s+/) : [];
+    return args.length === 1 || args.some((a) => /^-|[\/=.]/.test(a));
+  }
+  function urlBlock(line) {
+    const m = !line || /\s/.test(line) ? [] : [...line.matchAll(URL_RE)];
+    if (m.length !== 1 || m[0].index !== 0 || m[0][0].length !== line.length) return null;
+    const body = el("span"); linkify(body, line);
+    return replyBlock("url", "link", body, { copy: linkTarget(m[0]), wrap: true });
+  }
   function lineBlock(line) {
     if (!line || line.includes("\n") || line.includes("**")) return null;
-    const m = /\s/.test(line) ? [] : [...line.matchAll(URL_RE)];
-    if (m.length === 1 && m[0].index === 0 && m[0][0].length === line.length) {
-      const body = el("span"); linkify(body, line);
-      return replyBlock("url", "link", body, { copy: linkTarget(m[0]), wrap: true });
-    }
+    const url = urlBlock(line);
+    if (url) return url;
     if (PATH_RE.test(line)) return replyBlock("text", "path", line, { copy: line, wrap: true });
-    if (CMD_RE.test(line) && !/[.!?:,]$/.test(line)) return replyBlock("text", "command", line, { copy: line, wrap: true });
+    if (isCommand(line)) return replyBlock("text", "command", line, { copy: line, wrap: true });
     return null;
   }
   // #12453: the one block component. body is text (set as textContent) or a DOM node (Part F's form);
