@@ -157,6 +157,21 @@ writes the sha to `SOURCE_SHA` and runs `launchctl kickstart -k` on the agent;
 "Design system") are not copied by it. Self-test:
 `scripts/deploy-ta-chat_selftest.sh`.
 
+### New build bar (#12453)
+
+At start the server computes a build id: a SHA-256 over the files under
+`static/` and the non-test `*.py` modules (`build_id.py`). It writes the id
+into the page it serves (`<meta id="ta-build">`) and answers it on
+`GET /api/build`. The open page asks for it every 30 seconds. After a deploy
+or restart that changed those files the ids differ, and a bar above the
+message box offers **Reload** and **Later**. The page never reloads without
+that click. Later hides the bar for that build and leaves a small "New
+version: reload" button that shows the bar again; a newer build shows the
+bar again. With text in the message box the bar says the text will be lost,
+and the first Reload click only asks to confirm ("Reload anyway"); the second
+click reloads. A failed check (the server is restarting) is retried at the
+next one.
+
 ## Document roots
 
 Name each folder with its own flag, for example:
@@ -448,6 +463,9 @@ keeps it, the project order and the kept manual choice, and that threads
 survive a restart of the chat server and of a fake console;
 `test_threads_client.py` runs the page under Node for the header, the
 project above the message box and its re-select dialog.
+`test_reload.py` checks the build id route and page stamp and, under Node,
+the new-build bar: no reload without a click, Later, and the typed-text
+confirm.
 `test_threads_view.py` checks child threads, the cross-assistant list, a
 transcript reopened after a restart of the server and of a fake console,
 and, under Node, the menu, both views, the filter, opening a thread, "New
@@ -546,6 +564,7 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 |---|---|
 | `GET /` | the chat page (`static/index.html`) |
 | `GET /design/...` | Foundry tokens, styles, favicon and fonts from the repo |
+| `GET /api/build` | `{"build": "<12 hex>"}`, the build id fixed at start (`build_id.py`); `GET /` carries it in `<meta id="ta-build">` |
 | `GET /api/assistants` | `{"mode", "backend", "default", "assistants": [{"id", "name", "instructions", "state", "answering"}]}`; `502` when the console list fails |
 | `POST /api/chat/turn` `{"text": "...", "thread_id"?}` | `{"turn_id": "turn_...", "attachments", "thread"}`; no `thread_id` starts a thread; an unknown one is 404 |
 | `GET /api/chat/stream/<turn_id>` | Server-Sent Events. Mock: `chunk` `{"text"}`, `tool` `{"state": "running"\|"done"}`, then `done`. Live: one `chunk` or one `failure` `{"error"}`, then `done`. Mock: one `file` `{"name", "size", "kind", "url", "preview"?}` after a tool step that produced a file. Either mode: at most one `viz` after the text, before `done`, and one `thread` `{"id", "name", "project", "project_source"}` when the reply named the thread. One read per turn; a second read answers 410. |
@@ -629,6 +648,7 @@ the files are written only. No route serves it.
 ## Files
 
 - `server.py`: HTTP server, routes, flags.
+- `build_id.py`: the build id of the served files, fixed at start, and its stamp in the page.
 - `assistants.py`: per-assistant turns, workspace and state; the registry.
 - `design_assets.py`: the allow-listed Foundry files, read from the repo.
 - `console_backend.py`: the live backend (console ask and turns, pinned to `127.0.0.1:<console port>`).
@@ -648,6 +668,6 @@ the files are written only. No route serves it.
 - `doc_roots.py`: the document-root guard (`DocRoots.resolve`, `listdir`, `read`, the fd walk `walk_dirs` with `open_folder` and `open_parent`, `DocRootError`).
 - `doc_routes.py`: the read-only `/api/docs/` routes and the `--doc-root` flag.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
-- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_transcript.py`, `test_reply_render.py`: the browser-free tests.
+- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.

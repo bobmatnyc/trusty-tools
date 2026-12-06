@@ -7,6 +7,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" id="theme-color" content="">
+<!-- #12453: server.py writes the id of the build that served this page here (build_id.py). -->
+<meta name="ta-build" id="ta-build" content="">
 <!-- Foundry design system, served from the repo by design_assets.py: tokens, components, favicon, fonts. -->
 <link rel="icon" href="/design/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/design/tokens.css">
@@ -92,6 +94,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
    The attach "+" and the round send button sit inside it; the field grows to 8 lines, then scrolls. */
 :root { --compose-line: 20px; --compose-icon: 36px; }
 #compose { width: 100%; max-width: calc(var(--col) + 2 * var(--side)); margin: 0 auto; box-sizing: border-box; padding: var(--trusty-space-2) var(--side) max(24px, calc(env(safe-area-inset-bottom) + 12px)); }
+/* issue 12453: a new build is served. A bar above the composer, never a dialog; Later leaves a small button. */
+#update-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--trusty-space-2); margin: 0 0 var(--trusty-space-2); padding: var(--trusty-space-2) var(--trusty-space-3); border: 1px solid var(--trusty-accent); border-radius: var(--trusty-radius-lg); background: var(--trusty-accent-soft); font-size: 13px; }
+#update-bar[hidden], #update-chip[hidden] { display: none; }
+#update-note { flex-basis: 100%; color: var(--trusty-danger); }
+#update-note:empty { display: none; }
+#update-chip { display: block; margin: 0 0 var(--trusty-space-2) auto; }
 #compose-box { display: flex; align-items: flex-end; gap: var(--trusty-space-1); width: 100%; box-sizing: border-box; min-height: 48px; padding: 5px; border: 1px solid var(--trusty-border); border-radius: 28px; background: var(--trusty-surface-raised); transition: border-color 0.15s ease, box-shadow 0.15s ease; }
 #compose-box:focus-within { border-color: var(--trusty-accent); box-shadow: 0 0 0 3px var(--trusty-accent-soft); }
 #compose-box.drop { border-style: dashed; border-color: var(--trusty-accent); background: var(--trusty-accent-soft); }
@@ -245,6 +253,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   </div>
 </section>
 <form id="compose">
+  <div id="update-bar" role="status" hidden><span>A new version of this page is ready.</span>
+    <button type="button" class="btn btn-sm btn-primary" id="update-reload">Reload</button>
+    <button type="button" class="btn btn-sm" id="update-later">Later</button>
+    <span id="update-note"></span></div>
+  <button type="button" class="btn btn-sm" id="update-chip" title="A new version of this page is ready" hidden>New version: reload</button>
   <input type="file" id="file" hidden>
   <div id="pending" class="chips" aria-label="Attachments to send"></div>
   <div id="compose-box">
@@ -895,8 +908,44 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     attachFiles(files);
   };
   // The field grows with its text; the CSS max-height (8 lines) caps it, then it scrolls.
-  const fitText = () => { const t = $("text"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; };
+  const fitText = () => { const t = $("text"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; paintUpdate(); };
   $("text").addEventListener("input", fitText);
+
+  // #12453: a chat deploy or restart serves a new build. Every BUILD_CHECK_MS the page asks the
+  // server for its build id; one that differs from the id stamped into this page shows the bar.
+  // Only the owner's click reloads. Later hides the bar for that build and leaves the small button.
+  // Typed text: the bar says it will be lost, and the first Reload click only asks to confirm.
+  const BUILD_CHECK_MS = 30000;
+  const builtAs = $("ta-build").content, BUILD = typeof builtAs === "string" ? builtAs : "";
+  const upd = { build: "", later: "", armed: false };
+  const typed = () => $("text").value.trim() !== "";
+  function paintUpdate() {
+    const ready = upd.build !== "", later = ready && upd.later === upd.build;
+    $("update-bar").hidden = !ready || later;
+    $("update-chip").hidden = !later;
+    if (!typed()) upd.armed = false;
+    $("update-note").textContent = !typed() ? "" : upd.armed
+      ? "Reload again to reload now. The message you are typing will be lost."
+      : "Reloading clears the message you are typing.";
+    $("update-reload").textContent = upd.armed ? "Reload anyway" : "Reload";
+  }
+  async function checkBuild() {
+    try {
+      const r = await fetch("/api/build");
+      const d = await r.json();
+      const next = r.ok && typeof d.build === "string" && d.build !== BUILD ? d.build : "";
+      if (r.ok && next !== upd.build) { upd.build = next; upd.armed = false; paintUpdate(); }
+    } catch (e) { /* the server is restarting; the next check asks again */ }
+    setTimeout(checkBuild, BUILD_CHECK_MS);
+  }
+  $("update-reload").onclick = () => {
+    if (typed() && !upd.armed) { upd.armed = true; paintUpdate(); return; } // the text stays until a second click
+    location.reload();
+  };
+  $("update-later").onclick = () => { upd.later = upd.build; upd.armed = false; paintUpdate(); };
+  $("update-chip").onclick = () => { upd.later = ""; paintUpdate(); };
+  paintUpdate();
+  if (BUILD) setTimeout(checkBuild, BUILD_CHECK_MS); // no stamped id (an old server): no checks
 
   // Selected text inside one reply, with the tool markers left out.
   function selectionIn(bubble) {
