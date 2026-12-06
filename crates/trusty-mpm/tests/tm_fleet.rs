@@ -1631,7 +1631,8 @@ fn fleet_relaunch_restores_a_missing_poller() {
     );
 }
 
-/// #9092 ruling Q3: `relaunch` never starts an absent session; it exits 1
+/// #12839 (ruling D86): an absent session resumes only a stopped record the
+/// daemon names; with no daemon to read that record from, `relaunch` exits 1
 /// naming `tm fleet init`, and writes nothing.
 #[test]
 fn fleet_relaunch_refuses_without_a_session() {
@@ -1644,7 +1645,9 @@ fn fleet_relaunch_refuses_without_a_session() {
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("no tmux session tm-architect runs") && stderr.contains("tm fleet init"),
+        stderr.contains("no tmux session tm-architect runs")
+            && stderr.contains("its stopped record cannot be read")
+            && stderr.contains("tm fleet init"),
         "{}",
         text(&out)
     );

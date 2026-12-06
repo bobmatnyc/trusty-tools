@@ -15,6 +15,7 @@ use super::super::launch::{Launched, PaneState, Pending, Unbound};
 use super::super::session_name::SessionNames;
 use super::super::{Probe, Step};
 use super::*;
+use crate::commands::launch_host::LaunchClaim;
 
 /// The PID the stubbed pane's `claude` has; no such process exists.
 const OLD_PID: u32 = 3_999_901;
@@ -135,6 +136,33 @@ fn prepare_shim_stopped(_: &Path, _: &Path, _: &str) -> anyhow::Result<Pending> 
     }))
 }
 
+/// #12839: no record holds the session name.
+fn claim_free(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    call(&format!("claim {session}"));
+    Ok(LaunchClaim::Free)
+}
+
+/// #12839: a stopped managed record of the directory holds the session name.
+fn claim_stopped(_: &Path, session: &str) -> anyhow::Result<LaunchClaim> {
+    call(&format!("claim {session}"));
+    let holder = serde_json::from_value(serde_json::json!({
+        "id": "held-12839",
+        "name": session,
+        "state": "stopped",
+    }))
+    .expect("summary");
+    Ok(LaunchClaim::Resume(Box::new(holder)))
+}
+
+/// Logs the record it was asked to resume; reaches no daemon.
+fn resume_ok(_: &Path, claim: LaunchClaim) -> anyhow::Result<()> {
+    match claim {
+        LaunchClaim::Resume(h) => call(&format!("resume {}", h.id)),
+        other => call(&format!("resume {other:?}")),
+    }
+    Ok(())
+}
+
 const STUB: Ops = Ops {
     probe: Probe {
         pane,
@@ -147,6 +175,8 @@ const STUB: Ops = Ops {
     stop: stop_ok,
     prepare: prepare_bound,
     start_poller,
+    claim: claim_free,
+    resume: resume_ok,
 };
 
 /// A scratch home and Architect directory, with the stubs' state planted.
@@ -193,14 +223,34 @@ fn live() -> PaneState {
     PaneState::Live(PathBuf::new())
 }
 
+/// #12839: with no session and no stopped record, relaunch refuses, names
+/// `tm fleet init`, and only reads the claim.
 #[test]
-fn relaunch_refuses_an_absent_session_and_names_init() {
+fn relaunch_refuses_an_absent_session_with_no_record_and_names_init() {
     let fx = Fixture::new(PaneState::Absent, &[]);
     let err = fx.relaunch(STUB).expect_err("an absent session is refused");
     let text = format!("{err:#}");
     assert!(text.contains("no tmux session tm-architect runs"), "{text}");
     assert!(text.contains("tm fleet init --dir"), "{text}");
-    assert!(calls().is_empty(), "{:?}", calls());
+    assert_eq!(calls(), ["claim tm-architect"]);
+}
+
+/// #12839 (ruling D86): with no session, the stopped record of the directory
+/// is resumed through the claim path; nothing is prepared, started or stopped.
+#[test]
+fn relaunch_resumes_a_stopped_record_when_no_session_runs() {
+    let fx = Fixture::new(PaneState::Absent, &[]);
+    let mut ops = STUB;
+    ops.claim = claim_stopped;
+    let report = fx.relaunch(ops).expect("a stopped record resumes");
+    assert_eq!(calls(), ["claim tm-architect", "resume held-12839"]);
+    assert!(!report.failed(), "{}", report.render());
+    assert!(report.registration.is_none());
+    let text = report.render();
+    assert!(
+        text.contains("resumed its stopped record held-12839"),
+        "{text}"
+    );
 }
 
 /// One refusal case: the pane, the `claude` answers, the PID lookup and the
