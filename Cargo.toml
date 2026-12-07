@@ -141,7 +141,7 @@ trusty-channels = { path = "crates/trusty-channels", version = "0.4.0" }
 # `--http`'s removal took `AppState`, `embed_handler`, `health_handler` and
 # `Args.http_addr` with it, and `http-server` left the default feature set.
 # Under Cargo's 0.x rule a break needs the MINOR position.
-trusty-embedderd = { path = "crates/trusty-embedderd", version = "0.5", default-features = false }
+trusty-embedderd = { path = "crates/trusty-embedderd", version = "0.6", default-features = false }
 # Why (#5329): the `trusty-bm25-daemon` member and dependency were REMOVED. Its
 # per-palace subprocess never ran in any shipped configuration, and its index is
 # now `trusty_memory::bm25_lane::Bm25Lane`, in-process.

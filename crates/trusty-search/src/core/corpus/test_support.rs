@@ -20,7 +20,9 @@
 //!
 //! Test: `service::reindex::root_hijack_tests`, `service::server::tests_5357`,
 //! `core::symbol_graph::contrib_tests`, `service::server::tests_contrib_graph`
-//! and `service::vector_gap::tests` are the only callers.
+//! and `service::vector_gap::tests` are the only callers of the injectors; the
+//! #12819 fixtures and real-time waiters serve `open_guard::tests_12819` and
+//! `service::server::tests_12819`.
 
 use anyhow::{Context, Result};
 
@@ -210,4 +212,100 @@ pub(crate) fn write_unloadable_chunk_row(store: &CorpusStore, id: &str) -> Resul
     }
     txn.commit().context("commit unloadable row txn")?;
     Ok(())
+}
+
+/// Leave at `target` the bytes a SIGTERM stop leaves for a corpus it could not
+/// close: committed `chunks`, a write transaction still open, no `Drop` (#12819).
+///
+/// Why: a stop that exits with a corpus still referenced writes no allocator
+/// state, so the next open runs redb's repair. A copy taken while the store is
+/// open, mid-write, is that file without killing a process.
+/// What: opens a store beside `target`, upserts `chunks`, begins a write
+/// transaction, copies the file to `target`, then drops everything. Fails
+/// unless a read-only open of `target` refuses it, which proves it needs repair.
+/// Test: `unclean_stop_corpus_reopens_through_its_repair_without_timing_out`,
+/// `repairing_open_registers_the_index_once_it_finishes`.
+pub(crate) fn write_unclean_corpus(
+    target: &std::path::Path,
+    chunks: &[crate::core::chunker::RawChunk],
+) -> Result<()> {
+    let source = target.with_extension("unclean-source.redb");
+    let store = CorpusStore::open(&source)?;
+    store.upsert_chunks(chunks)?;
+    let open_write = store
+        .db
+        .begin_write()
+        .context("begin the in-flight write")?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).context("create target parent")?;
+    }
+    std::fs::copy(&source, target).context("copy the open corpus")?;
+    drop(open_write);
+    drop(store);
+    std::fs::remove_file(&source).context("remove the source corpus")?;
+    match redb::Builder::new().open_read_only(target) {
+        Ok(_) => anyhow::bail!(
+            "{} opened read-only: it does not need repair",
+            target.display()
+        ),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Real-time pause for a paused-clock test (#12819). It runs on the blocking
+/// pool, so it yields the runtime thread and the paused clock does not move.
+pub(crate) async fn real_pause(ms: u64) {
+    tokio::task::spawn_blocking(move || std::thread::sleep(std::time::Duration::from_millis(ms)))
+        .await
+        .expect("join");
+}
+
+/// Wait in real time, up to `bound`, until `cond` holds; `false` if it never
+/// did (#12819). The bound only fails a hung implementation.
+pub(crate) async fn real_wait_until<F, Fut>(bound: std::time::Duration, mut cond: F) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let by = std::time::Instant::now() + bound;
+    while !cond().await {
+        if std::time::Instant::now() >= by {
+            return false;
+        }
+        real_pause(5).await;
+    }
+    true
+}
+
+/// Wait in real time, up to `bound`, for `task` to finish; `None` if it has
+/// not (#12819).
+pub(crate) async fn finished_within<T>(
+    task: tokio::task::JoinHandle<T>,
+    bound: std::time::Duration,
+) -> Option<tokio::task::JoinHandle<T>> {
+    real_wait_until(bound, || std::future::ready(task.is_finished()))
+        .await
+        .then_some(task)
+}
+
+/// One small Rust chunk with id `id`, for corpus fixtures (#12819).
+pub(crate) fn sample_chunk(id: &str) -> crate::core::chunker::RawChunk {
+    crate::core::chunker::RawChunk {
+        id: id.to_string(),
+        file: "src/lib.rs".to_string(),
+        start_line: 1,
+        end_line: 1,
+        content: "fn unclean_stop_marker() {}".to_string(),
+        function_name: None,
+        language: Some("rust".to_string()),
+        chunk_type: crate::core::chunker::ChunkType::Code,
+        calls: Vec::new(),
+        inherits_from: Vec::new(),
+        chunk_depth: 0,
+        parent_chunk_id: None,
+        child_chunk_ids: Vec::new(),
+        nlp_keywords: Vec::new(),
+        nlp_code_refs: Vec::new(),
+        virtual_terms: Vec::new(),
+    }
 }

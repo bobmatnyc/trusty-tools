@@ -38,10 +38,11 @@ origins to the POST check; ``--label`` is a build label for the page header.
 - ``GET|POST <prefix>/clips``, ``POST <prefix>/briefs`` and
   ``POST <prefix>/briefs/<id>/share``: see ``workspace.py``. Share answers a
   preview only; nothing is sent.
-- ``GET <prefix>/briefs``, ``<prefix>/briefs/<id>``, ``<prefix>/tasks``, the brief page: ``drawer_routes.py``.
+- ``GET <prefix>/briefs``, ``<prefix>/briefs/<id>``, ``<prefix>/tasks``, ``<prefix>/plans``, the brief page: ``drawer_routes.py``.
 - ``GET /api/docs/roots|list|read``, read-only, under ``--doc-root`` folders only: ``doc_routes.py``.
 - ``GET /docs``, ``GET /api/docs/blocks|recent``, ``POST /api/docs/create|block|append|undo|ask``: ``doc_write_routes.py``.
 - ``GET /api/threads``, ``<prefix>/projects``, ``POST <prefix>/threads/<id>/project``: ``thread_routes.py`` (#12617).
+- ``POST <prefix>/threads/<id>/turns/<turn id>/request/answer|dismiss``: ``request_routes.py`` (#12453 Part F).
 - ``GET <prefix>/threads/<id>/files/<name>``, ``<prefix>/chat/attachments/<id>``: ``turn_files.py`` (#12615).
 
 Every GET checks ``Host`` first (``host_allowed``) and every POST checks ``Origin``
@@ -75,11 +76,12 @@ import design_assets
 import doc_routes
 import doc_write_routes
 import drawer_routes
+import pending_action
+import request_routes
 import thread_names
 import thread_routes
 import turn_files
 import turn_stream
-import viz
 from assistants import Assistant, Registry
 from console_backend import CONSOLE_PORT, BackendError, ConsoleBackend, check_port
 from origin_guard import check_origin, host_allowed, origin_allowed
@@ -354,7 +356,8 @@ class ChatHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
                 brief = ws.brief(share.group(1))
                 self._json(HTTPStatus.OK, share_preview(brief, str(body.get("target", ""))))
-            elif not thread_routes.serve_post(self, assistant, path):  # #12617
+            elif not (thread_routes.serve_post(self, assistant, path)  # #12617
+                      or request_routes.serve_post(self, assistant, path)):  # #12453 Part F: answer, dismiss
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
         except (BadRequest, WorkspaceError) as e:
             self._json(e.status, {"error": str(e)})
@@ -422,7 +425,7 @@ class ChatHandler(BaseHTTPRequestHandler):
             return
         for t in turns:  # the viz is re-derived from the stored answer on every load
             t["question"] = thread_names.strip_request(t["question"])  # #12617: as the owner typed it
-            t["answer"], t["viz"] = viz.extract(thread_names.split_name(t["answer"])[0])
+            t["answer"], t["viz"], _ = pending_action.process(t["answer"])  # #12453: a Pending action block stays as stored
             t["turn_id"] = assistant.new_turn(t["question"], [], history_id(t), t["answer"], t["viz"])
         self._json(HTTPStatus.OK, {"mode": "console", "backend": backend.describe(assistant.id), "turns": turns})
 

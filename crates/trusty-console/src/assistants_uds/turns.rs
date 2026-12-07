@@ -47,6 +47,9 @@ struct TurnRecord {
     at: String,
     question: String,
     answer: String,
+    /// #12453: the window-thread key; absent on an unkeyed line.
+    #[serde(default)]
+    thread_key: Option<String>,
 }
 
 /// One turn as the console serves it.
@@ -58,6 +61,10 @@ pub struct Turn {
     pub question: String,
     /// The assistant's answer.
     pub answer: String,
+    /// The window-thread key the turn was asked in (#12453); omitted when
+    /// absent, so an unkeyed turn keeps its old shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_key: Option<String>,
 }
 
 /// The last turns of one log, with the counts that make a skip visible.
@@ -217,6 +224,7 @@ fn parse_lines(raw: &[u8], limit: usize) -> TurnTail {
             at: record.at,
             question: record.question,
             answer: record.answer,
+            thread_key: record.thread_key,
         });
     }
     tail.turns = kept.into();

@@ -16,8 +16,9 @@
 //!   them; the link is never added twice. When no
 //!   `okg_search` of the turn found a file holding every term (each found
 //!   nothing, or only retried with fewer terms), an answer naming a `.md`,
-//!   `.markdown` or `.txt` path that no tool result or the question holds,
-//!   and that does not exist, is replaced by [`no_match_reply`]. Then
+//!   `.markdown` or `.txt` path that no successful tool result or the
+//!   question holds as a whole path, and that does not exist (#12869:
+//!   `unmatched_path`), is replaced by [`no_match_reply`]. Then
 //!   [`handoff_claims::guard`] runs.
 //!   Any other answer is returned byte for byte.
 //!
@@ -74,9 +75,12 @@ async fn documents(home: &AssistantHome) -> Vec<Document> {
 ///
 /// What: see the module docs. A search that fails or passes `bound` is
 /// logged and leaves the transcript alone; the model then runs as before and
-/// [`settle`] still names the document. Returns the title searched for.
+/// [`settle`] still names the document. Returns the title searched for,
+/// whether or not the search succeeded (#12841: the source lookup classifies
+/// a failed title read too).
 /// Test: `super::tests::writing_tests::a_title_question_is_answered_with_the_source_path`,
-/// `super::tests::writing_tests::a_failed_title_read_still_names_the_source`.
+/// `super::tests::writing_tests::a_failed_title_read_still_names_the_source`,
+/// `super::tests::source_lookup_tests::a_failed_read_of_an_unparsed_title_gives_the_not_found_reply`.
 pub async fn read_titled(
     question: &str,
     home: &AssistantHome,
@@ -92,11 +96,12 @@ pub async fn read_titled(
         Ok(ToolResult::Success { text, .. }) => text,
         Ok(other) => {
             tracing::warn!(error = %other.content(), "ask: title read failed; the model runs without it");
-            return None;
+            // #12841: the title is returned so the failure is classified.
+            return Some(title.to_string());
         }
         Err(_) => {
             tracing::warn!("ask: title read timed out; the model runs without it");
-            return None;
+            return Some(title.to_string());
         }
     };
     tracing::info!("ask: engine read tool={OKG_SEARCH_TOOL_NAME} result=ok (title)");
@@ -191,7 +196,7 @@ pub async fn settle(
         } else if !linked {
             append_note(&mut out, &format!("Open it in the editor: {link}"));
         }
-    } else if let Some(reply) = unmatched_path(&out, question, calls, &home.okg_dir()) {
+    } else if let Some(reply) = unmatched_path(&out, question, calls, home) {
         out = reply;
     }
     handoff_claims::guard(&out, calls, home)
@@ -219,16 +224,21 @@ fn exists(okg: &Path, path: &str) -> bool {
 }
 
 /// The [`no_match_reply`] for `answer` when no search of the turn matched a
-/// file and `answer` names a path that no tool result or `question` holds
-/// and that does not exist under `okg` or as an absolute path; `None`
-/// otherwise. A closing `thread-name:` line is kept. #12831 has already
-/// marked such a path as from the conversation; this reply also says no
-/// document matched and names the closest titles.
+/// file and `answer` names a path that is not legitimate; `None` otherwise.
+/// #12869: a path is legitimate when `question` or a successful tool result
+/// holds it as a whole path token (a bare file name may end one), when it
+/// exists under the OKG or as an absolute path, or when it is this
+/// instance's `okg://` path to an OKG file. A closing `thread-name:` line is
+/// kept. #12831 has already marked such a path as from the conversation;
+/// this reply also says no document matched and names the closest titles.
+/// Test: `super::tests::catch_up_retrieval_tests::an_answer_naming_a_fewer_terms_result_path_is_kept`,
+/// `super::tests::catch_up_retrieval_tests::an_answer_naming_a_listed_source_after_no_match_is_kept`,
+/// `super::tests::catch_up_retrieval_tests::an_invented_path_after_a_partial_search_is_still_replaced`.
 fn unmatched_path(
     answer: &str,
     question: &str,
     calls: &[ToolCallRecord],
-    okg: &Path,
+    home: &AssistantHome,
 ) -> Option<String> {
     let searches: Vec<&ToolCallRecord> = calls
         .iter()
@@ -240,18 +250,32 @@ fn unmatched_path(
     if searches.is_empty() || !searches.iter().all(unmatched) {
         return None;
     }
-    let mut evidence = question.to_lowercase();
-    for call in calls {
-        evidence.push('\n');
-        evidence.push_str(&call.text.to_lowercase());
-    }
-    let invented = PATH
-        .find_iter(answer)
-        .any(|m| !evidence.contains(&m.as_str().to_lowercase()) && !exists(okg, m.as_str()));
-    if !invented {
-        return None;
-    }
-    tracing::warn!("ask: the answer named a path after searches that matched no file; replaced");
+    // #12869: whole path tokens of what this ask read, never a substring of
+    // it, and never a failed call's text (it can echo a path it never read).
+    let read = std::iter::once(question).chain(calls.iter().filter(|c| c.ok).map(|c| &c.text[..]));
+    let returned: Vec<String> = read
+        .flat_map(|text| PATH.find_iter(text))
+        .map(|m| m.as_str().to_lowercase())
+        .collect();
+    let okg = home.okg_dir();
+    // `okg://<id>/<rel>`: PATH starts after the `okg:` scheme.
+    let own = format!("//{}/", home.id().as_str());
+    let legitimate = |m: &regex::Match| {
+        let path = m.as_str();
+        let lower = path.to_lowercase();
+        let name = (!path.contains('/')).then(|| format!("/{lower}"));
+        returned
+            .iter()
+            .any(|r| *r == lower || name.as_ref().is_some_and(|n| r.ends_with(n)))
+            || exists(&okg, path)
+            || (answer[..m.start()].ends_with("okg:")
+                && path.strip_prefix(&own).is_some_and(|rel| exists(&okg, rel)))
+    };
+    let invented = PATH.find_iter(answer).find(|m| !legitimate(m))?;
+    tracing::warn!(
+        path = invented.as_str(),
+        "ask: the answer named a path after searches that matched no file; replaced"
+    );
     let closest = searches
         .iter()
         .flat_map(|c| c.text.lines())

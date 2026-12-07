@@ -32,6 +32,7 @@ pub mod notify;
 pub mod ops;
 pub mod ops_remind;
 pub mod ops_update;
+pub mod park; // #12294: park-archive, park-restore
 pub mod prune;
 pub mod remind;
 pub mod schema;

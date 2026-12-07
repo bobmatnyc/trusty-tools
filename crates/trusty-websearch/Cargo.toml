@@ -8,8 +8,12 @@ license.workspace = true
 repository.workspace = true
 description = "Web search and page fetch library, a port of Belluxx/sharp-search (MIT) (issue #12413)."
 homepage = "https://trustytools.dev"
-# #12413: standalone library used by the research agent; never published.
-publish = false
+readme = "README.md"
+keywords = ["search", "web-search", "scraping", "fetch"]
+categories = ["web-programming::http-client"]
+# #12453: publishable because trusty-assistants (published) depends on it.
+# The upstream MIT notice ships with the source.
+include = ["src/**/*", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-sharp-search"]
 
 [dependencies]
 # #12413: TLS client with browser impersonation. Default features are off so

@@ -74,6 +74,8 @@ pub mod memory;
 // routes; they are kept unchanged rather than rewritten in this cut.
 #[allow(dead_code)]
 pub mod operations;
+// #12835: `ta plan`, scheduled plans and their store.
+pub mod plan;
 pub mod plugins;
 pub mod rbac;
 // #11632: the project registry the knowledge pipeline reads its sources from.

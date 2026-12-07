@@ -6,6 +6,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.16.1] — 2026-12-07
+
+### Added
+
+- `tm doctor` has a `console_launchd` row for the trusty-console LaunchAgent: it fails when the label is disabled (`launchctl print-disabled`), warns when the plist is missing or not loaded, and is `Ok` when the job is loaded or trusty-console is not installed. The binary counts as installed when it is on `PATH` or in the cargo bin directory (`$CARGO_HOME/bin`, else `~/.cargo/bin`), so a launchd-started `tm` finds it; off macOS it is not applicable (#12849)
+- `tm doctor --fix --only console_launchd --yes` restores the job: `launchctl enable`, then `launchctl bootstrap` of the existing plist, which is never rewritten, or `trusty-console service install` when the plist is missing. A launchctl failure is reported with its stderr, a load counts only when `launchctl print` then finds the label, and a healthy job gets no step (#12849)
+
+### Fixed
+
+- The Architect's `scripts/start-fleet-poll.sh` now runs `poll-supervise.sh` as the poller session command, so a fresh `tm fleet init` install restarts a hung or exited `fleet-poll.py` (#11844).
+- A changed `scripts/poll-supervise.sh` now restarts a running poller once on `tm architect up` or `restart`, like the other poller scripts (#11844).
+- The worktree BM25-only rule and the `TRUSTY_INDEX` variable name now come from trusty-common, which trusty-code shares, so tm and trusty-code register a worktree with one vector setting (#12813).
+
 ## [1.16.0] — 2026-12-06
 
 ### Added

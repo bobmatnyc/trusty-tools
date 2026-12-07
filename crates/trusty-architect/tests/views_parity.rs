@@ -261,8 +261,39 @@ fn check(view: &str) {
     check_kind(view, None);
 }
 
+/// Whether `viz`'s `enc` and `_enc_name` encode every character of `path` alike.
+// #12294: `enc` keeps `_` and `_enc_name` makes it `-` (`viz_dirs.rs` `enc`,
+// `enc_name`, as `dashboard_viz.py`), so `decode` never finds a root holding `_`.
+fn decodable(path: &Path) -> bool {
+    path.to_string_lossy()
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-'))
+}
+
+/// A temp dir under `preferred`, or under `/tmp` when `preferred`'s real path is not [`decodable`].
+// #12294: a gate job's temp dir may hold `_` (its job id); the result must not depend on it.
+fn clean_tempdir(preferred: &Path) -> tempfile::TempDir {
+    for base in [preferred, Path::new("/tmp")] {
+        let Ok(dir) = tempfile::tempdir_in(base) else {
+            continue;
+        };
+        if std::fs::canonicalize(dir.path()).is_ok_and(|p| decodable(&p)) {
+            return dir;
+        }
+    }
+    panic!(
+        "no decodable temp dir under {} or /tmp",
+        preferred.display()
+    );
+}
+
 /// Runs the cases of `view` whose `call.kind` is `kind` (every case for `None`).
 fn check_kind(view: &str, kind: Option<&str>) {
+    check_kind_in(view, kind, &std::env::temp_dir());
+}
+
+/// [`check_kind`] with each case's root made by [`clean_tempdir`] under `preferred`.
+fn check_kind_in(view: &str, kind: Option<&str>, preferred: &Path) {
     let g = golden(view);
     assert_eq!(g.s("view"), view);
     let cases: Vec<&Json> = g
@@ -274,7 +305,7 @@ fn check_kind(view: &str, kind: Option<&str>) {
     let mut failed = Vec::new();
     for case in cases {
         let name = case.s("name");
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = clean_tempdir(preferred);
         let base = std::fs::canonicalize(dir.path()).expect("canonical root");
         let base_len = base.to_string_lossy().chars().count();
         assert!(base_len + 2 <= ROOT_LEN, "temp root too long to pad");
@@ -337,6 +368,19 @@ fn projects_matches_python_goldens() {
 #[test]
 fn viz_matches_python_goldens() {
     check_kind("viz", Some("build"));
+}
+
+/// Why: the viz goldens failed on a gate host whose temp dir path held `_`.
+/// What: the same comparison with a job temp dir named `job_temp`; each case
+/// root lands where `decode` can walk it, so the goldens still hold.
+/// Test: this test.
+#[test]
+fn viz_goldens_hold_under_a_temp_dir_with_an_underscore() {
+    // #12294: a root under `job_temp` itself fails `decode` for every path row.
+    let outer = tempfile::tempdir().expect("tempdir");
+    let job = outer.path().join("job_temp");
+    std::fs::create_dir(&job).expect("job temp dir");
+    check_kind_in("viz", Some("build"), &job);
 }
 
 #[test]
