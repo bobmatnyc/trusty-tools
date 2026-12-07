@@ -219,8 +219,14 @@ async fn origin_never_fills_the_client_surface_slot() {
 }
 
 /// What one plain ask decided: its answer, the gate's verdict on a pending
-/// action, the tools offered to the model, and the owner-channel rule.
+/// action, the tools offered to the model, and the owner-channel rule. The
+/// action id is a random `wa-` id minted per run (`approval::propose`), so it
+/// is replaced by [`ACTION_ID`] in the answer and the refusal; every other
+/// byte of both is compared.
 type Decision = (String, Result<(), String>, Vec<String>, bool);
+
+/// Stands in for the per-run action id in a compared [`Decision`].
+const ACTION_ID: &str = "wa-<per-run-id>";
 
 /// One ask of "yes" over a home holding one pending send-mail action, sent
 /// with `origin` and `surface`; the model tries the action as a write tool
@@ -239,6 +245,7 @@ async fn decide(origin: Option<AskOrigin>, surface: Option<ClientSurface>) -> De
         .expect("proposed")
         .id;
     log_owner_turn(home.path(), None, "Email bob about lunch", "Reply yes.");
+    let hook_id = id.clone();
     let decided = Arc::new(Mutex::new(Vec::new()));
     let (hook_home, hook_decided) = (home.clone(), Arc::clone(&decided));
     let llm = Arc::new(Scripted::new(vec![text("done")]).on_call(move || {
@@ -248,9 +255,10 @@ async fn decide(origin: Option<AskOrigin>, surface: Option<ClientSurface>) -> De
             turn: AskTurn::current_or(ask_thread_id(hook_home.id())),
             account: "ada@example.com".to_string(),
         };
-        let result = permission(&ctx, SEND_MAIL_KIND, &id, &payload)
+        // #12945: the refusal reason is kept; only the random id is masked.
+        let result = permission(&ctx, SEND_MAIL_KIND, &hook_id, &payload)
             .map(drop)
-            .map_err(|e| e.to_string());
+            .map_err(|e| e.to_string().replace(hook_id.as_str(), ACTION_ID));
         hook_decided.lock().expect("lock").push(result);
     }));
     let answer = AskEngine::new(home.clone(), llm.clone())
@@ -259,7 +267,8 @@ async fn decide(origin: Option<AskOrigin>, surface: Option<ClientSurface>) -> De
         .with_client_surface(surface)
         .ask("yes")
         .await
-        .expect("the ask answers");
+        .expect("the ask answers")
+        .replace(id.as_str(), ACTION_ID);
     let gate = decided
         .lock()
         .expect("lock")
@@ -287,9 +296,13 @@ async fn a_surface_changes_no_gate_decision_or_tool_list() {
             assert_eq!(got, baseline, "{origin:?} with {surface:?}");
         }
     }
-    // The check can fail: the owner's channel grants and the MCP one does not.
+    // The check can fail: the owner's channel grants and the MCP one does not,
+    // and the masked refusal still names its reason and the masked id.
     assert!(decide(Some(AskOrigin::Cli), None).await.1.is_ok());
-    assert!(decide(Some(AskOrigin::Mcp), None).await.1.is_err());
+    let refused = decide(Some(AskOrigin::Mcp), None).await.1;
+    let reason = refused.expect_err("an MCP yes is refused");
+    assert!(reason.contains("owner's channel"), "{reason}");
+    assert!(reason.contains(ACTION_ID), "{reason}");
 }
 
 /// The surface reaches neither a `propose_handoff` reply nor the approvals
