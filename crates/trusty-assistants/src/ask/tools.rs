@@ -1,10 +1,12 @@
-//! The ask engine's tool registry: read-only MCP tools, `okg_search` and
-//! `propose_handoff` (#11650, #12453).
+//! The ask engine's tool registry: read-only MCP tools, `okg_search`,
+//! `propose_handoff` and `send_email` (#11650, #12453).
 //!
 //! Why: slice 3 exposes only the read-only part of the MCP catalog. #12453:
 //! the one exception is `propose_handoff`, which writes a pending proposal to
 //! the instance's approvals ledger and dispatches nothing; `ta approve` is
-//! the owner's step. No MCP write or send tool is registered. The catalog carries no read/write
+//! the owner's step. `send_email` sends mail only after the owner's typed
+//! yes to that exact draft ([`super::mail`]); it calls gworkspace `compose_email` from a
+//! private registry. No MCP write or send tool is registered. The catalog carries no read/write
 //! marker (`trusty_common::stdio_mcp_client::McpTool` keeps only name,
 //! description and input schema), so the rule is an explicit allowlist of
 //! known read-only tools. Anything not on it is excluded, including every tool
@@ -12,8 +14,8 @@
 //! What: [`READ_ONLY_MCP_TOOLS`] keyed by configured server name;
 //! [`classify`] splits loaded tool names into kept and [`Exclusion`]s;
 //! [`build_registry`] registers the loaded set into a scratch registry, keeps
-//! only the allowlisted tools, and adds [`OkgSearchTool`] and
-//! [`ProposeHandoffTool`]. No trusty-code coding tool (bash, file edit,
+//! only the allowlisted tools, and adds [`OkgSearchTool`],
+//! [`ProposeHandoffTool`], [`SendEmailTool`] and the read-only [`WebSearchTool`] (#12453). No trusty-code coding tool (bash, file edit,
 //! delegate, finish) is ever registered.
 //! Test: `super::tests::tools_tests` — the whole module.
 
@@ -22,9 +24,11 @@ use std::sync::Arc;
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
 
+use super::mail::{GworkspaceSender, SendEmailTool};
 use super::okg_search::OkgSearchTool;
 use super::propose_handoff::ProposeHandoffTool;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
+use super::web_search::WebSearchTool;
 use crate::assistants::AssistantHome;
 
 /// Known read-only MCP tools, by the server name in `servers.toml`.
@@ -50,8 +54,12 @@ use crate::assistants::AssistantHome;
 /// ([`SLACK_READ_TOOLS`]); none takes a path. They are registered only through
 /// [`super::slack_read`]'s DM checks, and the server is spawned only for an
 /// instance whose `[mcp]` table lists it ([`super::mcp_scope`]).
+/// #12453 M39: `trusty-things` contributes the nine reads its staged
+/// connector proxies ([`THINGS_READ_TOOLS`]); like `slack-mcp` it is spawned
+/// only for an instance whose own `[mcp]` table defines it.
 /// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`,
-/// `super::tests::tools_tests::path_argument_tools_are_never_registered`.
+/// `super::tests::tools_tests::path_argument_tools_are_never_registered`,
+/// `super::tests::connector_scope_tests::a_trusty_things_tool_off_the_read_list_is_refused`.
 pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
     (
         "trusty-search",
@@ -110,6 +118,25 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
     ),
     // #12453: read tools only; wrapped by `slack_read`.
     (SLACK_SERVER, SLACK_READ_TOOLS),
+    // #12453 M39: home-status reads; every control or write is refused.
+    (THINGS_SERVER, THINGS_READ_TOOLS),
+];
+
+/// The home-status connector's server name (#12453 M39).
+pub const THINGS_SERVER: &str = "trusty-things";
+
+/// The home-status connector's read tools: the connector's `READS` set.
+/// Test: `super::tests::connector_scope_tests::a_trusty_things_tool_off_the_read_list_is_refused`.
+pub const THINGS_READ_TOOLS: &[&str] = &[
+    "locations_list",
+    "rooms_list",
+    "devices_list",
+    "device_get",
+    "devices_active",
+    "devices_battery",
+    "scenes_list",
+    "rules_list",
+    "routines_list",
 ];
 
 /// One loaded MCP tool the ask engine did not register, and why.
@@ -234,7 +261,8 @@ pub fn classify(loaded: &[String]) -> (Vec<String>, Vec<Exclusion>) {
 
 /// The registry one ask runs with, and what was left out.
 pub struct AskTools {
-    /// Allowlisted MCP tools, `okg_search` and `propose_handoff`.
+    /// Allowlisted MCP tools, `okg_search`, `propose_handoff`, `send_email`
+    /// and `web_search`.
     pub registry: ToolRegistry,
     /// Loaded MCP tools that were not registered.
     pub excluded: Vec<Exclusion>,
@@ -247,7 +275,10 @@ pub struct AskTools {
 /// What: registers every loaded tool into a scratch registry through
 /// trusty-code's own [`register_configured_tools`], keeps the allowlisted ones
 /// with [`ToolRegistry::gated`], then registers [`OkgSearchTool`] rooted at
-/// the home's OKG and [`ProposeHandoffTool`] bound to the home (#12453).
+/// the home's OKG, [`ProposeHandoffTool`] bound to the home and
+/// [`WebSearchTool`] (#12453).
+/// #12453: [`SendEmailTool`] sends through the scratch registry's gworkspace
+/// `compose_email`, which stays out of the returned registry.
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
 /// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`.
 pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
@@ -257,6 +288,11 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #12453 M10: proposes only; `ta approve` dispatches.
     registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
+    // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
+    registry.register(Arc::new(WebSearchTool::live()));
+    // #12453: no account binding yet (M25 supplies it), so a send fails closed.
+    let sender = Arc::new(GworkspaceSender::from_loaded(&scratch));
+    registry.register(Arc::new(SendEmailTool::new(home.clone(), None, sender)));
     AskTools {
         registry,
         excluded,

@@ -104,8 +104,9 @@ while IFS=$'\t' read -r kind name args; do
   log="$WORK/$name.log"
   # shellcheck disable=SC2086 # $args is a space-separated list of cargo flags
   # #11455: deny broken links here, not per crate; 6 crates lack #![deny], so a broken link only warned.
+  # #11455: --color never; CI's CARGO_TERM_COLOR=always put an escape before `error`, so the reason grep below matched nothing.
   DOCS_RS=1 RUSTDOCFLAGS="--cfg docsrs -D rustdoc::broken_intra_doc_links" \
-    cargo "+${TOOLCHAIN}" doc --no-deps --lib --locked -p "$name" $args \
+    cargo "+${TOOLCHAIN}" doc --color never --no-deps --lib --locked -p "$name" $args \
     --manifest-path "$MANIFEST" > "$log" 2>&1
   rc=$?
   if [ "$rc" -eq 0 ]; then

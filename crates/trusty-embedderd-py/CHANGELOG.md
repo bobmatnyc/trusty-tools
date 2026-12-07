@@ -11,10 +11,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - The Python sidecar clamps its MPS encode batch to 128 (was 512), so one encode stays under the supervisor's 4096 MB footprint ceiling. Measured peak footprint at 512 texts x 256 tokens: 8126 MB at batch 512, 2431 MB at 128, with no throughput loss (#12387).
+- `ensure_venv` and `ensure_venv_eager` now make the materialized sidecar `project/` equal the Python sources embedded in the running binary before they return ready. Before, `project/` was written only when the venv was first built, so a source change under an unchanged `uv.lock` (such as the #12387 batch clamp) never reached an install with a ready venv. The refresh swaps in a complete new tree under the bootstrap lock, does not rebuild the venv, and fails the call when it cannot write (#12923).
 
 ### Changed
 
-- Rebuilt against trusty-common 0.71 (was 0.67); no Rust source change. `uv_fetch::pinned_digest` and `UvError` carry trusty-common 0.71 integrity types, so a caller must use trusty-common 0.71 too.
+- Rebuilt against trusty-common 0.71 (was 0.67). `uv_fetch::pinned_digest` and `UvError` carry trusty-common 0.71 integrity types, so a caller must use trusty-common 0.71 too.
 
 ## [0.2.3] — 2026-11-08
 

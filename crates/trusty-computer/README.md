@@ -171,6 +171,14 @@ is omitted. A repeated id is answered from the journal and not run again.
   checks only the peer uid. The operator accepted this gap.
 - **AX returns no windows while the screen is locked.** Reads and actions
   fail until the operator unlocks the Mac.
+- **A notification that stays on screen blocks drags.** A drag is posted as
+  screen input, so the broker refuses it while any window covers the drag
+  path. When the cover is a macOS notification, the broker re-checks for up to
+  8 s and sends the drag once the banner clears. An alert-style notification
+  stays until dismissed; the drag is then refused
+  `drag_blocked_by_notification`, and an operator must dismiss the
+  notification. The agent cannot: the notification belongs to another process
+  (#11813).
 - **Cua Driver telemetry is on by default.** The broker starts every daemon
   and every `cua-driver` client with `CUA_DRIVER_RS_TELEMETRY_ENABLED=false`,
   `CUA_TELEMETRY_ENABLED=false` and `CUA_DRIVER_RS_UPDATE_CHECK=false`. A

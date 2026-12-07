@@ -113,7 +113,7 @@ async function drawer(id) {
 }
 // issue 12453: the reading layout. The API is out of reach (opaque origin), so the thread holds the
 // script's own "assistant list failed" reply and an owner pill built the way addEvent builds one.
-// #12453: the assistant selector heads the chat on the top bar line, so it is not in More.
+// #12453: the assistant switch heads the page in bar 1, so it is not in More.
 const MORE_IDS = ["state", "mode", "conn", "build", "docs-link", "instr", "brief-chat", "brief-clips",
   "drawer-toggle", "activity", "project-btn", "status"];
 function reading(id) {
@@ -124,7 +124,8 @@ function reading(id) {
   own.className = "ev owner"; ob.className = "bubble"; ob.textContent = "a question"; own.append(ob); th.prepend(own);
   const font = (el) => cs(el).fontFamily, hdr = d.querySelector("header");
   const out = { inner_h: w.innerHeight, header: box(hdr), header_border: cs(hdr).borderBottomWidth,
-    header_parts: ["menu-btn", "back-btn", "assistant", "thread-title", "new-btn", "more-btn"].map((x) => box($(x))),
+    // #12453 (MB183c): the assistant switch moved to bar 1, so the thread header line no longer holds it.
+    header_parts: ["menu-btn", "back-btn", "thread-title", "new-btn", "more-btn"].map((x) => box($(x))),
     title: { size: cs($("thread-title")).fontSize, weight: cs($("thread-title")).fontWeight },
     fonts: [$("thread-title"), $("thread-sub"), ans, ob, $("text")].map(font),
     side: parseFloat(cs($("events")).paddingLeft), thread: box(th),
@@ -314,7 +315,7 @@ class BrowserTests(MockCase):
             self.assertEqual(g["header_border"], "0px", f"{name}: the top bar has a border")
             self.assertLess(g["header"]["h"], 72, f"{name}: the top bar wraps")
             tops = [p["top"] for p in g["header_parts"]]
-            self.assertLess(max(tops) - min(tops), 12, f"{name}: menu, back, assistant, title, new and more are not on one line")
+            self.assertLess(max(tops) - min(tops), 12, f"{name}: menu, back, title, new and more are not on one line")
             self.assertEqual(g["title"], {"size": "17px", "weight": "700"}, name)
             for f in g["fonts"]:
                 self.assertNotRegex(f, "Mono|Chakra", f"{name}: mono or display font in the chat chrome")

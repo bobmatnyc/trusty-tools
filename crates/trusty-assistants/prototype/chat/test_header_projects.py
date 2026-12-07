@@ -170,15 +170,18 @@ global.fetch = async (url, opts) => {
   return { ok: true, status: 200, json: async () => body };
 };
 const tick = () => new Promise((r) => setTimeout(r, 30));
+// #12453 (MB183c): the switch is a tab strip in bar 1; the selected tab is the one with aria-selected.
 const sel = document.getElementById("assistant");
-const pick = async (aid) => { sel.value = aid; sel.onchange(); await tick(); await tick(); };
-const snap = () => ({ value: sel.value, title: byId["thread-title"].textContent });
+const tabOf = (aid) => sel.children.find((t) => t.dataset.aid === aid);
+const pick = async (aid) => { sel.onclick({ target: { closest: () => tabOf(aid) } }); await tick(); await tick(); };
+const selected = () => (sel.children.find((t) => t.attrs["aria-selected"] === "true") || { dataset: {} }).dataset.aid;
+const snap = () => ({ value: selected(), title: byId["thread-title"].textContent });
 const threadOf = (aid) => byId.events.children.find((t) => t.dataset.assistant === aid);
 const out = {};
 (async () => {
   new Function(code)();
   await tick(); await tick();
-  out.options = sel.children.map((o) => [o.value, o.textContent]);
+  out.options = sel.children.map((t) => [t.dataset.aid, t.children.find((c) => c.className === "ab-label").textContent]);
   out.load = snap();
   out.placeholders = [byId.text.placeholder];
   await pick("other"); out.other = snap(); out.placeholders.push(byId.text.placeholder);
@@ -207,12 +210,15 @@ const out = {};
 
 
 class HeaderMarkupTests(unittest.TestCase):
-    def test_the_assistant_selector_heads_the_chat_outside_more(self) -> None:
+    def test_the_assistant_switch_heads_the_page_outside_the_thread_header(self) -> None:
+        # #12453 (MB183c): the switch is a tablist in bar 1, above the thread header, not in it or in More.
         page = PAGE.read_text(encoding="utf-8")
-        head = re.search(r'<div id="hdr-thread">.*?</h1>', page, re.S).group(0)
-        self.assertIn('<select id="assistant"', head)
-        more = re.search(r'<div id="more".*?</header>', page, re.S).group(0)
-        self.assertNotIn('id="assistant"', more)
+        bar = re.search(r'<div id="assistant-bar">.*?</div>\s*</div>', page, re.S).group(0)
+        self.assertIn('<div id="assistant" role="tablist"', bar)
+        self.assertLess(page.index('id="assistant-bar"'), page.index("<header>"))
+        header = re.search(r"<header>.*?</header>", page, re.S).group(0)
+        self.assertNotIn('id="assistant"', header)
+        self.assertNotIn("<select", re.search(r'<div id="hdr-thread">.*?</h1>', page, re.S).group(0))
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")

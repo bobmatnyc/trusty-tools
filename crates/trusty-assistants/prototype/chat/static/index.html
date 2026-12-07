@@ -37,11 +37,30 @@
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 500; font-display: swap; src: url('/design/fonts/ibm-plex-mono-500.woff2') format('woff2'); }
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 600; font-display: swap; src: url('/design/fonts/ibm-plex-mono-600.woff2') format('woff2'); }
 html, body { height: 100%; }
-/* issue 12453 reading layout: one background, no frames; --side is the page's side padding and --col the
-   text column that the answers, the user pills and the composer share. */
-:root { --side: 64px; --col: 720px; }
+/* issue 12453 reading layout: one background, no frames; --side is the page's side gutter. The column
+   that the answers, the user pills and the composer share is the window less the two gutters (MB183c). */
+:root { --side: 32px; }
 body { background: var(--trusty-content-bg); color: var(--trusty-text-primary); font-family: var(--trusty-font); font-size: 15px; line-height: 1.45; display: flex; flex-direction: column; height: 100dvh; }
-header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty-space-2); align-items: center; padding: var(--trusty-space-2) var(--side); padding-top: max(8px, env(safe-area-inset-top)); }
+/* issue 12453 (MB183c): bar 1 is the selected assistant, full width, filled with its colour (--ta-color, set on
+   #chrome by the script); its text and icons are --ta-ink, black or white by WCAG contrast. Bar 2 is the
+   thread header with a 3 px line in the same colour. Outside bar 1 the colour is only that line. */
+#chrome { flex: none; --ta-color: var(--trusty-surface-raised); --ta-ink: var(--trusty-text-primary); }
+#assistant-bar { display: flex; align-items: center; gap: var(--trusty-space-3); min-height: 44px; box-sizing: border-box; padding: env(safe-area-inset-top) var(--side) 0; background: var(--ta-color); color: var(--ta-ink); transition: background-color .2s ease, color .2s ease; }
+#ab-current { flex: 0 1 auto; display: flex; align-items: center; gap: var(--trusty-space-2); min-width: 0; }
+.ab-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; font-family: var(--trusty-font); font-size: 15px; font-weight: 700; line-height: 1; }
+/* issue 12453: glyphs in bar 1 sit on the assistant colour itself (a ring, never a tint), so ink keeps its 4.5:1. */
+#ab-current .ab-icon { box-shadow: inset 0 0 0 1.5px currentColor; }
+#ab-name { font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#assistant { flex: 0 1 auto; display: flex; gap: var(--trusty-space-1); min-width: 0; margin-left: auto; padding: 4px 2px; overflow-x: auto; scrollbar-width: none; }
+.ab-tab { --tab-color: var(--trusty-surface-raised); --tab-ink: var(--trusty-text-primary); all: unset; position: relative; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 4px; border-radius: var(--trusty-radius-lg); color: inherit; font-family: var(--trusty-font); font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: box-shadow .2s ease; }
+.ab-tab .ab-icon { width: 26px; height: 26px; font-size: 13px; background: var(--tab-color); color: var(--tab-ink); box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent); }
+.ab-tab:hover { box-shadow: 0 0 0 1px currentColor; }
+/* The selected tab is a card-coloured chip with the mark: a 3 px underline in the assistant's colour. */
+.ab-tab[aria-selected="true"] { background: var(--trusty-card-bg); color: var(--trusty-text-primary); font-weight: 700; box-shadow: inset 0 -3px 0 var(--ta-color), 0 0 0 1px var(--ta-ink); }
+.ab-tab:focus-visible { outline: 2px solid var(--ta-ink); outline-offset: 2px; }
+.ab-state { width: 7px; height: 7px; border-radius: 50%; background: currentColor; overflow: hidden; text-indent: 100%; white-space: nowrap; }
+.ab-state[hidden] { display: none; }
+header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty-space-2); align-items: center; padding: var(--trusty-space-2) var(--side); border-top: 3px solid var(--ta-color); transition: border-color .2s ease; }
 .icon-btn { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; color: var(--trusty-text-primary); background: var(--trusty-surface-raised); cursor: pointer; }
 .icon-btn svg { width: 20px; height: 20px; }
 .icon-btn:focus-visible, .act-btn:focus-visible { outline: 2px solid var(--trusty-accent); outline-offset: 2px; }
@@ -52,29 +71,66 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 /* issue 12453: the popover reads in the page's sans, not the kit's mono capitals. */
 #more, #more :is(button, select, .badge) { font-family: var(--trusty-font); text-transform: none; letter-spacing: normal; }
 .more-row { display: flex; flex-wrap: wrap; gap: var(--trusty-space-2); align-items: center; }
-/* issue 12453: the assistant on screen heads the chat, beside the thread title; its menu switches assistant. */
+/* issue 12453: the thread title line; the assistant switch moved to bar 1 (MB183c). */
 #hdr-line { display: flex; align-items: baseline; gap: var(--trusty-space-2); min-width: 0; }
 #hdr-line > h1 { flex: 1 1 auto; }
-#assistant { flex: none; width: auto; max-width: 12rem; padding: 2px 6px; font-family: var(--trusty-font); font-size: 15px; font-weight: 700; text-transform: none; letter-spacing: normal; color: var(--trusty-accent); }
 .mono { font-family: var(--trusty-mono); font-size: var(--trusty-fs-xs); color: var(--trusty-text-muted); }
 .muted { font-size: 13px; color: var(--trusty-text-muted); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--trusty-text-muted); margin-right: var(--trusty-space-1); }
 .dot.on { background: var(--trusty-success); }
 #events { flex: 1; overflow-y: auto; padding: var(--trusty-space-4) var(--side); -webkit-overflow-scrolling: touch; }
-.thread { max-width: var(--col); margin: 0 auto; }
+.thread { min-width: 0; }
 .ev { margin: 0 0 40px; display: flex; flex-direction: column; }
 .ev .meta { font-size: 12px; color: var(--trusty-text-muted); margin-bottom: 2px; }
 .bubble { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev.owner { margin: 0 0 24px auto; max-width: 85%; align-items: flex-end; }
-.ev.owner .bubble { padding: 14px 22px; border-radius: 22px; background: var(--trusty-surface-raised); font-size: 17px; line-height: 1.45; }
+/* issue 12453 (MB183c): the widest line is 120 characters of English prose, for answer prose and the owner's
+   pill alike. --line is calibrated in em, not ch (`ch` is the width of "0", wider than an average prose
+   character): IBM Plex Sans and the system-ui fallback both average about 0.45em per prose character (README,
+   "Reading layout"). The pill adds its 44 px of padding (border-box). Streamed text sits in .stream until the
+   turn ends, and stays there after a failure; a rendered reply caps its paragraphs. The bubble is never
+   capped, so code, link and request blocks keep the full column. */
+:root { --line: 52em; }
+.ev.owner .bubble { max-width: calc(var(--line) + 44px); padding: 14px 22px; border-radius: 22px; background: var(--trusty-surface-raised); font-size: 17px; line-height: 1.45; }
 .ev.assistant .bubble { font-size: 17px; line-height: 1.6; }
+.ev.assistant .bubble > p, .ev.assistant .bubble > .stream { max-width: var(--line); text-align: left; }
 .bubble p { margin: 0 0 0.9em; }
 .bubble p:last-child { margin-bottom: 0; }
+.pending-block { margin: 0.9em 0 0; font-family: var(--trusty-mono); font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; }
 .bubble strong { font-weight: 700; color: var(--trusty-text-primary); }
 .bubble a.ref { color: var(--trusty-info); font-weight: 700; text-decoration: none; }
 .bubble a.ref:hover { text-decoration: underline; }
 .bubble a.ref svg { width: 0.9em; height: 0.9em; vertical-align: -0.1em; margin-right: 0.25em; }
-.ev.assistant.streaming .bubble::after { content: "\258D"; animation: blink 1s steps(1) infinite; color: var(--trusty-text-muted); }
+/* issue 12453: reply blocks (code, path, command, link) share one header and a mono body. */
+.rblock { margin: 0 0 0.9em; border: 1px solid var(--trusty-border); border-radius: var(--trusty-radius); background: var(--trusty-surface-raised); }
+.rblock:last-child { margin-bottom: 0; }
+.rb-head { display: flex; align-items: center; gap: var(--trusty-space-1); padding: 2px var(--trusty-space-2); border-bottom: 1px solid var(--trusty-border); font-family: var(--trusty-mono); font-size: 12px; color: var(--trusty-text-muted); }
+.rb-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rb-head button { font: inherit; padding: 2px var(--trusty-space-1); border: 0; border-radius: var(--trusty-radius-sm); background: none; color: var(--trusty-text-secondary); cursor: pointer; }
+.rb-head button:hover, .rb-head button[aria-pressed="true"] { color: var(--trusty-text-primary); }
+.rb-body { margin: 0; padding: var(--trusty-space-2); font-family: var(--trusty-mono); font-size: 13px; line-height: 1.45; white-space: pre; overflow-x: auto; }
+.rblock[data-wrap="1"] .rb-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* issue 12453 Part F: an assistant's request as a form block, and the waiting badges */
+.rblock.rb-form[data-wrap] .rb-body { font-family: var(--trusty-font); font-size: 15px; white-space: normal; overflow-wrap: anywhere; }
+.rq-question { margin: 0 0 var(--trusty-space-2); white-space: pre-wrap; }
+.rq-form fieldset { margin: 0 0 var(--trusty-space-2); padding: 0; border: 0; }
+.rq-form legend { padding: 0; margin-bottom: var(--trusty-space-1); }
+.rq-field { display: flex; flex-wrap: wrap; align-items: center; gap: var(--trusty-space-1); margin: 0 0 var(--trusty-space-2); }
+.rq-field input[type="text"] { flex: 1 1 100%; font: inherit; padding: var(--trusty-space-1) var(--trusty-space-2); border: 1px solid var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); background: var(--trusty-card-bg); color: var(--trusty-text-primary); }
+.rq-req { color: var(--trusty-text-muted); font-size: 13px; }
+.rq-note { margin: 0 0 var(--trusty-space-2); color: var(--trusty-danger); }
+.rq-actions { display: flex; gap: var(--trusty-space-2); }
+/* issue 12453: Check again on an unconfirmed answer looks like the form's own buttons */
+.rq-actions button, .rq-check { font: inherit; padding: var(--trusty-space-1) var(--trusty-space-3); border: 1px solid var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); background: var(--trusty-card-bg); color: var(--trusty-text-primary); cursor: pointer; }
+.rq-actions .rq-submit { background: var(--trusty-accent); border-color: var(--trusty-accent); color: var(--trusty-card-bg); }
+.rq-check { margin: 0 0 var(--trusty-space-2); }
+.rq-form :focus-visible, .rq-check:focus-visible { outline: 2px solid var(--trusty-accent); outline-offset: 2px; }
+.rq-state { margin: 0 0 var(--trusty-space-1); font-weight: 600; color: var(--trusty-text-secondary); }
+.rq-values { margin: 0; }
+.rq-values dt { color: var(--trusty-text-muted); font-size: 13px; }
+.rq-values dd { margin: 0 0 var(--trusty-space-1); white-space: pre-wrap; }
+.wait-badge { display: inline-block; margin-left: var(--trusty-space-1); padding: 0 6px; border-radius: var(--trusty-radius-sm); background: var(--trusty-accent-soft); color: var(--trusty-text-primary); font-family: var(--trusty-font); font-size: 11px; font-weight: 600; }
+.ev.assistant.streaming .bubble:not(:has(> .stream))::after, .ev.assistant.streaming .bubble > .stream::after { content: "\258D"; animation: blink 1s steps(1) infinite; color: var(--trusty-text-muted); }
 @keyframes blink { 50% { opacity: 0; } }
 /* issue 12453: copy, branch and clip as icons under each message, then the time. */
 .actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; color: var(--trusty-text-muted); }
@@ -93,7 +149,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 /* Composer (issues 12594, 12453): a pill the width of the text column, lifted off the bottom edge.
    The attach "+" and the round send button sit inside it; the field grows to 8 lines, then scrolls. */
 :root { --compose-line: 20px; --compose-icon: 36px; }
-#compose { width: 100%; max-width: calc(var(--col) + 2 * var(--side)); margin: 0 auto; box-sizing: border-box; padding: var(--trusty-space-2) var(--side) max(24px, calc(env(safe-area-inset-bottom) + 12px)); }
+#compose { width: 100%; margin: 0; box-sizing: border-box; padding: var(--trusty-space-2) var(--side) max(24px, calc(env(safe-area-inset-bottom) + 12px)); }
 /* issue 12453: a new build is served. A bar above the composer, never a dialog; Later leaves a small button. */
 #update-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--trusty-space-2); margin: 0 0 var(--trusty-space-2); padding: var(--trusty-space-2) var(--trusty-space-3); border: 1px solid var(--trusty-accent); border-radius: var(--trusty-radius-lg); background: var(--trusty-accent-soft); font-size: 13px; }
 #update-bar[hidden], #update-chip[hidden] { display: none; }
@@ -112,14 +168,14 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 /* Drawer: in the page flow between the history and the composer, never an overlay or a modal. */
 #drawer { max-height: 0; overflow: hidden; transition: max-height .2s ease; background: var(--trusty-surface-raised); }
 #drawer.open { max-height: 40vh; overflow-y: auto; border-top: 1.5px solid var(--trusty-border); }
-#drawer .inner { padding: var(--trusty-space-2) var(--side); max-width: var(--col); margin: 0 auto; }
+#drawer .inner { padding: var(--trusty-space-2) var(--side); }
 #drawer h2 { font-size: 13px; margin: var(--trusty-space-1) 0; }
 #drawer ul { margin: 0 0 var(--trusty-space-2); padding-left: var(--trusty-space-4); font-size: 13px; }
 #drawer a { color: var(--trusty-accent); }
 #tasks { font-size: 13px; }
 #activity { flex-basis: 100%; font-size: 12px; color: var(--trusty-text-muted); }
 #activity[data-state="failed"] { color: var(--trusty-danger); }
-@media (prefers-reduced-motion: reduce) { #drawer { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #drawer, #assistant-bar, header, .ab-tab { transition: none; } }
 .chips { display: flex; flex-wrap: wrap; gap: var(--trusty-space-1); margin-top: var(--trusty-space-1); }
 .chip { font-size: 12px; padding: 1px var(--trusty-space-2); border-radius: var(--trusty-radius-sm); border: 1px solid var(--trusty-border-strong); background: var(--trusty-card-bg); color: var(--trusty-text-secondary); }
 .chip button { all: unset; cursor: pointer; margin-left: 6px; color: var(--trusty-text-muted); }
@@ -147,6 +203,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 /* Document picker (issue 12595): a modal dialog over the page; it lists and reads, nothing else. */
 #docs-btn[hidden] { display: none; }
 #docs-link[hidden] { display: none; }
+#docs-link { color: var(--trusty-accent); font-weight: 600; }
 #docs-dialog { width: min(36rem, calc(100vw - 24px)); max-height: min(36rem, calc(100dvh - 24px)); padding: 0; border: 1.5px solid var(--trusty-border-strong); border-radius: var(--trusty-radius); background: var(--trusty-card-bg); color: var(--trusty-text-primary); }
 #docs-dialog[open] { display: flex; flex-direction: column; }
 #docs-dialog::backdrop { background: color-mix(in srgb, var(--trusty-content-bg) 70%, transparent); }
@@ -206,24 +263,31 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .trow .tsub { display: block; font-family: var(--trusty-mono); font-size: 11px; color: var(--trusty-text-muted); }
 /* issue 12453: a project shows its formal title and, under it, its home folder. */
 .ppath { display: block; font-family: var(--trusty-mono); font-size: 11px; font-weight: 400; color: var(--trusty-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* issue 12453: iPad portrait (about 700-820 px) gets the reading spacing; phones keep the 640 px rule. */
+/* issue 12453 (MB183c): at 820 px and below a tab shows its icon only; its name stays for assistive tech. */
 @media (max-width: 820px) {
-  :root { --side: 48px; }
+  .ab-tab { padding: 0 4px; }
+  .ab-tab .ab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (max-width: 640px) {
   :root { --side: 16px; }
   body { font-size: 16px; }
   #mode { display: none; }
-  #assistant { max-width: 8rem; }
+  #ab-name { font-size: 15px; }
   .ev.owner { max-width: 92%; }
 }
 </style>
 </head>
 <body>
+<!-- #12453 (MB183c): bar 1 names the selected assistant and holds the switch, one tab per assistant; bar 2 is the thread. -->
+<div id="chrome">
+<div id="assistant-bar">
+  <div id="ab-current"><span id="ab-icon" class="ab-icon" aria-hidden="true"></span><span id="ab-name"></span></div>
+  <div id="assistant" role="tablist" aria-label="Assistant"></div>
+</div>
 <header>
   <button type="button" class="icon-btn" id="menu-btn" aria-label="Threads" title="All threads" aria-controls="threads-screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
   <button type="button" class="icon-btn" id="back-btn" aria-label="Back to threads" title="Back to threads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg></button>
-  <div id="hdr-thread"><div id="hdr-line"><select id="assistant" class="select" aria-label="Assistant" title="Switch assistant"></select><h1 id="thread-title"></h1></div><span id="thread-sub"><span id="hdr-host"></span><span id="hdr-project" hidden></span></span></div>
+  <div id="hdr-thread"><div id="hdr-line"><h1 id="thread-title"></h1></div><span id="thread-sub"><span id="hdr-host"></span><span id="hdr-project" hidden></span></span></div>
   <div class="hdr-pill">
     <button type="button" class="icon-btn" id="new-btn" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
     <button type="button" class="icon-btn" id="more-btn" aria-label="More" title="More" aria-haspopup="true" aria-expanded="false" aria-controls="more"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
@@ -231,8 +295,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   <!-- #12453: the More popover. refreshHeader and the other painters write to these ids, so they stay in the DOM.
        Pending attachments sit by the composer, not here: a user who attaches a file must see it. -->
   <div id="more" role="group" aria-label="More" hidden>
+    <a id="docs-link" href="/docs" hidden>Artifacts</a><!-- #12453: the /docs editor, shown once a --doc-root is listed -->
     <div class="more-row"><span id="state" class="badge badge-muted">idle</span><span id="build" class="badge badge-info" hidden></span></div>
-    <div class="more-row muted"><span id="conn"><span class="dot"></span>idle</span><span id="mode">(prototype · loading)</span><a id="docs-link" href="/docs" hidden>documents</a></div>
+    <div class="more-row muted"><span id="conn"><span class="dot"></span>idle</span><span id="mode">(prototype · loading)</span></div>
     <div class="muted" id="instr"></div>
     <div id="project-row" hidden><span class="muted">project</span><button type="button" id="project-btn" aria-haspopup="dialog" title="This thread's project. Tap to change it."></button></div>
     <div id="tools">
@@ -244,12 +309,14 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     <div id="status" class="muted" role="status" aria-live="polite"></div>
   </div>
 </header>
-<div id="events"></div>
-<section id="drawer" aria-label="Briefs and delegated tasks" inert>
+</div>
+<div id="events" role="tabpanel"></div>
+<section id="drawer" aria-label="Briefs, delegated tasks and scheduled plans" inert>
   <div class="inner">
     <h2>Briefs</h2>
     <ul id="brief-links"></ul>
     <div id="tasks" data-state=""></div>
+    <div id="plans" data-state=""></div>
   </div>
 </section>
 <form id="compose">
@@ -332,7 +399,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       thread.className = "thread"; thread.dataset.assistant = aid; thread.hidden = aid !== current;
       $("events").append(thread);
       v = { thread, pending: [], inflight: 0, loaded: false, unread: false, info: null, status: "", activity: null,
-        threadId: null, threadInfo: null }; // #12617: the open thread and its summary (name, project, source)
+        threadId: null, threadInfo: null, // #12617: the open thread and its summary (name, project, source)
+        bubbles: new Map() }; // #12453: the open thread's reply bubbles by turn id, for its requests
       views.set(aid, v);
     }
     return v;
@@ -374,10 +442,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // #12832: so does a same-origin editor link, `/docs?file=<path>`, at a word start.
   // #12832: a Markdown link whose text is its own docs URL, `[U](U)`, is one link to U.
   const URL_RE = /\[(\/docs\?file=[^\s<>"'`()[\]]+)\]\(\1\)|https?:\/\/[^\s<>"'`]+|(?<![\w/])\/docs\?file=[^\s<>"'`]+/g;
+  const linkTarget = (m) => m[1] || m[0].replace(/[.,;:!?)\]]+$/, ""); // trailing punctuation belongs to the sentence
   function linkify(parent, s) {
     let at = 0;
     for (const m of s.matchAll(URL_RE)) {
-      const url = m[1] || m[0].replace(/[.,;:!?)\]]+$/, ""); // trailing punctuation belongs to the sentence
+      const url = linkTarget(m);
       if (m.index > at) parent.append(document.createTextNode(s.slice(at, m.index)));
       const a = el("a", "ref");
       a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
@@ -387,17 +456,310 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     }
     if (at < s.length) parent.append(document.createTextNode(s.slice(at)));
   }
+  // #12453: the same rule as pending_action.py (HEADER, split): the block starts at the FIRST line that
+  // starts with "Pending action " (case-sensitive, at the line start) and runs to the end of the reply.
+  const PENDING_HEADER = "Pending action ";
+  function splitPending(raw) {
+    const nl = raw.indexOf("\n" + PENDING_HEADER);
+    const at = raw.startsWith(PENDING_HEADER) ? 0 : nl < 0 ? -1 : nl + 1;
+    return at < 0 ? [raw, ""] : [raw.slice(0, at), raw.slice(at)];
+  }
+  // #12453: every reply draw (history, the stream's end, a viz takeaway) comes through here; the block is text in a pre.
   function renderReply(bubble, text) {
     const raw = String(text);
     bubble.rawText = raw;
-    bubble.replaceChildren(...raw.split(/\n[ \t]*\n/).filter((p) => p.trim()).map((para) => {
-      const p = el("p");
-      // split with one capture group: odd entries are the **bold** runs
-      para.split(/(\*\*[^*\n]+\*\*)/).forEach((part, i) => {
-        if (i % 2) { const b = el("strong"); linkify(b, part.slice(2, -2)); p.append(b); } else linkify(p, part);
-      });
-      return p;
-    }));
+    const [head, block] = splitPending(raw);
+    const parts = replyParts(head), rq = reqOf.get(bubble), n = parts.length;
+    // #12453: a stored request's form takes the place of the reply's closing ta-request fence.
+    const formAt = rq && n >= 3 && parts[n - 2].lang === "ta-request" && !parts[n - 1].trim() ? n - 2 : -1;
+    // #12453: closed ``` fences become code blocks; the prose between them splits into paragraphs as before.
+    const kids = parts.flatMap((part, i) => typeof part === "string"
+      ? part.split(/\n[ \t]*\n/).filter((p) => p.trim()).flatMap(paragraph)
+      : i === formAt ? [rq.box] : [replyBlock("code", LANG_RE.test(part.lang) ? part.lang : "code", part.body, { copy: part.body, wrap: false })]);
+    if (rq && formAt < 0) kids.push(rq.box); // #12453: no closing fence in the shown text; the request still shows
+    if (block) { const pre = el("pre", "pending-block"); pre.textContent = block; kids.push(pre); } // text only: no Markdown, no form swap
+    bubble.replaceChildren(...kids);
+  }
+  // #12453: a one-line paragraph may be a block; in a longer one, each bare-URL line is a url block
+  // between paragraphs holding the lines before and after it.
+  function paragraph(para) {
+    const block = lineBlock(para.trim());
+    if (block) return [block];
+    const out = [];
+    let run = [];
+    const flush = () => { if (run.join("\n").trim()) out.push(textPara(run.join("\n"))); run = []; };
+    for (const line of para.split("\n")) {
+      const url = urlBlock(line.trim());
+      if (url) { flush(); out.push(url); } else run.push(line);
+    }
+    flush();
+    return out;
+  }
+  function textPara(para) {
+    const p = el("p");
+    // split with one capture group: odd entries are the **bold** runs
+    para.split(/(\*\*[^*\n]+\*\*)/).forEach((part, i) => {
+      if (i % 2) { const b = el("strong"); linkify(b, part.slice(2, -2)); p.append(b); } else linkify(p, part);
+    });
+    return p;
+  }
+
+  // #12453: a fence opens on ```info (no backtick in info) and closes on a bare ```; an unclosed one stays prose.
+  const FENCE_OPEN = /^ {0,3}```([^`]*)$/, FENCE_CLOSE = /^ {0,3}```[ \t]*\r?$/, LANG_RE = /^[\w+-]{1,20}$/;
+  function replyParts(raw) {
+    const lines = raw.split("\n"), parts = [];
+    let prose = [];
+    for (let i = 0; i < lines.length; i++) {
+      const open = FENCE_OPEN.exec(lines[i]);
+      let end = -1;
+      for (let j = i + 1; open && j < lines.length; j++) if (FENCE_CLOSE.test(lines[j])) { end = j; break; }
+      if (end < 0) { prose.push(lines[i]); continue; }
+      // #12453: a CRLF reply leaves "\r" on the line before the closing fence; it is a line ending, not content.
+      const body = lines.slice(i + 1, end).join("\n").replace(/\r$/, "");
+      parts.push(prose.join("\n"), { lang: open[1].trim().split(/\s+/)[0], body });
+      prose = []; i = end;
+    }
+    parts.push(prose.join("\n"));
+    return parts;
+  }
+  // #12453: a paragraph that is one bare URL, one absolute path or one command line is a block.
+  const PATH_RE = /^~?\/(?!\/)\S+$/;
+  const TOOL_RE = /^(?:git|cargo|npm|pnpm|npx|node|python3?|pip3?|brew|curl|ls|cd|grep|sudo|ssh|kubectl|ta|tm) (\S.*)$/;
+  // #12453: `$ ` then a command word, `./x`, or a tool with one argument or a flag, path, `=` or `.` argument;
+  // a tool name followed by plain words is prose. #12453: a lone "-" is not a flag ("git - the ... tracker").
+  function isCommand(line) {
+    if (/[.!?:,]$/.test(line)) return false;
+    if (/^\$ [A-Za-z_.\/~]/.test(line) || /^\.\/\S/.test(line)) return true;
+    const tool = TOOL_RE.exec(line), args = tool ? tool[1].split(/\s+/) : [];
+    return args.length === 1 || args.some((a) => /^-\S|[\/=.]/.test(a));
+  }
+  function urlBlock(line) {
+    const m = !line || /\s/.test(line) ? [] : [...line.matchAll(URL_RE)];
+    if (m.length !== 1 || m[0].index !== 0 || m[0][0].length !== line.length) return null;
+    const body = el("span"); linkify(body, line);
+    return replyBlock("url", "link", body, { copy: linkTarget(m[0]), wrap: true });
+  }
+  function lineBlock(line) {
+    if (!line || line.includes("\n") || line.includes("**")) return null;
+    const url = urlBlock(line);
+    if (url) return url;
+    if (PATH_RE.test(line)) return replyBlock("text", "path", line, { copy: line, wrap: true });
+    if (isCommand(line)) return replyBlock("text", "command", line, { copy: line, wrap: true });
+    return null;
+  }
+  // #12453: the one block component. body is text (set as textContent) or a DOM node (Part F's form);
+  // copy sends opts.copy as given, never text read back from the DOM.
+  function replyBlock(kind, label, body, opts) {
+    const box = el("div", "rblock rb-" + kind), head = el("div", "rb-head"), name = el("span", "rb-label");
+    name.textContent = label;
+    const main = el(typeof body === "string" ? "pre" : "div", "rb-body");
+    if (typeof body === "string") main.textContent = body; else main.append(body);
+    const wrap = el("button", "rb-wrap");
+    wrap.type = "button"; wrap.textContent = "wrap"; wrap.title = "Wrap long lines";
+    const setWrap = (on) => { box.dataset.wrap = on ? "1" : "0"; wrap.setAttribute("aria-pressed", String(on)); };
+    setWrap(!!opts.wrap);
+    wrap.onclick = () => setWrap(box.dataset.wrap !== "1");
+    head.append(name, wrap);
+    if (typeof opts.copy === "string") {
+      const copy = el("button", "rb-copy"), text = opts.copy;
+      copy.type = "button"; copy.textContent = "copy"; copy.setAttribute("aria-label", "Copy " + label);
+      copy.onclick = async () => {
+        const ok = await copyText(text);
+        copy.textContent = ok ? "copied" : "copy failed";
+        setTimeout(() => { copy.textContent = "copy"; }, 1500);
+      };
+      head.append(copy);
+    }
+    box.append(head, main);
+    return box;
+  }
+
+  // #12453 Part F: an assistant's request, built only from the request the server stored on the turn
+  // (README "Requests for a response"). Element ids, names and for come from the page's own counters,
+  // never from a field name; a stored request that fails any check shows no form.
+  const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/, REQ_STATES = ["open", "answered", "dismissed"];
+  const safeId = (s) => typeof s === "string" && SAFE_ID.test(s);
+  const ownValue = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined); // #12453: a field named constructor reads nothing inherited
+  const reqOf = new WeakMap(); // #12453: reply bubble -> its request block state
+  const answerTurns = new Map(); // #12453: answer turn id -> its request block, while the turn streams
+  const lostTurns = new WeakMap(); // #12453: a lost answer turn's bubble -> the step that shows its saved state
+  let reqSeq = 0; // #12453: page-wide, so two requests (one request id on two turns too) never share an element id
+  function storedRequest(r) {
+    if (!r || typeof r !== "object" || !safeId(r.id) || typeof r.question !== "string" || !REQ_STATES.includes(r.status)) return null;
+    if (!Array.isArray(r.fields) || !r.fields.length || r.fields.length > 12) return null;
+    const names = new Set();
+    for (const f of r.fields) {
+      if (!f || !safeId(f.name) || names.has(f.name) || typeof f.label !== "string" || !["text", "choice", "bool"].includes(f.kind)) return null;
+      if (f.kind === "choice" && (!Array.isArray(f.choices) || !f.choices.length || !f.choices.every((c) => typeof c === "string"))) return null;
+      names.add(f.name);
+    }
+    return r;
+  }
+  function requestBlock(aid, tid, turnId, req) {
+    const pre = "rq" + (++reqSeq) + "-", body = el("div", "rq");
+    const rq = { aid, tid, turnId, req, body, busy: false, question: el("p", "rq-question") };
+    rq.question.id = pre + "q"; rq.question.textContent = req.question;
+    rq.form = requestForm(rq, pre);
+    rq.box = replyBlock("form", "request", body, { wrap: true });
+    paintRequest(rq);
+    return rq;
+  }
+  function requestForm(rq, pre) {
+    const form = el("form", "rq-form");
+    form.noValidate = true; // #12453: the page's own check names the field; the server stays the authority
+    form.setAttribute("aria-labelledby", rq.question.id);
+    const mark = () => { const s = el("span", "rq-req"); s.textContent = " (required)"; return s; };
+    rq.inputs = rq.req.fields.map((f, n) => {
+      const id = pre + "f" + n; // #12453: ids from the field's position, never its name, so no name can repeat an id
+      if (f.kind === "choice") { // a radio group: exactly the choices, none picked until the owner picks
+        const set = el("fieldset", "rq-field"), legend = el("legend");
+        legend.textContent = f.label; if (f.required) legend.append(mark());
+        set.append(legend);
+        const radios = f.choices.map((c, i) => {
+          const input = el("input"), label = el("label"), opt = el("span", "rq-choice");
+          input.type = "radio"; input.name = id; input.id = id + "-" + i; input.value = c; input.required = !!f.required;
+          label.htmlFor = input.id; label.textContent = c;
+          opt.append(input, label); set.append(opt);
+          return input;
+        });
+        return { f, radios, node: set, first: radios[0] };
+      }
+      const row = el("div", "rq-field"), input = el("input"), label = el("label");
+      input.id = id; input.name = id; input.type = f.kind === "bool" ? "checkbox" : "text";
+      if (f.kind === "text" && f.required) input.required = true; // a required bool is sent either way
+      label.htmlFor = id; label.textContent = f.label; if (f.required) label.append(mark());
+      if (f.kind === "bool") row.append(input, label); else row.append(label, input);
+      return { f, input, node: row, first: input };
+    });
+    rq.note = el("p", "rq-note"); rq.note.setAttribute("role", "alert"); rq.note.hidden = true;
+    rq.submit = el("button", "rq-submit"); rq.submit.type = "submit"; rq.submit.textContent = "Send answer";
+    rq.dismiss = el("button", "rq-dismiss"); rq.dismiss.type = "button"; rq.dismiss.textContent = "Dismiss";
+    const actions = el("div", "rq-actions"); actions.append(rq.submit, rq.dismiss);
+    form.append(...rq.inputs.map((x) => x.node), rq.note, actions);
+    form.onsubmit = (e) => { e.preventDefault(); answerRequest(rq); };
+    rq.dismiss.onclick = () => dismissRequest(rq);
+    return form;
+  }
+  // #12453: open shows the form (the same node, so the owner's values survive a refusal or a reopen);
+  // answered shows the stored values read-only; dismissed says so. Neither has a form control; an
+  // unconfirmed answer (rq.lost) has Check again, which only re-reads.
+  function paintRequest(rq) {
+    const r = rq.req;
+    rq.box.dataset.state = r.status === "answered" && rq.lost ? "unconfirmed" : r.status;
+    if (r.status === "open") { rq.body.replaceChildren(rq.question, rq.form); return; }
+    const state = el("p", "rq-state");
+    state.textContent = r.status === "answered" ? rq.lost || "Answered" : "Dismissed"; // #12453: an answer whose turn was lost is not shown as delivered
+    if (rq.lost && r.status === "answered") state.setAttribute("role", "alert");
+    if (r.status !== "answered") { rq.body.replaceChildren(rq.question, state); return; }
+    const values = r.values && typeof r.values === "object" ? r.values : {}, dl = el("dl", "rq-values");
+    r.fields.forEach((f) => {
+      const dt = el("dt"), dd = el("dd"), v = ownValue(values, f.name); // #12453: own values only
+      dt.textContent = f.label;
+      dd.textContent = v === undefined || v === null ? "(left blank)" : f.kind === "bool" ? (v ? "Yes" : "No") : String(v);
+      dl.append(dt, dd);
+    });
+    rq.body.replaceChildren(rq.question, state, ...(rq.lost ? [checkButton(rq)] : []), dl);
+  }
+  // #12453: an unconfirmed answer is re-checked on the owner's click, never on a timer; it re-reads the thread only.
+  function checkButton(rq) {
+    const b = el("button", "rq-check");
+    b.type = "button"; b.textContent = "Check again";
+    b.onclick = () => { b.disabled = true; return syncRequests(rq.aid, rq.tid).finally(() => { b.disabled = false; }); };
+    return b;
+  }
+  const tellRequest = (rq, msg) => { rq.note.textContent = msg; rq.note.hidden = !msg; };
+  const holdRequest = (rq, on) => { rq.busy = on; rq.submit.disabled = on; rq.dismiss.disabled = on; };
+  const requestPath = (rq, action) => "/api/threads/" + encodeURIComponent(rq.tid) + "/turns/" + encodeURIComponent(rq.turnId) + "/request/" + action;
+  function requestValues(rq) {
+    const values = Object.create(null); // #12453: a field named __proto__ is an own key, sent like any other
+    rq.inputs.forEach(({ f, input, radios }) => {
+      if (f.kind === "bool") values[f.name] = !!input.checked;
+      else if (f.kind === "choice") { const i = radios.findIndex((x) => x.checked); values[f.name] = i < 0 ? null : f.choices[i]; }
+      else values[f.name] = input.value === "" ? null : String(input.value);
+    });
+    return values;
+  }
+  async function answerRequest(rq) {
+    if (rq.busy || rq.req.status !== "open") return;
+    const gap = rq.inputs.find(({ f, input, radios }) => f.required
+      && (f.kind === "text" ? !String(input.value).trim() : f.kind === "choice" && !radios.some((x) => x.checked)));
+    if (gap) { tellRequest(rq, gap.f.label + " is required"); gap.first.focus(); return; } // nothing is sent
+    const values = requestValues(rq);
+    tellRequest(rq, ""); holdRequest(rq, true);
+    let d;
+    try { d = await api(rq.aid, requestPath(rq, "answer"), { id: rq.req.id, values }); }
+    catch (e) { holdRequest(rq, false); tellRequest(rq, "Not sent: " + e.message); return; }
+    holdRequest(rq, false);
+    rq.lost = ""; rq.req = storedRequest(d.request) || Object.assign({}, rq.req, { status: "answered", values });
+    paintRequest(rq); noteWaiting(rq.aid, d.thread);
+    // #12453: the answer is an owner turn; the assistant reads it only when the page streams it.
+    const v = view(rq.aid);
+    v.inflight += 1; refreshHeader(); renderSelector(); setActivity(rq.aid, "waiting");
+    addOwnerTurn(rq.aid, v.thread, "you", answerText(rq.req, values), []);
+    answerTurns.set(d.turn_id, rq); // #12453: a lost stream on this turn is settled with the server
+    streamTurn(rq.aid, d.turn_id, rq.tid, Date.now());
+  }
+  // #12453: the server's answer-turn text (README), shown until the thread is next read from its file.
+  const answerText = (r, values) => ["Answer to request " + r.id + ":"]
+    .concat(r.fields.map((f) => { const x = ownValue(values, f.name); return f.name + ": " + JSON.stringify(x === undefined ? null : x); })).join("\n"); // #12453: own values only
+  async function dismissRequest(rq) {
+    if (rq.busy || rq.req.status !== "open") return;
+    tellRequest(rq, ""); holdRequest(rq, true);
+    let d;
+    try { d = await api(rq.aid, requestPath(rq, "dismiss"), { id: rq.req.id }); }
+    catch (e) { holdRequest(rq, false); tellRequest(rq, "Not dismissed: " + e.message); return; }
+    holdRequest(rq, false);
+    rq.req = storedRequest(d.request) || Object.assign({}, rq.req, { status: "dismissed" });
+    paintRequest(rq); noteWaiting(rq.aid, d.thread);
+  }
+  // #12453: a turn's request into its bubble: a new one is placed where its fence was, a known one repainted.
+  function placeRequest(aid, tid, turnId, bubble, raw, delivered) {
+    const req = storedRequest(raw);
+    if (!req) return;
+    const known = reqOf.get(bubble);
+    if (known && known.req.id === req.id) {
+      // #12453: the server's state ends a lost answer: reopened, or answered by a turn saved done
+      if (!known.busy) { if (req.status !== "answered" || delivered) known.lost = ""; known.req = req; paintRequest(known); }
+      return;
+    }
+    reqOf.set(bubble, requestBlock(aid, tid, turnId, req));
+    if (typeof bubble.rawText === "string") renderReply(bubble, bubble.rawText); // else the pending render places it
+  }
+  // #12453: after a turn ends, re-read the thread: a new request appears, a failed answer turn reopens its request.
+  async function syncRequests(aid, tid) {
+    if (!tid) return;
+    let t;
+    try { t = await getJson(route(aid, "/api/threads/" + encodeURIComponent(tid))); }
+    catch (e) { say("request refresh failed: " + e.message, aid); return; }
+    const turns = Array.isArray(t.turns) ? t.turns : [], v = view(aid);
+    noteWaiting(aid, { id: tid, waiting: turns.filter((x) => x && storedRequest(x.request) && x.request.status === "open").length });
+    if (v.threadId !== tid) return;
+    const done = new Set(turns.filter((x) => x && x.state === "done").map((x) => x.turn_id));
+    // #12453: a lost answer turn's saved state first, so a reply it raised a request in is rendered before the form is placed
+    turns.forEach((x) => { const b = x && v.bubbles.get(x.turn_id), s = b && lostTurns.get(b); if (s && s(x)) lostTurns.delete(b); });
+    turns.forEach((x) => { const b = x && v.bubbles.get(x.turn_id); if (b) placeRequest(aid, tid, x.turn_id, b, x.request, !!(x.request && done.has(x.request.answer_turn))); });
+  }
+  // #12453: the server saved the reopen (a cancel reply of interrupted or failed); shown now, with no read behind it.
+  function reopenRequest(rq) {
+    rq.lost = ""; rq.req = Object.assign({}, rq.req, { status: "open" });
+    ["values", "answer_turn", "answered_at"].forEach((k) => delete rq.req[k]);
+    paintRequest(rq);
+    const row = tv.items.find((x) => x.id === rq.tid), info = view(rq.aid).threadInfo;
+    const was = row ? waitingOf(row) : info && info.id === rq.tid ? waitingOf(info) : 0;
+    noteWaiting(rq.aid, { id: rq.tid, waiting: was + 1 });
+  }
+  // #12453: a thread's new waiting count into the open thread and the threads list, repainted in place.
+  function noteWaiting(aid, t) {
+    if (!t || typeof t.id !== "string" || typeof t.waiting !== "number") return;
+    updateThread(aid, t);
+    const row = tv.items.find((x) => x.id === t.id);
+    if (row) { row.waiting = t.waiting; paintThreads(); }
+  }
+  const waitingOf = (t) => (Number.isInteger(t.waiting) && t.waiting > 0 ? t.waiting : 0);
+  function waitBadge(n) {
+    const b = el("span", "wait-badge");
+    b.textContent = n + " waiting"; b.title = n + (n === 1 ? " request waits" : " requests wait") + " for your answer";
+    return b;
   }
 
   const ICONS = { copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"], branch: ["M6 3v12", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 9a9 9 0 0 1-9 9"],
@@ -601,8 +963,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // Unsorted is never a folder, so it has no path line.
   const NO_HOME = "home directory not set", UNSORTED = "Unsorted";
   const entryMap = (list) => new Map((Array.isArray(list) ? list : []).map((e) => [e.name, e]));
-  function projectLabel(tag, name, entry) {
+  function projectLabel(tag, name, entry, extra) {
     const n = line(tag, (entry && entry.title) || name);
+    if (extra) n.append(extra); // #12453: the waiting badge, beside the title and above the path
     if (!entry) return n;
     if (!entry.path && name === UNSORTED) return n;
     const p = line("span", entry.path || NO_HOME); p.className = "ppath"; if (entry.path) p.title = entry.path;
@@ -616,7 +979,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const name = document.createElement("span"); name.className = "tname"; name.textContent = threadName(t);
     const sub = document.createElement("span"); sub.className = "tsub";
     sub.textContent = [t.assistant, t.project, when(t.updated)].filter(Boolean).join(" \u00b7 ");
-    b.append(name, sub);
+    b.append(name, ...(waitingOf(t) ? [waitBadge(waitingOf(t))] : []), sub); // #12453: nothing at 0
     b.onclick = () => openThread(t.assistant, t.id);
     const li = document.createElement("li"); li.append(b);
     return li;
@@ -635,6 +998,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (under.length) { const ul = document.createElement("ul"); ul.append(...under.map((c) => nest(c, new Set([...seen, c.id])))); row.append(ul); }
       return row;
     };
+    // #12453: a thread's waiting count plus its nested children's, walked as nest walks them.
+    const under = (t, seen) => waitingOf(t) + (kids.get(t.id) || []).filter((c) => !seen.has(c.id)).reduce((n, c) => n + under(c, new Set([...seen, c.id])), 0);
     const tree = (ts) => { const ul = document.createElement("ul"); ul.append(...ts.map((t) => nest(t, new Set([t.id])))); return ul; };
     const roots = items.filter((t) => !t.parent || !ids.has(t.parent));
     if (tv.tab === "projects") {
@@ -645,7 +1010,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       items.forEach((t) => { const p = rootOf(t).project; if (!groups.has(p)) groups.set(p, []); });
       roots.forEach((t) => groups.get(t.project).push(t));
       const secs = [...groups.entries()].map(([project, ts]) => {
-        const sec = document.createElement("section"); sec.append(projectLabel("h3", project, tv.projects.get(project)), tree(ts));
+        const sum = ts.reduce((n, t) => n + under(t, new Set([t.id])), 0); // #12453: the rows shown in this group
+        const sec = document.createElement("section"); sec.append(projectLabel("h3", project, tv.projects.get(project), sum ? waitBadge(sum) : null), tree(ts));
         return sec;
       });
       // #12453: then every other project the server lists (the registry's too), with no thread yet.
@@ -685,7 +1051,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   function showThread(aid, t) {
     const v = view(aid);
     v.thread.replaceChildren();
-    v.threadId = null; v.threadInfo = null;
+    v.threadId = null; v.threadInfo = null; v.bubbles = new Map(); // #12453
     setThread(aid, t);
     (t.turns || []).forEach((turn) => renderTurn(aid, t.id, turn));
     if (aid === current) { paintThread(); scrollEnd(v.thread); }
@@ -700,6 +1066,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     let n = 0;
     work.forEach((st) => { if (st.kind === "tool") { n += 1; addStep(a, "Tool step " + n + " \u00b7 done" + (typeof st.ms === "number" ? " \u00b7 " + took(st.ms) : "")); } else addStep(a, String(st.text || "")); });
     (Array.isArray(turn.files) ? turn.files : []).forEach((f) => addFile(a, f));
+    v.bubbles.set(turn.turn_id, a.bubble);
+    const req = storedRequest(turn.request); // #12453: the stored request only, never the reply's fence
+    if (req) reqOf.set(a.bubble, requestBlock(aid, tid, turn.turn_id, req));
     renderReply(a.bubble, typeof turn.result === "string" ? turn.result : (turn.reply || ""));
     settleFold(a, turn.worked_ms);
     if (turn.state === "failed") failureIn(a.bubble, "failed: " + (turn.error || "backend failure"));
@@ -761,15 +1130,68 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (newest) openThread(aid, newest.id);
   }
 
+  // #12453 (MB183c): an assistant's look. The server's `look` is used when valid: an icon of 1-2 letters
+  // or one emoji, a colour matching #rrggbb. Otherwise the first letter of its name and a palette colour
+  // picked by a hash of its id. Ink (text and icons on the colour) is black or white, whichever has the
+  // higher WCAG contrast; the lower bound of that choice is 4.58:1 for any colour.
+  const PALETTE = ["#b7410e", "#3d6b8a", "#3f6f2a", "#b07d10", "#7a3e6e", "#1f7a72", "#5b4fa0", "#a3385a"];
+  const HEX = /^#[0-9a-fA-F]{6}$/;
+  const luminance = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const inkOn = (hex) => { const l = luminance(hex); return contrast(l, 1) >= contrast(l, 0) ? "#ffffff" : "#000000"; };
+  // String hash (h * 31 + c) with the high half folded in, so the same id always gets the same slot.
+  const slotOf = (id) => { let h = 0; for (let i = 0; i < id.length; i++) h = (Math.imul(h, 31) + id.charCodeAt(i)) >>> 0; return ((h ^ (h >>> 16)) >>> 0) % PALETTE.length; };
+  const glyphs = (s) => (typeof Intl === "object" && Intl.Segmenter ? [...new Intl.Segmenter().segment(s)].length : [...s].length);
+  const iconOk = (s) => typeof s === "string" && (/^\p{L}{1,2}$/u.test(s) || (glyphs(s) === 1 && /\p{Extended_Pictographic}/u.test(s)));
+  function lookOf(a) {
+    const l = a.look && typeof a.look === "object" ? a.look : {};
+    const color = typeof l.color === "string" && HEX.test(l.color) ? l.color.toLowerCase() : PALETTE[slotOf(String(a.id))];
+    const letter = (String(a.name || a.id).match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase();
+    return { icon: iconOk(l.icon) ? l.icon : letter, color, ink: inkOn(color) };
+  }
+  // The colour reaches the page only as these two custom properties, both validated hex.
+  const paintLook = (node, look, name) => { node.style.cssText = "--" + name + "-color:" + look.color + ";--" + name + "-ink:" + look.ink; };
+
+  // #12453 (MB183c): one tab per assistant in bar 1. A tab is built once and updated in place, so a
+  // keyboard user keeps focus across a switch. Icons and names are textContent only.
   function renderSelector() {
-    const sel = $("assistant");
-    sel.replaceChildren(...[...views.entries()].filter(([, v]) => v.info).map(([aid, v]) => {
-      const o = document.createElement("option");
-      o.value = aid;
-      o.textContent = v.info.name + (v.inflight ? " · answering" : "") + (v.unread ? " · new reply" : "");
-      return o;
-    }));
-    if (current) sel.value = current;
+    views.forEach((v, aid) => {
+      if (!v.info) return;
+      if (!v.tab) {
+        const tab = el("button", "ab-tab"), icon = el("span", "ab-icon"), label = el("span", "ab-label"), state = el("span", "ab-state");
+        tab.type = "button"; tab.id = "ab-tab-" + aid; tab.dataset.aid = aid;
+        tab.setAttribute("role", "tab"); tab.setAttribute("aria-controls", "events"); icon.setAttribute("aria-hidden", "true");
+        tab.append(icon, label, state);
+        $("assistant").append(tab);
+        v.tab = { tab, icon, label, state };
+      }
+      const t = v.tab, on = aid === current, note = v.inflight ? "answering" : v.unread ? "new reply" : "";
+      v.look = lookOf(v.info);
+      paintLook(t.tab, v.look, "tab");
+      t.icon.textContent = v.look.icon; t.label.textContent = v.info.name;
+      t.state.textContent = note ? ", " + note : ""; t.state.hidden = !note;
+      t.tab.title = v.info.name + (note ? " · " + note : "");
+      t.tab.setAttribute("aria-selected", on ? "true" : "false"); t.tab.tabIndex = on ? 0 : -1;
+    });
+    const v = current && views.get(current);
+    if (!current) return;
+    if (!v || !v.tab) {
+      // #12453: an assistant missing from the list (a thread of one registered later) gets a neutral bar 1
+      // carrying its id; it never keeps the previous assistant's look, and the first tab stays reachable.
+      $("chrome").style.cssText = "";
+      $("ab-icon").textContent = "?"; $("ab-name").textContent = current;
+      $("events").setAttribute("aria-labelledby", "ab-name");
+      const first = [...views.values()].find((x) => x.tab);
+      if (first) first.tab.tab.tabIndex = 0;
+      return;
+    }
+    paintLook($("chrome"), v.look, "ta");
+    $("ab-icon").textContent = v.look.icon; $("ab-name").textContent = v.info.name;
+    $("events").setAttribute("aria-labelledby", v.tab.tab.id);
   }
 
   async function api(aid, path, body, raw) {
@@ -1160,15 +1582,35 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     more.append(line("summary", "details"), line("div", reason));
     box.replaceChildren(line("div", "Harness status unavailable on this test stack"), more);
   }
+  // Scheduled plans (#12865), from the console's plan route only: a list, verified empty, or
+  // unavailable with its reason behind a closed toggle. A row is title, next run, cadence, zone, state.
+  function renderPlans(d) {
+    const box = $("plans");
+    if (d && d.state === "ok" && Array.isArray(d.plans)) {
+      box.dataset.state = d.plans.length ? "list" : "empty";
+      if (!d.plans.length) { box.replaceChildren(line("h2", "Scheduled plans"), line("div", "No scheduled plans"), ...sourceLine(d)); return; }
+      const ul = document.createElement("ul");
+      d.plans.forEach((p) => ul.append(line("li", [String(p.title), "next " + (p.next_run_local || "none"), String(p.cadence), String(p.tz), String(p.state)].join(" \u00b7 "))));
+      box.replaceChildren(line("h2", "Scheduled plans"), ul, ...sourceLine(d));
+      return;
+    }
+    box.dataset.state = "unavailable";
+    const reason = d && typeof d.reason === "string" ? d.reason : (d && d.error) || "no plan source answered";
+    const more = document.createElement("details");
+    more.append(line("summary", "details"), line("div", reason));
+    box.replaceChildren(line("div", "Scheduled plans unavailable"), more);
+  }
   async function loadDrawer(aid) {
     const fail = (e) => ({ error: e.message });
-    const [briefs, tasks] = await Promise.all([getJson(route(aid, "/api/briefs")).catch(fail), getJson(route(aid, "/api/tasks")).catch(fail)]);
+    const [briefs, tasks, plans] = await Promise.all([getJson(route(aid, "/api/briefs")).catch(fail),
+      getJson(route(aid, "/api/tasks")).catch(fail), getJson(route(aid, "/api/plans")).catch(fail)]);
     if (aid !== current || !drawerOpen) return; // a late answer for another assistant never paints
-    renderBriefLinks(aid, briefs); renderTasks(tasks);
+    renderBriefLinks(aid, briefs); renderTasks(tasks); renderPlans(plans);
   }
   function clearDrawer() {
     $("brief-links").replaceChildren(line("li", "loading\u2026"));
     $("tasks").dataset.state = ""; $("tasks").replaceChildren();
+    $("plans").dataset.state = ""; $("plans").replaceChildren();
   }
 
   $("brief-chat").onclick = async () => {
@@ -1203,23 +1645,31 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       failNote(v.thread, "send failed: " + e.message); // #12453: in the transcript, not only in More
       v.inflight -= 1; refreshHeader(); renderSelector(); return;
     }
+    streamTurn(aid, turnId, turnThread, started);
+  }
+  // #12453: the one stream path for an owner turn, typed or a request's answer; the caller counted it in flight.
+  function streamTurn(aid, turnId, turnThread, started) {
+    const v = view(aid);
     turnOwner.set(turnId, aid);
     // Every write below resolves the thread through turnOwner, so a reply that arrives
     // after a switch lands in its own assistant's (hidden) thread, not the visible one.
     const owner = () => views.get(turnOwner.get(turnId));
     const turnView = foldTurn(addEvent(owner().thread, "assistant streaming", v.info ? v.info.name : aid, "")); // #12615: fold + files + result
     const { ev, bubble } = turnView;
+    if (owner().threadId === turnThread) owner().bubbles.set(turnId, bubble); // #12453: for a request it may raise
     let marker = null, toolStart = 0;
-    let failed = false;
+    let failed = false, opened = false, noted = false;
     const es = new EventSource(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
     const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
     const actState = () => owner().activity && owner().activity.state;
-    es.onopen = () => { if (actState() === "waiting") act("working"); };
+    es.onopen = () => { opened = true; if (actState() === "waiting") act("working"); }; // #12453: the server claimed the turn before this
     const chunks = [], segment = []; // segment: this turn's text since its last tool step
+    let prose = null; // #12453: streamed text goes in .stream, which carries the 120-character line cap
     es.addEventListener("chunk", (e) => {
       if (actState() !== "replying") act("replying");
       const node = document.createTextNode(JSON.parse(e.data).text);
-      chunks.push(node); segment.push(node); bubble.append(node); scrollEnd(owner().thread);
+      if (!prose) { prose = el("div", "stream"); bubble.append(prose); }
+      chunks.push(node); segment.push(node); prose.append(node); scrollEnd(owner().thread);
     });
     // The viz comes after the text as its own event. It is drawn on a later task into this
     // turn's own entry (ev, in the turn owner's thread) and never holds Send or Attach.
@@ -1241,7 +1691,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (st === "running") {
         const said = segment.map((n) => n.textContent).join("");
         if (said.trim()) addStep(turnView, said);
-        segment.length = 0; bubble.replaceChildren();
+        segment.length = 0; bubble.replaceChildren(); prose = null;
         turnView.tools += 1; toolStart = Date.now();
         marker = addStep(turnView, "Tool step " + turnView.tools + " \u00b7 running (content hidden)");
         act("working", "working · tool step (content hidden)");
@@ -1249,13 +1699,14 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       scrollEnd(owner().thread);
     });
     const finish = (msg) => {
-      es.close(); ev.classList.remove("streaming");
+      es.close(); ev.classList.remove("streaming"); answerTurns.delete(turnId); // #12453
       settleFold(turnView, Date.now() - started); // #12615
       const o = owner();
       o.inflight -= 1;
       if (turnOwner.get(turnId) !== current) { o.unread = true; say("reply landed in this thread", turnOwner.get(turnId)); }
       else { say(msg, turnOwner.get(turnId)); $("text").focus(); }
       refreshHeader(); renderSelector();
+      syncRequests(turnOwner.get(turnId), turnThread); // #12453: a new request, or an answer turn's reopened one
     };
     // Live mode: a backend failure is shown as is; there is never a mock reply.
     es.addEventListener("failure", (e) => {
@@ -1277,10 +1728,56 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     });
     es.onerror = () => {
       addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId, "reply"); // #12616
+      const answer = answerTurns.get(turnId);
+      if (answer && !failed) { // #12453: an opened stream's ask is live, so it is never cancelled; its saved state is read
+        es.close(); lostTurns.set(bubble, settleLost);
+        if (opened) unconfirmed(answer); else lostAnswer(answer);
+        return;
+      }
       act("failed", "failed · stream closed early");
       if (!failed) failNote(owner().thread, "failed: stream closed early"); // #12453: a failure event already shows its own text
       finish("stream closed early for " + turnId);
     };
+    // #12453: a lost answer turn's saved state, from a thread read: done shows the stored reply as a finished
+    // one; failed or interrupted is said once; anything else is still running and stays unsettled.
+    function settleLost(x) {
+      const idle = !owner().inflight; // a later turn's activity is not overwritten
+      if (x.state === "done") {
+        renderReply(bubble, typeof x.result === "string" ? x.result : (x.reply || ""));
+        if (x.reply) { addCopyButton(turnOwner.get(turnId), ev, bubble); addClipButton(turnOwner.get(turnId), ev, bubble, turnId); }
+        if (idle) act("finished");
+        return true;
+      }
+      if (x.state !== "failed" && x.state !== "interrupted") return false;
+      if (idle) act("failed", "failed · stream closed early");
+      if (!noted) failNote(owner().thread, "failed: stream closed early");
+      noted = true;
+      return true;
+    }
+    // #12453: the opened stream dropped; finish's thread read shows where the turn stands, else the block says not confirmed.
+    function unconfirmed(rq) {
+      act("failed", "failed · stream closed early; answer not confirmed");
+      rq.lost = "Not confirmed: the answer's stream closed early while its turn ran. Check again to see where it stands.";
+      paintRequest(rq);
+      finish("stream closed early for " + turnId + "; answer not confirmed");
+    }
+    // #12453: the cancel route saves an unstarted or running answer turn interrupted, which reopens its
+    // request; a turn the server already finished keeps its stored state. Until the server says which,
+    // the answer is never shown as delivered.
+    async function lostAnswer(rq) {
+      let lost = "";
+      try {
+        const d = await api(turnOwner.get(turnId), "/api/chat/cancel/" + encodeURIComponent(turnId), {});
+        // #12453: the turn completed; finish's thread read renders its stored reply and any request it raised
+        if (d && d.state === "done") { act("finished"); finish("stream closed early for " + turnId + "; the turn completed"); return; }
+        if (!d || (d.state !== "interrupted" && d.state !== "failed")) lost = "its turn is still stopping";
+      } catch (e) { lost = "stopping its turn failed (" + e.message + ")"; }
+      if (!lost) { lostTurns.delete(bubble); reopenRequest(rq); } // #12453: the reopen is saved; shown before the failure note
+      act("failed", "failed · stream closed early");
+      failNote(owner().thread, "failed: stream closed early"); noted = true;
+      if (lost) { rq.lost = "Not confirmed: the answer's stream closed early and " + lost + ". Check again to see where it stands."; paintRequest(rq); }
+      finish("stream closed early for " + turnId);
+    }
   }
 
   $("compose").onsubmit = (ev) => {
@@ -1308,7 +1805,18 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     clearDrawer(); if (drawerOpen) loadDrawer(aid);
     scrollEnd(v.thread);
   }
-  $("assistant").onchange = () => select($("assistant").value);
+  // #12453 (MB183c): a tab click (or Enter / Space on it) does what the old dropdown did; arrows,
+  // Home and End move focus along the tabs without switching (manual activation).
+  $("assistant").onclick = (e) => {
+    const tab = e.target && e.target.closest ? e.target.closest('[role="tab"]') : null;
+    if (tab && tab.dataset.aid && tab.dataset.aid !== current) select(tab.dataset.aid);
+  };
+  $("assistant").onkeydown = (e) => {
+    const tabs = [...views.values()].filter((v) => v.tab).map((v) => v.tab.tab), at = tabs.indexOf(document.activeElement);
+    const to = at < 0 ? undefined : { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault(); tabs[(to + tabs.length) % tabs.length].focus();
+  };
 
   // The selector lists what the backend serves (live: the console's instance list).
   async function loadAssistants() {

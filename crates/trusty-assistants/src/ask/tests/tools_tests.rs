@@ -17,7 +17,10 @@ use crate::ask::tools::{
     REASON_PATH_ARG, REASON_SENDS, REASON_UNLISTED, REASON_WRITES, build_registry, classify,
     is_read_only, read_only_view,
 };
-use crate::ask::{AskEngine, Exclusion, OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME};
+use crate::ask::{
+    AskEngine, Exclusion, OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME, SEND_EMAIL_TOOL_NAME,
+    WEB_SEARCH_TOOL_NAME,
+};
 use crate::assistants::AssistantHome;
 use crate::handoff::Ledger;
 use crate::handoff::approvals::Approvals;
@@ -163,11 +166,18 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
     assert_eq!(tool_names(&view), expected);
 }
 
-/// The ask registry: `okg_search` and `propose_handoff`, sorted.
-const ASK_NATIVE_TOOLS: &[&str] = &[OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME];
+/// The ask registry: `okg_search`, `propose_handoff`, `send_email` and
+/// `web_search`, sorted.
+const ASK_NATIVE_TOOLS: &[&str] = &[
+    OKG_SEARCH_TOOL_NAME,
+    PROPOSE_HANDOFF_TOOL_NAME,
+    SEND_EMAIL_TOOL_NAME,
+    WEB_SEARCH_TOOL_NAME,
+];
 
-/// Why: #12453 AC4 — the registry admits exactly one new tool,
-/// `propose_handoff`, and no coding, write or send tool.
+/// Why: #12453 AC4 — the registry admits the native `propose_handoff`,
+/// `send_email` (approval-gated, see `mail_tests`) and the read-only
+/// `web_search`, and no coding tool and no MCP write or send tool.
 /// Test: itself.
 #[tokio::test]
 async fn the_registry_holds_no_coding_write_or_send_tool() {
