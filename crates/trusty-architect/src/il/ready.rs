@@ -144,6 +144,8 @@ fn to_serde(j: &Json) -> Value {
         Json::Null => Value::Null,
         Json::Bool(b) => Value::Bool(*b),
         Json::Int(n) => Value::from(*n),
+        // #12298: serde holds no `1e400`; its text ("inf", as Python's str()) stays truthy.
+        Json::Float(f) if f.is_infinite() => Value::String(f.to_string()),
         Json::Float(f) => serde_json::Number::from_f64(*f).map_or(Value::Null, Value::Number),
         Json::Str(s) => Value::String(s.clone()),
         Json::Arr(a) => Value::Array(a.iter().map(to_serde).collect()),

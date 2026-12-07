@@ -335,6 +335,168 @@
    }
   },
   {
+   "name": "owed-none-null",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": null}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "what is owed is not recorded; set it with datg.py session set --owe CHECK=EXPECT@REF or --owe none"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "owed-none-zero",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": 0}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "what is owed is not recorded; set it with datg.py session set --owe CHECK=EXPECT@REF or --owe none"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "owed-none-zero-float",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": 0.0}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "what is owed is not recorded; set it with datg.py session set --owe CHECK=EXPECT@REF or --owe none"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "owed-none-empty-string",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": \"\"}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "what is owed is not recorded; set it with datg.py session set --owe CHECK=EXPECT@REF or --owe none"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "owed-none-empty-list",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": []}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "what is owed is not recorded; set it with datg.py session set --owe CHECK=EXPECT@REF or --owe none"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "owed-none-empty-object",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": {}}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "what is owed is not recorded; set it with datg.py session set --owe CHECK=EXPECT@REF or --owe none"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "ready-owed-none-one",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": 1}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 0,
+   "reasons": [],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "ready-owed-none-text",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": \"none\"}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 0,
+   "reasons": [],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "ready-owed-none-list",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": [0]}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 0,
+   "reasons": [],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "ready-owed-none-overflow",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": 1e400}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 0,
+   "reasons": [],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
    "name": "crons-missing",
    "files": {
     ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"

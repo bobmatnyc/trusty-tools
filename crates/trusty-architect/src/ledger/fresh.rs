@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use crate::dashboard::ids::truthy;
+
 /// Session values `datg.py` treats as no value at all (`datg_store.VAGUE`).
 const VAGUE: [&str; 11] = [
     "latest", "main", "master", "head", "current", "tbd", "unknown", "?", "n/a", "none", "-",
@@ -190,7 +192,7 @@ pub enum Unmet {
     Next,
     /// No active goal and no open or running task.
     Work,
-    /// Neither `owed` nor a set `owed_none` is recorded.
+    /// Neither `owed` nor a truthy `owed_none` is recorded.
     Owed,
     /// `crons` is not recorded.
     Crons,
@@ -218,9 +220,8 @@ pub fn unmet(st: &Map<String, Value>) -> Vec<Unmet> {
     {
         out.push(Unmet::Work);
     }
-    let owed_none = ses
-        .get("owed_none")
-        .is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
+    // #12298: `not ses.get("owed_none")` is Python truthiness, so 0, "", [] and {} are unset too.
+    let owed_none = ses.get("owed_none").is_some_and(truthy);
     if !ses.contains_key("owed") && !owed_none {
         out.push(Unmet::Owed);
     }

@@ -75,6 +75,15 @@ fn ready_golden_replays_against_the_port() -> R {
         "state-not-json",
         "state-bad-shape",
         "since-unreadable",
+        // #12298: `owed_none` is read by truthiness; each falsy value leaves owed unrecorded.
+        "owed-none-null",
+        "owed-none-zero",
+        "owed-none-zero-float",
+        "owed-none-empty-string",
+        "owed-none-empty-list",
+        "owed-none-empty-object",
+        "ready-owed-none-one",
+        "ready-owed-none-overflow",
     ] {
         assert!(names.contains(&want), "golden lacks the {want} case");
     }
