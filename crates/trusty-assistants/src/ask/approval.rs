@@ -18,6 +18,10 @@
 //!
 //! Display rule: a display line that starts with `| ` is a line of the value
 //! of the nearest field line above it; every other line is a field line.
+//! Escape rule: a control (other than LF, tab and the CR of a CRLF), bidi or
+//! zero-width character is shown as `\u{HEX}`, a line break among them then
+//! ending the line; a value's own backslash before `u{` is shown as `\u{5c}`,
+//! so every `\u{` outside a quoted key is an escape.
 //!
 //! Caller pattern (with `crate::ask::bound_account::forced_account`):
 //! 1. `let account = forced_account(binding, assistant, provider)?;` — never
@@ -255,10 +259,39 @@ fn is_break(c: char) -> bool {
     )
 }
 
+/// Whether `c` is shown as an escape: a control character (tab and LF are
+/// handled by the caller), a line or paragraph separator, a bidi control or a
+/// zero-width character, each of which a terminal can act on unseen.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061C}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+                | '\u{2028}'
+                | '\u{2029}'
+        )
+}
+
+/// Append `c`, which `rest` follows, under the escape rule in the module doc.
+fn push_char(out: &mut String, c: char, rest: &str) {
+    if c == '\\' && rest.starts_with("u{") {
+        out.push_str("\\u{5c}");
+    } else if c != '\t' && c != '\n' && is_hidden(c) {
+        out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
+    } else {
+        out.push(c);
+    }
+}
+
 /// Append one field: `key: text` on one line, or, when `text` holds a line
 /// break, `key:` and then each line of `text` behind [`VALUE_LINE`]. Every
-/// character of `text` is kept in order; a key other than `[A-Za-z0-9_.-]+`
-/// is shown quoted and escaped.
+/// character of `text` is kept in order, hidden ones as escapes; a key other
+/// than `[A-Za-z0-9_.-]+` is shown in Rust string-literal form.
 fn push_field(out: &mut String, key: &str, text: &str) {
     let plain = !key.is_empty()
         && key
@@ -267,22 +300,38 @@ fn push_field(out: &mut String, key: &str, text: &str) {
     if plain {
         out.push_str(key);
     } else {
-        out.push_str(&format!("{key:?}"));
+        // #12453: Debug quoting may leave a bidi or zero-width character raw.
+        for c in format!("{key:?}").chars() {
+            push_char(out, c, "");
+        }
     }
     if !text.contains(is_break) {
         out.push_str(": ");
-        out.push_str(text);
+        for (i, c) in text.char_indices() {
+            push_char(out, c, &text[i + c.len_utf8()..]);
+        }
         out.push('\n');
         return;
     }
     out.push_str(":\n");
     out.push_str(VALUE_LINE);
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        out.push(c);
-        // A CR directly before an LF ends no line of its own.
-        if is_break(c) && !(c == '\r' && chars.peek() == Some(&'\n')) {
-            out.push_str(VALUE_LINE);
+    for (i, c) in text.char_indices() {
+        let rest = &text[i + c.len_utf8()..];
+        match c {
+            '\n' => {
+                out.push('\n');
+                out.push_str(VALUE_LINE);
+            }
+            // A CR directly before an LF ends no line of its own.
+            '\r' if rest.starts_with('\n') => out.push('\r'),
+            _ => {
+                // #12453: any other break is escaped, then ends the line with LF.
+                push_char(out, c, rest);
+                if is_break(c) {
+                    out.push('\n');
+                    out.push_str(VALUE_LINE);
+                }
+            }
         }
     }
     out.push('\n');
@@ -297,6 +346,10 @@ const HEADER_FIELDS: [&str; 4] = ["to", "cc", "bcc", "subject"];
 /// Rendering only: the hash is of the payload, never of this text.
 /// Test: `tests::a_multi_line_value_cannot_pose_as_another_field`,
 /// `tests::a_value_holding_the_delimiter_or_nested_json_stays_inside_it`,
+/// `tests::control_characters_in_a_value_are_shown_as_escapes`,
+/// `tests::bidi_and_zero_width_characters_are_shown_as_escapes`,
+/// `tests::a_literal_backslash_u_in_a_value_is_told_apart_from_an_escape`,
+/// `tests::control_characters_in_nested_json_the_header_and_a_key_are_escaped`,
 /// `super::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
 fn render(kind: &str, account: &str, payload: &Value) -> String {
     // #12453: a value's lines are prefixed so none can read as a field line.
