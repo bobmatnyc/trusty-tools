@@ -61,10 +61,15 @@ pub(super) fn grid_matches(expected: &[Vec<Value>], got: &Value) -> bool {
 }
 
 /// The answer to a write call with no approval id.
+///
+/// Why: #12453 — the owner must see every character the write would add.
+/// What: `owner_display` is the gate's own rendering of the full payload
+/// (`PendingAction::display`), the text the approval records; never a cut copy.
+/// Test: `a_write_without_an_id_proposes_and_writes_nothing`,
+/// `the_owner_display_shows_every_character_of_a_long_write`.
 pub(super) fn proposed(
     gate: Result<Result<PendingAction, ApprovalError>, tokio::task::JoinError>,
     kind: &str,
-    display: String,
 ) -> ToolResult {
     match gate {
         Ok(Ok(pending)) => ToolResult::ok(
@@ -73,9 +78,10 @@ pub(super) fn proposed(
                 "written": false,
                 "approval_id": pending.id,
                 "kind": kind,
-                "owner_display": display,
-                "note": "Nothing was written. The owner's permission for exactly this change \
-                         is needed. After the owner gives it, call workspace_edit again with \
+                "owner_display": pending.display,
+                "note": "Nothing was written. Show the owner owner_display in full and \
+                         unchanged; the owner's permission for exactly this change is \
+                         needed. After the owner gives it, call workspace_edit again with \
                          the same arguments plus this approval_id.",
             })
             .to_string(),
@@ -122,7 +128,7 @@ fn verdict(base: &Map<String, Value>, read: Result<(Value, bool), BackendError>)
             "written_unverified",
             Value::Null,
             &format!(
-                "The edit was written, but reading it back failed ({e}), so it is NOT \
+                "The edit was written, but reading the file to check it failed ({e}), so it is NOT \
                  verified. Do not repeat it; tell the owner to check the file."
             ),
         ),
@@ -151,14 +157,24 @@ fn replace_count(answer: &Value) -> Option<u64> {
     }
 }
 
-/// The read-back answer for a replace Google accepted without a count.
+const ALREADY_HELD: &str = "Google accepted the write, but the cells already held these values \
+                            before it, so the read-back cannot show the write. It is NOT \
+                            verified. Do not repeat it; tell the owner to check the file.";
+
+/// The read-back answer for a write the read-back cannot prove: a replace
+/// Google accepted without a count, or cells that already held the values.
 ///
-/// What: `written_not_confirmed` with the read-back, whatever it shows; a
-/// failed read-back is `written_unverified`. Never `no_match`.
-/// Test: `a_replace_with_an_unreadable_answer_is_read_back_never_no_match`.
-fn unclear(base: &Map<String, Value>, read: Result<(Value, bool), BackendError>) -> ToolResult {
+/// What: `written_not_confirmed` with the read-back and `note`, whatever it
+/// shows; a failed read-back is `written_unverified`. Never `no_match`.
+/// Test: `a_replace_with_an_unreadable_answer_is_read_back_never_no_match`,
+/// `a_sheet_write_is_verified_only_against_the_cells_before_it`.
+fn unclear(
+    base: &Map<String, Value>,
+    read: Result<(Value, bool), BackendError>,
+    note: &str,
+) -> ToolResult {
     match read {
-        Ok((back, _)) => written(base, "written_not_confirmed", back, UNCLEAR),
+        Ok((back, _)) => written(base, "written_not_confirmed", back, note),
         Err(e) => verdict(base, Err(e)),
     }
 }
@@ -190,7 +206,7 @@ fn maybe_written(
         }
         Err(e) => {
             let note = format!(
-                "The write call failed ({cause}) and reading the file back failed ({e}), so \
+                "The write call failed ({cause}) and reading the file to check it failed ({e}), so \
                  whether the change was written is unknown. Do not repeat it; tell the owner \
                  to check the file."
             );
@@ -205,18 +221,76 @@ fn maybe_written(
     ToolResult::ok(Value::Object(out).to_string())
 }
 
-/// The cells of `range` and whether they hold `values`.
+/// The cells of `range` and whether they hold `values` that `before` did not.
+///
+/// Why: #12453 — cells that already held `values` read as a landed write
+/// even when the write was lost; only the cells before the write prove it.
+/// Test: `a_sheet_write_is_verified_only_against_the_cells_before_it`.
 async fn sheet_back(
     backend: &dyn WorkspaceBackend,
     account: &str,
     file_id: &str,
     range: &str,
     values: &[Vec<Value>],
+    before: &Value,
 ) -> Result<(Value, bool), BackendError> {
     let body = backend.read_values(account, file_id, range).await?;
     let got = values_of(&body)?;
-    let ok = grid_matches(values, &got);
+    let ok = grid_matches(values, &got) && !grid_matches(values, before);
     Ok((json!({"values": got}), ok))
+}
+
+/// The file state a write is checked against, read before the write.
+pub(super) enum Before {
+    /// A Doc's full text.
+    Doc(String),
+    /// The `values` rows of the Sheet range.
+    Cells(Value),
+}
+
+/// Read the state `op` will change, before any permission is used.
+///
+/// Why: #12453 — a read-back proves a write only against the state before
+/// it; with no such state the write is not made (fail closed).
+/// What: the Doc's text for an append or replace; the range's values for a
+/// Sheet write. Any read error is returned; the caller writes nothing.
+/// Test: `an_unreadable_file_before_a_write_writes_nothing_and_keeps_the_permission`.
+pub(super) async fn read_before(
+    backend: &dyn WorkspaceBackend,
+    account: &str,
+    op: &WriteOp,
+) -> Result<Before, BackendError> {
+    match op {
+        WriteOp::DocAppend { file_id, .. } | WriteOp::DocReplace { file_id, .. } => {
+            doc_text(backend, account, file_id).await.map(Before::Doc)
+        }
+        WriteOp::SheetWrite { file_id, range, .. } => {
+            let body = backend.read_values(account, file_id, range).await?;
+            values_of(&body).map(Before::Cells)
+        }
+    }
+}
+
+/// The answer when the file could not be read before the write: nothing was
+/// written and the permission was not used. Test:
+/// `an_unreadable_file_before_a_write_writes_nothing_and_keeps_the_permission`.
+pub(super) fn unreadable(cause: &BackendError) -> ToolResult {
+    ToolResult::err(format!(
+        "{WORKSPACE_EDIT_TOOL_NAME}: not written: the file could not be read before the \
+         write ({cause}), so nothing was written and the permission was not used. Do not \
+         retry on your own; tell the owner the file could not be read and nothing was \
+         written, so the owner can ask again."
+    ))
+}
+
+/// The document's full text.
+async fn doc_text(
+    backend: &dyn WorkspaceBackend,
+    account: &str,
+    file_id: &str,
+) -> Result<String, BackendError> {
+    let doc = backend.get_document(account, file_id).await?;
+    document_text(&doc).ok_or(BackendError::Unexpected)
 }
 
 /// The document's text and whether `shows` holds for it.
@@ -226,9 +300,36 @@ async fn doc_back(
     file_id: &str,
     shows: impl Fn(&str) -> bool,
 ) -> Result<(Value, bool), BackendError> {
-    let doc = backend.get_document(account, file_id).await?;
-    let text = document_text(&doc).ok_or(BackendError::Unexpected)?;
+    let text = doc_text(backend, account, file_id).await?;
     Ok((json!({"document_text": clipped(&text)}), shows(&text)))
+}
+
+/// Whether `after` is `before` with `text` added at the end of the body.
+///
+/// Why: #12453 — a document that already ended with `text` read as a landed
+/// append even when the append was lost; only the text before the write
+/// proves the change.
+/// What: Docs inserts before the body's final newline, so `before` drops one
+/// trailing `\n`; trailing newlines are not compared. Any other change to the
+/// document between the two reads gives `false` (not confirmed).
+/// Test: `an_append_matching_the_old_end_is_verified_only_when_it_lands`.
+fn append_landed(before: &str, text: &str, after: &str) -> bool {
+    let head = before.strip_suffix('\n').unwrap_or(before);
+    let want = format!("{head}{text}");
+    after.trim_end_matches('\n') == want.trim_end_matches('\n')
+}
+
+/// Whether `after` is `before` with every `find` replaced by `replace`, and
+/// differs from `before`.
+///
+/// Why: #12453 — a document that already held `replace` read as a landed
+/// replace even when the replace was lost.
+/// What: an exact compare with `before.replace(find, replace)`; a document
+/// the replace would not change, or any other change between the two reads,
+/// gives `false` (not confirmed).
+/// Test: `a_replace_is_verified_only_against_the_text_before_it`.
+fn replace_landed(before: &str, find: &str, replace: &str, after: &str) -> bool {
+    after != before && after == before.replace(find, replace)
 }
 
 /// Execute one permitted write, then read it back.
@@ -239,8 +340,14 @@ async fn doc_back(
 /// read back ([`maybe_written`]); a replace whose answer reports zero matches
 /// is `no_match` (nothing changed); a replace whose answer gives no count is
 /// read back ([`unclear`]); otherwise one of `written_verified`,
-/// `written_not_confirmed`, `written_unverified`.
+/// `written_not_confirmed`, `written_unverified`. Every read-back is checked
+/// against `before`, the state [`read_before`] read before the permission
+/// was used ([`append_landed`], [`replace_landed`], [`sheet_back`]); Sheet
+/// cells that already held the values are never verified ([`ALREADY_HELD`]).
 /// Test: `an_approved_append_is_written_once_and_verified`,
+/// `an_append_matching_the_old_end_is_verified_only_when_it_lands`,
+/// `a_replace_is_verified_only_against_the_text_before_it`,
+/// `a_sheet_write_is_verified_only_against_the_cells_before_it`,
 /// `a_replace_with_an_unreadable_answer_is_read_back_never_no_match`,
 /// `a_failed_write_call_is_read_back_and_reported_as_possibly_written`,
 /// `a_write_failure_after_permission_reports_the_permission_used`,
@@ -250,36 +357,38 @@ pub(super) async fn execute(
     account: &str,
     op: &WriteOp,
     approval_id: &str,
+    before: Before,
 ) -> ToolResult {
     let mut base = Map::new();
     base.insert("approval_id".into(), json!(approval_id));
-    match op {
-        WriteOp::DocAppend { file_id, text } => {
+    match (op, before) {
+        (WriteOp::DocAppend { file_id, text }, Before::Doc(before)) => {
             base.insert("action".into(), json!("append_doc"));
             base.insert("file_id".into(), json!(file_id));
-            let tail = text.trim_end_matches('\n');
-            let shows = |doc: &str| doc.trim_end_matches('\n').ends_with(tail);
-            if let Err(e) = backend.append_text(account, file_id, text).await {
+            // #12453: the read-back is compared with the text before the write.
+            let landed = |doc: &str| append_landed(&before, text, doc);
+            match backend.append_text(account, file_id, text).await {
+                Ok(_) => verdict(&base, doc_back(backend, account, file_id, landed).await),
+                Err(e) if write_not_applied(&e) => used_not_written(&e.to_string()),
                 // #12453: a failed call that may have landed is read back.
-                if write_not_applied(&e) {
-                    return used_not_written(&e.to_string());
+                Err(e) => {
+                    let read = doc_back(backend, account, file_id, landed).await;
+                    maybe_written(&base, &e, read)
                 }
-                let read = doc_back(backend, account, file_id, shows).await;
-                return maybe_written(&base, &e, read);
             }
-            verdict(&base, doc_back(backend, account, file_id, shows).await)
         }
-        WriteOp::DocReplace {
-            file_id,
-            find,
-            replace,
-        } => {
+        (
+            WriteOp::DocReplace {
+                file_id,
+                find,
+                replace,
+            },
+            Before::Doc(before),
+        ) => {
             base.insert("action".into(), json!("replace_doc"));
             base.insert("file_id".into(), json!(file_id));
-            let gone = replace.contains(find.as_str());
-            let shows = |doc: &str| {
-                doc.contains(replace.as_str()) && (gone || !doc.contains(find.as_str()))
-            };
+            // #12453: the read-back is compared with the text before the write.
+            let shows = |doc: &str| replace_landed(&before, find, replace, doc);
             let answer = match backend.replace_text(account, file_id, find, replace).await {
                 Ok(answer) => answer,
                 Err(e) if write_not_applied(&e) => return used_not_written(&e.to_string()),
@@ -292,7 +401,8 @@ pub(super) async fn execute(
             // #12453: zero is read only from an explicit replaceAllText reply.
             let Some(changed) = replace_count(&answer) else {
                 base.insert("replacements".into(), Value::Null);
-                return unclear(&base, doc_back(backend, account, file_id, shows).await);
+                let read = doc_back(backend, account, file_id, shows).await;
+                return unclear(&base, read, UNCLEAR);
             };
             base.insert("replacements".into(), json!(changed));
             if changed == 0 {
@@ -309,25 +419,33 @@ pub(super) async fn execute(
             }
             verdict(&base, doc_back(backend, account, file_id, shows).await)
         }
-        WriteOp::SheetWrite {
-            file_id,
-            range,
-            values,
-        } => {
+        (
+            WriteOp::SheetWrite {
+                file_id,
+                range,
+                values,
+            },
+            Before::Cells(before),
+        ) => {
             base.insert("action".into(), json!("write_sheet"));
             base.insert("file_id".into(), json!(file_id));
             base.insert("range".into(), json!(range));
+            // #12453: cells that already held the values cannot show the write.
+            let held = grid_matches(values, &before);
             let sent = backend
                 .write_values(account, file_id, range, json!(values))
                 .await;
-            let read = sheet_back(backend, account, file_id, range, values);
+            let read = sheet_back(backend, account, file_id, range, values, &before);
             match sent {
+                Ok(_) if held => unclear(&base, read.await, ALREADY_HELD),
                 Ok(_) => verdict(&base, read.await),
                 Err(e) if write_not_applied(&e) => used_not_written(&e.to_string()),
                 // #12453: a failed call that may have landed is read back.
                 Err(e) => maybe_written(&base, &e, read.await),
             }
         }
+        // #12453: a state read for another kind of file proves nothing; no write.
+        _ => used_not_written("the file state read before the write does not fit this action"),
     }
 }
 
