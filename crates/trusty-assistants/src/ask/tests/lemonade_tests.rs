@@ -94,8 +94,9 @@ fn resolve(toml_text: &str, kind: AskKind) -> Result<Option<String>, (&'static s
         Ok(limits) => return Ok(limits.base_url),
         Err(err) => err,
     };
-    match &err {
-        AskError::InvalidSetting { key, .. } => Err((*key, err.to_string())),
+    let message = err.to_string();
+    match err {
+        AskError::InvalidSetting { key, .. } => Err((key, message)),
         other => panic!("expected InvalidSetting, got {other}"),
     }
 }
@@ -286,11 +287,11 @@ fn base_url_without_a_lemonade_model_names_both_keys() {
 #[test]
 fn base_url_is_carried_only_for_a_lemonade_model() {
     let both = "[ask]\nmodel = \"lemonade/a\"\nbrief_model = \"lemonade/b\"\n\
-                base_url = \"https://lemonade.lan:8000/api/v1/\"\n";
+                base_url = \"https://lemonade.example:8000/api/v1/\"\n";
     for kind in [AskKind::Ask, AskKind::Brief] {
         assert_eq!(
             resolve(both, kind).unwrap().as_deref(),
-            Some("https://lemonade.lan:8000/api/v1"),
+            Some("https://lemonade.example:8000/api/v1"),
             "{kind}"
         );
     }

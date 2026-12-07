@@ -85,9 +85,9 @@ pub(super) fn check_base_url(
         ("model", set(&settings.model)),
         ("brief_model", set(&settings.brief_model)),
     ];
-    for (key, model) in &models {
+    for &(key, ref model) in &models {
         if model.as_deref() == Some(LEMONADE_PREFIX) {
-            return Err(invalid(*key, "`lemonade/` names no model id".into()));
+            return Err(invalid(key, "`lemonade/` names no model id".into()));
         }
     }
     let lemonade_key = models
