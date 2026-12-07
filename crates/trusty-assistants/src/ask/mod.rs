@@ -297,15 +297,12 @@ impl AskEngine {
     /// credential at construction and honours `TCODE_MOCK_LLM` for offline
     /// runs. #11650: the daemon builds one per ask. #12453 M1.4: the real
     /// client also routes `lemonade/` asks ([`lemonade`]); a mock wins.
-    /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle` (`tests/ask_daemon.rs`).
+    /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle` (`tests/ask_daemon.rs`),
+    /// `tests::lemonade_tests::production_routes_lemonade_unless_a_mock_is_set`.
     pub fn production(home: AssistantHome) -> Result<Self, AskError> {
         let llm = trusty_code::task::mock_llm::build_llm_client()
             .map_err(|e| AskError::Client(e.to_string()))?;
-        let lemonade = lemonade::routes(llm.as_ref());
-        Ok(Self {
-            lemonade,
-            ..Self::new(home, llm)
-        })
+        Ok(Self::with_production_client(home, llm))
     }
 
     /// Load MCP servers from `servers_toml` instead of the operator's file.

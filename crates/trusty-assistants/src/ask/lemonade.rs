@@ -30,8 +30,8 @@ use super::{AskEngine, request_usage};
 /// The model prefix that routes an ask to `[ask] base_url`.
 pub const LEMONADE_PREFIX: &str = "lemonade/";
 
-/// The name trusty-code's real routing client reports; a mock reports another.
-const DISPATCHING_CLIENT: &str = "dispatching";
+/// The name prefix every trusty-code mock client reports (`mock_adapter_identity!`).
+const MOCK_CLIENT_PREFIX: &str = "mock-";
 
 /// Whether `model` is a `lemonade/` model.
 pub fn is_lemonade(model: &str) -> bool {
@@ -40,12 +40,15 @@ pub fn is_lemonade(model: &str) -> bool {
 
 /// Whether an engine on `llm` routes `lemonade/` asks itself.
 ///
-/// Why: `TCODE_MOCK_LLM` must still win; a mock client answers every model.
-/// What: true only for trusty-code's `DispatchingLlmClient`, the client
-/// `build_llm_client` returns when no mock is selected.
-/// Test: `super::tests::lemonade_tests::only_the_real_client_routes_lemonade`.
+/// Why: `TCODE_MOCK_LLM` must still win, but a `lemonade/` ask must never
+/// reach another provider, whatever the real client is named.
+/// What: false only for a trusty-code mock (`mock-` name); every other
+/// client, a renamed or wrapped one included, routes (fails closed).
+/// Test: `super::tests::lemonade_tests::only_a_mock_is_exempt_from_the_route`,
+/// `super::tests::lemonade_tests::production_routes_lemonade_unless_a_mock_is_set`.
 pub(super) fn routes(llm: &dyn InferenceAdapter) -> bool {
-    llm.name() == DISPATCHING_CLIENT
+    // #12453 M1.4: fail closed; an allow-list of one name failed open.
+    !llm.name().starts_with(MOCK_CLIENT_PREFIX)
 }
 
 /// Validate `[ask] base_url` against both model keys.
@@ -195,11 +198,18 @@ impl LemonadeAdapter {
     }
 }
 
-/// `request` with the `lemonade/` prefix removed from its model.
+/// `request` with `lemonade/` swapped for `local/` in its model.
+///
+/// What: the inner adapter carries [`ProviderId::Local`] capabilities, so it
+/// strips exactly one leading `local/` or `ollama/` marker; handing it one
+/// `local/` makes the server receive `<id>` unchanged, even an id that itself
+/// starts with `local/` or `ollama/`.
+/// Test: `super::tests::lemonade_tests::the_model_id_reaches_the_server_unchanged`.
 fn wire(request: &ChatRequest) -> ChatRequest {
     let mut wire = request.clone();
     if let Some(id) = wire.model.strip_prefix(LEMONADE_PREFIX) {
-        wire.model = id.to_string();
+        // #12453 M1.4: a bare `<id>` would lose a leading `local/`/`ollama/`.
+        wire.model = format!("local/{id}");
     }
     wire
 }
@@ -250,6 +260,18 @@ impl AskEngine {
             Arc::new(adapter),
             self.usage_log.clone(),
         ))
+    }
+
+    /// An engine on `llm` that routes `lemonade/` asks unless `llm` is a mock.
+    /// Test: `super::tests::lemonade_tests::only_a_mock_is_exempt_from_the_route`.
+    pub(super) fn with_production_client(
+        home: crate::assistants::AssistantHome,
+        llm: Arc<dyn InferenceAdapter>,
+    ) -> Self {
+        Self {
+            lemonade: routes(llm.as_ref()),
+            ..Self::new(home, llm)
+        }
     }
 
     /// Route `lemonade/` asks as the production engine does (the test seam).

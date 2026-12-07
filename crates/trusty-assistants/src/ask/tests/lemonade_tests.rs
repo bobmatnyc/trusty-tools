@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use trusty_code::llm::DispatchingLlmClient;
-use trusty_code::task::mock_llm::EchoLlmClient;
+use trusty_code::task::mock_llm::{EchoLlmClient, MOCK_LLM_ENV};
 use trusty_common::inference::providers::local::LOCAL_HOST_ENV;
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
@@ -53,6 +53,19 @@ async fn lemonade_stub(answer: &'static str) -> (String, Seen) {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (format!("http://{addr}/api/v1"), seen)
+}
+
+/// Answer every request with `status` and the plain-text `body`; returns the
+/// API root.
+async fn failing_stub(status: u16, body: &'static str) -> String {
+    use axum::Router;
+    use axum::http::StatusCode;
+    let status = StatusCode::from_u16(status).unwrap();
+    let app = Router::new().fallback(move || async move { (status, body) });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}/api/v1")
 }
 
 /// Append `table` to `home`'s `config.toml`.
@@ -294,15 +307,10 @@ fn base_url_is_carried_only_for_a_lemonade_model() {
     );
 }
 
-/// Criterion 6: only trusty-code's real client routes Lemonade; a mock or an
-/// injected adapter receives the `lemonade/` model itself, and `about_me`
-/// names the provider `lemonade`.
+/// Criterion 6: an injected adapter (the test seam) receives the `lemonade/`
+/// model itself, and `about_me` names the provider `lemonade`.
 #[tokio::test]
-async fn only_the_real_client_routes_lemonade() {
-    assert!(routes(&DispatchingLlmClient::new()));
-    assert!(!routes(&EchoLlmClient::new()));
-    assert!(!routes(&Scripted::new(vec![])));
-
+async fn an_injected_adapter_gets_the_lemonade_model_and_about_me_names_it() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     add_ask_table(
@@ -328,4 +336,91 @@ async fn only_the_real_client_routes_lemonade() {
         .expect("tool reply");
     let out: Value = serde_json::from_str(&tool_reply).expect("json");
     assert_eq!(out["model"]["provider"], "lemonade");
+}
+
+/// F1: every accepted `lemonade/<id>` reaches the server as exactly `<id>`,
+/// an id whose first segment is `local` or `ollama` (any case) included.
+#[tokio::test]
+async fn the_model_id_reaches_the_server_unchanged() {
+    for id in ["local/qwen", "ollama/qwen3:4b", "LoCaL/qwen", "org/model"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = instance(&tmp);
+        let (base, seen) = lemonade_stub("ok").await;
+        add_ask_table(
+            &home,
+            &format!("[ask]\nmodel = \"lemonade/{id}\"\nbase_url = \"{base}\"\n"),
+        );
+        let fallback = Arc::new(Scripted::new(vec![]));
+        engine(&home, &fallback, &tmp).ask("hi").await.unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1, "{id}: {seen:?}");
+        assert_eq!(seen[0].2["model"], id);
+    }
+}
+
+/// F2: only a `mock-` client is exempt from the route. An engine built the
+/// production way on any other client, renamed or wrapped, sends a
+/// `lemonade/` ask to the configured address and never to that client.
+#[tokio::test]
+async fn only_a_mock_is_exempt_from_the_route() {
+    assert!(routes(&DispatchingLlmClient::new()));
+    assert!(routes(&Scripted::new(vec![])));
+    assert!(!routes(&EchoLlmClient::new()));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let (base, seen) = lemonade_stub("from lemonade").await;
+    add_ask_table(
+        &home,
+        &format!("[ask]\nmodel = \"lemonade/m\"\nbase_url = \"{base}\"\n"),
+    );
+    let other = Arc::new(Scripted::new(vec![text("from another provider")]));
+    let answer = AskEngine::with_production_client(home, other.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .ask("hi")
+        .await
+        .unwrap();
+    assert_eq!(answer, "from lemonade");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert!(
+        other.requests().is_empty(),
+        "the other client was never asked"
+    );
+}
+
+/// F2: `production()` routes on the real client and not on a mock.
+#[test]
+#[serial_test::serial]
+fn production_routes_lemonade_unless_a_mock_is_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    for (mock, routed) in [("", true), ("echo", false)] {
+        let _mock = EnvVarGuard::set(MOCK_LLM_ENV, mock);
+        let engine = AskEngine::production(home.clone()).unwrap();
+        assert_eq!(engine.lemonade, routed, "TCODE_MOCK_LLM={mock:?}");
+    }
+}
+
+/// F3: a 404 and a 200 whose body is not JSON both fail the ask with an
+/// error naming the exact address, and return no answer.
+#[tokio::test]
+async fn an_error_status_or_a_bad_body_names_the_address() {
+    for (status, body) in [(404, "no such model"), (200, "this is not json")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = instance(&tmp);
+        let base = failing_stub(status, body).await;
+        add_ask_table(
+            &home,
+            &format!("[ask]\nmodel = \"lemonade/m\"\nbase_url = \"{base}\"\n"),
+        );
+        let fallback = Arc::new(Scripted::new(vec![text("must not be used")]));
+        let err = engine(&home, &fallback, &tmp).ask("hi").await.unwrap_err();
+        let message = err.to_string();
+        assert!(
+            message.contains(&format!("Lemonade server at {base}: ")),
+            "{status}: {message}"
+        );
+        assert!(fallback.requests().is_empty(), "{status}");
+        assert!(TurnLog::for_home(&home).load().unwrap().turns.is_empty());
+    }
 }
