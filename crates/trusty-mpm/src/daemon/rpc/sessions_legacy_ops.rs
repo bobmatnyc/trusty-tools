@@ -700,7 +700,8 @@ where
 /// `parity_hooks_ingest_malformed_id_agrees_across_transports`,
 /// `a_forged_session_start_after_another_event_binds_nothing_8984`,
 /// `an_in_flight_session_start_still_binds_8984`,
-/// `a_headless_run_is_recorded_and_ends_stopped_9879`.
+/// `a_headless_run_is_recorded_and_ends_stopped_9879`,
+/// `a_headless_session_end_without_a_record_leaves_no_mark_9879`.
 pub async fn ingest_hook(
     state: &Arc<DaemonState>,
     post: HookPost,
@@ -775,9 +776,11 @@ pub async fn ingest_hook(
     // #9879 AC4: a print-mode run has ended for good, so its record reads
     // Stopped now rather than Active until the reaper removes it.
     if post.event == HookEvent::SessionEnd && headless {
-        state.update_session(&session, |s| s.status = SessionStatus::Stopped);
-        // #9879 AC4: the settled reaper keeps this Stopped record.
-        state.session_claudes().note_finished_headless(session);
+        // #9879 AC4: the settled reaper keeps this Stopped record; an id with
+        // no record gets no mark.
+        if state.update_session(&session, |s| s.status = SessionStatus::Stopped) {
+            state.session_claudes().note_finished_headless(session);
+        }
     }
 
     // #2621 (code-critic MEDIUM): the idle-park surface+auto-nudge dispatch

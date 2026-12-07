@@ -1258,23 +1258,120 @@ async fn a_finished_headless_run_outlives_the_reaper_9879() {
 }
 
 /// #9879 AC4: the exemption is the finished headless run only. An
-/// interactive session that went through the same path, and a headless run
-/// whose record no longer reads Stopped, are still reaped.
+/// interactive session that went through the same path, one whose record
+/// reads Stopped but carries no mark, and a headless run whose record no
+/// longer reads Stopped, are all still reaped.
 #[tokio::test]
 async fn the_reaper_still_removes_an_ended_interactive_session_9879() {
     use crate::core::session::SessionStatus;
     let root = tempfile::tempdir().expect("tempdir");
     let state = std::sync::Arc::new(daemon_at(root.path()));
     let interactive = ended_bound_session(&state, false).await;
+    let stopped = ended_bound_session(&state, false).await;
+    state.update_session(&stopped, |s| s.status = SessionStatus::Stopped);
     let reopened = ended_bound_session(&state, true).await;
     state.update_session(&reopened, |s| s.status = SessionStatus::Active);
 
     let result = state.reap_against(&std::collections::HashSet::new());
 
-    assert_eq!(result.reaped, 2, "{result:?}");
+    assert_eq!(result.reaped, 3, "{result:?}");
     assert!(state.session(interactive).is_none(), "interactive reaped");
+    assert!(
+        state.session(stopped).is_none(),
+        "a Stopped record with no mark is reaped"
+    );
     assert!(
         state.session(reopened).is_none(),
         "a live-reading record is reaped"
     );
+}
+
+/// #9879 AC4: a kept headless run's record stays, but the reaper still
+/// stales its live delegations, as it did before the run was kept.
+#[tokio::test]
+async fn a_kept_headless_run_has_its_delegations_staled_9879() {
+    use crate::core::agent::DelegationStatus;
+    let root = tempfile::tempdir().expect("tempdir");
+    let state = std::sync::Arc::new(daemon_at(root.path()));
+    let session = ended_bound_session(&state, true).await;
+    state.upsert_delegation(Delegation::observed(session, "engineer", "task", None));
+
+    let result = state.reap_against(&std::collections::HashSet::new());
+
+    assert_eq!(result.reaped, 0, "{result:?}");
+    assert!(state.session(session).is_some(), "the record is kept");
+    assert_eq!(delegation_status(&state, session), DelegationStatus::Stale);
+}
+
+/// #9879 AC4: a headless `SessionEnd` for an id the daemon holds no record
+/// of leaves no mark.
+#[tokio::test]
+async fn a_headless_session_end_without_a_record_leaves_no_mark_9879() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let state = std::sync::Arc::new(daemon_at(root.path()));
+    let session = SessionId::new();
+    let post = crate::daemon::api::HookPost {
+        session_id: session.0.to_string(),
+        event: HookEvent::SessionEnd,
+        payload: serde_json::json!({ crate::core::headless_prompt::HEADLESS_PAYLOAD_KEY: true }),
+    };
+
+    crate::daemon::rpc::sessions_legacy_ops::ingest_hook(&state, post)
+        .await
+        .expect("SessionEnd ingested");
+
+    assert!(state.session(session).is_none());
+    assert!(!state.session_claudes().is_finished_headless(session));
+    assert!(state.session_claudes().finished_headless.lock().is_empty());
+}
+
+/// #9879 AC4: removing a kept headless run's record clears its mark.
+#[tokio::test]
+async fn removing_a_kept_headless_run_clears_its_mark_9879() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let state = std::sync::Arc::new(daemon_at(root.path()));
+    let session = ended_bound_session(&state, true).await;
+    assert!(state.session_claudes().is_finished_headless(session));
+
+    assert!(state.remove_session(session).is_some());
+
+    assert!(!state.session_claudes().is_finished_headless(session));
+}
+
+/// #9879 AC4: at most [`MAX_KEPT_HEADLESS_RUNS`] runs are kept. One more
+/// drops the oldest mark, and the reaper removes that record while the
+/// newest is still found Stopped.
+#[tokio::test]
+async fn the_oldest_kept_headless_run_is_reaped_past_the_bound_9879() {
+    use crate::core::session::SessionStatus;
+    let root = tempfile::tempdir().expect("tempdir");
+    let state = std::sync::Arc::new(daemon_at(root.path()));
+    let oldest = ended_bound_session(&state, true).await;
+    for _ in 1..MAX_KEPT_HEADLESS_RUNS {
+        state
+            .session_claudes()
+            .note_finished_headless(SessionId::new());
+    }
+    assert!(
+        state.session_claudes().is_finished_headless(oldest),
+        "within the bound"
+    );
+
+    let newest = ended_bound_session(&state, true).await;
+
+    assert!(
+        !state.session_claudes().is_finished_headless(oldest),
+        "past the bound the oldest mark is cleared"
+    );
+    assert_eq!(
+        state.session_claudes().finished_headless.lock().len(),
+        MAX_KEPT_HEADLESS_RUNS
+    );
+    let result = state.reap_against(&std::collections::HashSet::new());
+    assert_eq!(result.reaped, 1, "{result:?}");
+    assert!(state.find_session(&oldest.0.to_string()).is_none());
+    let kept = state
+        .find_session(&newest.0.to_string())
+        .expect("the newest run is still found");
+    assert_eq!(kept.status, SessionStatus::Stopped);
 }
