@@ -6,18 +6,18 @@
 //! setting carries both values, and [`TaskRefMode`]'s `Default` is the single
 //! place a later release flips.
 //! What: [`TaskRefMode`] (`[pm] task_ref_mode` in `~/.trusty-mpm/config.toml`),
-//! [`resolve_mode`] / [`mode_at`] / [`mode_default`] to read it, and the two
-//! grammar checks [`relay_has_task`] and [`dispatch_has_task`]. Both checks
-//! call `trusty_architect`'s one matcher, so the id grammar has no second Rust
-//! spelling here. Grammar only: no ledger lookup.
+//! [`resolve_mode`] / [`mode_default`] to read it, [`relay_warning`] for the
+//! relay answer, and the two grammar checks [`relay_has_task`] and
+//! [`dispatch_has_task`]. The mode and the id grammar both come from
+//! `trusty_architect`'s one reader and one matcher, so the relay path
+//! (relay.sh) and this crate cannot disagree. Grammar only: no ledger lookup.
 //! Test: the `tests` module below.
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use trusty_architect::tasks::track::tag::{TaskAnchor, task_ref};
-
-use crate::core::config::MpmConfig;
+use trusty_architect::tasks::track::tag_mode::{self, ModeFault};
 
 /// The config key, as warnings and refusals name it.
 pub const CONFIG_KEY: &str = "[pm] task_ref_mode";
@@ -58,7 +58,8 @@ pub const RELAY_REFUSED_REASON: &str = "task_id_missing: a relay into a PM sessi
 /// The warning a delivered relay with no reference carries.
 pub const RELAY_WARNING: &str = "task_id_missing: this relay names no `Task: <id>` Intent \
      Ledger task (`Task: zz-T0x@0101` or `Task: zz-T0x`); it was delivered because \
-     [pm] task_ref_mode is \"warn\", and will be refused under \"refuse\"";
+     the task-ref mode in force is \"warn\" ([pm] task_ref_mode, default \"warn\"), and \
+     will be refused under \"refuse\"";
 
 /// Whether one-line relay text carries a ledger `Task: <id>` token anywhere.
 ///
@@ -74,47 +75,69 @@ pub fn dispatch_has_task(prompt: &str) -> bool {
     task_ref(prompt, TaskAnchor::Line).is_some()
 }
 
-/// The mode under `<root>/config.toml`, plus the warning to log when a file
-/// that exists could not be read or parsed.
+/// The mode under `<root>/config.toml`, plus the fault to name to the caller
+/// when the file's setting could not be used.
 ///
-/// Why: a broken file drops the whole config, so the compiled default applies;
-/// the operator must learn that a `refuse` they wrote is not in force.
-/// What: [`MpmConfig::load_reporting`]; on a fault, a warning naming
-/// [`CONFIG_KEY`] and the mode in force. An absent file is not a fault.
-/// Test: `task_ref_mode_malformed_file_uses_default_and_warns`,
+/// Why: a `refuse` the operator wrote must never silently become `warn`; the
+/// caller learns that the compiled default, not the file, chose the mode.
+/// What: `trusty_architect`'s [`tag_mode::mode_of_file`], the reader relay.sh's
+/// twin follows (#12897), so the daemon, the PM hook and the relay path give
+/// one file one mode. An absent file or key is the default with no fault; an
+/// unreadable file or a setting the reader refuses is the default with a
+/// fault naming [`CONFIG_KEY`]. A syntax error elsewhere in the file does not
+/// change the mode. The fault is also logged at `warn`.
+/// Test: `resolve_mode_agrees_with_the_relay_path_on_every_form`,
+/// `task_ref_mode_malformed_file_uses_default_and_warns`,
 /// `task_ref_mode_parses_both_values_and_defaults_to_warn`.
 pub fn resolve_mode(root: &Path) -> (TaskRefMode, Option<String>) {
-    let (cfg, fault) = MpmConfig::load_reporting(root);
-    let mode = cfg.pm.task_ref_mode;
-    let warning = fault.then(|| {
-        format!(
-            "{CONFIG_KEY}: config.toml under {} could not be read or parsed; \
-             the compiled default \"{}\" applies",
-            root.display(),
-            mode.as_str()
-        )
-    });
-    (mode, warning)
+    let path = root.join("config.toml");
+    let detail = match tag_mode::mode_of_file(&path) {
+        Ok(Some("refuse")) => return (TaskRefMode::Refuse, None),
+        Ok(Some(_)) => return (TaskRefMode::Warn, None),
+        Ok(None) => return (TaskRefMode::default(), None),
+        Err(ModeFault::Unreadable(e)) => format!("{} could not be read ({e})", path.display()),
+        Err(ModeFault::Malformed(e)) => format!("{e} in {}", path.display()),
+    };
+    default_with_fault(&detail)
 }
 
-/// [`resolve_mode`], logging its warning once at `warn`.
-pub fn mode_at(root: &Path) -> TaskRefMode {
-    let (mode, warning) = resolve_mode(root);
-    if let Some(warning) = warning {
-        tracing::warn!("{warning}");
-    }
-    mode
+/// The compiled default, and the fault naming why it applies.
+fn default_with_fault(detail: &str) -> (TaskRefMode, Option<String>) {
+    let mode = TaskRefMode::default();
+    let fault = format!(
+        "{CONFIG_KEY} could not be used: {detail}; the compiled default \"{}\" applies",
+        mode.as_str()
+    );
+    tracing::warn!("{fault}");
+    (mode, Some(fault))
 }
 
-/// [`mode_at`] under the operator's `~/.trusty-mpm/`; the compiled default
-/// when no home directory resolves.
-pub fn mode_default() -> TaskRefMode {
+/// [`resolve_mode`] under the operator's `~/.trusty-mpm/`; the compiled
+/// default, with a fault, when no home directory resolves.
+pub fn mode_default() -> (TaskRefMode, Option<String>) {
     match dirs::home_dir() {
-        Some(home) => mode_at(&crate::core::config_base::framework_root_under(&home)),
-        None => {
-            tracing::warn!("{CONFIG_KEY}: home directory unavailable; using the compiled default");
-            TaskRefMode::default()
-        }
+        Some(home) => resolve_mode(&crate::core::config_base::framework_root_under(&home)),
+        None => default_with_fault("no home directory resolves"),
+    }
+}
+
+/// The `warning` a relay answer carries: the gate's warn-mode notice, the
+/// config fault, both, or neither.
+///
+/// Why: a relay let through because the file could not be used must say so,
+/// never that the file says "warn" (#12897).
+/// What: no fault gives [`RELAY_WARNING`] when the gate warned; a fault gives
+/// a warning naming it, worded for whether the relay named a task.
+/// Test: `relay_warning_names_the_fault_instead_of_the_file`.
+pub fn relay_warning(fault: Option<&str>, gate_warned: bool) -> Option<String> {
+    match (fault, gate_warned) {
+        (None, false) => None,
+        (None, true) => Some(RELAY_WARNING.to_owned()),
+        (Some(fault), true) => Some(format!(
+            "task_id_missing: this relay names no `Task: <id>` Intent Ledger task \
+             (`Task: zz-T0x@0101` or `Task: zz-T0x`); it was delivered because {fault}"
+        )),
+        (Some(fault), false) => Some(fault.to_owned()),
     }
 }
 
@@ -144,13 +167,13 @@ mod tests {
         assert_eq!(TaskRefMode::default(), TaskRefMode::Warn);
     }
 
-    // #12897: a malformed or unreadable file, in each mode, falls to the
-    // compiled default and yields one warning naming the setting.
+    // #12897: a setting the reader refuses, or an unreadable file, falls to
+    // the compiled default and yields one fault naming the setting.
     #[test]
     fn task_ref_mode_malformed_file_uses_default_and_warns() {
         for text in [
             "[pm]\ntask_ref_mode = \"refuse\"\n[pm\n",
-            "[pm]\ntask_ref_mode = \"warn\"\nbroken = \n",
+            "[pm]\ntask_ref_mode = \"warn\"\n[pm]\nx = 1\n",
             "[pm]\ntask_ref_mode = \"block\"\n",
         ] {
             let root = root_with(Some(text));
@@ -158,6 +181,7 @@ mod tests {
             assert_eq!(mode, TaskRefMode::default(), "{text}");
             let warning = warning.expect("a fault warns");
             assert!(warning.contains(CONFIG_KEY), "{warning}");
+            assert!(warning.contains("could not be used"), "{warning}");
         }
         // Unreadable: `config.toml` is a directory.
         let unreadable = root_with(None);
@@ -165,6 +189,21 @@ mod tests {
         let (mode, warning) = resolve_mode(unreadable.path());
         assert_eq!(mode, TaskRefMode::default());
         assert!(warning.is_some_and(|w| w.contains(CONFIG_KEY)));
+    }
+
+    // #12897: a fault replaces the "because the file says warn" wording.
+    #[test]
+    fn relay_warning_names_the_fault_instead_of_the_file() {
+        assert_eq!(relay_warning(None, false), None);
+        assert_eq!(relay_warning(None, true).as_deref(), Some(RELAY_WARNING));
+        let fault = "[pm] task_ref_mode could not be used: x";
+        let missing = relay_warning(Some(fault), true).expect("a warning");
+        assert!(
+            missing.contains(fault) && missing.contains("Task: <id>"),
+            "{missing}"
+        );
+        assert!(!missing.contains("is \"warn\""), "{missing}");
+        assert_eq!(relay_warning(Some(fault), false).as_deref(), Some(fault));
     }
 
     /// #12897: one config.toml, one mode on every surface: `(file, mode, fault

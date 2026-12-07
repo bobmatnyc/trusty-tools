@@ -43,8 +43,8 @@ const CHECK: &str = "task-ref";
 /// The notice a warn-mode dispatch with no task line carries.
 pub(crate) const DISPATCH_WARNING: &str = "Task-id warning (#12897): this dispatch prompt has \
      no line starting `Task: <id>` naming its Intent Ledger task (`Task: zz-T0x@0101` or \
-     `Task: zz-T0x`). It runs because [pm] task_ref_mode is \"warn\"; under \"refuse\" the \
-     guard refuses it. Put the `Task:` line first in the next dispatch prompt.";
+     `Task: zz-T0x`). It runs because the task-ref mode in force is \"warn\" ([pm] \
+     task_ref_mode, default \"warn\"); under \"refuse\" the guard refuses it. Put the `Task:` line first in the next dispatch prompt.";
 
 /// The refusal a refuse-mode dispatch with no task line gets; the policy tag
 /// (`[policy GP-057 task-ref; ...]`) is appended by the deny builder.
@@ -125,7 +125,8 @@ impl Exit<'_> {
 /// Why: one call in `pm_guard.rs`, so the wiring stays within its cap.
 /// What: only a PM's own dispatch (a resolved roster, no `SUB_AGENT_ENV`
 /// marker, not the Architect) is read; the mode comes from
-/// [`task_ref::mode_default`]. Warn posts the audit row first.
+/// [`task_ref::mode_default`]; a config fault from that read is named in the
+/// notice. Warn posts the audit row first.
 /// Test: `a_failed_audit_post_keeps_the_warning` (warn),
 /// `the_refusal_names_the_policy_and_the_task_line` (refuse).
 pub(crate) async fn gate<'a>(
@@ -137,7 +138,8 @@ pub(crate) async fn gate<'a>(
     let pm_dispatch =
         roster.is_some() && !architect.is_architect() && std::env::var_os(SUB_AGENT_ENV).is_none();
     let notice = if pm_dispatch {
-        gate_with_mode(refused, payload, task_ref::mode_default()).await?
+        let (mode, fault) = task_ref::mode_default();
+        gate_with_mode(refused, payload, mode, fault.as_deref()).await?
     } else {
         None
     };
@@ -148,23 +150,48 @@ pub(crate) async fn gate<'a>(
     })
 }
 
-/// [`gate`] with the mode given.
+/// [`gate`] with the mode, and the config fault that put it in force, given.
 async fn gate_with_mode(
     refused: &DenyContext<'_>,
     payload: &Value,
     mode: TaskRefMode,
+    fault: Option<&str>,
 ) -> Option<Option<String>> {
     match evaluate(payload.get("tool_input"), mode) {
-        Verdict::Pass => Some(None),
+        Verdict::Pass => Some(fault.map(fault_notice)),
         Verdict::Warn => {
             audit_warning(refused.url, payload).await;
-            Some(Some(DISPATCH_WARNING.to_string()))
+            Some(Some(fault.map_or_else(
+                || DISPATCH_WARNING.to_string(),
+                warning_for_fault,
+            )))
         }
         Verdict::Refuse => {
             refuse(refused, &guard_policy::TASK_REF, DISPATCH_REFUSAL).await;
             None
         }
     }
+}
+
+/// The context for a dispatch that names its task while a config fault put
+/// the default mode in force (#12897).
+///
+/// Test: `a_config_fault_is_named_in_the_context`.
+pub(crate) fn fault_notice(fault: &str) -> String {
+    format!("Task-id config warning (#12897): {fault}. Fix tm's config.toml.")
+}
+
+/// The warn-mode notice when a config fault, not the file, chose the mode;
+/// it never says the file holds "warn" (#12897).
+///
+/// Test: `a_config_fault_is_named_in_the_context`.
+pub(crate) fn warning_for_fault(fault: &str) -> String {
+    format!(
+        "Task-id warning (#12897): this dispatch prompt has no line starting `Task: <id>` \
+         naming its Intent Ledger task (`Task: zz-T0x@0101` or `Task: zz-T0x`). It runs \
+         because {fault}. Fix tm's config.toml, and put the `Task:` line first in the next \
+         dispatch prompt."
+    )
 }
 
 /// The audit row for a warned dispatch, shaped like the agent-cost warning
@@ -354,7 +381,33 @@ mod tests {
         });
         // Port 1 refuses the connection, as in the sibling deny tests.
         let refused = DenyContext::from_payload("http://127.0.0.1:1", &payload);
-        let notice = gate_with_mode(&refused, &payload, TaskRefMode::Warn).await;
+        let notice = gate_with_mode(&refused, &payload, TaskRefMode::Warn, None).await;
         assert_eq!(notice, Some(Some(DISPATCH_WARNING.to_string())));
+    }
+
+    // #12897: a config fault reaches the hook context on both arms, and the
+    // warn-mode text never claims the file says "warn".
+    #[tokio::test]
+    async fn a_config_fault_is_named_in_the_context() {
+        let fault = "[pm] task_ref_mode could not be used: zz";
+        let payload = |prompt: &str| {
+            serde_json::json!({
+                "session_id": "zz-s",
+                "tool_name": "Agent",
+                "tool_input": { "subagent_type": "engineer", "prompt": prompt },
+            })
+        };
+        let missing = payload("Fix it.");
+        let refused = DenyContext::from_payload("http://127.0.0.1:1", &missing);
+        let notice = gate_with_mode(&refused, &missing, TaskRefMode::Warn, Some(fault)).await;
+        let text = notice.flatten().expect("a notice");
+        assert!(
+            text.contains(fault) && text.contains("Task: <id>"),
+            "{text}"
+        );
+        assert!(!text.contains("is \"warn\""), "{text}");
+        let tagged = payload("Task: zz-T0x\nFix it.");
+        let notice = gate_with_mode(&refused, &tagged, TaskRefMode::Warn, Some(fault)).await;
+        assert_eq!(notice, Some(Some(fault_notice(fault))));
     }
 }

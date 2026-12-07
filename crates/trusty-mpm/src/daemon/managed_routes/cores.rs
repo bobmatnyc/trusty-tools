@@ -233,9 +233,13 @@ pub(crate) async fn send_core(
     };
     // #12897: `relay` (default) is checked under `[pm] task_ref_mode`; an
     // unknown origin is a 400, never silently a relay or the owner.
-    let origin = match req.origin.as_deref() {
-        None | Some("relay") => SendOrigin::Relay(task_ref::mode_at(state.framework_root())),
-        Some("owner") => SendOrigin::Owner,
+    // A config fault is named in the answer's `warning`.
+    let (origin, fault) = match req.origin.as_deref() {
+        None | Some("relay") => {
+            let (mode, fault) = task_ref::resolve_mode(state.framework_root());
+            (SendOrigin::Relay(mode), fault)
+        }
+        Some("owner") => (SendOrigin::Owner, None),
         Some(other) => {
             return RouteOutcome::text(
                 400,
@@ -257,7 +261,7 @@ pub(crate) async fn send_core(
         Ok(outcome) => {
             let submit = outcome.state;
             let mut body = SendInputResponse::from_submit(submit, tmux_name);
-            body.warning = outcome.warning;
+            body.warning = task_ref::relay_warning(fault.as_deref(), outcome.warning.is_some());
             let status = if submit.delivered() { 200 } else { 409 };
             RouteOutcome::json(status, &body)
         }

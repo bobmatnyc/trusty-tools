@@ -5,8 +5,9 @@
 //! What: spawns `tm hook --pm-guard` with a scratch `$HOME` (disk threshold
 //! 100%, repository content staged, an optional `config.toml`), a working
 //! directory that is not a git checkout (so no worktree grant), and an
-//! unreachable daemon. Warn mode (no key, and a malformed file) allows a
-//! dispatch with no `Task:` line with exactly one context object; refuse mode
+//! unreachable daemon. Warn mode (no key, and a malformed file, whose fault
+//! the context names) allows a dispatch with no `Task:` line with exactly one
+//! context object; a dotted-key `refuse` counts; refuse mode
 //! denies it naming GP-057; a ledger task line passes in refuse mode; a
 //! subagent's own dispatch is never read by this rule.
 //! Test: `cargo test -p trusty-mpm --test integration tm_hook_pm_guard_task_ref_12897::`.

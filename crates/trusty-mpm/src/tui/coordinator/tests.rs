@@ -1573,6 +1573,7 @@ fn render_result_renders_sent() {
     let lines = render_result(&CommandResult::ManagedSent {
         id: "0123456789ab".to_string(),
         tmux_name: "tmpm-red".to_string(),
+        warning: None,
     });
     let text = line_text(&lines[0]);
     assert!(text.contains("tmpm-red"), "{text}");

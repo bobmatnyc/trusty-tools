@@ -236,16 +236,13 @@ impl CommandExecutor {
             Ok(resp) if !resp.sent => {
                 CommandResult::Error(format!("send failed: daemon reported sent=false for {id}"))
             }
-            Ok(resp) => {
-                // #12897: a warn-mode relay with no `Task: <id>`.
-                if let Some(warning) = resp.warning.as_deref() {
-                    tracing::warn!(session = %id, "{warning}");
-                }
-                CommandResult::ManagedSent {
-                    id,
-                    tmux_name: resp.tmux_name,
-                }
-            }
+            // #12897: the daemon's `warning` rides on the result, so the CLI
+            // prints it on stderr (`managed_route::cli_warning`).
+            Ok(resp) => CommandResult::ManagedSent {
+                id,
+                tmux_name: resp.tmux_name,
+                warning: resp.warning,
+            },
             Err(e) => CommandResult::Error(format!("send failed: {e}")),
         }
     }

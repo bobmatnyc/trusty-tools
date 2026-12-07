@@ -293,7 +293,8 @@ pub struct PmConfig {
     /// #12897: what a relay or PM dispatch with no `Task: <id>` gets.
     ///
     /// `warn` (the compiled default) delivers it with a warning; `refuse`
-    /// refuses it. See [`crate::core::task_ref::TaskRefMode`].
+    /// refuses it. See [`crate::core::task_ref::TaskRefMode`]. The task-id
+    /// checks read the key through `task_ref::resolve_mode`, not this field.
     #[serde(default)]
     pub task_ref_mode: crate::core::task_ref::TaskRefMode,
 }
@@ -597,29 +598,19 @@ impl MpmConfig {
     /// Test: `config_absent_yields_defaults`, `config_valid_parsed`,
     /// `config_malformed_falls_back`.
     pub fn load(root: &Path) -> Self {
-        Self::load_reporting(root).0
-    }
-
-    /// [`Self::load`], plus whether the defaults replaced a file that exists
-    /// but could not be read or parsed (#12897).
-    ///
-    /// Why: a setting whose compiled default will flip must say when a broken
-    /// file, not the operator, chose its value.
-    /// Test: `task_ref_mode_malformed_file_uses_default_and_warns`.
-    pub fn load_reporting(root: &Path) -> (Self, bool) {
         let path = root.join("config.toml");
         match std::fs::read_to_string(&path) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 // Absent config is the expected state on a fresh install.
                 tracing::debug!("no config.toml found at {}; using defaults", path.display());
-                (Self::default(), false)
+                Self::default()
             }
             Err(err) => {
                 tracing::warn!(
                     "could not read config.toml at {}: {err}; using defaults",
                     path.display()
                 );
-                (Self::default(), true)
+                Self::default()
             }
             Ok(raw) => match toml::from_str::<Self>(&raw) {
                 Ok(cfg) => {
@@ -635,14 +626,14 @@ impl MpmConfig {
                             &cfg,
                         );
                     }
-                    (cfg, false)
+                    cfg
                 }
                 Err(err) => {
                     tracing::warn!(
                         "config.toml at {} is malformed: {err}; using defaults",
                         path.display()
                     );
-                    (Self::default(), true)
+                    Self::default()
                 }
             },
         }
