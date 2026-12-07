@@ -26,6 +26,8 @@
 //!   out (#12453).
 //! - `propose_handoff` — [`ProposeHandoffTool`], which only records a pending
 //!   handoff proposal for `ta approve` (#12453).
+//! - `mail` — [`SendEmailTool`], which shows a draft and sends it only after
+//!   the owner replies `yes` to that draft in the same chat (#12453).
 //! - `turn_log` — [`TurnLog`], the per-instance jsonl log replayed into each
 //!   new transcript and appended only after an answer exists.
 //! - `recall` — [`recall_block`], the turns older than the replay window that
@@ -65,6 +67,8 @@ pub mod gw_backend;
 pub mod handoff_claims;
 // #12830: tool-call logging and the live-state answer check.
 pub mod live_state;
+// #12453: the approval-gated `send_email` tool.
+pub mod mail;
 // #12453: per-instance `[mcp]` scope for the ask engine.
 pub mod mcp_scope;
 // #12832: query terms and document titles over the OKG.
@@ -120,6 +124,7 @@ pub use config::{
     DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_SECS,
 };
 pub use error::AskError;
+pub use mail::{SEND_EMAIL_TOOL_NAME, SendEmailTool};
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
 pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
@@ -445,6 +450,7 @@ impl AskEngine {
         // #12453: tools see this thread and the not-yet-logged question.
         let key = self.thread_key.as_deref();
         let ask_turn = turn_for(self.home.id(), None, key, question);
+        let pending_turn = ask_turn.clone();
         let run = self.run_turns(&system, window, question, &project_root, limits, cancel);
         let (answer, turn) = owner_turns::in_turn(ask_turn, run).await?;
         // #12830: settle the answer against what this turn actually read.
@@ -453,6 +459,7 @@ impl AskEngine {
         let answer = writing::settle(&answer, question, &turn.calls, &self.home).await;
         // #12841: the final answer: no unbacked claim, no source file as artifact.
         let answer = artifact_claims::checked(&answer, &self.home, &turn.calls).into_owned();
+        let answer = self.with_pending_action(answer, pending_turn).await?;
         log.append(&TurnRecord::now(question, &answer).with_thread_key(self.thread_key.clone()))?;
         Ok(answer)
     }
@@ -494,8 +501,9 @@ impl AskEngine {
         let text = open.text().to_string();
         // #12453: the open turn is already in the thread file.
         let ask_turn = turn_for(self.home.id(), Some(thread), None, &text);
+        let pending_turn = ask_turn.clone();
         let run = self.run_turns(&system, window, &text, project_root, limits, cancel);
-        match owner_turns::in_turn(ask_turn, run).await {
+        let settled = match owner_turns::in_turn(ask_turn, run).await {
             Ok((answer, turn)) => {
                 // #12830: as in a plain ask.
                 let answer = live_state::guard_answer(&answer, &turn, &text, instructions);
@@ -504,6 +512,13 @@ impl AskEngine {
                 // #12841: as in a plain ask.
                 let answer =
                     artifact_claims::checked(&answer, &self.home, &turn.calls).into_owned();
+                // See #12453: an unread pending action fails the turn.
+                self.with_pending_action(answer, pending_turn).await
+            }
+            Err(e) => Err(e),
+        };
+        match settled {
+            Ok(answer) => {
                 open.done(&answer)?;
                 Ok(answer)
             }
@@ -611,6 +626,40 @@ impl AskEngine {
         let answer = source_lookup::settle(&answer, &lookup, question, &calls);
         let turn = live_state::Turn { engine_read, calls };
         Ok((answer.to_string(), turn))
+    }
+
+    /// `answer`, then the engine's block for the action proposed in `turn`.
+    ///
+    /// Why: the owner approves what the store holds, so the engine shows it;
+    /// the model's retelling may differ (an injected email can steer it).
+    /// What: [`approval::pending_in_turn`] on a blocking task; an action found
+    /// is appended as [`approval::pending_block`] after every answer check,
+    /// so no check or model text edits it. Only the newest proposal is open,
+    /// so only it is shown. A failed read is [`AskError::PendingAction`]: the
+    /// caller logs no question, so no later yes can match the anchor.
+    /// Test: `tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`,
+    /// `tests::mail_tests::an_unreadable_pending_action_fails_the_ask_and_logs_nothing`.
+    async fn with_pending_action(
+        &self,
+        answer: String,
+        turn: owner_turns::AskTurn,
+    ) -> Result<String, AskError> {
+        // See #12453: fail closed; the owner never approves an unseen action.
+        let home = self.home.path().to_path_buf();
+        let instance = self.home.id().as_str().to_string();
+        let found =
+            tokio::task::spawn_blocking(move || approval::pending_in_turn(&home, &instance, &turn))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e| e.to_string()));
+        match found {
+            Ok(None) => Ok(answer),
+            Ok(Some(action)) => Ok(format!("{answer}\n\n{}", approval::pending_block(&action))),
+            Err(e) => {
+                tracing::warn!(error = %e, "ask: the pending action could not be read");
+                Err(AskError::PendingAction(e))
+            }
+        }
     }
 
     /// The project root `config.toml` names, read for [`AskEngine::start_mcp`].
@@ -750,19 +799,28 @@ pub fn ask_log_line(
 /// and awaiting approval, with the approve command, never "handed off".
 /// #12830: it says replayed turns are not live state and a live-state answer
 /// needs a tool call in this turn. #12841: it asks for a requested outline
-/// inline, with a plain statement that it cannot be saved.
+/// inline, with a plain statement that it cannot be saved. #12453: email
+/// drafts are shown first and sent only after the owner's typed yes.
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
 /// `tests::artifact_claims_tests::the_system_prompt_asks_for_the_outline_inline`,
-/// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`.
+/// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`,
+/// `tests::mail_tests::the_system_prompt_says_drafts_wait_for_a_typed_yes`.
 pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
     let id = home.id();
     format!(
         "{instructions}\n\n---\n\
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
-         Your tools are read-only: you cannot run commands, change files or send messages.\n\
+         Apart from `{SEND_EMAIL_TOOL_NAME}`, your tools are read-only: you cannot run commands, \
+         change files or send messages.\n\
          For a simple lookup of public facts, you may call `{WEB_SEARCH_TOOL_NAME}` and cite the \
          URLs it returns.\n\
+         Email drafts are shown first and sent only after the owner replies `yes` to them in this \
+         chat: `{SEND_EMAIL_TOOL_NAME}` without an approval id only records the draft; show it to \
+         the user exactly, with its approval id and the reply step it returns. When the owner's \
+         next message is that yes, call `{SEND_EMAIL_TOOL_NAME}` again with the same draft and the \
+         approval id. Never say it was sent until a call with the approval id returns status \
+         `sent`.\n\
          To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
          Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
          reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
