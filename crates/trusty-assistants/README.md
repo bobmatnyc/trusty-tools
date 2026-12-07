@@ -79,6 +79,20 @@ daemon (`ta ask-daemon <instance>`), which takes about 10 s; during that start
 asks reuse the running daemon and print no progress line. The daemon exits
 when idle. Each turn is appended to `~/trusty-agents/<id>/stores/ask-turns.jsonl`.
 
+To answer through an AMD Lemonade Server, set a `lemonade/<id>` model and the
+server's API root in the instance's `config.toml`. The address is used as
+written, with `/chat/completions` added; each instance has its own, and no
+API key is read. A `lemonade/` model without `base_url` is refused, and so is a
+`base_url` with no `lemonade/` model or with a user name or password in it. A
+failed request names the address tried. `brief_model` may be a `lemonade/`
+model too and uses the same address.
+
+```toml
+[ask]
+model = "lemonade/Qwen3-4B-GGUF"
+base_url = "http://127.0.0.1:8000/api/v1"
+```
+
 MCP clients can call `chat` with `{"instance":"izzie","question":"What did we decide?"}`. It uses the same instance history as `ta ask` and the console API.
 The Architect can call `post_decision` with `{"origin":"architect","instance":"izzie","key":"<key>","decision":"…"}`; each key gets one thread in `stores/threads/`, and a repeat returns the stored reply.
 
