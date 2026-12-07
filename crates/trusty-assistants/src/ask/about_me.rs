@@ -225,20 +225,45 @@ impl AboutMe {
         }
     }
 
-    /// The reply for `only` (every section when `None`), cut to the cap.
+    /// The reply for `only` (every section when `None`), at most
+    /// [`MAX_ABOUT_ME_BYTES`].
+    ///
+    /// What: #12945 — cuts tool names from the end (`tools.truncated`), then
+    /// connector names (`connectors.truncated`). Still over the cap, it
+    /// returns [`over_cap_body`], a fixed reply with a top-level `truncated`
+    /// object. Every cut drops whole JSON values, so the reply always parses
+    /// and no string is split.
+    /// Test: `super::tests::about_me_tests::the_reply_stays_under_the_cap_and_rejects_an_unknown_section`,
+    /// `super::tests::about_me_tests::a_reply_over_the_cap_after_every_tool_cut_is_still_capped_and_marked`.
     fn render(&self, only: Option<Section>) -> String {
         let thread_id = AskTurn::current_thread_id();
-        let mut keep = self.tools.len();
-        loop {
-            let body = self.body(only, keep, thread_id.as_deref()).to_string();
-            if body.len() <= MAX_ABOUT_ME_BYTES || keep == 0 {
+        let fits = |tools: usize, connectors: usize| {
+            let body = self
+                .body(only, tools, connectors, thread_id.as_deref())
+                .to_string();
+            (body.len() <= MAX_ABOUT_ME_BYTES).then_some(body)
+        };
+        let all = self.connectors.len();
+        for tools in (0..=self.tools.len()).rev() {
+            if let Some(body) = fits(tools, all) {
                 return body;
             }
-            keep -= 1;
         }
+        for connectors in (0..all).rev() {
+            if let Some(body) = fits(0, connectors) {
+                return body;
+            }
+        }
+        over_cap_body()
     }
 
-    fn body(&self, only: Option<Section>, keep: usize, thread_id: Option<&str>) -> Value {
+    fn body(
+        &self,
+        only: Option<Section>,
+        keep: usize,
+        keep_connectors: usize,
+        thread_id: Option<&str>,
+    ) -> Value {
         let mock_llm = if self.mock_llm { "set" } else { "unset" };
         let mut out = Map::new();
         for section in Section::ALL {
@@ -261,7 +286,7 @@ impl AboutMe {
                     "own": self.palace,
                     "resolved": self.palace.is_some(),
                 }),
-                Section::Connectors => json!({ "mcp_servers": self.connectors }),
+                Section::Connectors => self.connectors_section(keep_connectors),
                 Section::Limits => json!({
                     "max_turns": self.turn.limits.max_turns,
                     "timeout_secs": self.turn.limits.timeout_secs,
@@ -289,6 +314,21 @@ impl AboutMe {
         let mut section = json!({ "count": self.tools.len(), "by_class": by_class });
         if keep < self.tools.len() {
             section["truncated"] = json!(self.tools.len() - keep);
+        }
+        section
+    }
+
+    /// The first `keep` connector names, and how many were cut.
+    fn connectors_section(&self, keep: usize) -> Value {
+        let kept: Vec<&str> = self
+            .connectors
+            .iter()
+            .take(keep)
+            .map(String::as_str)
+            .collect();
+        let mut section = json!({ "mcp_servers": kept });
+        if keep < self.connectors.len() {
+            section["truncated"] = json!(self.connectors.len() - keep);
         }
         section
     }
@@ -377,6 +417,21 @@ fn requested(args: &Value) -> Result<Option<Section>, String> {
             .ok_or_else(|| format!("unknown section; use one of: {}", names())),
         Some(_) => Err(format!("`section` must be one of: {}", names())),
     }
+}
+
+/// The reply when even the cut sections exceed the cap: fixed text only, so
+/// no input reaches it.
+fn over_cap_body() -> String {
+    let sections: Vec<&str> = Section::ALL.iter().map(|s| s.name()).collect();
+    json!({
+        "truncated": {
+            "reason": "the reply is over the byte cap even with every tool and connector cut",
+            "max_bytes": MAX_ABOUT_ME_BYTES,
+            "hint": "ask for one section",
+            "sections": sections,
+        }
+    })
+    .to_string()
 }
 
 /// A tool's class: what a call can change.

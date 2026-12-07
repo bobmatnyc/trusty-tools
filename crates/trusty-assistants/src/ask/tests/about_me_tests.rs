@@ -414,6 +414,51 @@ async fn the_reply_stays_under_the_cap_and_rejects_an_unknown_section() {
     }
 }
 
+/// #12945 review: a reply still over the cap once every tool is cut (300
+/// distinct connectors; then also a long multi-byte model string) stays
+/// under the cap, says what was cut, and still parses.
+#[tokio::test]
+async fn a_reply_over_the_cap_after_every_tool_cut_is_still_capped_and_marked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let mut registry = ToolRegistry::new();
+    for i in 0..300 {
+        let name = format!("mcp__connector-server-{i:03}__read");
+        registry.register(Arc::new(Named(name)));
+    }
+    let long_model = format!("openrouter/{}", "\u{e9}x".repeat(3000));
+    let cases = [
+        (AboutTurn::default(), false),
+        (
+            AboutTurn {
+                limits: crate::ask::AskLimits {
+                    model: long_model.clone(),
+                    ..AboutTurn::default().limits
+                },
+                ..AboutTurn::default()
+            },
+            true,
+        ),
+    ];
+    for (turn, whole_reply_cut) in cases {
+        let tool = about(&home, turn, &registry);
+        for args in [json!({}), json!({ "section": "connectors" })] {
+            let result = tool.execute(args.clone()).await;
+            assert!(!result.is_error(), "{}", result.content());
+            let text = result.content();
+            assert!(text.len() <= MAX_ABOUT_ME_BYTES, "{args}: {}", text.len());
+            let out: Value = serde_json::from_str(text).expect("the cut reply parses");
+            let marked = if whole_reply_cut && args == json!({}) {
+                out["truncated"]["reason"].is_string()
+            } else {
+                out["connectors"]["truncated"].as_u64().unwrap_or(0) > 0
+            };
+            assert!(marked, "{args}: no cut marker: {out}");
+            assert!(!text.contains(&long_model), "{args}");
+        }
+    }
+}
+
 /// Criterion 7: the system prompt names the tool and holds no fact it reads.
 #[test]
 fn the_system_prompt_points_at_about_me() {
