@@ -107,6 +107,8 @@ pub mod request_usage;
 mod save_claims;
 // #12832: the ask path's one write tool.
 pub mod save_markdown;
+// #12453: what a local Trusty service is, its live health, what this assistant may do.
+mod service_directory;
 // #12453: Slack read tools without direct messages.
 pub mod slack_read;
 // #12921: split out of this file to keep it under the SLOC cap.
@@ -788,6 +790,7 @@ pub fn ask_log_line(
 /// `tests::save_markdown_tests::the_prompt_and_tool_steer_to_two_short_saves`,
 /// `tests::source_labels_tests::the_system_prompt_credits_a_correction_to_the_conversation`,
 /// `tests::about_me_tests::the_system_prompt_points_at_about_me`,
+/// `tests::service_directory_tests::the_system_prompt_points_at_the_tool_and_names_no_service`,
 /// `tests::artifact_claims_tests::the_system_prompt_asks_for_the_outline_inline`,
 /// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`,
 /// `tests::mail_tests::the_system_prompt_says_drafts_wait_for_a_typed_yes`.
@@ -806,6 +809,7 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          text. Never retype or paraphrase a document into `content`; `content` is only for \
          text you wrote.\n\
          For your model, tools, limits or palace, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n\
+         For a local Trusty service or its health, call `service_directory`; do not guess.\n\
          For a simple lookup of public facts, you may call `{WEB_SEARCH_TOOL_NAME}` and cite the \
          URLs it returns.\n\
          Email drafts are shown first and sent only after the owner replies `yes` to them in this \

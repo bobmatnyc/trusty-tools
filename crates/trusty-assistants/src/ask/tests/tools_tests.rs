@@ -186,6 +186,8 @@ const ASK_NATIVE_TOOLS: &[&str] = &[
     PROPOSE_HANDOFF_TOOL_NAME,
     SAVE_MARKDOWN_TOOL_NAME,
     SEND_EMAIL_TOOL_NAME,
+    // #12453: the read-only `service_directory`, registered inside the gate.
+    "service_directory",
     WEB_SEARCH_TOOL_NAME,
 ];
 

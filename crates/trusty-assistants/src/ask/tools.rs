@@ -42,6 +42,7 @@ use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
 use super::okg_search::OkgSearchTool;
 use super::propose_handoff::ProposeHandoffTool;
 use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
+use super::service_directory::ServiceDirectory;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use super::tasks::{TASKS_TOOL_NAME, register_tasks};
 use super::web_search::WebSearchTool;
@@ -325,8 +326,10 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> 
 /// calendar and task tools where [`WriteGrants`] grants them (#12921),
 /// resolve the same `[gworkspace] account` per call. #12945 (ruling Dd3):
 /// [`AboutMe`] is built from `turn` and the finished registry, then
-/// registered last; no tool is registered after this returns.
+/// registered last; no tool is registered after this returns. #12453:
+/// `service_directory` is registered just before it, over the same registry.
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
+/// `super::tests::service_directory_tests::the_tool_is_registered_through_the_gate`,
 /// `super::tests::about_me_tests::about_me_is_registered_and_lists_the_registry`,
 /// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`,
 /// `super::tests::gw_scope_tests::send_email_uses_the_same_bound_account`,
@@ -375,6 +378,9 @@ pub fn build_registry_bound(
         Some(binding),
         sender,
     )));
+    // #12453: reads service health; `may_do` lists this registry's tools.
+    let directory = ServiceDirectory::live(&registry);
+    registry.register(Arc::new(directory));
     // #12945 Dd3: last, so it lists the finished registry and itself.
     let about = AboutMe::new(home, turn, &registry, palace, |name| {
         std::env::var(name).ok()
