@@ -126,6 +126,8 @@ const OPERATING_RULES: ShippedSkill = ShippedSkill {
         "3e4c9ab8d8325d3a052c91e571533c7643508fda3f41a4449137d1eb3b86461e",
         // #11433: the text before the throwaway-credential exception.
         "14d0bae65aeda88741b2ea27e57afc82fa62a227dd8519a24fc3aacfda842342",
+        // #12897: the text before the relay template's `Task: <id>`.
+        "c81035dbe4fdf7e139300b901d34c3eeeb047ab016eb01bcc5ba246c92cb6e47",
         // MB159a: the text before the mandate, evidence labels, question ids
         // and r-081's evidence clause moved in.
         "630dd0dbd1927963fb7e1a54167a90c230930c967744c1b9678e808fc962ff1c",
