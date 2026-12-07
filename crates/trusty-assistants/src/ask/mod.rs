@@ -16,6 +16,8 @@
 //!   ingested source as an artifact (#12841).
 //! - `cited_sources` — every file an answer cites must exist (#12831).
 //! - `config` — the `[ask]` table ([`AskSettings`]).
+//! - `coverage_totals`, `relayed_status` — no coverage total and no task
+//!   status a source read in the ask does not state (#12881).
 //! - `tools` — the read-only registry ([`build_registry`]).
 //! - `okg_search` — [`OkgSearchTool`].
 //! - `mcp_scope` — the instance's `[mcp]` table over the global MCP servers
@@ -61,6 +63,8 @@ pub mod calendar;
 pub mod cited_sources;
 pub mod config;
 pub mod conflicts;
+// #12881: a coverage total ("3 of 3 sources") stands only when a source states it.
+pub mod coverage_totals;
 // #11650: slice 3b, the per-instance daemon and the `ta ask` client.
 pub mod daemon;
 pub mod error;
@@ -87,6 +91,8 @@ pub mod propose_handoff;
 pub mod recall;
 // #12453: concept groups for paraphrase recall.
 pub mod recall_concepts;
+// #12881: a task a source reports as relayed is reported as relayed.
+pub mod relayed_status;
 // #12518: per-request provider usage as JSON Lines.
 pub mod request_usage;
 // #12453: Slack read tools without direct messages.
@@ -119,7 +125,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use trusty_code::agent_loop::{AgentLoop, AgentLoopConfig, CompactionConfig, Transcript};
+use trusty_code::agent_loop::{AgentLoop, AgentLoopConfig, CompactionConfig};
 use trusty_code::llm::InferenceAdapter;
 use trusty_code::mcp::McpToolSet;
 use trusty_code::provider::resolve_context_window;
@@ -532,7 +538,10 @@ impl AskEngine {
     /// gets [`writing::read_titled`] too. #12841: a request naming a document
     /// gets [`source_lookup::read`], and its answer [`source_lookup::settle`].
     /// #12860: its answer gets [`source_labels::checked`] after the path check.
+    /// #12881: then [`coverage_totals::checked`] and [`relayed_status::checked`].
     /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,
+    /// `tests::coverage_totals_tests::an_invented_coverage_total_is_dropped_and_the_sources_named`,
+    /// `tests::relayed_status_tests::a_relayed_task_reported_as_not_started_is_reported_as_relayed`,
     /// `tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
     /// `tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`,
     /// `tests::artifact_claims_tests::a_thread_ask_gets_the_same_check` (#12841).
@@ -563,7 +572,7 @@ impl AskEngine {
                 "ask: MCP tools off the read-only allowlist were not registered",
             );
         }
-        let mut transcript = replay(system, window, question);
+        let mut transcript = turn_log::replay(system, window, question);
         let loop_config = AgentLoopConfig {
             max_turns: limits.max_turns,
             timeout_secs: limits.timeout_secs,
@@ -617,6 +626,10 @@ impl AskEngine {
         let answer = cited_sources::checked(output.content.trim(), &self.home, question, &calls);
         // #12860: a source label naming no document is credited to the conversation.
         let answer = source_labels::checked(&answer, &self.home, question, window, &calls).await;
+        // #12881: a coverage total no source read states is dropped.
+        let answer = coverage_totals::checked(&answer, &calls);
+        // #12881: a relayed task is never reported as started, done or not started.
+        let answer = relayed_status::checked(&answer, &calls);
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }
@@ -850,21 +863,4 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
         okg = home.okg_dir().display(),
         index = own_index_id(id),
     )
-}
-
-/// A transcript holding `turns` (the replay window), then `question` as the
-/// new user turn.
-/// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`.
-fn replay(system: &str, turns: &[TurnRecord], question: &str) -> Transcript {
-    let Some((first, rest)) = turns.split_first() else {
-        return Transcript::seed(system, question);
-    };
-    let mut transcript = Transcript::seed(system, &first.question);
-    transcript.push_assistant(Some(first.answer.clone()), &[]);
-    for turn in rest {
-        transcript.push_user(&turn.question);
-        transcript.push_assistant(Some(turn.answer.clone()), &[]);
-    }
-    transcript.push_user(question);
-    transcript
 }

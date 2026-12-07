@@ -13,6 +13,8 @@ mod catch_up_retrieval_tests;
 // #12831: a cited file must exist.
 mod cited_sources_tests;
 mod config_tests;
+// #12881: a coverage total must be stated by a source read in the ask.
+mod coverage_totals_tests;
 // #12453 M39: an instance-scoped connector (`trusty-things`).
 mod connector_scope_tests;
 mod engine_tests;
@@ -28,6 +30,8 @@ mod mcp_scope_tests;
 // #12655: MCP startup before the first model request.
 mod mcp_startup_tests;
 mod recall_tests;
+// #12881: a task a source reports as relayed is reported as relayed.
+mod relayed_status_tests;
 // #12518: the per-request usage log.
 mod request_usage_tests;
 // #12453: the Slack read tools without direct messages.
