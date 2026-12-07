@@ -206,3 +206,92 @@ fn an_unwritable_turns_dir_leaves_the_stop_hook_exit_zero_and_silent() {
         "blocker untouched"
     );
 }
+
+/// The hook's day-full arm: a day file at its cap leaves the Stop hook exit 0
+/// with stdout empty, reports the row as not stored, and writes no row.
+#[test]
+fn a_full_day_leaves_the_stop_hook_silent_and_reports_not_stored() {
+    let f = fixture();
+    prompt(&f);
+    let dir = f.root.path().join("usage/turns");
+    std::fs::create_dir_all(&dir).expect("mkdir turns");
+    let cap = trusty_mpm::core::turn_ledger::TURNS_DAY_CAP_BYTES;
+    // Today and, across a UTC midnight, tomorrow: both at the cap (sparse).
+    let today = chrono::Utc::now();
+    let days = [today, today + chrono::Duration::days(1)];
+    let full: Vec<PathBuf> = days
+        .iter()
+        .map(|d| dir.join(format!("{}.jsonl", d.format("%Y-%m-%d"))))
+        .collect();
+    for path in &full {
+        std::fs::File::create(path)
+            .and_then(|file| file.set_len(cap))
+            .expect("a day at its cap");
+    }
+    until(
+        || stop(&f).contains("#12897 turn row not stored"),
+        "the not-stored report",
+    );
+    assert!(turns(&f).is_empty(), "a dropped row is never read back");
+}
+
+/// `SubagentStop` stdout is the #11674 verdict alone: byte-identical whether
+/// the stop writes an agent row or not.
+#[test]
+fn a_subagent_stop_prints_the_same_stdout_with_and_without_an_agent_row() {
+    let f = fixture();
+    let dir = f
+        .cfg
+        .path()
+        .join("projects/p")
+        .join(SESSION)
+        .join("subagents");
+    std::fs::create_dir_all(&dir).expect("mkdir subagents");
+    let agent = dir.join("agent-a1.jsonl");
+    std::fs::write(&agent, format!("{}\n", assistant("m-1", "end_turn", 3))).expect("agent");
+    let (url, _frames) = common::socket::spawn_mock(|_| {
+        common::socket::Reply::Frame(common::socket::result_frame("{}"))
+    });
+    let stdin = serde_json::json!({
+        "hook_event_name": "SubagentStop",
+        "session_id": SESSION,
+        "agent_id": "a1",
+        "agent_transcript_path": agent,
+        "last_assistant_message": "done",
+    })
+    .to_string();
+    let subagent_stop = || {
+        let mut cmd = tm(&f, &["hook"]);
+        common::socket::aim(&mut cmd, &url);
+        let out = run(cmd, &stdin);
+        assert!(
+            out.status.success(),
+            "the SubagentStop hook exits 0: {out:?}"
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    // No turn state yet: the stop writes no row.
+    let mut without = String::new();
+    until(
+        || {
+            without = subagent_stop();
+            !without.is_empty()
+        },
+        "SubagentStop stdout without a row",
+    );
+    assert!(turns(&f).is_empty(), "no turn state, no row");
+    prompt(&f);
+    let mut with = String::new();
+    until(
+        || {
+            with = subagent_stop();
+            !with.is_empty()
+        },
+        "SubagentStop stdout with a row",
+    );
+    let rows = turns(&f);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["kind"], "agent");
+    assert_eq!(rows[0]["output_tokens"], 3);
+    assert_eq!(with, without, "the agent row leaves stdout unchanged");
+}

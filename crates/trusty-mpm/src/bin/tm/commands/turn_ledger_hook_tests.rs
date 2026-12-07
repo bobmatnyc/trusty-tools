@@ -68,6 +68,7 @@ fn a_pm_stop_without_a_prompt_writes_no_row() {
 
 /// Criterion 3: the blocked first stop writes nothing; the next stop writes
 /// one row over the whole agent transcript, with the bound task.
+// #12897: gap — `on_stop` derives `blocked` from process-global state; passed literally here.
 #[test]
 fn a_blocked_subagent_stop_writes_no_row_and_the_next_writes_one() {
     let root = tempfile::tempdir().expect("root");
