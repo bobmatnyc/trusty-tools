@@ -99,8 +99,8 @@ pub(crate) fn respond(
 ///
 /// Why (#12897): the turn ledger counts every PM prompt, stamped or not, so
 /// the gate and the stamp are returned apart.
-/// What: `None` on each arm [`respond`] documents except "no stamp", which is
-/// `Some((payload, None))`.
+/// What: `None` on each arm the test-only `respond` documents except "no
+/// stamp", which is `Some((payload, None))`.
 /// Test: `each_fail_open_arm_prints_nothing`, `a_pm_payload_is_stamped`.
 pub(crate) fn pm_turn(
     env: impl Fn(&str) -> Option<OsString>,
