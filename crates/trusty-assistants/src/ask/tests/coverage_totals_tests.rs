@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
-use crate::ask::coverage_totals::{checked, no_total_note};
+use crate::ask::coverage_totals::{REMOVED, checked, no_total_note, tool_label};
 use crate::ask::live_state::ToolCallRecord;
 use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME, Origin, ThreadRef, TurnLog};
 use crate::assistants::AssistantHome;
@@ -101,8 +101,7 @@ async fn an_invented_coverage_total_is_dropped_and_the_sources_named() {
     let (body, note) = answer.split_once("\n\n").expect("a note follows");
     assert_eq!(
         body,
-        "You leave at 07:55 from track 6 (travel.md). Coverage: calendar sources and \
-         Architect queues, per log.md."
+        format!("You leave at 07:55 from track 6 (travel.md). Coverage: {REMOVED}.")
     );
     assert!(
         note.starts_with(
@@ -206,18 +205,21 @@ fn each_form_is_kept_or_rewritten_by_the_rule() {
         "Coverage: no source read in this ask states a total, so none is given. Sources read: \
          `sources/log.md`, `sources/inbox.md`."
     );
+    // #12881: the whole clause goes; the failed call is named after the note.
+    let note = format!("{note} Calls that failed: read (fixture).");
     let rewritten = [
         // The failed call backs nothing.
-        ("Read 1 of 1 Architect queues.", "Read Architect queues."),
+        ("Read 1 of 1 Architect queues.", format!("{REMOVED}.")),
         (
             "I read 1 out of 1 Architect queues and 2 of 3 inboxes.",
-            "I read Architect queues and inboxes.",
+            format!("{REMOVED}."),
         ),
         // A search count is not a coverage total.
-        ("3 of 4 files hold the terms.", "files hold the terms."),
+        ("3 of 4 files hold the terms.", format!("{REMOVED}.")),
+        ("- 3 of 4 files hold the terms.", format!("- {REMOVED}.")),
         (
             "Coverage: 3 of 3 work calendar sources.",
-            "Coverage: work calendar sources.",
+            format!("Coverage: {REMOVED}."),
         ),
     ];
     for (answer, want) in rewritten {
@@ -233,8 +235,10 @@ fn each_form_is_kept_or_rewritten_by_the_rule() {
 fn a_note_with_no_source_read_says_so() {
     assert_eq!(
         checked("Coverage: 1 of 1 Architect queues.", &[]),
-        "Coverage: Architect queues.\n\nCoverage: no source read in this ask states a total, \
-         so none is given. No source was read in this ask."
+        format!(
+            "Coverage: {REMOVED}.\n\nCoverage: no source read in this ask states a total, so \
+             none is given. No source was read in this ask."
+        )
     );
 }
 
@@ -249,4 +253,60 @@ fn a_checked_answer_is_unchanged_by_a_second_check() {
     assert_ne!(once, INVENTED);
 
     assert_eq!(checked(&once, &calls), once);
+}
+
+#[test]
+fn a_partial_coverage_report_never_becomes_a_full_one() {
+    let calls = [
+        call(
+            "mcp__personal_calendar__list_events",
+            true,
+            "Dinner at 19:00.",
+        ),
+        call("mcp__work_calendar__list_events", true, "Standup at 09:00."),
+        call("mcp__travel_calendar__list_events", false, "timeout"),
+    ];
+    let answer = checked("Only 1 of 3 calendar sources responded.", &calls);
+
+    assert_eq!(
+        answer,
+        format!(
+            "{REMOVED}.\n\nCoverage: no source read in this ask states a total, so none is \
+             given. Sources read: list events (personal calendar), list events (work \
+             calendar). Calls that failed: list events (travel calendar)."
+        )
+    );
+    assert!(!answer.contains("responded"), "{answer}");
+}
+
+#[test]
+fn a_tool_is_named_in_words() {
+    assert_eq!(
+        tool_label("mcp__google_calendar__list_events"),
+        "list events (google calendar)"
+    );
+    assert_eq!(tool_label("okg_search"), "okg search");
+    // Nothing better is known: the raw name.
+    assert_eq!(tool_label("mcp__x__"), "mcp__x__");
+}
+
+#[test]
+fn an_odd_quote_shields_no_later_total() {
+    let calls = [call(
+        OKG_SEARCH_TOOL_NAME,
+        true,
+        "sources/log.md:1: Calendars.",
+    )];
+    let note = no_total_note(&calls.iter().collect::<Vec<_>>());
+    for answer in [
+        "The 5\" screen shows 3 of 3 calendar sources.",
+        "It said \"hi\" and 3 of 3 calendar sources, \"per the log.",
+        "The `code shows 3 of 3 calendar sources.",
+    ] {
+        assert_eq!(
+            checked(answer, &calls),
+            format!("{REMOVED}.\n\n{note}"),
+            "for {answer}"
+        );
+    }
 }

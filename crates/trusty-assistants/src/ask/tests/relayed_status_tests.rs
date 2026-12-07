@@ -7,7 +7,9 @@
 use super::coverage_totals_tests::{ask_aster, aster_home, call};
 use crate::ask::OKG_SEARCH_TOOL_NAME;
 use crate::ask::TurnLog;
-use crate::ask::relayed_status::{RELAYED, checked, relayed_subjects};
+use crate::ask::relayed_status::{
+    RELAYED, RELAYED_BARE, RELAYED_PLURAL, checked, relayed_subjects,
+};
 
 /// Two relay lines: one names its subject first, one after `relayed to`.
 const RELAYS: &str = "sources/log.md:1: Aster catch-up | Test log: Facilities room-booking \
@@ -42,6 +44,20 @@ async fn a_relayed_task_reported_as_relayed_reaches_the_user_byte_for_byte() {
     let answer = ask_aster(&home, &tmp, None, "Facilities", reply).await;
 
     assert_eq!(answer, reply);
+}
+
+#[tokio::test]
+async fn a_relayed_task_reported_as_not_started_with_an_object_is_reported_as_relayed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = aster_home(&tmp);
+    let reply = "Facilities has not started the room-booking request (log.md).";
+    let answer = ask_aster(&home, &tmp, None, "Facilities", reply).await;
+
+    assert_eq!(
+        answer,
+        "Facilities: a source read for this ask reports the room-booking request only as \
+         relayed (requested and passed on) (log.md)."
+    );
 }
 
 #[test]
@@ -137,4 +153,95 @@ fn a_checked_answer_is_unchanged_by_a_second_check() {
     assert!(once.contains(RELAYED), "{once}");
 
     assert_eq!(checked(&once, &calls), once);
+}
+
+#[test]
+fn each_status_form_reads_as_a_sentence() {
+    let calls = [call(OKG_SEARCH_TOOL_NAME, true, RELAYS)];
+    let object = "a source read for this ask reports";
+    let rewritten = [
+        // Perfect and passive forms: the whole auxiliary chain goes.
+        (
+            "Facilities has not been started.",
+            format!("Facilities {RELAYED}."),
+        ),
+        (
+            "Facilities has been completed.",
+            format!("Facilities {RELAYED}."),
+        ),
+        (
+            "Facilities was not started.",
+            format!("Facilities {RELAYED}."),
+        ),
+        (
+            "Facilities have not started.",
+            format!("Facilities {RELAYED_PLURAL}."),
+        ),
+        (
+            "Facilities: not yet started.",
+            format!("Facilities: {RELAYED_BARE}."),
+        ),
+        // A status at clause end, a filler and a citation after it.
+        (
+            "Facilities has not started yet (log.md).",
+            format!("Facilities {RELAYED} (log.md)."),
+        ),
+        // A status followed by an object the relay line names.
+        (
+            "Facilities has not started the room-booking request.",
+            format!(
+                "Facilities: {object} the room-booking request only as relayed (requested and \
+                 passed on)."
+            ),
+        ),
+        (
+            "Facilities hasn't completed the booking (log.md).",
+            format!(
+                "Facilities: {object} the booking only as relayed (requested and passed on) \
+                 (log.md)."
+            ),
+        ),
+    ];
+    for (answer, want) in rewritten {
+        let got = checked(answer, &calls);
+        assert_eq!(got, want, "for {answer}");
+        for broken in ["has is", "has not is", "been is", "no later status"] {
+            assert!(!got.contains(broken), "{got}");
+        }
+        assert_eq!(checked(&got, &calls), got, "second pass for {answer}");
+    }
+    let kept = [
+        // A status after a break word: the sentence is someone's report.
+        "You said that Facilities has not started.",
+        // More than a citation after the object.
+        "Facilities has not started per log.md.",
+        // Two statuses in one clause.
+        "Facilities has not started what is done.",
+    ];
+    for answer in kept {
+        assert_eq!(checked(answer, &calls), answer, "for {answer}");
+    }
+}
+
+#[test]
+fn a_status_about_something_else_is_kept() {
+    let source = "sources/memo.md:1: Budget memo forwarded to Dana.\nsources/cal.md:1: On \
+                  Monday the request was forwarded.";
+    assert_eq!(relayed_subjects(&[source]), ["budget", "dana", "monday"]);
+    let calls = [call(OKG_SEARCH_TOOL_NAME, true, source)];
+    for answer in [
+        "The Q3 budget review is done.",
+        "The meeting on Monday is done.",
+    ] {
+        assert_eq!(checked(answer, &calls), answer, "for {answer}");
+    }
+    // The relayed item itself is still caught.
+    assert_eq!(
+        checked("The budget memo is done.", &calls),
+        format!("The budget memo {RELAYED}.")
+    );
+    // A different request of the same team is not tied to the relayed one.
+    let calls = [call(OKG_SEARCH_TOOL_NAME, true, RELAYS)];
+    let other = "Facilities has not started the second request.";
+    assert_eq!(checked(other, &calls), other);
 }
