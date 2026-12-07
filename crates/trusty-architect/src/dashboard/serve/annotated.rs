@@ -12,7 +12,9 @@
 //! is read-only. A reader error is a [`ViewError::Failed`] (the route's 500),
 //! never an unannotated list.
 //! Test: `production_views_read_open_steps_only`,
-//! `production_views_fail_closed_on_a_reader_error` (annotated_tests.rs),
+//! `production_views_fail_closed_on_a_reader_error`,
+//! `production_decisions_view_never_enters_movement`,
+//! `decisions_poll_adds_no_tasks_db_read` (annotated_tests.rs),
 //! `dashboard_serve_fd_count_stays_flat` (tests/dashboard_serve_fd_flat.rs).
 // #12717: step 4, the production `Views` implementation and store-backed readers.
 
@@ -66,9 +68,13 @@ impl StepReader for StoreSteps {
 /// `annotate_items`, which runs `with_projects` over tm's session list under
 /// `mpm_root`, then [`Annotator::annotate_items`] on the given (already
 /// view-filtered) list at the clock's `now`, with no token ledger. The
-/// [`Movement`] sits behind a lock: one annotate at a time.
+/// [`Movement`] sits behind a lock: one annotate at a time; a list with no
+/// open task never enters it, so other views leave the tasks view's
+/// movement cache as it was.
 /// Test: `production_views_read_open_steps_only`,
-/// `production_views_fail_closed_on_a_reader_error`.
+/// `production_views_fail_closed_on_a_reader_error`,
+/// `production_decisions_view_never_enters_movement`,
+/// `decisions_poll_adds_no_tasks_db_read`.
 pub struct AnnotatingViews<S, M> {
     inner: Arc<dyn Views>,
     annotator: Annotator<S, M>,

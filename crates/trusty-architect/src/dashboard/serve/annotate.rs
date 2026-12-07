@@ -6,13 +6,16 @@
 //! the server read every step-progress doc and scanned seven days of `msgs`
 //! for each poll; three polls in one bucket scanned three times (#12717).
 //! What: [`Annotator::annotate_items`] reads step progress for the open task
-//! ids of the list only ([`StepReader`]), runs [`Movement::annotate`],
+//! ids of the list only ([`StepReader`]), runs [`Movement::annotate`] only
+//! when the list has an open task (its stamp read is a `tasks.db` child),
 //! scans messages ([`MessageReader`]) only when an item carries a movement,
 //! sharing one scan per 30 s bucket and id set, and ends with
 //! `annotate_stale`. A reader error is returned, never an unannotated list.
 //! Test: `decisions_view_reads_nothing`, `tasks_view_reads_open_steps_only`,
 //! `one_messages_scan_per_bucket`, `concurrent_calls_share_one_scan`,
-//! `reader_errors_fail_closed` (annotate_tests.rs).
+//! `reader_errors_fail_closed` (annotate_tests.rs),
+//! `production_decisions_view_never_enters_movement`,
+//! `decisions_poll_adds_no_tasks_db_read` (annotated_tests.rs).
 // #12717: step 2, the annotate cost module; `serve::annotated` wires it (step 4).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,9 +123,10 @@ impl<S: StepReader, M: MessageReader> Annotator<S, M> {
     /// What: `docs` is the dumped `[{id, version, data}]` list; returns it
     /// dumped again with `data.movement` (and `movement.messages`) on each
     /// open task and the `note_stale` marks. `now` is the clock reading for
-    /// both the movement and the messages bucket.
+    /// both the movement and the messages bucket. A list with no open task
+    /// never enters `movement`, so it leaves its cache as it was.
     /// Test: `tasks_view_reads_open_steps_only`, `one_messages_scan_per_bucket`,
-    /// `reader_errors_fail_closed`.
+    /// `reader_errors_fail_closed`, `decisions_poll_adds_no_tasks_db_read`.
     ///
     /// # Errors
     /// Either reader failed, `movement` failed, or `docs` is not a list of
@@ -143,7 +147,15 @@ impl<S: StepReader, M: MessageReader> Annotator<S, M> {
         let values: Vec<Value> =
             serde_json::from_str(docs).map_err(|e| AnnotateError::Json(e.to_string()))?;
         let steps = self.steps_for(&values)?;
-        let moved = movement.annotate(&values, &steps, Some(now), tokens)?;
+        // #12717: no open task, no movement. Skip `Movement::annotate`: its
+        // stamp read spawns a `sqlite3` child on `tasks.db`, and this list
+        // would evict the tasks view's entry from its one cache. Its answer
+        // here is the docs unchanged.
+        let moved = if values.iter().any(open_task) {
+            movement.annotate(&values, &steps, Some(now), tokens)?
+        } else {
+            values
+        };
         for (doc, out) in list.iter_mut().zip(&moved) {
             if let Some(m) = out.get("data").and_then(|d| d.get("movement")) {
                 let m = to_py(m)?;
@@ -161,13 +173,10 @@ impl<S: StepReader, M: MessageReader> Annotator<S, M> {
     fn steps_for(&self, docs: &[Value]) -> Result<BTreeMap<String, Value>, AnnotateError> {
         let mut out = BTreeMap::new();
         for d in docs {
-            let data = d.get("data");
-            let field = |k: &str| data.and_then(|x| x.get(k)).and_then(Value::as_str);
-            let open = !field("status").is_some_and(|s| CLOSED_STATUSES.contains(&s));
             let Some(id) = d.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            if field("kind") == Some("task") && open {
+            if open_task(d) {
                 let found =
                     self.steps
                         .step_progress(id)
@@ -245,6 +254,13 @@ impl<S: StepReader, M: MessageReader> Annotator<S, M> {
         }
         Ok(())
     }
+}
+
+/// `Movement::annotate`'s open task: `data.kind == "task"` and a status
+/// outside [`CLOSED_STATUSES`]; the only docs it annotates.
+fn open_task(d: &Value) -> bool {
+    let field = |k: &str| d.get("data").and_then(|x| x.get(k)).and_then(Value::as_str);
+    field("kind") == Some("task") && !field("status").is_some_and(|s| CLOSED_STATUSES.contains(&s))
 }
 
 /// `d["id"]` as text (`""` when absent).

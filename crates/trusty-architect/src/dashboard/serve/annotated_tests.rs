@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -20,6 +22,10 @@ use crate::tasks::track::event_store::EventStore;
 
 /// A 30 s bucket boundary.
 const NOW: f64 = 1_795_176_000.0;
+/// T01's real stamp in a built `tasks.db`, ten minutes before `NOW`.
+const STAMP_A: i64 = 1_795_175_400;
+/// The stamp moved to one minute before `NOW`.
+const STAMP_B: i64 = 1_795_175_940;
 
 /// The real store reader, recording every id it is asked for.
 struct CountedSteps(StoreSteps, Arc<Mutex<Vec<String>>>);
@@ -172,34 +178,139 @@ fn store(dir: &Path) -> PyStore {
     .expect("store opens")
 }
 
-/// A `Movement` over an empty inbox and no `tasks.db`.
-fn movement(dir: &Path) -> Movement {
-    let events = EventStore::new(&dir.join("inbox"), Box::new(Vec::new), Box::new(|| NOW));
+type Seen = Arc<Mutex<Vec<String>>>;
+type Scans = Arc<Mutex<usize>>;
+/// `Movement::annotate` entries: each one reads its event store's clock.
+type Entries = Arc<AtomicUsize>;
+type Counted = AnnotatingViews<CountedSteps, CountedMsgs>;
+
+/// A `Movement` over an empty inbox and `<dir>/tasks.db` (absent unless the
+/// test builds it), counting its entries.
+fn movement(dir: &Path) -> (Movement, Entries) {
+    let entries = Entries::default();
+    let tick = Arc::clone(&entries);
+    let clock = move || {
+        tick.fetch_add(1, Ordering::SeqCst);
+        NOW
+    };
+    let events = EventStore::new(&dir.join("inbox"), Box::new(Vec::new), Box::new(clock));
     let inputs = MovementInputs {
         events_db: dir.join("tasks.db"),
         shares: Box::new(BTreeMap::new),
         names: Box::new(BTreeMap::new),
         on_adjust: None,
     };
-    Movement::new(events, inputs, Box::new(|| NOW))
+    (Movement::new(events, inputs, Box::new(|| NOW)), entries)
 }
 
-type Seen = Arc<Mutex<Vec<String>>>;
-type Scans = Arc<Mutex<usize>>;
-
-/// The production views over `dir`, with the real readers counted.
-fn views(dir: &Path) -> (AnnotatingViews<CountedSteps, CountedMsgs>, Seen, Scans) {
+/// The production views over `dir`, with the real readers and the
+/// movement's entries counted.
+fn counted_views(dir: &Path) -> (Counted, Seen, Scans, Entries) {
     let (seen, scans) = (Seen::default(), Scans::default());
     let steps = CountedSteps(StoreSteps(Arc::new(store(dir))), Arc::clone(&seen));
     let msgs = CountedMsgs(MsgsDb(dir.join("tasks.db")), Arc::clone(&scans));
+    let (mv, entries) = movement(dir);
     let v = AnnotatingViews::new(
         Arc::new(Inner),
         Annotator::new(steps, msgs),
-        movement(dir),
+        mv,
         dir.join("mpm"),
         Arc::new(FakeClock::new(NOW)),
     );
+    (v, seen, scans, entries)
+}
+
+/// The production views over `dir`, with the real readers counted.
+fn views(dir: &Path) -> (Counted, Seen, Scans) {
+    let (v, seen, scans, _) = counted_views(dir);
     (v, seen, scans)
+}
+
+/// Runs `sql` on `<dir>/tasks.db` with the host `sqlite3`, which the readers
+/// under test spawn too.
+fn run_sql(dir: &Path, sql: &str) {
+    let status = std::process::Command::new("sqlite3")
+        .arg(dir.join("tasks.db"))
+        .arg(sql)
+        .status()
+        .expect("sqlite3 runs");
+    assert!(status.success(), "fixture SQL: {sql}");
+}
+
+/// A synthetic `tasks.db`: the `events` columns `last_real_stamps` reads,
+/// with one real stamp of T01 at `stamp`, and an empty `msgs` table.
+fn tasks_db(dir: &Path, stamp: i64) {
+    run_sql(
+        dir,
+        &format!(
+            "CREATE TABLE events (eid INTEGER PRIMARY KEY, ts REAL NOT NULL, kind TEXT NOT NULL, \
+             real INTEGER NOT NULL, task TEXT, src TEXT NOT NULL); \
+             CREATE TABLE msgs (task_id TEXT, col TEXT, ts REAL, out_tokens INTEGER); \
+             INSERT INTO events (ts, kind, real, task, src) VALUES ({stamp}, 'commit', 1, 'T01', 'stamp');"
+        ),
+    );
+}
+
+/// Moves T01's stamp to `stamp` and puts `tasks.db`'s mtime back, so its
+/// `(mtime, size)` (all the movement key sees of it) is unchanged: only a
+/// fresh `tasks.db` read can show the new stamp.
+fn restamp_unseen(dir: &Path, stamp: i64) {
+    let db = dir.join("tasks.db");
+    let sig = |p: &Path| {
+        let m = std::fs::metadata(p).expect("db metadata");
+        (m.len(), m.modified().expect("mtime"))
+    };
+    let before = sig(&db);
+    run_sql(
+        dir,
+        &format!("UPDATE events SET ts = {stamp} WHERE task = 'T01';"),
+    );
+    std::fs::File::options()
+        .write(true)
+        .open(&db)
+        .expect("open db")
+        .set_modified(before.1)
+        .expect("mtime restored");
+    assert_eq!(sig(&db), before, "tasks.db signature unchanged");
+}
+
+/// Moves `tasks.db`'s mtime one second on: the movement key changes.
+fn touch(dir: &Path) {
+    let f = std::fs::File::options()
+        .write(true)
+        .open(dir.join("tasks.db"))
+        .expect("open db");
+    let at = f
+        .metadata()
+        .expect("db metadata")
+        .modified()
+        .expect("mtime");
+    f.set_modified(at + Duration::from_secs(1))
+        .expect("mtime moved");
+}
+
+/// The tasks view's list: open T01 (a dash id, so its stamp counts).
+fn tasks_view() -> String {
+    json!([doc(
+        "T01",
+        json!({"kind": "task", "status": "open", "title": "synthetic"})
+    )])
+    .to_string()
+}
+
+/// The decisions view's list: no task at all.
+fn decisions_view() -> String {
+    json!([doc(
+        "d1",
+        json!({"kind": "decision", "status": "open", "title": "pick one"})
+    )])
+    .to_string()
+}
+
+/// T01's `movement.stamp_at` in one tasks-view answer.
+fn stamp_at(v: &Counted) -> Value {
+    let out = parse(&v.annotate_items(tasks_view()).expect("annotate"));
+    out[0]["data"]["movement"]["stamp_at"].clone()
 }
 
 fn doc(id: &str, data: Value) -> Value {
@@ -288,4 +399,65 @@ fn production_views_fail_closed_on_a_reader_error() {
     let m = failed(v.annotate_items(tasks.to_string()));
     assert!(m.starts_with("annotate items: message activity:"), "{m}");
     assert_eq!(*scans.lock().expect("scans"), 1);
+}
+
+#[test]
+fn production_decisions_view_never_enters_movement() {
+    // #12717: a real `tasks.db` with a stamp and a `msgs` table is present;
+    // a list with no open task reads no step doc, scans no messages and
+    // never enters `Movement::annotate`, whose first entry reads the stamps.
+    let tmp = tempfile::tempdir().expect("tmp");
+    tasks_db(tmp.path(), STAMP_A);
+    let (v, seen, scans, entries) = counted_views(tmp.path());
+    let history = json!([doc(
+        "T02",
+        json!({"kind": "task", "status": "done", "title": "closed"})
+    )])
+    .to_string();
+    for list in [decisions_view(), history] {
+        let out = v.annotate_items(list.clone()).expect("annotate");
+        assert_eq!(parse(&out), parse(&list), "list unchanged");
+    }
+    assert!(seen.lock().expect("seen").is_empty(), "no step read");
+    assert_eq!(*scans.lock().expect("scans"), 0, "no messages scan");
+    assert_eq!(entries.load(Ordering::SeqCst), 0, "no stamp read");
+
+    // The same views read both for the tasks view: every count can move.
+    assert!(stamp_at(&v).is_string(), "T01's stamp was read");
+    assert!(entries.load(Ordering::SeqCst) > 0, "movement entered");
+    assert_eq!(*scans.lock().expect("scans"), 1, "one messages scan");
+}
+
+#[test]
+fn decisions_poll_adds_no_tasks_db_read() {
+    // #12717: T01's stamp moves from A to B with `tasks.db`'s signature
+    // kept, so a tasks-view answer showing B is a fresh `tasks.db` read.
+    let run = |decisions_between: bool| {
+        let tmp = tempfile::tempdir().expect("tmp");
+        tasks_db(tmp.path(), STAMP_A);
+        let (v, _, scans, _) = counted_views(tmp.path());
+        let first = stamp_at(&v);
+        restamp_unseen(tmp.path(), STAMP_B);
+        if decisions_between {
+            v.annotate_items(decisions_view()).expect("decisions");
+        }
+        let second = stamp_at(&v);
+        touch(tmp.path());
+        let third = stamp_at(&v);
+        let scans = *scans.lock().expect("scans");
+        (first, second, third, scans)
+    };
+    let back_to_back = run(false);
+    assert!(
+        back_to_back.0.is_string(),
+        "the first call read T01's stamp"
+    );
+    assert_eq!(back_to_back.1, back_to_back.0, "no read on the second call");
+    // The probe can fail: a changed signature is a fresh read that sees B.
+    assert_ne!(back_to_back.2, back_to_back.0, "a fresh read shows B");
+    assert_eq!(
+        run(true),
+        back_to_back,
+        "a decisions poll between adds no read"
+    );
 }
