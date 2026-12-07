@@ -11,11 +11,9 @@ use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
-use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::okg_search::OkgSearchTool;
 use crate::ask::propose_handoff::ProposeHandoffTool;
-use crate::ask::tasks::TASKS_TOOL_NAME;
 use crate::ask::tools::{
     REASON_PATH_ARG, REASON_SENDS, REASON_UNLISTED, REASON_WRITES, build_registry, classify,
     is_read_only, read_only_view,
@@ -169,13 +167,12 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
     assert_eq!(tool_names(&view), expected);
 }
 
-/// The ask registry's native tools, sorted. See #12453: the own calendar,
-/// conflict and task tools are registered; `workspace_edit` is not.
+/// The ask registry's native tools, sorted. See #12453: the conflict tool is
+/// registered; `workspace_edit` is not. #12921: the own calendar and task
+/// tools are not, with no `[grants]` row (`write_grants_tests`).
 const ASK_NATIVE_TOOLS: &[&str] = &[
     CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
-    CALENDAR_TOOL_NAME,
-    TASKS_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
     SEND_EMAIL_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,

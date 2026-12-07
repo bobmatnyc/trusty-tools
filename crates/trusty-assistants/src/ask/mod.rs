@@ -101,6 +101,8 @@ pub mod threads;
 pub mod tools;
 pub mod turn_log;
 pub mod workspace_edit;
+// #12921: `own_tasks` and `own_calendar` only where the instance grants them.
+pub mod write_grants;
 // #12832: the title read and the writing answer check.
 pub mod writing;
 // #12453: read-only live web search, key by reference.

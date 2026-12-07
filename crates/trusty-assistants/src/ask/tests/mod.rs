@@ -43,6 +43,8 @@ mod web_search_tests;
 // #12832: the writing flow: search by title, multi-word search, handoff replies.
 mod writing_tests;
 mod writing_unit_tests;
+// #12921: the own-write tools are opt-in per instance.
+mod write_grants_tests;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;

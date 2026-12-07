@@ -197,22 +197,23 @@ async fn list_accounts_returns_only_the_bound_account() {
     assert!(recorded(&calls).is_empty(), "{:?}", recorded(&calls));
 }
 
-/// The ask registry holds the own calendar, conflict and task tools, and
-/// not `workspace_edit`, which stays held.
+/// The ask registry holds the conflict tool and not `workspace_edit`, which
+/// stays held. #12921: with no `[grants]` row the own calendar and task
+/// tools are absent too.
 #[tokio::test]
 async fn workspace_edit_is_not_in_the_ask_registry() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
     let set = McpToolSet::load_at(&empty_servers(&tmp), home.path()).await;
     let registry = build_registry(&home, &set).registry;
-    for name in WORKSPACE_EDIT_TOOLS {
-        assert!(!registry.contains(name), "{name} is registered");
-    }
-    for name in CALENDAR_TOOLS
+    for name in WORKSPACE_EDIT_TOOLS
         .iter()
-        .chain(CONFLICTS_TOOLS)
+        .chain(CALENDAR_TOOLS)
         .chain(TASKS_TOOLS)
     {
+        assert!(!registry.contains(name), "{name} is registered");
+    }
+    for name in CONFLICTS_TOOLS {
         assert!(registry.contains(name), "{name} is missing");
     }
 }
