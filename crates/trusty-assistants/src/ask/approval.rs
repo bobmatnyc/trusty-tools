@@ -288,10 +288,16 @@ fn push_field(out: &mut String, key: &str, text: &str) {
     out.push('\n');
 }
 
-/// The owner-facing text: kind, account, then each payload field, under the
-/// display rule in the module doc.
+/// Payload fields rendered first, in this order, before every other field.
+const HEADER_FIELDS: [&str; 4] = ["to", "cc", "bcc", "subject"];
+
+/// The owner-facing text: kind, account, then each payload field, the
+/// [`HEADER_FIELDS`] first so no body line sits above the recipients, under
+/// the display rule in the module doc.
+/// Rendering only: the hash is of the payload, never of this text.
 /// Test: `tests::a_multi_line_value_cannot_pose_as_another_field`,
-/// `tests::a_value_holding_the_delimiter_or_nested_json_stays_inside_it`.
+/// `tests::a_value_holding_the_delimiter_or_nested_json_stays_inside_it`,
+/// `super::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
 fn render(kind: &str, account: &str, payload: &Value) -> String {
     // #12453: a value's lines are prefixed so none can read as a field line.
     let mut out = String::new();
@@ -299,7 +305,11 @@ fn render(kind: &str, account: &str, payload: &Value) -> String {
     push_field(&mut out, "account", account);
     match payload {
         Value::Object(map) => {
-            for (key, value) in map {
+            // See #12453: recipients and subject above the body.
+            let rank = |key: &str| HEADER_FIELDS.iter().position(|h| *h == key);
+            let mut fields: Vec<(&String, &Value)> = map.iter().collect();
+            fields.sort_by_key(|(key, _)| rank(key).unwrap_or(HEADER_FIELDS.len()));
+            for (key, value) in fields {
                 match value {
                     Value::String(s) => push_field(&mut out, key, s),
                     other => push_field(&mut out, key, &other.to_string()),
@@ -457,6 +467,68 @@ pub fn propose(
         payload_hash,
         display,
     })
+}
+
+/// The open action proposed in `turn`: the one a yes as the thread's next
+/// owner turn would grant, with the display the store holds.
+///
+/// Why: the owner must read the stored action, not the model's retelling.
+/// What: `None` when the store file does not exist (nothing is created).
+/// Otherwise, under the store lock, the not voided, not consumed proposal of
+/// `instance` and `turn`'s thread whose owner-turn position is the thread's
+/// position now. A newer proposal voids the older ones, so there is at most
+/// one. Errors as [`propose`] reports them.
+/// Test: `super::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
+pub fn pending_in_turn(
+    home: &Path,
+    instance: &str,
+    turn: &AskTurn,
+) -> Result<Option<PendingAction>, ApprovalError> {
+    // See #12453: a metadata error is an error, never "no pending action".
+    let exists = store_path(home)
+        .try_exists()
+        .map_err(|e| ApprovalError::Store {
+            reason: e.to_string(),
+        })?;
+    if !exists {
+        return Ok(None);
+    }
+    let log = open_store(home).map_err(|reason| ApprovalError::Store { reason })?;
+    let turns =
+        owner_turns(home, instance, turn).map_err(|reason| ApprovalError::Thread { reason })?;
+    let (count, anchor) = position(&turns);
+    let entries = fold(log.records());
+    Ok(entries
+        .into_iter()
+        .find(|(_, e)| {
+            !e.voided
+                && !e.consumed
+                && e.instance == instance
+                && e.thread_id == turn.thread_id()
+                && e.owner_turns == count
+                && e.anchor_sha256 == anchor
+        })
+        .map(|(id, e)| PendingAction {
+            id,
+            kind: e.kind,
+            payload_hash: e.payload_sha256,
+            display: e.display,
+        }))
+}
+
+/// The engine's pending-action block: a constant header naming the id, then
+/// `action.display` verbatim inside a code fence longer than any backtick
+/// run in it, so markdown renders it literally.
+/// Test: `super::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
+pub fn pending_block(action: &PendingAction) -> String {
+    let display = &action.display;
+    let longest = display.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    let newline = if display.ends_with('\n') { "" } else { "\n" };
+    format!(
+        "Pending action {id} (reply yes to approve):\n{fence}\n{display}{newline}{fence}",
+        id = action.id
+    )
 }
 
 /// Whether the owner permitted write action `id` of `kind` with exactly
