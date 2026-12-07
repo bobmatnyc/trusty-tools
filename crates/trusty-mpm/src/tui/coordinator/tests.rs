@@ -1371,7 +1371,8 @@ fn route_send_uses_focus_for_target() {
         route("/send run the tests", Some("focus-id")),
         Dispatch::Command(TrustyCommand::ManagedSend {
             target: "focus-id".to_string(),
-            text: "run the tests".to_string()
+            text: "run the tests".to_string(),
+            origin: crate::client::SendAs::Owner,
         })
     );
 }
@@ -1383,7 +1384,8 @@ fn route_send_explicit_target() {
         route("/send red-owl run the tests", None),
         Dispatch::Command(TrustyCommand::ManagedSend {
             target: "red-owl".to_string(),
-            text: "run the tests".to_string()
+            text: "run the tests".to_string(),
+            origin: crate::client::SendAs::Owner,
         })
     );
 }
@@ -1416,7 +1418,8 @@ fn route_free_text_sends_to_focus() {
         route("run the integration suite", Some("focus-id")),
         Dispatch::Command(TrustyCommand::ManagedSend {
             target: "focus-id".to_string(),
-            text: "run the integration suite".to_string()
+            text: "run the integration suite".to_string(),
+            origin: crate::client::SendAs::Owner,
         })
     );
 }

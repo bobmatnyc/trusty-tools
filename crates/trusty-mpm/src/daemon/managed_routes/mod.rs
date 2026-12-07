@@ -500,12 +500,16 @@ pub struct StopResponse {
 /// Request body for POST /api/v1/sessions/managed/{id}/send.
 ///
 /// Why: the calling agentic process or operator injects text into the pane.
-/// What: a single `text` field.
-/// Test: send handler test.
+/// What: `text`, and (#12897) an optional `origin`, `relay` (the default) or
+/// `owner`; `send_core` answers any other value with a 400.
+/// Test: send handler test, `owner_origin_is_exempt_and_unknown_origin_is_400`.
 #[derive(Debug, Deserialize)]
 pub struct SendInputRequest {
     /// Text to inject into the session's tmux pane.
     pub text: String,
+    /// #12897: who is sending; `None` means `relay`.
+    #[serde(default)]
+    pub origin: Option<String>,
 }
 
 /// Response body for POST /api/v1/sessions/managed/{id}/send.

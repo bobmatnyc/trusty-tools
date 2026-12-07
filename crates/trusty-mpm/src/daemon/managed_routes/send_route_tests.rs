@@ -89,6 +89,7 @@ async fn rest_send_refuses_a_typed_draft() {
         &id,
         SendInputRequest {
             text: "hello control".into(),
+            origin: None,
         },
     )
     .await;
@@ -129,6 +130,7 @@ async fn rest_send_delivers_into_an_empty_box() {
         &id,
         SendInputRequest {
             text: "hello control".into(),
+            origin: None,
         },
     )
     .await;
@@ -162,7 +164,10 @@ fn tmux_calls(fake: &FakeTmuxDriver) -> usize {
 
 /// A send request with the default (relay) origin.
 fn relay(text: &str) -> SendInputRequest {
-    SendInputRequest { text: text.into() }
+    SendInputRequest {
+        text: text.into(),
+        origin: None,
+    }
 }
 
 /// #12897: warn mode (no config) delivers a relay with no task over HTTP and
@@ -238,6 +243,36 @@ async fn relay_with_task_is_delivered_in_refuse_mode_without_warning() {
     set_refuse(&root);
 
     let outcome = send_core(&state, &id, relay(text)).await;
+    let body = json_body(&outcome);
+    assert_eq!(outcome.status, 200, "{body}");
+    assert_eq!(body["submit_state"], "submitted", "{body}");
+    assert!(body.get("warning").is_none(), "{body}");
+}
+
+/// #12897: in refuse mode `origin: "owner"` delivers with no task; an
+/// unknown origin is a 400 that touches no pane.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn owner_origin_is_exempt_and_unknown_origin_is_400() {
+    let text = "hello control";
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let shown = format!("● Working…\n❯ {text}\n");
+    let (state, fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+    set_refuse(&root);
+
+    let bogus = SendInputRequest {
+        text: text.into(),
+        origin: Some("architect".into()),
+    };
+    let outcome = send_core(&state, &id, bogus).await;
+    assert_eq!(outcome.status, 400);
+    assert_eq!(tmux_calls(&fake), 0, "a 400 touches no pane");
+
+    let owner = SendInputRequest {
+        text: text.into(),
+        origin: Some("owner".into()),
+    };
+    let outcome = send_core(&state, &id, owner).await;
     let body = json_body(&outcome);
     assert_eq!(outcome.status, 200, "{body}");
     assert_eq!(body["submit_state"], "submitted", "{body}");

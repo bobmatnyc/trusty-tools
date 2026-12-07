@@ -231,13 +231,23 @@ pub(crate) async fn send_core(
         Ok(id) => id,
         Err(refusal) => return refusal,
     };
+    // #12897: `relay` (default) is checked under `[pm] task_ref_mode`; an
+    // unknown origin is a 400, never silently a relay or the owner.
+    let origin = match req.origin.as_deref() {
+        None | Some("relay") => SendOrigin::Relay(task_ref::mode_at(state.framework_root())),
+        Some("owner") => SendOrigin::Owner,
+        Some(other) => {
+            return RouteOutcome::text(
+                400,
+                format!("unknown send origin {other:?}: expected \"relay\" or \"owner\""),
+            );
+        }
+    };
     let mgr = state.session_manager().await;
     let tmux_name = match mgr.get(&id).await {
         Ok(r) => r.tmux_name,
         Err(_) => return not_found(id_str),
     };
-    // #12897: a relay, checked under `[pm] task_ref_mode`.
-    let origin = SendOrigin::Relay(task_ref::mode_at(state.framework_root()));
     // #11796: the same input-box gate as MCP `session_send`; a send that was
     // refused or not delivered is a 409, never `sent: true`.
     match mgr

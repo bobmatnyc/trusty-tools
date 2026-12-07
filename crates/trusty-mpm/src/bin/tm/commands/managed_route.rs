@@ -92,6 +92,8 @@ pub(crate) fn to_command(action: &SessionAction) -> Option<TrustyCommand> {
         SessionAction::Send { id, text } => TrustyCommand::ManagedSend {
             target: id.clone(),
             text: text.clone(),
+            // #12897: always a relay; the CLI offers no way to declare owner.
+            origin: trusty_mpm::client::SendAs::Relay,
         },
         SessionAction::Answer { id, answer } => TrustyCommand::ManagedAnswer {
             target: id.clone(),
@@ -407,7 +409,11 @@ mod tests {
                 id: "x".into(),
                 text: "hi".into()
             }),
-            Some(TrustyCommand::ManagedSend { .. })
+            // #12897: `tm session send` is always a relay.
+            Some(TrustyCommand::ManagedSend {
+                origin: trusty_mpm::client::SendAs::Relay,
+                ..
+            })
         ));
         assert!(matches!(
             to_command(&SessionAction::Answer {

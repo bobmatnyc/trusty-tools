@@ -213,7 +213,13 @@ impl CommandExecutor {
     }
 
     /// `managed-send` — inject text into a managed session's pane.
-    pub(super) async fn managed_send(&self, target: &str, text: &str) -> CommandResult {
+    /// #12897: `origin` says whether the daemon checks the text as a relay.
+    pub(super) async fn managed_send(
+        &self,
+        target: &str,
+        text: &str,
+        origin: crate::client::command::SendAs,
+    ) -> CommandResult {
         if text.trim().is_empty() {
             return CommandResult::Error("send: text is required".to_string());
         }
@@ -221,15 +227,25 @@ impl CommandExecutor {
             Ok(s) => s.id,
             Err(err) => return err,
         };
-        match self.client().send_to_managed_session(&id, text).await {
+        match self
+            .client()
+            .send_to_managed_session(&id, text, origin)
+            .await
+        {
             // #11796: never print `sent` for a body that says it was not.
             Ok(resp) if !resp.sent => {
                 CommandResult::Error(format!("send failed: daemon reported sent=false for {id}"))
             }
-            Ok(resp) => CommandResult::ManagedSent {
-                id,
-                tmux_name: resp.tmux_name,
-            },
+            Ok(resp) => {
+                // #12897: a warn-mode relay with no `Task: <id>`.
+                if let Some(warning) = resp.warning.as_deref() {
+                    tracing::warn!(session = %id, "{warning}");
+                }
+                CommandResult::ManagedSent {
+                    id,
+                    tmux_name: resp.tmux_name,
+                }
+            }
             Err(e) => CommandResult::Error(format!("send failed: {e}")),
         }
     }
