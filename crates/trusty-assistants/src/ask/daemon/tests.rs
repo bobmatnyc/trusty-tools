@@ -23,6 +23,10 @@ use crate::ask::{AskEngine, AskKind, OKG_SEARCH_TOOL_NAME, SharedMcp, TurnLog};
 use trusty_code::llm::{ChatRequest, ChatResponse, InferenceAdapter, InferenceError};
 use trusty_code::task::mock_llm::{WAIT_ECHO_ANSWER, WAIT_SLICE, WAIT_SLICES, WaitEchoLlmClient};
 
+// #12453: only an owner channel's yes grants a pending write action.
+#[path = "origin_tests.rs"]
+mod origin_tests;
+
 /// A short directory under `/tmp`, so socket paths fit `sun_path` on macOS.
 fn short_dir() -> tempfile::TempDir {
     tempfile::Builder::new()
