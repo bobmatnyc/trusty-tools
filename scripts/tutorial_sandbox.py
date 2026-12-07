@@ -488,8 +488,7 @@ def run(args: argparse.Namespace) -> int:
                 print(f"FAIL: could not remove root {sb.root}: {exc}", file=sys.stderr)
 
 
-def check_steps(args: argparse.Namespace, blocks: list[Block], expected: int,
-                sb: Sandbox) -> int:
+def check_steps(args: argparse.Namespace, blocks: list[Block], expected: int, sb: Sandbox) -> int:
     """Run the steps in sb, write the transcript, and print the verdict."""
     watch = default_watch() + (args.watch or []) if args.platform == "mac" else []
     before = snapshot(watch, real_home())
