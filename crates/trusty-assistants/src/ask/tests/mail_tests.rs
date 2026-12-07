@@ -852,8 +852,10 @@ async fn assert_answer_ends_with_the_stored_block(body: &str, fence: &str) {
             hook_proposed.lock().expect("lock").push(pending);
         }
     });
+    // #12453: the owner's `ta ask`; an engine with no origin cannot propose.
     let answer = AskEngine::new(home.clone(), Arc::new(llm))
         .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(crate::ask::AskOrigin::Cli))
         .ask(ASK)
         .await
         .expect("answer");

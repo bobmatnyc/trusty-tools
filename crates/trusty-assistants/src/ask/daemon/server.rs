@@ -527,6 +527,8 @@ async fn run_ask(
         .with_kind(request.kind.unwrap_or_default())
         .with_thread(request.thread)
         .with_thread_key(request.thread_key)
+        // #12453: the request's origin decides whether its turn is the owner's.
+        .with_origin(request.origin)
         .under_ask_lock();
     engine.ask_with_cancel(&request.question, cancel).await
 }

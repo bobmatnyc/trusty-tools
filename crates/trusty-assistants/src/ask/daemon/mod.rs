@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trusty_common::uds::UdsSecurityError;
 
-use crate::ask::{AskKind, ThreadRef};
+use crate::ask::{AskKind, AskOrigin, ThreadRef};
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
 pub use client::{DaemonLauncher, START_BUDGET, ask_at, ask_instance, post_to_thread};
@@ -130,6 +130,15 @@ pub struct AskRequest {
     /// Test: `tests::a_thread_key_in_the_request_reaches_the_engine`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_key: Option<String>,
+    /// #12453: the entry point that sent the ask. Only [`AskOrigin::Cli`] is
+    /// an owner channel; absent (an older client, the console) and any value
+    /// this build does not know are not, so their turns can neither propose
+    /// nor grant a write action. Any protocol version carries it; an older
+    /// daemon ignores it.
+    /// Test: `tests::origin_tests::a_yes_with_no_origin_or_an_unknown_origin_never_grants`,
+    /// `tests::origin_tests::the_origin_travels_on_the_wire_and_an_unknown_one_still_parses`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<AskOrigin>,
 }
 
 /// The daemon's one reply on a connection.

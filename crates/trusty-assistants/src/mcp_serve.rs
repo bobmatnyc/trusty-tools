@@ -244,7 +244,9 @@ async fn chat(args: Value) -> anyhow::Result<String> {
     let ChatArgs { instance, question } = serde_json::from_value(args)?;
     anyhow::ensure!(!question.trim().is_empty(), "question must contain text");
     let launcher = DaemonLauncher::current_exe()?;
-    Ok(ask_instance(None, &instance, &question, AskKind::Ask, &launcher).await?)
+    // #12453: an MCP caller is not the owner; its "yes" grants nothing.
+    let origin = crate::ask::AskOrigin::Mcp;
+    Ok(ask_instance(None, &instance, &question, AskKind::Ask, origin, &launcher).await?)
 }
 
 /// Post an Architect decision through the instance's daemon (#12453 M23).
@@ -298,7 +300,12 @@ async fn post_decision_in(
     anyhow::ensure!(!key.trim().is_empty(), "key must contain text");
     anyhow::ensure!(!decision.trim().is_empty(), "decision must contain text");
     let thread = ThreadRef { origin, key };
-    Ok(crate::ask::daemon::post_to_thread(root, &instance, &decision, &thread, launcher).await?)
+    // #12453: an MCP caller is not the owner.
+    let origin = crate::ask::AskOrigin::Mcp;
+    Ok(
+        crate::ask::daemon::post_to_thread(root, &instance, &decision, &thread, origin, launcher)
+            .await?,
+    )
 }
 
 /// Run a `dispatch_task` call through an already-constructed [`PmBridgeTool`]
