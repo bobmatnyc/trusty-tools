@@ -104,7 +104,9 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
     work = Work()
     try:
         # #12617: the naming request rides on the question; no second model call.
-        reply = backend.ask(thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id)
+        # #12453: the window's thread id rides as thread_key, so the console keeps one ask thread per window.
+        reply = backend.ask(thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
+                            thread_key=assistant.thread_of(turn_id))
     except Cancelled:  # #12453 I7: the console connection was closed by the turn's cancel
         # #12453 I7: a failed `interrupted` save is sent as a failure event, never dropped.
         _settle(handler, *_try_store(assistant, turn_id, "", None, state="interrupted", **work.record()))
