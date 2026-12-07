@@ -312,10 +312,8 @@ pub fn record_pm_stop(
 ) -> Option<TurnOutcome> {
     let state = read_turn_state(root, session_id)?;
     let mut record = TurnRecord::new(session_id, 0, TurnKind::Pm);
-    let mut state_error = None;
-    if state.stopped {
-        state_error = Some(ERROR_NO_TURN_STATE);
-    } else {
+    let state_error = state.stopped.then_some(ERROR_NO_TURN_STATE);
+    if !state.stopped {
         record.turn = state.turn;
         record.task = state.task.clone();
     }
