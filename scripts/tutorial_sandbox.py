@@ -190,8 +190,9 @@ def real_home() -> Path:
 
 def sandbox_parent() -> Path:
     """The one directory roots are made in: /Users/Shared/.tsb on macOS, else ~/.tsb (physical)."""
-    base = "/Users/Shared/" if sys.platform == "darwin" else os.path.realpath(real_home())
-    return Path(base) / SANDBOX_DIR
+    if sys.platform == "darwin":
+        return Path("/Users/Shared/.tsb")
+    return Path(os.path.realpath(real_home())) / SANDBOX_DIR
 
 
 def make_sandbox(platform: str, pass_env: list[str], settings: dict[str, str]) -> Sandbox:

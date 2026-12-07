@@ -14,8 +14,8 @@
 # absent file is skipped.
 #
 # Class 1 — rig facts (machines, paths, networks)
-# OPERATOR_PATH skips /Users/Shared/: a macOS shared system path, not an operator home.
-OPERATOR_PATH	-	/Users/(?!Shared/)[A-Za-z][A-Za-z0-9._-]*|/home/[a-z][a-z0-9._-]*|-Users-[A-Za-z]	/(Users|home)/(alice|bob|x|me|test|dev|admin|agent|someone|ada|example|user|runner|you|name|username)|-Users-(alice|bob|x|me|test|dev|admin|agent|someone|ada|example|user)
+# OPERATOR_PATH skips only the tutorial sandbox root /Users/Shared/.tsb (macOS shared path, no operator home).
+OPERATOR_PATH	-	/Users/(?!Shared/\.tsb(?![A-Za-z0-9._-]))[A-Za-z][A-Za-z0-9._-]*|/home/[a-z][a-z0-9._-]*|-Users-[A-Za-z]	/(Users|home)/(alice|bob|x|me|test|dev|admin|agent|someone|ada|example|user|runner|you|name|username)|-Users-(alice|bob|x|me|test|dev|admin|agent|someone|ada|example|user)
 # GH_CONFIG_DIR also allows the replay placeholders `gh-x` and `gh-two`
 # in the ruling_pack fixtures and tests, exactly (#12028).
 GH_CONFIG_DIR	-	\.config/gh-[A-Za-z0-9_.-]+	\.config/gh-(example|acme|x|two)
