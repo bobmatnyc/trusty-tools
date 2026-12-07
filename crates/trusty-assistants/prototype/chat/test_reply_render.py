@@ -136,7 +136,8 @@ const out = {};
   const es = sources[sources.length - 1];
   es.l.chunk({ data: JSON.stringify({ text: "One **two**.\n\nThree" }) });
   const live = replies()[replies().length - 1];
-  out.live_streaming = bubbleOf(live).children.map((c) => c.tagName);
+  // #12453: the raw text sits in the capped .stream element until the turn ends.
+  out.live_streaming = bubbleOf(live).children.map((c) => [c.tagName, c.className, (c.children || []).map((k) => k.tagName)]);
   es.l.done({ data: "{}" }); await tick();
   out.live = bubbleOf(live).children.map(shape);
   out.live_actions = actionsOf(live).children.map((c) => c.attrs["aria-label"] || c.className);
@@ -218,7 +219,7 @@ class ReplyRenderTests(unittest.TestCase):
         self.assertEqual(self.got["live_actions"], ["Copy reply", "Branch from here", "Clip selection", "act-time"])
 
     def test_a_live_reply_is_raw_while_streaming_and_rendered_when_done(self) -> None:
-        self.assertEqual(self.got["live_streaming"], ["#text"])
+        self.assertEqual(self.got["live_streaming"], [["div", "stream", ["#text"]]])
         self.assertEqual([p["tag"] for p in self.got["live"]], ["p", "p"])
         self.assertEqual(self.got["live"][0]["kids"][1]["tag"], "strong")
 
