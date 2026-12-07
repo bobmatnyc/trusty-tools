@@ -1,4 +1,4 @@
-//! Per-turn records: one row per PM turn and per agent dispatch (#12897).
+//! Per-turn records: one row per PM turn and per unblocked agent stop (#12897).
 //!
 //! Why: the owner asked which task each turn served and what it cost. The
 //! transcript holds the token counts and the task stamp holds the task, but no
@@ -11,9 +11,10 @@
 //! ([`begin_turn`] stores the turn number, the transcript byte offset and the
 //! task stamp in one [`TurnState`]) and is recorded at `Stop`
 //! ([`record_pm_stop`] folds the transcript from that offset to EOF). An agent
-//! dispatch is recorded at its unblocked `SubagentStop` ([`record_agent_stop`]
-//! folds the whole agent transcript). Tokens are summed once per assistant
-//! `message.id`, never per line.
+//! gets one row per unblocked `SubagentStop` ([`record_agent_stop`]); an agent
+//! continued after a stop stops again, so each row folds only what followed the
+//! agent's previous row, and its rows sum to the transcript's total. Tokens are
+//! summed once per assistant `message.id`, never per line.
 //!
 //! Scope: only sessions whose `tm hook --turn-task` ran — PM-profile sessions.
 //! An Architect-profile session and a separately spawned `claude` process have
@@ -57,6 +58,12 @@ pub const TURN_FOLD_CAP_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Session-record kind holding a session's current [`TurnState`].
 pub const KIND_TURN_STATE: &str = "turn-state";
+
+/// Session-record kind holding where an agent's last row ended its fold.
+///
+/// What: keyed `<session_id>-<agent_id>`; the value is a byte offset.
+/// Test: `an_agent_that_stops_twice_gets_one_incremental_row_per_stop`.
+pub const KIND_AGENT_FOLD: &str = "turn-agent-fold";
 
 /// `error` when the payload named no transcript.
 pub const ERROR_NO_TRANSCRIPT: &str = "no_transcript";
@@ -242,8 +249,14 @@ pub fn read_turn_state(root: &Path, session_id: &str) -> Option<TurnState> {
 /// whether it was stored.
 /// Test: `a_failed_state_write_never_reuses_the_previous_number`.
 pub fn write_turn_state(root: &Path, session_id: &str, state: &TurnState) -> std::io::Result<()> {
+    let text = serde_json::to_string(state).map_err(std::io::Error::other)?;
+    write_record(root, KIND_TURN_STATE, session_id, &text)
+}
+
+/// Store `text` as the `kind` record of `key`, atomically, reporting every failure.
+fn write_record(root: &Path, kind: &str, key: &str, text: &str) -> std::io::Result<()> {
     use std::io::Write as _;
-    let path = session_record_path_in(root, KIND_TURN_STATE, session_id).ok_or_else(|| {
+    let path = session_record_path_in(root, kind, key).ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "session id is not a safe file name",
@@ -254,7 +267,6 @@ pub fn write_turn_state(root: &Path, session_id: &str, state: &TurnState) -> std
         .parent()
         .ok_or_else(|| std::io::Error::other("turn state path has no parent"))?;
     std::fs::create_dir_all(dir)?;
-    let text = serde_json::to_string(state).map_err(std::io::Error::other)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(text.as_bytes())?;
     tmp.persist(&path).map_err(|e| e.error)?;
@@ -332,14 +344,21 @@ pub fn record_pm_stop(
     Some(store(root, record))
 }
 
-/// Record one agent dispatch at its unblocked `SubagentStop`.
+/// Record one unblocked `SubagentStop` of an agent.
 ///
+/// Why: an agent continued after a stop (`SendMessage`, or a stop another hook
+/// blocked) stops again on the same transcript; folding from byte 0 each time
+/// counted every earlier run again.
 /// What: `None` when the parent session has no [`TurnState`]. The row's turn
 /// is the PM turn current at this stop, not necessarily the dispatching turn.
-/// `task` is the binding the stop event carries; the whole agent transcript is
-/// folded. The caller skips a blocked stop, so one dispatch writes one row.
-/// Test: `a_blocked_subagent_stop_writes_no_row_and_the_next_writes_one`
-/// (bin), `an_agent_transcript_outside_the_config_dir_is_never_read`.
+/// `task` is the binding the stop event carries. The fold starts where this
+/// agent's previous written row ended ([`KIND_AGENT_FOLD`]), else at 0; an
+/// offset past EOF folds from 0 and marks `truncated`, as the PM fold does. The
+/// end is stored only once the row is written, so a row that was not stored is
+/// counted by the next one. The caller skips a blocked stop.
+/// Test: `an_agent_that_stops_twice_gets_one_incremental_row_per_stop`,
+/// `a_blocked_subagent_stop_writes_no_row_and_the_next_writes_one` (bin),
+/// `an_agent_transcript_outside_the_config_dir_is_never_read`.
 pub fn record_agent_stop(
     root: &Path,
     config_dir: Option<&Path>,
@@ -352,8 +371,28 @@ pub fn record_agent_stop(
     let mut record = TurnRecord::new(session_id, state.turn, TurnKind::Agent);
     record.agent_id = agent_id.map(str::to_string);
     record.task = task.map(str::to_string);
-    apply_fold(&mut record, config_dir, agent_transcript_path, 0, false);
-    Some(store(root, record))
+    // #12897: fold only what followed this agent's previous row.
+    let key = agent_id.map(|agent| format!("{session_id}-{agent}"));
+    let offset = key
+        .as_deref()
+        .and_then(|key| read_session_record(root, KIND_AGENT_FOLD, key))
+        .and_then(|text| text.parse::<u64>().ok())
+        .unwrap_or(0);
+    let end = apply_fold(
+        &mut record,
+        config_dir,
+        agent_transcript_path,
+        offset,
+        false,
+    );
+    let outcome = store(root, record);
+    if outcome.written()
+        && let (Some(end), Some(key)) = (end, key.as_deref())
+        && let Err(e) = write_record(root, KIND_AGENT_FOLD, key, &end.to_string())
+    {
+        tracing::warn!(error = %e, "#12897: agent fold offset not stored");
+    }
+    Some(outcome)
 }
 
 /// Fold the screened transcript into `record`; the fold's end offset on success.

@@ -244,6 +244,65 @@ fn an_agent_transcript_outside_the_config_dir_is_never_read() {
     );
 }
 
+/// An agent continued after its first unblocked stop gets one row per stop,
+/// each holding only the tokens added since its previous row (#12897 review).
+#[test]
+fn an_agent_that_stops_twice_gets_one_incremental_row_per_stop() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, _) = config_with_transcript();
+    let dir = cfg
+        .path()
+        .join("projects")
+        .join("p")
+        .join("s1")
+        .join("subagents");
+    std::fs::create_dir_all(&dir).expect("mkdir subagents");
+    let agent = dir.join("agent-a1.jsonl");
+    std::fs::write(&agent, "").expect("create agent transcript");
+    let raw = agent.to_str().expect("utf-8 path");
+    begin_turn(root.path(), "s1", 0, None).expect("begin");
+    let stop = || {
+        record_agent_stop(
+            root.path(),
+            Some(cfg.path()),
+            "s1",
+            Some("a1"),
+            None,
+            Some(raw),
+        )
+        .expect("an agent row")
+    };
+    let first_run = assistant("m-1", "end_turn", 1, 3);
+    append(&agent, &[first_run.as_str()]);
+    let first = stop();
+    assert!(first.written(), "{first:?}");
+    assert_eq!(
+        first.record.tokens.output_tokens, 3,
+        "a first stop folds from 0"
+    );
+    let second_run = assistant("m-2", "end_turn", 1, 4);
+    append(&agent, &[PROMPT, second_run.as_str()]);
+    let second = stop();
+    assert!(second.written(), "{second:?}");
+    assert_eq!(
+        second.record.tokens.output_tokens, 4,
+        "only the new run, not 3 + 4"
+    );
+    assert!(!second.record.truncated);
+    let rows = list_turns(root.path(), Some("s1"), 0).rows;
+    let summed: u64 = rows.iter().map(|r| r.tokens.output_tokens).sum();
+    let whole = fold_turn(&agent, 0, false).expect("fold");
+    assert_eq!(
+        summed, whole.tokens.output_tokens,
+        "rows sum to the transcript"
+    );
+    // A rewritten transcript, shorter than the stored offset, folds from 0.
+    std::fs::write(&agent, format!("{}\n", assistant("m-9", "end_turn", 1, 2))).expect("rewrite");
+    let third = stop();
+    assert!(third.record.truncated, "an offset past EOF");
+    assert_eq!(third.record.tokens.output_tokens, 2);
+}
+
 /// Criterion 8: n then n + 1 in one session; a new session id starts at 1.
 #[test]
 fn two_prompts_number_n_and_n_plus_one_and_a_new_session_starts_at_one() {

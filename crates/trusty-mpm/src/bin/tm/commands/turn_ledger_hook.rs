@@ -1,7 +1,7 @@
 //! `tm hook` glue for the per-turn ledger (#12897).
 //!
 //! Why: the PM turn starts at `UserPromptSubmit` (`tm hook --turn-task`) and
-//! ends at `Stop` (bare `tm hook`); an agent dispatch ends at its unblocked
+//! ends at `Stop` (bare `tm hook`); an agent row is written at each unblocked
 //! `SubagentStop`. Each writer joins a hook that already runs, so no hook
 //! registration changes.
 //! What: [`on_prompt`] stores the turn's state, [`on_pm_stop`] writes the PM
@@ -89,11 +89,11 @@ pub(crate) fn on_agent_stop(
 
 /// [`on_agent_stop`] against an explicit root and Claude config dir.
 ///
-/// Why: a `missing`/`mismatch` stop is blocked once and fires again; rows from
-/// both would count the agent transcript twice.
+/// Why: a `missing`/`mismatch` stop is blocked once and fires again; the
+/// blocked stop writes no row, so the agent's run is counted at the next one.
 /// What: `None` for a blocked stop; otherwise the agent row for the parent
-/// session (`session_id`) over `agent_transcript_path`, with `task` the stop's
-/// bound task.
+/// session (`session_id`), folding `agent_transcript_path` from where this
+/// agent's previous row ended, with `task` the stop's bound task.
 /// Test: `a_blocked_subagent_stop_writes_no_row_and_the_next_writes_one`.
 pub(crate) fn agent_stop_in(
     root: &Path,
