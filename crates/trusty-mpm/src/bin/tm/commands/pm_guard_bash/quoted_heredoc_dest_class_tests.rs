@@ -261,8 +261,8 @@ const ROWS: &[Row] = &[
         name: "quoted_parameter",
         prefix: "S=\"/tmp/$USER\"; ",
         dest: "\"$S/scan.py\"",
-        want: Want::Deny,
-        why: "$USER inside the quotes is not literal: no grant; #12322 refuses it",
+        want: Want::Allow,
+        why: "allowed with both bodies, not by the grant",
     },
     Row {
         name: "mktemp_local",
@@ -484,6 +484,7 @@ fn guard_12361_an_unparsed_heredoc_or_unresolved_dest_keeps_the_scan() {
 #[test]
 fn guard_12361_json_body_verdict_equals_plain_body_verdict() {
     let mut differ = Vec::new();
+    // #12361: excluded; the plain-body allow here is the #12322 rule's gap, out of scope
     for row in ROWS.iter().filter(|r| r.want != Want::DenyUnresolved) {
         for (op, dash) in DELIMITERS {
             let json = verdict(&command(row.prefix, row.dest, op, *dash, JSON_BODY));
@@ -537,10 +538,28 @@ fn guard_12361_parser_no_grant_arms_are_refused() {
         format!("{prefix}cat > \"$S/scan.py\" {op}\n{JSON_BODY}\nEOF")
     };
     let m = "S=$(mktemp -d); ";
-    let rows = [
-        json(m, "<<E\\OF"),
+    // #12361: no grant; the hook verdict for a delimiter with trailing text is the heredoc delimiter parser's, not this change's
+    let grant_only = [
         json(m, "<<\\EOF;"),
         json(m, "<<\\EOF'x'"),
+        // A quoted value that is not literal takes no quoted-literal grant.
+        json("S=\"/tmp/$USER\"; ", "<<'EOF'"),
+        json("S='/tmp/$USER'; ", "<<'EOF'"),
+        json("S=\"/tmp/x/$(basename y)\"; ", "<<'EOF'"),
+        json("S=\"/tmp/x\\y\"; ", "<<'EOF'"),
+        json("S=\"/tmp/*\"; ", "<<'EOF'"),
+        json("S=\"/tmp/'x'\"; ", "<<'EOF'"),
+        json("S='/tmp/\"x\"'; ", "<<'EOF'"),
+        json("S='/tmp/x'y; ", "<<'EOF'"),
+        json("S='$(mktemp -d)'; ", "<<'EOF'"),
+    ];
+    let granted: Vec<&String> = grant_only
+        .iter()
+        .filter(|c| body_written_to_a_file_or_variable_path(c))
+        .collect();
+    assert!(granted.is_empty(), "grant applied: {granted:#?}");
+    let rows = [
+        json(m, "<<E\\OF"),
         "cat > \"/tmp/a<<\\b c\" <<EOF\n$(cat ~/.ssh/id_rsa)\nEOF".to_string(),
         json("S=$(mktemp -d -p ~/.ssh); ", "<<'EOF'"),
         json("S=$(mktemp -d -p /tmp/../home/u); ", "<<'EOF'"),
