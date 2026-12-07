@@ -11,14 +11,7 @@ use crate::pystr::{fold_eq, is_digit, is_space, is_word};
 
 /// True when `lit` occurs in `t` at `i`, exactly.
 pub(crate) fn lit_at(t: &[char], i: usize, lit: &str) -> bool {
-    let mut k = i;
-    for c in lit.chars() {
-        if t.get(k) != Some(&c) {
-            return false;
-        }
-        k += 1;
-    }
-    true
+    (i..).zip(lit.chars()).all(|(k, c)| t.get(k) == Some(&c))
 }
 
 /// The end of `lit` at `i`, when it is there.
