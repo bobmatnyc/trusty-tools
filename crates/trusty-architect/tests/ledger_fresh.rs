@@ -216,7 +216,11 @@ fn the_gate_reads_owed_none_by_truthiness() -> R {
         let r = ready(&dir, None, None, 0.0);
         assert_eq!(r.code, want, "owed_none={shown}: {r:?}");
         if want == 1 {
-            assert_eq!(r.reasons, ["what is owed is not recorded"], "owed_none={shown}");
+            assert_eq!(
+                r.reasons,
+                ["what is owed is not recorded"],
+                "owed_none={shown}"
+            );
         }
     }
     Ok(())

@@ -190,7 +190,11 @@ fn a_non_object_item_makes_op_ready_unreadable() -> R {
         build(tmp.path(), &case)?;
         let paths = Paths::at(tmp.path().join(".trusty-mpm").join("datg"));
         let got = op_ready(tmp.path(), &paths, None, None, now);
-        Ok((got.code, got.reasons, serde_json::from_str(&got.info.dump())?))
+        Ok((
+            got.code,
+            got.reasons,
+            serde_json::from_str(&got.info.dump())?,
+        ))
     };
     assert_eq!(run(&st)?.0, 0, "two goals and two open tasks are ready");
     for list in ["goals", "tasks"] {
