@@ -632,6 +632,34 @@ fn pm_guard_allows_an_assigned_variable_dest_quoted_heredoc_12361() {
     assert_denied("S=/tmp/x\ncat > \"$S/.env\" <<'EOF'\nX=1\nEOF");
 }
 
+/// #12361 C1 critic round 3: a quoted literal value (`S="/tmp/x"`,
+/// `S='/tmp/x'`) resolves as the unquoted value, judged by the whole
+/// `tm hook --pm-guard` dispatch.
+///
+/// Why: the `json.dump([{k:r[k] …` body was refused after `S="/tmp/x"` while a
+/// plain body was allowed, so the body changed the verdict.
+/// What: ALLOW the `json.dump` body and a plain body after each quoted
+/// spelling; DENY a `.env` or `id_rsa` name, and an unquoted body that reads a
+/// key.
+/// Test: itself; unit coverage in
+/// `guard_12361_json_body_verdict_equals_plain_body_verdict`.
+#[test]
+fn pm_guard_allows_a_quoted_literal_dest_quoted_heredoc_12361() {
+    let json = "import json\njson.dump([{k:r[k] for k in r} for r in rows], open(out, \"w\"))";
+    for prefix in ["S=\"/tmp/x\"; ", "S='/tmp/x'; ", "export S=\"/tmp/x\"\n"] {
+        for body in [json, "print('hello')"] {
+            assert_allowed(&format!("{prefix}cat > \"$S/scan.py\" <<'EOF'\n{body}\nEOF"));
+        }
+    }
+    for command in [
+        "S=\"/tmp/x\"; cat > \"$S/.env\" <<'EOF'\nprint('hello')\nEOF",
+        "S='/tmp/x'; cat > \"$S/id_rsa\" <<'EOF'\nprint('hello')\nEOF",
+        "S=\"/tmp/x\"; cat > \"$S/scan.py\" <<EOF\n$(cat ~/.ssh/id_rsa)\nEOF",
+    ] {
+        assert_denied(command);
+    }
+}
+
 /// #12361 C1: the command the 2026-12-07 live check on tm 1.16.1 found
 /// refused by GP-016, judged by the whole `tm hook --pm-guard` dispatch.
 ///

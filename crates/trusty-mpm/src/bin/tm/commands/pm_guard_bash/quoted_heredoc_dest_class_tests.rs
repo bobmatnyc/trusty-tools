@@ -199,6 +199,71 @@ const ROWS: &[Row] = &[
         want: Want::Allow,
         why: "single quotes make `$S/scan.py` a literal relative name, not secret-shaped",
     },
+    // #12361 critic round 3: a quoted value of literal path bytes expands to
+    // exactly the unquoted value.
+    Row {
+        name: "quoted_literal_double",
+        prefix: "S=\"/tmp/x\"; ",
+        dest: "\"$S/scan.py\"",
+        want: Want::Allow,
+        why: "\"/tmp/x\" expands to /tmp/x",
+    },
+    Row {
+        name: "quoted_literal_single",
+        prefix: "S='/tmp/x'; ",
+        dest: "\"$S/scan.py\"",
+        want: Want::Allow,
+        why: "'/tmp/x' is /tmp/x",
+    },
+    Row {
+        name: "quoted_literal_private_tmp",
+        prefix: "S=\"/private/tmp/x\"; ",
+        dest: "\"$S/scan.py\"",
+        want: Want::Allow,
+        why: "\"/private/tmp/x\" expands to a temp-root path",
+    },
+    Row {
+        name: "quoted_literal_export",
+        prefix: "export S=\"/tmp/x\"; ",
+        dest: "\"$S/scan.py\"",
+        want: Want::Allow,
+        why: "export with a quoted literal assigns /tmp/x in this shell",
+    },
+    Row {
+        name: "quoted_literal_declare",
+        prefix: "declare S=\"/tmp/x\"; ",
+        dest: "\"$S/scan.py\"",
+        want: Want::Allow,
+        why: "declare with a quoted literal assigns a global /tmp/x",
+    },
+    Row {
+        name: "mktemp_dquoted_suffix",
+        prefix: "S=\"$(mktemp -d)/sub\"; ",
+        dest: "\"$S/scan.py\"",
+        want: Want::Deny,
+        why: "#12322 refuses a mktemp value with a suffix, with either body",
+    },
+    Row {
+        name: "mktemp_suffix",
+        prefix: "S=$(mktemp -d)/sub; ",
+        dest: "\"$S/scan.py\"",
+        want: Want::Deny,
+        why: "#12322 refuses a mktemp value with a suffix, with either body",
+    },
+    Row {
+        name: "quoted_substitution_suffix",
+        prefix: "S=\"/tmp/x/$(basename y)\"; ",
+        dest: "\"$S/scan.py\"",
+        want: Want::Deny,
+        why: "a substitution inside the quotes is not literal: no grant; #12322 refuses it",
+    },
+    Row {
+        name: "quoted_parameter",
+        prefix: "S=\"/tmp/$USER\"; ",
+        dest: "\"$S/scan.py\"",
+        want: Want::Deny,
+        why: "$USER inside the quotes is not literal: no grant; #12322 refuses it",
+    },
     Row {
         name: "mktemp_local",
         prefix: "local S=$(mktemp -d); ",
@@ -395,6 +460,102 @@ fn guard_12361_an_unparsed_heredoc_or_unresolved_dest_keeps_the_scan() {
             "\"$S/settings.json\"",
         ),
         h("S=$(mktemp -d)$(id); ", "\"$S/scan.py\""),
+    ];
+    let mut wrong = Vec::new();
+    for row in &rows {
+        if body_written_to_a_file_or_variable_path(row) {
+            wrong.push(format!("grant applied: {row:?}"));
+        }
+        if verdict(row).is_none() {
+            wrong.push(format!("allowed: {row:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// 🔴 INVARIANT (#12361 C1, critic round 3): for every row and every quoted
+/// delimiter form, the `json.dump` body gets exactly the verdict the plain
+/// body gets.
+///
+/// What: compares allow/deny, not reason text. `DenyUnresolved` rows are
+/// left out: their plain-body verdict is the #12322 gap kept out of this
+/// issue's scope (`local`, `+=`, `env`); the class test pins their deny.
+/// Test: itself.
+#[test]
+fn guard_12361_json_body_verdict_equals_plain_body_verdict() {
+    let mut differ = Vec::new();
+    for row in ROWS.iter().filter(|r| r.want != Want::DenyUnresolved) {
+        for (op, dash) in DELIMITERS {
+            let json = verdict(&command(row.prefix, row.dest, op, *dash, JSON_BODY));
+            let plain = verdict(&command(row.prefix, row.dest, op, *dash, PLAIN_BODY));
+            if json.is_some() != plain.is_some() {
+                differ.push(format!("{} {op}: json={json:?} plain={plain:?}", row.name));
+            }
+        }
+    }
+    assert!(
+        differ.is_empty(),
+        "{} row(s) where the body changes the verdict:\n{}",
+        differ.len(),
+        differ.join("\n")
+    );
+}
+
+/// 🔴 BOUND (#12361 critic round 3): a quoted literal value opens no deny. A
+/// secret-shaped name after `S="/tmp/x"` or `S='/tmp/x'` refuses with either
+/// body, and an unquoted body after `S="/tmp/x"` is still judged.
+/// Test: itself.
+#[test]
+fn guard_12361_quoted_literal_value_keeps_the_deny_bounds() {
+    let mut rows = Vec::new();
+    for body in [JSON_BODY, PLAIN_BODY] {
+        for (op, dash) in DELIMITERS {
+            rows.push(command("S=\"/tmp/x\"; ", "\"$S/.env\"", op, *dash, body));
+            rows.push(command("S='/tmp/x'; ", "\"$S/id_rsa\"", op, *dash, body));
+        }
+    }
+    for live in ["$(cat ~/.ssh/id_rsa)", "`cat ~/.ssh/id_rsa`"] {
+        for prefix in ["S=\"/tmp/x\"; ", "S='/tmp/x'; "] {
+            rows.push(command(prefix, "\"$S/scan.py\"", "<<EOF", false, live));
+            rows.push(command(prefix, "\"$S/scan.py\"", "<<-EOF", true, live));
+        }
+    }
+    let allowed: Vec<&String> = rows.iter().filter(|c| verdict(c).is_none()).collect();
+    assert!(allowed.is_empty(), "bypass allowed: {allowed:#?}");
+}
+
+/// 🔴 FAIL-CLOSED PARSER ARMS (#12361 critic round 3): each parser branch that
+/// answers "no grant" — a delimiter `backslash_delimiter_quoted` does not
+/// rewrite, a `mktemp` option outside a temp root, a `declare`/`readonly`
+/// option, a file read beside the heredoc, text after the terminator, and a
+/// substitution that runs more than a bare `mktemp` — gets no grant and is
+/// refused.
+/// Test: itself.
+#[test]
+fn guard_12361_parser_no_grant_arms_are_refused() {
+    let json = |prefix: &str, op: &str| {
+        format!("{prefix}cat > \"$S/scan.py\" {op}\n{JSON_BODY}\nEOF")
+    };
+    let m = "S=$(mktemp -d); ";
+    let rows = [
+        json(m, "<<E\\OF"),
+        json(m, "<<\\EOF;"),
+        json(m, "<<\\EOF'x'"),
+        "cat > \"/tmp/a<<\\b c\" <<EOF\n$(cat ~/.ssh/id_rsa)\nEOF".to_string(),
+        json("S=$(mktemp -d -p ~/.ssh); ", "<<'EOF'"),
+        json("S=$(mktemp -d -p /tmp/../home/u); ", "<<'EOF'"),
+        json("S=$(mktemp -d --tmpdir=/home/u/.ssh); ", "<<'EOF'"),
+        json("declare -x S=$(mktemp -d); ", "<<'EOF'"),
+        json("declare -n S=$(mktemp -d); ", "<<'EOF'"),
+        json("readonly S=$(mktemp -d); ", "<<'EOF'"),
+        format!("{m}cat > \"$S/a\" < ~/.ssh/id_rsa <<'EOF'\n{JSON_BODY}\nEOF"),
+        format!("{m}cat > \"$S/a\" <<'EOF'\n{JSON_BODY}\nEOF\ncat ~/.aws/credentials"),
+        json("S=$(mktemp -d; cat ~/.ssh/id_rsa); ", "<<'EOF'"),
+        json("S=$(command mktemp -d); ", "<<'EOF'"),
+        json("S=$(\\mktemp -d); ", "<<'EOF'"),
+        json("S=$(mktemp -d)/..; ", "<<'EOF'"),
+        json("S=$(mktemp -d)/../x; ", "<<'EOF'"),
+        json("S=$(mktemp -d)x$(id); ", "<<'EOF'"),
     ];
     let mut wrong = Vec::new();
     for row in &rows {
