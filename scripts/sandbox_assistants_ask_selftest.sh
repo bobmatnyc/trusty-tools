@@ -106,8 +106,10 @@ run() {
   RC=0
   # The optional forwarded names are unset so the allowlist is exact.
   env -u LANG -u LC_ALL -u RUST_LOG -u TMPDIR -u TA_ASK_USAGE_LOG \
+    -u TCODE_OPENROUTER_BASE_URL -u OPENROUTER_API_KEY \
     ${USAGE_LOG:+"TA_ASK_USAGE_LOG=$USAGE_LOG"} \
-    GITHUB_TOKEN=ghp_fake OPENROUTER_API_KEY=sk-or-fake SLACK_BOT_TOKEN=xoxb-fake \
+    GITHUB_TOKEN=ghp_fake SLACK_BOT_TOKEN=xoxb-fake \
+    ${OR_KEY:+"OPENROUTER_API_KEY=$OR_KEY"} ${OR_URL:+"TCODE_OPENROUTER_BASE_URL=$OR_URL"} \
     TCODE_MOCK_LLM="${MOCK:-echo}" SANDBOX_IDLE_WAIT_SECS=2 \
     "$LAUNCHER" --bin "$STUB" "$@" > "$WORK/$name.out" 2>&1 || RC=$?
 }
@@ -136,6 +138,28 @@ mkdir -p "$dir"
 run s2 --dir "$dir" personal "hi"
 [ "$RC" -eq 1 ] || fail "role: no --role and no instructions exit $RC, want 1"
 [ ! -e "$dir/stub.argv" ] || fail "role: ta ran without instructions"
+
+# --- openrouter by name, default --bin ----------------------------------
+dir="$WORK/s8"
+mkdir -p "$dir"
+OR_KEY=sk-or-fake OR_URL=http://or.invalid/v1
+run s8 --dir "$dir" --role personal personal hi
+[ "$RC" -eq 0 ] || fail "openrouter: exit $RC: $(cat "$WORK/s8.out")"
+grep -qx 'OPENROUTER_API_KEY=sk-or-fake' "$dir/stub.env" || fail "openrouter: key not forwarded"
+grep -qx 'TCODE_OPENROUTER_BASE_URL=http://or.invalid/v1' "$dir/stub.env" || fail "openrouter: base url not forwarded"
+run s8d --dir "$dir" --dry-run personal hi
+OR_KEY="" OR_URL=""
+grep -q 'sk-or-fake' "$WORK/s8d.out" && fail "openrouter: dry-run printed the key"
+grep -q 'or.invalid' "$WORK/s8d.out" && fail "openrouter: dry-run printed the base url"
+grep -q 'OPENROUTER_API_KEY=<set; value not printed>' "$WORK/s8d.out" || fail "openrouter: dry-run names no key"
+RC=0
+env -u CARGO_TARGET_DIR "$LAUNCHER" --dir "$dir" --dry-run personal hi > "$WORK/nobin.out" 2>&1 || RC=$?
+{ [ "$RC" -eq 1 ] && grep -q 'pass --bin' "$WORK/nobin.out"; } || fail "bin: no lease binary exit $RC, want 1 naming --bin"
+mkdir -p "$WORK/slot/debug"
+cp "$STUB" "$WORK/slot/debug/ta"
+RC=0
+env CARGO_TARGET_DIR="$WORK/slot" "$LAUNCHER" --allow-stale --dir "$dir" --dry-run personal hi > "$WORK/leasebin.out" 2>&1 || RC=$?
+{ [ "$RC" -eq 0 ] && grep -q "argv: $WORK/slot/debug/ta ask" "$WORK/leasebin.out"; } || fail "bin: lease default exit $RC: $(cat "$WORK/leasebin.out")"
 
 # --- not-idle -----------------------------------------------------------
 dir="$WORK/s3"
