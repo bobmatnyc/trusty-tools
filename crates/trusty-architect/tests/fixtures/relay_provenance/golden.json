@@ -1,0 +1,1749 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a0c198320b5f20b01194ef8771a703a51ccd77e0",
+  "scripts_tree": "f59e06f1488ea296dfebb52bb934dae6f60a4e70",
+  "scripts": {
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_qual.py": "94484ab98e7139eb57ab5d230f75580956a7106a",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "9eb23d192a4f1244fc739edad8d406907883145d",
+   "pending_hook_dedupe.py": "6c02e3a37a6a186ad57c176d837a697662b8ad68",
+   "relay_provenance.py": "b806e8360eb954d6678d69cdd910593bc9301781",
+   "relay_supersession.py": "b77a3ada717df0303ba47866fb8343abbd434adb"
+  }
+ },
+ "recorded_with": {
+  "python": "3.14.8"
+ },
+ "at": "2000-01-01T00:00:00Z",
+ "cases": [
+  {
+   "name": "usage-no-args",
+   "args": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {},
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "",
+   "stderr": "usage: relay_provenance.py check <session> <text>\n",
+   "exit": 2,
+   "log": null
+  },
+  {
+   "name": "usage-help",
+   "args": [
+    "--help"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {},
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "",
+   "stderr": "usage: relay_provenance.py check <session> <text>\n",
+   "exit": 2,
+   "log": null
+  },
+  {
+   "name": "usage-wrong-verb",
+   "args": [
+    "verify",
+    "sess-a",
+    "text"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {},
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "",
+   "stderr": "usage: relay_provenance.py check <session> <text>\n",
+   "exit": 2,
+   "log": null
+  },
+  {
+   "name": "usage-empty-session",
+   "args": [
+    "check",
+    "",
+    "text"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {},
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "",
+   "stderr": "usage: relay_provenance.py check <session> <text>\n",
+   "exit": 2,
+   "log": null
+  },
+  {
+   "name": "usage-empty-text",
+   "args": [
+    "check",
+    "sess-a",
+    ""
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {},
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "",
+   "stderr": "usage: relay_provenance.py check <session> <text>\n",
+   "exit": 2,
+   "log": null
+  },
+  {
+   "name": "usage-extra-arg",
+   "args": [
+    "check",
+    "sess-a",
+    "text",
+    "more"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {},
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "",
+   "stderr": "usage: relay_provenance.py check <session> <text>\n",
+   "exit": 2,
+   "log": null
+  },
+  {
+   "name": "no-label-passes",
+   "args": [
+    "check",
+    "sess-a",
+    "Architect note: the shelf is clear."
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {},
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "log": null
+  },
+  {
+   "name": "claim-other-spelling",
+   "args": [
+    "check",
+    "sess-a",
+    "Per the owner decision: move it."
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: `owner decision: move it.` is not an owner label; write exactly `User ruling (<owner>):` or `User instruction (<owner>):`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"`owner decision: move it.` is not an owner label; write exactly `User ruling (<owner>):` or `User instruction (<owner>):`\"}\n"
+  },
+  {
+   "name": "claim-lowercase-label",
+   "args": [
+    "check",
+    "sess-a",
+    "user ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: `user ruling (Ada): \"move th` is not an owner label; write exactly `User ruling (<owner>):` or `User instruction (<owner>):`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"`user ruling (Ada): \\\"move th` is not an owner label; write exactly `User ruling (<owner>):` or `User instruction (<owner>):`\"}\n"
+  },
+  {
+   "name": "claim-plural-caseless",
+   "args": [
+    "check",
+    "sess-a",
+    "OWNER RULINGS say move it"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {},
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: `OWNER RULINGS say move it` is not an owner label; write exactly `User ruling (<owner>):` or `User instruction (<owner>):`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"`OWNER RULINGS say move it` is not an owner label; write exactly `User ruling (<owner>):` or `User instruction (<owner>):`\"}\n"
+  },
+  {
+   "name": "lead-text-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "I think so. User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: text before the first owner label is not the owner's; label it `Architect answer: ...`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"text before the first owner label is not the owner's; label it `Architect answer: ...`\"}\n"
+  },
+  {
+   "name": "lead-marker-passes",
+   "args": [
+    "check",
+    "sess-a",
+    "[relay to pm Architect 09:4xZ] User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "lead-architect-label-passes",
+   "args": [
+    "check",
+    "sess-a",
+    "Architect answer: yes. User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "slot-directive-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada says do it): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada says do it): the parentheses hold the owner's name and references only (a date, a time, a record id, `via <Name>`, `superseded`, `expired`); put your reading after `Architect answer:`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada says do it): the parentheses hold the owner's name and references only (a date, a time, a record id, `via <Name>`, `superseded`, `expired`); put your reading after `Architect answer:`\"}\n"
+  },
+  {
+   "name": "slot-too-long-is-a-claim",
+   "args": [
+    "check",
+    "sess-a",
+    "User instruction (Ada, 2026-01-02, 09:30Z, ~10:4x, 01-02, 2026-01-02T09:30Z, D42): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: `User instruction (Ada, 2026-01-0` is not an owner label; write exactly `User ruling (<owner>):` or `User instruction (<owner>):`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"`User instruction (Ada, 2026-01-0` is not an owner label; write exactly `User ruling (<owner>):` or `User instruction (<owner>):`\"}\n"
+  },
+  {
+   "name": "slot-time-without-z-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "User instruction (Ada, 2026-01-02, 09:30Z, ~10:4x, 01-02): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User instruction (Ada, 2026-01-02, 09:30Z, ~10:4x, 01-02): the parentheses hold the owner's name and references only (a date, a time, a record id, `via <Name>`, `superseded`, `expired`); put your reading after `Architect answer:`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User instruction (Ada, 2026-01-02, 09:30Z, ~10:4x, 01-02): the parentheses hold the owner's name and references only (a date, a time, a record id, `via <Name>`, `superseded`, `expired`); put your reading after `Architect answer:`\"}\n"
+  },
+  {
+   "name": "slot-ids-pass",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada; 2026-01-02T09:30:05Z/D42+S1a:D42 ab-C3f): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada; 2026-01-02T09:30:05Z/D42+S1a:D42 ab-C3f) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada; 2026-01-02T09:30:05Z/D42+S1a:D42 ab-C3f)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "slot-words-pass",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (#123 via Bea voice superseded): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (#123 via Bea voice superseded) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (#123 via Bea voice superseded)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "slot-digit-free-id-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada xy-Cde): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada xy-Cde): the parentheses hold the owner's name and references only (a date, a time, a record id, `via <Name>`, `superseded`, `expired`); put your reading after `Architect answer:`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada xy-Cde): the parentheses hold the owner's name and references only (a date, a time, a record id, `via <Name>`, `superseded`, `expired`); put your reading after `Architect answer:`\"}\n"
+  },
+  {
+   "name": "slot-via-lowercase-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (via ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (via ada): the parentheses hold the owner's name and references only (a date, a time, a record id, `via <Name>`, `superseded`, `expired`); put your reading after `Architect answer:`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (via ada): the parentheses hold the owner's name and references only (a date, a time, a record id, `via <Name>`, `superseded`, `expired`); put your reading after `Architect answer:`\"}\n"
+  },
+  {
+   "name": "slot-four-names-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada Bea Cy Dee): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada Bea Cy Dee): the parentheses hold the owner's name and references only (a date, a time, a record id, `via <Name>`, `superseded`, `expired`); put your reading after `Architect answer:`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada Bea Cy Dee): the parentheses hold the owner's name and references only (a date, a time, a record id, `via <Name>`, `superseded`, `expired`); put your reading after `Architect answer:`\"}\n"
+  },
+  {
+   "name": "slot-name-shapes-pass",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Jean-Luc O'Neil Ana.): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Jean-Luc O'Neil Ana.) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Jean-Luc O'Neil Ana.)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "no-quote-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): move the blue widget (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): the owner label must be followed by the owner's own words in double quotes. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): the owner label must be followed by the owner's own words in double quotes\"}\n"
+  },
+  {
+   "name": "no-cite-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\""
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): the owner's quoted words carry no citation `(owner turn: ...)`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): the owner's quoted words carry no citation `(owner turn: ...)`\"}\n"
+  },
+  {
+   "name": "text-after-cite-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42) and also paint it"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): text after the citation is not the owner's; label it `Architect answer: ... (basis: ...)`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): text after the citation is not the owner's; label it `Architect answer: ... (basis: ...)`\"}\n"
+  },
+  {
+   "name": "tail-punctuation-passes",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42) .;-"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "next-label-after-cite-passes",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42) Architect note: done soon."
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "palace-cite-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: Palace drawer-1)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {},
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): a palace drawer is written by the Architect, not the owner; cite `dashboard <id>` (an owner-written answer) or a recorded `chat <YYYY-MM-DDTHH:MMZ>` owner turn, or send `Architect note: ... (basis: palace <id>)`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): a palace drawer is written by the Architect, not the owner; cite `dashboard <id>` (an owner-written answer) or a recorded `chat <YYYY-MM-DDTHH:MMZ>` owner turn, or send `Architect note: ... (basis: palace <id>)`\"}\n"
+  },
+  {
+   "name": "bad-cite-form-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: email 2026-01-02)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {},
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): citation 'email 2026-01-02' is not `chat <YYYY-MM-DDTHH:MMZ>` or `dashboard <id>`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): citation 'email 2026-01-02' is not `chat <YYYY-MM-DDTHH:MMZ>` or `dashboard <id>`\"}\n"
+  },
+  {
+   "name": "chat-cite-crashes",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: chat 2026-01-02T09:30Z)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {},
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "",
+   "stderr": "AttributeError: module 'pending_hook_dedupe' has no attribute 'owner_turns_path'\n",
+   "exit": 1,
+   "log": null
+  },
+  {
+   "name": "chat-cite-seconds-crashes",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move it\" (owner turn: chat 2026-01-02T09:30:15Z)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {},
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "",
+   "stderr": "AttributeError: module 'pending_hook_dedupe' has no attribute 'owner_turns_path'\n",
+   "exit": 1,
+   "log": null
+  },
+  {
+   "name": "dashboard-no-document",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {},
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): no owner turn recorded for `dashboard D42`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): no owner turn recorded for `dashboard D42`\"}\n"
+  },
+  {
+   "name": "dashboard-answer-passes",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "answer-note-not-owner",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"Relayed 10:00Z: move it\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): the quote \"Relayed 10:00Z: move it\" is not in the owner turn `dashboard D42`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): the quote \\\"Relayed 10:00Z: move it\\\" is not in the owner turn `dashboard D42`\"}\n"
+  },
+  {
+   "name": "only-answer-note",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer_note\": \"please move the blue widget to the second shelf before noon\", \"answer\": \"  \"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): no owner turn recorded for `dashboard D42`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): no owner turn recorded for `dashboard D42`\"}\n"
+  },
+  {
+   "name": "item-notes-pass",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"paint the frame green today\" \"label every drawer neatly\" \"sweep under the bench please\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"cancel_note\": \"paint the frame green today\", \"wont_do\": {\"note\": \"label every drawer neatly\"}, \"feedback\": {\"note\": \"sweep under the bench please\"}, \"steer_requests\": \"x\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"paint the frame green today\", \"label every drawer neatly\", \"sweep under the bench please\"]}\n"
+  },
+  {
+   "name": "item-steer-passes",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"water the plants twice\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"steer_requests\": [{\"text\": \"water the plants twice\"}, \"skip\", {\"text\": 5}], \"wont_do\": \"plain\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"water the plants twice\"]}\n"
+  },
+  {
+   "name": "il-steer-passes",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"keep the lamp on tonight\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/il_steers/D42.json": "{\"text\": \"keep the lamp on tonight\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"keep the lamp on tonight\"]}\n"
+  },
+  {
+   "name": "session-command-passes",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"stop the night job now\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/sessions/D42.json": "{\"command\": {\"text\": \"x\", \"note\": \"stop the night job now\"}}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"stop the night job now\"]}\n"
+  },
+  {
+   "name": "goal-done-note-passes",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"the garden fence is finished\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/goals/D42.json": "{\"done_note\": \"the garden fence is finished\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"the garden fence is finished\"]}\n"
+  },
+  {
+   "name": "quote-not-in",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the red widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): the quote \"move the red widget\" is not in the owner turn `dashboard D42`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): the quote \\\"move the red widget\\\" is not in the owner turn `dashboard D42`\"}\n"
+  },
+  {
+   "name": "quote-word-boundary",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"no\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"now\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): the quote \"no\" is not in the owner turn `dashboard D42`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): the quote \\\"no\\\" is not in the owner turn `dashboard D42`\"}\n"
+  },
+  {
+   "name": "short-quote-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): the quote \"blue widget\" is under 3 words and 12 characters and is not the whole owner turn `dashboard D42`; quote more of the turn. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): the quote \\\"blue widget\\\" is under 3 words and 12 characters and is not the whole owner turn `dashboard D42`; quote more of the turn\"}\n"
+  },
+  {
+   "name": "short-quote-whole-turn",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"Yes, go\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"yes, go!\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"Yes, go\"]}\n"
+  },
+  {
+   "name": "ellipsis-passes",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"please move ... second shelf\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"please move ... second shelf\"]}\n"
+  },
+  {
+   "name": "ellipsis-negation-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"please do ... the second shelf\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please do not use the second shelf\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): the quote \"please do ... the second shelf\" leaves out a negation the owner turn `dashboard D42` holds between its parts, so it says the opposite; quote the words without the ellipsis. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): the quote \\\"please do ... the second shelf\\\" leaves out a negation the owner turn `dashboard D42` holds between its parts, so it says the opposite; quote the words without the ellipsis\"}\n"
+  },
+  {
+   "name": "ellipsis-contraction-split-passes",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"we can … this week\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"we can’t finish this week\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"we can ... this week\"]}\n"
+  },
+  {
+   "name": "ellipsis-later-clean-placement",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"go ... home now\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"go not here, go home now\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"go ... home now\"]}\n"
+  },
+  {
+   "name": "quote-pair-gap-negation",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"please do it now\" \"on the second shelf\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please do it now but not on the second shelf at all\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): the gap between the quotes \"please do it now … on the second shelf\" leaves out a negation the owner turn `dashboard D42` holds, so together they say the opposite; quote the words between them too. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): the gap between the quotes \\\"please do it now … on the second shelf\\\" leaves out a negation the owner turn `dashboard D42` holds, so together they say the opposite; quote the words between them too\"}\n"
+  },
+  {
+   "name": "quote-pair-separate-turns",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"paint the frame green today\" \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"paint the frame green today\", \"move the blue widget\"]}\n"
+  },
+  {
+   "name": "quote-pair-joined-by-ellipsis",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue\" ... \"widget to the second\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue\", \"widget to the second\"]}\n"
+  },
+  {
+   "name": "nfkc-and-case-fold",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"ＭＯＶＥ the Blue   widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"MOVE the Blue   widget\"]}\n"
+  },
+  {
+   "name": "casefold-sharp-s",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"the STRASSE gate is shut\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"the straße gate is shut\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"the STRASSE gate is shut\"]}\n"
+  },
+  {
+   "name": "curly-quotes-in-relay",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): “move the blue widget” (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "curly-apostrophe-in-turn",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"don't touch the red crate\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"Don’t touch the red crate\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"don't touch the red crate\"]}\n"
+  },
+  {
+   "name": "long-quote-cut-at-60",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"a very long quote a very long quote a very long quote a very long quote a very long quote a very long quote \" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): the quote \"a very long quote a very long quote a very long quote a very\" is not in the owner turn `dashboard D42`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): the quote \\\"a very long quote a very long quote a very long quote a very\\\" is not in the owner turn `dashboard D42`\"}\n"
+  },
+  {
+   "name": "qualified-own-sid",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard S1a:D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}",
+    "store/meta/state.json": "{\"session_id\": \"S1a\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard S1a:D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard S1a:D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "qualified-other-sid",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard S2b:D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}",
+    "store/meta/state.json": "{\"session_id\": \"S1a\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): no owner turn recorded for `dashboard S2b:D42`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): no owner turn recorded for `dashboard S2b:D42`\"}\n"
+  },
+  {
+   "name": "qualified-unknown-store",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard S2b:D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard S2b:D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard S2b:D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "default-root-is-s14",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard S1a:D42)"
+   ],
+   "env": {
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "checkout/local/owner-queue/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): no owner turn recorded for `dashboard S1a:D42`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): no owner turn recorded for `dashboard S1a:D42`\"}\n"
+  },
+  {
+   "name": "default-root-own-sid",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard S14:D42)"
+   ],
+   "env": {
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "checkout/local/owner-queue/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard S14:D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard S14:D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "alias-rule-resolves",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard A4c)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/B4c.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\"}",
+    "store/meta/id-aliases.json": "{\"rules\": [{\"from\": \"A\", \"to\": \"B\"}, {\"from\": \"x\", \"to\": \"C\"}]}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard A4c (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard A4c\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "alias-own-document-wins",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard A4c)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/A4c.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\"}",
+    "store/items/B4c.json": "{\"answer\": \"other words here\"}",
+    "store/meta/id-aliases.json": "{\"rules\": [{\"from\": \"A\", \"to\": \"B\"}]}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard A4c (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard A4c\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "document-corrupt-skipped",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{not json",
+    "store/goals/D42.json": "{\"done_note\": \"please move the blue widget to the second shelf before noon\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "document-not-object",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "[\"move the blue widget\"]"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): no owner turn recorded for `dashboard D42`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): no owner turn recorded for `dashboard D42`\"}\n"
+  },
+  {
+   "name": "document-bom-skipped",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "﻿{\"answer\": \"please move the blue widget to the second shelf before noon\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): no owner turn recorded for `dashboard D42`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): no owner turn recorded for `dashboard D42`\"}\n"
+  },
+  {
+   "name": "jsonl-beside-dir-skipped",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}",
+    "store/items.jsonl": ""
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User ruling (Ada): no owner turn recorded for `dashboard D42`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User ruling (Ada): no owner turn recorded for `dashboard D42`\"}\n"
+  },
+  {
+   "name": "duplicate-key-last-wins",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"x\", \"answer\": \"please move the blue widget to the second shelf before noon\"}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "two-labels-pass",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42) Architect answer: next. User instruction (Bea): \"second shelf\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\ncite ok: User instruction (Bea) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue widget\"]}\n{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User instruction (Bea)\", \"cite\": \"dashboard D42\", \"quotes\": [\"second shelf\"]}\n"
+  },
+  {
+   "name": "second-label-refused",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42) User instruction (Bea): \"the third shelf\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "NO-OWNER-CITE: User instruction (Bea): the quote \"the third shelf\" is not in the owner turn `dashboard D42`. Quote the owner verbatim and cite the turn: User ruling (<owner>): \"<owner's words>\" (owner turn: chat <YYYY-MM-DDTHH:MMZ> | dashboard <id>). For your own reading or arithmetic send `Architect answer: ... (basis: ...)` instead.\n",
+   "stderr": "",
+   "exit": 3,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"refused\", \"reason\": \"User instruction (Bea): the quote \\\"the third shelf\\\" is not in the owner turn `dashboard D42`\"}\n"
+  },
+  {
+   "name": "bad-dashboard-format",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il",
+    "DASHBOARD_FORMAT": "csv"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "",
+   "stderr": "dashboard_store.StoreError: DASHBOARD_FORMAT='csv': use dir or jsonl\n",
+   "exit": 1,
+   "log": null
+  },
+  {
+   "name": "bad-dashboard-schema",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/log/relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il",
+    "DASHBOARD_SCHEMA": "strict"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "log/relay.jsonl",
+   "stdout": "",
+   "stderr": "dashboard_schema.SchemaError: DASHBOARD_SCHEMA='strict': use one of off, warn, enforce\n",
+   "exit": 1,
+   "log": null
+  },
+  {
+   "name": "default-log-path",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "checkout/inbox/relay-provenance.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "",
+   "exit": 0,
+   "log": "{\"at\": \"2000-01-01T00:00:00Z\", \"session\": \"sess-a\", \"outcome\": \"verified\", \"kind\": \"dashboard\", \"label\": \"User ruling (Ada)\", \"cite\": \"dashboard D42\", \"quotes\": [\"move the blue widget\"]}\n"
+  },
+  {
+   "name": "log-dir-is-a-file",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/afile/r.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}",
+    "afile": "x"
+   },
+   "dirs": [],
+   "log_file": null,
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "relay_provenance: log not written ([Errno 17] File exists: '{tmp}/afile')\n",
+   "exit": 0,
+   "log": null
+  },
+  {
+   "name": "log-path-is-a-dir",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "{tmp}/logdir",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [
+    "logdir"
+   ],
+   "log_file": null,
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "relay_provenance: log not written ([Errno 21] Is a directory: '{tmp}/logdir')\n",
+   "exit": 0,
+   "log": null
+  },
+  {
+   "name": "log-path-bare-name",
+   "args": [
+    "check",
+    "sess-a",
+    "User ruling (Ada): \"move the blue widget\" (owner turn: dashboard D42)"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "ARCHITECT_RELAY_LOG": "relay.jsonl",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/none/il"
+   },
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"answer_note\": \"Relayed 10:00Z: move it\", \"version\": 3}"
+   },
+   "dirs": [],
+   "log_file": "work/relay.jsonl",
+   "stdout": "cite ok: User ruling (Ada) dashboard D42 (dashboard)\n",
+   "stderr": "relay_provenance: log not written ([Errno 2] No such file or directory: '')\n",
+   "exit": 0,
+   "log": null
+  }
+ ]
+}

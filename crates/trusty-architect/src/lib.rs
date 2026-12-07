@@ -104,6 +104,8 @@ mod pyval; // See #12028
 pub mod questions; // See #12029 P2f
 pub mod quiet;
 pub mod rc; // See #12281
+// #12298: the relay_provenance.py port (unwired; relay.sh still runs the Python).
+pub mod relay;
 // #12026: record-then-replay parity tool for the script ports.
 pub mod replay;
 pub mod ruling_pack; // See #12028 P1i
