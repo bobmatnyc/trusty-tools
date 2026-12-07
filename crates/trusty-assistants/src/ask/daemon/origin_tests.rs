@@ -95,6 +95,9 @@ fn assert_all_refused(replies: &[Value], decided: &[Result<(), String>], case: &
     assert_eq!(decided.len(), replies.len(), "{case}: {decided:?}");
     for result in decided {
         assert!(result.is_err(), "{case}: the action ran: {decided:?}");
+        // The fix's refusal, not some other one.
+        let refused = result.as_ref().err().map_or("", String::as_str);
+        assert!(refused.contains("owner's channel"), "{case}: {refused}");
     }
 }
 
@@ -144,4 +147,31 @@ async fn a_yes_with_no_origin_or_an_unknown_origin_never_grants() {
 async fn a_console_yes_without_a_thread_key_never_grants() {
     let (replies, decided) = gate_for(&[json!({"protocol": 1, "question": "yes"})]).await;
     assert_all_refused(&replies, &decided, "console");
+}
+
+/// The origin rides in the request at any protocol and is omitted when
+/// `None`; a request with no origin, or one this build does not know, still
+/// parses, so the ask is answered and only the gate refuses it.
+#[test]
+fn the_origin_travels_on_the_wire_and_an_unknown_one_still_parses() {
+    use crate::ask::AskKind;
+    use crate::ask::AskOrigin::{Cli, Mcp, Plan, Unknown};
+    use crate::ask::daemon::AskRequest;
+    use crate::ask::daemon::client::thread_request_line;
+
+    for (origin, wire) in [(Cli, "cli"), (Mcp, "mcp"), (Plan, "plan")] {
+        let (line, sent) =
+            thread_request_line("q", None, AskKind::Ask, None, Some(origin)).expect("request line");
+        let value: Value = serde_json::from_str(&line).expect("json");
+        assert_eq!((value["origin"].clone(), sent), (json!(wire), 1), "{line}");
+    }
+    let (line, _) = thread_request_line("q", None, AskKind::Ask, None, None).expect("request line");
+    assert_eq!(line, "{\"protocol\":1,\"question\":\"q\"}\n");
+    let old: AskRequest =
+        serde_json::from_str(r#"{"protocol":1,"question":"q"}"#).expect("old shape");
+    assert_eq!(old.origin, None);
+    let unknown: AskRequest =
+        serde_json::from_str(r#"{"protocol":1,"question":"q","origin":"satellite"}"#)
+            .expect("unknown origin");
+    assert_eq!(unknown.origin, Some(Unknown));
 }

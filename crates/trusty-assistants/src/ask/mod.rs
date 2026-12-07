@@ -126,6 +126,7 @@ pub use config::{
 pub use error::AskError;
 pub use mail::{SEND_EMAIL_TOOL_NAME, SendEmailTool};
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
+pub use owner_turns::AskOrigin;
 pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
 pub use threads::{Origin, ThreadRef, ThreadStore};
@@ -228,6 +229,9 @@ pub struct AskEngine {
     /// #12453 M23: how `begin` treats an `open` turn; only the daemon,
     /// holding its ask lock, sets [`threads::OpenTurns::RecoverOrphan`].
     open_turns: threads::OpenTurns,
+    /// #12453: the entry point the ask came through; `None` is no owner
+    /// channel, so its turns can neither propose nor grant.
+    origin: Option<AskOrigin>,
 }
 
 impl AskEngine {
@@ -242,6 +246,7 @@ impl AskEngine {
             thread: None,
             thread_key: None,
             open_turns: threads::OpenTurns::Refuse,
+            origin: None,
         }
     }
 
@@ -331,6 +336,18 @@ impl AskEngine {
     #[must_use]
     pub fn with_thread_key(mut self, key: Option<String>) -> Self {
         self.thread_key = key;
+        self
+    }
+
+    /// The entry point this engine's asks came through (#12453); `None`, the
+    /// default, and any origin but [`AskOrigin::Cli`] are not the owner's
+    /// channel ([`AskOrigin::is_owner_channel`]): such a turn's tools can
+    /// neither propose nor grant a write action.
+    /// Test: `daemon::tests::origin_tests::an_mcp_origin_yes_never_grants_a_pending_action`,
+    /// `daemon::tests::origin_tests::a_cli_origin_yes_grants_the_pending_action`.
+    #[must_use]
+    pub fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
+        self.origin = origin;
         self
     }
 
@@ -449,7 +466,7 @@ impl AskEngine {
         }
         // #12453: tools see this thread and the not-yet-logged question.
         let key = self.thread_key.as_deref();
-        let ask_turn = turn_for(self.home.id(), None, key, question);
+        let ask_turn = turn_for(self.home.id(), None, key, question, self.origin);
         let pending_turn = ask_turn.clone();
         let run = self.run_turns(&system, window, question, &project_root, limits, cancel);
         let (answer, turn) = owner_turns::in_turn(ask_turn, run).await?;
@@ -500,7 +517,7 @@ impl AskEngine {
         system.push_str(&threads::instruction_block(thread.origin));
         let text = open.text().to_string();
         // #12453: the open turn is already in the thread file.
-        let ask_turn = turn_for(self.home.id(), Some(thread), None, &text);
+        let ask_turn = turn_for(self.home.id(), Some(thread), None, &text, self.origin);
         let pending_turn = ask_turn.clone();
         let run = self.run_turns(&system, window, &text, project_root, limits, cancel);
         let settled = match owner_turns::in_turn(ask_turn, run).await {
@@ -738,20 +755,30 @@ impl AskEngine {
 /// with `question` as the owner's current message, which `ask-turns.jsonl`
 /// holds only after the answer. A thread ask is its `thr_<16 hex>` id with no
 /// extra message: the open turn is already in the thread file. The only maker
-/// of an engine turn, the one kind the gate accepts.
-/// Test: `approval::tests::the_engine_turn_reaches_a_tool_and_falls_back_outside_it`.
+/// of an engine turn, the one kind the gate accepts. An `origin` that is not
+/// an owner channel ([`AskOrigin::is_owner_channel`]) marks the turn
+/// [`owner_turns::AskTurn::off_owner_channel`], which the gate refuses.
+/// Test: `approval::tests::the_engine_turn_reaches_a_tool_and_falls_back_outside_it`,
+/// `approval::tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`.
 pub(crate) fn turn_for(
     instance: &crate::assistants::AssistantInstanceId,
     thread: Option<&ThreadRef>,
     key: Option<&str>,
     question: &str,
+    origin: Option<AskOrigin>,
 ) -> owner_turns::AskTurn {
-    match thread {
+    let turn = match thread {
         Some(t) => owner_turns::AskTurn::engine(threads::thread_id(t.origin, &t.key), None),
         None => owner_turns::AskTurn::engine(
             owner_turns::plain_thread_id(instance, key),
             Some(question.to_string()),
         ),
+    };
+    // #12453: an ask from the MCP surface, the console or an older client is not the owner's.
+    if AskOrigin::is_owner_channel(origin) {
+        turn
+    } else {
+        turn.off_owner_channel()
     }
 }
 
