@@ -12,7 +12,7 @@ use serde_json::Value;
 /// then the W3c hook baseline); #12302: the W5b server freeze (after the
 /// eea72b4702 harness change and the de6a0707f5 Briefs views); #12502: the W3c
 /// hook baseline after the 400-character IL line change.
-pub const FREEZES: [&str; 6] = [
+pub const FREEZES: [&str; 7] = [
     "60d8a977506d64d4039c20dd184573f2d0916568",
     "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
     "2088d57a4b5813d1f21ba4d7ca4a02ddf2dd9fef",
@@ -21,6 +21,8 @@ pub const FREEZES: [&str; 6] = [
     "de6a0707f52c236f80bdcddd8d4a92794d5754be",
     // #12502: the W3c hook goldens (golden.json, golden_w3c2.json) after the 241-400 character IL warn rule.
     "57cb71a473231f47a03d972ca6591353691d12b3",
+    // #12301: the stable-script port goldens (Architect HEAD on 2026-12-07; later slices reuse it).
+    "a0c198320b5f20b01194ef8771a703a51ccd77e0",
 ];
 
 /// #12433: the trusty-tools commits a golden may record the bundled
