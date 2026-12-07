@@ -129,6 +129,24 @@ fn different_assistants_progress_and_an_interrupted_worker_write_is_never_replay
     let mut chat = submit(&socket, &ask("izzie", "interactive"));
     answer(&mut accept(&izzie, "interactive"));
     assert_eq!(read(&mut chat)["answer"], "ok");
+    // The Izzie job above is durable. An unkeyed chat retains cancellation on
+    // client disconnect, including closure of the underlying worker connection.
+    let mut ephemeral = ask("izzie", "unused");
+    ephemeral.as_object_mut().unwrap().remove("job_id");
+    let pending_chat = submit(&socket, &ephemeral);
+    let (mut running_chat, _) = until(|| izzie.accept().ok());
+    running_chat.set_read_timeout(Some(WAIT)).unwrap();
+    let dispatched = read(&mut running_chat);
+    let id = dispatched["runner_job_id"].as_str().unwrap();
+    assert_ne!(id, "forged");
+    drop(pending_chat);
+    let mut eof = String::new();
+    assert_eq!(BufReader::new(running_chat).read_line(&mut eof).unwrap(), 0);
+    assert_eq!(
+        read(&mut submit(&socket, &json!({"op":"status","job_id":id})))["state"],
+        "needs_reconciliation"
+    );
+
     drop(runner); // process kill after effect, before receipt
 
     let _new = start(&home, data.path(), &socket);
