@@ -102,3 +102,40 @@ fn cli_parses_savings_status() {
         other => panic!("expected Savings, got {other:?}"),
     }
 }
+
+/// #12897: `tm turns` parses its three flags and defaults.
+#[test]
+fn cli_parses_turns() {
+    let cli = Cli::try_parse_from([
+        "trusty-mpm",
+        "turns",
+        "--session",
+        "s1",
+        "--json",
+        "--limit",
+        "5",
+    ])
+    .unwrap();
+    match cli.command.expect("command") {
+        Command::Turns(args) => {
+            assert_eq!(args.session.as_deref(), Some("s1"));
+            assert!(args.json);
+            assert_eq!(args.limit, 5);
+        }
+        other => panic!("expected Turns, got {other:?}"),
+    }
+    let cli = Cli::try_parse_from(["trusty-mpm", "turns"]).unwrap();
+    match cli.command.expect("command") {
+        Command::Turns(args) => {
+            assert_eq!((args.session, args.json, args.limit), (None, false, 50))
+        }
+        other => panic!("expected Turns, got {other:?}"),
+    }
+    assert!(crate::commands::socket_dispatch::ignores_url(&Some(
+        Command::Turns(crate::cli::TurnsArgs {
+            session: None,
+            json: false,
+            limit: 0,
+        })
+    )));
+}

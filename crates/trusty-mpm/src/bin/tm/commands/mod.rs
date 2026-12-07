@@ -420,6 +420,9 @@ pub(crate) mod completion_evidence_hook;
 pub(crate) mod pm_guard_stale_copy;
 // #11398: `tm hook --turn-task`, the PM's per-turn task stamp.
 pub(crate) mod turn_task_hook;
+// #12897: the per-turn ledger's hook writers and the `tm turns` reader.
+pub(crate) mod turn_ledger_hook;
+pub(crate) mod turns_cli;
 // #12715: stale trusty-* MCP server record, prompt notice and doctor rows.
 pub(crate) mod mcp_drift_hook;
 // #9389: `tm hook --capture-prompt`.
