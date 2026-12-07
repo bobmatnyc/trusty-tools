@@ -39,9 +39,9 @@ impl<L: Launcher> Broker<L> {
     /// Test: `notification_that_clears_lets_the_same_drag_reach_the_driver`,
     /// `notification_that_persists_is_refused_for_an_operator`,
     /// `operator_revoke_ends_a_notification_wait`.
-    pub(crate) fn call_waiting(
-        &self,
-        mut inner: MutexGuard<'_, Inner<L>>,
+    pub(crate) fn call_waiting<'a>(
+        &'a self,
+        mut inner: MutexGuard<'a, Inner<L>>,
         req: &Map<String, Value>,
         rec: Map<String, Value>,
         ctx: &Ctx,

@@ -266,7 +266,7 @@ pub fn on_top_with(
         })
         .collect();
     // #11813: a banner cannot be cleared by focusing; any other cover can.
-    if let Some(w) = covers.iter().find(|w| !notification(**w)) {
+    if let Some(w) = covers.iter().find(|w| !notification(w)) {
         return Err(blocked(format!(
             "window {} of pid {} (layer {}) is in front of the granted window on the drag path; \
              focus the granted window first",
