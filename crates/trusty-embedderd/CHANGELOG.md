@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.6.0] — 2026-12-05
+
+### Changed
+
+- Rebuilt against trusty-common 0.71 (was 0.67); no source change. `BatchQueue::new` takes a trusty-common 0.71 `Embedder`, so a caller must use trusty-common 0.71 too.
+
 ## [0.5.0] — 2026-11-07
 
 ### Added

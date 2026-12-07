@@ -1,10 +1,14 @@
 //! The window-on-top gate of `drag_at` (issue #11756): the path mapping from
 //! capture pixels to desktop points, the covering test against every window
-//! in front of the granted one, and the fail-closed refusals.
+//! in front of the granted one, and the fail-closed refusals; the naming of a
+//! cover made only of system notifications (#11813).
+
+use std::collections::HashMap;
 
 use trusty_computer::pointer::Frame;
 use trusty_computer::window_order::{
-    DOCK_BAND, DOCK_LAYER, REFUSAL, UNAVAILABLE, WindowRecord, on_top,
+    DOCK_BAND, DOCK_LAYER, NOTIFICATION, NOTIFICATION_CENTER, REFUSAL, SystemWindowLister,
+    UNAVAILABLE, WindowLister, WindowRecord, is_notification, on_top, on_top_with,
 };
 
 const PID: u32 = 100;
@@ -121,4 +125,120 @@ fn dock_layer_window_covers_only_its_edge_bands() {
     // Any other layer covers its whole frame.
     let overlay = win(27, 55, DOCK_LAYER + 1, display);
     assert_eq!(code(&[overlay, low], frame, &clear), Some(REFUSAL));
+}
+
+/// The notification process's pid in these tests.
+const NC: u32 = 55;
+
+/// A banner at layer 21 over the start of [`PATH`] (desktop point (105, 105)).
+fn banner(pid: u32, layer: i64) -> WindowRecord {
+    win(37, pid, layer, (90.0, 90.0, 300.0, 80.0))
+}
+
+/// Executables by pid; an unlisted pid fails the lookup.
+struct Executables(HashMap<u32, &'static str>);
+
+impl WindowLister for Executables {
+    fn on_screen(&self) -> Result<Vec<WindowRecord>, String> {
+        Err("not used".into())
+    }
+
+    fn executable(&self, pid: u32) -> Result<String, String> {
+        self.0
+            .get(&pid)
+            .map(|p| (*p).to_owned())
+            .ok_or_else(|| format!("pid {pid}: no executable"))
+    }
+}
+
+/// #11813: a banner cover refuses with its own code and an operator message;
+/// a banner plus an app window is an ordinary cover; a banner off the path
+/// does not refuse; without a classifier the banner is an ordinary cover.
+#[test]
+fn notification_cover_refuses_with_its_own_code() {
+    let (code, detail) = refused(&[banner(NC, 21), granted()]);
+    assert_eq!(code, NOTIFICATION);
+    for part in [
+        "window 37",
+        "pid 55",
+        "layer 21",
+        "an operator must dismiss",
+    ] {
+        assert!(detail.contains(part), "{part}: {detail}");
+    }
+    assert!(
+        !detail.contains("focus the granted window first"),
+        "{detail}"
+    );
+    // Another app's window also covers: focusing can help, so it is named.
+    let app = win(9, 7, 0, (140.0, 100.0, 20.0, 10.0));
+    let (code, detail) = refused(&[banner(NC, 21), app, granted()]);
+    assert_eq!(code, REFUSAL);
+    assert!(detail.contains("window 9 of pid 7"), "{detail}");
+    // Off the path: the drag is admitted as before.
+    let aside = win(37, NC, 21, (600.0, 0.0, 300.0, 80.0));
+    assert!(on_top_with(&[aside, granted()], PID, WID, FRAME, &PATH, &is_nc).is_ok());
+    // `on_top` names no notification: the #11756 refusal stands.
+    assert_eq!(code_of(&[banner(NC, 21), granted()]), Some(REFUSAL));
+}
+
+fn code_of(windows: &[WindowRecord]) -> Option<&'static str> {
+    code(windows, FRAME, &PATH)
+}
+
+/// Windows of pid [`NC`] are the notifications.
+fn is_nc(w: &WindowRecord) -> bool {
+    w.pid == NC
+}
+
+/// The refusal of a drag along [`PATH`] over `list`, [`is_nc`] naming notifications.
+fn refused(list: &[WindowRecord]) -> (&'static str, String) {
+    on_top_with(list, PID, WID, FRAME, &PATH, &is_nc).expect_err("covered")
+}
+
+/// #11813: only a raised window of the process running the system
+/// executable is a notification; a lookalike path, a failed lookup or a
+/// layer-0 window of that process is not.
+#[test]
+fn notification_needs_the_system_executable_and_a_raised_layer() {
+    let lister = Executables(HashMap::from([
+        (NC, NOTIFICATION_CENTER),
+        (
+            66,
+            "/Applications/NotificationCenter.app/Contents/MacOS/NotificationCenter",
+        ),
+        (
+            67,
+            "/private/tmp/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter",
+        ),
+    ]));
+    assert!(is_notification(&lister, &banner(NC, 21)));
+    assert!(is_notification(&lister, &banner(NC, 25)));
+    for (label, w) in [
+        ("lookalike path", banner(66, 21)),
+        ("system path under another root", banner(67, 21)),
+        ("lookup fails", banner(68, 21)),
+        ("normal layer", banner(NC, 0)),
+        ("below normal", banner(NC, -1)),
+    ] {
+        assert!(!is_notification(&lister, &w), "{label}");
+    }
+}
+
+/// #11813: the system lister reads a real executable path from the kernel
+/// (this test's own binary) and fails closed for a pid out of range.
+#[test]
+fn system_lister_reads_the_executable_of_a_pid() {
+    let read = SystemWindowLister.executable(std::process::id());
+    if cfg!(target_os = "macos") {
+        let path = read.expect("own executable");
+        let own = std::env::current_exe().expect("current exe");
+        assert_eq!(
+            std::fs::canonicalize(&path).expect("canonical path"),
+            std::fs::canonicalize(own).expect("canonical exe"),
+        );
+    } else {
+        assert!(read.is_err(), "off macOS every lookup fails");
+    }
+    assert!(SystemWindowLister.executable(u32::MAX).is_err());
 }

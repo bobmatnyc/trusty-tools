@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trusty_common::uds::UdsSecurityError;
 
-use crate::ask::{AskKind, FilesSession, ThreadRef};
+use crate::ask::{AskKind, AskOrigin, ClientSurface, FilesSession, ThreadRef};
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
 pub use client::{DaemonLauncher, START_BUDGET, ask_at, ask_instance, post_to_thread};
@@ -142,6 +142,27 @@ pub struct AskRequest {
     /// `tests::an_invalid_files_session_is_refused_and_saves_nothing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_session: Option<FilesSession>,
+    /// #12453: the window-thread key of a plain ask; absent is the
+    /// instance's one plain-ask thread, and is omitted from the wire. Any
+    /// protocol version carries it; an older daemon ignores it.
+    /// Test: `tests::a_thread_key_in_the_request_reaches_the_engine`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_key: Option<String>,
+    /// #12453: the entry point that sent the ask. Only [`AskOrigin::Cli`] is
+    /// an owner channel; absent (an older client, the console) and any value
+    /// this build does not know are not, so their turns can neither propose
+    /// nor grant a write action. Any protocol version carries it; an older
+    /// daemon ignores it.
+    /// Test: `tests::origin_tests::a_yes_with_no_origin_or_an_unknown_origin_never_grants`,
+    /// `tests::origin_tests::the_origin_travels_on_the_wire_and_an_unknown_one_still_parses`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<AskOrigin>,
+    /// #12945: the UI family the client reports; display only, printed by
+    /// `about_me` and read by no gate. Absent is omitted from the wire; a
+    /// value this build does not know parses as [`ClientSurface::Unknown`].
+    /// Test: `tests::a_request_without_a_client_surface_parses_and_an_unknown_one_is_unknown`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_surface: Option<ClientSurface>,
 }
 
 /// The daemon's one reply on a connection.

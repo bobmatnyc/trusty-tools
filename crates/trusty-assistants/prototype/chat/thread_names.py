@@ -4,8 +4,10 @@ Why: a thread names itself from the model's own reply, with no second model
 call. The console ask takes one question string and answers one final text,
 so the request rides on the question and the name rides on the answer's last
 line; the server strips that line before anything is shown.
-What: ``ask_text`` appends ``NAME_REQUEST`` to the owner's question;
-``strip_request`` takes it off again (the console logs the question as sent).
+What: ``ask_text`` appends the ``ta-request`` format note
+(``owner_requests.FORMAT_NOTE``, #12453 Part F) and then ``NAME_REQUEST`` to
+the owner's question; ``strip_request`` takes both off again (the console
+logs the question as sent).
 ``split_name`` removes every ``thread-name:`` line from a whole answer and
 returns the last name; the line may carry a list or quote marker and
 markdown emphasis or code marks (``**thread-name:** X``), in any case. ``NameFilter`` does the same on a stream: it holds
@@ -22,6 +24,8 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+import owner_requests
+
 TAG = "thread-name:"
 NAME_REQUEST = (
     "\n\n(Thread naming, not part of the question: end your reply with one last line of the form "
@@ -37,13 +41,24 @@ _LEAD = " \t->+*_`"  # characters a name line may open with
 
 
 def ask_text(question: str) -> str:
-    """The question the console gets: the owner's text plus the naming request."""
-    return question + NAME_REQUEST
+    """The question the console gets: the owner's text, the request-format note, then the naming request.
+
+    Why: every chat ask goes through here, so one place fixes the order; the
+    naming request stays last because the name line ends the reply, after any
+    ``ta-request`` fence (#12453 Part F).
+    What: ``question + owner_requests.FORMAT_NOTE + NAME_REQUEST``; nothing of
+    either addition is stored or shown (``strip_request``).
+    Test: ``test_request_note.NoteSendTests``.
+    """
+    return question + owner_requests.FORMAT_NOTE + NAME_REQUEST  # #12453: the request note rides on every ask
 
 
 def strip_request(question: str) -> str:
-    """The owner's text of a logged question, without the naming request."""
-    return question[: -len(NAME_REQUEST)] if question.endswith(NAME_REQUEST) else question
+    """The owner's text of a logged question, without the naming request or the request note."""
+    if question.endswith(NAME_REQUEST):
+        question = question[: -len(NAME_REQUEST)]
+    note = owner_requests.FORMAT_NOTE  # #12453: a question logged before Part F carries no note
+    return question[: -len(note)] if question.endswith(note) else question
 
 
 def clean_name(raw: str) -> Optional[str]:

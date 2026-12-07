@@ -5,8 +5,9 @@ Architect GO 2026-12-03). The console already fronts each instance's ask
 daemon, so the prototype talks to the console and never to a provider.
 What: ``ConsoleBackend.list_ids`` reads ``GET /api/console/assistants`` (the
 instances the console serves); ``ask`` makes one
-``POST /api/console/assistants/<id>/ask`` with ``{"question": ...,
-"thread_id"?: ...}`` and the console's own ``Origin``; ``turns`` reads
+``POST /api/console/assistants/<id>/ask`` with ``{"question": ...}`` (plus
+``"thread_key"`` when the window has a thread id, #12453) and the
+console's own ``Origin``; ``turns`` reads
 ``GET /api/console/assistants/<id>/turns``. The id defaults to ``uat``.
 #12453 I7: an ask made with a ``key`` (the chat turn id) can be stopped from
 another thread with ``cancel(key)``: its socket is shut down, the console
@@ -37,6 +38,8 @@ ASK_TIMEOUT = 180.0  # uat's own ask timeout is 120 s; the console adds a little
 TURNS_TIMEOUT = 10.0
 MAX_REPLY_BYTES = 1024 * 1024
 INSTANCE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# #12453: the console's thread_key rule; ASCII only, matched with fullmatch (``$`` accepts a trailing newline).
+THREAD_KEY_RE = re.compile(r"[A-Za-z0-9_-]{1,64}", re.ASCII)
 
 
 class BackendError(Exception):
@@ -81,6 +84,17 @@ def check_instance(instance: str) -> str:
     return instance
 
 
+def check_thread_key(thread_key: object) -> str:
+    """Return ``thread_key`` if the console accepts it, else ``BackendError`` (#12453).
+
+    The console answers HTTP 400 ``bad_thread_key`` to anything but 1 to 64 characters
+    of ``[A-Za-z0-9_-]``; refusing it here means the ask is never sent without the key.
+    """
+    if not isinstance(thread_key, str) or not THREAD_KEY_RE.fullmatch(thread_key):
+        raise BackendError(f"bad thread_key {thread_key!r}: expected 1-64 characters of [A-Za-z0-9_-]")
+    return thread_key
+
+
 def check_port(port: object) -> int:
     """Return ``port`` as an int in 1..65535, else ``ValueError``."""
     value = int(str(port), 10)
@@ -90,7 +104,7 @@ def check_port(port: object) -> int:
 
 
 class ConsoleBackend:
-    """The console's assistants routes (list, ask, turns, handoffs).
+    """The console's assistants routes (list, ask, turns, handoffs, plans).
 
     Why: the host is fixed to ``127.0.0.1``; ``port`` (``--console-port``,
     default 17954) picks which loopback console, so a Mac can run a second one.
@@ -203,20 +217,23 @@ class ConsoleBackend:
         return out
 
     def ask(self, question: str, instance: str = INSTANCE, key: Optional[str] = None,
-            thread: Optional[str] = None) -> Answer:
+            thread_key: Optional[str] = None, thread: Optional[str] = None) -> str:
         """One question to ``instance``; the final answer text, or ``BackendError``.
 
         With ``key``, ``cancel(key)`` from another thread stops it: ``Cancelled`` (#12453 I7).
-        #12832 Dc4: with ``thread``, the body carries it as ``thread_id``, so
-        the ask saves its files into that thread's folder; the answer's
-        ``files`` names them.
-        Test: ``test_threads.AskFilesTests``.
+        Why: the console keeps one ask thread per instance unless the ask names one (#12453).
+        What: ``thread_key`` (the window's thread id, not the cancel ``key``) goes in the body as
+        ``thread_key``; None leaves the body ``{"question"}``. An id the console would refuse
+        (``THREAD_KEY_RE``) raises ``BackendError`` before any request, never an ask on the instance thread.
+        Test: ``test_thread_key.py``.
         """
         path = f"/api/console/assistants/{check_instance(instance)}/ask"
-        sent: dict[str, Any] = {"question": question}
+        payload: dict[str, Any] = {"question": question}
+        if thread_key is not None:  # #12453: the console routes the ask to this thread
+            payload["thread_key"] = check_thread_key(thread_key)
         if thread is not None:
-            sent["thread_id"] = thread
-        body = self._call("POST", path, sent, ASK_TIMEOUT, key)
+            payload["thread_id"] = thread
+        body = self._call("POST", path, payload, ASK_TIMEOUT, key)
         answer = body.get("answer")
         files = body.get("files", [])
         if "error" in body or not isinstance(answer, str) or not answer.strip():
@@ -246,6 +263,14 @@ class ConsoleBackend:
         ``drawer_routes.tasks_state`` checks its shape; a non-2xx answer raises ``BackendError``.
         """
         path = f"/api/console/assistants/{check_instance(instance)}/handoffs"
+        return self._call("GET", path, None, TURNS_TIMEOUT)
+
+    def plans(self, instance: str = INSTANCE) -> dict[str, Any]:
+        """The console's plan list body for ``instance``, unvalidated (#12865).
+
+        ``drawer_routes.plans_state`` checks its shape; a non-2xx answer raises ``BackendError``.
+        """
+        path = f"/api/console/assistants/{check_instance(instance)}/plans"
         return self._call("GET", path, None, TURNS_TIMEOUT)
 
 def _failure_text(method: str, path: str, status: int, parsed: Any, raw: bytes) -> str:

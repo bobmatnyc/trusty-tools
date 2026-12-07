@@ -54,6 +54,25 @@ pub fn resolve_project_root(start: &Path) -> PathBuf {
     find_git_root(start).unwrap_or_else(|| start.to_path_buf())
 }
 
+/// Should the trusty-search index for `project_root` carry no vector lane?
+///
+/// Why (#12813): tm registers a git worktree's index BM25+KG-only, because a
+/// worktree differs from its base checkout by a small diff and the base
+/// checkout owns the embedding lane (#5060). trusty-code registered the same
+/// root with the vector lane on, and the daemon's create is find-or-create, so
+/// whichever registered first decided. One rule here, applied by the shared
+/// registration path, makes the setting independent of order.
+/// What: `true` when the git root of `project_root` ([`resolve_project_root`])
+/// has a `.git` FILE, which is how a linked worktree points at its main
+/// repository; a clone's `.git` is a directory. A submodule also has a `.git`
+/// file and is treated the same. Resolving first means a subdirectory of a
+/// worktree answers like the worktree root its index is keyed to.
+/// Test: `index_skips_vector_for_a_worktree_and_its_subdirectory`,
+/// `index_skips_vector_is_false_for_a_clone_and_a_plain_directory`.
+pub fn index_skips_vector(project_root: &Path) -> bool {
+    resolve_project_root(project_root).join(".git").is_file()
+}
+
 /// Walk up from `start` to the nearest `.git` root, returning `None` when no
 /// enclosing git repository exists.
 ///
@@ -336,6 +355,32 @@ mod tests {
         let p = std::env::temp_dir().join(format!("trusty-index-id-{tag}-{pid}-{nanos}"));
         let _ = fs::remove_dir_all(&p);
         p
+    }
+
+    /// #12813: a worktree root and a directory under it skip the vector lane.
+    #[test]
+    fn index_skips_vector_for_a_worktree_and_its_subdirectory() {
+        let wt = scratch_dir("12813-wt");
+        fs::create_dir_all(wt.join("src")).unwrap();
+        fs::write(wt.join(".git"), "gitdir: /x/.git/worktrees/wt\n").unwrap();
+        let (root, sub) = (index_skips_vector(&wt), index_skips_vector(&wt.join("src")));
+        let _ = fs::remove_dir_all(&wt);
+        assert!(root, "a worktree root is BM25+KG-only");
+        assert!(sub, "a subdirectory answers like its worktree root");
+    }
+
+    /// #12813: a clone (`.git` directory) and a non-git directory keep vectors.
+    #[test]
+    fn index_skips_vector_is_false_for_a_clone_and_a_plain_directory() {
+        let clone = scratch_dir("12813-clone");
+        fs::create_dir_all(clone.join(".git")).unwrap();
+        let plain = scratch_dir("12813-plain");
+        fs::create_dir_all(&plain).unwrap();
+        let (c, p) = (index_skips_vector(&clone), index_skips_vector(&plain));
+        let _ = fs::remove_dir_all(&clone);
+        let _ = fs::remove_dir_all(&plain);
+        assert!(!c, "a clone keeps its vector lane");
+        assert!(!p, "a plain directory keeps its vector lane");
     }
 
     #[test]

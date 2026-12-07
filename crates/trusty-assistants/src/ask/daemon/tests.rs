@@ -18,10 +18,15 @@ use tokio::task::JoinHandle;
 
 use super::client::{ask_home_in, parse_reply};
 use super::*;
+use crate::ask::AskOrigin::{Cli, Mcp};
 use crate::ask::tests::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::{AskEngine, AskKind, OKG_SEARCH_TOOL_NAME, SharedMcp, TurnLog};
 use trusty_code::llm::{ChatRequest, ChatResponse, InferenceAdapter, InferenceError};
 use trusty_code::task::mock_llm::{WAIT_ECHO_ANSWER, WAIT_SLICE, WAIT_SLICES, WaitEchoLlmClient};
+
+// #12453: only an owner channel's yes grants a pending write action.
+#[path = "origin_tests.rs"]
+mod origin_tests;
 
 /// A short directory under `/tmp`, so socket paths fit `sun_path` on macOS.
 fn short_dir() -> tempfile::TempDir {
@@ -876,7 +881,7 @@ async fn a_daemon_that_dies_at_start_names_its_log() {
     let dir = short_dir();
     let launcher =
         DaemonLauncher::program("/bin/sh").with_args(["-c", "echo daemon-boom >&2; exit 3"]);
-    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, None, &launcher)
+    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, None, Cli, &launcher)
         .await
         .unwrap_err();
     let log = instance_log_in(dir.path(), home.id());
@@ -895,7 +900,7 @@ async fn a_daemon_that_never_gets_ready_is_stopped() {
     let launcher = DaemonLauncher::program("/bin/sh")
         .with_args(["-c", "exec sleep 30"])
         .with_budget(Duration::from_millis(300));
-    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, None, &launcher)
+    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, None, Cli, &launcher)
         .await
         .unwrap_err();
     assert!(matches!(err, AskDaemonError::StartTimeout { .. }), "{err}");
@@ -904,10 +909,14 @@ async fn a_daemon_that_never_gets_ready_is_stopped() {
 
 #[test]
 fn a_request_without_a_usage_log_is_unchanged_on_the_wire() {
-    // #12518: option off, the client sends the pre-#12518 request bytes.
+    // #12518: option off, the client sends the pre-#12518 request bytes
+    // plus, since #12453, the `ta ask` origin.
     assert_eq!(
         super::client::request_line("hi", None, AskKind::Ask).unwrap(),
-        ("{\"protocol\":1,\"question\":\"hi\"}\n".to_string(), 1)
+        (
+            "{\"protocol\":1,\"question\":\"hi\",\"origin\":\"cli\"}\n".to_string(),
+            1
+        )
     );
     let (with, _) =
         super::client::request_line("hi", Some(PathBuf::from("/tmp/u.jsonl")), AskKind::Ask)
@@ -966,6 +975,36 @@ async fn a_usage_log_in_the_request_reaches_the_daemons_engine() {
     );
     assert_eq!(lines[0]["request_index"], 0);
     assert_eq!(lines[0]["cache_read_tokens"], 0);
+}
+
+#[tokio::test]
+async fn a_thread_key_in_the_request_reaches_the_engine() {
+    // #12453: the window's key is logged with its turn; a bad key is refused
+    // before the model runs and logs nothing.
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text("one")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    let keyed = json!({"protocol": 1, "question": "First", "thread_key": "win-1"});
+    assert_eq!(
+        raw_ask(&socket, &format!("{keyed}\n")).await["answer"],
+        "one"
+    );
+    let bad = json!({"protocol": 1, "question": "Second", "thread_key": "../x"});
+    let reply = raw_ask(&socket, &format!("{bad}\n")).await;
+    assert_eq!(reply["outcome"], "error", "{reply}");
+    running.finish().await;
+    let turns = TurnLog::for_home(&home).read().unwrap();
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert_eq!(turns[0].thread_key.as_deref(), Some("win-1"));
 }
 
 #[test]
@@ -1056,9 +1095,14 @@ async fn a_request_without_a_thread_behaves_as_before() {
     .await;
 
     let (line, sent) = super::client::request_line("First", None, AskKind::Ask).unwrap();
+    // #12453: today's bytes plus the `ta ask` origin, which every request
+    // from this client now names.
     assert_eq!(
         (line.as_str(), sent),
-        ("{\"protocol\":1,\"question\":\"First\"}\n", 1)
+        (
+            "{\"protocol\":1,\"question\":\"First\",\"origin\":\"cli\"}\n",
+            1
+        )
     );
     let reply = raw_ask(&socket, &line).await;
     let mut keys: Vec<&str> = reply
@@ -1110,7 +1154,8 @@ async fn a_thread_request_goes_at_version_3_and_writes_only_its_thread() {
         key: "d-9".into(),
     };
     let (line, sent) =
-        super::client::thread_request_line("Decide.", None, AskKind::Ask, Some(&thread)).unwrap();
+        super::client::thread_request_line("Decide.", None, AskKind::Ask, Some(&thread), Some(Mcp))
+            .unwrap();
     let value: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(sent, THREAD_PROTOCOL_VERSION);
     assert_eq!(value["protocol"], 3, "{line}");
@@ -1484,4 +1529,87 @@ async fn a_hang_up_mid_tool_call_replaces_the_shared_mcp_set() {
 
     let summary = running.finish().await;
     assert_eq!((summary.abandoned, summary.answered), (1, 1), "{summary:?}");
+}
+
+/// #12945: a request without `client_surface` parses as before and keeps its
+/// bytes; a value this build does not know parses as `Unknown`.
+#[test]
+fn a_request_without_a_client_surface_parses_and_an_unknown_one_is_unknown() {
+    use crate::ask::ClientSurface;
+    let old: AskRequest = serde_json::from_str(r#"{"protocol":1,"question":"hi"}"#).unwrap();
+    assert_eq!(old.client_surface, None);
+    assert_eq!(
+        serde_json::to_string(&old).unwrap(),
+        r#"{"protocol":1,"question":"hi"}"#
+    );
+    for (wire, parsed) in [
+        ("ipad", ClientSurface::Ipad),
+        ("tui", ClientSurface::Tui),
+        ("foreign-client-secret", ClientSurface::Unknown),
+    ] {
+        let line = json!({"protocol": 1, "question": "hi", "client_surface": wire});
+        let request: AskRequest = serde_json::from_value(line).unwrap();
+        assert_eq!(request.client_surface, Some(parsed), "{wire}");
+    }
+}
+
+/// #12945: `about_me` prints each request's own surface, `unknown` for an
+/// absent or unrecognized one, and never the caller's text; the surface
+/// reaches no model message.
+#[tokio::test]
+async fn about_me_reports_each_requests_surface_and_never_the_callers_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let cases = [
+        (Some("ipad"), "ipad", "client_reported"),
+        (Some("tui"), "tui", "client_reported"),
+        (None, "unknown", "absent"),
+        (Some("foreign-client-secret"), "unknown", "unrecognized"),
+    ];
+    let replies = cases
+        .iter()
+        .flat_map(|_| [tool_call("about_me", json!({})), text("done")])
+        .collect();
+    let llm = Arc::new(Scripted::new(replies));
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    for (index, (surface, expected, source)) in cases.into_iter().enumerate() {
+        let question = "How am I connecting?";
+        let mut wire = json!({"protocol": 1, "question": question, "thread_key": "testchat"});
+        if let Some(surface) = surface {
+            wire["client_surface"] = json!(surface);
+        }
+        let reply = raw_ask(&socket, &format!("{wire}\n")).await;
+        assert_eq!(reply["answer"], "done", "{reply}");
+        let requests = llm.requests();
+        let first = &requests[2 * index];
+        let offered = first.tools.as_ref().expect("tools");
+        assert!(offered.iter().any(|t| t.function.name == "about_me"));
+        assert!(!first.messages.iter().any(|m| {
+            let content = m.content.as_deref().unwrap_or("");
+            content.contains("client_surface") || content.contains("foreign-client-secret")
+        }));
+        let called = &requests[2 * index + 1];
+        let result = called.messages.iter().find(|m| m.role == "tool").unwrap();
+        let payload: Value = serde_json::from_str(result.content.as_deref().unwrap()).unwrap();
+        let turn = &payload["turn"];
+        assert_eq!(turn["client_surface"], expected, "{payload}");
+        assert_eq!(turn["client_surface_source"], source, "{payload}");
+        // No origin was sent; the origin is its own field, never the surface.
+        assert_eq!(turn["origin"], "none");
+        assert_eq!(turn["assistant"], "izzie");
+        assert_eq!(turn["request_kind"], "ask");
+        assert_eq!(payload["model"]["model"], first.model);
+        let thread = turn["thread_id"].as_str().unwrap();
+        assert!(thread.ends_with(":testchat"), "{thread}");
+        assert!(!payload.to_string().contains("foreign-client-secret"));
+    }
+    running.finish().await;
 }

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::writing_unit_tests::registry;
-use super::{Scripted, empty_servers, instance, text, tool_call, tool_names};
+use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
 use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
 use crate::ask::okg_search::OKG_SEARCH_TOOL_NAME;
 use crate::ask::save_markdown::{
@@ -211,7 +211,8 @@ fn the_filter_admits_save_markdown_and_no_other_write() {
         .chain(others.iter().map(|(n, _)| *n))
         .map(str::to_string)
         .collect();
-    let (view, excluded) = read_only_view(&scratch, &loaded);
+    let (view, excluded) =
+        read_only_view(&scratch, &loaded, &unbound(), "izzie", Ok("izzie".into()));
     assert_eq!(tool_names(&view), [SAVE_MARKDOWN_TOOL_NAME]);
     let reasons: Vec<(&str, &str)> = excluded
         .iter()
@@ -615,4 +616,27 @@ fn a_files_session_is_a_ui_thread_id_or_refused() {
         serde_json::to_value(&ok).unwrap(),
         json!("thr_0123456789abcdef")
     );
+}
+
+/// Why: #12832 D1 — after a `save_markdown` call that saved nothing, the
+/// reply carries one notice, and it never says the assistant has no save
+/// tool; a turn that never called `save_markdown` keeps the #12841 check.
+#[test]
+fn a_failed_save_shows_one_notice_that_never_denies_the_tool() {
+    use crate::ask::artifact_claims::{CANNOT_SAVE, checked};
+    use crate::ask::turn_settle::settle_saves;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let answer = "I saved the draft to draft.md.\n\nI created the review canvas.";
+    let mut failed = saved("draft.md", "/p/draft.md");
+    failed.ok = false;
+    let out = settle_saves(answer, &home, &[failed]);
+    assert_eq!(out.matches(NO_FILE).count(), 1, "{out}");
+    assert!(!out.contains(CANNOT_SAVE), "{out}");
+    assert!(!out.contains("I created"), "{out}");
+    // Not called: exactly the #12841 check, with its own notice.
+    let out = settle_saves(answer, &home, &[]);
+    assert_eq!(out, checked(answer, &home, &[]));
+    assert!(out.contains(CANNOT_SAVE), "{out}");
+    assert!(!out.contains(NO_FILE), "{out}");
 }

@@ -139,6 +139,38 @@ pub(crate) fn resolve_credential(
         .map_err(|e| ChannelError::Credential(e.to_string()))
 }
 
+/// Whether the credential `reference` names is stored on this host. The value
+/// never leaves this function.
+///
+/// Why (#12453 M25): where the authority reports a store failure as an error,
+/// the account view and account resolution must not read it as "the owner
+/// has not signed this account in". [`resolve_credential`] flattens every
+/// error into one string.
+/// What: confines the reference as [`validate_credential_ref`] does, then asks
+/// the same authority. A resolved value is dropped at once and answers
+/// `Ok(true)`; `Missing` is `Ok(false)`; any other authority error is an `Err`.
+/// An unreadable keystore is not an `Err`: `KeyStore::get` returns an
+/// `Option`, so the authority reports that keystore as `Missing`, and this
+/// function answers `Ok(false)`.
+/// Test: `credential_presence_tells_missing_from_present`,
+/// `the_host_probe_never_reads_a_failed_store_as_signed_in`.
+pub(crate) fn credential_present(
+    reference: &str,
+    allowed: &[&'static str],
+    env_prefix: &str,
+) -> Result<bool, ChannelError> {
+    validate_credential_ref(reference, allowed, env_prefix)?;
+    let parsed = CredentialRef::parse(reference).map_err(|e| {
+        ChannelError::Credential(format!("reference is not a credential name: {e}"))
+    })?;
+    match trusty_common::credentials::authority::resolve(&parsed, &principal(), &Scope::write()) {
+        Ok(_value) => Ok(true),
+        // #12453: an unreadable keystore lands here too; see the rustdoc.
+        Err(trusty_common::credentials::CredentialError::Missing { .. }) => Ok(false),
+        Err(e) => Err(ChannelError::Credential(e.to_string())),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_env {
     //! Save-and-restore guard for a credential environment variable.

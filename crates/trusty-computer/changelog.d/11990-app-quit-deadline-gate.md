@@ -1,0 +1,2 @@
+Fixed
+- `SystemQuitter::quit_when` takes a gate on the quit deadline; `quit` passes an open gate, so a real quit still times out after `TIMEOUT`. `system_quitter_timeout_after_check_is_pending` holds the deadline until its fake `osascript` has written the bundle-id mark, and the exit cases of `system_quitter_timeout_before_check_is_an_error` wait for the exit, so neither test depends on how fast the host schedules the script (#11990).

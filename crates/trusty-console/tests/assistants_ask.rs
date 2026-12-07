@@ -268,6 +268,79 @@ async fn ask_with_a_bad_thread_id_is_400_before_the_daemon() {
     );
 }
 
+/// #12453: the window-thread key reaches the daemon request as is.
+#[tokio::test]
+async fn ask_forwards_the_window_thread_key() {
+    let fx = Fixture::new(&["izzie"]);
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, answer("ok"));
+    let body = json!({ "question": "yes", "thread_key": "win-1" }).to_string();
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let seen = daemon.await.expect("daemon task");
+    assert_eq!(
+        seen.request,
+        json!({ "protocol": 1, "question": "yes", "thread_key": "win-1" })
+    );
+}
+
+/// #12945: the reported surface goes as its own field, apart from the
+/// question, and confers no owner origin.
+#[tokio::test]
+async fn ask_forwards_client_surface_as_metadata() {
+    let fx = Fixture::new(&["izzie"]);
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, answer("ok"));
+    let body = json!({ "question": "which client?", "client_surface": "tui" }).to_string();
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        daemon.await.expect("daemon task").request,
+        json!({ "protocol": 1, "question": "which client?", "client_surface": "tui" })
+    );
+}
+
+/// #12945: an oversized or non-token surface is refused with `400` before any
+/// dial, so no daemon request carries the caller's text. The fake daemon
+/// serves one connection: the first it sees is the later valid ask.
+#[tokio::test]
+async fn ask_with_a_bad_client_surface_is_400_and_never_dials() {
+    const MARKER: &str = "marker-12945";
+    let fx = Fixture::new(&["izzie"]);
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, answer("ok"));
+    // Oversized but otherwise a valid token: only the length arm refuses it.
+    let oversized = format!("{}{MARKER}", "x".repeat(32));
+    for surface in [
+        oversized.as_str(),
+        "",
+        "IPAD-marker-12945",
+        "ipad; marker-12945",
+        "ipad\nmarker-12945",
+        "\u{e9}marker-12945",
+    ] {
+        let body = json!({ "question": "which client?", "client_surface": surface }).to_string();
+        let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{surface:?}: {got}");
+        assert!(got.to_string().contains("client_surface"), "{got}");
+    }
+    let body = json!({ "question": "which client?", "client_surface": "ipad" }).to_string();
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let seen = daemon.await.expect("daemon task").request;
+    assert_eq!(seen["client_surface"], "ipad", "{seen}");
+    assert!(!seen.to_string().to_lowercase().contains(MARKER), "{seen}");
+}
+
+/// #12453: a malformed window-thread key is refused before any dial.
+#[tokio::test]
+async fn ask_with_a_bad_thread_key_is_400() {
+    let fx = Fixture::new(&["izzie"]);
+    let long = "k".repeat(65);
+    for key in ["", "../x", "a b", long.as_str()] {
+        let body = json!({ "question": "yes", "thread_key": key }).to_string();
+        let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{key:?}: {got}");
+    }
+}
+
 #[tokio::test]
 async fn ask_with_a_daemon_error_is_502_with_its_kind() {
     let fx = Fixture::new(&["izzie"]);

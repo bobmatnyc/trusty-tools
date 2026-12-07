@@ -141,6 +141,7 @@ pub struct Answered {
 /// plus the exchange by `limits.ask_timeout`. The write half stays open until
 /// the reply line is read. With `files_session` the request goes at
 /// protocol 4 and the ask's saves land in that thread's store (#12832 Dc4).
+/// `thread_key` (#12453) goes as the request's `thread_key`.
 ///
 /// # Errors
 ///
@@ -151,6 +152,21 @@ pub async fn ask_socket(
     socket: &Path,
     question: &str,
     files_session: Option<&FilesSession>,
+    thread_key: Option<&str>,
+    limits: AskLimits,
+) -> Result<Answered, AskFailure> {
+    ask_socket_with_surface(socket, question, files_session, thread_key, None, limits).await
+}
+
+/// [`ask_socket`] with the client's reported surface (#12945), sent as the
+/// request's `client_surface`; the caller has checked it.
+/// Test: `ask_forwards_client_surface_as_metadata` (`tests/assistants_ask.rs`).
+pub(crate) async fn ask_socket_with_surface(
+    socket: &Path,
+    question: &str,
+    files_session: Option<&FilesSession>,
+    thread_key: Option<&str>,
+    client_surface: Option<&str>,
     limits: AskLimits,
 ) -> Result<Answered, AskFailure> {
     let run = async {
@@ -158,7 +174,16 @@ pub async fn ask_socket(
             Ok(connected) => connected?,
             Err(_) => return Err(AskFailure::ConnectTimeout(limits.connect_timeout)),
         };
-        exchange(stream, question, files_session, limits.max_reply_bytes).await
+        let max_reply = limits.max_reply_bytes;
+        exchange(
+            stream,
+            question,
+            files_session,
+            thread_key,
+            client_surface,
+            max_reply,
+        )
+        .await
     };
     // #11748: dropping the stream on timeout is the daemon's cancel signal.
     match tokio::time::timeout(limits.ask_timeout, run).await {
@@ -203,6 +228,8 @@ async fn exchange(
     stream: UnixStream,
     question: &str,
     files_session: Option<&FilesSession>,
+    thread_key: Option<&str>,
+    client_surface: Option<&str>,
     max_reply: usize,
 ) -> Result<Answered, AskFailure> {
     let (read, mut write) = stream.into_split();
@@ -215,6 +242,10 @@ async fn exchange(
         usage_log: None,
         kind: None,
         files_session: files_session.cloned(),
+        // #12453: any protocol version carries it; absent keeps the old bytes.
+        thread_key: thread_key.map(str::to_owned),
+        // #12945: display only; absent keeps the old bytes.
+        client_surface: client_surface.map(str::to_owned),
     };
     let mut line = serde_json::to_vec(&request).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     line.push(b'\n');

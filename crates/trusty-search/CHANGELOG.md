@@ -6,6 +6,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.2] — 2026-12-07
+
+### Breaking
+
+- trusty-search 1.2.0 ships a public-API break under the internal numbering
+  policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-search-1.2.0.txt` (Refs #8699).
+
+### Fixed
+
+- BM25 corpus truncation is no longer silent after the first index (#12809). Every warm boot, chunk-snapshot restore and rehydrate that drops chunks over `TRUSTY_BM25_CORPUS_CAP` now logs one warning per load naming the index, the cap, the total and dropped counts, and the variable to raise. The `search.query.all` fan-out reports `bm25_truncated`, `bm25_docs_dropped` and `bm25_truncated_index_ids`, as the per-index `meta` block already did. The baseline relevance test fails on a truncated corpus.
+- A cold-parked index whose restore takes longer than the 10 s lazy-load deadline no longer latches `index_restore_failed` until a restart. The query answers the retryable `index_loading`; the restore keeps running and registers the index, and the next query is served. A second query during that restore waits for it and starts no competing restore on the same corpus. A registration clears any failed mark on the id, so a later residency park no longer brings the failure back. During warm boot, a query for an index whose restore is running answers `index_loading` instead of `unknown index` (#12810).
+- A corpus left unclosed by a stop is no longer refused for as long as its repair runs. An open that has to run redb's repair after an unclean shutdown now waits for the repair instead of failing at `TRUSTY_CORPUS_OPEN_TIMEOUT_SECS`, so the index comes back when the open returns, with no daemon restart. Other opens of that corpus are refused while it runs, as before (#3659), and an open already queued behind the repair is released at its own timeout instead of waiting for the repair. A query against a cold index whose corpus open is still running answers `index_loading` without starting a restore, and the refusal logs once per index per minute instead of on every query. A timeout that fires as the open ends can no longer leave the path refused with nothing left to clear it (#12819).
+- The background re-open of quarantined indexes runs each index's attempt as its own task and waits at most 2 s for them, so a corpus repair on one index no longer delays the re-open of any other index or the next sweep. An index whose attempt is still running is skipped until it ends (#12819).
+- Two concurrent requests to a cold-parked index both succeed again. The second request waits for the first one's load and uses the same index; it no longer answers `index_loading` while the first load runs. A restore past its deadline still answers `index_loading`, and an index in neither store whose warm-boot restore is running still answers `index_loading` instead of `unknown index` (#12827).
+
+### Changed
+
+- The Large memory tier (32–63 GB RAM) now defaults the BM25 keyword corpus cap to 400,000 chunks, up from 200,000 (#12844). An index of up to 400,000 chunks now keeps every chunk in the lexical lane instead of truncating at 200,000. Only Large-tier hosts change; the Degraded, Medium and XLarge defaults are unchanged, and `TRUSTY_BM25_CORPUS_CAP` still overrides the tier default.
+- Memory cost: the 2026-12-05 measurement read 6.56 GB after load against 4.53 GB on a 352,284-chunk index. A second data point, `docs/trusty-search/research/bm25-memory-2026-05-28.md`, puts BM25 `doc_terms` at about 1.5–2.3 KB per chunk (35–55 MB for 23,513 chunks). A host that cannot afford the extra memory sets `TRUSTY_BM25_CORPUS_CAP=200000`.
+
 ## [1.2.0] — 2026-11-30
 
 ### Added

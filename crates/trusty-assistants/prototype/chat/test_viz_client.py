@@ -79,7 +79,13 @@ const walk = (n, f) => { f(n); (n.children || []).forEach((c) => walk(c, f)); };
 const thread = (aid) => byId.events.children.find((t) => t.dataset.assistant === aid);
 const figures = (aid) => { const out = []; walk(thread(aid), (n) => { if (n.tagName === "figure") out.push(n); }); return out; };
 const fire = (src, k, d) => src.l[k]({ data: JSON.stringify(d) });
-const select = async (aid) => { byId.assistant.value = aid; byId.assistant.onchange(); await tick(); };
+// #12453 (MB183c): the switch is a tab in bar 1; the dropdown's onchange is gone.
+const select = async (aid) => {
+  const tab = byId.assistant.children.find((t) => t.dataset.aid === aid);
+  if (!tab) throw new Error("no tab for " + aid);
+  byId.assistant.onclick({ target: { closest: () => tab } }); await tick();
+};
+const shown = () => ({ name: byId["ab-name"].textContent, other_hidden: !!(thread("other") || {}).hidden });
 const sendTurn = async (q) => { byId.text.value = q; byId.compose.onsubmit({ preventDefault() {} }); await tick(); return sources[sources.length - 1]; };
 const out = {};
 (async () => {
@@ -101,7 +107,9 @@ const out = {};
   byId.text.value = "";
   es = await sendTurn("a table please");
   fire(es, "chunk", { text: "Second." });
+  out.before_switch = shown();
   await select("other");
+  out.after_switch = shown();
   fire(es, "viz", { kind: "table", title: "", columns: ["c"], rows: [[EVIL]], source: "s" });
   fire(es, "done", {});
   await tick();
@@ -173,6 +181,9 @@ class VizClientTests(unittest.TestCase):
         self.assertEqual(self.got["draft"], "draft kept")
 
     def test_switch_never_shows_another_assistants_viz(self) -> None:
+        # #12453: the switch must happen, or "no figure in other" holds trivially.
+        self.assertEqual(self.got["before_switch"]["name"], "Uat")
+        self.assertEqual(self.got["after_switch"], {"name": "Other", "other_hidden": False}, "the tab switch did not switch")
         self.assertEqual(self.got["history_figures"], 3, "saved thread turns redraw their viz")
         self.assertEqual(self.got["other_figures"], 0)
         self.assertEqual(self.got["uat_figures"], 6, "history + turns 1, 2 and 3, all in uat's thread")
