@@ -259,6 +259,55 @@ fn park_verbs_wait_on_the_python_lock_file() {
     assert_eq!(run_at(&args, "", &env, epoch(&g)).code, 0);
 }
 
+/// Why: `datg.py` parses strictly: argparse refuses an extra positional with
+/// `unrecognized arguments` and exit 2 before any verb runs, so a forgotten
+/// `--id` must not archive every parked task.
+/// What: `park-archive zq-T02` on `archive-all`, `park-restore zq-T08 zq-T77`
+/// and a bare `park-restore` on `restore` each exit 2 with the argparse message
+/// and leave every file byte-identical.
+/// Test: this test.
+#[test]
+fn park_verbs_refuse_stray_positionals_and_write_nothing() {
+    // #12294: a direct test, not a golden: `gen.py` cannot record an argparse
+    // error because its `SystemExit` escapes the runner.
+    let g = golden();
+    let calls: [(&str, &[&str], &str); 3] = [
+        (
+            "archive-all",
+            &["park-archive", "zq-T02"],
+            "unrecognized arguments: zq-T02",
+        ),
+        (
+            "restore",
+            &["park-restore", "zq-T08", "zq-T77"],
+            "unrecognized arguments: zq-T77",
+        ),
+        (
+            "restore",
+            &["park-restore"],
+            "the following arguments are required: id",
+        ),
+    ];
+    for (name, verb, msg) in calls {
+        let case = g["cases"]
+            .as_array()
+            .expect("cases")
+            .iter()
+            .find(|c| c["name"] == name)
+            .expect("case");
+        let (_dir, w) = world(case);
+        let before = walk(&w);
+        let project = w.join("p").to_string_lossy().into_owned();
+        let mut args = vec!["datg", "--project", project.as_str()];
+        args.extend(verb);
+        let out = run_at(&args, "", &Env::bare(&w), epoch(&g));
+        assert_eq!(out.code, 2, "{verb:?}: {}", out.stderr);
+        assert_eq!(out.stdout, "", "{verb:?}");
+        assert!(out.stderr.contains(msg), "{verb:?}: {}", out.stderr);
+        assert_eq!(walk(&w), before, "{verb:?} changed a file");
+    }
+}
+
 /// Why: the port checks `state.json` against the schema before every write
 /// (a departure the rest of `il/` makes); the script would archive from an
 /// off-schema ledger.

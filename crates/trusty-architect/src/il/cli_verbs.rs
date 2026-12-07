@@ -60,6 +60,17 @@ fn positional(p: &super::args::Parsed, n: usize, what: &str) -> IlResult<String>
         .ok_or_else(|| IlError::Invalid(format!("the following arguments are required: {what}")))
 }
 
+/// Refuses positionals past the first `n`, as argparse's `unrecognized arguments`.
+// #12294: the park verbs parse as strictly as `datg.py`; the shared parser keeps them.
+fn at_most(p: &super::args::Parsed, n: usize) -> IlResult<()> {
+    match p.pos.get(n..) {
+        Some(extra) if !extra.is_empty() => {
+            invalid(format!("unrecognized arguments: {}", extra.join(" ")))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `none` states an empty list; otherwise each value is parsed.
 fn list(vals: &[String], parse: impl Fn(&str) -> IlResult<Json>) -> IlResult<Json> {
     if vals == ["none"] {
@@ -366,6 +377,7 @@ pub fn dispatch(cx: &mut Cx, w: &Where, verb: &str, rest: &[String]) -> IlResult
         // #12294: the park verbs of `datg.py` (`park.rs`).
         "park-archive" => {
             let p = parse_args(rest, &PARK)?;
+            at_most(&p, 0)?; // #12294: a stray `ID` (no `--id`) must not archive every task.
             let ids = p.repeated("id").unwrap_or_default();
             let msg = cx
                 .ledger(w)?
@@ -375,6 +387,7 @@ pub fn dispatch(cx: &mut Cx, w: &Where, verb: &str, rest: &[String]) -> IlResult
         "park-restore" => {
             let p = parse_args(rest, &Spec::default())?;
             let id = positional(&p, 0, "id")?;
+            at_most(&p, 1)?; // #12294: `park-restore A B` is refused, not a restore of A.
             let msg = cx.ledger(w)?.park_restore(&cx.ctx(), &id)?;
             cx.out.println(&msg);
         }
