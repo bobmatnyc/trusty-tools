@@ -2,12 +2,14 @@
 //! the argument checks, the frame and bounds helpers, the grant flag, and the
 //! broker pipeline against the fake daemon, including the delegation-authority
 //! refusal of a point outside the window as it is at event time, and the
-//! window-on-top gate of a drag (#11756).
+//! window-on-top gate of a drag (#11756), and the bounded re-check of a drag
+//! a system notification covers (#11813).
 
 mod common;
 
-use common::rig::{Rig, WINDOW, consent, grant_req, pid};
+use common::rig::{Conn, Rig, WINDOW, call, consent, grant_req, pid};
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use trusty_computer::grants::DEFAULT_TOOLS;
@@ -15,7 +17,9 @@ use trusty_computer::pointer::{
     CLICK_AT_TOOL, DRAG_TOOL, Frame, GRANT_FLAG, disabled, frame, grant_name, within,
 };
 use trusty_computer::policy::{Scope, Verdict, check_call, rule};
-use trusty_computer::window_order::{REFUSAL, UNAVAILABLE, WindowRecord};
+use trusty_computer::window_order::{
+    NOTIFICATION, NOTIFICATION_CENTER, NotificationWait, REFUSAL, UNAVAILABLE, WindowRecord,
+};
 
 fn scope() -> Scope {
     Scope {
@@ -352,4 +356,177 @@ fn frame_read_failure_refuses_the_input() {
     );
     assert_eq!(reply["code"], "window_out_of_scope", "{reply}");
     assert!(driver_calls(&rig, "click").is_empty());
+}
+
+/// The notification process's pid in the broker tests (#11813).
+const NC: u32 = 4343;
+
+/// A notification banner of `pid` at layer 21 over the drag's start point.
+fn banner(pid: u32) -> WindowRecord {
+    WindowRecord {
+        window_id: 37,
+        pid,
+        layer: 21,
+        x: 90.0,
+        y: 90.0,
+        width: 300.0,
+        height: 80.0,
+    }
+}
+
+/// A drag rig whose pid [`NC`] runs the system notification executable.
+fn banner_rig(total: Duration, poll: Duration) -> Rig {
+    let rig = pointer_rig(420.0, 252.0);
+    rig.windows.set_executable(NC, NOTIFICATION_CENTER);
+    rig.broker
+        .set_notification_wait(NotificationWait { total, poll });
+    rig
+}
+
+/// Audit lines of `tool` refused with `code`.
+fn refusals(rig: &Rig, code: &str) -> Vec<Value> {
+    rig.audit()
+        .into_iter()
+        .filter(|r| r["refused"] == code && r["tool"] == DRAG_TOOL)
+        .collect()
+}
+
+/// #11813: a banner over the path that clears while the broker waits lets
+/// the same drag request reach the driver, with no operator and no new grant;
+/// every covered read was refused and audited, and only the clear read sent it.
+#[test]
+fn notification_that_clears_lets_the_same_drag_reach_the_driver() {
+    let mut rig = banner_rig(Duration::from_secs(5), Duration::from_millis(1));
+    let covered = vec![banner(NC), granted_on_screen()];
+    rig.windows.queue(Ok(covered.clone()));
+    rig.windows.queue(Ok(covered));
+    rig.windows.set(Ok(vec![granted_on_screen()]));
+    let reply = drag(&mut rig, "d1");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(driver_calls(&rig, "drag").len(), 1);
+    assert_eq!(rig.windows.reads.load(Ordering::SeqCst), 3);
+    let waits = refusals(&rig, NOTIFICATION);
+    assert_eq!(waits.len(), 2, "{waits:?}");
+    assert_eq!(waits[1]["notification_retry"], 1);
+    let forwards: Vec<Value> = rig
+        .audit()
+        .into_iter()
+        .filter(|r| r["phase"] == "forward" && r["tool"] == DRAG_TOOL)
+        .collect();
+    assert_eq!(forwards.len(), 1);
+    assert_eq!(forwards[0]["notification_retry"], 2);
+}
+
+/// #11813: a banner that stays past the wait is refused with its own code,
+/// a message for an operator naming pid and layer, and the time waited; the
+/// driver never sees the drag. A broker that ignored notification windows
+/// would send it.
+#[test]
+fn notification_that_persists_is_refused_for_an_operator() {
+    let mut rig = banner_rig(Duration::from_millis(40), Duration::from_millis(5));
+    rig.windows.set(Ok(vec![banner(NC), granted_on_screen()]));
+    let reply = drag(&mut rig, "d1");
+    assert_eq!(reply["code"], NOTIFICATION, "{reply}");
+    let detail = reply["error"].as_str().expect("detail");
+    for part in [
+        "pid 4343",
+        "layer 21",
+        "system notification",
+        "an operator must dismiss",
+    ] {
+        assert!(detail.contains(part), "{part}: {detail}");
+    }
+    assert!(
+        !detail.contains("focus the granted window first"),
+        "{detail}"
+    );
+    assert!(reply["waited_ms"].as_u64().is_some(), "{reply}");
+    assert!(driver_calls(&rig, "drag").is_empty());
+    assert!(rig.windows.reads.load(Ordering::SeqCst) >= 2);
+    let lines = refusals(&rig, NOTIFICATION);
+    assert!(!lines.is_empty());
+    for line in &lines {
+        // Argument keys and lengths, never values.
+        assert!(line["args"]["keys"].is_array(), "{line}");
+        assert!(!line.to_string().contains("\"from_x\":5"), "{line}");
+    }
+    let forwards = rig
+        .audit()
+        .into_iter()
+        .filter(|r| r["phase"] == "forward")
+        .count();
+    assert_eq!(forwards, 0, "a covered drag is never forwarded");
+}
+
+/// #11813: only the system notification process is a banner. A raised
+/// window of another process, even one whose executable is named
+/// NotificationCenter, or whose executable cannot be read, and a layer-0
+/// window of the notification process, are ordinary covers: refused at once,
+/// one read each, no wait.
+#[test]
+fn notification_lookalike_of_another_process_is_an_ordinary_cover() {
+    let mut rig = banner_rig(Duration::from_secs(5), Duration::from_millis(1));
+    rig.windows.set_executable(
+        4444,
+        "/Applications/NotificationCenter.app/Contents/MacOS/NotificationCenter",
+    );
+    let flat = WindowRecord {
+        layer: 0,
+        ..banner(NC)
+    };
+    for (i, cover) in [banner(4444), banner(4545), flat].into_iter().enumerate() {
+        rig.windows.set(Ok(vec![cover, granted_on_screen()]));
+        let before = rig.windows.reads.load(Ordering::SeqCst);
+        let reply = drag(&mut rig, &format!("d{i}"));
+        assert_eq!(reply["code"], REFUSAL, "{i}: {reply}");
+        assert_eq!(rig.windows.reads.load(Ordering::SeqCst), before + 1, "{i}");
+    }
+    assert!(driver_calls(&rig, "drag").is_empty());
+}
+
+/// #11813: a banner clear of the drag path delays nothing.
+#[test]
+fn notification_off_the_drag_path_does_not_delay_the_drag() {
+    let mut rig = banner_rig(Duration::from_secs(5), Duration::from_millis(1));
+    let aside = WindowRecord {
+        x: 600.0,
+        y: 0.0,
+        ..banner(NC)
+    };
+    rig.windows.set(Ok(vec![aside, granted_on_screen()]));
+    let reply = drag(&mut rig, "d1");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(rig.windows.reads.load(Ordering::SeqCst), 1);
+    assert_eq!(driver_calls(&rig, "drag").len(), 1);
+}
+
+/// #11813: the wait holds no broker lock, so an operator revoke answers at
+/// once and ends the wait with the revoke's refusal; the drag is never sent.
+#[test]
+fn operator_revoke_ends_a_notification_wait() {
+    let mut rig = banner_rig(Duration::from_secs(10), Duration::from_millis(20));
+    rig.windows.set(Ok(vec![banner(NC), granted_on_screen()]));
+    // The rig's session holds the lease; drag on it from another thread.
+    let mut agent = std::mem::replace(&mut rig.conn, Conn::open(&rig.server.agent));
+    let args = json!({"pid": pid(), "window_id": WINDOW, "from_x": 5, "from_y": 6, "to_x": 50, "to_y": 60});
+    let req = call(&rig.grant.id, DRAG_TOOL, "d1", args);
+    let begun = Instant::now();
+    let dragging = std::thread::spawn(move || agent.send(&req));
+    while rig.windows.reads.load(Ordering::SeqCst) < 2 {
+        assert!(
+            begun.elapsed() < Duration::from_secs(5),
+            "the wait did not start"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let revoked = rig.op(&json!({"op": "revoke", "grant_id": rig.grant.id}));
+    assert_eq!(revoked["ok"], true, "{revoked}");
+    let reply = dragging.join().expect("drag thread");
+    assert!(
+        begun.elapsed() < Duration::from_secs(5),
+        "the wait ran to its cap"
+    );
+    assert_ne!(reply["ok"], true, "{reply}");
+    assert_ne!(reply["code"], NOTIFICATION, "{reply}");
+    assert!(driver_calls(&rig, "drag").is_empty());
 }
