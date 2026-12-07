@@ -365,7 +365,11 @@ fn hex(bytes: &[u8]) -> String {
 #[test]
 fn relay_supersession_golden_replays_against_the_port() -> R {
     let g = golden("relay_supersession")?;
-    assert_eq!(names(&g)?, SUPERSESSION_CASES, "the golden's case set changed");
+    assert_eq!(
+        names(&g)?,
+        SUPERSESSION_CASES,
+        "the golden's case set changed"
+    );
     assert_eq!(source_problems(&g), Vec::<String>::new());
     assert_eq!(
         g["source"]["scripts"]["relay_supersession.py"].as_str(),
@@ -393,8 +397,16 @@ fn relay_supersession_golden_replays_against_the_port() -> R {
         let want = case["damage"].as_array().ok_or("damage")?;
         assert_eq!(damage.len(), want.len(), "{name}: damage count {damage:?}");
         for (d, w) in damage.iter().zip(want) {
-            assert_eq!(untmp(&d.path), text(&w["path"], "path")?, "{name}: damage path");
-            assert_eq!(untmp(&d.reason), text(&w["reason"], "reason")?, "{name}: damage reason");
+            assert_eq!(
+                untmp(&d.path),
+                text(&w["path"], "path")?,
+                "{name}: damage path"
+            );
+            assert_eq!(
+                untmp(&d.reason),
+                text(&w["reason"], "reason")?,
+                "{name}: damage reason"
+            );
             let raw = d.raw.as_deref().map(hex);
             assert_eq!(raw.as_deref(), w["raw"].as_str(), "{name}: damage raw");
         }
@@ -410,10 +422,18 @@ fn relay_supersession_golden_replays_against_the_port() -> R {
         match superseded(&ctx, cite, &quotes, &items, now) {
             Ok(s) => {
                 assert_eq!(Some(s.refuse), want["refuse"].as_bool(), "{name}: refuse");
-                assert_eq!(s.message.as_deref(), want["message"].as_str(), "{name}: message");
+                assert_eq!(
+                    s.message.as_deref(),
+                    want["message"].as_str(),
+                    "{name}: message"
+                );
                 let chain: Vec<Value> = s.chain_reprs().into_iter().map(Value::String).collect();
                 assert_eq!(Some(&chain), want["chain"].as_array(), "{name}: chain");
-                assert_eq!(Some(s.located), want["located"].as_bool(), "{name}: located");
+                assert_eq!(
+                    Some(s.located),
+                    want["located"].as_bool(),
+                    "{name}: located"
+                );
                 let mut got = Vec::new();
                 for d in &damage {
                     got.push(Value::Bool(touches(d, cite, &s)?));

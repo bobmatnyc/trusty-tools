@@ -49,8 +49,7 @@ pub struct Damage {
 
 /// `json.loads(raw.decode("utf-8"))`; `Err` is `str()` of the `ValueError`.
 fn decode(raw: &[u8]) -> Result<PyValue, String> {
-    let text = std::str::from_utf8(raw)
-        .map_err(|e| decode_error(raw, &e).msg)?;
+    let text = std::str::from_utf8(raw).map_err(|e| decode_error(raw, &e).msg)?;
     loads(text).map_err(|e| e.py_str())
 }
 
