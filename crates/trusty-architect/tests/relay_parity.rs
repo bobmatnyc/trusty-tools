@@ -17,9 +17,15 @@
 //! Compared per case: stdout bytes, stderr (an exit-1 crash as its last
 //! traceback line; the temp dir as `{tmp}`), exit code, and the log file's
 //! text with `at` fixed to the golden's `at`. No `python3` is needed.
+//! #12298 (4b): the `ledger-` provenance cases give the supersession step
+//! ledgers to read, so their outcome depends on it; the temp dir in stdout
+//! and the log is `{tmp}` too. `tests/fixtures/relay_supersession/gen.py`
+//! recorded `ledger_items()`, `superseded()` and `touches()` of the frozen
+//! `relay_supersession.py` on SYNTHETIC ledgers and a store document.
 //! Test: `relay_provenance_golden_replays_against_the_port`,
 //! `relay_provenance_golden_records_its_source`,
-//! `relay_provenance_is_unreachable_from_live_entry_points`.
+//! `relay_provenance_is_unreachable_from_live_entry_points`,
+//! `relay_supersession_golden_replays_against_the_port`.
 #![cfg(unix)]
 
 mod golden_source;
@@ -28,13 +34,15 @@ use std::path::{Path, PathBuf};
 
 use golden_source::source_problems;
 use serde_json::Value;
-use trusty_architect::relay::{Context, main};
+use trusty_architect::relay::ledger::{Item, ledger_items};
+use trusty_architect::relay::supersession::{superseded, touches};
+use trusty_architect::relay::{Context, RelayError, main};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 type E = Box<dyn std::error::Error>;
 
 /// Every `relay_provenance` golden case, in `gen.py` order (#12298).
-const PROVENANCE_CASES: [&str; 76] = [
+const PROVENANCE_CASES: [&str; 93] = [
     "usage-no-args",
     "usage-help",
     "usage-wrong-verb",
@@ -111,6 +119,67 @@ const PROVENANCE_CASES: [&str; 76] = [
     "log-dir-is-a-file",
     "log-path-is-a-dir",
     "log-path-bare-name",
+    // #12298 (4b): the cases that reach the supersession step with ledgers to read.
+    "ledger-not-superseded-passes",
+    "ledger-superseded-refused",
+    "ledger-superseded-two-hops-refused",
+    "ledger-bounded-successor-flags",
+    "ledger-until-passed-refused",
+    "ledger-broken-link-refused",
+    "ledger-cycle-refused",
+    "ledger-superseded-label-relays-history",
+    "ledger-null-link-crashes",
+    "ledger-damage-off-chain-flags",
+    "ledger-damage-on-chain-refused",
+    "ledger-unreadable-schedule-refused",
+    "ledger-unreadable-schedule-located-flags",
+    "ledger-schedule-session-successor",
+    "ledger-two-labels-damage-once",
+    "ledger-refused-before-ledgers-read",
+    "ledger-no-label-no-ledger-read",
+];
+
+/// Every `relay_supersession` golden case, in `gen.py` order (#12298).
+const SUPERSESSION_CASES: [&str; 39] = [
+    "no-ledger",
+    "no-chain",
+    "one-hop",
+    "one-hop-bounded-flags",
+    "one-hop-until-passed",
+    "one-hop-until-unparsed",
+    "two-hops",
+    "two-hops-bounded-then-unbounded",
+    "two-hops-all-bounded",
+    "broken-link",
+    "broken-mid-chain",
+    "cycle",
+    "self-loop",
+    "superseded-by-null",
+    "superseded-by-number",
+    "superseded-by-list",
+    "successor-not-owner-ruling",
+    "successor-source-not-object",
+    "refusal-wins",
+    "last-id-wins",
+    "unhashable-id",
+    "other-field-of-same-turn",
+    "quote-gone-falls-back-to-cite",
+    "turn-gone-cite-text",
+    "qualified-ledger-cite",
+    "non-dashboard-cite-text",
+    "chat-cite-raises",
+    "chat-ledger-cite-raises",
+    "unreadable-schedule",
+    "unreadable-schedule-unlocated",
+    "corrupt-schedule",
+    "schedule-session-ledgers",
+    "corrupt-state-on-chain",
+    "state-not-object",
+    "state-items-not-list",
+    "state-is-a-directory",
+    "archive-lines",
+    "archive-only-no-state",
+    "default-paths",
 ];
 
 /// The frozen blobs the provenance golden must name (`git rev-parse <commit>:scripts/<name>`).
@@ -160,19 +229,54 @@ fn names(g: &Value) -> Result<Vec<String>, E> {
         .collect()
 }
 
-/// Writes the case's files and directories under `tmp`.
-fn lay_out(case: &Value, tmp: &Path) -> R {
+/// Writes the case's files (`{tmp}` in a file's text is the temp dir) and directories under `tmp`.
+fn lay_out(case: &Value, tmp: &Path, tmp_text: &str) -> R {
     for (rel, body) in case["files"].as_object().ok_or("files")? {
         let path = tmp.join(rel);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&path, text(body, "file text")?)?;
+        std::fs::write(&path, text(body, "file text")?.replace("{tmp}", tmp_text))?;
     }
     for d in case["dirs"].as_array().ok_or("dirs")? {
         std::fs::create_dir_all(tmp.join(text(d, "dir")?))?;
     }
     Ok(())
+}
+
+/// One case rebuilt in a temp dir: `checkout/scripts`, `work`, the case files, and its environment.
+struct Case {
+    _dir: tempfile::TempDir,
+    tmp: PathBuf,
+    tmp_text: String,
+    checkout: PathBuf,
+    work: PathBuf,
+    env: Vec<(String, String)>,
+}
+
+impl Case {
+    fn new(case: &Value) -> Result<Case, E> {
+        let dir = tempfile::tempdir()?;
+        let tmp: PathBuf = dir.path().to_path_buf();
+        let tmp_text = tmp.to_str().ok_or("temp path is not UTF-8")?.to_owned();
+        let checkout = tmp.join("checkout");
+        let work = tmp.join("work");
+        std::fs::create_dir_all(checkout.join("scripts"))?;
+        std::fs::create_dir_all(&work)?;
+        lay_out(case, &tmp, &tmp_text)?;
+        let mut env: Vec<(String, String)> = Vec::new();
+        for (k, v) in case["env"].as_object().ok_or("env")? {
+            env.push((k.clone(), text(v, "env value")?.replace("{tmp}", &tmp_text)));
+        }
+        Ok(Case {
+            _dir: dir,
+            tmp,
+            tmp_text,
+            checkout,
+            work,
+            env,
+        })
+    }
 }
 
 #[test]
@@ -187,18 +291,14 @@ fn relay_provenance_golden_replays_against_the_port() -> R {
     let at = text(&g["at"], "at")?;
     for case in g["cases"].as_array().ok_or("cases")? {
         let name = text(&case["name"], "name")?;
-        let dir = tempfile::tempdir()?;
-        let tmp: PathBuf = dir.path().to_path_buf();
-        let tmp_text = tmp.to_str().ok_or("temp path is not UTF-8")?.to_owned();
-        let checkout = tmp.join("checkout");
-        let work = tmp.join("work");
-        std::fs::create_dir_all(checkout.join("scripts"))?;
-        std::fs::create_dir_all(&work)?;
-        lay_out(case, &tmp)?;
-        let mut env: Vec<(String, String)> = Vec::new();
-        for (k, v) in case["env"].as_object().ok_or("env")? {
-            env.push((k.clone(), text(v, "env value")?.replace("{tmp}", &tmp_text)));
-        }
+        let Case {
+            _dir,
+            tmp,
+            tmp_text,
+            checkout,
+            work,
+            env,
+        } = Case::new(case)?;
         let args = case["args"]
             .as_array()
             .ok_or("args")?
@@ -212,7 +312,8 @@ fn relay_provenance_golden_replays_against_the_port() -> R {
             env: &env,
             at,
         });
-        let stdout = String::from_utf8(got.stdout.clone())?;
+        // #12298: a damaged ledger names its temp path in stdout, stderr and the log.
+        let stdout = String::from_utf8(got.stdout.clone())?.replace(&tmp_text, "{tmp}");
         let stderr = String::from_utf8(got.stderr.clone())?.replace(&tmp_text, "{tmp}");
         assert_eq!(
             stdout,
@@ -226,7 +327,9 @@ fn relay_provenance_golden_replays_against_the_port() -> R {
             "{name}: exit"
         );
         let log = match case["log_file"].as_str() {
-            Some(rel) => std::fs::read_to_string(tmp.join(rel)).ok(),
+            Some(rel) => std::fs::read_to_string(tmp.join(rel))
+                .ok()
+                .map(|l| l.replace(&tmp_text, "{tmp}")),
             None => None,
         };
         assert_eq!(log.as_deref(), case["log"].as_str(), "{name}: log");
@@ -244,6 +347,85 @@ fn relay_provenance_golden_records_its_source() -> R {
             Some(blob),
             "{script} is not recorded at its frozen blob"
         );
+    }
+    Ok(())
+}
+
+/// Lower-case hex of `bytes` (`bytes.hex()`).
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Why: `relay_supersession.py`'s contract is what `ledger_items()`,
+/// `superseded()` and `touches()` return; the relay check acts on each (#12298).
+/// What: per case of `tests/fixtures/relay_supersession/golden.json`, rebuilt
+/// in a temp dir: the items' JSON text, every damage record (path, reason,
+/// raw bytes as hex), then the verdict (refuse, message, sorted chain reprs,
+/// located) or the exception line, and `touches` per damage record.
+#[test]
+fn relay_supersession_golden_replays_against_the_port() -> R {
+    let g = golden("relay_supersession")?;
+    assert_eq!(names(&g)?, SUPERSESSION_CASES, "the golden's case set changed");
+    assert_eq!(source_problems(&g), Vec::<String>::new());
+    assert_eq!(
+        g["source"]["scripts"]["relay_supersession.py"].as_str(),
+        Some(PROVENANCE_BLOBS[1].1),
+        "relay_supersession.py is not recorded at its frozen blob"
+    );
+    for case in g["cases"].as_array().ok_or("cases")? {
+        let name = text(&case["name"], "name")?;
+        let c = Case::new(case)?;
+        let ctx = Context {
+            args: &[],
+            checkout: &c.checkout,
+            cwd: &c.work,
+            env: &c.env,
+            at: "",
+        };
+        let untmp = |s: &str| s.replace(&c.tmp_text, "{tmp}");
+        let (items, damage) = ledger_items(&ctx);
+        let listed: Vec<String> = items.iter().map(Item::json).collect();
+        assert_eq!(
+            untmp(&format!("[{}]", listed.join(", "))),
+            text(&case["items"], "items")?,
+            "{name}: items"
+        );
+        let want = case["damage"].as_array().ok_or("damage")?;
+        assert_eq!(damage.len(), want.len(), "{name}: damage count {damage:?}");
+        for (d, w) in damage.iter().zip(want) {
+            assert_eq!(untmp(&d.path), text(&w["path"], "path")?, "{name}: damage path");
+            assert_eq!(untmp(&d.reason), text(&w["reason"], "reason")?, "{name}: damage reason");
+            let raw = d.raw.as_deref().map(hex);
+            assert_eq!(raw.as_deref(), w["raw"].as_str(), "{name}: damage raw");
+        }
+        let cite = text(&case["cite"], "cite")?;
+        let quotes = case["quotes"]
+            .as_array()
+            .ok_or("quotes")?
+            .iter()
+            .map(|q| text(q, "quote").map(str::to_owned))
+            .collect::<Result<Vec<String>, E>>()?;
+        let now = case["now_us"].as_i64().ok_or("now_us")?;
+        let want = &case["superseded"];
+        match superseded(&ctx, cite, &quotes, &items, now) {
+            Ok(s) => {
+                assert_eq!(Some(s.refuse), want["refuse"].as_bool(), "{name}: refuse");
+                assert_eq!(s.message.as_deref(), want["message"].as_str(), "{name}: message");
+                let chain: Vec<Value> = s.chain_reprs().into_iter().map(Value::String).collect();
+                assert_eq!(Some(&chain), want["chain"].as_array(), "{name}: chain");
+                assert_eq!(Some(s.located), want["located"].as_bool(), "{name}: located");
+                let mut got = Vec::new();
+                for d in &damage {
+                    got.push(Value::Bool(touches(d, cite, &s)?));
+                }
+                assert_eq!(Some(&got), case["touches"].as_array(), "{name}: touches");
+            }
+            Err(RelayError::Crash(line)) => {
+                assert_eq!(Some(line.as_str()), want["error"].as_str(), "{name}: error");
+                assert!(case["touches"].is_null(), "{name}: touches");
+            }
+            Err(e) => return Err(format!("{name}: unexpected refusal {e}").into()),
+        }
     }
     Ok(())
 }
@@ -342,4 +524,7 @@ fn assert_relay_unreachable(port_file: &str) {
 #[test]
 fn relay_provenance_is_unreachable_from_live_entry_points() {
     assert_relay_unreachable("mod.rs");
+    // #12298 (4b): the supersession port stays unwired too.
+    assert_relay_unreachable("supersession.rs");
+    assert_relay_unreachable("ledger.rs");
 }

@@ -5,13 +5,18 @@ Exports the Architect's scripts/ at the freeze commit (freeze_source.extract). P
 to `<tmp>/checkout/scripts`, writes the case's SYNTHETIC files (dashboard store documents, ledgers)
 under `<tmp>`, and runs the frozen script as `python3 -I -X utf8 -B <tmp>/checkout/scripts/
 relay_provenance.py <args>` with cwd `<tmp>/work` and an environment of PATH, LC_ALL, LANG and the
-case's variables (`{tmp}` stands for the temp dir). Every text is made up.
+case's variables (`{tmp}` stands for the temp dir, in a variable and in a file's text). Every text is
+made up.
 The golden keeps, per case: the args, the environment, the files, stdout, stderr, the exit code and
 the log file's text (null when no log was written). Three narrow rewrites, each asserted:
 - an exit-1 run's stderr is a traceback naming temp paths and line numbers; only its last line,
   `<class>: <message>`, is kept;
 - each log line's `at` (the clock) is replaced by AT;
-- the temp dir in stderr (a log write error names its path) is replaced by `{tmp}`.
+- the temp dir in stdout, stderr and the log (a log write error and a damaged ledger name its path)
+  is replaced by `{tmp}`.
+#12298 (4b): the `ledger-` cases give the supersession step ledgers to read (ARCHITECT_IL, and
+IL_SCHEDULE where named); every earlier case points both at missing paths. A successor's `until` is
+2999 (ahead) or 2001 (passed), so the live clock both runs use decides nothing.
 """
 import json
 import os
@@ -56,6 +61,26 @@ ITEM = doc("items", "D42", {"answer": TURN, "answer_note": "Relayed 10:00Z: move
 LBL = 'User ruling (Ada): '
 CITE = ' (owner turn: dashboard D42)'
 OK = LBL + '"move the blue widget"' + CITE
+# #12298 (4b): ledgers for the supersession step (ARCHITECT_IL is {tmp}/none/il in BASE_ENV).
+STATE = "none/il/.trusty-mpm/datg/state.json"
+ARCH_LOG = "none/il/.trusty-mpm/datg/archive.jsonl"
+SCHED = json.dumps({"sessions": [{"name": "pm-b", "project": "{tmp}/proj-b"}]})
+
+
+def ruling(rid, doc_id="D42", quote="move the blue widget", **extra):
+    """One ledger owner ruling whose source is the owner turn `dashboard <doc_id>`."""
+    until = extra.pop("until", None)
+    src = {"cite": f"dashboard {doc_id}", "quote": quote, **({"until": until} if until else {})}
+    return {"id": rid, "kind": "D", "source": src, **extra}
+
+
+def ledger(*items, path=STATE):
+    return {path: json.dumps({"v": 1, "items": list(items)})}
+
+
+R1 = ruling("R1")
+R2 = ruling("R2", "D50", "put it on the top shelf")
+R3 = ruling("R3", "D51", "leave it on the floor")
 
 # name, args, files, env overrides (None unsets), dirs to create
 CASES = [
@@ -178,6 +203,38 @@ CASES = [
      []),
     ("log-path-is-a-dir", check(OK), ITEM, {"ARCHITECT_RELAY_LOG": "{tmp}/logdir"}, ["logdir"]),
     ("log-path-bare-name", check(OK), ITEM, {"ARCHITECT_RELAY_LOG": "relay.jsonl"}, []),
+    # #12298 (4b): the supersession step, with ledgers to read.
+    ("ledger-not-superseded-passes", check(OK), files(ITEM, ledger(R1)), {}, []),
+    ("ledger-superseded-refused", check(OK), files(ITEM, ledger({**R1, "superseded_by": "R2"}, R2)), {}, []),
+    ("ledger-superseded-two-hops-refused", check(OK),
+     files(ITEM, ledger({**R1, "superseded_by": "R2"}, {**R2, "superseded_by": "R3"}, R3)), {}, []),
+    ("ledger-bounded-successor-flags", check(OK),
+     files(ITEM, ledger({**R1, "superseded_by": "R2"}, ruling("R2", "D50", "x y z", until="2999-01-01T00:00Z"))),
+     {}, []),
+    ("ledger-until-passed-refused", check(OK),
+     files(ITEM, ledger({**R1, "superseded_by": "R2"}, ruling("R2", "D50", "x y z", until="2001-01-01T00:00Z"))),
+     {}, []),
+    ("ledger-broken-link-refused", check(OK), files(ITEM, ledger({**R1, "superseded_by": "R9"})), {}, []),
+    ("ledger-cycle-refused", check(OK),
+     files(ITEM, ledger({**R1, "superseded_by": "R2"}, {**R2, "superseded_by": "R1"})), {}, []),
+    ("ledger-superseded-label-relays-history", check('User ruling (Ada superseded): "move the blue widget"' + CITE),
+     files(ITEM, ledger({**R1, "superseded_by": "R2"}, R2)), {}, []),
+    ("ledger-null-link-crashes", check(OK), files(ITEM, ledger({**R1, "superseded_by": None})), {}, []),
+    ("ledger-damage-off-chain-flags", check(OK), files(ITEM, ledger(R1), {ARCH_LOG: "{oops\n"}), {}, []),
+    ("ledger-damage-on-chain-refused", check(OK),
+     files(ITEM, {STATE: '{"items": [{"id": "R5", "source": {"cite": "dashboard D42"'}), {}, []),
+    ("ledger-unreadable-schedule-refused", check(OK), ITEM, {"IL_SCHEDULE": "{tmp}/sched"}, ["sched"]),
+    ("ledger-unreadable-schedule-located-flags", check(OK), files(ITEM, ledger(R1)),
+     {"IL_SCHEDULE": "{tmp}/sched"}, ["sched"]),
+    ("ledger-schedule-session-successor", check(OK),
+     files(ITEM, ledger({**R1, "superseded_by": "R2"}), {"none/il-schedule.json": SCHED},
+           ledger(R2, path="proj-b/.trusty-mpm/datg/state.json")), {}, []),
+    ("ledger-two-labels-damage-once", check(OK + ' User instruction (Bea): "second shelf before noon"' + CITE),
+     files(ITEM, ledger(R1), {ARCH_LOG: "{oops\n"}), {}, []),
+    ("ledger-refused-before-ledgers-read", check(LBL + '"move the red widget"' + CITE),
+     files(ITEM, {ARCH_LOG: "{oops\n"}), {}, []),
+    ("ledger-no-label-no-ledger-read", check("Architect note: the shelf is clear."), {ARCH_LOG: "{oops\n"}, {},
+     []),
 ]
 
 
@@ -189,7 +246,7 @@ def run_case(name, args, case_files, env_over, dirs):
         path = os.path.join(tmp, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
-            f.write(text.encode("utf-8"))
+            f.write(text.replace("{tmp}", tmp).encode("utf-8"))
     for d in dirs:
         os.makedirs(os.path.join(tmp, d))
     env_spec = dict(BASE_ENV)
@@ -220,10 +277,10 @@ def run_case(name, args, case_files, env_over, dirs):
             for line in f.read().splitlines(keepends=True):
                 fixed, n = AT_LINE.subn('{"at": "' + AT + '", ', line)
                 assert n == 1, (name, line)
-                lines.append(fixed)
+                lines.append(fixed.replace(tmp, "{tmp}"))
         log = "".join(lines)
     out = {"name": name, "args": args, "env": env_spec, "files": case_files, "dirs": dirs,
-           "log_file": log_rel, "stdout": p.stdout.decode("utf-8"), "stderr": stderr,
+           "log_file": log_rel, "stdout": p.stdout.decode("utf-8").replace(tmp, "{tmp}"), "stderr": stderr,
            "exit": p.returncode, "log": log}
     shutil.rmtree(tmp)
     assert tmp not in json.dumps(out, ensure_ascii=False), name

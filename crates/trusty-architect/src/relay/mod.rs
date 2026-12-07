@@ -9,7 +9,13 @@
 //! directive in the parentheses ([`pattern::owner_slot_ok`]), a segment that
 //! is not quote(s) plus `(owner turn: <cite>)` and an Architect label or
 //! nothing after it, and a quote that is not the cited owner turn's words
-//! ([`quote::quote_problem`]). Each verified label prints `cite ok: ...`
+//! ([`quote::quote_problem`]). A verified label not marked `superseded` then
+//! runs the supersession check (`supersession::step`): a cite of a
+//! superseded ledger ruling refuses, or flags on stderr while every successor
+//! is bounded and the last `until` is ahead, and a damaged ledger record
+//! refuses a cite whose chain it may hold. Each damaged record is a `finding`
+//! log row and a `FLAG DAMAGED LEDGER` stderr line, refused or not.
+//! Each verified label prints `cite ok: ...`
 //! (exit 0); a refusal prints `NO-OWNER-CITE: <reason>. <HOW>` (exit 3);
 //! bad arguments print the usage line on stderr (exit 2). Every checked
 //! relay appends one line to `ARCHITECT_RELAY_LOG` (default
@@ -17,8 +23,9 @@
 //!
 //! Dependencies, as they read at the freeze: `dashboard_store.py` (CHANGING)
 //! and `dashboard_qual.py` are a frozen view in [`records`] (the `dir`
-//! format only). `pending_hook_dedupe.py` (CHANGING) at the freeze has no
-//! `owner_turns_path`, so every `chat <time>` cite raises `AttributeError`
+//! format only); `relay_supersession.py` is [`supersession`] and
+//! [`ledger`], which list the ledgers with the `dashboard_il.py` port.
+//! `pending_hook_dedupe.py` (CHANGING) at the freeze has no `owner_turns_path`, so every `chat <time>` cite raises `AttributeError`
 //! (exit 1, nothing on stdout, no log line); the port reproduces that.
 //!
 //! Script behaviour kept as it is, oddities included:
@@ -40,17 +47,22 @@
 //! argument that is not UTF-8 is not modelled.
 //! Test: `relay_provenance_golden_replays_against_the_port`,
 //! `relay_provenance_golden_records_its_source`,
-//! `relay_provenance_is_unreachable_from_live_entry_points` (tests/relay_parity.rs).
+//! `relay_provenance_is_unreachable_from_live_entry_points`,
+//! `relay_supersession_golden_replays_against_the_port` (tests/relay_parity.rs).
 
+pub mod ledger; // #12298: relay_supersession.ledger_items
 pub mod pattern;
 pub mod quote;
 pub mod records;
+pub mod supersession; // #12298: relay_supersession.superseded and touches
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use unicode_normalization::UnicodeNormalization;
 
+use self::ledger::{Damage, Item};
 use self::pattern::{
     Label, arch_label, chat, cite, claims, dash, join, labels, marker, next_label, palace, tail,
 };
@@ -240,8 +252,20 @@ together they say the opposite; quote the words between them too",
     Ok("dashboard")
 }
 
-/// `check(text)`: one [`Verified`] per owner label; the first bad one stops it.
-pub fn check(ctx: &Context<'_>, text: &str) -> Result<Vec<Verified>, RelayError> {
+/// UTC now in microseconds since the epoch (`datetime.now(timezone.utc)`).
+fn now_us() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_micros()).unwrap_or(i64::MAX))
+}
+
+/// `check(text, findings)`: one [`Verified`] per owner label; the first bad
+/// one stops it. Damaged ledger records go to `findings` either way.
+pub fn check(
+    ctx: &Context<'_>,
+    text: &str,
+    findings: &mut Vec<Damage>,
+) -> Result<Vec<Verified>, RelayError> {
     let normal: String = text
         .nfkc()
         .collect::<String>()
@@ -271,7 +295,7 @@ pub fn check(ctx: &Context<'_>, text: &str) -> Result<Vec<Verified>, RelayError>
             ));
         }
     }
-    let mut out = Vec::new();
+    let (mut out, mut items, now) = (Vec::new(), None::<Vec<Item>>, now_us());
     for (i, m) in marks.iter().enumerate() {
         let end = marks.get(i + 1).map_or(t.len(), |n| n.start);
         let label = format!("User {} ({})", m.kind, m.slot);
@@ -283,13 +307,23 @@ pub fn check(ctx: &Context<'_>, text: &str) -> Result<Vec<Verified>, RelayError>
         }
         let one = check_segment(&t[m.end..end]).and_then(|(quotes, cite)| {
             let kind = verify(ctx, &cite, &quotes)?;
+            // #12298: the supersession step runs after verify, as in relay_provenance.check.
+            let flag = supersession::step(
+                ctx,
+                &m.slot,
+                &cite,
+                &quotes,
+                &mut items,
+                &mut *findings,
+                now,
+            )?;
             Ok(Verified {
                 label: label.clone(),
                 slot: m.slot.clone(),
                 cite,
                 kind,
                 quotes,
-                flag: None,
+                flag,
             })
         });
         match one {
@@ -390,6 +424,31 @@ fn log(
     }
 }
 
+/// `report_damage(session, damage)`: per damaged record, a `finding` log row
+/// and a `FLAG DAMAGED LEDGER` stderr line, never a halt (#12298).
+fn report_damage(ctx: &Context<'_>, err: &mut Vec<u8>, session: &str, findings: &[Damage]) {
+    for d in findings {
+        log(
+            ctx,
+            err,
+            session,
+            "finding",
+            vec![
+                ("damaged", LogVal::Str(d.path.clone())),
+                ("reason", LogVal::Str(d.reason.clone())),
+            ],
+        );
+        err.extend_from_slice(
+            format!(
+                "FLAG DAMAGED LEDGER: {} {}. Owner cites whose link chain does not touch it were checked \
+without it; repair it.\n",
+                d.path, d.reason
+            )
+            .as_bytes(),
+        );
+    }
+}
+
 /// Why: `relay.sh` runs the script before every send; its stdout, stderr,
 /// exit code and log line are the contract a Rust caller must keep (#12298).
 /// What: `main(argv)` as described in the module doc.
@@ -406,7 +465,8 @@ pub fn main(ctx: &Context<'_>) -> Outcome {
         };
     }
     let session = a[1].as_str();
-    match check(ctx, &a[2]) {
+    let mut findings = Vec::new();
+    match check(ctx, &a[2], &mut findings) {
         Err(RelayError::Crash(line)) => {
             err.extend_from_slice(format!("{line}\n").as_bytes());
             Outcome {
@@ -416,6 +476,7 @@ pub fn main(ctx: &Context<'_>) -> Outcome {
             }
         }
         Err(RelayError::Refused(e)) => {
+            report_damage(ctx, &mut err, session, &findings);
             log(
                 ctx,
                 &mut err,
@@ -454,6 +515,7 @@ pub fn main(ctx: &Context<'_>) -> Outcome {
                     );
                 }
             }
+            report_damage(ctx, &mut err, session, &findings);
             Outcome {
                 stdout: out,
                 stderr: err,
