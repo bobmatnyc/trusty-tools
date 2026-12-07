@@ -56,6 +56,7 @@ const HOME: &str = "trusty-assistants/src/assistants/home.rs";
 const INSTANCE: &str = "trusty-assistants/src/assistants/instance.rs";
 const HEALTH: &str = "trusty-agents-common/src/health.rs";
 const ASK_CONFIG: &str = "trusty-assistants/src/ask/config.rs";
+const OWNER_TURNS: &str = "trusty-assistants/src/ask/owner_turns.rs";
 
 #[test]
 fn the_mirrored_constants_match_the_source() {
@@ -117,6 +118,18 @@ fn the_mirrored_constants_match_the_source() {
     declares(DAEMON, "pub const MAX_LINE_BYTES: u64 = 1024 * 1024;");
     // #11748: the client keeps its write half open; EOF cancels the ask.
     declares(DAEMON, "keeps its write half OPEN");
+    // #12453: the window-thread key rule the route checks for a 400.
+    declares(
+        OWNER_TURNS,
+        &format!(
+            "pub const MAX_THREAD_KEY_LEN: usize = {};",
+            ask_route::MAX_THREAD_KEY_LEN
+        ),
+    );
+    declares(
+        OWNER_TURNS,
+        ".all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')",
+    );
 }
 
 /// #11748 review (ruling (a)): the 503 hint names a verb `ta` accepts, which
@@ -164,7 +177,8 @@ fn the_wire_structs_match_the_source() {
             "question: String",
             "usage_log: Option<PathBuf>",
             "kind: Option<AskKind>",
-            "thread: Option<ThreadRef>"
+            "thread: Option<ThreadRef>",
+            "thread_key: Option<String>"
         ]
     );
     // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.
@@ -213,8 +227,18 @@ fn the_turn_record_fields_match_the_source() {
     assert!(text.contains("#[serde(deny_unknown_fields)]\npub struct TurnRecord {"));
     assert_eq!(
         struct_fields(&path, &text, "TurnRecord"),
-        ["v: u32", "at: String", "question: String", "answer: String"]
+        [
+            "v: u32",
+            "at: String",
+            "question: String",
+            "answer: String",
+            "thread_key: Option<String>"
+        ]
     );
+    // #12453: an unkeyed line keeps its old bytes.
+    assert!(text.contains(
+        "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub thread_key: Option<String>,"
+    ));
 }
 
 /// AC4: the JSON shape is pinned as literals; a change on either side fails.
@@ -228,6 +252,7 @@ fn the_wire_shapes_are_pinned() {
         question: "q".into(),
         usage_log: None,
         kind: None,
+        thread_key: None,
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
@@ -274,6 +299,7 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         question: "q".into(),
         usage_log: None,
         kind: None,
+        thread_key: None,
     };
     let line = serde_json::to_string(&req).expect("ser");
     assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);

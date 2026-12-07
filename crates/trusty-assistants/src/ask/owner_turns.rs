@@ -1,0 +1,275 @@
+//! The owner's turns in one chat thread: the source of a write approval
+//! (#12453).
+//!
+//! Why: the owner permits one write action by typing a yes in the same chat
+//! thread, never by a command outside the chat. Only text the owner wrote may
+//! count: model text and tool results never reach this list.
+//! What: [`AskTurn`] is the thread a tool call runs in plus the owner's
+//! current message when it is not stored yet; only the ask engine makes one
+//! that may propose or grant ([`AskTurn::from_engine`]). The engine sets it
+//! around a turn with [`in_turn`] and a tool reads it with
+//! [`AskTurn::current_or`]. [`owner_turns`] lists the thread's stored
+//! user-role texts, oldest first, then that current message, each without the
+//! window's naming request ([`WINDOW_NAME_REQUEST`]). [`is_yes`] is the one
+//! accepted-yes rule. A plain ask may carry a window-thread key
+//! ([`valid_thread_key`]); [`plain_thread_id`] gives its thread id.
+//! Tests elsewhere in the crate grant through the real gate with
+//! `test_support`.
+//! Test: `super::approval::tests` (`src/ask/tests/approval_tests.rs`).
+
+use std::future::Future;
+use std::path::Path;
+
+use serde::Deserialize;
+
+use super::threads::{Origin, THREADS_DIR};
+use super::turn_log::TurnLog;
+use crate::assistants::AssistantInstanceId;
+use crate::assistants::home::STORES_DIR;
+use crate::handoff::architect::ask_thread_id;
+
+/// The naming request the Trusty Assistants window appends to the owner's
+/// text before it asks. A copy of `NAME_REQUEST` in
+/// `prototype/chat/thread_names.py`; it is not the owner's text.
+/// Test: `super::approval::tests::the_window_name_request_matches_the_python_source`.
+pub const WINDOW_NAME_REQUEST: &str = "\n\n(Thread naming, not part of the question: end your reply with one last line of the form `thread-name: <a 2 to 6 word name for this conversation>`.)";
+
+/// Longest window-thread key accepted.
+pub const MAX_THREAD_KEY_LEN: usize = 64;
+
+tokio::task_local! {
+    static ASK_TURN: AskTurn;
+}
+
+/// The chat turn a tool call runs in.
+///
+/// `thread_id` is the real thread: [`plain_thread_id`] for a plain ask,
+/// `thr_<16 hex>` for a thread file. `owner_text` is the owner's current
+/// message when the thread's store does not hold it yet (a plain ask writes
+/// its turn only after the answer); `None` when it is stored. `from_engine`
+/// is set only by [`AskTurn::engine`]; any other turn can neither propose
+/// nor grant. The fields are private so no caller sets it by hand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskTurn {
+    thread_id: String,
+    owner_text: Option<String>,
+    from_engine: bool,
+}
+
+impl AskTurn {
+    /// The engine's turn. #12453: called by `crate::ask::turn_for` and by
+    /// `test_support` only.
+    pub(in crate::ask) fn engine(thread_id: String, owner_text: Option<String>) -> Self {
+        Self {
+            thread_id,
+            owner_text,
+            from_engine: true,
+        }
+    }
+
+    /// The turn [`in_turn`] set for this task, else `fallback_thread` with
+    /// `from_engine` false (a call outside an ask turn, or on a spawned task),
+    /// which the gate refuses.
+    /// Test: `super::approval::tests::the_engine_turn_reaches_a_tool_and_falls_back_outside_it`,
+    /// `super::approval::tests::a_turn_not_from_the_engine_can_neither_propose_nor_grant`.
+    pub fn current_or(fallback_thread: String) -> Self {
+        ASK_TURN.try_with(Clone::clone).unwrap_or(Self {
+            thread_id: fallback_thread,
+            owner_text: None,
+            from_engine: false,
+        })
+    }
+
+    /// The thread id.
+    pub fn thread_id(&self) -> &str {
+        &self.thread_id
+    }
+
+    /// The owner's current message, when not stored yet.
+    pub fn owner_text(&self) -> Option<&str> {
+        self.owner_text.as_deref()
+    }
+
+    /// Whether the ask engine made this turn.
+    pub fn from_engine(&self) -> bool {
+        self.from_engine
+    }
+}
+
+/// Run `fut` with `turn` as the task's [`AskTurn`]. Tools run on the calling
+/// task (trusty-code's loop awaits each dispatch in turn), so they see it; a
+/// task spawned from there does not.
+/// Test: `super::approval::tests::the_engine_turn_reaches_a_tool_and_falls_back_outside_it`.
+pub async fn in_turn<F: Future>(turn: AskTurn, fut: F) -> F::Output {
+    ASK_TURN.scope(turn, fut).await
+}
+
+/// Whether `key` is a window-thread key: 1 to [`MAX_THREAD_KEY_LEN`] ASCII
+/// letters, digits, `_` or `-`.
+/// Test: `super::approval::tests::a_window_thread_key_is_validated`.
+pub fn valid_thread_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= MAX_THREAD_KEY_LEN
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// The plain-ask thread of `instance`: `ask_thread_id(instance)`, or that
+/// plus `:<key>` for a window-thread key.
+/// Test: `super::approval::tests::a_yes_carrying_another_window_key_grants_nothing`.
+pub fn plain_thread_id(instance: &AssistantInstanceId, key: Option<&str>) -> String {
+    match key {
+        Some(key) => format!("{}:{key}", ask_thread_id(instance)),
+        None => ask_thread_id(instance),
+    }
+}
+
+/// `text` without the window's naming request, when it ends with exactly it.
+fn owner_part(text: &str) -> &str {
+    text.strip_suffix(WINDOW_NAME_REQUEST).unwrap_or(text)
+}
+
+/// Whether `text` is the owner's yes to write action `id`.
+///
+/// What: trimmed, one trailing `.` or `!` dropped, compared case-insensitively:
+/// exactly `yes`, or `yes` then whitespace then exactly `id`. Anything else,
+/// such as `yes but change the subject` or `yes <another id>`, is not a yes.
+/// [`owner_turns`] has already removed the window's naming request.
+/// Test: `super::approval::tests::only_a_bare_yes_or_yes_with_the_id_is_a_yes`.
+pub fn is_yes(text: &str, id: &str) -> bool {
+    let text = text.trim();
+    let text = text.strip_suffix(['.', '!']).unwrap_or(text).trim_end();
+    let lower = text.to_lowercase();
+    match lower.strip_prefix("yes") {
+        Some("") => true,
+        Some(rest) => rest.starts_with(char::is_whitespace) && rest.trim() == id.to_lowercase(),
+        None => false,
+    }
+}
+
+/// The owner's texts in `turn`'s thread, oldest first, then
+/// `turn.owner_text`, each without [`WINDOW_NAME_REQUEST`].
+///
+/// What: a plain-ask thread ([`plain_thread_id`]) reads `ask-turns.jsonl`
+/// strictly and keeps the `question` of each record with the same window
+/// key (none for the instance thread), never its `answer`. A `thr_<16 hex>`
+/// thread reads its file and keeps each turn's `text`, never its `reply`, and
+/// only when the owner started it (`owner` or `branch`); an Architect or task
+/// thread has no owner turns. Any other thread id, a bad instance id, or an
+/// unreadable or corrupt store is an error: the caller refuses.
+/// Test: `super::approval::tests::an_unreadable_thread_store_is_refused`,
+/// `super::approval::tests::a_yes_in_model_text_or_a_tool_result_never_grants`,
+/// `super::approval::tests::a_yes_in_an_architect_thread_never_grants`,
+/// `super::approval::tests::a_yes_carrying_another_window_key_grants_nothing`.
+pub(crate) fn owner_turns(
+    home: &Path,
+    instance: &str,
+    turn: &AskTurn,
+) -> Result<Vec<String>, String> {
+    let id = AssistantInstanceId::new(instance).map_err(|e| e.to_string())?;
+    let stores = home.join(STORES_DIR);
+    let base = ask_thread_id(&id);
+    let key = if turn.thread_id == base {
+        Some(None)
+    } else {
+        turn.thread_id
+            .strip_prefix(&format!("{base}:"))
+            .filter(|k| valid_thread_key(k))
+            .map(Some)
+    };
+    let mut texts = if let Some(key) = key {
+        TurnLog::in_stores(&stores)
+            .read()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|t| t.thread_key.as_deref() == key)
+            .map(|t| t.question)
+            .collect()
+    } else if is_thread_file_id(&turn.thread_id) {
+        thread_file_turns(&stores, &turn.thread_id)?
+    } else {
+        return Err(format!(
+            "`{}` is not a chat thread of `{instance}`",
+            turn.thread_id
+        ));
+    };
+    texts.extend(turn.owner_text.iter().cloned());
+    Ok(texts.iter().map(|t| owner_part(t).to_string()).collect())
+}
+
+/// `thr_` and 16 lower-case hex digits, as `threads::thread_id` makes.
+fn is_thread_file_id(id: &str) -> bool {
+    id.strip_prefix("thr_").is_some_and(|hex| {
+        hex.len() == 16
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+/// The fields of a thread file this module reads.
+#[derive(Deserialize)]
+struct ThreadFile {
+    origin: Origin,
+    turns: Vec<ThreadFileTurn>,
+}
+
+#[derive(Deserialize)]
+struct ThreadFileTurn {
+    text: String,
+}
+
+fn thread_file_turns(stores: &Path, id: &str) -> Result<Vec<String>, String> {
+    let path = stores.join(THREADS_DIR).join(format!("{id}.json"));
+    let raw = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let thread: ThreadFile =
+        serde_json::from_slice(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(match thread.origin {
+        Origin::Owner | Origin::Branch => thread.turns.into_iter().map(|t| t.text).collect(),
+        Origin::Architect | Origin::Task => Vec::new(),
+    })
+}
+
+/// The one test seam for granting through the gate's real code (#12453).
+///
+/// Why: write tools' tests (mail, calendar, workspace) need an approved
+/// action, and `ta approve` no longer approves one. These helpers write what
+/// the engine writes; [`super::approval::permission`] still applies the yes
+/// rule. Compiled only under `cfg(test)`, so production code cannot make an
+/// engine turn by hand. Any test in this crate reaches them as
+/// `crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn}`;
+/// run the tool inside `crate::ask::owner_turns::in_turn(engine_turn(..), fut)`.
+/// What: a draft turn is `in_turn(engine_turn(thread, Some(ask)), call)`,
+/// then `log_owner_turn(home, key, ask, reply)`; the yes turn is
+/// `in_turn(engine_turn(thread, Some("yes")), call_with_id)`.
+/// Test: `super::approval::tests::a_bare_yes_after_the_draft_is_permitted_once`.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::Path;
+
+    use super::AskTurn;
+    use crate::ask::turn_log::{TurnLog, TurnRecord};
+    use crate::assistants::home::STORES_DIR;
+
+    /// An engine turn in `thread_id` whose current owner message is
+    /// `owner_text` (`None`: every owner message is stored).
+    pub(crate) fn engine_turn(thread_id: &str, owner_text: Option<&str>) -> AskTurn {
+        AskTurn::engine(thread_id.to_string(), owner_text.map(str::to_string))
+    }
+
+    /// Log a finished plain-ask turn in instance home `home`, as the engine
+    /// does after the answer; `thread_key` is the window-thread key.
+    pub(crate) fn log_owner_turn(
+        home: &Path,
+        thread_key: Option<&str>,
+        question: &str,
+        answer: &str,
+    ) {
+        TurnLog::in_stores(&home.join(STORES_DIR))
+            .append(
+                &TurnRecord::now(question, answer).with_thread_key(thread_key.map(str::to_string)),
+            )
+            .expect("log an owner turn");
+    }
+}

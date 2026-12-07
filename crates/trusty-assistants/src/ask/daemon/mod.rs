@@ -124,6 +124,12 @@ pub struct AskRequest {
     /// `tests::a_request_without_a_thread_behaves_as_before`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<ThreadRef>,
+    /// #12453: the window-thread key of a plain ask; absent is the
+    /// instance's one plain-ask thread, and is omitted from the wire. Any
+    /// protocol version carries it; an older daemon ignores it.
+    /// Test: `tests::a_thread_key_in_the_request_reaches_the_engine`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_key: Option<String>,
 }
 
 /// The daemon's one reply on a connection.
