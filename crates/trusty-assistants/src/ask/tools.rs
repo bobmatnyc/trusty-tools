@@ -22,6 +22,7 @@
 //! bound in the home's `config.toml`; `workspace_edit` is not registered.
 //! #12921: `own_calendar` and `own_tasks` are registered only when the home's
 //! `[grants]` table grants them ([`WriteGrants`]); the default is neither.
+//! #12945: the read-only [`AboutMe`] is registered last, inside the gate.
 //! Test: `super::tests::tools_tests` — the whole module.
 
 use std::sync::Arc;
@@ -29,6 +30,7 @@ use std::sync::Arc;
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
 
+use super::about_me::{AboutMe, AboutTurn};
 use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
 use super::conflicts::register_conflicts;
 use super::gw_scope::{self, SharedBinding};
@@ -281,7 +283,12 @@ pub struct AskTools {
 /// `super::tests::gw_scope_tests::workspace_edit_is_not_in_the_ask_registry`.
 pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
     // See #12453: one binding for every gworkspace path of this registry.
-    build_registry_bound(home, set, Arc::new(ConfigAccountBinding::for_home(home)))
+    build_registry_bound(
+        home,
+        set,
+        Arc::new(ConfigAccountBinding::for_home(home)),
+        AboutTurn::default(),
+    )
 }
 
 /// Build the ask registry for `home` with every gworkspace call bound
@@ -297,8 +304,11 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
 /// The send goes through the scratch registry's gworkspace `compose_email`,
 /// which stays out of the returned registry. The conflict tool, and the own
 /// calendar and task tools where [`WriteGrants`] grants them (#12921),
-/// resolve the same `[gworkspace] account` per call.
+/// resolve the same `[gworkspace] account` per call. #12945 (ruling Dd3):
+/// [`AboutMe`] is built from `turn` and the finished registry, then
+/// registered last; no tool is registered after this returns.
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
+/// `super::tests::about_me_tests::about_me_is_registered_and_lists_the_registry`,
 /// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`,
 /// `super::tests::gw_scope_tests::send_email_uses_the_same_bound_account`,
 /// `super::tests::write_grants_tests::an_instance_with_no_grant_gets_no_own_write_tool`.
@@ -306,12 +316,15 @@ pub fn build_registry_bound(
     home: &AssistantHome,
     set: &McpToolSet,
     binding: SharedBinding,
+    turn: AboutTurn,
 ) -> AskTools {
     let mut scratch = ToolRegistry::new();
     let diagnostics = register_configured_tools(&mut scratch, set);
     let assistant = home.id().as_str();
     // #12453 M42: resolved per ask; an error refuses every memory read.
     let own = memory_read::own_palace_of(home);
+    // #12945: `about_me` names the palace the memory reads are held to.
+    let palace = own.clone().ok();
     let (mut registry, excluded) =
         read_only_view(&scratch, &diagnostics.tools, &binding, assistant, own);
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
@@ -336,6 +349,11 @@ pub fn build_registry_bound(
         Some(binding),
         sender,
     )));
+    // #12945 Dd3: last, so it lists the finished registry and itself.
+    let about = AboutMe::new(home, turn, &registry, palace, |name| {
+        std::env::var(name).ok()
+    });
+    registry.register(Arc::new(about));
     AskTools {
         registry,
         excluded,

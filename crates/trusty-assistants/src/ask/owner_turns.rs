@@ -129,6 +129,12 @@ impl AskTurn {
         })
     }
 
+    /// The thread id of the turn [`in_turn`] set for this task, without the
+    /// owner's message; `None` outside an ask turn (#12945).
+    pub(super) fn current_thread_id() -> Option<String> {
+        ASK_TURN.try_with(|turn| turn.thread_id.clone()).ok()
+    }
+
     /// The thread id.
     pub fn thread_id(&self) -> &str {
         &self.thread_id

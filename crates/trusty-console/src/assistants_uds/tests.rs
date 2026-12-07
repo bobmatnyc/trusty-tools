@@ -180,7 +180,9 @@ fn the_wire_structs_match_the_source() {
             "kind: Option<AskKind>",
             "thread: Option<ThreadRef>",
             "thread_key: Option<String>",
-            "origin: Option<AskOrigin>"
+            "origin: Option<AskOrigin>",
+            // #12945: display only; the console checks it before forwarding.
+            "client_surface: Option<ClientSurface>"
         ]
     );
     // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.
@@ -255,10 +257,20 @@ fn the_wire_shapes_are_pinned() {
         usage_log: None,
         kind: None,
         thread_key: None,
+        client_surface: None,
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
         json!({"protocol": 1, "question": "q"})
+    );
+    // #12945: a checked surface goes as `client_surface`.
+    let surfaced = AskRequest {
+        client_surface: Some("tui".into()),
+        ..req
+    };
+    assert_eq!(
+        serde_json::to_value(&surfaced).expect("ser"),
+        json!({"protocol": 1, "question": "q", "client_surface": "tui"})
     );
     let answer = AskReply {
         protocol: 1,
@@ -302,6 +314,7 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         usage_log: None,
         kind: None,
         thread_key: None,
+        client_surface: None,
     };
     let line = serde_json::to_string(&req).expect("ser");
     assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);

@@ -54,6 +54,8 @@
 //!
 //! Test: `tests` — the submodules under `ask/tests/`.
 
+// #12945: the read-only `about_me` tool.
+pub mod about_me;
 pub mod approval;
 // #12841: no unbacked "I created" and no link into the OKG's `sources/`.
 pub mod artifact_claims;
@@ -131,6 +133,7 @@ use crate::assistants::own_index_id;
 use crate::assistants::project::read_home_config;
 use crate::assistants::read_overrides;
 
+pub use about_me::{ABOUT_ME_TOOL_NAME, ClientSurface};
 pub use config::{
     AskKind, AskLimits, AskSettings, DEFAULT_MAX_REPLAY_CHARS, DEFAULT_MAX_REPLAY_TURNS,
     DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_SECS,
@@ -197,6 +200,8 @@ pub struct AskEngine {
     /// #12453: the entry point the ask came through; `None` is no owner
     /// channel, so its turns can neither propose nor grant.
     origin: Option<AskOrigin>,
+    /// #12945: the client-reported surface; display only, read by `about_me`.
+    client_surface: Option<ClientSurface>,
     /// See #12453: the gworkspace binding; `None` is the home's `config.toml`.
     account_binding: Option<gw_scope::SharedBinding>,
 }
@@ -214,6 +219,7 @@ impl AskEngine {
             thread_key: None,
             open_turns: threads::OpenTurns::Refuse,
             origin: None,
+            client_surface: None,
             account_binding: None,
         }
     }
@@ -551,10 +557,8 @@ impl AskEngine {
         // #12453 M39: an unresolvable MCP scope refuses the ask here.
         let mcp = self.mcp_tools(project_root).await?;
         // See #12453: every gworkspace call runs as the bound account.
-        let tools = match &self.account_binding {
-            Some(binding) => tools::build_registry_bound(&self.home, &mcp, Arc::clone(binding)),
-            None => build_registry(&self.home, &mcp),
-        };
+        // #12945: through the gate, with this ask's facts for `about_me`.
+        let tools = self.ask_tools(&mcp, &limits);
         // #11650: a dead or broken MCP server must not be silent.
         tools.diagnostics.log();
         if !tools.excluded.is_empty() {
@@ -808,7 +812,9 @@ pub fn ask_log_line(
 /// needs a tool call in this turn. #12841: it asks for a requested outline
 /// inline, with a plain statement that it cannot be saved. #12453: email
 /// drafts are shown first and sent only after the owner's typed yes.
+/// #12945: it points at `about_me` for the assistant's own setup.
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
+/// `tests::about_me_tests::the_system_prompt_points_at_about_me`,
 /// `tests::artifact_claims_tests::the_system_prompt_asks_for_the_outline_inline`,
 /// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`,
 /// `tests::mail_tests::the_system_prompt_says_drafts_wait_for_a_typed_yes`.
@@ -820,6 +826,7 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
          Apart from `{SEND_EMAIL_TOOL_NAME}`, your tools are read-only: you cannot run commands, \
          change files or send messages.\n\
+         For your model, tools, limits or palace, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n\
          For a simple lookup of public facts, you may call `{WEB_SEARCH_TOOL_NAME}` and cite the \
          URLs it returns.\n\
          Email drafts are shown first and sent only after the owner replies `yes` to them in this \

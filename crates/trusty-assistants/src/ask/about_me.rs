@@ -1,0 +1,441 @@
+//! The `about_me` tool: an assistant's read-only view of its own setup
+//! (#12945).
+//!
+//! Why: an assistant could not say which model drives it, so it guessed.
+//! Owner ruling Dd3 (2026-12-07): one `about_me` tool, registered through the
+//! gate ([`super::tools::build_registry_bound`]); `client_surface` is
+//! display-only and never a trust input.
+//! What: [`AboutTurn`] is what the engine knows of one ask (resolved limits,
+//! kind, origin, client surface). [`AboutMe`] is built from it and the
+//! finished registry, and answers with one JSON object of sections,
+//! capped at [`MAX_ABOUT_ME_BYTES`]. It never prints an environment value, a
+//! key, an absolute path or another instance's id: the mock-LLM switch shows
+//! only as `set` or `unset`, and the palace is the one the memory reads are
+//! held to. [`ClientSurface`] is read only by `AboutMe::turn_section`.
+//! Test: `super::tests::about_me_tests` — the whole module.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use trusty_code::mcp::McpToolSet;
+use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
+
+use super::calendar::CALENDAR_TOOL_NAME;
+use super::config::{
+    AskKind, AskLimits, DEFAULT_MAX_REPLAY_CHARS, DEFAULT_MAX_REPLAY_TURNS, DEFAULT_MAX_TURNS,
+    DEFAULT_TIMEOUT_SECS,
+};
+use super::gw_scope::SharedBinding;
+use super::mail::SEND_EMAIL_TOOL_NAME;
+use super::owner_turns::{AskOrigin, AskTurn};
+use super::propose_handoff::PROPOSE_HANDOFF_TOOL_NAME;
+use super::tasks::TASKS_TOOL_NAME;
+use super::tools::{AskTools, build_registry_bound};
+use crate::agents::FALLBACK_MODEL;
+use crate::assistants::AssistantHome;
+use crate::build_info;
+use crate::channels::accounts::ConfigAccountBinding;
+
+/// The tool's name.
+pub const ABOUT_ME_TOOL_NAME: &str = "about_me";
+
+/// Largest `about_me` reply, in bytes; the tool list is cut to fit.
+pub const MAX_ABOUT_ME_BYTES: usize = 4096;
+
+/// The md-write tool's name (Dc4, #12832), classed `write` once it registers.
+const SAVE_MARKDOWN_TOOL_NAME: &str = "save_markdown";
+
+/// The UI family a client reports for one ask (#12945).
+///
+/// Why: the owner asks "how am I connected?"; only the client knows. The
+/// value is client-reported, so it is display-only: no gate reads it.
+/// What: lower-case on the wire. A value this build does not know reads as
+/// [`ClientSurface::Unknown`], so the caller's text never reaches a reply.
+/// Test: `super::tests::about_me_tests::an_unknown_surface_prints_unknown_not_the_callers_text`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClientSurface {
+    /// The macOS app.
+    Macos,
+    /// The iPhone app.
+    Iphone,
+    /// The iPad app.
+    Ipad,
+    /// An iOS client that does not say which device.
+    Ios,
+    /// The Tauri desktop shell.
+    Tauri,
+    /// A web browser.
+    Web,
+    /// The terminal UI.
+    Tui,
+    /// Any value this build does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+impl ClientSurface {
+    /// The lower-case name, as on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Macos => "macos",
+            Self::Iphone => "iphone",
+            Self::Ipad => "ipad",
+            Self::Ios => "ios",
+            Self::Tauri => "tauri",
+            Self::Web => "web",
+            Self::Tui => "tui",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// What the engine knows of one ask, handed to the registry builder.
+///
+/// What: the resolved [`AskLimits`] (model included), the [`AskKind`], the
+/// request's [`AskOrigin`] and its [`ClientSurface`]. [`Default`] is a plain
+/// ask with the crate defaults and no origin or surface, for callers outside
+/// an ask.
+/// Test: `super::tests::about_me_tests::about_me_is_registered_and_lists_the_registry`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AboutTurn {
+    /// The resolved limits and model.
+    pub limits: AskLimits,
+    /// What the ask is for.
+    pub kind: AskKind,
+    /// The entry point the ask came through.
+    pub origin: Option<AskOrigin>,
+    /// The client-reported surface; display only.
+    pub client_surface: Option<ClientSurface>,
+}
+
+impl Default for AboutTurn {
+    fn default() -> Self {
+        Self {
+            limits: AskLimits {
+                model: FALLBACK_MODEL.to_string(),
+                max_turns: DEFAULT_MAX_TURNS,
+                timeout_secs: DEFAULT_TIMEOUT_SECS,
+                max_replay_turns: DEFAULT_MAX_REPLAY_TURNS,
+                max_replay_chars: DEFAULT_MAX_REPLAY_CHARS,
+            },
+            kind: AskKind::Ask,
+            origin: None,
+            client_surface: None,
+        }
+    }
+}
+
+/// One part of the `about_me` reply, named by the `section` argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Model,
+    Build,
+    Tools,
+    Palace,
+    Connectors,
+    Limits,
+    Turn,
+}
+
+impl Section {
+    /// Every section, in reply order.
+    const ALL: [Self; 7] = [
+        Self::Model,
+        Self::Build,
+        Self::Tools,
+        Self::Palace,
+        Self::Connectors,
+        Self::Limits,
+        Self::Turn,
+    ];
+
+    /// The argument value and reply key.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::Build => "build",
+            Self::Tools => "tools",
+            Self::Palace => "palace",
+            Self::Connectors => "connectors",
+            Self::Limits => "limits",
+            Self::Turn => "turn",
+        }
+    }
+}
+
+/// The read-only `about_me` tool, holding a snapshot taken for one ask.
+///
+/// Why: built inside the gate, it can describe only the registry and home it
+/// was built with; it takes no path and no instance id.
+/// What: see the module doc. The thread id is read at call time from the
+/// engine's turn (`AskTurn::current_thread_id`).
+/// Test: `super::tests::about_me_tests` — the whole module.
+pub struct AboutMe {
+    assistant: String,
+    turn: AboutTurn,
+    provider: String,
+    mock_llm: bool,
+    /// Every registered tool name, `about_me` included, sorted.
+    tools: Vec<String>,
+    palace: Option<String>,
+    connectors: Vec<String>,
+}
+
+impl AboutMe {
+    /// The tool for `home`, listing `registry` plus itself.
+    ///
+    /// What: `env` is read for the mock-LLM switch only, and only whether it
+    /// is set is kept; production passes the process environment. MCP
+    /// connectors are the server names of the registered `mcp__<server>__*`
+    /// tools.
+    /// Test: `super::tests::about_me_tests::no_secret_path_or_other_instance_reaches_the_output`.
+    pub fn new(
+        home: &AssistantHome,
+        turn: AboutTurn,
+        registry: &ToolRegistry,
+        palace: Option<String>,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> Self {
+        let mut tools: Vec<String> = registry
+            .schemas()
+            .iter()
+            .filter_map(|s| s["function"]["name"].as_str().map(str::to_string))
+            .collect();
+        tools.push(ABOUT_ME_TOOL_NAME.to_string());
+        tools.sort();
+        tools.dedup();
+        let connectors: BTreeSet<String> = tools
+            .iter()
+            .filter_map(|t| t.strip_prefix("mcp__"))
+            .filter_map(|t| t.split_once("__").map(|(server, _)| server.to_string()))
+            .collect();
+        let mock = env(trusty_code::task::mock_llm::MOCK_LLM_ENV);
+        Self {
+            assistant: home.id().as_str().to_string(),
+            provider: provider_name(&turn.limits.model),
+            turn,
+            mock_llm: mock.is_some_and(|v| !v.is_empty()),
+            tools,
+            palace,
+            connectors: connectors.into_iter().collect(),
+        }
+    }
+
+    /// The reply for `only` (every section when `None`), cut to the cap.
+    fn render(&self, only: Option<Section>) -> String {
+        let thread_id = AskTurn::current_thread_id();
+        let mut keep = self.tools.len();
+        loop {
+            let body = self.body(only, keep, thread_id.as_deref()).to_string();
+            if body.len() <= MAX_ABOUT_ME_BYTES || keep == 0 {
+                return body;
+            }
+            keep -= 1;
+        }
+    }
+
+    fn body(&self, only: Option<Section>, keep: usize, thread_id: Option<&str>) -> Value {
+        let mock_llm = if self.mock_llm { "set" } else { "unset" };
+        let mut out = Map::new();
+        for section in Section::ALL {
+            if only.is_some_and(|o| o != section) {
+                continue;
+            }
+            let value = match section {
+                Section::Model => json!({
+                    "model": self.turn.limits.model,
+                    "provider": self.provider,
+                    "mock_llm": mock_llm,
+                }),
+                Section::Build => json!({
+                    "version": build_info::VERSION,
+                    "git_hash": build_info::GIT_HASH,
+                    "dirty": build_info::is_dirty(),
+                }),
+                Section::Tools => self.tools_section(keep),
+                Section::Palace => json!({
+                    "own": self.palace,
+                    "resolved": self.palace.is_some(),
+                }),
+                Section::Connectors => json!({ "mcp_servers": self.connectors }),
+                Section::Limits => json!({
+                    "max_turns": self.turn.limits.max_turns,
+                    "timeout_secs": self.turn.limits.timeout_secs,
+                    "max_replay_turns": self.turn.limits.max_replay_turns,
+                    "max_replay_chars": self.turn.limits.max_replay_chars,
+                    "max_completion_tokens": trusty_code::provider::DEFAULT_MAX_TOKENS,
+                    "rate_limit": "none",
+                }),
+                Section::Turn => self.turn_section(thread_id),
+            };
+            out.insert(section.name().to_string(), value);
+        }
+        Value::Object(out)
+    }
+
+    /// The first `keep` tool names, grouped by class, and how many were cut.
+    fn tools_section(&self, keep: usize) -> Value {
+        let mut by_class: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for name in self.tools.iter().take(keep) {
+            by_class
+                .entry(class_of(name))
+                .or_default()
+                .push(name.as_str());
+        }
+        let mut section = json!({ "count": self.tools.len(), "by_class": by_class });
+        if keep < self.tools.len() {
+            section["truncated"] = json!(self.tools.len() - keep);
+        }
+        section
+    }
+
+    /// The turn section: the one reader of `client_surface`.
+    /// Test: `super::tests::about_me_tests::origin_never_fills_the_client_surface_slot`.
+    fn turn_section(&self, thread_id: Option<&str>) -> Value {
+        // #12945 Dd3: display only; no gate, grant or scope reads this value.
+        let (surface, source) = match self.turn.client_surface {
+            Some(ClientSurface::Unknown) => ("unknown", "unrecognized"),
+            Some(known) => (known.as_str(), "client_reported"),
+            None => ("unknown", "absent"),
+        };
+        json!({
+            "assistant": self.assistant,
+            "thread_id": thread_id.unwrap_or("none"),
+            "origin": origin_name(self.turn.origin),
+            "request_kind": self.turn.kind.as_str(),
+            "client_surface": surface,
+            "client_surface_source": source,
+            "client_surface_note": "client-reported; it grants no permission",
+        })
+    }
+}
+
+#[async_trait]
+impl ToolExecutor for AboutMe {
+    fn name(&self) -> &str {
+        ABOUT_ME_TOOL_NAME
+    }
+
+    fn schema(&self) -> Value {
+        let sections: Vec<&str> = Section::ALL.iter().map(|s| s.name()).collect();
+        json!({
+            "type": "function",
+            "function": {
+                "name": ABOUT_ME_TOOL_NAME,
+                "description": "Read your own setup: model and provider, build, tools, \
+                    memory palace, MCP connectors, limits, and this turn (assistant, thread, \
+                    origin, request kind, client surface). Read-only. Call it instead of \
+                    guessing.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "section": {
+                            "type": "string",
+                            "enum": sections,
+                            "description": "One section; omit for all."
+                        }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+
+    async fn execute(&self, args: Value) -> ToolResult {
+        match requested(&args) {
+            Ok(only) => ToolResult::ok(self.render(only)),
+            Err(e) => ToolResult::err(e),
+        }
+    }
+}
+
+/// The section `args` asks for (`None`: all), or why `args` is refused.
+fn requested(args: &Value) -> Result<Option<Section>, String> {
+    let names = || {
+        let names: Vec<&str> = Section::ALL.iter().map(|s| s.name()).collect();
+        names.join(", ")
+    };
+    let map = match args {
+        Value::Null => return Ok(None),
+        Value::Object(map) => map,
+        _ => return Err("about_me arguments must be an object".into()),
+    };
+    if map.keys().any(|k| k != "section") {
+        return Err("about_me takes only `section`".into());
+    }
+    match map.get("section") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Section::ALL
+            .iter()
+            .copied()
+            .find(|section| section.name() == s.as_str())
+            .map(Some)
+            .ok_or_else(|| format!("unknown section; use one of: {}", names())),
+        Some(_) => Err(format!("`section` must be one of: {}", names())),
+    }
+}
+
+/// A tool's class: what a call can change.
+fn class_of(name: &str) -> &'static str {
+    match name {
+        PROPOSE_HANDOFF_TOOL_NAME => "proposes",
+        SEND_EMAIL_TOOL_NAME => "sends_after_approval",
+        CALENDAR_TOOL_NAME | TASKS_TOOL_NAME | SAVE_MARKDOWN_TOOL_NAME => "write",
+        _ => "read",
+    }
+}
+
+/// The provider name for `model`: `local` by prefix, else trusty-code's.
+fn provider_name(model: &str) -> String {
+    if model.starts_with("local/") || model.starts_with("ollama/") {
+        return "local".to_string();
+    }
+    trusty_code::provider::provider_for(model)
+        .name()
+        .to_string()
+}
+
+/// The origin as on the wire; `none` when the request named none.
+fn origin_name(origin: Option<AskOrigin>) -> &'static str {
+    match origin {
+        None => "none",
+        Some(AskOrigin::Cli) => "cli",
+        Some(AskOrigin::Mcp) => "mcp",
+        Some(AskOrigin::Plan) => "plan",
+        Some(AskOrigin::Unknown) => "unknown",
+    }
+}
+
+impl super::AskEngine {
+    /// Record the client surface the transport reported for this engine's
+    /// asks (#12945); display only, read by `about_me` alone.
+    /// Test: `super::tests::about_me_tests::a_surface_changes_no_gate_decision_or_tool_list`.
+    #[must_use]
+    pub fn with_client_surface(mut self, surface: Option<ClientSurface>) -> Self {
+        self.client_surface = surface;
+        self
+    }
+
+    /// This ask's registry, built through the gate with this ask's facts.
+    ///
+    /// What: [`build_registry_bound`] over the engine's binding, else the
+    /// home's own [`ConfigAccountBinding`], as `build_registry` does.
+    /// Test: `super::tests::about_me_tests::about_me_reports_the_asks_model_and_turn`.
+    pub(super) fn ask_tools(&self, mcp: &McpToolSet, limits: &AskLimits) -> AskTools {
+        let binding: SharedBinding = match &self.account_binding {
+            Some(binding) => Arc::clone(binding),
+            None => Arc::new(ConfigAccountBinding::for_home(&self.home)),
+        };
+        let turn = AboutTurn {
+            limits: limits.clone(),
+            kind: self.kind,
+            origin: self.origin,
+            client_surface: self.client_surface,
+        };
+        build_registry_bound(&self.home, mcp, binding, turn)
+    }
+}

@@ -8,7 +8,7 @@
 //! What: [`router`] mounts the assistants routes behind
 //! [`require_gated_listener`], and the POST behind [`require_same_origin`] and
 //! a body cap. [`ask_handler`] validates, dials the instance's running daemon
-//! through [`ask_socket`], maps the outcome to a status, and logs one line.
+//! through [`ask_socket_with_surface`], maps the outcome to a status, and logs one line.
 //! Test: `tests/assistants_ask.rs`, `gate_tests.rs`.
 
 use std::path::PathBuf;
@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tracing::{info, warn};
 
-use super::ask::{AskFailure, AskLimits, ask_socket};
+use super::ask::{AskFailure, AskLimits, ask_socket_with_surface};
 use super::routes::{
     blocking, error, instances_or_500, list_handler, turns_handler, unknown_instance,
 };
@@ -181,6 +181,25 @@ struct AskBody {
     /// instance's one plain-ask thread.
     #[serde(default)]
     thread_key: Option<String>,
+    /// #12945: the UI family the client reports; display only. Checked by
+    /// [`valid_client_surface`] and refused, never forwarded, when it fails.
+    #[serde(default)]
+    client_surface: Option<String>,
+}
+
+/// Longest `client_surface` accepted; the longest known value is 6 bytes.
+pub(crate) const MAX_CLIENT_SURFACE_LEN: usize = 32;
+
+/// Whether `surface` is 1 to [`MAX_CLIENT_SURFACE_LEN`] lower-case ASCII
+/// letters, digits, `_` or `-` (#12945). A token outside trusty-assistants'
+/// list is forwarded and printed there as `unknown`.
+/// Test: `ask_with_a_bad_client_surface_is_400_and_never_dials` (`tests/assistants_ask.rs`).
+fn valid_client_surface(surface: &str) -> bool {
+    !surface.is_empty()
+        && surface.len() <= MAX_CLIENT_SURFACE_LEN
+        && surface
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
 /// Longest window-thread key; a mirror of trusty-assistants'
@@ -208,12 +227,16 @@ struct AskLog {
 
 /// `POST /api/console/assistants/{id}/ask` — one question to a running instance.
 ///
-/// What: `{"question":"…", "thread_key"?:"…"}` in; `200 {"instance","answer"}`
-/// out. `thread_key` (#12453) names the window thread; it is forwarded to the
-/// daemon. Refusals, in
+/// What: `{"question":"…", "thread_key"?:"…", "client_surface"?:"…"}` in;
+/// `200 {"instance","answer"}` out. `thread_key` (#12453) names the window
+/// thread; it is forwarded to the daemon. `client_surface` (#12945) is
+/// display-only metadata: an oversized or non-token value is refused with
+/// `400` `bad_client_surface` before any dial, never normalised or forwarded.
+/// Refusals, in
 /// order: `400` invalid id (before any filesystem or socket access); `413`
 /// body over [`MAX_ASK_BODY_BYTES`] or question over [`MAX_QUESTION_BYTES`];
-/// `400` malformed body, blank question or bad `thread_key`; `404` an id `ta list` does not
+/// `400` malformed body, blank question, bad `thread_key` or bad
+/// `client_surface`; `404` an id `ta list` does not
 /// name, with `available`; `503` with a `ta ask-daemon` hint when no daemon serves
 /// the socket (the console never starts one); `504` on a connect or ask
 /// timeout; `502` with a `kind` for a daemon error or a bad reply; `500` when
@@ -292,14 +315,14 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
         )
             .into_response();
     };
-    let (question, thread_key) = match parse_question(body) {
+    let parsed = match parse_question(body) {
         Ok(parsed) => parsed,
         Err((status, outcome, message)) => {
             log.outcome = outcome;
             return error(status, message);
         }
     };
-    log.question_bytes = Some(question.len());
+    log.question_bytes = Some(parsed.question.len());
     let root = match state.assistants_root() {
         Ok(root) => root,
         Err(e) => {
@@ -338,7 +361,14 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
     };
     let socket = socket_path_in(&data_dir, &id);
     let limits = state.assistants_ask_limits;
-    match ask_socket(&socket, &question, thread_key.as_deref(), limits).await {
+    let pending = ask_socket_with_surface(
+        &socket,
+        &parsed.question,
+        parsed.thread_key.as_deref(),
+        parsed.client_surface.as_deref(),
+        limits,
+    );
+    match pending.await {
         Ok(answer) => {
             log.outcome = "answer";
             Json(json!({ "instance": id, "answer": answer })).into_response()
@@ -386,10 +416,11 @@ async fn read_body(body: Body) -> Result<Bytes, Refusal> {
         })
 }
 
-/// The question and window-thread key in `body`, or why it is refused.
+/// The checked body, or why it is refused.
 /// Test: `ask_with_an_oversize_question_is_413`, `ask_with_a_blank_question_is_400`,
-/// `ask_with_a_bad_thread_key_is_400` (`tests/assistants_ask.rs`).
-fn parse_question(body: Result<Bytes, Refusal>) -> Result<(String, Option<String>), Refusal> {
+/// `ask_with_a_bad_thread_key_is_400`,
+/// `ask_with_a_bad_client_surface_is_400_and_never_dials` (`tests/assistants_ask.rs`).
+fn parse_question(body: Result<Bytes, Refusal>) -> Result<AskBody, Refusal> {
     let bytes = body?;
     let parsed: AskBody = serde_json::from_slice(&bytes).map_err(|e| {
         (
@@ -425,7 +456,22 @@ fn parse_question(body: Result<Bytes, Refusal>) -> Result<(String, Option<String
             ),
         ));
     }
-    Ok((parsed.question, parsed.thread_key))
+    // #12945: refused, never forwarded; the caller's text reaches no daemon.
+    if parsed
+        .client_surface
+        .as_deref()
+        .is_some_and(|s| !valid_client_surface(s))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "bad_client_surface",
+            format!(
+                "client_surface must be 1 to {MAX_CLIENT_SURFACE_LEN} lower-case ASCII letters, \
+                 digits, `_` or `-`"
+            ),
+        ));
+    }
+    Ok(parsed)
 }
 
 /// Map an [`AskFailure`] to a status, a log outcome and a body naming no path.

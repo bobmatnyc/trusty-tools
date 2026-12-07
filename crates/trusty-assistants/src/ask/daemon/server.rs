@@ -529,6 +529,8 @@ async fn run_ask(
         .with_thread_key(request.thread_key)
         // #12453: the request's origin decides whether its turn is the owner's.
         .with_origin(request.origin)
+        // #12945: display only; `about_me` prints it, no gate reads it.
+        .with_client_surface(request.client_surface)
         .under_ask_lock();
     engine.ask_with_cancel(&request.question, cancel).await
 }

@@ -142,12 +142,26 @@ pub async fn ask_socket(
     thread_key: Option<&str>,
     limits: AskLimits,
 ) -> Result<String, AskFailure> {
+    ask_socket_with_surface(socket, question, thread_key, None, limits).await
+}
+
+/// [`ask_socket`] with the client's reported surface (#12945), sent as the
+/// request's `client_surface`; the caller has checked it.
+/// Test: `ask_forwards_client_surface_as_metadata` (`tests/assistants_ask.rs`).
+pub(crate) async fn ask_socket_with_surface(
+    socket: &Path,
+    question: &str,
+    thread_key: Option<&str>,
+    client_surface: Option<&str>,
+    limits: AskLimits,
+) -> Result<String, AskFailure> {
     let run = async {
         let stream = match tokio::time::timeout(limits.connect_timeout, connect(socket)).await {
             Ok(connected) => connected?,
             Err(_) => return Err(AskFailure::ConnectTimeout(limits.connect_timeout)),
         };
-        exchange(stream, question, thread_key, limits.max_reply_bytes).await
+        let max_reply = limits.max_reply_bytes;
+        exchange(stream, question, thread_key, client_surface, max_reply).await
     };
     // #11748: dropping the stream on timeout is the daemon's cancel signal.
     match tokio::time::timeout(limits.ask_timeout, run).await {
@@ -192,6 +206,7 @@ async fn exchange(
     stream: UnixStream,
     question: &str,
     thread_key: Option<&str>,
+    client_surface: Option<&str>,
     max_reply: usize,
 ) -> Result<String, AskFailure> {
     let (read, mut write) = stream.into_split();
@@ -203,6 +218,8 @@ async fn exchange(
         kind: None,
         // #12453: any protocol version carries it; absent keeps the old bytes.
         thread_key: thread_key.map(str::to_owned),
+        // #12945: display only; absent keeps the old bytes.
+        client_surface: client_surface.map(str::to_owned),
     };
     let mut line = serde_json::to_vec(&request).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     line.push(b'\n');

@@ -6,6 +6,8 @@
 //! What: the shared fixtures; the tests live in the submodules.
 //! Test: this module IS the test surface.
 
+// #12945: the read-only `about_me` tool and the display-only client surface.
+mod about_me_tests;
 // #12841: no unbacked creation claim, no source file as an artifact.
 mod artifact_claims_tests;
 // #12869: a catch-up search keeps files holding fewer of its terms.

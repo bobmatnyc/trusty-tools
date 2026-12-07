@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trusty_common::uds::UdsSecurityError;
 
-use crate::ask::{AskKind, AskOrigin, ThreadRef};
+use crate::ask::{AskKind, AskOrigin, ClientSurface, ThreadRef};
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
 pub use client::{DaemonLauncher, START_BUDGET, ask_at, ask_instance, post_to_thread};
@@ -139,6 +139,12 @@ pub struct AskRequest {
     /// `tests::origin_tests::the_origin_travels_on_the_wire_and_an_unknown_one_still_parses`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<AskOrigin>,
+    /// #12945: the UI family the client reports; display only, printed by
+    /// `about_me` and read by no gate. Absent is omitted from the wire; a
+    /// value this build does not know parses as [`ClientSurface::Unknown`].
+    /// Test: `tests::a_request_without_a_client_surface_parses_and_an_unknown_one_is_unknown`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_surface: Option<ClientSurface>,
 }
 
 /// The daemon's one reply on a connection.
