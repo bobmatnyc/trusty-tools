@@ -85,6 +85,8 @@ pub mod ilsync; // See #12294 W3e-3
 pub mod inbox; // See #12288
 pub mod instructions; // See #12283
 pub mod ledger;
+// #12298: the ledger_spec_check.py port (unwired; the guards it runs stay Python).
+pub mod ledger_spec;
 pub mod level_lint;
 pub mod lifecycle; // See #12287
 pub mod mcp; // See #12300

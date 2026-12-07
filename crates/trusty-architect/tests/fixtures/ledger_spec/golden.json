@@ -1,0 +1,684 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a0c198320b5f20b01194ef8771a703a51ccd77e0",
+  "scripts_tree": "f59e06f1488ea296dfebb52bb934dae6f60a4e70",
+  "scripts": {
+   "ledger_spec_check.py": "69e5f32b5a6387185c941043c70b905ccb457df8",
+   "test_ledger_spec.py": "7da16cbe929674b35a15e9d11e24c502de3b338a"
+  }
+ },
+ "frozen_view": {
+  "docs/specs/SPEC-ARCHITECT-LEDGER.md": "79df77c4253d8a0de03a442f7cd45e9aa786a090"
+ },
+ "recorded_with": {
+  "python": "3.14.8"
+ },
+ "child": "import json, sys\nsrc, casedir, module, saved = sys.argv[1:5]\nargs = json.loads(sys.argv[5])\nsys.argv = [\"ledger_spec_check.py\"]\nsys.path.insert(0, casedir)\nsys.path.insert(0, src)\nimport ledger_spec_check as m\nfrozen = m.run\ndef run(spec=m.SPEC, module_=None, stream=None):\n    rows, stale = frozen(spec, module)\n    with open(saved, \"w\", encoding=\"utf-8\") as f:\n        json.dump({\"rows\": rows, \"stale\": stale}, f)\n    return rows, stale\nm.run = run\nsys.exit(m.main(args))\n",
+ "cases": [
+  {
+   "name": "twelve-all-pass",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n- **L-2 Made-up rule 2.** Synthetic text.\n- **L-3 Made-up rule 3.** Synthetic text.\n- **L-4 Made-up rule 4.** Synthetic text.\n- **L-5 Made-up rule 5.** Synthetic text.\n- **L-6 Made-up rule 6.** Synthetic text.\n- **L-7 Made-up rule 7.** Synthetic text.\n- **L-8 Made-up rule 8.** Synthetic text.\n- **L-9 Made-up rule 9.** Synthetic text.\n- **L-10 Made-up rule 10.** Synthetic text.\n- **L-11 Made-up rule 11.** Synthetic text.\n- **L-12 Made-up rule 12.** Synthetic text.\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    def test_L_1_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_2_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_3_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_4_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_5_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_6_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_7_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_8_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_9_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_10_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_11_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_12_made_up_guard(self):\n        self.assertTrue(True)\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "L-1 ok\nL-2 ok\nL-3 ok\nL-4 ok\nL-5 ok\nL-6 ok\nL-7 ok\nL-8 ok\nL-9 ok\nL-10 ok\nL-11 ok\nL-12 ok\nledger_spec_check: 12/12 invariants ok\n",
+   "exit": 0,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "ok",
+     ""
+    ],
+    [
+     2,
+     "ok",
+     ""
+    ],
+    [
+     3,
+     "ok",
+     ""
+    ],
+    [
+     4,
+     "ok",
+     ""
+    ],
+    [
+     5,
+     "ok",
+     ""
+    ],
+    [
+     6,
+     "ok",
+     ""
+    ],
+    [
+     7,
+     "ok",
+     ""
+    ],
+    [
+     8,
+     "ok",
+     ""
+    ],
+    [
+     9,
+     "ok",
+     ""
+    ],
+    [
+     10,
+     "ok",
+     ""
+    ],
+    [
+     11,
+     "ok",
+     ""
+    ],
+    [
+     12,
+     "ok",
+     ""
+    ]
+   ],
+   "stale": []
+  },
+  {
+   "name": "twelve-spec-order-shuffled",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-12 Made-up rule 12.** Synthetic text.\n- **L-3 Made-up rule 3.** Synthetic text.\n- **L-10 Made-up rule 10.** Synthetic text.\n- **L-1 Made-up rule 1.** Synthetic text.\n- **L-2 Made-up rule 2.** Synthetic text.\n- **L-11 Made-up rule 11.** Synthetic text.\n- **L-4 Made-up rule 4.** Synthetic text.\n- **L-5 Made-up rule 5.** Synthetic text.\n- **L-9 Made-up rule 9.** Synthetic text.\n- **L-6 Made-up rule 6.** Synthetic text.\n- **L-7 Made-up rule 7.** Synthetic text.\n- **L-8 Made-up rule 8.** Synthetic text.\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    def test_L_12_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_11_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_10_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_9_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_8_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_7_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_6_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_5_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_4_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_3_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_2_made_up_guard(self):\n        self.assertTrue(True)\n\n    def test_L_1_made_up_guard(self):\n        self.assertTrue(True)\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "L-1 ok\nL-2 ok\nL-3 ok\nL-4 ok\nL-5 ok\nL-6 ok\nL-7 ok\nL-8 ok\nL-9 ok\nL-10 ok\nL-11 ok\nL-12 ok\nledger_spec_check: 12/12 invariants ok\n",
+   "exit": 0,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "ok",
+     ""
+    ],
+    [
+     2,
+     "ok",
+     ""
+    ],
+    [
+     3,
+     "ok",
+     ""
+    ],
+    [
+     4,
+     "ok",
+     ""
+    ],
+    [
+     5,
+     "ok",
+     ""
+    ],
+    [
+     6,
+     "ok",
+     ""
+    ],
+    [
+     7,
+     "ok",
+     ""
+    ],
+    [
+     8,
+     "ok",
+     ""
+    ],
+    [
+     9,
+     "ok",
+     ""
+    ],
+    [
+     10,
+     "ok",
+     ""
+    ],
+    [
+     11,
+     "ok",
+     ""
+    ],
+    [
+     12,
+     "ok",
+     ""
+    ]
+   ],
+   "stale": []
+  },
+  {
+   "name": "suffix-id-and-duplicate",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n- **L-2 Made-up rule 2.** Synthetic text.\n- **L-2 Made-up rule 2.** Synthetic text.\n- **L-3x Not an id.** Text.\n- **L-1 Again.**\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    def test_L_1_a(self):\n        self.assertTrue(True)\n\n    def test_L_2_a(self):\n        self.assertTrue(True)\n\n    def test_L_3_a(self):\n        self.assertTrue(True)\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "L-1 ok\nL-2 ok\nSTALE test_L_3_a: names no invariant in the spec\nledger_spec_check: 2/2 invariants ok, 1 stale test(s)\n",
+   "exit": 1,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "ok",
+     ""
+    ],
+    [
+     2,
+     "ok",
+     ""
+    ]
+   ],
+   "stale": [
+    "test_L_3_a"
+   ]
+  },
+  {
+   "name": "no-test",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n- **L-2 Made-up rule 2.** Synthetic text.\n- **L-3 Made-up rule 3.** Synthetic text.\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    def test_L_1_a(self):\n        self.assertTrue(True)\n\n    def test_L_3_a(self):\n        self.assertTrue(True)\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "L-1 ok\nL-2 NO TEST\nL-3 ok\nledger_spec_check: 2/3 invariants ok\n",
+   "exit": 1,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "ok",
+     ""
+    ],
+    [
+     2,
+     "NO TEST",
+     ""
+    ],
+    [
+     3,
+     "ok",
+     ""
+    ]
+   ],
+   "stale": []
+  },
+  {
+   "name": "stale",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    def test_L_1_a(self):\n        self.assertTrue(True)\n\n    def test_L_7_gone(self):\n        self.assertTrue(True)\n\n    def test_helper(self):\n        self.assertTrue(True)\n\n    def test_L_x_bad(self):\n        self.assertTrue(True)\n\n    def test_L_1(self):\n        self.assertTrue(True)\n\n    def test_L_01_zero(self):\n        self.assertTrue(True)\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "L-1 ok\nSTALE test_L_1: names no invariant in the spec\nSTALE test_L_7_gone: names no invariant in the spec\nSTALE test_L_x_bad: names no invariant in the spec\nSTALE test_helper: names no invariant in the spec\nledger_spec_check: 1/1 invariants ok, 4 stale test(s)\n",
+   "exit": 1,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "ok",
+     ""
+    ]
+   ],
+   "stale": [
+    "test_L_1",
+    "test_L_7_gone",
+    "test_L_x_bad",
+    "test_helper"
+   ]
+  },
+  {
+   "name": "pass-fail-error-skip",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n- **L-2 Made-up rule 2.** Synthetic text.\n- **L-3 Made-up rule 3.** Synthetic text.\n- **L-4 Made-up rule 4.** Synthetic text.\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    def test_L_1_pass(self):\n        self.assertTrue(True)\n\n    def test_L_2_fail(self):\n        self.assertEqual(1, 2)\n\n    def test_L_3_error(self):\n        raise ValueError(\"made-up error\")\n\n    def test_L_4_skip(self):\n        self.skipTest(\"made-up skip\")\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "L-1 ok\nL-2 FAIL: AssertionError: 1 != 2\nL-3 FAIL: ValueError: made-up error\nL-4 ok\nledger_spec_check: 2/4 invariants ok\n",
+   "exit": 1,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "ok",
+     ""
+    ],
+    [
+     2,
+     "FAIL",
+     "AssertionError: 1 != 2"
+    ],
+    [
+     3,
+     "FAIL",
+     "ValueError: made-up error"
+    ],
+    [
+     4,
+     "ok",
+     ""
+    ]
+   ],
+   "stale": []
+  },
+  {
+   "name": "long-detail-cut",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n- **L-2 Made-up rule 2.** Synthetic text.\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    def test_L_1_long(self):\n        self.fail('long detail éxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéx end')\n\n    def test_L_2_ok(self):\n        self.assertTrue(True)\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "L-1 FAIL: AssertionError: long detail éxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéx\nL-2 ok\nledger_spec_check: 1/2 invariants ok\n",
+   "exit": 1,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "FAIL",
+     "AssertionError: long detail éxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéxéx"
+    ],
+    [
+     2,
+     "ok",
+     ""
+    ]
+   ],
+   "stale": []
+  },
+  {
+   "name": "detail-last-line",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n- **L-2 Made-up rule 2.** Synthetic text.\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    def test_L_1_lines(self):\n        raise ValueError(\"first line\\nsecond   \\n\\n\")\n\n    def test_L_2_seps(self):\n        raise ValueError(\"alpha\\u2028omega \\x1c tail\\t\")\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "L-1 FAIL: second\nL-2 FAIL:  tail\nledger_spec_check: 0/2 invariants ok\n",
+   "exit": 1,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "FAIL",
+     "second"
+    ],
+    [
+     2,
+     "FAIL",
+     " tail"
+    ]
+   ],
+   "stale": []
+  },
+  {
+   "name": "failures-before-errors",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    def test_L_1_a_error(self):\n        raise ValueError(\"made-up error\")\n\n    def test_L_1_b_fail(self):\n        self.assertEqual(1, 2)\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "L-1 FAIL: AssertionError: 1 != 2\nledger_spec_check: 0/1 invariants ok\n",
+   "exit": 1,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "FAIL",
+     "AssertionError: 1 != 2"
+    ]
+   ],
+   "stale": []
+  },
+  {
+   "name": "expected-failure-and-unexpected-success",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n- **L-2 Made-up rule 2.** Synthetic text.\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    @unittest.expectedFailure\n    def test_L_1_expected(self):\n        self.assertEqual(1, 2)\n\n    @unittest.expectedFailure\n    def test_L_2_unexpected(self):\n        self.assertTrue(True)\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "L-1 ok\nL-2 ok\nledger_spec_check: 2/2 invariants ok\n",
+   "exit": 0,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "ok",
+     ""
+    ],
+    [
+     2,
+     "ok",
+     ""
+    ]
+   ],
+   "stale": []
+  },
+  {
+   "name": "inherited-from-imported-base",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n- **L-2 Made-up rule 2.** Synthetic text.\n- **L-3 Made-up rule 3.** Synthetic text.\n",
+   "modules": {
+    "lsc_base.py": "import unittest\n\n\nclass Base(unittest.TestCase):\n    flag = True\n\n    def test_L_2_inherited_guard(self):\n        self.assertTrue(self.flag)\n\n    def test_shared_helper(self):\n        self.assertTrue(True)\n",
+    "lsc_guards.py": "import unittest\nfrom lsc_base import Base\n\n\nclass Child(Base):\n    flag = False\n\n    def test_L_1_own_guard(self):\n        self.assertTrue(True)\n\n\nclass Grandchild(Base):\n    def test_L_3_own_guard(self):\n        self.assertTrue(True)\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "L-1 ok\nL-2 FAIL: AssertionError: False is not true\nL-3 ok\nSTALE test_shared_helper: names no invariant in the spec\nSTALE test_shared_helper: names no invariant in the spec\nSTALE test_shared_helper: names no invariant in the spec\nledger_spec_check: 2/3 invariants ok, 3 stale test(s)\n",
+   "exit": 1,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "ok",
+     ""
+    ],
+    [
+     2,
+     "FAIL",
+     "AssertionError: False is not true"
+    ],
+    [
+     3,
+     "ok",
+     ""
+    ]
+   ],
+   "stale": [
+    "test_shared_helper",
+    "test_shared_helper",
+    "test_shared_helper"
+   ]
+  },
+  {
+   "name": "test-prints-to-stdout",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\nprint(\"made-up import output\")\n\nclass Guards(unittest.TestCase):\n    def test_L_1_prints(self):\n        print(\"made-up test output\")\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "made-up import output\nmade-up test output\nL-1 ok\nledger_spec_check: 1/1 invariants ok\n",
+   "exit": 0,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "ok",
+     ""
+    ]
+   ],
+   "stale": []
+  },
+  {
+   "name": "module-missing",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n- **L-2 Made-up rule 2.** Synthetic text.\n",
+   "modules": {},
+   "module": "lsc_missing",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "L-1 NO TEST\nL-2 NO TEST\nSTALE lsc_missing: names no invariant in the spec\nledger_spec_check: 0/2 invariants ok, 1 stale test(s)\n",
+   "exit": 1,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "NO TEST",
+     ""
+    ],
+    [
+     2,
+     "NO TEST",
+     ""
+    ]
+   ],
+   "stale": [
+    "lsc_missing"
+   ]
+  },
+  {
+   "name": "empty-spec-no-tests",
+   "spec": "# Synthetic spec with no invariants\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    pass\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "ledger_spec_check: 0/0 invariants ok\n",
+   "exit": 0,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [],
+   "stale": []
+  },
+  {
+   "name": "empty-spec-with-tests",
+   "spec": "# Synthetic spec with no invariants\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    def test_L_1_a(self):\n        self.assertTrue(True)\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "STALE test_L_1_a: names no invariant in the spec\nledger_spec_check: 0/0 invariants ok, 1 stale test(s)\n",
+   "exit": 1,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [],
+   "stale": [
+    "test_L_1_a"
+   ]
+  },
+  {
+   "name": "spec-line-shapes",
+   "spec": "- **L-01 Leading zero.**\r\n- **L-1 Same id.**\r\n  - **L-2 Indented.**\r\n-  **L-3 Two spaces.**\r- **L-4. Dot after.**\n- **L-5_ Underscore after.**\n- **L-6é Letter.**\n- **L-7́ Mark.**\n- **L-٨ Arabic-Indic eight.**\n- **L-9\n- *L-10 One star.**\n﻿- **L-11 After a BOM.**\n- **L-12**\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    def test_L_1_a(self):\n        self.assertTrue(True)\n\n    def test_L_7_a(self):\n        self.assertTrue(True)\n\n    def test_L_8_a(self):\n        self.assertTrue(True)\n\n    def test_L_9_a(self):\n        self.assertTrue(True)\n\n    def test_L_12_a(self):\n        self.assertTrue(True)\n\n    def test_L_٤_a(self):\n        self.assertTrue(True)\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "L-1 ok\nL-4 ok\nL-7 ok\nL-8 ok\nL-9 ok\nL-12 ok\nledger_spec_check: 6/6 invariants ok\n",
+   "exit": 0,
+   "stderr_empty": true,
+   "stderr": null,
+   "rows": [
+    [
+     1,
+     "ok",
+     ""
+    ],
+    [
+     4,
+     "ok",
+     ""
+    ],
+    [
+     7,
+     "ok",
+     ""
+    ],
+    [
+     8,
+     "ok",
+     ""
+    ],
+    [
+     9,
+     "ok",
+     ""
+    ],
+    [
+     12,
+     "ok",
+     ""
+    ]
+   ],
+   "stale": []
+  },
+  {
+   "name": "spec-missing",
+   "spec": null,
+   "modules": {
+    "lsc_guards.py": "import unittest\n\n\nclass Guards(unittest.TestCase):\n    def test_L_1_a(self):\n        self.assertTrue(True)\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "",
+   "exit": 1,
+   "stderr_empty": false,
+   "stderr": null,
+   "rows": null,
+   "stale": null
+  },
+  {
+   "name": "import-crash",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n",
+   "modules": {
+    "lsc_guards.py": "import unittest\nprint(\"before the crash\")\nraise RuntimeError(\"x\")\n\nclass Guards(unittest.TestCase):\n    def test_L_1_a(self):\n        self.assertTrue(True)\n\n"
+   },
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}"
+   ],
+   "stdout": "before the crash\n",
+   "exit": 1,
+   "stderr_empty": false,
+   "stderr": null,
+   "rows": null,
+   "stale": null
+  },
+  {
+   "name": "cli-help",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n",
+   "modules": {},
+   "module": "lsc_guards",
+   "args": [
+    "--help"
+   ],
+   "stdout": "usage: ledger_spec_check.py [-h] [--spec SPEC]\n\nledger_spec_check.py: run the drift guards of docs/specs/SPEC-ARCHITECT-\nLEDGER.md and report by invariant id (ar-T79, stdlib only).\n\noptions:\n  -h, --help   show this help message and exit\n  --spec SPEC\n",
+   "exit": 0,
+   "stderr_empty": true,
+   "stderr": "",
+   "rows": null,
+   "stale": null
+  },
+  {
+   "name": "cli-unknown-option",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n",
+   "modules": {},
+   "module": "lsc_guards",
+   "args": [
+    "--spec",
+    "{spec}",
+    "--bogus"
+   ],
+   "stdout": "",
+   "exit": 2,
+   "stderr_empty": false,
+   "stderr": "usage: ledger_spec_check.py [-h] [--spec SPEC]\nledger_spec_check.py: error: unrecognized arguments: --bogus\n",
+   "rows": null,
+   "stale": null
+  },
+  {
+   "name": "cli-spec-without-value",
+   "spec": "# Synthetic ledger spec\n\n## Invariants\n\n- **L-1 Made-up rule 1.** Synthetic text.\n",
+   "modules": {},
+   "module": "lsc_guards",
+   "args": [
+    "--spec"
+   ],
+   "stdout": "",
+   "exit": 2,
+   "stderr_empty": false,
+   "stderr": "usage: ledger_spec_check.py [-h] [--spec SPEC]\nledger_spec_check.py: error: argument --spec: expected one argument\n",
+   "rows": null,
+   "stale": null
+  }
+ ]
+}
