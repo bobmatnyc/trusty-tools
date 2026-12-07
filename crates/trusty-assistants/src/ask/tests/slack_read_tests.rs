@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::tool_names;
+use super::{tool_names, unbound};
 use crate::ask::slack_read::{
     MAX_LIST_PAGES, SLACK_READ_TOOLS, SLACK_SERVER, checked_output, is_dm_entry,
 };
@@ -57,7 +57,7 @@ fn view(tools: &[(&str, Value)]) -> (ToolRegistry, Vec<Arc<Mutex<Vec<Value>>>>) 
         logs.push(calls);
     }
     (
-        read_only_view(&scratch, &loaded, Ok("izzie".into())).0,
+        read_only_view(&scratch, &loaded, &unbound(), "izzie", Ok("izzie".into())).0,
         logs,
     )
 }
@@ -252,7 +252,14 @@ fn scripted_view(read_tool: &str, script: Script) -> (ToolRegistry, Log, Log) {
         script,
         calls: Arc::clone(&list_log),
     }));
-    let view = read_only_view(&scratch, &[read_name, list_name], Ok("izzie".into())).0;
+    let view = read_only_view(
+        &scratch,
+        &[read_name, list_name],
+        &unbound(),
+        "izzie",
+        Ok("izzie".into()),
+    )
+    .0;
     (view, read_log, list_log)
 }
 

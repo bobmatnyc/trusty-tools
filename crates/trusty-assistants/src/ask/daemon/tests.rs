@@ -18,10 +18,15 @@ use tokio::task::JoinHandle;
 
 use super::client::{ask_home_in, parse_reply};
 use super::*;
+use crate::ask::AskOrigin::{Cli, Mcp};
 use crate::ask::tests::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::{AskEngine, AskKind, OKG_SEARCH_TOOL_NAME, SharedMcp, TurnLog};
 use trusty_code::llm::{ChatRequest, ChatResponse, InferenceAdapter, InferenceError};
 use trusty_code::task::mock_llm::{WAIT_ECHO_ANSWER, WAIT_SLICE, WAIT_SLICES, WaitEchoLlmClient};
+
+// #12453: only an owner channel's yes grants a pending write action.
+#[path = "origin_tests.rs"]
+mod origin_tests;
 
 /// A short directory under `/tmp`, so socket paths fit `sun_path` on macOS.
 fn short_dir() -> tempfile::TempDir {
@@ -876,7 +881,7 @@ async fn a_daemon_that_dies_at_start_names_its_log() {
     let dir = short_dir();
     let launcher =
         DaemonLauncher::program("/bin/sh").with_args(["-c", "echo daemon-boom >&2; exit 3"]);
-    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, None, &launcher)
+    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, None, Cli, &launcher)
         .await
         .unwrap_err();
     let log = instance_log_in(dir.path(), home.id());
@@ -895,7 +900,7 @@ async fn a_daemon_that_never_gets_ready_is_stopped() {
     let launcher = DaemonLauncher::program("/bin/sh")
         .with_args(["-c", "exec sleep 30"])
         .with_budget(Duration::from_millis(300));
-    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, None, &launcher)
+    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, None, Cli, &launcher)
         .await
         .unwrap_err();
     assert!(matches!(err, AskDaemonError::StartTimeout { .. }), "{err}");
@@ -904,10 +909,14 @@ async fn a_daemon_that_never_gets_ready_is_stopped() {
 
 #[test]
 fn a_request_without_a_usage_log_is_unchanged_on_the_wire() {
-    // #12518: option off, the client sends the pre-#12518 request bytes.
+    // #12518: option off, the client sends the pre-#12518 request bytes
+    // plus, since #12453, the `ta ask` origin.
     assert_eq!(
         super::client::request_line("hi", None, AskKind::Ask).unwrap(),
-        ("{\"protocol\":1,\"question\":\"hi\"}\n".to_string(), 1)
+        (
+            "{\"protocol\":1,\"question\":\"hi\",\"origin\":\"cli\"}\n".to_string(),
+            1
+        )
     );
     let (with, _) =
         super::client::request_line("hi", Some(PathBuf::from("/tmp/u.jsonl")), AskKind::Ask)
@@ -966,6 +975,36 @@ async fn a_usage_log_in_the_request_reaches_the_daemons_engine() {
     );
     assert_eq!(lines[0]["request_index"], 0);
     assert_eq!(lines[0]["cache_read_tokens"], 0);
+}
+
+#[tokio::test]
+async fn a_thread_key_in_the_request_reaches_the_engine() {
+    // #12453: the window's key is logged with its turn; a bad key is refused
+    // before the model runs and logs nothing.
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text("one")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    let keyed = json!({"protocol": 1, "question": "First", "thread_key": "win-1"});
+    assert_eq!(
+        raw_ask(&socket, &format!("{keyed}\n")).await["answer"],
+        "one"
+    );
+    let bad = json!({"protocol": 1, "question": "Second", "thread_key": "../x"});
+    let reply = raw_ask(&socket, &format!("{bad}\n")).await;
+    assert_eq!(reply["outcome"], "error", "{reply}");
+    running.finish().await;
+    let turns = TurnLog::for_home(&home).read().unwrap();
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert_eq!(turns[0].thread_key.as_deref(), Some("win-1"));
 }
 
 #[test]
@@ -1056,9 +1095,14 @@ async fn a_request_without_a_thread_behaves_as_before() {
     .await;
 
     let (line, sent) = super::client::request_line("First", None, AskKind::Ask).unwrap();
+    // #12453: today's bytes plus the `ta ask` origin, which every request
+    // from this client now names.
     assert_eq!(
         (line.as_str(), sent),
-        ("{\"protocol\":1,\"question\":\"First\"}\n", 1)
+        (
+            "{\"protocol\":1,\"question\":\"First\",\"origin\":\"cli\"}\n",
+            1
+        )
     );
     let reply = raw_ask(&socket, &line).await;
     let mut keys: Vec<&str> = reply
@@ -1110,7 +1154,8 @@ async fn a_thread_request_goes_at_version_3_and_writes_only_its_thread() {
         key: "d-9".into(),
     };
     let (line, sent) =
-        super::client::thread_request_line("Decide.", None, AskKind::Ask, Some(&thread)).unwrap();
+        super::client::thread_request_line("Decide.", None, AskKind::Ask, Some(&thread), Some(Mcp))
+            .unwrap();
     let value: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(sent, THREAD_PROTOCOL_VERSION);
     assert_eq!(value["protocol"], 3, "{line}");

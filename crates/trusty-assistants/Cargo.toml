@@ -72,6 +72,8 @@ trusty-gworkspace = { path = "../trusty-gworkspace", version = "0.3.1" }
 # (SPEC-OKF-01 §2.7.2, §4.9.1), and its in-tree journal is gone. No
 # extraction worker is spawned from here.
 trusty-okf = { path = "../trusty-okf", version = "0.1.0", features = ["search-feed"] }
+# #12453: the default `web_search` provider on the ask path; needs no key.
+trusty-websearch = { path = "../trusty-websearch", version = "0.0.1" }
 tokio = { version = "1", features = ["full"] }
 async-openai = "0.30"
 serde = { version = "1", features = ["derive"] }

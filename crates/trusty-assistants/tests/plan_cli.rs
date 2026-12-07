@@ -1,0 +1,270 @@
+//! `ta plan` against the built binary (#12835).
+//!
+//! Why: the console (#12865) runs `ta plan` as a subprocess and reads its
+//! exit status and its one JSON object; only the real binary shows both.
+//! Every run is under a temporary `$HOME` holding two instance homes.
+//! Test: this file IS the test.
+
+mod common;
+
+use std::path::PathBuf;
+use std::process::Output;
+
+use serde_json::Value;
+use tempfile::TempDir;
+
+/// A home whose `trusty-agents` holds `demo-a` and `demo-b`.
+fn home() -> TempDir {
+    let home = tempfile::tempdir().expect("home");
+    for id in ["demo-a", "demo-b"] {
+        let dir = home.path().join("trusty-agents").join(id);
+        std::fs::create_dir_all(&dir).expect("instance");
+        std::fs::write(dir.join("instructions.md"), "You help.\n").expect("md");
+    }
+    home
+}
+
+fn store_of(home: &TempDir, id: &str) -> PathBuf {
+    home.path()
+        .join("trusty-agents")
+        .join(id)
+        .join("stores")
+        .join("plans.jsonl")
+}
+
+fn ta(home: &TempDir, args: &[&str]) -> Output {
+    let mut words = vec!["plan"];
+    words.extend_from_slice(args);
+    common::ta(home).args(&words).output().expect("run ta")
+}
+
+/// The one JSON object a `--json` run printed; exit 0 required.
+fn json(out: &Output) -> Value {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
+    assert_eq!(stdout.lines().count(), 1, "one line: {stdout}");
+    let value: Value = serde_json::from_str(&stdout).expect("json");
+    assert!(value.is_object(), "{value}");
+    value
+}
+
+const RULES: &[&[&str]] = &[
+    &["--once", "2031-01-15T09:30"],
+    &["--every", "15m"],
+    &["--hourly"],
+    &["--daily", "09:00"],
+    &["--weekly", "monday", "08:15"],
+    &["--monthly", "31", "07:00"],
+];
+
+#[test]
+fn add_list_pause_resume_delete_print_one_json_object_each() {
+    let home = home();
+    let mut ids = Vec::new();
+    for rule in RULES {
+        let mut args = vec![
+            "add",
+            "--assistant",
+            "demo-a",
+            "--instruction",
+            "Summarise the inbox\nthen file it",
+            "--tz",
+            "America/New_York",
+            "--json",
+        ];
+        args.extend_from_slice(rule);
+        let plan = json(&ta(&home, &args));
+        assert_eq!(plan["assistant"], "demo-a");
+        assert_eq!(plan["title"], "Summarise the inbox", "title is line one");
+        assert_eq!(plan["tz"], "America/New_York");
+        assert_eq!(plan["state"], "active");
+        assert!(
+            plan["next_run"].as_str().is_some_and(|t| t.ends_with('Z')),
+            "{plan}"
+        );
+        assert!(plan["next_run_local"].as_str().is_some(), "{plan}");
+        assert!(plan["cadence"].as_str().is_some(), "{plan}");
+        ids.push(plan["id"].as_str().expect("id").to_string());
+    }
+    let text = std::fs::read_to_string(store_of(&home, "demo-a")).expect("store");
+    assert_eq!(text.lines().count(), RULES.len());
+
+    let listed = json(&ta(&home, &["list", "--json"]));
+    assert_eq!(
+        listed["plans"].as_array().expect("plans").len(),
+        RULES.len()
+    );
+    let out = ta(&home, &["list", "--assistant", "demo-a"]);
+    let lines = String::from_utf8_lossy(&out.stdout);
+    assert!(lines.contains("monthly on day 31 at 07:00"), "{lines}");
+    assert!(lines.contains("America/New_York"), "{lines}");
+    let none = json(&ta(&home, &["list", "--assistant", "demo-b", "--json"]));
+    assert_eq!(none, serde_json::json!({ "plans": [] }));
+
+    let id = ids[3].as_str();
+    let paused = json(&ta(&home, &["pause", id, "--json"]));
+    assert_eq!(paused["state"], "paused");
+    assert_eq!(paused["next_run"], Value::Null);
+    let resumed = json(&ta(&home, &["resume", id, "--json"]));
+    assert_eq!(resumed["state"], "active");
+    assert!(resumed["next_run"].is_string());
+    let deleted = json(&ta(&home, &["delete", id, "--json"]));
+    assert_eq!(deleted["state"], "deleted");
+    assert_eq!(deleted["id"], id);
+    let listed = json(&ta(&home, &["list", "--json"]));
+    let left = listed["plans"].as_array().expect("plans");
+    assert_eq!(left.len(), RULES.len() - 1);
+    assert!(left.iter().all(|p| p["id"] != id));
+}
+
+#[test]
+fn an_invalid_rule_exits_2_with_a_message() {
+    let home = home();
+    let base = [
+        "add",
+        "--assistant",
+        "demo-a",
+        "--instruction",
+        "x",
+        "--json",
+    ];
+    let cases: &[&[&str]] = &[
+        &["--monthly", "0", "09:00", "--tz", "UTC"],
+        &["--monthly", "32", "09:00", "--tz", "UTC"],
+        &["--every", "0m", "--tz", "UTC"],
+        &["--daily", "25:00", "--tz", "UTC"],
+        &["--weekly", "funday", "09:00", "--tz", "UTC"],
+        &["--once", "2020-01-01T09:00", "--tz", "UTC"],
+        &["--daily", "09:00", "--tz", "Mars/Base"],
+        &["--daily", "09:00", "--hourly", "--tz", "UTC"],
+        &["--tz", "UTC"],
+        &["--daily", "09:00", "--tz", "UTC", "--bogus"],
+    ];
+    for extra in cases {
+        let mut args = base.to_vec();
+        args.extend_from_slice(extra);
+        let out = ta(&home, &args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{extra:?}: {stderr}");
+        assert!(out.stdout.is_empty(), "{extra:?}");
+        assert!(
+            stderr.trim().len() > 10,
+            "{extra:?} needs a message: {stderr}"
+        );
+    }
+    for args in [
+        &[
+            "add",
+            "--assistant",
+            "nosuch",
+            "--instruction",
+            "x",
+            "--hourly",
+            "--tz",
+            "UTC",
+        ][..],
+        &["pause", "000000000000", "--json"],
+        &["frobnicate"],
+    ] {
+        let out = ta(&home, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+    assert!(
+        !store_of(&home, "demo-a").exists(),
+        "a refused add writes nothing"
+    );
+}
+
+#[test]
+fn a_schedule_without_a_zone_is_refused() {
+    let home = home();
+    let add = [
+        "add",
+        "--assistant",
+        "demo-a",
+        "--instruction",
+        "x",
+        "--daily",
+        "09:00",
+        "--json",
+    ];
+    let out = ta(&home, &add);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("no time zone"), "{stderr}");
+
+    let profile = home.path().join(".trusty-agents").join("user.toml");
+    std::fs::create_dir_all(profile.parent().expect("dir")).expect("dir");
+    std::fs::write(&profile, "name = \"Test\"\ntimezone = \"Europe/Paris\"\n").expect("profile");
+    let plan = json(&ta(&home, &add));
+    assert_eq!(plan["tz"], "Europe/Paris");
+}
+
+#[test]
+fn concurrent_processes_lose_no_record() {
+    let home = home();
+    let children: Vec<_> = (0..12)
+        .map(|i| {
+            let title = format!("p{i}");
+            common::ta(&home)
+                .args([
+                    "plan",
+                    "add",
+                    "--assistant",
+                    "demo-a",
+                    "--instruction",
+                    &title,
+                ])
+                .args(["--hourly", "--tz", "UTC", "--json"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("spawn")
+        })
+        .collect();
+    for child in children {
+        let out = child.wait_with_output().expect("wait");
+        json(&out);
+    }
+    let listed = json(&ta(&home, &["list", "--json"]));
+    assert_eq!(listed["plans"].as_array().expect("plans").len(), 12);
+    let text = std::fs::read_to_string(store_of(&home, "demo-a")).expect("store");
+    assert_eq!(text.lines().count(), 12);
+}
+
+/// #12837: `--monitor` is shown in the view and refused on a `--once`.
+#[test]
+fn a_monitor_plan_is_marked_and_refused_on_once() {
+    let home = home();
+    let base = [
+        "add",
+        "--assistant",
+        "demo-a",
+        "--instruction",
+        "x",
+        "--json",
+    ];
+    let mut args = base.to_vec();
+    args.extend_from_slice(&["--every", "15m", "--monitor", "--tz", "UTC"]);
+    let plan = json(&ta(&home, &args));
+    assert_eq!(plan["monitor"], true);
+    assert_eq!(plan["misses"], 0);
+    assert_eq!(plan["cadence"], "every 15m (monitor)");
+    let mut once = base.to_vec();
+    once.extend_from_slice(&["--once", "2031-01-15T09:30", "--monitor", "--tz", "UTC"]);
+    let out = ta(&home, &once);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--monitor"));
+}
+
+#[test]
+fn plan_help_exits_zero() {
+    let home = home();
+    for args in [&["--help"][..], &["add", "--help"], &[]] {
+        let out = ta(&home, args);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        assert!(stdout.contains("--monthly <day> HH:MM"), "{stdout}");
+    }
+}

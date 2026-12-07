@@ -1002,8 +1002,8 @@ pub use registry_index_id::{
 pub mod index_id;
 pub use index_id::{
     IndexRootRefusal, derive_checkout_index_id, derive_index_id, find_git_root,
-    identifies_same_path, refuse_unindexable_root, refuse_unindexable_root_against,
-    resolve_project_root,
+    identifies_same_path, index_skips_vector, refuse_unindexable_root,
+    refuse_unindexable_root_against, resolve_project_root,
 };
 
 /// Project-derived trusty-search index identity — the PARTITIONING key

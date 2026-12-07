@@ -100,7 +100,8 @@ def root_name(server: Any, root_id: Optional[str]) -> Optional[str]:
     raise ThreadError(HTTPStatus.BAD_REQUEST, "unknown document root")
 
 
-def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, atts: list[dict[str, Any]]) -> dict[str, Any]:
+def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, atts: list[dict[str, Any]],
+               answers: Optional[tuple[str, str, dict[str, Any]]] = None) -> dict[str, Any]:
     """Bind a new turn to its thread, making the thread when the page names none.
 
     Why: every turn lands in one persisted thread (#12617).
@@ -108,6 +109,8 @@ def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, att
     checked before anything changes; the turn enters the assistant's turn
     table only after its thread file holds it, so a reply is never streamed
     for a turn no thread records. A failed write is a ``ThreadError`` 500.
+    #12453 Part F: ``answers`` marks a request answered in the same write
+    (``ThreadStore.add_turn``).
     Test: ``test_threads.StreamNameTests.test_the_name_line_never_streams_and_names_the_thread``,
     ``test_threads.SaveFailureTests.test_a_refused_root_makes_no_thread_and_no_turn``,
     ``test_threads.SaveFailureTests.test_a_failed_write_answers_500_and_keeps_memory_unchanged``.
@@ -119,7 +122,7 @@ def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, att
     if not tid:
         tid = assistant.threads.create(_defaults(server).get(assistant.id))["id"]
     turn_id = "turn_" + secrets.token_hex(8)
-    thread = assistant.threads.add_turn(tid, turn_id, text, atts)
+    thread = assistant.threads.add_turn(tid, turn_id, text, atts, answers)  # #12453 Part F
     assistant.new_turn(text, atts, turn_id, thread_id=tid)
     return {"turn_id": turn_id, "attachments": atts, "thread": thread}
 

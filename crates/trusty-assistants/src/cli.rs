@@ -7,8 +7,8 @@
 //! dispatched ahead of the old startup path.
 //! What: [`run`] routes argv to `--version`, `--help`, `config …`,
 //! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650),
-//! `approve` (#12453), `list` (#11742), `tui` (#12453 I6) or `okg ingest`
-//! (#12453); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
+//! `approve` (#12453), `list` (#11742), `tui` (#12453 I6), `okg ingest`
+//! (#12453) or `plan` (#12835); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
 //! here opens a network listener; `tui` is an HTTP client of the chat server
 //! only.
 //! Test: `tests/version_provenance.rs`, `tests/help_exit_code.rs`,
@@ -62,7 +62,9 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " tui [--url <server>]  The chat in the terminal, a client of the chat server\n  ",
     env!("TA_BIN_NAME"),
-    " okg ingest <instance> --root <dir> --source-id <id> [--ext …] [--exclude …]\n                        Ingest a document root into an assistant's OKG, no model turn\n\n\
+    " okg ingest <instance> --root <dir> --source-id <id> [--ext …] [--exclude …]\n                        Ingest a document root into an assistant's OKG, no model turn\n  ",
+    env!("TA_BIN_NAME"),
+    " plan add|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n\n\
 `<verb> --help` prints that verb's usage. Instances live in ~/trusty-agents/<instance>/.\n",
 );
 
@@ -73,9 +75,11 @@ const USAGE: &str = concat!(
 /// What: builds a multi-thread runtime, blocks on [`run`], then calls
 /// `shutdown_timeout`. `run()`'s own result is returned unchanged, except
 /// that #12746 an `okg ingest` run with failed items prints its error and
-/// exits with `EXIT_ITEMS_FAILED` (3) after the runtime is down.
+/// exits with `EXIT_ITEMS_FAILED` (3) after the runtime is down, and a
+/// refused `ta plan` request exits 2 (#12835).
 /// Test: `tests/version_provenance.rs` drives the binary through here;
-/// `failed_and_unreadable_items_are_named_and_the_run_exits_3`.
+/// `failed_and_unreadable_items_are_named_and_the_run_exits_3`,
+/// `an_invalid_rule_exits_2_with_a_message`.
 pub fn run_to_completion() -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -97,6 +101,14 @@ pub fn run_to_completion() -> Result<()> {
     {
         eprintln!("{failed}");
         std::process::exit(i32::from(crate::okg_ingest_cli::EXIT_ITEMS_FAILED));
+    }
+    // #12835: a refused `ta plan` request exits 2; the console maps it to a 4xx.
+    if let Err(e) = &result
+        && let Some(refused) = e.downcast_ref::<crate::plan::PlanError>()
+        && refused.is_refusal()
+    {
+        eprintln!("Error: {refused}");
+        std::process::exit(i32::from(crate::plan::EXIT_REFUSED));
     }
     result
 }
@@ -123,6 +135,8 @@ enum Command {
     Tui,
     /// #12453: `okg ingest <instance> …`, a model-free doc-store ingest.
     Okg,
+    /// #12835: `plan add|list|pause|resume|delete …`.
+    Plan,
     Unknown(String),
 }
 
@@ -152,6 +166,7 @@ fn classify(args: &[String]) -> Command {
         Some("list") => Command::List,
         Some("tui") => Command::Tui,
         Some("okg") => Command::Okg,
+        Some("plan") => Command::Plan,
         Some(other) => Command::Unknown(other.to_string()),
     }
 }
@@ -199,6 +214,7 @@ pub async fn run() -> Result<()> {
         Command::List => run_list(),
         Command::Tui => Ok(crate::tui::run(&args[2..]).await?),
         Command::Okg => crate::okg_ingest_cli::run(&args[1..]).await,
+        Command::Plan => crate::plan::cli::run(&args[2..]).await,
         Command::Unknown(arg) => {
             eprint!("{USAGE}");
             anyhow::bail!(
@@ -239,7 +255,9 @@ async fn run_ask(rest: &[String]) -> Result<()> {
     let (id, kind, question) = parse_ask_args(rest)?;
     // #11742: a cold start prints one progress line on stderr.
     let launcher = DaemonLauncher::current_exe()?.with_progress();
-    let answer = ask_instance(None, &id, &question, kind, &launcher).await?;
+    // #12453: `ta ask` at the owner's terminal is the owner channel.
+    let origin = crate::ask::AskOrigin::Cli;
+    let answer = ask_instance(None, &id, &question, kind, origin, &launcher).await?;
     println!("{answer}");
     Ok(())
 }

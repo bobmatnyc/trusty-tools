@@ -15,6 +15,7 @@
 //!   `POST /api/console/assistants/{id}/ask`, with the guards on every route;
 //! - `turns`, the tolerant tail read of `<home>/stores/ask-turns.jsonl`;
 //! - `handoffs`, the tolerant fold of `<home>/stores/handoffs.jsonl` (#12453);
+//! - `plans` and `plans_cli`, the plan routes that run `ta plan` (#12865);
 //! - `routes`, the two `GET /api/console/assistants…` handlers.
 //!
 //! Test: `tests.rs` (rules and contract) and `tests/assistants_routes.rs`
@@ -24,6 +25,9 @@ pub mod ask;
 pub mod ask_route;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.
 pub mod handoffs;
+// #12865: the plan routes, run through `ta plan`.
+pub mod plans;
+pub mod plans_cli;
 pub mod routes;
 pub mod turns;
 
@@ -31,6 +35,8 @@ pub mod turns;
 mod ask_tests;
 #[cfg(all(test, unix))]
 mod gate_tests;
+#[cfg(all(test, unix))]
+mod plans_tests;
 #[cfg(test)]
 mod tests;
 
@@ -148,6 +154,11 @@ pub struct AskRequest {
     /// Test: `tests::a_request_without_a_usage_log_keeps_the_old_wire_shape`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<AskKind>,
+    /// The window-thread key of a plain ask (#12453); `None` is omitted from
+    /// the wire. The console never sends trusty-assistants' `thread`.
+    /// Test: `tests::the_wire_structs_match_the_source`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_key: Option<String>,
 }
 
 /// The daemon's one reply on a connection.

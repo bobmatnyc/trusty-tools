@@ -8,7 +8,9 @@ viewable there and never under the other; briefs survive a server restart on
 the same run directory. The tasks route is unavailable in mock mode; in
 console mode it passes the console handoffs answer through (populated, empty,
 unavailable) and turns a 404, a bad body or a refused connection into
-unavailable. The console here is a test-only loopback stub.
+unavailable. #12865: the plans route is unavailable in mock mode and passes the
+console's plan list through, five fields and the next run, in console mode.
+The console here is a test-only loopback stub.
 Run: ``python3 -m unittest -v test_drawer`` from this directory.
 """
 
@@ -119,6 +121,12 @@ class TasksTests(MockCase):
             self.assertEqual(body, {"state": "unavailable", "reason": drawer_routes.MOCK_REASON})
         self.assertEqual(self.call("/api/assistants/nope/tasks")[0], 404)
 
+    def test_mock_mode_plans_are_unavailable(self) -> None:
+        status, body = self.call(f"/api/assistants/{A}/plans")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["state"], "unavailable")
+        self.assertNotIn("plans", body)
+
 
 class StubConsole(ThreadingHTTPServer):
     """Test-only loopback console answering the handoffs route with a set status and body."""
@@ -157,7 +165,9 @@ POPULATED = {
 }
 
 
-class ConsoleTasksTests(unittest.TestCase, Client):
+class ConsoleStubCase(unittest.TestCase, Client):
+    """A prototype server in console mode against a ``StubConsole``."""
+
     stub: StubConsole | None
 
     def setUp(self) -> None:
@@ -179,6 +189,8 @@ class ConsoleTasksTests(unittest.TestCase, Client):
             self.stub.server_close()
             self.stub = None
 
+
+class ConsoleTasksTests(ConsoleStubCase):
     def tasks(self, status: int, body: Any) -> dict:
         self.stub.answer = (status, body if isinstance(body, bytes) else json.dumps(body).encode())
         got_status, got = self.call("/api/assistants/uat/tasks")
@@ -216,6 +228,49 @@ class ConsoleTasksTests(unittest.TestCase, Client):
         got = self.call("/api/assistants/uat/tasks")[1]
         self.assertEqual(got["state"], "unavailable")
         self.assertIn("console handoffs:", got["reason"])
+
+
+PLAN = {
+    "id": "a1b2c3d4e5f6", "assistant": "uat", "title": "Monthly report " + "y" * 80, "instruction": "Write it",
+    "rule": {"kind": "monthly", "day": 1, "at": "09:00"}, "tz": "America/New_York", "state": "active",
+    "next_run": "2027-01-01T14:00:00Z", "next_run_local": "2027-01-01T09:00:00-05:00",
+    "cadence": "monthly on day 1 at 09:00", "monitor": False, "misses": 0,
+}
+
+
+class ConsolePlansTests(ConsoleStubCase):
+    """#12865: the drawer's plan list is served from the console's plan route."""
+
+    def plans(self, status: int, body: Any) -> dict:
+        self.stub.answer = (status, body if isinstance(body, bytes) else json.dumps(body).encode())
+        got_status, got = self.call("/api/assistants/uat/plans")
+        self.assertEqual(got_status, 200, got)
+        return got
+
+    def test_plan_list_passes_the_five_fields_and_the_next_run(self) -> None:
+        got = self.plans(200, {"plans": [PLAN, {**PLAN, "id": "b", "next_run_local": None, "state": "paused"}]})
+        self.assertEqual(got["state"], "ok")
+        self.assertEqual(got["source"], "console")
+        self.assertEqual(got["plans"][0], {"id": "a1b2c3d4e5f6", "title": PLAN["title"][:60], "cadence": PLAN["cadence"],
+                                           "tz": "America/New_York", "state": "active",
+                                           "next_run_local": "2027-01-01T09:00:00-05:00"})
+        self.assertEqual((got["plans"][1]["state"], got["plans"][1]["next_run_local"]), ("paused", None))
+        origin = f"http://127.0.0.1:{self.stub.server_address[1]}"
+        self.assertEqual(self.stub.requests[-1], ("/api/console/assistants/uat/plans", origin))
+        self.assertEqual(self.plans(200, {"plans": []}), {"state": "ok", "source": "console", "plans": []})
+
+    def test_no_ta_bad_bodies_and_refused_connection_are_unavailable(self) -> None:
+        got = self.plans(503, {"error": "the ta binary was not found beside the console or on PATH", "kind": "ta_missing"})
+        self.assertEqual(got["state"], "unavailable")
+        self.assertIn("ta_missing", got["reason"])
+        for bad in (b"not json", {"plans": "x"}, {"plans": [{"title": "t"}]}, {"plans": [{**PLAN, "next_run_local": 3}]}):
+            got = self.plans(200, bad)
+            self.assertEqual(got["state"], "unavailable", bad)
+            self.assertNotIn("plans", got)
+        self.stop_stub()
+        got = self.call("/api/assistants/uat/plans")[1]
+        self.assertEqual(got["state"], "unavailable")
+        self.assertIn("console plans:", got["reason"])
 
 
 if __name__ == "__main__":

@@ -18,7 +18,11 @@ creation from the assistant's default or ``Unsorted``, raised to a document
 root's name by the first root-bearing file (``"root"``), and set by the owner
 (``"manual"``); ``AUTO_RANK`` makes an automatic choice replace only a weaker
 automatic one, so a manual choice is never overridden.
-Test: ``test_threads.py``.
+#12453 Part F: a finished turn may hold one ``request`` (``owner_requests.py``);
+answering or dismissing it changes the same thread file, and a summary's
+``waiting`` counts the open ones. A turn still ``open`` at start is saved
+``interrupted`` and its request reopened (``_end_dead_turns``).
+Test: ``test_threads.py``, ``test_requests.py``.
 
 All custom prototype code will be ported to Tauri and Rust.
 """
@@ -106,18 +110,50 @@ def branch_turns(source: dict[str, Any], from_turn: str, part: str) -> list[dict
     Why: a child thread started with "Branch from here" opens with the transcript so far (#12616).
     What: ``part`` ``reply`` keeps the last turn whole, reply and state included (a failed turn
     too); ``message`` keeps only the owner's message and attachments, state ``unanswered``.
-    Turn ids are kept, so produced-file links still point at the parent's files.
-    Test: ``test_threads_view.ThreadRouteTests.test_branch_from_here_copies_the_transcript_up_to_that_message``.
+    Turn ids are kept, so produced-file links still point at the parent's files. No copy
+    holds a ``request`` (#12453 Part F), so one question is answered in one thread only.
+    Test: ``test_requests.BranchTests.test_a_branch_copies_no_request``, ``test_threads_view.ThreadRouteTests.test_branch_from_here_copies_the_transcript_up_to_that_message``.
     """
     ids = [t.get("turn_id") for t in source["turns"]]
     if from_turn not in ids:
         raise ThreadError(404, f"turn {from_turn} is not in thread {source['id']}")
     turns = copy.deepcopy(source["turns"][: ids.index(from_turn) + 1])
+    for t in turns:  # #12453 Part F: a branch never holds an actionable request; the reply text is kept
+        t.pop("request", None)
     if part == "message":
         last = turns[-1]
         turns[-1] = {"turn_id": last["turn_id"], "text": last.get("text", ""), "attachments": last.get("attachments", []),
                      "at": last.get("at"), "reply": "", "viz": None, "state": "unanswered"}
     return turns
+
+
+def _turn(item: dict[str, Any], turn_id: Any) -> dict[str, Any]:
+    """One turn of ``item``; 404 when the thread does not hold it."""
+    turn = next((t for t in item["turns"] if t.get("turn_id") == turn_id), None)
+    if turn is None:
+        raise ThreadError(404, f"turn {turn_id} is not in thread {item['id']}")
+    return turn
+
+
+def _open_request(item: dict[str, Any], turn_id: Any, request_id: Any) -> dict[str, Any]:
+    """#12453 Part F: the ``open`` request a turn holds, by turn and request id; 404 or 409 otherwise.
+
+    Why: a request id may repeat in a thread; the turn id makes the target one request.
+    """
+    req = _turn(item, turn_id).get("request")
+    if not req or req.get("id") != request_id:
+        raise ThreadError(404, "unknown request")
+    if req.get("status") != "open":
+        raise ThreadError(409, f"request is {req.get('status')}, not open")
+    return req
+
+
+def _reopen(item: dict[str, Any], turn_id: str) -> None:
+    """#12453 Part F: the request ``turn_id`` answered goes back to its open form; the assistant never read it."""
+    for t in item["turns"]:
+        req = t.get("request") or {}
+        if req.get("status") == "answered" and req.get("answer_turn") == turn_id:
+            t["request"] = {k: req[k] for k in ("id", "question", "fields")} | {"status": "open"}
 
 
 class ThreadStore:
@@ -144,8 +180,31 @@ class ThreadStore:
                 sys.stderr.write(f"threads: {path} unreadable ({e}); moved to {bad}\n")
                 os.replace(path, bad)
                 continue
-            out.append(item)
+            out.append(self._end_dead_turns(item))
         return out
+
+    def _end_dead_turns(self, item: dict[str, Any]) -> dict[str, Any]:
+        """#12453 Part F: at start, a turn saved ``open`` is one no process can finish.
+
+        Why: the turn table is in memory, so after a restart an answer turn
+        still ``open`` can never stream, and its request would stay ``answered``.
+        What: each such turn becomes ``interrupted`` and reopens its request
+        (``_reopen``, as ``finish_turn`` does); the thread is then saved. A
+        thread with no ``open`` turn is not rewritten. A failed save is logged
+        and the repair is kept in memory only, so the request still shows open.
+        Test: ``test_requests.RestartTests``.
+        """
+        dead = [t for t in item["turns"] if t.get("state") == "open"]
+        if not dead:
+            return item
+        for t in dead:
+            t["state"] = "interrupted"
+            _reopen(item, t["turn_id"])
+        try:
+            self._save(item)
+        except ThreadError as e:
+            sys.stderr.write(f"threads: {e}; its dead turns are interrupted in memory only\n")
+        return item
 
     def _save(self, item: dict[str, Any]) -> None:
         """Write one thread atomically, then keep it in memory; the caller holds ``_lock``.
@@ -215,7 +274,9 @@ class ThreadStore:
 
     @staticmethod
     def _summary(item: dict[str, Any]) -> dict[str, Any]:
-        return {**{k: item.get(k) for k in SUMMARY_KEYS}, "turn_count": len(item["turns"])}
+        # #12453 Part F: ``waiting`` counts open requests; a turn written before Part F has none.
+        waiting = sum(1 for t in item["turns"] if (t.get("request") or {}).get("status") == "open")
+        return {**{k: item.get(k) for k in SUMMARY_KEYS}, "turn_count": len(item["turns"]), "waiting": waiting}
 
     def summaries(self) -> list[dict[str, Any]]:
         """Every thread without its turns, newest first."""
@@ -242,15 +303,23 @@ class ThreadStore:
         if current in AUTO_RANK and AUTO_RANK[source] > AUTO_RANK[current]:
             item["project"], item["project_source"] = project, source
 
-    def add_turn(self, tid: Any, turn_id: str, text: str, atts: list[dict[str, Any]]) -> dict[str, Any]:
+    def add_turn(self, tid: Any, turn_id: str, text: str, atts: list[dict[str, Any]],
+                 answers: Optional[tuple[str, str, dict[str, Any]]] = None) -> dict[str, Any]:
         """Record the owner's message; the first one names the thread and a root file sets its project.
 
+        #12453 Part F: ``answers`` is ``(request turn id, request id, values)``. The
+        request must be ``open``; it becomes ``answered`` in the same write that
+        records this turn, so either both are kept or neither is.
         Test: ``test_threads.StreamNameTests.test_first_message_names_the_thread_until_a_model_name``,
-        ``test_threads.ProjectTests.test_first_root_file_sets_the_project``.
+        ``test_threads.ProjectTests.test_first_root_file_sets_the_project``,
+        ``test_requests.AnswerRouteTests.test_an_answer_posts_one_owner_turn_and_marks_the_request``.
         """
         project = root_project(atts)  # #12617: refused before anything changes
         with self._lock:
             item = self._copy(tid)
+            if answers is not None:  # #12453 Part F: checked under the lock, so two answers cannot both win
+                req = _open_request(item, answers[0], answers[1])
+                req.update(status="answered", values=answers[2], answer_turn=turn_id, answered_at=time.time())
             if not item["turns"] and item["name_source"] == "new":
                 item["name"], item["name_source"] = first_words(text, atts), "first-message"
             if project:
@@ -266,18 +335,38 @@ class ThreadStore:
 
         ``extra`` carries the turn's work record (#12615) and is stored as given.
         A turn id the thread does not hold is a ``ThreadError`` 404, never a quiet no-op (#12617).
+        #12453 Part F: an answer turn that ends in any state but ``done`` reopens its request.
         Test: ``test_threads.StreamNameTests.test_reply_without_a_name_keeps_the_current_name``,
-        ``test_threads.SaveFailureTests.test_finishing_an_unknown_turn_is_an_error``.
+        ``test_threads.SaveFailureTests.test_finishing_an_unknown_turn_is_an_error``,
+        ``test_requests.LiveAnswerTests.test_a_failed_answer_turn_reopens_the_request``.
         """
         with self._lock:
             item = self._copy(tid)
-            turn = next((t for t in item["turns"] if t["turn_id"] == turn_id), None)
-            if turn is None:
-                raise ThreadError(404, f"turn {turn_id} is not in thread {item['id']}")
+            turn = _turn(item, turn_id)
             turn.update(reply=reply, state=state, **extra)
             if name:
                 item["name"], item["name_source"] = name, "model"
+            if state != "done":  # #12453 Part F: the assistant never read the answer
+                _reopen(item, turn_id)
             self._save(item)
+
+    def dismiss_request(self, tid: Any, turn_id: Any, request_id: Any) -> dict[str, Any]:
+        """#12453 Part F: an ``open`` request becomes ``dismissed``; no turn is posted.
+
+        Test: ``test_requests.DismissTests``.
+        """
+        with self._lock:
+            item = self._copy(tid)
+            req = _open_request(item, turn_id, request_id)
+            req.update(status="dismissed", dismissed_at=time.time())
+            self._save(item)
+            return {"request": copy.deepcopy(req), "thread": self._summary(item)}
+
+    def request_of(self, tid: Any, turn_id: Any) -> Optional[dict[str, Any]]:
+        """A copy of one turn's request, None when it has none; 404 for an unknown thread or turn."""
+        with self._lock:
+            turn = _turn(self._get(tid), turn_id)
+            return copy.deepcopy(turn.get("request"))
 
     def set_project(self, tid: Any, project: Any) -> dict[str, Any]:
         """The owner's choice; recorded as ``manual`` and kept from then on.

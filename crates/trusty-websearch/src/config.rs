@@ -97,6 +97,20 @@ pub const GOOGLE_CSE: Engine = Engine {
 };
 /// The engines every search fans out to.
 pub const ENGINES: [Engine; 3] = [DUCKDUCKGO, YAHOO, GOOGLE_CSE];
+/// Brave Search API, keyed: asked only when the caller passes a key.
+pub const BRAVE: Engine = Engine {
+    name: "brave",
+    weight: 1.0,
+};
+/// Engines whose results sort ahead of every other result in the merge.
+pub const RANKED_FIRST: [&str; 1] = [BRAVE.name];
+
+/// Brave Search web endpoint; the query goes in `q`, the key in the
+/// `X-Subscription-Token` header.
+pub const BRAVE_URL: &str = "https://api.search.brave.com/res/v1/web/search";
+/// Characters kept of a keyed engine's failure reason; a longer one ends
+/// in "…".
+pub const MAX_REASON: usize = 200;
 
 /// DuckDuckGo HTML endpoint; the query goes in `q`.
 pub const DUCKDUCKGO_URL: &str = "https://html.duckduckgo.com/html/";

@@ -119,6 +119,7 @@ format, not the DOC-82 `dbatg` format of `ledger`.
 ```text
 trusty-architect-il datg --project P digest --no-log
 trusty-architect-il datg --project P add T --title X --goal G --done-when Y
+trusty-architect-il datg --project P park-archive --dry-run
 echo "$BLOCK" | ILIO_PROJECT=P trusty-architect-il ilio apply
 ```
 
@@ -129,6 +130,15 @@ the dashboard store and steering log stay in Python. `hook`, `check-dispatch`
 and `stamp` are not ported. `tests/il_golden.rs` replays a scripted session
 against the Python's output; `tests/il_parity.rs` (ignored) does the same on
 copies of the live ledgers.
+
+`park-archive [--id ID ..] [--dry-run]` moves parked tasks without a live
+reminder to `parked.json` beside `state.json`; `park-restore ID` brings one
+back unchanged (#12294). No new id reuses one that `parked.json` holds.
+`tests/il_park_parity.rs` replays goldens from the frozen script
+(`il/park/golden.json`, freeze `57cb71a473`), including a stop between the
+two file writes. `datg_store.py` needs no port: `datg.py` takes only its two
+size bars, and `meta_il.py` uses its lock on purpose, which reserves no
+parked id (`metail`).
 
 ## Secondary guard (`secondary`, `trusty-architect-secondary-guard`)
 

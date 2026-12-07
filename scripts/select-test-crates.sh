@@ -352,12 +352,16 @@ trusty-console crates/trusty-assistants/Cargo.toml
 trusty-console crates/trusty-assistants/src/ask/config.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/mod.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/run.rs
+trusty-console crates/trusty-assistants/src/ask/owner_turns.rs
 trusty-console crates/trusty-assistants/src/ask/turn_log.rs
 trusty-console crates/trusty-assistants/src/assistants/home.rs
 trusty-console crates/trusty-assistants/src/assistants/instance.rs
 trusty-console crates/trusty-assistants/src/cli.rs
 trusty-console crates/trusty-assistants/src/handoff/ledger.rs
 trusty-console crates/trusty-assistants/src/handoff/mod.rs
+trusty-console crates/trusty-assistants/src/plan/cli.rs
+trusty-console crates/trusty-assistants/src/plan/mod.rs
+trusty-console crates/trusty-assistants/src/plan/rule.rs
 trusty-console crates/trusty-events/src
 trusty-console crates/trusty-memory/src/transport/uds.rs
 trusty-console crates/trusty-search/src/service/socket.rs

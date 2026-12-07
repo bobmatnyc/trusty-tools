@@ -81,9 +81,19 @@ pub enum AskError {
     #[error("the model returned an empty answer")]
     EmptyAnswer,
 
+    // See #12453
+    /// The turn's pending write action could not be read, so the answer is
+    /// withheld and the question is not logged: a later yes grants nothing.
+    #[error("the pending action could not be read, so the answer was withheld: {0}")]
+    PendingAction(String),
+
     /// Any other loop failure, including an inference error.
     #[error("the agent loop failed: {0}")]
     Loop(#[source] AgentLoopError),
+
+    /// #12453: a window-thread key that is malformed, or sent with a thread.
+    #[error("thread_key is refused: {0}")]
+    InvalidThreadKey(String),
 
     // #12453 M23: the thread store's failures.
     /// An origin outside `owner | branch | task | architect`.

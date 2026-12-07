@@ -5,12 +5,14 @@
 //! the research notes): results are keyed by URL without its scheme; on a
 //! duplicate the longer title and the longer snippet win, the engines are
 //! unioned and https is preferred. Score = (product of the weights of the
-//! engines that returned it) x (number of hits) x sum(1 / position). Sorted by
-//! score, ties kept in first-seen order.
-//! Test: `merges_duplicates_and_ranks_agreement_first`.
+//! engines that returned it) x (number of hits) x sum(1 / position). A result
+//! any engine in `config::RANKED_FIRST` returned (Brave) sorts ahead of every
+//! other; within each group, by score, ties kept in first-seen order.
+//! Test: `merges_duplicates_and_ranks_agreement_first`,
+//! `brave_ranks_first_and_merges_with_keyless`.
 
 use super::engine::Hit;
-use crate::config::Engine;
+use crate::config::{Engine, RANKED_FIRST};
 
 /// One merged result.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,7 +86,12 @@ pub(crate) fn merge(lists: &[(Engine, Vec<Hit>)]) -> Vec<Merged> {
             }
         })
         .collect();
-    merged.sort_by(|a, b| b.score.total_cmp(&a.score));
+    let first = |m: &Merged| m.engines.iter().any(|name| RANKED_FIRST.contains(name));
+    merged.sort_by(|a, b| {
+        first(b)
+            .cmp(&first(a))
+            .then_with(|| b.score.total_cmp(&a.score))
+    });
     merged
 }
 

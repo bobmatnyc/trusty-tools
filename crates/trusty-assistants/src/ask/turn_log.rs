@@ -37,6 +37,10 @@ pub struct TurnRecord {
     pub question: String,
     /// The assistant's final answer.
     pub answer: String,
+    /// #12453: the window-thread key of a plain ask; omitted when absent, so
+    /// an unkeyed line keeps its old bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_key: Option<String>,
 }
 
 impl TurnRecord {
@@ -47,7 +51,16 @@ impl TurnRecord {
             at: chrono::Utc::now().to_rfc3339(),
             question: question.to_string(),
             answer: answer.to_string(),
+            thread_key: None,
         }
+    }
+
+    /// This record with window-thread key `key` (#12453).
+    /// Test: `super::approval::tests::a_yes_carrying_another_window_key_grants_nothing`.
+    #[must_use]
+    pub fn with_thread_key(mut self, key: Option<String>) -> Self {
+        self.thread_key = key;
+        self
     }
 }
 
@@ -61,8 +74,14 @@ pub struct TurnLog {
 impl TurnLog {
     /// The turn log of `home`. Touches no filesystem.
     pub fn for_home(home: &AssistantHome) -> Self {
+        Self::in_stores(&home.stores_dir())
+    }
+
+    /// The turn log in the home's `stores/` dir `stores`. Touches no
+    /// filesystem. #12453: the write-approval gate has the home path only.
+    pub(crate) fn in_stores(stores: &Path) -> Self {
         Self {
-            path: home.stores_dir().join(TURN_LOG_FILE),
+            path: stores.join(TURN_LOG_FILE),
         }
     }
 

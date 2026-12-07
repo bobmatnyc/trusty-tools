@@ -54,16 +54,18 @@ global.fetch = async (url) => {
 };
 const tick = () => new Promise((r) => setTimeout(r, 20));
 const status = () => byId.status.textContent;
+// #12453 (MB183c): the switch is a tab strip; a click on a tab reaches its delegated handler.
+const pick = (aid) => byId.assistant.onclick({ target: { closest: () => ({ dataset: { aid } }) } });
 const out = [];
 (async () => {
   new Function(code)();
   await tick();
   out.push(["first load of uat", status()]);
-  byId.assistant.value = "other"; byId.assistant.onchange(); await tick();
+  pick("other"); await tick();
   out.push(["switch to other (no turns)", status()]);
-  byId.assistant.value = "uat"; byId.assistant.onchange(); await tick();
+  pick("uat"); await tick();
   out.push(["back to cached uat", status()]);
-  byId.assistant.value = "other"; byId.assistant.onchange(); await tick();
+  pick("other"); await tick();
   out.push(["back to cached other", status()]);
   out.push(["thread list fetches", String(calls.filter((c) => c.startsWith("/api/threads?")).length)]);
   console.log(JSON.stringify(out));

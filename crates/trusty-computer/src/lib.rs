@@ -36,6 +36,7 @@ pub mod app_quit;
 pub mod audit;
 pub mod broker;
 mod broker_agent;
+mod broker_banner;
 mod broker_call;
 pub mod broker_operator;
 mod broker_pointer;

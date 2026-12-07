@@ -129,9 +129,14 @@ class LiveTurnTests(LiveCase):
         posts = [r for r in self.fake.requests if r["method"] == "POST"]
         self.assertEqual(len(posts), 1)
         self.assertEqual(posts[0]["path"], "/api/console/assistants/uat/ask")
-        # #12617: the question carries the thread-naming request; nothing else is added.
+        # #12617, #12453: the question carries the request note and the naming request; nothing else is added.
         asked = thread_names.ask_text("Reply with the word ORCHID-7 and nothing else.")
-        self.assertEqual(json.loads(posts[0]["body"]), {"question": asked})
+        # #12890: the ask may also carry thread_id.
+        sent = json.loads(posts[0]["body"])
+        sent.pop("thread_id", None)
+        # #12453: the ask also carries the window's thread id as thread_key (``test_thread_key.py``).
+        self.assertRegex(sent.pop("thread_key"), r"^thr_[0-9a-f]{16}$")
+        self.assertEqual(sent, {"question": asked})
         self.assertEqual(posts[0]["origin"], "http://127.0.0.1:%d" % self.fake_port)
         self.assertEqual(events, [("chunk", {"text": FAKE_ANSWER}), ("done", {})])
 
