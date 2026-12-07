@@ -6,6 +6,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.1.3] — 2026-12-07
+
+### Added
+
+- The palace room `prompts` is write-only for agents. `memory_recall`, `memory_recall_deep`, `memory_recall_all` (and so the prompt-context hook), dream consolidation, dedup, the `palace_dream` fading list and KG extraction (on write and in `kg-rebuild`) never read a drawer stored there, even when a call names `room: "prompts"`. Writes, `memory_list` and `memory_forget` still reach it. When the room registry cannot be read, recall serves no room rather than risk serving a prompt (#9389).
+- Each palace records the embedder that built its vectors (model, dimension and precision) in its vector store, and each vector row records its precision. The first vector write into a new palace writes the stamp, and a full re-embed rewrites it, each in the same transaction as the vectors. A palace that already held vectors before this release stays unstamped (#12271).
+- When the running embedder's model or dimension differs from a palace's stamp, vector recall for that palace is turned off and a background re-embed replaces all its vectors; lexical and KG recall keep working. A failed re-embed leaves the old vectors and the block in place, and the next recall or write after a 10-minute wait starts another. The re-embed runs under the vector store's operation budget, so a stuck store fails it instead of holding it. A precision-only difference logs a warning; a palace with no stamp is not blocked (#12271).
+- The `palace_reembed` MCP tool gains a new optional `force` parameter (boolean). `force: true` re-embeds every drawer, not only missing ones, and writes the stamp. Every `palace_reembed` reply carries an `embedder_identity` block with the stamp status and the per-precision vector counts (#12271).
+- `trusty-memory doctor` reports each palace's embedder status (`match`, `mismatch`, `unstamped`, `unreadable`) and flags a palace whose vectors mix precisions, including rows with a recorded precision beside rows with none (#12271).
+- `trusty-memory audit hygiene [--palace ID] [--json]` counts stale and duplicate drawers per palace, with rates, for the memory checkup. Stale means expired (`expires_at` passed) or superseded (a `superseded-by:` retirement tag, or a `superseded_by` edge to another drawer of the palace), the two records recall hides a drawer by; duplicate means an extra drawer with the same normalized-content hash. It reads a private copy of each palace store, writes nothing, and prints counts only (#12742).
+
+### Fixed
+
+- `trusty-memory stop` now stops only the daemon listening on the socket this environment resolves, found by the kernel's peer pid. A `trusty-memory` daemon on another socket or data dir keeps running. With nothing bound to the socket, `stop` signals nothing, exits non-zero and names the socket. On macOS the `com.trusty.memory` unit is still stopped by label when it runs that daemon (#12227).
+- After one test's 300 s wait on the crate's env lock times out, every later test that finds the lock still held panics at once, naming the stalled holder, instead of waiting its own 300 s. A stalled run now reports in minutes rather than outlasting the CI job (#12275).
+- An embedder-identity rebuild or forced re-embed that ran out of its operation budget while it waited on a busy vector store no longer writes anything when the store frees later. Before, the caller got the error and was told the old vectors were unchanged, but the abandoned re-embed could still replace every vector and the stamp afterwards (#12398).
+- `trusty-memory upgrade` and the MCP `upgrade` tool no longer report "already up to date" when the crates.io lookup fails; the command exits non-zero and the tool returns an error naming the failure (#12480).
+- When `~/.trusty-tools/trusty-mpm/config.yaml` has an `archive:` section, the prompt-log retention prune deletes a file past retention only when `.archive-ledger.jsonl` in the prompt-log directory has a line naming that file with the sha256 of its current bytes. A missing, unreadable, malformed or mismatched ledger keeps the file, and a warning says so at most once a day. Without an `archive:` section the age-based prune is unchanged; a config that exists but cannot be read or parsed counts as having one (#12739).
+- The `trusty-memory` daemon runtime now runs at most 64 blocking-pool threads instead of tokio's default of 512; further blocking work queues. A burst of redb reads and writes no longer starts hundreds of threads. Threads parked behind a stalled write (#8314) are not freed by the cap, so other blocking work waits until that write ends. The user-scope rulings search no longer holds a blocking thread while it waits on more blocking work, so a full pool cannot deadlock it (#12757).
+- Every multi-thread tokio test now runs on 2 worker threads instead of one per core, so a parallel test run no longer starts cores² runtime workers and saturates the host. A source-scanning test fails on any new multi-thread test that leaves `worker_threads` unset (#12757).
+
 ## [1.1.2] — 2026-11-30
 
 ### Fixed

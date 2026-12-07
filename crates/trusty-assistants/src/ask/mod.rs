@@ -91,6 +91,8 @@ pub mod recall_concepts;
 pub mod request_usage;
 // #12453: Slack read tools without direct messages.
 pub mod slack_read;
+// #12921: split out of this file to keep it under the SLOC cap.
+mod shared_mcp;
 // #12841: a request built on a named document searches the OKG first.
 pub mod source_lookup;
 pub mod tasks;
@@ -130,8 +132,10 @@ pub use config::{
 pub use error::AskError;
 pub use mail::{SEND_EMAIL_TOOL_NAME, SendEmailTool};
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
+pub use owner_turns::AskOrigin;
 pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
+pub use shared_mcp::SharedMcp;
 pub use threads::{Origin, ThreadRef, ThreadStore};
 pub use tools::{
     AskTools, Exclusion, READ_ONLY_MCP_TOOLS, build_registry, classify, serves_read_only_tools,
@@ -149,54 +153,6 @@ pub use web_search::{WEB_SEARCH_TOOL_NAME, WebSearchTool};
 /// with a scripted adapter.
 pub async fn ask(home: &AssistantHome, question: &str) -> Result<String, AskError> {
     AskEngine::production(home.clone())?.ask(question).await
-}
-
-/// The MCP tool set one daemon starts once and every ask of it reuses.
-///
-/// Why: #12655 — each ask spawned every MCP server again, so the first ask
-/// waited for the slowest cold handshake (about 10 s for a cold
-/// `trusty-search serve`), and a tool list that changed between asks broke
-/// the prompt cache.
-/// What: a cell filled by the first [`AskEngine::start_mcp`] or ask of any
-/// engine holding a clone; later callers get the same set, and a caller that
-/// arrives while it is starting waits for it. Each server keeps the full
-/// handshake bound; none is dropped while it is still starting.
-/// #12453: [`SharedMcp::reset`] swaps in an empty cell after a dropped ask,
-/// so the next caller loads a fresh set and the old one, with its stdio
-/// children, dies with its last holder.
-/// Test: `tests::mcp_startup_tests::a_slow_server_is_in_every_request_and_spawned_once`,
-/// `tests::mcp_startup_tests::engines_sharing_the_set_spawn_each_server_once`,
-/// `daemon::tests::a_hang_up_mid_tool_call_replaces_the_shared_mcp_set`.
-#[derive(Clone, Default)]
-pub struct SharedMcp(Arc<std::sync::Mutex<Arc<McpCell>>>);
-
-/// One load of the MCP set; [`SharedMcp`] holds the current one.
-type McpCell = tokio::sync::OnceCell<Arc<McpToolSet>>;
-
-impl std::fmt::Debug for SharedMcp {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SharedMcp")
-    }
-}
-
-impl SharedMcp {
-    /// The current cell. A caller keeps it for its whole load, so a
-    /// [`SharedMcp::reset`] meanwhile never hands it a half-filled cell.
-    fn cell(&self) -> Arc<McpCell> {
-        Arc::clone(&self.0.lock().unwrap_or_else(|e| e.into_inner()))
-    }
-
-    /// Forget the current set; the next caller loads a fresh one.
-    ///
-    /// Why: #12453 — an ask dropped mid tool call can leave a half-written
-    /// frame in a stdio child's pipe, and the next request would follow it.
-    /// What: swaps in an empty cell under the lock. The old set is dropped,
-    /// killing its children (`kill_on_drop`), once its last holder lets go;
-    /// a load already running on the old cell finishes there.
-    /// Test: `daemon::tests::a_hang_up_mid_tool_call_replaces_the_shared_mcp_set`.
-    pub fn reset(&self) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Arc::default();
-    }
 }
 
 /// Where the MCP server list comes from.
@@ -232,6 +188,9 @@ pub struct AskEngine {
     /// #12453 M23: how `begin` treats an `open` turn; only the daemon,
     /// holding its ask lock, sets [`threads::OpenTurns::RecoverOrphan`].
     open_turns: threads::OpenTurns,
+    /// #12453: the entry point the ask came through; `None` is no owner
+    /// channel, so its turns can neither propose nor grant.
+    origin: Option<AskOrigin>,
     /// See #12453: the gworkspace binding; `None` is the home's `config.toml`.
     account_binding: Option<gw_scope::SharedBinding>,
 }
@@ -248,6 +207,7 @@ impl AskEngine {
             thread: None,
             thread_key: None,
             open_turns: threads::OpenTurns::Refuse,
+            origin: None,
             account_binding: None,
         }
     }
@@ -346,6 +306,18 @@ impl AskEngine {
     #[must_use]
     pub fn with_thread_key(mut self, key: Option<String>) -> Self {
         self.thread_key = key;
+        self
+    }
+
+    /// The entry point this engine's asks came through (#12453); `None`, the
+    /// default, and any origin but [`AskOrigin::Cli`] are not the owner's
+    /// channel ([`AskOrigin::is_owner_channel`]): such a turn's tools can
+    /// neither propose nor grant a write action.
+    /// Test: `daemon::tests::origin_tests::an_mcp_origin_yes_never_grants_a_pending_action`,
+    /// `daemon::tests::origin_tests::a_cli_origin_yes_grants_the_pending_action`.
+    #[must_use]
+    pub fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
+        self.origin = origin;
         self
     }
 
@@ -464,7 +436,7 @@ impl AskEngine {
         }
         // #12453: tools see this thread and the not-yet-logged question.
         let key = self.thread_key.as_deref();
-        let ask_turn = turn_for(self.home.id(), None, key, question);
+        let ask_turn = turn_for(self.home.id(), None, key, question, self.origin);
         let pending_turn = ask_turn.clone();
         let run = self.run_turns(&system, window, question, &project_root, limits, cancel);
         let (answer, turn) = owner_turns::in_turn(ask_turn, run).await?;
@@ -515,7 +487,7 @@ impl AskEngine {
         system.push_str(&threads::instruction_block(thread.origin));
         let text = open.text().to_string();
         // #12453: the open turn is already in the thread file.
-        let ask_turn = turn_for(self.home.id(), Some(thread), None, &text);
+        let ask_turn = turn_for(self.home.id(), Some(thread), None, &text, self.origin);
         let pending_turn = ask_turn.clone();
         let run = self.run_turns(&system, window, &text, project_root, limits, cancel);
         let settled = match owner_turns::in_turn(ask_turn, run).await {
@@ -757,20 +729,30 @@ impl AskEngine {
 /// with `question` as the owner's current message, which `ask-turns.jsonl`
 /// holds only after the answer. A thread ask is its `thr_<16 hex>` id with no
 /// extra message: the open turn is already in the thread file. The only maker
-/// of an engine turn, the one kind the gate accepts.
-/// Test: `approval::tests::the_engine_turn_reaches_a_tool_and_falls_back_outside_it`.
+/// of an engine turn, the one kind the gate accepts. An `origin` that is not
+/// an owner channel ([`AskOrigin::is_owner_channel`]) marks the turn
+/// [`owner_turns::AskTurn::off_owner_channel`], which the gate refuses.
+/// Test: `approval::tests::the_engine_turn_reaches_a_tool_and_falls_back_outside_it`,
+/// `approval::tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`.
 pub(crate) fn turn_for(
     instance: &crate::assistants::AssistantInstanceId,
     thread: Option<&ThreadRef>,
     key: Option<&str>,
     question: &str,
+    origin: Option<AskOrigin>,
 ) -> owner_turns::AskTurn {
-    match thread {
+    let turn = match thread {
         Some(t) => owner_turns::AskTurn::engine(threads::thread_id(t.origin, &t.key), None),
         None => owner_turns::AskTurn::engine(
             owner_turns::plain_thread_id(instance, key),
             Some(question.to_string()),
         ),
+    };
+    // #12453: an ask from the MCP surface, the console or an older client is not the owner's.
+    if AskOrigin::is_owner_channel(origin) {
+        turn
+    } else {
+        turn.off_owner_channel()
     }
 }
 

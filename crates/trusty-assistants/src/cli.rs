@@ -255,7 +255,9 @@ async fn run_ask(rest: &[String]) -> Result<()> {
     let (id, kind, question) = parse_ask_args(rest)?;
     // #11742: a cold start prints one progress line on stderr.
     let launcher = DaemonLauncher::current_exe()?.with_progress();
-    let answer = ask_instance(None, &id, &question, kind, &launcher).await?;
+    // #12453: `ta ask` at the owner's terminal is the owner channel.
+    let origin = crate::ask::AskOrigin::Cli;
+    let answer = ask_instance(None, &id, &question, kind, origin, &launcher).await?;
     println!("{answer}");
     Ok(())
 }

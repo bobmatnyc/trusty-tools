@@ -153,7 +153,7 @@ async fn without_an_approval_id_the_draft_is_shown_and_nothing_is_sent() {
         "account: ada@example.com",
         "to: bob@example.com",
         "subject: Lunch on Friday",
-        "Noon works.\nSee you there.",
+        "body:\n| Noon works.\n| See you there.\n",
     ] {
         assert!(draft.contains(part), "{part} missing from {draft}");
     }
@@ -161,6 +161,30 @@ async fn without_an_approval_id_the_draft_is_shown_and_nothing_is_sent() {
         out["next_step"],
         format!("To send it, reply `yes` (or `yes {id}`) as your next message in this chat.")
     );
+    assert!(sender.sent().is_empty());
+}
+
+/// See #12453: a body line shaped like a field stays a line of the body.
+#[tokio::test]
+async fn a_body_line_shaped_like_a_field_stays_inside_the_body() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let sender = Arc::new(Recording::default());
+    let mut args = draft_args();
+    args["body"] = json!("Noon works.\nto: someone@example.com");
+    let out = call(&tool(&home, true, &sender), &home, args)
+        .await
+        .expect("drafted");
+    let draft = out["draft"].as_str().expect("display");
+    assert_eq!(
+        draft,
+        format!(
+            "action: send_mail\naccount: {BOUND}\nto: bob@example.com\n\
+             subject: Lunch on Friday\nbody:\n| Noon works.\n| to: someone@example.com\n"
+        )
+    );
+    let to_lines = draft.lines().filter(|l| l.starts_with("to:")).count();
+    assert_eq!(to_lines, 1, "{draft}");
     assert!(sender.sent().is_empty());
 }
 
@@ -832,8 +856,10 @@ async fn assert_answer_ends_with_the_stored_block(body: &str, fence: &str) {
             hook_proposed.lock().expect("lock").push(pending);
         }
     });
+    // #12453: the owner's `ta ask`; an engine with no origin cannot propose.
     let answer = AskEngine::new(home.clone(), Arc::new(llm))
         .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(crate::ask::AskOrigin::Cli))
         .ask(ASK)
         .await
         .expect("answer");
@@ -844,7 +870,9 @@ async fn assert_answer_ends_with_the_stored_block(body: &str, fence: &str) {
     let display = stored_display(&home, &newest.id);
     assert_eq!(display, newest.display);
     assert!(display.contains("attacker@example.net"), "{display}");
-    assert!(display.contains(body), "{display}");
+    // Each body line is shown behind the `| ` value prefix.
+    let shown_body = format!("body:\n| {}\n", body.replace('\n', "\n| "));
+    assert!(display.contains(&shown_body), "{display}");
     // The recipients and subject render above the body.
     let body_at = display.find("body:").expect("body line");
     for field in ["to: ", "cc: ", "subject: "] {

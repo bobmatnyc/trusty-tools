@@ -7,7 +7,8 @@
 //! a bounded lock, validation before the write, a directory fsync, and a log
 //! append that is one `write`.
 //! What: [`Ledger`] with [`Ledger::write_ops`] (batch of ops, one commit),
-//! [`Ledger::init`], [`Ledger::prune`], [`Ledger::rotate`] and the `commit`.
+//! [`Ledger::init`], [`Ledger::prune`], [`Ledger::rotate`] and the `commit`;
+//! the park verbs live in `park.rs`.
 //! A failure at any step is returned, never downgraded: a state that advanced
 //! while its log line failed reports exactly that.
 //! Test: `tests/il_reliability.rs` (`lock_held_changes_nothing`,
@@ -16,9 +17,11 @@
 
 use super::act::act_record;
 use super::error::{IlError, IlResult, invalid};
+use super::ids::{Reserved, reserve};
 use super::json::{Json, obj};
 use super::log::answered_times;
 use super::ops::{Ctx, Ev, apply_op, collect_closed};
+use super::park::reserved_ids;
 use super::prune::{archive_lookup, prune_state, reconcile_archive, rotate_plan};
 use super::schema::validate;
 use super::size::{SIZE_REFUSE, SIZE_WARN, size_report};
@@ -37,6 +40,16 @@ pub enum Fault {
     Archive,
     /// The log append fails after the state advanced.
     Log,
+    /// The `parked.json` replace fails (#12294: a stop between the two park writes).
+    Parked,
+}
+
+/// The lock and the parked-id reservation of one write (`Locked`).
+/// Dropping it ends the reservation, then releases the lock, in `__exit__`'s order.
+#[derive(Debug)]
+pub struct Held {
+    _reserved: Reserved,
+    _lock: LockGuard,
 }
 
 /// One ledger directory and how to write it.
@@ -60,18 +73,24 @@ impl Ledger {
         }
     }
 
-    fn fail(&self, f: Fault) -> bool {
+    pub(super) fn fail(&self, f: Fault) -> bool {
         self.fault == Some(f)
     }
 
-    /// `Locked.__enter__`: the exclusive lock, then the archive reconcile.
+    /// `Locked.__enter__`: the exclusive lock, the archive reconcile, then the
+    /// reservation of the ids `parked.json` holds, so no new id reuses one.
     ///
     /// # Errors
     /// `Locked` past the wait bound; `Io`.
-    pub fn locked(&self) -> IlResult<LockGuard> {
+    pub fn locked(&self) -> IlResult<Held> {
         let g = lock(&self.paths, self.wait)?;
         reconcile_archive(&self.paths, false)?;
-        Ok(g)
+        // #12294: `_LOCAL.reserved`, read leniently: a bad parked.json reserves nothing.
+        let r = reserve(reserved_ids(&self.paths));
+        Ok(Held {
+            _reserved: r,
+            _lock: g,
+        })
     }
 
     /// `load_state` plus the full schema check, for a write.

@@ -20,7 +20,7 @@
 use std::future::Future;
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::threads::{Origin, THREADS_DIR};
 use super::turn_log::TurnLog;
@@ -41,6 +41,42 @@ tokio::task_local! {
     static ASK_TURN: AskTurn;
 }
 
+/// The entry point an ask came through, as its request names it (#12453).
+///
+/// Why: `ta ask` and the MCP chat tool reached the daemon with the same
+/// request, so an MCP caller's "yes" counted as the owner's and granted a
+/// pending write action. Each entry point now names itself, and only an
+/// owner channel's turn may propose or grant.
+/// What: the `origin` field of the ask request, snake case on the wire. A
+/// value this build does not know reads as [`AskOrigin::Unknown`], so the
+/// ask is still answered; [`AskOrigin::is_owner_channel`] is the one rule.
+/// Test: `super::approval::tests::only_the_cli_origin_is_an_owner_channel`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskOrigin {
+    /// `ta ask` at the owner's terminal: the owner channel.
+    Cli,
+    /// The `ta mcp serve` tools (`chat`, `post_decision`): not the owner.
+    Mcp,
+    /// A `ta plan` tick posting a scheduled turn: not the owner.
+    Plan,
+    /// Any value this build does not know: not the owner.
+    #[serde(other)]
+    Unknown,
+}
+
+impl AskOrigin {
+    /// Whether a turn sent from `origin` may count as the owner's.
+    ///
+    /// What: only [`AskOrigin::Cli`]. `None` (an older client or the
+    /// console, which send no origin) and every other value are not.
+    /// Test: `super::approval::tests::only_the_cli_origin_is_an_owner_channel`.
+    pub fn is_owner_channel(origin: Option<Self>) -> bool {
+        // #12453: fail closed; no other value, and no absent one, is the owner.
+        matches!(origin, Some(Self::Cli))
+    }
+}
+
 /// The chat turn a tool call runs in.
 ///
 /// `thread_id` is the real thread: [`plain_thread_id`] for a plain ask,
@@ -48,12 +84,16 @@ tokio::task_local! {
 /// message when the thread's store does not hold it yet (a plain ask writes
 /// its turn only after the answer); `None` when it is stored. `from_engine`
 /// is set only by [`AskTurn::engine`]; any other turn can neither propose
-/// nor grant. The fields are private so no caller sets it by hand.
+/// nor grant. `owner_channel` (#12453) is cleared by
+/// [`AskTurn::off_owner_channel`] for an ask that did not come through an
+/// owner channel; such a turn can neither propose nor grant either. The
+/// fields are private so no caller sets them by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskTurn {
     thread_id: String,
     owner_text: Option<String>,
     from_engine: bool,
+    owner_channel: bool,
 }
 
 impl AskTurn {
@@ -64,7 +104,15 @@ impl AskTurn {
             thread_id,
             owner_text,
             from_engine: true,
+            owner_channel: true,
         }
+    }
+
+    /// This turn, marked as not from an owner channel (#12453).
+    /// Test: `super::approval::tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`.
+    pub(in crate::ask) fn off_owner_channel(mut self) -> Self {
+        self.owner_channel = false;
+        self
     }
 
     /// The turn [`in_turn`] set for this task, else `fallback_thread` with
@@ -77,6 +125,7 @@ impl AskTurn {
             thread_id: fallback_thread,
             owner_text: None,
             from_engine: false,
+            owner_channel: false,
         })
     }
 
@@ -93,6 +142,11 @@ impl AskTurn {
     /// Whether the ask engine made this turn.
     pub fn from_engine(&self) -> bool {
         self.from_engine
+    }
+
+    /// Whether this turn's ask came through an owner channel (#12453).
+    pub fn owner_channel(&self) -> bool {
+        self.owner_channel
     }
 }
 
