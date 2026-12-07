@@ -123,18 +123,15 @@ fn assert_serializes_to<T: serde::Serialize>(value: &T, golden: &Value) {
 /// The socket is named after the bus, never its host (ADR-0065 decision 2).
 #[test]
 fn events_socket_path_is_named_after_the_bus() {
-    use crate::data_dir::{DATA_DIR_OVERRIDE_ENV, ENV_LOCK};
-
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().expect("tempdir");
-    // SAFETY: guarded by ENV_LOCK, this crate's lock for env mutation.
-    unsafe { std::env::set_var(DATA_DIR_OVERRIDE_ENV, tmp.path()) };
-
-    let events = events_socket_path();
-    let expected = crate::daemon_addr::daemon_socket_path("trusty-events");
-    let console = crate::daemon_addr::daemon_socket_path("trusty-console");
-
-    unsafe { std::env::remove_var(DATA_DIR_OVERRIDE_ENV) };
+    // #12453: an exported TRUSTY_EVENTS_SOCKET would win over the data dir.
+    let (events, expected, console) = with_events_env(tmp.path(), None, || {
+        (
+            events_socket_path(),
+            crate::daemon_addr::daemon_socket_path("trusty-events"),
+            crate::daemon_addr::daemon_socket_path("trusty-console"),
+        )
+    });
 
     let events = events.expect("resolve events socket");
     assert_eq!(EVENTS_SERVICE, "trusty-events");
@@ -544,16 +541,13 @@ mod frame {
 /// #11667: same path as `events_socket_path`, and nothing created.
 #[test]
 fn events_dial_socket_path_matches_and_creates_nothing() {
-    use crate::data_dir::{DATA_DIR_OVERRIDE_ENV, ENV_LOCK};
-
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().expect("tempdir");
-    // SAFETY: guarded by ENV_LOCK, this crate's lock for env mutation.
-    unsafe { std::env::set_var(DATA_DIR_OVERRIDE_ENV, tmp.path()) };
-    let dial = events_dial_socket_path();
-    let created = tmp.path().join(EVENTS_SERVICE).exists();
-    let bind = events_socket_path();
-    unsafe { std::env::remove_var(DATA_DIR_OVERRIDE_ENV) };
+    // #12453: an exported TRUSTY_EVENTS_SOCKET would win over the data dir.
+    let (dial, created, bind) = with_events_env(tmp.path(), None, || {
+        let dial = events_dial_socket_path();
+        let created = tmp.path().join(EVENTS_SERVICE).exists();
+        (dial, created, events_socket_path())
+    });
 
     assert!(!created, "dial-side lookup created the data dir");
     assert_eq!(dial.expect("dial path"), bind.expect("bind path"));
