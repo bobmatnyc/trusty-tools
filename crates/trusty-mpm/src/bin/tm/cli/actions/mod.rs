@@ -24,6 +24,8 @@ mod architect;
 mod architect_dashboard;
 mod auth;
 mod catalog;
+// #12897: moved from `cli/mod.rs` (SLOC cap).
+mod commit_trailers;
 // #10119: `tm channels routes`.
 mod channels;
 #[cfg(test)]
@@ -77,6 +79,8 @@ mod skills;
 mod skills_tests;
 mod slack;
 mod telegram;
+// #12897: `tm turns`.
+mod turns;
 // #5843: the `tm wait` condition-poll primitive's flag set.
 mod wait;
 mod watch;
@@ -88,6 +92,7 @@ pub(crate) use archive::ArchiveAction;
 pub(crate) use auth::AuthAction;
 pub(crate) use catalog::CatalogAction;
 pub(crate) use channels::{ChannelsAction, RoutesAction};
+pub(crate) use commit_trailers::CommitTrailersArgs;
 pub(crate) use content::ContentAction;
 pub(crate) use coordinator::CoordinatorAction;
 pub(crate) use dbatg::{DbatgArgs, DbatgVerb};
@@ -127,5 +132,6 @@ pub(crate) use shell::ShellArg;
 pub(crate) use skills::{SkillSourceAction, SkillsAction};
 pub(crate) use slack::SlackCmd;
 pub(crate) use telegram::TelegramCmd;
+pub(crate) use turns::TurnsArgs;
 pub(crate) use wait::{WaitArgs, WaitFor};
 pub(crate) use watch::{WatchArgs, WatchCmd};

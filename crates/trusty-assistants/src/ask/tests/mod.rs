@@ -40,6 +40,8 @@ mod recall_tests;
 mod request_usage_tests;
 // #12832: the one write tool, `save_markdown`.
 mod save_markdown_tests;
+// #12453: `service_directory`, its health states and what it never prints.
+mod service_directory_tests;
 // #12453: the Slack read tools without direct messages.
 mod slack_read_tests;
 // #12841: a request built on a named document searches the OKG first.
