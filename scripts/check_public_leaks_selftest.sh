@@ -9,6 +9,8 @@
 #   clean                 no hit, empty baseline              OK
 #   new-hit               a planted hit, not baselined        FAIL
 #   new-hit-<ID>          one planted line per pattern id     FAIL naming the id
+#   users-<form>          a named home, SharedFoo, shared,    FAIL OPERATOR_PATH
+#                         a bare Shared; Shared/ itself       OK
 #   new-hit-host-<form>   myhost, printer, host.env .local,   FAIL HOSTNAME
 #                         a host under .local.<label>
 #   not-host-<form>       self field, self.local.x, threading,  OK
@@ -174,6 +176,24 @@ E${J}VO_HOST|build on E${J}VO tonight
 ORG_ALIAS|git clone git@github${J}-work:org/repo
 EMAIL|mail jdoe@${J}corp.io
 SLACK_ID|ping U0123${J}ABCD9 now
+EOF
+
+# /Users/Shared/ is the macOS shared system path, not an operator home: it
+# alone passes; a named home and every near-miss of it still fire.
+while IFS='|' read -r form rc line; do
+  new_repo "users-$form"
+  w planted.md "$(eval "printf '%s' \"$line\"")"
+  if [[ "$rc" == 0 ]]; then
+    expect "users-$form" 0 "0 baselined hit(s) — OK"
+  else
+    expect "users-$form" 1 "FAIL OPERATOR_PATH: planted.md:1"
+  fi
+done <<'EOF'
+named|1|see /Users${J}/jdoe/src
+shared|0|see /Users${J}/Shared/.tsb/t.x
+shared-prefix|1|see /Users${J}/SharedFoo/x
+shared-lower|1|see /Users${J}/shared/x
+shared-bare|1|see /Users${J}/Shared now
 EOF
 
 # #12395: a real host fires, including one named under the env-local file name.
