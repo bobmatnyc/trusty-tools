@@ -121,6 +121,7 @@ impl Default for AboutTurn {
                 timeout_secs: DEFAULT_TIMEOUT_SECS,
                 max_replay_turns: DEFAULT_MAX_REPLAY_TURNS,
                 max_replay_chars: DEFAULT_MAX_REPLAY_CHARS,
+                base_url: None,
             },
             kind: AskKind::Ask,
             origin: None,
@@ -448,6 +449,10 @@ fn class_of(name: &str) -> &'static str {
 fn provider_name(model: &str) -> String {
     if model.starts_with("local/") || model.starts_with("ollama/") {
         return "local".to_string();
+    }
+    // #12453 M1.4: not OpenRouter; served at the instance's `[ask] base_url`.
+    if super::lemonade::is_lemonade(model) {
+        return "lemonade".to_string();
     }
     trusty_code::provider::provider_for(model)
         .name()

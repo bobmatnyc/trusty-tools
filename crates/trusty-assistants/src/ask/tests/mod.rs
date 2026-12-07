@@ -22,6 +22,8 @@ mod connector_scope_tests;
 mod engine_tests;
 // #12453: every gworkspace tool runs as the bound account.
 mod gw_scope_tests;
+// #12453 M1.4: `lemonade/` models over a loopback Lemonade stub.
+mod lemonade_tests;
 // #12830: live-state answers after replayed turns.
 mod live_state_tests;
 mod live_state_unit_tests;
