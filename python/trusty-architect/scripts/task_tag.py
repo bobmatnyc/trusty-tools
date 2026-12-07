@@ -16,10 +16,10 @@ What: two shapes, one module.
 Structured block (#11133, DOC-89 v1): one fenced `il` block of `key: value` lines; parse_block reads it and
   rejects on the first violation (never repairs, never masks a secret). parse_handback returns the block
   result when a block is present, else parse_pulse: the block wins, the legacy line stays accepted.
-Mode: warn (default) or refuse: config.task_mode in a datg state, else `[pm] task_ref_mode` in tm's config.toml
-  (#12897, the one setting tm's daemon and PM guard read). $TASK_TAG_MODE and local/task-mode are removed: relay-check
-  names each one still present on stderr and ignores it. A config.toml that cannot be read, or a malformed value, is
-  warn with one stderr line. The file is read by line (mode_in), with the rules of the Rust port (tag_mode.rs).
+Mode: warn (default) or refuse: `[pm] task_ref_mode` in tm's config.toml, the one setting (#12897); tm's daemon and PM
+  guard read it through the Rust tag_mode::mode_in, whose rules mode_in follows. $TASK_TAG_MODE and local/task-mode
+  are removed: relay-check names each one still present on stderr and ignores it. A config.toml that cannot be read,
+  or a setting mode_in refuses, is warn with one stderr line naming the fault.
 Misses are appended to inbox/task-compliance.jsonl. CLI: `relay-check` (scripts/relay.sh calls it before typing),
   `has-tag TEXT`, and `mode` (prints warn or refuse; relay.sh asks it when relay-check itself fails). relay-check passes only a ledger id (`Task: zz-T0x@0101`, `Task: zz-T0x`; not `T93`) and exempts by
   flag only: --urgent, --no-task (a framework cue) and --owner (the owner's own words). No text exempts a relay (#12897).
@@ -108,25 +108,78 @@ def strip_tags(text):
 
 
 def mode_in(text):
-    """(mode, None), (None, None) when no `[pm]` table holds the key, or (None, reason) for a malformed value.
+    """(mode, None), (None, None) when nothing sets the key, or (None, reason) for a setting the scan cannot trust.
 
-    #12897: a line scan, as the Rust port's tag_mode::mode_in: `#` and blank lines are skipped, a `[name]` line opens
-    table `name` (`[[name]]` opens none), and in `[pm]` the first `task_ref_mode = <value>` line decides. The value is
-    one basic or literal string, `warn` or `refuse`, then nothing or a `#` comment.
+    #12897: the twin of the Rust tag_mode::mode_in, which tm's daemon and PM hook also call, so one file gives one
+    mode everywhere. `#` and blank lines are skipped; a `[a.b]` header opens that table (`[[name]]` opens none); a key
+    line `k.j = v` names `<table>.k.j`. The key is pm.task_ref_mode by a `[pm]` table, a dotted key or a
+    `pm = { ... }` inline table; its value is one basic or literal string, `warn` or `refuse`, then nothing or a `#`
+    comment. A reason for a bad value, the key set twice, pm defined twice, or a header with no closing `]`.
     """
-    in_pm = False
+    table, pm_defined, found = [], False, None
     for raw in text.split("\n"):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
+        if line.startswith("[["):
+            table = None
+            continue
         if line.startswith("["):
             name, sep, _ = line[1:].partition("]")
-            in_pm = not line.startswith("[[") and bool(sep) and name.strip() == "pm"
+            if not sep:
+                return None, f"the table header {line} has no closing ]"
+            table = _key_path(name)
+            if table == ["pm"]:
+                if pm_defined:
+                    return None, "the [pm] table is defined more than once"
+                pm_defined = True
             continue
         key, sep, value = line.partition("=")
-        if in_pm and sep and key.strip() == "task_ref_mode":
-            return _mode_word(value.strip())
-    return None, None
+        if table is None or not sep:
+            continue
+        path, value = table + _key_path(key), value.strip()
+        if path == ["pm", "task_ref_mode"]:
+            word = value
+        elif path == ["pm"] and value.startswith("{"):
+            if pm_defined:
+                return None, "the [pm] table is defined more than once"
+            pm_defined = True
+            word = _inline_value(value)
+            if word is None:
+                continue
+        else:
+            continue
+        mode, err = _mode_word(word)
+        if err:
+            return None, err
+        if found:
+            return None, f"{SETTING} is set more than once"
+        found = mode
+    return found, None
+
+
+def _key_path(key):
+    """A dotted key's parts, each stripped and with one pair of quotes removed."""
+    out = []
+    for part in key.split("."):
+        part = part.strip()
+        if len(part) >= 2 and part[0] == part[-1] and part[0] in "\"'":
+            part = part[1:-1]
+        out.append(part)
+    return out
+
+
+def _inline_value(value):
+    """The task_ref_mode value inside a `{ ... }` inline table, or None."""
+    body = value[1:]
+    end = body.rfind("}")
+    if end >= 0:
+        body = body[:end]
+    for pair in body.split(","):
+        key, sep, val = pair.partition("=")
+        if sep and _key_path(key) == ["task_ref_mode"]:
+            return val.strip()
+    return None
 
 
 def _mode_word(value):
@@ -177,7 +230,8 @@ def config_file():
 
 
 def mode(override=None):
-    """warn (default) or refuse: override, then `[pm] task_ref_mode` (mode_read; its notes are dropped here)."""
+    """warn (default) or refuse: a caller's override (relay-check passes the mode it already read), else
+    `[pm] task_ref_mode` (mode_read; its notes are dropped here)."""
     if override in MODES:
         return override
     return mode_read()[0]

@@ -77,12 +77,14 @@ case $? in
   0) ;;
   3) echo "$s NO-TASK: the text names no Task: <id> ledger task; nothing typed"; exit 1 ;;
   *)
-    tmode="$(python3 "$HERE/task_tag.py" mode 2>/dev/null)" || tmode=""
+    # #12897: the mode read's own stderr (a config fault, a removed setting)
+    # reaches the caller; the WARN line names the mode in force, never the file.
+    tmode="$(python3 "$HERE/task_tag.py" mode)" || tmode=""
     if [ "$tmode" != warn ]; then
       echo "$s TASK-CHECK input=error; nothing typed"
       exit 1
     fi
-    echo "WARN: $s task check input=error; sending (task_ref_mode warn)" >&2 ;;
+    echo "WARN: $s task check input=error; sending (the mode in force is warn)" >&2 ;;
 esac
 
 # Prints "<state>|<box text>" from input-state.py's "<pane> <state> | <text>".
