@@ -167,6 +167,69 @@ mod tests {
         assert!(warning.is_some_and(|w| w.contains(CONFIG_KEY)));
     }
 
+    /// #12897: one config.toml, one mode on every surface: `(file, mode, fault
+    /// named)`. The same rows run in trusty-architect `tests/tasks_w3d2_tag.rs`
+    /// and in `python/trusty-architect/tests/test_task_tag.py` (relay.sh).
+    const MODE_CASES: [(Option<&str>, TaskRefMode, bool); 11] = [
+        (
+            Some("[pm]\ntask_ref_mode = \"refuse\"\n"),
+            TaskRefMode::Refuse,
+            false,
+        ),
+        (
+            Some("pm.task_ref_mode = \"refuse\"\n"),
+            TaskRefMode::Refuse,
+            false,
+        ),
+        (
+            Some("pm = { task_ref_mode = \"refuse\" }\n"),
+            TaskRefMode::Refuse,
+            false,
+        ),
+        (
+            Some("[pm]\ntask_ref_mode = \"refuse\"\n[other]\nbroken = \n"),
+            TaskRefMode::Refuse,
+            false,
+        ),
+        (
+            Some("[pm]\ntask_ref_mode = \"refuse\"\n[pm]\nx = 1\n"),
+            TaskRefMode::Warn,
+            true,
+        ),
+        (None, TaskRefMode::Warn, false),
+        (Some("[pm]\nx = 1\n"), TaskRefMode::Warn, false),
+        (
+            Some("[pm]\ntask_ref_mode = \"Refuse\"\n"),
+            TaskRefMode::Warn,
+            true,
+        ),
+        (
+            Some("[tool]\npm.task_ref_mode = \"refuse\"\n"),
+            TaskRefMode::Warn,
+            false,
+        ),
+        (
+            Some("[pm\ntask_ref_mode = \"refuse\"\n"),
+            TaskRefMode::Warn,
+            true,
+        ),
+        (
+            Some("[pm]\ntask_ref_mode = \"refuse\"\ntask_ref_mode = \"warn\"\n"),
+            TaskRefMode::Warn,
+            true,
+        ),
+    ];
+
+    // #12897: the daemon and the PM hook resolve every row as the relay path does.
+    #[test]
+    fn resolve_mode_agrees_with_the_relay_path_on_every_form() {
+        for (file, mode, fault) in MODE_CASES {
+            let root = root_with(file);
+            let (got, warning) = resolve_mode(root.path());
+            assert_eq!((got, warning.is_some()), (mode, fault), "{file:?}");
+        }
+    }
+
     // #12897: only Intent Ledger ids pass; relays read a token, dispatches a line.
     #[test]
     fn relay_and_dispatch_checks_take_ledger_ids_only() {

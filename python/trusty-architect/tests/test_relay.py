@@ -254,6 +254,34 @@ def test_relay_names_and_ignores_the_removed_task_tag_mode_12897(tmp_path):
     assert "task_tag: TASK_TAG_MODE is removed and ignored" in out.stderr, out
 
 
+def test_relay_names_a_config_it_cannot_use_on_stderr_12897(tmp_path):
+    stub = Stub(tmp_path, [box(), box(TEXT)])
+    stub.task_ref_mode("refuse")
+    (stub.dir / "cfg" / ".trusty-mpm" / "config.toml").write_text('pm.task_ref_mode = "Refuse"\n')
+    out = stub.run(RELAY, "tm-api", TEXT)
+    assert out.returncode == 0 and out.stdout.startswith("tm-api sent "), out
+    assert '[pm] task_ref_mode is "Refuse"' in out.stderr, out
+
+
+def test_relay_dotted_key_refuse_types_nothing_12897(tmp_path):
+    stub = Stub(tmp_path, [box(), box(TEXT)])
+    stub.task_ref_mode("refuse")
+    (stub.dir / "cfg" / ".trusty-mpm" / "config.toml").write_text('pm.task_ref_mode = "refuse"\n')
+    out = stub.run(RELAY, "tm-api", TEXT)
+    assert out.returncode == 1 and "tm-api NO-TASK" in out.stdout, out
+    assert stub.calls() == []
+
+
+def test_relay_check_failure_never_claims_the_file_says_warn_12897(tmp_path):
+    stub = Stub(tmp_path, [box(), box(TEXT)])
+    stub.task_ref_mode("Refuse")
+    stub.fail_python_from(2, only=True)   # relay-check fails; `task_tag.py mode` falls back to warn
+    out = stub.run(RELAY, "tm-api", TEXT)
+    assert out.returncode == 0 and out.stdout.startswith("tm-api sent "), out
+    assert '[pm] task_ref_mode is "Refuse"' in out.stderr, out
+    assert "(task_ref_mode warn)" not in out.stderr, out
+
+
 def test_relay_warn_mode_sends_when_the_check_fails_12897(tmp_path):
     stub = Stub(tmp_path, [box(), box(TEXT)])
     stub.fail_python_from(2, only=True)   # relay-check fails; `task_tag.py mode` answers warn

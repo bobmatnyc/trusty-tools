@@ -107,6 +107,41 @@ class RelayCase(unittest.TestCase):
             self.assertEqual(task_tag.mode_in(f"[pm]\ntask_ref_mode = {v}\n"),
                              (None, f'[pm] task_ref_mode is {v}, not "warn" or "refuse"'), v)
 
+    # #12897: one config.toml, one mode on every surface: (file, mode, fault named). The same rows run in
+    # trusty-mpm core::task_ref (daemon and PM hook) and trusty-architect tests/tasks_w3d2_tag.rs.
+    MODE_CASES = (
+        ('[pm]\ntask_ref_mode = "refuse"\n', "refuse", False),
+        ('pm.task_ref_mode = "refuse"\n', "refuse", False),
+        ('pm = { task_ref_mode = "refuse" }\n', "refuse", False),
+        ('[pm]\ntask_ref_mode = "refuse"\n[other]\nbroken = \n', "refuse", False),
+        ('[pm]\ntask_ref_mode = "refuse"\n[pm]\nx = 1\n', "warn", True),
+        (None, "warn", False),
+        ("[pm]\nx = 1\n", "warn", False),
+        ('[pm]\ntask_ref_mode = "Refuse"\n', "warn", True),
+        ('[tool]\npm.task_ref_mode = "refuse"\n', "warn", False),
+        ('[pm\ntask_ref_mode = "refuse"\n', "warn", True),
+        ('[pm]\ntask_ref_mode = "refuse"\ntask_ref_mode = "warn"\n', "warn", True),
+    )
+
+    def test_mode_read_agrees_with_the_daemon_on_every_form(self):
+        cli = [sys.executable, os.path.join(SCRIPTS, "task_tag.py"), "mode"]
+        for body, want, fault in self.MODE_CASES:
+            if body is None:
+                cfg = os.path.join(self.tmp.name, "absent")
+                os.makedirs(os.path.join(cfg, ".trusty-mpm"), exist_ok=True)
+                env = dict(self.env, TRUSTY_MPM_CONFIG_DIR=cfg)
+            else:
+                env = self.config(body)
+            out = subprocess.run(cli, env=env, capture_output=True, text=True)
+            self.assertEqual((out.stdout, bool(out.stderr)), (want + "\n", fault), (body, out.stderr))
+
+    def test_datg_task_mode_reads_only_the_tm_setting(self):
+        """#12897: a datg state's config.task_mode no longer overrides [pm] task_ref_mode."""
+        import datg_task
+        env = self.config('[pm]\ntask_ref_mode = "warn"\n')
+        with mock.patch.dict(os.environ, {"TRUSTY_MPM_CONFIG_DIR": env["TRUSTY_MPM_CONFIG_DIR"]}):
+            self.assertEqual(datg_task.task_mode({"config": {"task_mode": "refuse"}}), "warn")
+
     def test_mode_comes_from_the_config_and_names_removed_settings(self):
         cli = [sys.executable, os.path.join(SCRIPTS, "task_tag.py")]
         run = lambda env, *a: subprocess.run(cli + list(a), env=env, capture_output=True, text=True)

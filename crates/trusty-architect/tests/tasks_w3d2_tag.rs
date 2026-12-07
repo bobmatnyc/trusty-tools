@@ -180,6 +180,58 @@ fn removed(name: &str) -> String {
 const RELAY_MSG: &str =
     "relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)";
 
+/// #12897: one config.toml, one mode on every surface: `(file, mode, fault
+/// named)`. The same rows run in trusty-mpm `core::task_ref` (daemon and PM
+/// hook) and in `python/trusty-architect/tests/test_task_tag.py` (relay.sh).
+const MODE_CASES: [(Option<&str>, &str, bool); 11] = [
+    (Some("[pm]\ntask_ref_mode = \"refuse\"\n"), "refuse", false),
+    (Some("pm.task_ref_mode = \"refuse\"\n"), "refuse", false),
+    (
+        Some("pm = { task_ref_mode = \"refuse\" }\n"),
+        "refuse",
+        false,
+    ),
+    (
+        Some("[pm]\ntask_ref_mode = \"refuse\"\n[other]\nbroken = \n"),
+        "refuse",
+        false,
+    ),
+    (
+        Some("[pm]\ntask_ref_mode = \"refuse\"\n[pm]\nx = 1\n"),
+        "warn",
+        true,
+    ),
+    (None, "warn", false),
+    (Some("[pm]\nx = 1\n"), "warn", false),
+    (Some("[pm]\ntask_ref_mode = \"Refuse\"\n"), "warn", true),
+    (
+        Some("[tool]\npm.task_ref_mode = \"refuse\"\n"),
+        "warn",
+        false,
+    ),
+    (Some("[pm\ntask_ref_mode = \"refuse\"\n"), "warn", true),
+    (
+        Some("[pm]\ntask_ref_mode = \"refuse\"\ntask_ref_mode = \"warn\"\n"),
+        "warn",
+        true,
+    ),
+];
+
+// #12897: the relay path resolves every row as the daemon does.
+#[test]
+fn read_mode_agrees_with_the_daemon_on_every_form() {
+    let checkout = tempfile::tempdir().expect("checkout");
+    for (file, mode, fault) in MODE_CASES {
+        let home = home_with(file);
+        let read = read_mode(&env_at(home.path(), &[]), checkout.path());
+        assert_eq!(
+            (read.mode, !read.notes.is_empty()),
+            (mode, fault),
+            "{file:?}"
+        );
+    }
+}
+
 // #12897: only `task_ref_mode` inside a `[pm]` table decides.
 #[test]
 fn mode_in_reads_the_pm_key_only() {
@@ -190,7 +242,10 @@ fn mode_in_reads_the_pm_key_only() {
         ("task_ref_mode = \"refuse\"\n[pm]\nx = 1\n", None),
         ("[pm]\n[pm.sub]\ntask_ref_mode = \"refuse\"\n", None),
         ("[[pm]]\ntask_ref_mode = \"refuse\"\n", None),
-        ("# c\n[a]\nb = 1\n[pm]\r\ntask_ref_mode = 'refuse'\r\n", Some("refuse")),
+        (
+            "# c\n[a]\nb = 1\n[pm]\r\ntask_ref_mode = 'refuse'\r\n",
+            Some("refuse"),
+        ),
         ("[pm]\n# task_ref_mode = \"refuse\"\n", None),
     ];
     for (text, want) in cases {
@@ -201,7 +256,14 @@ fn mode_in_reads_the_pm_key_only() {
 // #12897: a value other than a quoted `warn` or `refuse` is malformed.
 #[test]
 fn mode_in_refuses_a_malformed_value() {
-    for v in ["\"strict\"", "refuse", "\"refuse", "\"refuse\" x", "\"Refuse\"", "1"] {
+    for v in [
+        "\"strict\"",
+        "refuse",
+        "\"refuse",
+        "\"refuse\" x",
+        "\"Refuse\"",
+        "1",
+    ] {
         let got = mode_in(&format!("[pm]\ntask_ref_mode = {v}\n"));
         let want = format!("[pm] task_ref_mode is {v}, not \"warn\" or \"refuse\"");
         assert_eq!(got, Err(want), "{v}");
@@ -300,8 +362,15 @@ fn tag_relay_cli_mode_comes_from_the_config_only() {
     };
     assert_eq!(mode(&r_env, &[]), ("refuse\n".to_owned(), String::new(), 0));
     assert_eq!(mode(&w_env, &[]), ("warn\n".to_owned(), String::new(), 0));
-    assert_eq!(mode(&old, &[]), ("warn\n".to_owned(), format!("{note}\n"), 0));
-    assert_eq!(mode(&w_env, &["x"]).2, 2, "an extra argument is a usage error");
+    assert_eq!(
+        mode(&old, &[]),
+        ("warn\n".to_owned(), format!("{note}\n"), 0)
+    );
+    assert_eq!(
+        mode(&w_env, &["x"]).2,
+        2,
+        "an extra argument is a usage error"
+    );
     let has_tag = ["has-tag".to_owned(), "go".to_owned()];
     assert_eq!(mode_verb(&has_tag, &w_env, checkout.path()), None);
 }

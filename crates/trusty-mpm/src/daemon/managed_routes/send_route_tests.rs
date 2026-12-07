@@ -249,6 +249,55 @@ async fn relay_with_task_is_delivered_in_refuse_mode_without_warning() {
     assert!(body.get("warning").is_none(), "{body}");
 }
 
+/// #12897: a config.toml the daemon cannot use falls back to warn, and both
+/// the HTTP body and the MCP answer name the fault; neither claims the file
+/// says "warn".
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_broken_config_is_named_in_the_http_and_mcp_warning() {
+    let text = "hello control";
+    let shown = format!("● Working…\n❯ {text}\n");
+    let broken = "[pm]\ntask_ref_mode = \"Refuse\"\n";
+    let named = |w: &serde_json::Value| {
+        w.as_str().is_some_and(|w| {
+            w.contains("could not be used") && w.contains("Refuse") && !w.contains("is \"warn\"")
+        })
+    };
+
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+    std::fs::write(root.path().join("config.toml"), broken).expect("write config");
+    let outcome = send_core(&state, &id, relay(text)).await;
+    let body = json_body(&outcome);
+    assert_eq!(outcome.status, 200, "{body}");
+    assert!(named(&body["warning"]), "{body}");
+
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+    std::fs::write(root.path().join("config.toml"), broken).expect("write config");
+    let value = crate::daemon::mcp_session::session_send(&state, &id, text)
+        .await
+        .expect("send");
+    assert_eq!(value["sent"], serde_json::json!(true), "{value}");
+    assert!(named(&value["warning"]), "{value}");
+}
+
+/// #12897: a dotted-key `refuse` refuses over HTTP, as the `[pm]` table form does.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_dotted_key_refuse_is_refused_over_http() {
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let (state, fake, id) = active_session(&root, EMPTY_BOX, EMPTY_BOX).await;
+    std::fs::write(
+        root.path().join("config.toml"),
+        "pm.task_ref_mode = \"refuse\"\n",
+    )
+    .expect("write config");
+    let outcome = send_core(&state, &id, relay("hello control")).await;
+    assert_eq!(outcome.status, 409, "{}", json_body(&outcome));
+    assert_eq!(tmux_calls(&fake), 0, "the tmux layer saw a call");
+}
+
 /// #12897: in refuse mode `origin: "owner"` delivers with no task; an
 /// unknown origin is a 400 that touches no pane.
 /// Test: this function IS the test.

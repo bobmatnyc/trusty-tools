@@ -97,10 +97,31 @@ fn warn_mode_allows_a_dispatch_with_no_task_line_with_one_notice() {
     assert_one_warning(&dispatch(json!("Fix it."), None, &[]));
 }
 
-// #12897: a malformed config.toml falls back to warn, never to refuse.
+// #12897: a config.toml the hook cannot use falls back to warn, never to
+// refuse, and the context names the fault instead of claiming the file says
+// "warn".
 #[test]
-fn a_malformed_config_falls_back_to_warn() {
-    assert_one_warning(&dispatch(json!("Fix it."), Some("[pm\nnot toml"), &[]));
+fn a_malformed_config_names_the_fault_in_the_context() {
+    for config in ["[pm\nnot toml", "[pm]\ntask_ref_mode = \"Refuse\"\n"] {
+        let stdout = dispatch(json!("Fix it."), Some(config), &[]);
+        assert_one_warning(&stdout);
+        assert!(stdout.contains("could not be used"), "{config}: {stdout}");
+        assert!(
+            !stdout.contains("task_ref_mode is \\\"warn\\\""),
+            "{config}: the mode was not read from the file: {stdout}"
+        );
+    }
+}
+
+// #12897: a dotted-key `refuse` is the same setting as the `[pm]` table form.
+#[test]
+fn a_dotted_key_refuse_denies() {
+    let stdout = dispatch(
+        json!("Fix it."),
+        Some("pm.task_ref_mode = \"refuse\"\n"),
+        &[],
+    );
+    assert!(stdout.contains("\"deny\""), "{stdout}");
 }
 
 // #12897: refuse mode denies, naming GP-057 and the `Task:` line.
