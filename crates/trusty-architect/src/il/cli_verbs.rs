@@ -37,6 +37,11 @@ const SESSION: Spec = Spec {
     flags: &["boundary"],
     repeat: &["wait", "owe", "agent", "cron", "ref"],
 };
+const PARK: Spec = Spec {
+    values: &[],
+    flags: &["dry-run"],
+    repeat: &["id"],
+};
 const PRUNE: Spec = Spec {
     values: &["answered-hours"],
     flags: &["dry-run", "require-outcome"],
@@ -356,6 +361,21 @@ pub fn dispatch(cx: &mut Cx, w: &Where, verb: &str, rest: &[String]) -> IlResult
         }
         "rotate" => {
             let msg = cx.ledger(w)?.rotate(&cx.ctx())?;
+            cx.out.println(&msg);
+        }
+        // #12294: the park verbs of `datg.py` (`park.rs`).
+        "park-archive" => {
+            let p = parse_args(rest, &PARK)?;
+            let ids = p.repeated("id").unwrap_or_default();
+            let msg = cx
+                .ledger(w)?
+                .park_archive(&cx.ctx(), ids, p.flag("dry-run"))?;
+            cx.out.println(&msg);
+        }
+        "park-restore" => {
+            let p = parse_args(rest, &Spec::default())?;
+            let id = positional(&p, 0, "id")?;
+            let msg = cx.ledger(w)?.park_restore(&cx.ctx(), &id)?;
             cx.out.println(&msg);
         }
         "remind-fire" => return super::cli_read::remind_fire(cx, w, rest),
