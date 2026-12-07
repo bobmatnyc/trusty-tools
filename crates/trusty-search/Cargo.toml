@@ -176,6 +176,10 @@ name = "launchd_standby_10358"
 path = "tests/launchd_standby_10358.rs"
 
 [[test]]
+name = "production_socket_gate_12840"
+path = "tests/production_socket_gate_12840.rs"
+
+[[test]]
 name = "log_reopen_8270"
 path = "tests/log_reopen_8270.rs"
 
