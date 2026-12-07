@@ -93,6 +93,10 @@ pub mod turn_log;
 pub mod workspace_edit;
 // #12832: the title read and the writing answer check.
 pub mod writing;
+// #12453: read-only live web search, key by reference.
+pub mod web_search;
+// #12453: the web search provider over trusty-websearch (keyless, plus Brave).
+pub mod web_search_internal;
 
 #[cfg(test)]
 mod tests;
@@ -124,6 +128,7 @@ pub use tools::{
     AskTools, Exclusion, READ_ONLY_MCP_TOOLS, build_registry, classify, serves_read_only_tools,
 };
 pub use turn_log::{LoadedLog, Recovery, TURN_LOG_FILE, TurnLog, TurnRecord, replay_window};
+pub use web_search::{WEB_SEARCH_TOOL_NAME, WebSearchTool};
 
 /// Answer `question` as the instance whose home is `home`.
 ///
@@ -756,6 +761,8 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
          Your tools are read-only: you cannot run commands, change files or send messages.\n\
+         For a simple lookup of public facts, you may call `{WEB_SEARCH_TOOL_NAME}` and cite the \
+         URLs it returns.\n\
          To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
          Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
          reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
