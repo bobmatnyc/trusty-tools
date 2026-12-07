@@ -131,6 +131,35 @@ async fn every_memory_read_is_held_to_the_own_palace() {
     assert_eq!(received(&memory.calls()), expected);
 }
 
+/// Why: #12453 M42 on the bound registry branch — an engine with an account
+/// binding builds its registry through `build_registry_bound` directly, and a
+/// foreign palace is refused there too; a call naming none gets the own one.
+#[tokio::test]
+async fn a_foreign_palace_is_refused_on_the_bound_registry_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = memory_server(tmp.path());
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home(tmp.path(), "home-a");
+    let recall = composed_name(MEMORY, "memory_recall");
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(&recall, json!({ "palace": "home-b", "query": "plans" })),
+        tool_call(&recall, json!({ "query": "plans" })),
+        text("ok"),
+    ]));
+
+    AskEngine::new(a, llm.clone())
+        .with_mcp_config(&servers)
+        .with_account_binding(super::bound_to("personal-test"))
+        .ask("hi")
+        .await
+        .expect("the ask answers");
+
+    assert_eq!(
+        received(&memory.calls()),
+        [("memory_recall".to_string(), Some("home-a".to_string()))]
+    );
+}
+
 /// Why: criterion 2 — the reads that cross palaces and cannot be held to one
 /// are not offered; exactly the palace-taking reads are.
 #[tokio::test]
