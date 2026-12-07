@@ -146,7 +146,11 @@ fn py_eq(a: &Json, b: &Json) -> bool {
 fn named(st: &Json, ids: &[String]) -> IlResult<Vec<Json>> {
     let mut seen = HashSet::new();
     let mut chosen = Vec::new();
-    for i in ids.iter().filter(|i| seen.insert(i.as_str())) {
+    for i in ids {
+        // `dict.fromkeys(ids)`: each id once, first place kept.
+        if !seen.insert(i.as_str()) {
+            continue;
+        }
         // `by_id` is a dict: the last task with the id wins.
         let found = st
             .arr("tasks")

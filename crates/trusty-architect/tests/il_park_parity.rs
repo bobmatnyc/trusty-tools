@@ -13,13 +13,13 @@
 //! decoder's text.
 //! Test: `il_park_golden_records_its_source`, `il_park_goldens_replay_against_the_port`,
 //! `crash_archive_then_update_leaves_the_task_in_both_files_as_python_does`,
-//! `park_verbs_wait_on_the_python_lock_file`.
+//! `park_verbs_wait_on_the_python_lock_file`, `park_verbs_refuse_an_off_schema_state`.
 
 mod golden_source;
 mod il_support;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use golden_source::source_problems;
@@ -95,18 +95,24 @@ fn crash(w: &Path, call: &[String], at: &str, clock: &FakeClock) -> Result<Strin
     r.map_err(|e| e.to_string())
 }
 
-/// Replays one case; returns the mismatches and the files after the last call.
-fn replay(case: &Value, epoch: i64) -> (Vec<String>, BTreeMap<String, String>) {
-    let name = case["name"].as_str().expect("name");
-    let cut = case["decoder"].as_bool().expect("decoder");
+/// A fresh world holding a case's starting files; the directory lives as long as the guard.
+fn world(case: &Value) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
     let w = dir.path().canonicalize().expect("canonical");
-    let ws = w.to_string_lossy().into_owned();
     for (rel, text) in case["files"].as_object().expect("files") {
         let p = w.join(rel);
         std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
         std::fs::write(&p, text.as_str().expect("text")).expect("write");
     }
+    (dir, w)
+}
+
+/// Replays one case; returns the mismatches and the files after the last call.
+fn replay(case: &Value, epoch: i64) -> (Vec<String>, BTreeMap<String, String>) {
+    let name = case["name"].as_str().expect("name");
+    let cut = case["decoder"].as_bool().expect("decoder");
+    let (_dir, w) = world(case);
+    let ws = w.to_string_lossy().into_owned();
     let clock = FakeClock::new(epoch as f64);
     let mut problems = Vec::new();
     let calls = case["calls"].as_array().expect("calls");
@@ -227,16 +233,9 @@ fn crash_archive_then_update_leaves_the_task_in_both_files_as_python_does() {
 #[test]
 fn park_verbs_wait_on_the_python_lock_file() {
     let g = golden();
-    let case = &g["cases"][0];
-    let dir = tempfile::tempdir().expect("tempdir");
-    let w = dir.path().canonicalize().expect("canonical");
-    for (rel, text) in case["files"].as_object().expect("files") {
-        let p = w.join(rel);
-        std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
-        std::fs::write(&p, text.as_str().expect("text")).expect("write");
-    }
+    let (_dir, w) = world(&g["cases"][0]);
     let datg = w.join("p/.trusty-mpm/datg");
-    let held = lock(&Paths::at(datg.clone()), Duration::from_secs(1)).expect("lock");
+    let held = lock(&Paths::at(datg), Duration::from_secs(1)).expect("lock");
     let before = walk(&w);
     let project = w.join("p").to_string_lossy().into_owned();
     let env = Env::bare(&w).with("TRUSTY_IL_LOCK_WAIT_MS", "50");
@@ -250,7 +249,43 @@ fn park_verbs_wait_on_the_python_lock_file() {
     }
     assert_eq!(walk(&w), before);
     drop(held);
-    let mut args = vec!["datg", "--project", project.as_str(), "park-archive"];
-    args.push("--dry-run");
+    let args = [
+        "datg",
+        "--project",
+        project.as_str(),
+        "park-archive",
+        "--dry-run",
+    ];
     assert_eq!(run_at(&args, "", &env, epoch(&g)).code, 0);
+}
+
+/// Why: the port checks `state.json` against the schema before every write
+/// (a departure the rest of `il/` makes); the script would archive from an
+/// off-schema ledger.
+/// What: a status outside the schema (the first open entry, item `zq-D01`) makes both park verbs exit 2 with
+/// the schema message and no file changed.
+/// Test: this test.
+#[test]
+fn park_verbs_refuse_an_off_schema_state() {
+    let g = golden();
+    let (_dir, w) = world(&g["cases"][0]);
+    let state = w.join("p/.trusty-mpm/datg/state.json");
+    let text = std::fs::read_to_string(&state).expect("state");
+    let bad = text.replacen("\"status\":\"open\"", "\"status\":\"bogus\"", 1);
+    assert_ne!(bad, text, "the fixture has an open entry");
+    std::fs::write(&state, bad).expect("write");
+    let before = walk(&w);
+    let project = w.join("p").to_string_lossy().into_owned();
+    for verb in [&["park-archive"][..], &["park-restore", "zq-T02"][..]] {
+        let mut args = vec!["datg", "--project", project.as_str()];
+        args.extend(verb);
+        let out = run_at(&args, "", &Env::bare(&w), epoch(&g));
+        assert_eq!(out.code, 2, "{verb:?}: {}", out.stderr);
+        assert!(out.stderr.contains("state.json schema"), "{}", out.stderr);
+    }
+    let after: BTreeMap<String, String> = walk(&w)
+        .into_iter()
+        .filter(|(k, _)| !k.ends_with(".lock"))
+        .collect();
+    assert_eq!(after, before);
 }
