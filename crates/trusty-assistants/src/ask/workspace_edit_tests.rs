@@ -50,6 +50,8 @@ pub(crate) struct RecordingWorkspace {
     pub(crate) fail_write: Option<BackendError>,
     /// The answer to every read, when set.
     pub(crate) fail_read: Option<BackendError>,
+    /// #12453: the answer to every read made after a write call, when set.
+    pub(crate) fail_read_after_write: Option<BackendError>,
     /// Accept writes and change nothing.
     pub(crate) ignore_writes: bool,
     /// #12453: the answer to a replace, when set, after the replace is applied.
@@ -86,6 +88,15 @@ impl RecordingWorkspace {
         }
     }
 
+    /// The error the next read answers with, if any.
+    fn read_error(&self) -> Option<BackendError> {
+        match &self.fail_read {
+            Some(e) => Some(e.clone()),
+            None if self.writes().is_empty() => None,
+            None => self.fail_read_after_write.clone(),
+        }
+    }
+
     fn text(&self) -> String {
         self.doc.lock().map(|d| d.clone()).unwrap_or_default()
     }
@@ -107,8 +118,8 @@ fn doc_json(text: &str) -> Value {
 impl WorkspaceBackend for RecordingWorkspace {
     async fn get_document(&self, account: &str, id: &str) -> Result<Value, BackendError> {
         self.record("get_document", account, id, Value::Null);
-        match &self.fail_read {
-            Some(e) => Err(e.clone()),
+        match self.read_error() {
+            Some(e) => Err(e),
             None => Ok(doc_json(&self.text())),
         }
     }
@@ -165,8 +176,8 @@ impl WorkspaceBackend for RecordingWorkspace {
         range: &str,
     ) -> Result<Value, BackendError> {
         self.record("read_values", account, id, json!({"range": range}));
-        if let Some(e) = &self.fail_read {
-            return Err(e.clone());
+        if let Some(e) = self.read_error() {
+            return Err(e);
         }
         let cells = self.cells.lock().map(|c| c.clone()).unwrap_or_default();
         if cells.is_null() {
@@ -360,6 +371,7 @@ async fn invalid_arguments_refuse_before_any_account_gate_or_google_call() {
         json!({"action": "read_doc", "file": DOC, "approval_id": "wa-1"}),
         json!({"action": "append_doc", "file": DOC}),
         json!({"action": "append_doc", "file": DOC, "text": "  "}),
+        json!({"action": "append_doc", "file": DOC, "text": "\n"}),
         json!({"action": "append_doc", "file": DOC, "text": long}),
         json!({"action": "append_doc", "file": DOC, "text": "T", "share_with": "x"}),
         json!({"action": "append_doc", "file": DOC, "text": "T", "approval_id": "wa 1"}),
@@ -490,14 +502,13 @@ async fn a_write_without_an_id_proposes_and_writes_nothing() {
             .contains("Nothing was written")
     );
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
-    let long = "y".repeat(5_000);
-    let args = json!({"action": "append_doc", "file": DOC, "text": long});
+    // #12453: the owner is shown every character the write would add.
+    let long = format!("{}tail-past-2000", "y".repeat(4_990));
+    let args = json!({"action": "append_doc", "file": DOC, "text": long.as_str()});
     let answer = ok_json(&say(&rig.tool, Some(ASK), args).await);
     let display = answer["owner_display"].as_str().expect("display");
-    assert!(
-        display.contains("5000 characters; the first 2000 shown"),
-        "{display}"
-    );
+    assert!(display.contains(long.as_str()), "{display}");
+    assert!(!display.contains("characters; the first"), "{display}");
     // B: a read makes no gate call.
     let gate_before = std::fs::read(store_path(&rig.scope.home)).expect("store");
     let read = ok_json(
@@ -513,6 +524,40 @@ async fn a_write_without_an_id_proposes_and_writes_nothing() {
         std::fs::read(store_path(&rig.scope.home)).expect("store"),
         gate_before
     );
+}
+
+/// A, #12453: a replace and a sheet write longer than any display cut are
+/// shown to the owner in full, every field, before the owner's yes.
+#[tokio::test]
+async fn the_owner_display_shows_every_character_of_a_long_write() {
+    let fake = Arc::new(RecordingWorkspace::with_doc("Hello\n"));
+    let rig = rig(fake.clone());
+    let replace = format!("{}replace-tail", "r".repeat(4_990));
+    let cell_a = format!("{}cell-a-tail", "a".repeat(1_990));
+    let cell_b = format!("{}cell-b-tail", "b".repeat(1_990));
+    let sheet = format!("https://docs.google.com/spreadsheets/d/{SHEET}/edit");
+    let cases = [
+        (
+            json!({"action": "replace_doc", "file": DOC, "find": "Hello",
+                   "replace": replace.as_str()}),
+            vec![replace.clone()],
+        ),
+        (
+            json!({"action": "write_sheet", "file": sheet, "range": "Data!A1",
+                   "values": [[cell_a.as_str(), cell_b.as_str()]]}),
+            vec![cell_a.clone(), cell_b.clone()],
+        ),
+    ];
+    for (args, parts) in cases {
+        let answer = ok_json(&say(&rig.tool, Some(ASK), args).await);
+        assert_eq!(answer["status"], "permission_needed", "{answer}");
+        let display = answer["owner_display"].as_str().expect("display");
+        for part in &parts {
+            assert!(display.contains(part.as_str()), "{display}");
+        }
+        assert!(!display.contains("characters; the first"), "{display}");
+    }
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }
 
 /// C, E, G: an approved append runs once on the bound account, is verified,
@@ -650,7 +695,9 @@ async fn gate_failures_write_nothing() {
     assert!(permitted.contains("permission refused"), "{permitted}");
     let text = error_text(&say_in(&rig.tool, " ", Some(ASK), append_args()).await);
     assert!(text.contains("thread id is empty"), "{text}");
-    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+    // #12453: the one call is the file read that comes before `permission`.
+    let ops: Vec<&str> = fake.calls().into_iter().map(|c| c.op).collect();
+    assert_eq!(ops, ["get_document"], "{ops:?}");
 }
 
 /// E, G, fail-closed: a write that fails after the permission was consumed,
@@ -680,7 +727,9 @@ async fn a_write_failure_after_permission_reports_the_permission_used() {
             assert!(text.contains(part), "{text}");
         }
         assert_eq!(fake.writes().len(), 1);
-        assert_eq!(fake.calls().len(), 1, "no read-back: {:?}", fake.calls());
+        // #12453: the one read is the baseline taken before the write.
+        let ops: Vec<&str> = fake.calls().into_iter().map(|c| c.op).collect();
+        assert_eq!(ops, ["get_document", "append"], "no read-back: {ops:?}");
     }
 }
 
@@ -690,21 +739,20 @@ async fn a_write_failure_after_permission_reports_the_permission_used() {
 #[tokio::test]
 async fn a_failed_write_call_is_read_back_and_reported_as_possibly_written() {
     let sheet = format!("https://docs.google.com/spreadsheets/d/{SHEET}/edit");
-    let cases = [
-        (append_args(), "append", "get_document"),
+    // #12453: every write reads the file before the write, as its baseline.
+    let cases: [(Value, &[&str]); 3] = [
+        (append_args(), &["get_document", "append", "get_document"]),
         (
             json!({"action": "replace_doc", "file": DOC, "find": "Hello", "replace": "Hi"}),
-            "replace",
-            "get_document",
+            &["get_document", "replace", "get_document"],
         ),
         (
             json!({"action": "write_sheet", "file": sheet, "range": "Data!A1",
                    "values": [["x"]]}),
-            "write_values",
-            "read_values",
+            &["read_values", "write_values", "read_values"],
         ),
     ];
-    for (args, write, read) in cases {
+    for (args, expected) in cases {
         let fake = Arc::new(RecordingWorkspace {
             fail_write: Some(BackendError::Request),
             ..RecordingWorkspace::with_doc("Hello\n")
@@ -727,11 +775,11 @@ async fn a_failed_write_call_is_read_back_and_reported_as_possibly_written() {
         assert!(note.contains("request failed"), "{done}");
         assert!(!note.contains("not written"), "{done}");
         let ops: Vec<&str> = fake.calls().into_iter().map(|c| c.op).collect();
-        assert_eq!(ops, [write, read], "{done}");
+        assert_eq!(ops, expected, "{done}");
     }
     let fake = Arc::new(RecordingWorkspace {
         fail_write: Some(BackendError::Request),
-        fail_read: Some(BackendError::Unexpected),
+        fail_read_after_write: Some(BackendError::Unexpected),
         ..RecordingWorkspace::with_doc("Hello\n")
     });
     let rig = rig(fake.clone());
@@ -756,7 +804,7 @@ async fn read_back_failures_are_never_plain_success() {
     let cases = [
         (
             RecordingWorkspace {
-                fail_read: Some(BackendError::Request),
+                fail_read_after_write: Some(BackendError::Request),
                 ..RecordingWorkspace::with_doc("Hello\n")
             },
             "written_unverified",
@@ -786,6 +834,204 @@ async fn read_back_failures_are_never_plain_success() {
                 .contains("NOT verified"),
             "{done}"
         );
+    }
+}
+
+/// E, #12453: an append is checked against the document read before the
+/// write, so a document that already ended with the appended text passes
+/// only when the append landed.
+#[tokio::test]
+async fn an_append_matching_the_old_end_is_verified_only_when_it_lands() {
+    let args = json!({"action": "append_doc", "file": DOC, "text": "Done\n"});
+    // Accepted but not applied; a failed call that did not land.
+    let lost = [
+        (
+            RecordingWorkspace {
+                ignore_writes: true,
+                ..RecordingWorkspace::with_doc("Done\n")
+            },
+            "written_not_confirmed",
+        ),
+        (
+            RecordingWorkspace {
+                fail_write: Some(BackendError::Request),
+                ..RecordingWorkspace::with_doc("Done\n")
+            },
+            "maybe_written",
+        ),
+    ];
+    for (fake, status) in lost {
+        let fake = Arc::new(fake);
+        let rig = rig(fake.clone());
+        let id = draft(&rig, args.clone()).await;
+        let done = ok_json(&yes(&rig, args.clone(), &id).await);
+        assert_eq!(done["status"], status, "{done}");
+        assert_eq!(done["verified"], false, "{done}");
+        assert_ne!(done["read_back_shows_change"], true, "{done}");
+    }
+    let fake = Arc::new(RecordingWorkspace::with_doc("Done\n"));
+    let rig = rig(fake.clone());
+    let id = draft(&rig, args.clone()).await;
+    let done = ok_json(&yes(&rig, args, &id).await);
+    assert_eq!(done["status"], "written_verified", "{done}");
+    assert_eq!(
+        done["read_back"]["document_text"]["text"], "DoneDone\n\n",
+        "{done}"
+    );
+}
+
+/// E, #12453: a replace is checked against the document read before the
+/// write, so a document that already held `replace` passes only when the
+/// replace landed.
+#[tokio::test]
+async fn a_replace_is_verified_only_against_the_text_before_it() {
+    let count_one = json!({"replies": [{"replaceAllText": {"occurrencesChanged": 1}}]});
+    // `replace` contains `find`; `find` absent and `replace` already present.
+    let shapes = [
+        ("Hello there\n", "Hello", "Hello there"),
+        ("Hi\n", "Hello", "Hi"),
+    ];
+    for (doc, find, replace) in shapes {
+        let args = json!({"action": "replace_doc", "file": DOC, "find": find, "replace": replace});
+        // Accepted with a count but not applied; a failed call that did not land.
+        let lost = [
+            (
+                RecordingWorkspace {
+                    ignore_writes: true,
+                    replace_answer: Some(count_one.clone()),
+                    ..RecordingWorkspace::with_doc(doc)
+                },
+                "written_not_confirmed",
+            ),
+            (
+                RecordingWorkspace {
+                    fail_write: Some(BackendError::Request),
+                    ..RecordingWorkspace::with_doc(doc)
+                },
+                "maybe_written",
+            ),
+        ];
+        for (fake, status) in lost {
+            let fake = Arc::new(fake);
+            let rig = rig(fake.clone());
+            let id = draft(&rig, args.clone()).await;
+            let done = ok_json(&yes(&rig, args.clone(), &id).await);
+            assert_eq!(done["status"], status, "{doc}: {done}");
+            assert_eq!(done["verified"], false, "{doc}: {done}");
+            assert_ne!(done["read_back_shows_change"], true, "{doc}: {done}");
+        }
+    }
+    let args =
+        json!({"action": "replace_doc", "file": DOC, "find": "Hello", "replace": "Hello there"});
+    let fake = Arc::new(RecordingWorkspace::with_doc("Hello there\n"));
+    let rig = rig(fake.clone());
+    let id = draft(&rig, args.clone()).await;
+    let done = ok_json(&yes(&rig, args, &id).await);
+    assert_eq!(done["status"], "written_verified", "{done}");
+    assert_eq!(
+        done["read_back"]["document_text"]["text"], "Hello there there\n",
+        "{done}"
+    );
+}
+
+/// E, #12453: a sheet write is checked against the cells read before the
+/// write; cells that already held the values are never verified, and a
+/// failed call on them is never reported as written.
+#[tokio::test]
+async fn a_sheet_write_is_verified_only_against_the_cells_before_it() {
+    let sheet = format!("https://docs.google.com/spreadsheets/d/{SHEET}/edit");
+    let args = json!({"action": "write_sheet", "file": sheet, "range": "Data!A1",
+                      "values": [["x", "y"]]});
+    let held = || RecordingWorkspace {
+        cells: Mutex::new(json!([["x", "y"]])),
+        ..RecordingWorkspace::default()
+    };
+    // Accepted but not applied; a failed call; a write that landed on equal cells.
+    let cases = [
+        (
+            RecordingWorkspace {
+                ignore_writes: true,
+                ..held()
+            },
+            "written_not_confirmed",
+        ),
+        (
+            RecordingWorkspace {
+                fail_write: Some(BackendError::Request),
+                ..held()
+            },
+            "maybe_written",
+        ),
+        (held(), "written_not_confirmed"),
+    ];
+    for (fake, status) in cases {
+        let fake = Arc::new(fake);
+        let rig = rig(fake.clone());
+        let id = draft(&rig, args.clone()).await;
+        let done = ok_json(&yes(&rig, args.clone(), &id).await);
+        assert_eq!(done["status"], status, "{done}");
+        assert_eq!(done["verified"], false, "{done}");
+        assert_ne!(done["read_back_shows_change"], true, "{done}");
+        if status == "written_not_confirmed" {
+            let note = done["note"].as_str().expect("note");
+            assert!(note.contains("already held"), "{done}");
+        } else {
+            assert_eq!(done["written"], "unknown", "{done}");
+        }
+    }
+    let fake = Arc::new(RecordingWorkspace {
+        cells: Mutex::new(json!([["old", "y"]])),
+        ..RecordingWorkspace::default()
+    });
+    let rig = rig(fake.clone());
+    let id = draft(&rig, args.clone()).await;
+    let done = ok_json(&yes(&rig, args, &id).await);
+    assert_eq!(done["status"], "written_verified", "{done}");
+    assert_eq!(done["read_back"]["values"], json!([["x", "y"]]), "{done}");
+}
+
+/// G, #12453, fail-closed: a file that cannot be read before the write is
+/// never written, the answer says so in plain words, and the owner's
+/// permission is not used: the same yes writes once when the file reads.
+#[tokio::test]
+async fn an_unreadable_file_before_a_write_writes_nothing_and_keeps_the_permission() {
+    let sheet = format!("https://docs.google.com/spreadsheets/d/{SHEET}/edit");
+    let cases = [
+        (append_args(), "get_document"),
+        (
+            json!({"action": "replace_doc", "file": DOC, "find": "Hello", "replace": "Hi"}),
+            "get_document",
+        ),
+        (
+            json!({"action": "write_sheet", "file": sheet, "range": "Data!A1",
+                   "values": [["x"]]}),
+            "read_values",
+        ),
+    ];
+    for (args, read) in cases {
+        let fake = Arc::new(RecordingWorkspace {
+            fail_read: Some(BackendError::Request),
+            ..RecordingWorkspace::with_doc("Hello\n")
+        });
+        let rig = rig(fake.clone());
+        let id = draft(&rig, args.clone()).await;
+        let text = error_text(&yes(&rig, args.clone(), &id).await);
+        for part in [
+            "not written",
+            "could not be read",
+            "nothing was written",
+            "permission was not used",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+        let ops: Vec<&str> = fake.calls().into_iter().map(|c| c.op).collect();
+        assert_eq!(ops, [read], "{text}");
+        let healthy = Arc::new(RecordingWorkspace::with_doc("Hello\n"));
+        let (_dir, source) = alpha_source(&alpha_row(""), Ok(true));
+        let tool = WorkspaceEditTool::new(source, healthy.clone(), rig.scope.clone());
+        let done = ok_json(&say(&tool, None, with_id(args, &id)).await);
+        assert_eq!(done["status"], "written_verified", "{done}");
+        assert_eq!(healthy.writes().len(), 1);
     }
 }
 
@@ -846,7 +1092,8 @@ async fn a_replace_with_an_unreadable_answer_is_read_back_never_no_match() {
         let note = done["note"].as_str().expect("note");
         assert!(!note.contains("nothing was changed"), "{done}");
         let ops: Vec<&str> = fake.calls().into_iter().map(|c| c.op).collect();
-        assert_eq!(ops, ["replace", "get_document"], "{answer}");
+        let expected = ["get_document", "replace", "get_document"];
+        assert_eq!(ops, expected, "{answer}");
     }
 }
 
@@ -871,7 +1118,7 @@ async fn an_empty_replace_reply_is_a_genuine_no_match() {
         (json!("no_match"), json!(false), json!(0))
     );
     let ops: Vec<&str> = fake.calls().into_iter().map(|c| c.op).collect();
-    assert_eq!(ops, ["replace"]);
+    assert_eq!(ops, ["get_document", "replace"]);
 }
 
 /// C, E, F: a sheet write goes to the canonical range from the approved
