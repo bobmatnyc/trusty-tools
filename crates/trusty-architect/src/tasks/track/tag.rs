@@ -275,7 +275,7 @@ mod tests {
         for anchor in [TaskAnchor::Line, TaskAnchor::Token] {
             assert_eq!(
                 task_ref("Task: zz-T0x@0101", anchor),
-                r("zz-T0x", Some("1207"))
+                r("zz-T0x", Some("0101"))
             );
             assert_eq!(task_ref("Task: zz-T0x", anchor), r("zz-T0x", None));
             assert_eq!(

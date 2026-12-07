@@ -385,7 +385,12 @@ fn cli_task_tag_mode_is_the_tm_config_key() {
     w(&config, "[pm]\ntask_ref_mode = \"refuse\"\n");
     for refused in ["[Sample via Codex 12:00] go", "URGENT go", "Task: T93 go"] {
         let out = relay("", refused);
-        assert_eq!(out.status.code(), Some(3), "{refused}: {}", text(&out.stderr));
+        assert_eq!(
+            out.status.code(),
+            Some(3),
+            "{refused}: {}",
+            text(&out.stderr)
+        );
     }
     let owner = relay("--owner", "go");
     assert_eq!(owner.status.code(), Some(0), "{}", text(&owner.stderr));
