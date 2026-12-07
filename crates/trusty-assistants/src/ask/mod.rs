@@ -95,6 +95,8 @@ pub mod slack_read;
 mod shared_mcp;
 // #12841: a request built on a named document searches the OKG first.
 pub mod source_lookup;
+// #12860: a source label naming no document is credited to the conversation.
+pub mod source_labels;
 pub mod tasks;
 // #12453 M23: origin-labelled threads.
 pub mod threads;
@@ -529,6 +531,7 @@ impl AskEngine {
     /// reply and no model request. #12832: a question naming a document title
     /// gets [`writing::read_titled`] too. #12841: a request naming a document
     /// gets [`source_lookup::read`], and its answer [`source_lookup::settle`].
+    /// #12860: its answer gets [`source_labels::checked`] after the path check.
     /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,
     /// `tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
     /// `tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`,
@@ -612,6 +615,8 @@ impl AskEngine {
 
         // #12831: a cited file this ask could not read is not a source.
         let answer = cited_sources::checked(output.content.trim(), &self.home, question, &calls);
+        // #12860: a source label naming no document is credited to the conversation.
+        let answer = source_labels::checked(&answer, &self.home, question, window, &calls).await;
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }
@@ -803,8 +808,10 @@ pub fn ask_log_line(
 /// #12830: it says replayed turns are not live state and a live-state answer
 /// needs a tool call in this turn. #12841: it asks for a requested outline
 /// inline, with a plain statement that it cannot be saved. #12453: email
-/// drafts are shown first and sent only after the owner's typed yes.
+/// drafts are shown first and sent only after the owner's typed yes. #12860:
+/// a fact the user stated or corrected is credited to the conversation.
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
+/// `tests::source_labels_tests::the_system_prompt_credits_a_correction_to_the_conversation`,
 /// `tests::artifact_claims_tests::the_system_prompt_asks_for_the_outline_inline`,
 /// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`,
 /// `tests::mail_tests::the_system_prompt_says_drafts_wait_for_a_typed_yes`.
@@ -835,7 +842,10 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          only what it returns; if you cannot call it, say you cannot read live state.\n\
          You cannot create, save or edit canvases, documents or files. Asked for one, give its \
          content (for example an outline) inline in your reply and say you cannot save it. Never \
-         link a file under the OKG's `sources/` as the result: those are read-only ingested copies.\n",
+         link a file under the OKG's `sources/` as the result: those are read-only ingested copies.\n\
+         Name as a source only a document, file or URL a tool returned in this turn. A fact the \
+         user stated or corrected in this conversation is credited to that message, never to a \
+         document.\n",
         instructions = instructions.trim_end(),
         okg = home.okg_dir().display(),
         index = own_index_id(id),

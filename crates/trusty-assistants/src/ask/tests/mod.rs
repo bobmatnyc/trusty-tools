@@ -34,6 +34,8 @@ mod request_usage_tests;
 mod slack_read_tests;
 // #12841: a request built on a named document searches the OKG first.
 mod source_lookup_tests;
+// #12860: a source label must name a known source.
+mod source_labels_tests;
 // #12453 M23: origin-labelled threads.
 mod thread_tests;
 mod tools_tests;
