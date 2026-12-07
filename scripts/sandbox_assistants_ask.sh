@@ -64,6 +64,10 @@
 #   appends aws_config=warn,
 #   aws_smithy_runtime=warn,aws_sdk_bedrockruntime=warn,aws_runtime=warn to
 #   RUST_LOG and prints no other AWS value.
+#   OpenRouter opt-in: TCODE_OPENROUTER_BASE_URL and OPENROUTER_API_KEY are
+#   forwarded by name, only when the caller exported them non-empty; an unset
+#   one stays unset. No value is written in this script, and the --dry-run and
+#   env listing print `NAME=<set; value not printed>`, never the value.
 #   Binary freshness (#10755): a cargo build artifact older than the
 #   trusty-assistants sources refuses (scripts/lib/bin_fresh.sh).
 #
@@ -71,8 +75,9 @@
 #            [--role personal|cto] [--mcp-stubs] [--warm] [--allow-stale]
 #            [--aws-profile NAME --aws-region REGION] [--dry-run]
 #            INSTANCE QUESTION
-#   --bin PATH     the ta binary (default: $CARGO_TARGET_DIR/debug/ta, else
-#                  `ta` on PATH)
+#   --bin PATH     the ta binary (default: the build lease's slot binary,
+#                  $CARGO_TARGET_DIR/debug/ta; refuses when absent, no PATH
+#                  fallback)
 #   --dir DIR      an existing sandbox directory (default: a new mktemp -d
 #                  under /tmp); must not be, or resolve to, the real home
 #   --role ROLE    seed the instance's instructions from the ROLE template
@@ -83,6 +88,8 @@
 #                  plus AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE
 #                  (paths to the real ~/.aws files) to the child; see above
 #   --dry-run      print the exact env and argv, then exit 0; runs nothing
+#   OPENROUTER_API_KEY, TCODE_OPENROUTER_BASE_URL  forwarded by name when
+#                  exported (values never printed)
 # Exit: the ask's status; 1 on a refusal or when the daemon did not exit idle;
 #   2 on a usage error.
 #
@@ -103,6 +110,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/bin_fresh.sh"
 
 FORWARDED="RUST_LOG TCODE_MOCK_LLM LANG LC_ALL TMPDIR TA_ASK_USAGE_LOG"
+# Forwarded by name when exported non-empty; their values are never printed.
+FORWARDED_SECRET="TCODE_OPENROUTER_BASE_URL OPENROUTER_API_KEY"
 SANDBOX_PATH="/usr/bin:/bin"
 IDLE_WAIT_SECS="${SANDBOX_IDLE_WAIT_SECS:-30}"
 TEMPLATES="$SCRIPT_DIR/../crates/trusty-assistants/src/assistants/templates"
@@ -114,6 +123,7 @@ die() {
 
 usage() {
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
+  echo "  --bin defaults to the build lease's \$CARGO_TARGET_DIR/debug/ta; OPENROUTER_API_KEY and TCODE_OPENROUTER_BASE_URL are forwarded by name when exported (values never printed)" >&2
   echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--allow-stale] [--aws-profile NAME --aws-region REGION] [--dry-run] INSTANCE QUESTION" >&2
   exit 2
 }
@@ -215,12 +225,12 @@ case "$ROLE" in
 esac
 
 if [ -z "$BIN" ]; then
+  # The build lease exports its pool slot as $CARGO_TARGET_DIR; its binary is <slot>/debug/ta.
   if [ -n "${CARGO_TARGET_DIR:-}" ] && [ -x "$CARGO_TARGET_DIR/debug/ta" ]; then
     BIN="$CARGO_TARGET_DIR/debug/ta"
   else
-    BIN="$(command -v ta || true)"
+    die "no build-lease binary at \$CARGO_TARGET_DIR/debug/ta; pass --bin PATH"
   fi
-  [ -n "$BIN" ] || die "no debug ta under \$CARGO_TARGET_DIR and none on PATH; pass --bin"
 fi
 [ -x "$BIN" ] && [ -f "$BIN" ] || die "--bin is not an executable file: $BIN"
 case "$BIN" in
@@ -287,6 +297,11 @@ for name in $FORWARDED; do
     ENV_WORDS+=("$name=${!name}")
   fi
 done
+for name in $FORWARDED_SECRET; do
+  if [ "${EXPORTED#* "$name" }" != "$EXPORTED" ] && [ -n "${!name:-}" ]; then
+    ENV_WORDS+=("$name=${!name}")
+  fi
+done
 # #12832: the profile and region, plus the two ~/.aws file paths (by reference).
 if [ -n "$AWS_PROFILE_OPT" ]; then
   AWS_CFG="$REAL_HOME/.aws/config"
@@ -315,7 +330,12 @@ echo "sandbox_assistants_ask: sandbox dir: $SANDBOX"
 echo "sandbox_assistants_ask: instance home: $INSTANCE_HOME"
 echo "sandbox_assistants_ask: socket: $SOCKET"
 echo "sandbox_assistants_ask: env -i:"
-for w in "${ENV_WORDS[@]}"; do echo "  $w"; done
+for w in "${ENV_WORDS[@]}"; do
+  case "$w" in
+    TCODE_OPENROUTER_BASE_URL=*|OPENROUTER_API_KEY=*) echo "  ${w%%=*}=<set; value not printed>" ;;
+    *) echo "  $w" ;;
+  esac
+done
 echo "sandbox_assistants_ask: argv: ${ARGV[*]}"
 [ "$WARM" -eq 0 ] || echo "sandbox_assistants_ask: --warm: daemon argv: $BIN ask-daemon $INSTANCE; the ask runs twice"
 
