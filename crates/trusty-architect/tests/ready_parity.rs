@@ -181,7 +181,7 @@ fn a_non_object_item_makes_op_ready_unreadable() -> R {
     let mut st: Value = serde_json::from_str(text)?;
     let goal = st["goals"][0].clone();
     st["goals"] = Value::Array(vec![goal.clone(), goal]);
-    st["tasks"] = json!([{"id": "ar-T01", "status": "open"}, {"id": "ar-T02", "status": "open"}]);
+    st["tasks"] = json!([{"id": "zq-T01", "status": "open"}, {"id": "zq-T02", "status": "open"}]);
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64();
     let run = |st: &Value| -> Result<(i32, Vec<String>, Value), Box<dyn std::error::Error>> {
         let mut case = base.clone();

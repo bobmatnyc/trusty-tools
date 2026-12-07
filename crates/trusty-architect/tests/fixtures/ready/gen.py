@@ -30,7 +30,7 @@ D = ".trusty-mpm/datg/"
 W_AT = "2026-01-05T10:00Z"
 W_EP = calendar.timegm((2026, 1, 5, 10, 0, 0))
 FUTURE_AT, FUTURE_EP = "2100-01-01T00:00Z", calendar.timegm((2100, 1, 1, 0, 0, 0))
-GOAL = {"id": "ar-G01", "title": "Ship the sample widget", "status": "active", "rank": 1}
+GOAL = {"id": "zq-G01", "title": "Ship the sample widget", "status": "active", "rank": 1}
 FULL = {"task": "ship the sample widget", "next": "run the widget check", "owed": [], "crons": [],
         "written_at": W_AT, "written_epoch": W_EP}
 
@@ -59,8 +59,8 @@ def S(text, stamp=None):
 CASES = [
     ("ready", S(state()), [], None, None),
     ("ready-with-hold", S(state(hold="HOLD until the sample reset")), [], None, None),
-    ("ready-open-task", S(state(goals=(), tasks=({"id": "ar-T01", "status": "open"},))), [], None, None),
-    ("ready-running-task", S(state(goals=(), tasks=({"id": "ar-T01", "status": "running"},))), [], None, None),
+    ("ready-open-task", S(state(goals=(), tasks=({"id": "zq-T01", "status": "open"},))), [], None, None),
+    ("ready-running-task", S(state(goals=(), tasks=({"id": "zq-T01", "status": "running"},))), [], None, None),
     ("ready-owed-none", S(state(drop=("owed",), owed_none=True)), [], None, None),
     ("ready-max-age-future-write", S(state(written_at=FUTURE_AT, written_epoch=FUTURE_EP)), [], None, 30.0),
     ("ready-since-before-write", S(state()), [], str(W_EP - 1), None),
@@ -75,8 +75,8 @@ CASES = [
     ("next-missing", S(state(drop=("next",))), [], None, None),
     ("next-placeholder", S(state(next="x")), [], None, None),
     ("next-vague", S(state(next="main")), [], None, None),
-    ("no-open-work", S(state(goals=({"id": "ar-G01", "status": "done"},),
-                             tasks=({"id": "ar-T01", "status": "closed"},))), [], None, None),
+    ("no-open-work", S(state(goals=({"id": "zq-G01", "status": "done"},),
+                             tasks=({"id": "zq-T01", "status": "closed"},))), [], None, None),
     ("owed-missing", S(state(drop=("owed",))), [], None, None),
     ("owed-none-false", S(state(drop=("owed",), owed_none=False)), [], None, None),
     # #12298: `not ses.get("owed_none")` is truthiness: every falsy value leaves owed unrecorded.

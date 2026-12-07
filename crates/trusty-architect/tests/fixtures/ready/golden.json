@@ -13,7 +13,7 @@
   {
    "name": "ready",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -28,7 +28,7 @@
   {
    "name": "ready-with-hold",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"hold\": \"HOLD until the sample reset\"}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"hold\": \"HOLD until the sample reset\"}}"
    },
    "dirs": [],
    "since": null,
@@ -43,7 +43,7 @@
   {
    "name": "ready-open-task",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"ar-T01\", \"status\": \"open\"}], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"status\": \"open\"}], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -58,7 +58,7 @@
   {
    "name": "ready-running-task",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"ar-T01\", \"status\": \"running\"}], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"status\": \"running\"}], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -73,7 +73,7 @@
   {
    "name": "ready-owed-none",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": true}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": true}}"
    },
    "dirs": [],
    "since": null,
@@ -88,7 +88,7 @@
   {
    "name": "ready-max-age-future-write",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2100-01-01T00:00Z\", \"written_epoch\": 4102444800}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2100-01-01T00:00Z\", \"written_epoch\": 4102444800}}"
    },
    "dirs": [],
    "since": null,
@@ -103,7 +103,7 @@
   {
    "name": "ready-since-before-write",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": "1767607199",
@@ -118,7 +118,7 @@
   {
    "name": "ready-stamp-dropped-after-newer-write",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}",
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}",
     ".trusty-mpm/datg/stamp.json": "{\"v\": 2, \"changed_epoch\": 1767607800}"
    },
    "dirs": [],
@@ -134,7 +134,7 @@
   {
    "name": "ready-minute-precision-same-minute",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\"}}",
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\"}}",
     ".trusty-mpm/datg/stamp.json": "{\"v\": 3, \"changed_epoch\": 1767607230}"
    },
    "dirs": [],
@@ -150,7 +150,7 @@
   {
    "name": "task-missing",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -167,7 +167,7 @@
   {
    "name": "task-vague",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \" TBD \", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \" TBD \", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -184,7 +184,7 @@
   {
    "name": "task-short",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ab\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ab\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -201,7 +201,7 @@
   {
    "name": "task-needs-owner-input",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"Needs owner input: what is the task?\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"Needs owner input: what is the task?\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -218,7 +218,7 @@
   {
    "name": "task-not-a-string",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": 12, \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": 12, \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -235,7 +235,7 @@
   {
    "name": "next-missing",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -252,7 +252,7 @@
   {
    "name": "next-placeholder",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"x\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"x\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -269,7 +269,7 @@
   {
    "name": "next-vague",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"main\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"main\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -286,7 +286,7 @@
   {
    "name": "no-open-work",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"status\": \"done\"}], \"items\": [], \"tasks\": [{\"id\": \"ar-T01\", \"status\": \"closed\"}], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"status\": \"done\"}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"status\": \"closed\"}], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -303,7 +303,7 @@
   {
    "name": "owed-missing",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -320,7 +320,7 @@
   {
    "name": "owed-none-false",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": false}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": false}}"
    },
    "dirs": [],
    "since": null,
@@ -337,7 +337,7 @@
   {
    "name": "owed-none-null",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": null}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": null}}"
    },
    "dirs": [],
    "since": null,
@@ -354,7 +354,7 @@
   {
    "name": "owed-none-zero",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": 0}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": 0}}"
    },
    "dirs": [],
    "since": null,
@@ -371,7 +371,7 @@
   {
    "name": "owed-none-zero-float",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": 0.0}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": 0.0}}"
    },
    "dirs": [],
    "since": null,
@@ -388,7 +388,7 @@
   {
    "name": "owed-none-empty-string",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": \"\"}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": \"\"}}"
    },
    "dirs": [],
    "since": null,
@@ -405,7 +405,7 @@
   {
    "name": "owed-none-empty-list",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": []}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": []}}"
    },
    "dirs": [],
    "since": null,
@@ -422,7 +422,7 @@
   {
    "name": "owed-none-empty-object",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": {}}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": {}}}"
    },
    "dirs": [],
    "since": null,
@@ -439,7 +439,7 @@
   {
    "name": "ready-owed-none-one",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": 1}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": 1}}"
    },
    "dirs": [],
    "since": null,
@@ -454,7 +454,7 @@
   {
    "name": "ready-owed-none-text",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": \"none\"}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": \"none\"}}"
    },
    "dirs": [],
    "since": null,
@@ -469,7 +469,7 @@
   {
    "name": "ready-owed-none-list",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": [0]}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": [0]}}"
    },
    "dirs": [],
    "since": null,
@@ -484,7 +484,7 @@
   {
    "name": "ready-owed-none-overflow",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": 1e400}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": 1e400}}"
    },
    "dirs": [],
    "since": null,
@@ -499,7 +499,7 @@
   {
    "name": "crons-missing",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -516,7 +516,7 @@
   {
    "name": "stale-stamp",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}",
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}",
     ".trusty-mpm/datg/stamp.json": "{\"v\": 3, \"changed_epoch\": 1767607800}"
    },
    "dirs": [],
@@ -534,7 +534,7 @@
   {
    "name": "stale-minute-precision",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\"}}",
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\"}}",
     ".trusty-mpm/datg/stamp.json": "{\"v\": 3, \"changed_epoch\": 1767607290}"
    },
    "dirs": [],
@@ -552,7 +552,7 @@
   {
    "name": "stale-since-iso",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": "2999-01-01T00:00Z",
@@ -569,7 +569,7 @@
   {
    "name": "stale-since-epoch-equal",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": "1767607200",
@@ -586,7 +586,7 @@
   {
    "name": "stale-max-age",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": null,
@@ -603,7 +603,7 @@
   {
    "name": "stale-no-write",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": []}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": []}}"
    },
    "dirs": [],
    "since": null,
@@ -813,7 +813,7 @@
   {
    "name": "since-unreadable",
    "files": {
-    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
    },
    "dirs": [],
    "since": "later",
