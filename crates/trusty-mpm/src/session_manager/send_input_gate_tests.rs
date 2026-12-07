@@ -18,6 +18,7 @@
 use std::path::PathBuf;
 
 use super::record::ManagedSessionState;
+use super::relay_gate::SendOrigin;
 use super::tests::{make_manager, make_manager_with_pane};
 
 /// send_input must be rejected for Provisioning and Errored sessions (#3591).
@@ -230,7 +231,11 @@ async fn send_input_observed_reports_unsubmitted_paste() {
         .insert("%1".to_string(), EMPTY_BOX.into());
 
     let state = mgr
-        .send_input_observed(&record.id, "a very long coordination message")
+        .send_input_observed(
+            &record.id,
+            "a very long coordination message",
+            SendOrigin::Owner,
+        )
         .await
         .expect("the send itself succeeds — only the SUBMIT is in question");
     assert_eq!(
@@ -291,7 +296,7 @@ async fn send_input_observed_reports_submitted_on_a_clean_prompt() {
         .insert("%1".to_string(), EMPTY_BOX.into());
 
     let state = mgr
-        .send_input_observed(&record.id, "short message")
+        .send_input_observed(&record.id, "short message", SendOrigin::Owner)
         .await
         .expect("send");
     assert_eq!(state, crate::session_manager::SubmitState::Submitted);
@@ -349,7 +354,10 @@ async fn assert_refused_on_a_full_box(held: &str) {
         .unwrap()
         .insert("%1".to_string(), box_text);
 
-    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state.as_str(), "input_not_empty", "{held}");
     assert!(!state.delivered());
@@ -395,7 +403,7 @@ async fn send_input_observed_skips_the_echo_check_for_tcode() {
     }
 
     let state = mgr
-        .send_input_observed(&id, "hello tcode")
+        .send_input_observed(&id, "hello tcode", SendOrigin::Owner)
         .await
         .expect("send");
 
@@ -432,7 +440,10 @@ async fn send_input_observed_withholds_enter_when_the_head_is_dropped() {
     )
     .await;
 
-    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state.as_str(), "not_echoed");
     assert!(
@@ -463,7 +474,10 @@ async fn send_input_observed_presses_enter_after_a_full_echo() {
     let dir = crate::test_support::hermetic_temp_dir();
     let (mgr, fake, id) = active_session_showing(&dir, &format!("● Working…\n❯ {LONG}\n")).await;
 
-    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state, crate::session_manager::SubmitState::Submitted);
     assert!(state.delivered());
@@ -497,7 +511,10 @@ async fn send_input_observed_presses_enter_after_a_word_wrapped_echo() {
     let dir = crate::test_support::hermetic_temp_dir();
     let (mgr, fake, id) = active_session_showing(&dir, &wrapped).await;
 
-    let state = mgr.send_input_observed(&id, sent).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, sent, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state.as_str(), "submitted");
     let keys = fake.pane_key_calls.lock().unwrap().clone();
@@ -513,7 +530,10 @@ async fn send_input_observed_presses_enter_on_a_paste_placeholder() {
     let (mgr, fake, id) =
         active_session_showing(&dir, "● Working…\n❯ [Pasted text #1 +2 lines]\n").await;
 
-    let _ = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let _ = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     let keys = fake.pane_key_calls.lock().unwrap().clone();
     assert_eq!(keys, vec![("%1".to_string(), "Enter".to_string())]);
@@ -540,7 +560,10 @@ async fn send_input_observed_waits_for_a_busy_receiver_to_commit_the_paste() {
         .unwrap()
         .extend([BUSY_PASTE, BUSY_PASTE, BUSY_PASTE].map(String::from));
 
-    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state, crate::session_manager::SubmitState::Submitted);
     assert!(state.delivered());
@@ -557,7 +580,10 @@ async fn send_input_observed_is_unverified_when_a_busy_receiver_keeps_the_paste(
     let dir = crate::test_support::hermetic_temp_dir();
     let (mgr, fake, id) = active_session_showing(&dir, BUSY_PASTE).await;
 
-    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state, crate::session_manager::SubmitState::Unverified);
     assert!(state.delivered(), "undetermined must never be sent:false");
@@ -621,7 +647,10 @@ async fn send_input_observed_reports_a_box_the_clear_did_not_empty() {
         .unwrap()
         .insert("%1".to_string(), HELD_TAIL.into());
 
-    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state.as_str(), "not_echoed_uncleared");
     assert!(!state.delivered());
@@ -641,7 +670,10 @@ async fn send_input_observed_reports_an_unreadable_box_after_the_clear() {
     // Every escaped read after the scripted pre-type read fails.
     fake.escaped_capture_responses.lock().unwrap().clear();
 
-    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state.as_str(), "not_echoed_uncleared");
     assert!(!state.delivered());
@@ -656,7 +688,10 @@ async fn send_input_observed_clears_again_when_the_first_clear_misses() {
     let dir = crate::test_support::hermetic_temp_dir();
     let (mgr, fake, id) = unechoed_session(&dir, &[HELD_TAIL]).await;
 
-    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+    let state = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
 
     assert_eq!(state.as_str(), "not_echoed");
     assert!(!state.delivered());
@@ -690,7 +725,7 @@ async fn send_input_observed_reports_a_paste_that_lands_after_the_clear_deadline
     );
 
     let outcome = mgr
-        .send_input_observed_outcome(&id, LONG)
+        .send_input_observed_outcome(&id, LONG, SendOrigin::Owner)
         .await
         .expect("send");
 
@@ -724,7 +759,7 @@ async fn send_input_observed_reports_a_truncated_prefix_left_in_the_box() {
     );
 
     let outcome = mgr
-        .send_input_observed_outcome(&id, LONG)
+        .send_input_observed_outcome(&id, LONG, SendOrigin::Owner)
         .await
         .expect("send");
 
@@ -750,7 +785,7 @@ async fn send_input_observed_reports_unknown_text_when_the_box_read_fails() {
     fake.escaped_capture_responses.lock().unwrap().clear();
 
     let outcome = mgr
-        .send_input_observed_outcome(&id, LONG)
+        .send_input_observed_outcome(&id, LONG, SendOrigin::Owner)
         .await
         .expect("send");
 
@@ -785,7 +820,7 @@ async fn send_input_observed_never_presses_enter_on_a_busy_unechoed_pane() {
     );
 
     let outcome = mgr
-        .send_input_observed_outcome(&id, LONG)
+        .send_input_observed_outcome(&id, LONG, SendOrigin::Owner)
         .await
         .expect("send");
 
@@ -801,4 +836,121 @@ async fn send_input_observed_never_presses_enter_on_a_busy_unechoed_pane() {
         fake.pane_send_calls.lock().unwrap().is_empty(),
         "no text+Enter send"
     );
+}
+
+/// A relay checked under `[pm] task_ref_mode = "refuse"` (#12897).
+const REFUSE: SendOrigin = SendOrigin::Relay(crate::core::task_ref::TaskRefMode::Refuse);
+
+/// The number of tmux calls the fake recorded against the pane or session.
+fn tmux_calls(fake: &super::tests::FakeTmuxDriver) -> usize {
+    fake.pane_literal_calls.lock().unwrap().len()
+        + fake.pane_key_calls.lock().unwrap().len()
+        + fake.pane_send_calls.lock().unwrap().len()
+        + fake.pane_capture_calls.lock().unwrap().len()
+        + fake.send_calls.lock().unwrap().len()
+}
+
+/// #12897: in refuse mode a relay with no ledger `Task: <id>` (none, a goal
+/// id, an issue number) answers `task_id_missing` and touches no pane.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn relay_refuse_mode_types_nothing() {
+    for text in [
+        "rebase onto main",
+        "Task: ti-G01 rebase",
+        "Task: #12897 rebase",
+    ] {
+        let dir = crate::test_support::hermetic_temp_dir();
+        let (mgr, fake, id) =
+            active_session_showing(&dir, &format!("● Working…\n❯ {text}\n")).await;
+
+        let outcome = mgr
+            .send_input_observed_outcome(&id, text, REFUSE)
+            .await
+            .expect("a refusal is a verdict, not an error");
+
+        assert_eq!(outcome.state.as_str(), "task_id_missing", "{text}");
+        assert!(!outcome.state.delivered(), "{text}");
+        assert!(
+            outcome
+                .state
+                .reason()
+                .is_some_and(|r| r.contains("Task: <id>")),
+            "{text}"
+        );
+        assert_eq!(outcome.warning, None, "{text}");
+        assert_eq!(tmux_calls(&fake), 0, "the tmux layer saw a call: {text}");
+    }
+}
+
+/// #12897: in refuse mode a relay carrying a stamped or unstamped ledger id
+/// is delivered as before.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn relay_refuse_mode_delivers_a_ledger_task() {
+    for text in ["Task: zz-T0x@0101 rebase", "rebase. Task: zz-T0x"] {
+        let dir = crate::test_support::hermetic_temp_dir();
+        let (mgr, fake, id) =
+            active_session_showing(&dir, &format!("● Working…\n❯ {text}\n")).await;
+
+        let outcome = mgr
+            .send_input_observed_outcome(&id, text, REFUSE)
+            .await
+            .expect("send");
+
+        assert_eq!(outcome.state.as_str(), "submitted", "{text}");
+        assert_eq!(outcome.warning, None, "{text}");
+        assert_eq!(fake.pane_literal_calls.lock().unwrap().len(), 1, "{text}");
+    }
+}
+
+/// #12897: in warn mode a relay with no task is delivered and carries the
+/// warning.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn relay_warn_mode_delivers_with_a_warning() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = active_session_showing(&dir, &format!("● Working…\n❯ {LONG}\n")).await;
+    let warn = SendOrigin::Relay(crate::core::task_ref::TaskRefMode::Warn);
+
+    let outcome = mgr
+        .send_input_observed_outcome(&id, LONG, warn)
+        .await
+        .expect("send");
+
+    assert_eq!(outcome.state.as_str(), "submitted");
+    assert_eq!(outcome.warning, Some(crate::core::task_ref::RELAY_WARNING));
+    assert_eq!(
+        fake.pane_literal_calls.lock().unwrap().len(),
+        1,
+        "typed once"
+    );
+}
+
+/// #12897: in refuse mode the owner's own send and a relay into a runtime
+/// other than Claude Code are not checked.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn relay_refuse_mode_exempts_owner_and_other_runtimes() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, _fake, id) = active_session_showing(&dir, &format!("● Working…\n❯ {LONG}\n")).await;
+    let owner = mgr
+        .send_input_observed(&id, LONG, SendOrigin::Owner)
+        .await
+        .expect("send");
+    assert_eq!(owner.as_str(), "submitted");
+
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, _fake, id) = active_session_showing(&dir, "$ tcode ready\n").await;
+    {
+        let mut store = mgr.store.write().await;
+        let mut r = store.get(&id).await.unwrap();
+        r.runtime = crate::runtime::RuntimeKind::Tcode;
+        store.upsert(r).await.unwrap();
+    }
+    let tcode = mgr
+        .send_input_observed(&id, "hello tcode", REFUSE)
+        .await
+        .expect("send");
+    assert!(tcode.delivered(), "{}", tcode.as_str());
 }

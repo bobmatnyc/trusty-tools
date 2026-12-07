@@ -304,9 +304,14 @@ pub(super) fn session_tools() -> Vec<Value> {
              message into a bracketed paste and the Enter did not commit it — \
              resend in smaller parts); or `unverified` (the pane could not be \
              read, or a busy receiver still showed the paste after a few \
-             seconds of re-reads — do not resend; read the pane first). `sent` \
-             is false for `input_not_empty`, `not_echoed`, \
-             `not_echoed_uncleared` and `unsubmitted_paste`.",
+             seconds of re-reads — do not resend; read the pane first); or \
+             `task_id_missing` (a relay into a Claude Code session named no \
+             `Task: <id>` Intent Ledger task, such as `Task: zz-T0x@0101`, \
+             under `[pm] task_ref_mode = \"refuse\"` — nothing was typed). \
+             Under the default `warn` mode such a relay is sent and the answer \
+             carries a `warning`. `sent` is false for `input_not_empty`, \
+             `not_echoed`, `not_echoed_uncleared`, `unsubmitted_paste` and \
+             `task_id_missing`.",
             json!({
                 "type": "object",
                 "properties": {

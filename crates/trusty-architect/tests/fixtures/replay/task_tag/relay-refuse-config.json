@@ -13,16 +13,14 @@
     "TZ": "UTC"
   },
   "files": {
-    "local/architect.json": "{\"owner_name\": \"Owner\"}\n",
-    "local/task-mode": "strict\n"
+    ".trusty-mpm/config.toml": "[pm]\ntask_ref_mode = \"refuse\"\n"
   },
   "reads": [
-    "local/architect.json",
-    "local/task-mode"
+    ".trusty-mpm/config.toml"
   ],
   "stdout": "",
-  "stderr": "WARN: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)\n",
-  "exit": 0,
+  "stderr": "REFUSED: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)\n",
+  "exit": 3,
   "writes": {
     "local/cache/shadow/task-compliance.jsonl": "{\"ts\": \"2026-11-27T13:00:00Z\", \"kind\": \"relay\", \"who\": \"pm-alpha\", \"reason\": \"task-assign relay without a Task token\"}\n"
   },

@@ -178,7 +178,7 @@ fn a_dispatch_is_never_refused_by_a_builder_cap() {
             "tool_input": {
                 "subagent_type": agent,
                 "description": "poll CI",
-                "prompt": "check the run",
+                "prompt": "Task: zz-T00\ncheck the run",
                 "isolation": "worktree",
             },
         });
@@ -261,7 +261,7 @@ fn dispatch_payload(cwd: &Path, agent: &str, description: &str) -> Value {
         "tool_use_id": format!("tu-{agent}"),
         "cwd": cwd,
         "tool_name": "Agent",
-        "tool_input": { "subagent_type": agent, "description": description, "prompt": "go" },
+        "tool_input": { "subagent_type": agent, "description": description, "prompt": "Task: zz-T00\ngo" },
     })
 }
 

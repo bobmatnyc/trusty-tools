@@ -290,6 +290,8 @@ pub(crate) mod pm_guard_enter_worktree;
 // #11353: the Fable cap on the live dispatch path.
 pub(crate) mod pm_guard_fable;
 pub(crate) mod pm_guard_fanout;
+// #12897: GP-057, the PM dispatch's `Task: <id>` line.
+pub(crate) mod pm_guard_task_ref;
 // #8878: the hard floor (D8) and the Architect exemption (D4 remainder, D5).
 pub(crate) mod pm_guard_floor;
 // #8625: no tool call reads a kuzu-memory store, the import venv or its temp export.

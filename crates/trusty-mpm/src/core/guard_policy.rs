@@ -17,11 +17,15 @@
 //! lookup miss can only deny. [`POLICIES`] lists every entry once, in id order.
 //! Test: `guard_policy_tests.rs`.
 
+// #12897: the PM-dispatch content entries, split to keep `entries` under cap.
+#[path = "guard_policy_dispatch.rs"]
+mod dispatch;
 #[path = "guard_policy_egress.rs"]
 mod egress;
 #[path = "guard_policy_entries.rs"]
 mod entries;
 
+pub use dispatch::*;
 pub use egress::*;
 pub use entries::*;
 

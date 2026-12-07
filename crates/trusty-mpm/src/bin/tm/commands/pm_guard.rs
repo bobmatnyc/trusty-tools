@@ -233,7 +233,9 @@ use crate::commands::pm_guard_deny_by_default::{self, PERSONA_DENY_REASON};
 use crate::commands::pm_guard_deny_log::DenyContext;
 use crate::commands::pm_guard_dispatch;
 use crate::commands::pm_guard_enter_worktree;
-use crate::commands::{pm_guard_fanout, pm_guard_profile, pm_guard_resume_worktree};
+use crate::commands::{
+    pm_guard_fanout, pm_guard_profile, pm_guard_resume_worktree, pm_guard_task_ref,
+};
 // #7172: split out of this file to keep it under the 500-SLOC cap; re-exported
 // so every existing `pm_guard::build_pretooluse_*` path still resolves.
 use crate::commands::pm_guard_architect_envfile::gate_secret_file_read;
@@ -779,6 +781,11 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
         refuse(&refused, &guard_policy::FABLE_CAP, &reason).await;
         return Ok(());
     }
+    // #12897: GP-057; a warn-mode notice rides this call's one ALLOW object.
+    let Some(exit) = pm_guard_task_ref::gate(&refused, &payload, roster.as_ref(), &architect).await
+    else {
+        return Ok(());
+    };
     if let Some(roster) = roster.as_ref()
         && let Some(grant) = pm_guard_worktree_grant::evaluate_worktree_grant(
             roster, tool_name, tool_input, &hook_cwd,
@@ -801,14 +808,7 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
                     }
                     // #8261: dispatch takes no builder slot; the build command does.
                     // #11390: one `updatedInput` carries the grant and the accounts.
-                    None => emit(pm_guard_worktree_grant::build_worktree_grant_response(
-                        &pm_guard_accounts::compose(
-                            Some(roster),
-                            tool_name,
-                            updated_input,
-                            &hook_cwd,
-                        ),
-                    )),
+                    None => exit.grant(updated_input, &hook_cwd),
                 }
             }
             pm_guard_worktree_grant::WorktreeGrant::Deny(reason) => {
@@ -833,14 +833,7 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
                     }
                     // #8261: dispatch takes no builder slot; the build command does.
                     // #11390: one `updatedInput` carries the grant and the accounts.
-                    None => emit(pm_guard_worktree_grant::build_worktree_grant_response(
-                        &pm_guard_accounts::compose(
-                            Some(roster),
-                            tool_name,
-                            updated_input,
-                            &hook_cwd,
-                        ),
-                    )),
+                    None => exit.grant(updated_input, &hook_cwd),
                 }
             }
         }
@@ -993,12 +986,8 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
         // #11390 appends the project's account names to an ops dispatch.
         if let Some(rewrite) = lease_rewrite {
             emit(rewrite);
-        } else if let Some(input) =
-            pm_guard_accounts::account_rewrite(roster.as_ref(), tool_name, tool_input, &hook_cwd)
-        {
-            emit(pm_guard_worktree_grant::build_worktree_grant_response(
-                &input,
-            ));
+        } else {
+            exit.allow(&hook_cwd);
         }
         return Ok(());
     };

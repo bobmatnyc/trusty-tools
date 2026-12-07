@@ -10,6 +10,7 @@
 //! of `crate::core::architect_core::ARCHITECT_CORE`).
 //! Test: `guard_policy_tests.rs`.
 
+use super::dispatch::*;
 use super::egress::*;
 use super::{GuardPolicy, Role, policy};
 
@@ -445,18 +446,6 @@ pub static TMUX_KILL_SERVER: GuardPolicy = policy(
     CHECKPOINT_FIRST,
 );
 
-/// #11353 (owner ruling Dq7): the Fable cap, applied where a live subagent's
-/// model is decided — the PM's `Agent`/`Task` dispatch.
-pub static FABLE_CAP: GuardPolicy = policy(
-    "GP-051",
-    "fable-cap",
-    "Only PM, engineer (incl. any *-engineer) and research agents run on a Fable model; any other dispatch that would is refused.",
-    "#11353 (owner ruling Dq7)",
-    PM_ARCHITECT,
-    false,
-    GUARD_STAYS_ON,
-);
-
 /// #10574: a replacing write to a registered artifact (`[stale_copy] paths`)
 /// starts from the version last observed, or is refused (owner ruling Dr8 B).
 pub static STALE_INPUT_HASH: GuardPolicy = policy(
@@ -572,4 +561,5 @@ pub static POLICIES: &[&GuardPolicy] = &[
     &LIVE_ROOT_REMOVAL,
     &PROCESS_NAME_KILL,
     &COMPUTED_COMMAND,
+    &TASK_REF,
 ];

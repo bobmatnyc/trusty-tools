@@ -12,12 +12,8 @@
   "env": {
     "TZ": "UTC"
   },
-  "files": {
-    "local/architect.json": "{\"owner_name\": \"Owner\"}\n"
-  },
-  "reads": [
-    "local/architect.json"
-  ],
+  "files": {},
+  "reads": [],
   "stdout": "",
   "stderr": "WARN: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)\n",
   "exit": 0,
