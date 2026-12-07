@@ -463,29 +463,45 @@ pub const GH_USER_ENV_VAR: &str = "GH_USER";
 /// on a zero exit with non-empty output, else an `Err` describing why (`gh`
 /// missing, account not logged in, empty output, or a timeout) — never
 /// panics, never retries.
-/// Test: exercised indirectly via [`resolve_gh_account_env_with`]'s
-/// fake-resolver tests (no live `gh` needed); this thin subprocess wrapper
-/// has no pure branch of its own left to unit test.
+/// Test: `a_hung_gh_auth_token_is_killed_at_its_bound`,
+/// `the_token_call_reads_an_answering_gh`, `the_token_call_reports_a_missing_gh`
+/// through [`gh_token_via_cli_with`]; the resolver via
+/// [`resolve_gh_account_env_with`]'s fake-resolver tests.
 pub fn gh_token_via_cli(account: &str) -> Result<String, String> {
+    gh_token_via_cli_with(account, GH_ENFORCE_TIMEOUT, None)
+}
+
+/// [`gh_token_via_cli`] with its bound and the `gh` child's `PATH` named
+/// (#12964 test seam); the production call passes [`GH_ENFORCE_TIMEOUT`] and
+/// `None`.
+pub(crate) fn gh_token_via_cli_with(
+    account: &str,
+    timeout: Duration,
+    gh_path: Option<&std::ffi::OsStr>,
+) -> Result<String, String> {
     // #5851: `-u` does not discriminate on a keyring-backed machine — this is
     // the fallback for a project with no `config_dir`, not the selector.
     let owned = account.to_string();
-    run_bounded(GH_ENFORCE_TIMEOUT, move || {
+    let gh_path = gh_path.map(std::ffi::OsStr::to_os_string);
+    run_bounded(timeout, move || {
         // #5475: the non-zero and empty-output arms are the entry point's
         // `nonempty_stdout_blocking`; the failure message stays local because
         // it names the pinned account.
         Some(
             // #9750: `-u` names the account; the session's shim must not answer.
-            crate::core::gh_shim_path::bypass_session_shim(trusty_common::gh::GhCommand::new([
-                "auth", "token", "-u", &owned,
-            ]))
+            crate::core::gh_login_probe::with_gh_path(
+                crate::core::gh_shim_path::bypass_session_shim(trusty_common::gh::GhCommand::new(
+                    ["auth", "token", "-u", &owned],
+                )),
+                gh_path.as_deref(),
+            )
             .nonempty_stdout_blocking()
             .map_err(|e| format!("`gh auth token -u {owned}` failed: {e}")),
         )
     })
     .unwrap_or_else(|| {
         Err(format!(
-            "`gh auth token -u {account}` did not respond within {GH_ENFORCE_TIMEOUT:?} \
+            "`gh auth token -u {account}` did not respond within {timeout:?} \
              (is `gh` installed and on PATH?)"
         ))
     })
@@ -1362,5 +1378,69 @@ github.com
             logged_in: vec!["a".into(), "b".into()],
         };
         assert!(two.is_ambiguous());
+    }
+
+    // ── `gh auth token` against a real stub `gh` (#12964) ────────────────
+    #[cfg(unix)]
+    mod token_child {
+        use super::*;
+        use crate::core::gh_stub_tests::{StubGh, dir_without_gh};
+
+        /// The account every token test names.
+        const ACCOUNT: &str = "tm-test-12964";
+
+        /// #12964: a `gh auth token` that hangs is killed at its bound, and
+        /// the call fails — never a token.
+        /// Test: itself.
+        #[test]
+        fn a_hung_gh_auth_token_is_killed_at_its_bound() {
+            let mut stub = StubGh::hanging();
+            // Long enough for a fresh stub's first exec on macOS to write its pid.
+            let bound = Duration::from_secs(2);
+            let started = std::time::Instant::now();
+            let result = gh_token_via_cli_with(ACCOUNT, bound, Some(&stub.path()));
+            let elapsed = started.elapsed();
+
+            let err = result.expect_err("a hung gh must not yield a token");
+            assert!(
+                err.contains("`gh auth token -u tm-test-12964` did not respond within"),
+                "err: {err}"
+            );
+            assert!(
+                elapsed < bound + Duration::from_secs(2),
+                "the call ran {elapsed:?} against a {bound:?} bound"
+            );
+            stub.assert_reaped("the `gh auth token` call");
+        }
+
+        /// #12964: an answering `gh auth token` still yields its trimmed
+        /// output. The value is a placeholder built at run time.
+        /// Test: itself.
+        #[test]
+        fn the_token_call_reads_an_answering_gh() {
+            let placeholder = ["not", "a", "credential", "12964"].join("-");
+            let stub = StubGh::answering(&format!("{placeholder}\n"), 0);
+            let got = gh_token_via_cli_with(ACCOUNT, GH_ENFORCE_TIMEOUT, Some(&stub.path()));
+            assert!(
+                got.as_deref() == Ok(placeholder.as_str()),
+                "the stub's value"
+            );
+        }
+
+        /// #12964: a missing `gh` is still a failure with gh's own reason.
+        /// Test: itself.
+        #[test]
+        fn the_token_call_reports_a_missing_gh() {
+            let empty = dir_without_gh();
+            let err =
+                gh_token_via_cli_with(ACCOUNT, GH_ENFORCE_TIMEOUT, Some(empty.path().as_os_str()))
+                    .expect_err("a missing gh is an error");
+            assert!(
+                err.starts_with(
+                    "`gh auth token -u tm-test-12964` failed: `gh` is not installed or not on PATH"
+                ),
+                "err: {err}"
+            );
+        }
     }
 }

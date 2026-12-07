@@ -21,6 +21,7 @@
 //!
 //! Test: `gh_login_probe_tests.rs`.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -81,13 +82,33 @@ pub(crate) fn classify_auth_status(run: Result<GhOutput, String>) -> GhAuthProbe
 }
 
 /// The real runner: `gh auth status` through the workspace's one `gh` entry point.
-fn run_auth_status(dir: Option<&Path>) -> Result<GhOutput, String> {
+///
+/// `gh_path` is [`with_gh_path`]'s test seam; production passes `None`.
+fn run_auth_status(dir: Option<&Path>, gh_path: Option<&OsStr>) -> Result<GhOutput, String> {
     let mut cmd = GhCommand::new(["auth", "status"]);
     if let Some(dir) = dir {
         // #9750: a scoped probe runs the real gh, not the calling session's shim.
         cmd = crate::core::gh_shim_path::bypass_session_shim(cmd).env(GH_CONFIG_DIR_ENV, dir);
     }
-    cmd.output_blocking().map_err(|e| e.to_string())
+    with_gh_path(cmd, gh_path)
+        .output_blocking()
+        .map_err(|e| e.to_string())
+}
+
+/// Give `cmd` the `PATH` `gh_path` names, or leave it as built (#12964).
+///
+/// Why: a test seam. The hang tests run a stub `gh` as a real child through
+/// each probe's own body; naming the child's `PATH` finds the stub without
+/// changing this process's environment.
+/// What: `Some(path)` sets the child's `PATH` last, so it wins over any `PATH`
+/// the command already set; `None` returns `cmd` unchanged, which is what every
+/// production caller passes.
+/// Test: `a_hung_gh_login_probe_is_killed_at_its_bound`.
+pub(crate) fn with_gh_path(cmd: GhCommand, gh_path: Option<&OsStr>) -> GhCommand {
+    match gh_path {
+        Some(path) => cmd.env("PATH", path),
+        None => cmd,
+    }
 }
 
 /// Run one `gh auth status` as `cmd` and kill it if it outlives `timeout`
@@ -248,13 +269,30 @@ fn merge_probes(login: &str, probes: Vec<GhAuthProbe>) -> GhAuthProbe {
 /// tm's per-account dir under the state root. The daemon's own gh config dir
 /// is not a candidate: the environment run already asks it. Blocking; run it
 /// off the async executor.
-/// Test: none directly (real `gh`); the decisions are
-/// [`probe_gh_login_with`]'s.
+/// Test: `a_hung_gh_login_probe_is_killed_at_its_bound`,
+/// `the_login_probe_reads_an_answering_gh`,
+/// `the_login_probe_reports_a_missing_gh` through
+/// [`probe_gh_login_on_path`]; the decisions are [`probe_gh_login_with`]'s.
 pub(crate) fn probe_gh_login(
     login: &str,
     origin: Option<&str>,
     pinned_config_dir: Option<PathBuf>,
     timeout: Duration,
+) -> GhAuthProbe {
+    probe_gh_login_on_path(login, origin, pinned_config_dir, timeout, None)
+}
+
+/// [`probe_gh_login`] with the `gh` children's `PATH` named (#12964 test seam).
+///
+/// What: [`probe_gh_login`]'s whole body; `gh_path` goes to [`with_gh_path`]
+/// for every run, and `None` is the production call.
+/// Test: `a_hung_gh_login_probe_is_killed_at_its_bound`.
+pub(crate) fn probe_gh_login_on_path(
+    login: &str,
+    origin: Option<&str>,
+    pinned_config_dir: Option<PathBuf>,
+    timeout: Duration,
+    gh_path: Option<&OsStr>,
 ) -> GhAuthProbe {
     let state_root = crate::core::paths::FrameworkPaths::default().root;
     let mut sources = match origin {
@@ -272,7 +310,10 @@ pub(crate) fn probe_gh_login(
     if pinned_config_dir.is_some() {
         sources.static_config_dir = pinned_config_dir;
     }
-    probe_gh_login_with(login, &sources, timeout, Arc::new(run_auth_status))
+    let gh_path = gh_path.map(OsStr::to_os_string);
+    let run: AuthStatusRunner =
+        Arc::new(move |dir: Option<&Path>| run_auth_status(dir, gh_path.as_deref()));
+    probe_gh_login_with(login, &sources, timeout, run)
 }
 
 #[cfg(test)]

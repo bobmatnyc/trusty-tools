@@ -256,3 +256,65 @@ fn an_unrecognised_failure_is_not_a_none() {
         other => panic!("expected Inconclusive, got {other:?}"),
     }
 }
+
+/// A login no host's tm state root holds an account dir for, so the probe asks
+/// gh in the daemon's environment only.
+#[cfg(unix)]
+const NOBODY: &str = "tm-test-12964-nobody";
+
+/// #12964: a `gh auth status` that hangs is killed at the probe's bound, and
+/// the probe reads unknown — never an answer — with no `gh` child left running.
+/// Runs the entry point's own body through [`super::probe_gh_login_on_path`].
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn a_hung_gh_login_probe_is_killed_at_its_bound() {
+    let mut stub = crate::core::gh_stub_tests::StubGh::hanging();
+    let path = stub.path();
+    // Long enough for a fresh stub's first exec on macOS to write its pid.
+    let bound = Duration::from_secs(2);
+    let started = std::time::Instant::now();
+    let probe = super::probe_gh_login_on_path(NOBODY, None, None, bound, Some(&path));
+    let elapsed = started.elapsed();
+
+    match &probe {
+        GhAuthProbe::Inconclusive(why) => assert!(why.contains("did not answer"), "{why}"),
+        other => panic!("a hung gh must not answer, got {other:?}"),
+    }
+    assert!(
+        elapsed < bound + Duration::from_secs(2),
+        "the probe ran {elapsed:?} against a {bound:?} bound"
+    );
+    stub.assert_reaped("the login probe");
+}
+
+/// #12964: an answering `gh` is still read as an answer.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn the_login_probe_reads_an_answering_gh() {
+    let transcript = format!(
+        "github.com\n  ✓ Logged in to github.com account {NOBODY} (keyring)\n  \
+         - Active account: true\n"
+    );
+    let stub = crate::core::gh_stub_tests::StubGh::answering(&transcript, 0);
+    let probe = super::probe_gh_login_on_path(NOBODY, None, None, BOUND, Some(&stub.path()));
+    assert_eq!(accepted(&probe, NOBODY), NOBODY);
+}
+
+/// #12964: a missing `gh` is still "could not run gh", with gh's own reason.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn the_login_probe_reports_a_missing_gh() {
+    let empty = crate::core::gh_stub_tests::dir_without_gh();
+    let probe =
+        super::probe_gh_login_on_path(NOBODY, None, None, BOUND, Some(empty.path().as_os_str()));
+    match probe {
+        GhAuthProbe::Inconclusive(why) => assert!(
+            why.contains("could not run gh: `gh` is not installed or not on PATH"),
+            "{why}"
+        ),
+        other => panic!("a missing gh must not answer, got {other:?}"),
+    }
+}

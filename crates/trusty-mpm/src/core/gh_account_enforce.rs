@@ -87,10 +87,13 @@
 //! whether enforcement applies at all (never for a project that only set
 //! `config_dir`, or set neither field).
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::Context;
 
+use crate::core::gh_login_probe::with_gh_path;
 use crate::core::trusty_tools_config::GithubConfig;
 
 use super::{GH_ENFORCE_TIMEOUT, extract_login_token, run_bounded};
@@ -246,20 +249,40 @@ pub(crate) fn api_login_scoped(config_dir: &str, host: &str) -> Result<String, S
     if let Some(stub) = crate::core::gh_scoped_stub::installed() {
         return stub.api_login();
     }
+    api_login_scoped_with(config_dir, host, GH_ENFORCE_TIMEOUT, None)
+}
+
+/// [`api_login_scoped`] with its bound and the `gh` child's `PATH` named
+/// (#12964 test seam).
+///
+/// What: [`api_login_scoped`]'s body after the in-process stub check; the
+/// production call passes [`GH_ENFORCE_TIMEOUT`] and `None`.
+/// Test: `a_hung_gh_api_user_is_killed_at_its_bound`,
+/// `the_api_probe_reads_an_answering_gh`, `the_api_probe_reports_a_missing_gh`.
+fn api_login_scoped_with(
+    config_dir: &str,
+    host: &str,
+    timeout: Duration,
+    gh_path: Option<&OsStr>,
+) -> Result<String, String> {
     let dir = config_dir.to_string();
     let host = host.to_string();
-    run_bounded(GH_ENFORCE_TIMEOUT, move || {
+    let gh_path = gh_path.map(OsStr::to_os_string);
+    run_bounded(timeout, move || {
         // #5475: single `gh` entry point. `nonempty_stdout_blocking` folds a
         // non-zero exit and a blank login into the same `Err`.
         Some(
-            scoped_gh(["api", "user", "--jq", ".login"], &dir, &host)
-                .nonempty_stdout_blocking()
-                .map_err(|e| format!("`gh api user --jq .login` failed: {e}")),
+            with_gh_path(
+                scoped_gh(["api", "user", "--jq", ".login"], &dir, &host),
+                gh_path.as_deref(),
+            )
+            .nonempty_stdout_blocking()
+            .map_err(|e| format!("`gh api user --jq .login` failed: {e}")),
         )
     })
     .unwrap_or_else(|| {
         Err(format!(
-            "`gh api user --jq .login` did not respond within {GH_ENFORCE_TIMEOUT:?}"
+            "`gh api user --jq .login` did not respond within {timeout:?}"
         ))
     })
 }
@@ -373,13 +396,32 @@ fn run_gh_scoped(config_dir: &str, host: &str, args: [&'static str; 2]) -> anyho
         debug_assert_eq!(args, ["auth", "status"], "the stub answers `auth status`");
         return Ok(stub.auth_status());
     }
+    run_gh_scoped_with(config_dir, host, args, GH_ENFORCE_TIMEOUT, None)
+}
+
+/// [`run_gh_scoped`] with its bound and the `gh` child's `PATH` named (#12964
+/// test seam).
+///
+/// What: [`run_gh_scoped`]'s body after the in-process stub check; the
+/// production call passes [`GH_ENFORCE_TIMEOUT`] and `None`.
+/// Test: `a_hung_scoped_gh_auth_status_is_killed_at_its_bound`,
+/// `the_scoped_status_reads_an_answering_gh`,
+/// `the_scoped_status_reports_a_missing_gh`.
+fn run_gh_scoped_with(
+    config_dir: &str,
+    host: &str,
+    args: [&'static str; 2],
+    timeout: Duration,
+    gh_path: Option<&OsStr>,
+) -> anyhow::Result<String> {
     let config_dir = config_dir.to_string();
     let host = host.to_string();
-    run_bounded(GH_ENFORCE_TIMEOUT, move || {
+    let gh_path = gh_path.map(OsStr::to_os_string);
+    run_bounded(timeout, move || {
         // #5475: single `gh` entry point. A non-zero exit still yields text —
         // only a spawn failure is an error here.
         Some(
-            scoped_gh(args, &config_dir, &host)
+            with_gh_path(scoped_gh(args, &config_dir, &host), gh_path.as_deref())
                 .output_blocking()
                 .map(|out| out.combined())
                 .map_err(|e| format!("failed to spawn `gh {}`: {e}", args.join(" "))),
@@ -387,7 +429,7 @@ fn run_gh_scoped(config_dir: &str, host: &str, args: [&'static str; 2]) -> anyho
     })
     .unwrap_or_else(|| {
         Err(format!(
-            "`gh {}` did not respond within {GH_ENFORCE_TIMEOUT:?}",
+            "`gh {}` did not respond within {timeout:?}",
             args.join(" ")
         ))
     })
@@ -1189,5 +1231,153 @@ github.com
             "stale-account",
             "no switch should have been attempted"
         );
+    }
+
+    // ── the scoped `gh` children against a real stub `gh` (#12964) ──────
+    //
+    // These call the `_with` seams, below the in-process stub check, so a
+    // stub another test installs cannot answer for them and no lock is needed.
+    // The child's `PATH` is named per call; this process's env is untouched.
+    #[cfg(unix)]
+    mod real_gh_child {
+        use super::*;
+        use crate::core::gh_stub_tests::{StubGh, dir_without_gh};
+
+        /// Long enough for a fresh stub's first exec on macOS to write its pid.
+        const HANG_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
+
+        /// #12964: a scoped `gh auth status` that hangs is killed at its bound,
+        /// and the call fails — never an `Ok` transcript.
+        /// Test: itself.
+        #[test]
+        fn a_hung_scoped_gh_auth_status_is_killed_at_its_bound() {
+            let mut stub = StubGh::hanging();
+            let config_dir = tempfile::tempdir().expect("config tempdir");
+            let started = std::time::Instant::now();
+            let result = run_gh_scoped_with(
+                &config_dir.path().to_string_lossy(),
+                TEST_HOST,
+                ["auth", "status"],
+                HANG_BOUND,
+                Some(&stub.path()),
+            );
+            let elapsed = started.elapsed();
+
+            let err = result.expect_err("a hung gh must not yield a transcript");
+            assert!(
+                err.to_string()
+                    .contains("`gh auth status` did not respond within"),
+                "err: {err}"
+            );
+            assert!(
+                elapsed < HANG_BOUND + std::time::Duration::from_secs(2),
+                "the call ran {elapsed:?} against a {HANG_BOUND:?} bound"
+            );
+            stub.assert_reaped("the scoped `gh auth status`");
+        }
+
+        /// #12964: a scoped `gh auth status` that answers, even with a non-zero
+        /// exit, still yields its text.
+        /// Test: itself.
+        #[test]
+        fn the_scoped_status_reads_an_answering_gh() {
+            let stub = StubGh::answering("scoped transcript from the stub", 1);
+            let config_dir = tempfile::tempdir().expect("config tempdir");
+            let text = run_gh_scoped_with(
+                &config_dir.path().to_string_lossy(),
+                TEST_HOST,
+                ["auth", "status"],
+                GH_ENFORCE_TIMEOUT,
+                Some(&stub.path()),
+            )
+            .expect("an answering gh yields its text");
+            assert!(text.contains("scoped transcript from the stub"), "{text}");
+        }
+
+        /// #12964: a missing `gh` is still a spawn failure with gh's own reason.
+        /// Test: itself.
+        #[test]
+        fn the_scoped_status_reports_a_missing_gh() {
+            let empty = dir_without_gh();
+            let config_dir = tempfile::tempdir().expect("config tempdir");
+            let err = run_gh_scoped_with(
+                &config_dir.path().to_string_lossy(),
+                TEST_HOST,
+                ["auth", "status"],
+                GH_ENFORCE_TIMEOUT,
+                Some(empty.path().as_os_str()),
+            )
+            .expect_err("a missing gh is an error");
+            assert!(
+                err.to_string().contains(
+                    "failed to spawn `gh auth status`: `gh` is not installed or not on PATH"
+                ),
+                "err: {err}"
+            );
+        }
+
+        /// #12964: a `gh api user` that hangs is killed at its bound, and the
+        /// probe fails — never a login.
+        /// Test: itself.
+        #[test]
+        fn a_hung_gh_api_user_is_killed_at_its_bound() {
+            let mut stub = StubGh::hanging();
+            let config_dir = tempfile::tempdir().expect("config tempdir");
+            let started = std::time::Instant::now();
+            let result = api_login_scoped_with(
+                &config_dir.path().to_string_lossy(),
+                TEST_HOST,
+                HANG_BOUND,
+                Some(&stub.path()),
+            );
+            let elapsed = started.elapsed();
+
+            let err = result.expect_err("a hung gh must not yield a login");
+            assert!(
+                err.contains("`gh api user --jq .login` did not respond within"),
+                "err: {err}"
+            );
+            assert!(
+                elapsed < HANG_BOUND + std::time::Duration::from_secs(2),
+                "the call ran {elapsed:?} against a {HANG_BOUND:?} bound"
+            );
+            stub.assert_reaped("the `gh api user` probe");
+        }
+
+        /// #12964: an answering `gh api user` still yields its trimmed login.
+        /// Test: itself.
+        #[test]
+        fn the_api_probe_reads_an_answering_gh() {
+            let stub = StubGh::answering("tm-test-12964-login\n", 0);
+            let config_dir = tempfile::tempdir().expect("config tempdir");
+            let login = api_login_scoped_with(
+                &config_dir.path().to_string_lossy(),
+                TEST_HOST,
+                GH_ENFORCE_TIMEOUT,
+                Some(&stub.path()),
+            );
+            assert_eq!(login.as_deref(), Ok("tm-test-12964-login"));
+        }
+
+        /// #12964: a missing `gh` is still a failed probe with gh's own reason.
+        /// Test: itself.
+        #[test]
+        fn the_api_probe_reports_a_missing_gh() {
+            let empty = dir_without_gh();
+            let config_dir = tempfile::tempdir().expect("config tempdir");
+            let err = api_login_scoped_with(
+                &config_dir.path().to_string_lossy(),
+                TEST_HOST,
+                GH_ENFORCE_TIMEOUT,
+                Some(empty.path().as_os_str()),
+            )
+            .expect_err("a missing gh is an error");
+            assert!(
+                err.starts_with(
+                    "`gh api user --jq .login` failed: `gh` is not installed or not on PATH"
+                ),
+                "err: {err}"
+            );
+        }
     }
 }
