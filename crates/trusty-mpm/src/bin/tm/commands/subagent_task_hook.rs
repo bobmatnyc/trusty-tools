@@ -75,6 +75,9 @@ pub(crate) fn on_stop(stdin: Option<&Value>, response: Option<&Value>) {
     let key = event.tool_use_id.clone().or_else(|| event.agent_id.clone());
     event.blocked = rt::wants_block(&event, stop_hook_active)
         && key.is_some_and(|k| rt::claim_block_once(&rt::block_marker_dir(), &k));
+    // #12897: one agent row per dispatch, on the stop that is not blocked.
+    let (agent, task) = (event.agent_id.as_deref(), event.bound.as_deref());
+    super::turn_ledger_hook::on_agent_stop(stdin, agent, task, event.blocked);
     if let Some(log) = ledger_log(str_of("cwd"), &session)
         && let Err(e) = rt::append_ledger_event(&log, &event)
     {
