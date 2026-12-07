@@ -87,6 +87,8 @@ pub struct Inner<L: Launcher> {
     pub(crate) quitter: Arc<dyn crate::app_quit::Quitter>,
     /// #11756: the on-screen window order a drag is checked against.
     pub(crate) windows: Arc<dyn crate::window_order::WindowLister>,
+    /// #11813: how long a drag a notification covers is re-checked.
+    pub(crate) notification_wait: crate::window_order::NotificationWait,
 }
 
 /// The broker.
@@ -132,6 +134,7 @@ impl<L: Launcher> Broker<L> {
                 pasteboard: Arc::new(crate::clipboard::SystemPasteboard::default()),
                 quitter: Arc::new(crate::app_quit::SystemQuitter::default()),
                 windows: Arc::new(crate::window_order::SystemWindowLister),
+                notification_wait: crate::window_order::NOTIFICATION_WAIT,
             }),
             clock,
             sessions: AtomicU64::new(0),
@@ -317,7 +320,8 @@ impl<L: Launcher> Broker<L> {
                 inner.moved(moved, ctx);
                 reply
             }
-            (false, "call") => inner.call(req, rec, ctx, now, started),
+            // #11813: a drag a notification covers is re-checked without the lock.
+            (false, "call") => self.call_waiting(inner, req, rec, ctx, now, started),
             (true, "start" | "stop" | "restart") => inner.operator(op, rec),
             _ => inner.refuse(rec, "unknown_op", op),
         }
@@ -363,7 +367,7 @@ impl<L: Launcher> Inner<L> {
         self.audited(record, refusal(code, detail))
     }
 
-    fn tick(&mut self, now: f64, ctx: &Ctx) {
+    pub(crate) fn tick(&mut self, now: f64, ctx: &Ctx) {
         if let Some((gone, moved)) = self.lease.expire(now) {
             let mut rec = base(ctx, "lease_expired");
             rec.insert("expired_session".into(), json!(gone));
