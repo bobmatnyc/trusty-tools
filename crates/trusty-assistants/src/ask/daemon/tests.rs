@@ -1517,3 +1517,86 @@ async fn about_me_reports_each_requests_surface_and_never_the_callers_text() {
     }
     running.finish().await;
 }
+
+/// The same public routing seam serves CLI, MCP replies and scheduled posts.
+/// A missing configured runner must never trigger a standby worker.
+#[tokio::test]
+async fn runner_marker_routes_asks_and_deduplicates_scheduled_slots() {
+    let homes = tempfile::tempdir().unwrap();
+    let home = instance(&homes);
+    let dir = short_dir();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(dir.path().join("runner.enabled"), "").unwrap();
+    let launcher = DaemonLauncher::program(dir.path().join("must-not-start"));
+    let missing = ask_home_in(
+        &home,
+        dir.path(),
+        "hello",
+        AskKind::Ask,
+        None,
+        Cli,
+        &launcher,
+    )
+    .await;
+    assert!(matches!(missing, Err(AskDaemonError::Connect(_))));
+    let socket = dir.path().join("runner.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let server = tokio::spawn(async move {
+        let mut lines = Vec::new();
+        for _ in 0..4 {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut line = String::new();
+            BufReader::new(&mut stream)
+                .read_line(&mut line)
+                .await
+                .unwrap();
+            let data: Value = serde_json::from_str(&line).unwrap();
+            let reply = json!({"protocol":data["request"]["protocol"],"daemon_pid":1,"outcome":"answer","answer":"ok"});
+            stream
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+            lines.push(data);
+        }
+        lines
+    });
+    let thread = ThreadRef {
+        origin: crate::ask::Origin::Task,
+        key: "one-slot".into(),
+    };
+    let decision = ThreadRef {
+        origin: crate::ask::Origin::Architect,
+        key: "one-slot".into(),
+    };
+    for (origin, thread, question) in [
+        (Cli, None, "hello"),
+        (AskOrigin::Plan, Some(&thread), "run"),
+        (AskOrigin::Plan, Some(&thread), "run"),
+        (Mcp, Some(&decision), "decision"),
+    ] {
+        let reply = ask_home_in(
+            &home,
+            dir.path(),
+            question,
+            AskKind::Ask,
+            thread,
+            origin,
+            &launcher,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply, "ok");
+    }
+    let lines = server.await.unwrap();
+    assert_eq!(lines[0]["request"]["origin"], "cli");
+    assert!(lines[0].get("job_id").is_none());
+    assert_eq!(lines[1]["assistant"], home.id().as_str());
+    assert_eq!(lines[1]["request"]["origin"], "plan");
+    assert_eq!(lines[1]["request"]["thread"]["key"], "one-slot");
+    assert_eq!(lines[1]["request"]["protocol"], THREAD_PROTOCOL_VERSION);
+    assert!(lines[1]["job_id"].is_string());
+    assert_eq!(lines[1]["job_id"], lines[2]["job_id"]);
+    assert_ne!(lines[1]["job_id"], lines[3]["job_id"]);
+    assert_eq!(lines[3]["request"]["origin"], "mcp");
+}

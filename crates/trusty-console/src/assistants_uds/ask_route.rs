@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tracing::{info, warn};
 
-use super::ask::{AskFailure, AskLimits, ask_socket_with_surface};
+use super::ask::{AskFailure, AskLimits, RunnerRoute, ask_socket_with_surface};
 use super::routes::{
     blocking, error, instances_or_500, list_handler, turns_handler, unknown_instance,
 };
@@ -185,6 +185,9 @@ struct AskBody {
     /// [`valid_client_surface`] and refused, never forwarded, when it fails.
     #[serde(default)]
     client_surface: Option<String>,
+    /// Explicitly request durable execution, with identical retries returning the recorded outcome.
+    #[serde(default)]
+    job_id: Option<String>,
 }
 
 /// Longest `client_surface` accepted; the longest known value is 6 bytes.
@@ -359,10 +362,35 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
             );
         }
     };
-    let socket = socket_path_in(&data_dir, &id);
+    let (socket, runner) = match trusty_common::assistant_runner::configured_socket(&data_dir) {
+        Ok(Some(socket)) => (
+            socket,
+            Some(RunnerRoute {
+                assistant: id.as_str(),
+                job_id: parsed.job_id.as_deref(),
+            }),
+        ),
+        Ok(None) if parsed.job_id.is_some() => {
+            log.outcome = "runner_required";
+            return error(
+                StatusCode::CONFLICT,
+                "a durable ask requires the assistant runner",
+            );
+        }
+        Ok(None) => (socket_path_in(&data_dir, &id), None),
+        Err(e) => {
+            warn!(error = %e, "assistants: cannot resolve the configured assistant runner");
+            log.outcome = "runner_unresolved";
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "cannot resolve the configured assistant runner",
+            );
+        }
+    };
     let limits = state.assistants_ask_limits;
     let pending = ask_socket_with_surface(
         &socket,
+        runner,
         &parsed.question,
         parsed.thread_key.as_deref(),
         parsed.client_surface.as_deref(),
@@ -372,6 +400,13 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
         Ok(answer) => {
             log.outcome = "answer";
             Json(json!({ "instance": id, "answer": answer })).into_response()
+        }
+        Err(AskFailure::NotRunning) if runner.is_some() => {
+            log.outcome = "runner_unavailable";
+            error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the configured assistant runner is not running",
+            )
         }
         Err(failure) => {
             let (status, outcome, body) = failure_response(&id, &failure);
@@ -429,6 +464,17 @@ fn parse_question(body: Result<Bytes, Refusal>) -> Result<AskBody, Refusal> {
             format!("the body must be {{\"question\": \"…\"}}: {e}"),
         )
     })?;
+    if parsed
+        .job_id
+        .as_deref()
+        .is_some_and(|id| !valid_thread_key(id))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "bad_job_id",
+            "job_id must be 1 to 64 ASCII letters, digits, underscores or hyphens".into(),
+        ));
+    }
     if parsed.question.trim().is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,

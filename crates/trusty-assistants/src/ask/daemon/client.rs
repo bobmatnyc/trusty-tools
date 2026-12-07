@@ -178,6 +178,11 @@ pub(super) async fn ask_home_in(
     origin: AskOrigin,
     launcher: &DaemonLauncher,
 ) -> Result<String, AskDaemonError> {
+    if let Some(socket) = trusty_common::assistant_runner::configured_socket(dir)
+        .map_err(AskDaemonError::io("locate assistant runner"))?
+    {
+        return ask_runner_at(&socket, home.id().as_str(), question, kind, thread, origin).await;
+    }
     let origin = Some(origin);
     let socket = instance_socket_in(dir, home.id());
     let log = instance_log_in(dir, home.id());
@@ -210,6 +215,38 @@ pub(super) async fn ask_home_in(
         log,
         attempts: MAX_STARTS,
     })
+}
+
+/// Send to the configured runner only. A connection or exchange failure is final:
+/// replaying through a standalone worker could duplicate an approved write.
+pub(crate) async fn ask_runner_at(
+    socket: &Path,
+    assistant: &str,
+    question: &str,
+    kind: AskKind,
+    thread: Option<&ThreadRef>,
+    origin: AskOrigin,
+) -> Result<String, AskDaemonError> {
+    let stream = connect_hardened(socket)
+        .await
+        .map_err(AskDaemonError::Connect)?;
+    let request = ask_request(question, usage_log_from_env(), kind, thread, Some(origin));
+    let protocol = request.protocol;
+    // A plan slot or architect decision has exactly one turn per (assistant, origin, key).
+    let job_id = thread.map(|t| {
+        let identity = format!("ta-runner/{assistant}/{}/{}", t.origin.as_str(), t.key);
+        uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, identity.as_bytes()).to_string()
+    });
+    let envelope = trusty_common::assistant_runner::JobRequest {
+        assistant: assistant.to_owned(),
+        request,
+        job_id,
+        parent_job_id: None,
+    };
+    let mut line =
+        serde_json::to_string(&envelope).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;
+    line.push('\n');
+    exchange_line(stream, &line, protocol).await
 }
 
 /// Ask the daemon already serving `socket`; never starts one. It sends no
@@ -262,9 +299,17 @@ async fn exchange(
     thread: Option<&ThreadRef>,
     origin: Option<AskOrigin>,
 ) -> Result<String, AskDaemonError> {
-    let (read, mut write) = stream.into_split();
     // #12518: the usage log travels in the request; see `AskRequest::usage_log`.
     let (line, sent) = thread_request_line(question, usage_log_from_env(), kind, thread, origin)?;
+    exchange_line(stream, &line, sent).await
+}
+
+async fn exchange_line(
+    stream: UnixStream,
+    line: &str,
+    sent: u32,
+) -> Result<String, AskDaemonError> {
+    let (read, mut write) = stream.into_split();
     write
         .write_all(line.as_bytes())
         .await
@@ -339,12 +384,27 @@ pub(super) fn thread_request_line(
     thread: Option<&ThreadRef>,
     origin: Option<AskOrigin>,
 ) -> Result<(String, u32), AskDaemonError> {
+    let request = ask_request(question, usage_log, kind, thread, origin);
+    let protocol = request.protocol;
+    let mut line =
+        serde_json::to_string(&request).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;
+    line.push('\n');
+    Ok((line, protocol))
+}
+
+fn ask_request(
+    question: &str,
+    usage_log: Option<PathBuf>,
+    kind: AskKind,
+    thread: Option<&ThreadRef>,
+    origin: Option<AskOrigin>,
+) -> AskRequest {
     let kind = (kind != AskKind::Ask).then_some(kind);
     let protocol = match thread {
         Some(_) => THREAD_PROTOCOL_VERSION,
         None => request_protocol(kind),
     };
-    let request = AskRequest {
+    AskRequest {
         protocol,
         question: question.to_string(),
         usage_log,
@@ -354,11 +414,8 @@ pub(super) fn thread_request_line(
         origin,
         // #12945: `ta ask` reports no surface.
         client_surface: None,
-    };
-    let mut line =
-        serde_json::to_string(&request).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;
-    line.push('\n');
-    Ok((line, protocol))
+        runner_job_id: None,
+    }
 }
 
 /// Spawn one daemon and wait for its readiness line.
@@ -471,4 +528,30 @@ fn last_log_line(log: &Path) -> Option<String> {
         .rev()
         .find(|l| !l.trim().is_empty())
         .map(|l| l.trim().to_string())
+}
+
+/// Dial the normal instance socket or start its worker. No request is sent until
+/// the caller has durably claimed the job. Holding the optional stdin lease
+/// keeps a worker started here warm until the runner releases it.
+pub(crate) async fn connect_worker(
+    home: &AssistantHome,
+    dir: &Path,
+    launcher: &DaemonLauncher,
+) -> Result<(UnixStream, Option<ChildStdin>), AskDaemonError> {
+    let socket = instance_socket_in(dir, home.id());
+    let log = instance_log_in(dir, home.id());
+    let mut lease = None;
+    for _ in 0..MAX_STARTS {
+        if let Some(stream) = connect(&socket).await? {
+            return Ok((stream, lease));
+        }
+        if let Started::Ready(stdin) = start(launcher, home.id().as_str(), &log).await? {
+            lease = Some(stdin);
+        }
+    }
+    Err(AskDaemonError::Unreachable {
+        id: home.id().to_string(),
+        log,
+        attempts: MAX_STARTS,
+    })
 }

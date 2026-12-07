@@ -43,6 +43,8 @@ use trusty_common::uds::UdsSecurityError;
 use crate::ask::{AskKind, AskOrigin, ClientSurface, ThreadRef};
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
+pub(crate) use client::ask_runner_at;
+pub(crate) use client::connect_worker;
 pub use client::{DaemonLauncher, START_BUDGET, ask_at, ask_instance, post_to_thread};
 pub use run::run_daemon;
 pub use server::{Bound, BoundDaemon, EngineFactory, ServeExit, ServeOptions, ServeSummary, bind};
@@ -145,6 +147,9 @@ pub struct AskRequest {
     /// Test: `tests::a_request_without_a_client_surface_parses_and_an_unknown_one_is_unknown`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_surface: Option<ClientSurface>,
+    /// Observational parent for handoff proposals created by this worker turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner_job_id: Option<String>,
 }
 
 /// The daemon's one reply on a connection.

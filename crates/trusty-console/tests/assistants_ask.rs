@@ -700,3 +700,49 @@ async fn a_client_hangup_mid_ask_closes_the_daemon_stream() {
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn shared_runner_routes_the_http_ask_and_never_falls_back() {
+    let fx = Fixture::new(&["izzie"]);
+    std::fs::write(fx.data.join("runner.enabled"), "").unwrap();
+    let legacy = UnixListener::bind(fx.socket("izzie")).unwrap();
+    let body =
+        json!({"question":"hello","thread_key":"thread-1","client_surface":"ipad"}).to_string();
+    let (status, _) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let runner = fake_daemon(&fx.data.join("runner.sock"), Duration::ZERO, answer("ok"));
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let seen = runner.await.unwrap();
+    assert!(!seen.eof_before_reply);
+    assert_eq!(
+        seen.request,
+        json!({"assistant":"izzie","request":{
+            "protocol":1,"question":"hello","thread_key":"thread-1","client_surface":"ipad"
+        }})
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(10), legacy.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn explicit_job_id_requests_durable_execution_only_through_the_runner() {
+    let fx = Fixture::new(&["izzie"]);
+    let body = r#"{"question":"one action","job_id":"once-1"}"#;
+    let (status, _) = post_ask(fx.state(), "izzie", body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    std::fs::write(fx.data.join("runner.enabled"), "").unwrap();
+    let runner = fake_daemon(&fx.data.join("runner.sock"), Duration::ZERO, answer("ok"));
+    let (status, _) = post_ask(fx.state(), "izzie", body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK);
+    let seen = runner.await.unwrap();
+    assert_eq!(
+        seen.request,
+        json!({"assistant":"izzie","job_id":"once-1",
+        "request":{"protocol":1,"question":"one action"}})
+    );
+}

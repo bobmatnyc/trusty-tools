@@ -81,6 +81,8 @@ pub mod rbac;
 // #11632: the project registry the knowledge pipeline reads its sources from.
 pub mod registry;
 pub mod rpc;
+pub mod runner;
+mod runner_cli;
 // #11632: only the skill catalog the memory-tool grant check reads.
 pub mod skills;
 pub mod state_writer;

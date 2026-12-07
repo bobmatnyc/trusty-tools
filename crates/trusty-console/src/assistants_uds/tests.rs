@@ -182,7 +182,8 @@ fn the_wire_structs_match_the_source() {
             "thread_key: Option<String>",
             "origin: Option<AskOrigin>",
             // #12945: display only; the console checks it before forwarding.
-            "client_surface: Option<ClientSurface>"
+            "client_surface: Option<ClientSurface>",
+            "runner_job_id: Option<String>"
         ]
     );
     // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.

@@ -60,6 +60,8 @@ pub enum ApprovalRecord {
         task: String,
         /// Lower-case hex SHA-256 of `task`.
         task_sha256: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_job_id: Option<String>,
         /// #12453 M22: an `architect` proposal's origin and authority.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         architect: Option<ArchitectEnvelope>,
@@ -117,6 +119,7 @@ pub struct Proposal {
     pub project_dir: Option<PathBuf>,
     pub task: String,
     pub task_sha256: String,
+    pub parent_job_id: Option<String>,
     pub architect: Option<ArchitectEnvelope>,
     /// `None` while pending.
     pub decision: Option<Decision>,
@@ -215,6 +218,7 @@ impl Approvals {
                     project_dir,
                     task,
                     task_sha256,
+                    parent_job_id,
                     architect,
                     ..
                 } => {
@@ -223,6 +227,7 @@ impl Approvals {
                         project_dir: project_dir.clone(),
                         task: task.clone(),
                         task_sha256: task_sha256.clone(),
+                        parent_job_id: parent_job_id.clone(),
                         architect: architect.clone(),
                         decision: None,
                     });
@@ -335,6 +340,7 @@ pub async fn propose(
         project_dir: project_dir.clone(),
         task: task.to_string(),
         task_sha256,
+        parent_job_id: crate::runner_cli::current_job(),
         architect,
     })?;
     Ok(ProposalReport {

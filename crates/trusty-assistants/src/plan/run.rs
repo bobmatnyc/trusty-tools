@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use super::store::{PlanState, PlanStore};
+use super::store::{PlanState, PlanStore, RunState};
 use super::tick::{Poster, TickReport, homes_under, tick_homes};
 
 /// The longest the runner sleeps before re-reading the stores.
@@ -30,7 +30,7 @@ pub const RESCAN: Duration = Duration::from_secs(30);
 const MIN_WAIT: Duration = Duration::from_secs(1);
 
 /// The earliest next run of an active plan under `root`, if any.
-async fn earliest(root: &Path) -> Option<DateTime<Utc>> {
+async fn earliest(root: &Path, durable: bool) -> Option<DateTime<Utc>> {
     let mut best: Option<DateTime<Utc>> = None;
     for home in homes_under(root).ok()? {
         let Ok(fold) = PlanStore::for_home(&home).fold().await else {
@@ -39,6 +39,7 @@ async fn earliest(root: &Path) -> Option<DateTime<Utc>> {
         for t in fold
             .live()
             .filter(|p| p.state == PlanState::Active)
+            .filter(|p| !durable || p.last_state != Some(RunState::Running))
             .filter_map(|p| p.next_run)
         {
             best = Some(best.map_or(t, |b| b.min(t)));
@@ -89,7 +90,7 @@ pub async fn run_loop<S, R>(
             pass = tick_homes(&homes, poster, Utc::now()) => pass,
         };
         report(&pass);
-        let wait = wait_for(earliest(root).await, Utc::now(), rescan);
+        let wait = wait_for(earliest(root, poster.durable()).await, Utc::now(), rescan);
         tokio::select! {
             () = &mut shutdown => return,
             () = tokio::time::sleep(wait) => {}

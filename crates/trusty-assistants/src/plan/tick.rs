@@ -39,6 +39,12 @@ pub const NOT_SETTLED: &str = "not settled before the next slot fired";
 /// Test: `super::tests::tick_tests::a_post_past_the_limit_is_settled_failed`.
 pub const POST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(150);
 
+/// A detached runner job may still be running after transport failure.
+pub enum PostOutcome {
+    Settled(Result<String, String>),
+    Unconfirmed(String),
+}
+
 /// Posts one thread turn to an assistant.
 ///
 /// Why: the tick is tested with a fake; the real poster starts the
@@ -48,20 +54,44 @@ pub trait Poster: Send + Sync {
     /// Post `text` to `assistant` in `thread`; the reply, or why it failed.
     async fn post(&self, assistant: &str, text: &str, thread: &ThreadRef)
     -> Result<String, String>;
+    /// Whether retries attach to the same durable job even after a disconnect.
+    fn durable(&self) -> bool {
+        false
+    }
+
+    async fn post_outcome(&self, assistant: &str, text: &str, thread: &ThreadRef) -> PostOutcome {
+        PostOutcome::Settled(self.post(assistant, text, thread).await)
+    }
 }
 
 /// The real poster: `ask::daemon::post_to_thread` under the default root.
 /// Test: `tests/plan_cli.rs` (`tick_with_nothing_due_posts_nothing`).
 pub struct DaemonPoster {
     launcher: crate::ask::daemon::DaemonLauncher,
+    runner_socket: Option<std::path::PathBuf>,
 }
 
 impl DaemonPoster {
     /// A poster that starts daemons from this executable.
     pub fn current_exe() -> Result<Self, PlanError> {
+        let data = crate::ask::daemon::data_dir().map_err(|e| PlanError::Homes(e.to_string()))?;
+        let socket = trusty_common::assistant_runner::configured_socket(&data)
+            .map_err(|e| PlanError::Homes(e.to_string()))?;
+        Self::new(socket)
+    }
+
+    fn new(runner_socket: Option<std::path::PathBuf>) -> Result<Self, PlanError> {
         let launcher = crate::ask::daemon::DaemonLauncher::current_exe()
             .map_err(|e| PlanError::Homes(e.to_string()))?;
-        Ok(Self { launcher })
+        Ok(Self {
+            launcher,
+            runner_socket,
+        })
+    }
+
+    /// Direct a scheduler embedded in the runner back through its durable queue.
+    pub fn for_runner(socket: &std::path::Path) -> Result<Self, PlanError> {
+        Self::new(Some(socket.to_owned()))
     }
 }
 
@@ -73,11 +103,51 @@ impl Poster for DaemonPoster {
         text: &str,
         thread: &ThreadRef,
     ) -> Result<String, String> {
-        // #12453: a scheduled turn is not the owner's.
+        match self.post_outcome(assistant, text, thread).await {
+            PostOutcome::Settled(result) => result,
+            PostOutcome::Unconfirmed(reason) => Err(reason),
+        }
+    }
+
+    fn durable(&self) -> bool {
+        self.runner_socket.is_some()
+    }
+
+    async fn post_outcome(&self, assistant: &str, text: &str, thread: &ThreadRef) -> PostOutcome {
+        use crate::ask::daemon::AskDaemonError;
         let origin = crate::ask::AskOrigin::Plan;
-        crate::ask::daemon::post_to_thread(None, assistant, text, thread, origin, &self.launcher)
+        if let Some(socket) = &self.runner_socket {
+            let result = crate::ask::daemon::ask_runner_at(
+                socket,
+                assistant,
+                text,
+                crate::ask::AskKind::Ask,
+                Some(thread),
+                origin,
+            )
+            .await;
+            return match result {
+                Err(
+                    e @ (AskDaemonError::Connect(_)
+                    | AskDaemonError::Io { .. }
+                    | AskDaemonError::Disconnected
+                    | AskDaemonError::BadReply(_)),
+                ) => PostOutcome::Unconfirmed(e.to_string()),
+                result => PostOutcome::Settled(result.map_err(|e| e.to_string())),
+            };
+        }
+        PostOutcome::Settled(
+            crate::ask::daemon::post_to_thread(
+                None,
+                assistant,
+                text,
+                thread,
+                origin,
+                &self.launcher,
+            )
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string()),
+        )
     }
 }
 
@@ -98,6 +168,14 @@ impl RunOutcome {
     /// One text line for `ta plan tick` and `ta plan run`.
     pub fn line(&self) -> String {
         let slot = self.slot.to_rfc3339_opts(SecondsFormat::Secs, true);
+        if self.state == RunState::Running {
+            return format!(
+                "plan {} ({}) slot {slot}: awaiting confirmation: {}",
+                self.id,
+                self.assistant,
+                self.error.as_deref().unwrap_or("pending")
+            );
+        }
         match &self.error {
             Some(e) => format!(
                 "plan {} ({}) slot {slot}: failed: {e}",
@@ -146,7 +224,7 @@ fn turn_text(plan: &Plan, slot: DateTime<Utc>) -> String {
 }
 
 /// The claims in `fold` at `now`, and the `fired` records that take them.
-fn claims_in(fold: &PlanFold, now: DateTime<Utc>) -> (Vec<Claim>, Vec<PlanRecord>) {
+fn claims_in(fold: &PlanFold, now: DateTime<Utc>, durable: bool) -> (Vec<Claim>, Vec<PlanRecord>) {
     let mut claims = Vec::new();
     let mut records = Vec::new();
     for plan in fold.live() {
@@ -160,7 +238,7 @@ fn claims_in(fold: &PlanFold, now: DateTime<Utc>) -> (Vec<Claim>, Vec<PlanRecord
         // so its late result can never be dropped silently.
         let abandoned = matches!(decision, Decision::Fire { .. }) && pending.is_some();
         if let Some((slot, thread)) = pending {
-            if abandoned {
+            if abandoned && !durable {
                 records.push(PlanRecord::Settled {
                     v: PLAN_RECORD_VERSION,
                     id: plan.id.clone(),
@@ -169,14 +247,20 @@ fn claims_in(fold: &PlanFold, now: DateTime<Utc>) -> (Vec<Claim>, Vec<PlanRecord
                     state: RunState::Failed,
                     error: Some(NOT_SETTLED.to_string()),
                 });
-            } else if plan.fired_at.is_some_and(|at| now - at > RETRY_AFTER) {
-                // Fired long ago and never settled: post it again under its key.
+            } else if durable || plan.fired_at.is_some_and(|at| now - at > RETRY_AFTER) {
+                // A durable retry attaches to the original job. Legacy workers need
+                // the grace period because an older client may still be executing.
                 claims.push(Claim {
                     plan: plan.clone(),
                     slot,
                     key: slot_key(&plan.id, slot),
                     thread,
                 });
+            }
+            if durable {
+                // Settle the original slot before advancing the plan. A late result
+                // and a newer slot must never disagree about which work succeeded.
+                continue;
             }
         }
         // #12837: the missed-run rule picks the slot, or skips the gap.
@@ -248,7 +332,7 @@ pub(crate) async fn tick_store_within(
     let mut claims = Vec::new();
     store
         .apply_many(|fold| {
-            let (found, records) = claims_in(fold, now);
+            let (found, records) = claims_in(fold, now, poster.durable());
             claims = found;
             Ok(records)
         })
@@ -260,26 +344,34 @@ pub(crate) async fn tick_store_within(
             key: claim.key.clone(),
         };
         let text = turn_text(&claim.plan, claim.slot);
-        let post = poster.post(&claim.plan.assistant, &text, &thread_ref);
-        let result = tokio::time::timeout(limit, post)
-            .await
-            .unwrap_or_else(|_| Err(format!("no reply within {} s", limit.as_secs_f32())));
+        let post = poster.post_outcome(&claim.plan.assistant, &text, &thread_ref);
+        let result = tokio::time::timeout(limit, post).await.unwrap_or_else(|_| {
+            let reason = format!("no reply within {} s", limit.as_secs_f32());
+            if poster.durable() {
+                PostOutcome::Unconfirmed(reason)
+            } else {
+                PostOutcome::Settled(Err(reason))
+            }
+        });
         let (state, error) = match result {
-            Ok(_) => (RunState::Done, None),
-            Err(e) => (RunState::Failed, Some(e)),
+            PostOutcome::Settled(Ok(_)) => (RunState::Done, None),
+            PostOutcome::Settled(Err(e)) => (RunState::Failed, Some(e)),
+            PostOutcome::Unconfirmed(e) => (RunState::Running, Some(e)),
         };
-        store
-            .apply_many(|_| {
-                Ok(vec![PlanRecord::Settled {
-                    v: PLAN_RECORD_VERSION,
-                    id: claim.plan.id.clone(),
-                    at: Utc::now(),
-                    slot: claim.slot,
-                    state,
-                    error: error.clone(),
-                }])
-            })
-            .await?;
+        if state != RunState::Running {
+            store
+                .apply_many(|_| {
+                    Ok(vec![PlanRecord::Settled {
+                        v: PLAN_RECORD_VERSION,
+                        id: claim.plan.id.clone(),
+                        at: Utc::now(),
+                        slot: claim.slot,
+                        state,
+                        error: error.clone(),
+                    }])
+                })
+                .await?;
+        }
         outcomes.push(RunOutcome {
             id: claim.plan.id,
             assistant: claim.plan.assistant,

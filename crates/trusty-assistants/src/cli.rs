@@ -54,6 +54,8 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " ask <instance> <question…>\n                        Ask an assistant instance (starts its daemon on demand)\n  ",
     env!("TA_BIN_NAME"),
+    " runner run|list|status|cancel  Manage the shared host runner and its jobs\n  ",
+    env!("TA_BIN_NAME"),
     " ask-daemon <instance> Run an instance's ask daemon (started by `ask`)\n  ",
     env!("TA_BIN_NAME"),
     " handoff <instance> --to tm|tc [--key <key>] [--] <task…>\n                        Hand a task to trusty-mpm or trusty-code; prints the handle\n  ",
@@ -125,6 +127,7 @@ enum Command {
     Ask,
     /// #11650: `ask-daemon <instance>`.
     AskDaemon,
+    Runner,
     /// #11650: `handoff <instance> --to tm|tc …` (slice 3c).
     Handoff,
     /// #12453: `approve <instance> <key>`, an approval-gated handoff.
@@ -161,6 +164,7 @@ fn classify(args: &[String]) -> Command {
         Some("mcp-serve") => Command::McpServe,
         Some("ask") => Command::Ask,
         Some(crate::ask::daemon::DAEMON_VERB) => Command::AskDaemon,
+        Some("runner") => Command::Runner,
         Some("handoff") => Command::Handoff,
         Some("approve") => Command::Approve,
         Some("list") => Command::List,
@@ -203,6 +207,7 @@ pub async fn run() -> Result<()> {
         Command::ConfigProfile => run_config_profile_subcommand(&args[3..]),
         Command::McpServe => crate::mcp_serve::run_mcp_serve().await,
         Command::Ask => run_ask(&args[2..]).await,
+        Command::Runner => crate::runner_cli::run(&args[2..]).await,
         Command::AskDaemon => {
             let Some(id) = args.get(2) else {
                 anyhow::bail!("usage: {BIN_NAME} ask-daemon <instance>");
@@ -351,25 +356,18 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
 /// `approve_dispatches_the_proposal_once` (in `handoff::tests::approval_tests`),
 /// `verbs_route`.
 async fn run_approve(rest: &[String]) -> Result<()> {
-    use crate::handoff::approvals::{ApproveStep, approve_step};
-    use crate::handoff::architect::ARCHITECT_MCP_PROGRAM;
-    use crate::handoff::{Clients, StdioArchitect, StdioTm, UdsTc};
+    use crate::handoff::approvals::ApproveStep;
     let yes = rest.iter().any(|a| a == "--yes");
     let words: Vec<&String> = rest.iter().filter(|a| *a != "--yes").collect();
     let [instance, key] = words.as_slice() else {
         anyhow::bail!("usage: {BIN_NAME} approve <instance> <key> [--yes]");
     };
-    let home = crate::ask::daemon::resolve_home(None, instance)?;
-    let tm = StdioTm::new("tm");
-    let tc = UdsTc::shared();
-    // #12453 M22: the Architect's stdio MCP bridge, spawned only on a send.
-    let architect = StdioArchitect::new(ARCHITECT_MCP_PROGRAM);
-    let clients = Clients {
-        tm: &tm,
-        tc: &tc,
-        architect: &architect,
-    };
-    match approve_step(&home, key, yes, clients).await? {
+    if yes && let Some(socket) = crate::runner_cli::configured()? {
+        let report = crate::runner_cli::submit_approval(&socket, instance, key).await?;
+        println!("{report}");
+        return Ok(());
+    }
+    match crate::runner_cli::approval(instance, key, yes).await? {
         ApproveStep::Review(text) => print!("{text}"),
         ApproveStep::Dispatched(report) => {
             if report.replayed {

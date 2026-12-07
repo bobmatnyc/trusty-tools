@@ -114,6 +114,8 @@ compile_error!(
 /// Test: `cargo test -p trusty-common --features unconditional-only -- banner::tests`.
 pub mod banner;
 
+pub mod assistant_runner;
+
 /// The `ConverseStream` attempt-timeout policy both Bedrock clients share (#12677).
 #[cfg(any(feature = "bedrock", feature = "bedrock-client"))]
 pub(crate) mod bedrock_attempt;

@@ -532,7 +532,11 @@ async fn run_ask(
         // #12945: display only; `about_me` prints it, no gate reads it.
         .with_client_surface(request.client_surface)
         .under_ask_lock();
-    engine.ask_with_cancel(&request.question, cancel).await
+    crate::runner_cli::with_job(
+        request.runner_job_id,
+        engine.ask_with_cancel(&request.question, cancel),
+    )
+    .await
 }
 
 /// Resolve when the client closes its end, or when the daemon stops.

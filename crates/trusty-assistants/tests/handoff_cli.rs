@@ -217,3 +217,115 @@ async fn handoff_to_tc_prints_the_handle_once_per_key() {
     let _ = stop.send(());
     server.await.expect("server");
 }
+
+/// The real runner, CLI, worker and approval path. The only external write
+/// target is the fixture tm process. A restart and a retry must reuse its handle.
+#[tokio::test]
+async fn runner_routes_real_worker_and_replays_approved_handoff_once() {
+    use std::process::{Child, Stdio};
+    use std::time::{Duration, Instant};
+    use trusty_assistants::ask::daemon::resolve_home;
+    use trusty_assistants::handoff::{Target, approvals::propose};
+
+    struct Service(Child);
+    impl Drop for Service {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let env = Env::new();
+    let homes = env.home.path().join("trusty-agents");
+    let home = resolve_home(Some(&homes), "e2e").unwrap();
+    let socket = env.data.path().join("trusty-agents/runner.sock");
+    std::fs::write(home.path().join("instructions.md"), "Fixture assistant.").unwrap();
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!(
+            "id = \"e2e\"\nproject_dir = {:?}\n",
+            env.bin.path().display().to_string()
+        ),
+    )
+    .unwrap();
+    let path = format!(
+        "{}:{}",
+        env.bin.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let command = || {
+        let mut cmd = common::ta(&env.home);
+        cmd.env("TA_ASSISTANTS_DIR", &homes)
+            .env("TRUSTY_DATA_DIR_OVERRIDE", env.data.path())
+            .env("TA_RUNNER_SOCKET", &socket)
+            .env("FAKE_TM_LOG", env.tm_log())
+            .env("TCODE_MOCK_LLM", "echo")
+            .env("PATH", &path);
+        cmd
+    };
+    let start = || {
+        let mut p = Service(
+            command()
+                .args(["runner", "run"])
+                .stdout(Stdio::null())
+                .stdin(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let until = Instant::now() + Duration::from_secs(10);
+        while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+            assert!(
+                p.0.try_wait().unwrap().is_none(),
+                "runner exited before binding"
+            );
+            assert!(Instant::now() < until, "runner socket unavailable");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        p
+    };
+    let ask = |args: &[&str]| {
+        let result = command().args(args).output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let runner = start();
+    assert!(ask(&["ask", "e2e", "Hello"]).contains("echoed"));
+    let jobs: Value = serde_json::from_str(&ask(&["runner", "list"])).unwrap();
+    assert!(
+        jobs["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|j| j["assistant"] == "e2e" && j["state"] == "completed")
+    );
+
+    propose(
+        &home,
+        Target::Tm,
+        Some("approved-one"),
+        "Create one fixture session",
+    )
+    .await
+    .unwrap();
+    assert!(ask(&["approve", "e2e", "approved-one"]).contains("Nothing was dispatched"));
+    assert!(!env.tm_log().exists());
+    let args = ["approve", "e2e", "approved-one", "--yes"];
+    let before: Value = serde_json::from_str(&ask(&args)).unwrap();
+    assert_eq!(before["handle"], "tm-fake-1");
+    drop(runner);
+    let _restarted = start();
+    let after: Value = serde_json::from_str(&ask(&args)).unwrap();
+    assert_eq!(after["handle"], before["handle"]);
+    let calls = std::fs::read_to_string(env.tm_log()).unwrap();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|line| line.contains(r#""name":"session_new""#))
+            .count(),
+        1
+    );
+}

@@ -421,3 +421,57 @@ async fn a_post_past_the_limit_is_settled_failed() {
         after.last_error
     );
 }
+
+#[tokio::test]
+async fn durable_timeout_rejoins_the_original_slot_before_advancing() {
+    struct Detached;
+    #[async_trait::async_trait]
+    impl Poster for Detached {
+        fn durable(&self) -> bool {
+            true
+        }
+        async fn post(&self, _: &str, _: &str, _: &ThreadRef) -> Result<String, String> {
+            std::future::pending().await
+        }
+    }
+
+    struct Recovered;
+    #[async_trait::async_trait]
+    impl Poster for Recovered {
+        fn durable(&self) -> bool {
+            true
+        }
+        async fn post(&self, _: &str, _: &str, _: &ThreadRef) -> Result<String, String> {
+            Ok("original answer".into())
+        }
+    }
+    let (_dir, store) = store();
+    let start = utc("2027-01-01T09:00:00Z");
+    let plan = store
+        .add(plan(Rule::Every { secs: 60 }, Tz::UTC), start)
+        .await
+        .unwrap();
+    let slot = start + chrono::Duration::minutes(1);
+    let first = tick_store_within(&store, &Detached, slot, std::time::Duration::from_millis(5))
+        .await
+        .unwrap();
+    assert_eq!(first[0].state, RunState::Running);
+    assert_eq!(
+        store
+            .fold()
+            .await
+            .unwrap()
+            .get(&plan.id)
+            .unwrap()
+            .last_state,
+        Some(RunState::Running)
+    );
+    let later = slot + crate::plan::tick::RETRY_AFTER + chrono::Duration::minutes(1);
+    let recovered = tick_store(&store, &Recovered, later).await.unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].key, first[0].key);
+    assert_eq!(recovered[0].state, RunState::Done);
+    let next = tick_store(&store, &Recovered, later).await.unwrap();
+    assert_eq!(next.len(), 1);
+    assert_ne!(next[0].key, first[0].key);
+}

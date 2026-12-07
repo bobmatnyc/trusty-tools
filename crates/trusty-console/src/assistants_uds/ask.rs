@@ -142,7 +142,14 @@ pub async fn ask_socket(
     thread_key: Option<&str>,
     limits: AskLimits,
 ) -> Result<String, AskFailure> {
-    ask_socket_with_surface(socket, question, thread_key, None, limits).await
+    ask_socket_with_surface(socket, None, question, thread_key, None, limits).await
+}
+
+/// Routing and optional durable id for a request sent to the shared runner.
+#[derive(Clone, Copy)]
+pub(crate) struct RunnerRoute<'a> {
+    pub assistant: &'a str,
+    pub job_id: Option<&'a str>,
 }
 
 /// [`ask_socket`] with the client's reported surface (#12945), sent as the
@@ -150,6 +157,7 @@ pub async fn ask_socket(
 /// Test: `ask_forwards_client_surface_as_metadata` (`tests/assistants_ask.rs`).
 pub(crate) async fn ask_socket_with_surface(
     socket: &Path,
+    runner: Option<RunnerRoute<'_>>,
     question: &str,
     thread_key: Option<&str>,
     client_surface: Option<&str>,
@@ -161,7 +169,15 @@ pub(crate) async fn ask_socket_with_surface(
             Err(_) => return Err(AskFailure::ConnectTimeout(limits.connect_timeout)),
         };
         let max_reply = limits.max_reply_bytes;
-        exchange(stream, question, thread_key, client_surface, max_reply).await
+        exchange(
+            stream,
+            runner,
+            question,
+            thread_key,
+            client_surface,
+            max_reply,
+        )
+        .await
     };
     // #11748: dropping the stream on timeout is the daemon's cancel signal.
     match tokio::time::timeout(limits.ask_timeout, run).await {
@@ -204,6 +220,7 @@ async fn connect(socket: &Path) -> Result<UnixStream, AskFailure> {
 /// endless reply is cut off instead of buffered.
 async fn exchange(
     stream: UnixStream,
+    runner: Option<RunnerRoute<'_>>,
     question: &str,
     thread_key: Option<&str>,
     client_surface: Option<&str>,
@@ -221,7 +238,16 @@ async fn exchange(
         // #12945: display only; absent keeps the old bytes.
         client_surface: client_surface.map(str::to_owned),
     };
-    let mut line = serde_json::to_vec(&request).map_err(|e| AskFailure::BadReply(e.to_string()))?;
+    let mut line = match runner {
+        Some(route) => serde_json::to_vec(&trusty_common::assistant_runner::JobRequest {
+            assistant: route.assistant.to_owned(),
+            request,
+            job_id: route.job_id.map(str::to_owned),
+            parent_job_id: None,
+        }),
+        None => serde_json::to_vec(&request),
+    }
+    .map_err(|e| AskFailure::BadReply(e.to_string()))?;
     line.push(b'\n');
     write
         .write_all(&line)
