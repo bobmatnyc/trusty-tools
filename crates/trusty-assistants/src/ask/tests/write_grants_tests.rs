@@ -9,6 +9,7 @@
 use trusty_code::mcp::McpToolSet;
 
 use super::{instance, tool_names, unbound};
+use crate::ask::about_me::AboutTurn;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::tasks::TASKS_TOOL_NAME;
@@ -26,7 +27,15 @@ fn grant(home: &AssistantHome, tail: &str) {
 
 /// The names the production registry builder registers for `home`.
 fn registered(home: &AssistantHome) -> Vec<String> {
-    tool_names(&build_registry_bound(home, &McpToolSet::default(), unbound()).registry)
+    tool_names(
+        &build_registry_bound(
+            home,
+            &McpToolSet::default(),
+            unbound(),
+            AboutTurn::default(),
+        )
+        .registry,
+    )
 }
 
 /// Whether `names` holds `tool`.

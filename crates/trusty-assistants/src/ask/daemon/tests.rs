@@ -1434,3 +1434,86 @@ async fn a_hang_up_mid_tool_call_replaces_the_shared_mcp_set() {
     let summary = running.finish().await;
     assert_eq!((summary.abandoned, summary.answered), (1, 1), "{summary:?}");
 }
+
+/// #12945: a request without `client_surface` parses as before and keeps its
+/// bytes; a value this build does not know parses as `Unknown`.
+#[test]
+fn a_request_without_a_client_surface_parses_and_an_unknown_one_is_unknown() {
+    use crate::ask::ClientSurface;
+    let old: AskRequest = serde_json::from_str(r#"{"protocol":1,"question":"hi"}"#).unwrap();
+    assert_eq!(old.client_surface, None);
+    assert_eq!(
+        serde_json::to_string(&old).unwrap(),
+        r#"{"protocol":1,"question":"hi"}"#
+    );
+    for (wire, parsed) in [
+        ("ipad", ClientSurface::Ipad),
+        ("tui", ClientSurface::Tui),
+        ("foreign-client-secret", ClientSurface::Unknown),
+    ] {
+        let line = json!({"protocol": 1, "question": "hi", "client_surface": wire});
+        let request: AskRequest = serde_json::from_value(line).unwrap();
+        assert_eq!(request.client_surface, Some(parsed), "{wire}");
+    }
+}
+
+/// #12945: `about_me` prints each request's own surface, `unknown` for an
+/// absent or unrecognized one, and never the caller's text; the surface
+/// reaches no model message.
+#[tokio::test]
+async fn about_me_reports_each_requests_surface_and_never_the_callers_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let cases = [
+        (Some("ipad"), "ipad", "client_reported"),
+        (Some("tui"), "tui", "client_reported"),
+        (None, "unknown", "absent"),
+        (Some("foreign-client-secret"), "unknown", "unrecognized"),
+    ];
+    let replies = cases
+        .iter()
+        .flat_map(|_| [tool_call("about_me", json!({})), text("done")])
+        .collect();
+    let llm = Arc::new(Scripted::new(replies));
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    for (index, (surface, expected, source)) in cases.into_iter().enumerate() {
+        let question = "How am I connecting?";
+        let mut wire = json!({"protocol": 1, "question": question, "thread_key": "testchat"});
+        if let Some(surface) = surface {
+            wire["client_surface"] = json!(surface);
+        }
+        let reply = raw_ask(&socket, &format!("{wire}\n")).await;
+        assert_eq!(reply["answer"], "done", "{reply}");
+        let requests = llm.requests();
+        let first = &requests[2 * index];
+        let offered = first.tools.as_ref().expect("tools");
+        assert!(offered.iter().any(|t| t.function.name == "about_me"));
+        assert!(!first.messages.iter().any(|m| {
+            let content = m.content.as_deref().unwrap_or("");
+            content.contains("client_surface") || content.contains("foreign-client-secret")
+        }));
+        let called = &requests[2 * index + 1];
+        let result = called.messages.iter().find(|m| m.role == "tool").unwrap();
+        let payload: Value = serde_json::from_str(result.content.as_deref().unwrap()).unwrap();
+        let turn = &payload["turn"];
+        assert_eq!(turn["client_surface"], expected, "{payload}");
+        assert_eq!(turn["client_surface_source"], source, "{payload}");
+        // No origin was sent; the origin is its own field, never the surface.
+        assert_eq!(turn["origin"], "none");
+        assert_eq!(turn["assistant"], "izzie");
+        assert_eq!(turn["request_kind"], "ask");
+        assert_eq!(payload["model"]["model"], first.model);
+        let thread = turn["thread_id"].as_str().unwrap();
+        assert!(thread.ends_with(":testchat"), "{thread}");
+        assert!(!payload.to_string().contains("foreign-client-secret"));
+    }
+    running.finish().await;
+}

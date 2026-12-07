@@ -159,6 +159,11 @@ pub struct AskRequest {
     /// Test: `tests::the_wire_structs_match_the_source`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_key: Option<String>,
+    /// #12945: the UI family the browser reported, already checked by the
+    /// route; display only. `None` is omitted from the wire.
+    /// Test: `tests::the_wire_shapes_are_pinned`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_surface: Option<String>,
 }
 
 /// The daemon's one reply on a connection.

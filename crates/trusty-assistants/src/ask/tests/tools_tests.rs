@@ -19,8 +19,8 @@ use crate::ask::tools::{
     is_read_only, read_only_view,
 };
 use crate::ask::{
-    AskEngine, Exclusion, OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME, SEND_EMAIL_TOOL_NAME,
-    WEB_SEARCH_TOOL_NAME,
+    ABOUT_ME_TOOL_NAME, AskEngine, Exclusion, OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME,
+    SEND_EMAIL_TOOL_NAME, WEB_SEARCH_TOOL_NAME,
 };
 use crate::assistants::AssistantHome;
 use crate::handoff::Ledger;
@@ -178,6 +178,8 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
 /// registered; `workspace_edit` is not. #12921: the own calendar and task
 /// tools are not, with no `[grants]` row (`write_grants_tests`).
 const ASK_NATIVE_TOOLS: &[&str] = &[
+    // #12945: the read-only `about_me`, registered inside the gate.
+    ABOUT_ME_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
