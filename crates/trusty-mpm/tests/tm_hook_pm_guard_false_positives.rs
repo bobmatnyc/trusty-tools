@@ -648,7 +648,9 @@ fn pm_guard_allows_a_quoted_literal_dest_quoted_heredoc_12361() {
     let json = "import json\njson.dump([{k:r[k] for k in r} for r in rows], open(out, \"w\"))";
     for prefix in ["S=\"/tmp/x\"; ", "S='/tmp/x'; ", "export S=\"/tmp/x\"\n"] {
         for body in [json, "print('hello')"] {
-            assert_allowed(&format!("{prefix}cat > \"$S/scan.py\" <<'EOF'\n{body}\nEOF"));
+            assert_allowed(&format!(
+                "{prefix}cat > \"$S/scan.py\" <<'EOF'\n{body}\nEOF"
+            ));
         }
     }
     for command in [

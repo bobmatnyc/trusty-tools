@@ -598,7 +598,10 @@ fn guard_12361_an_assigned_variable_dest_quoted_body_is_data() {
     }
     // #12361: quoted literal value resolves as the unquoted value
     let quoted = "S=\"/tmp/x\"\ncat > \"$S/x.py\" <<'EOF'\nx\nEOF";
-    assert!(body_written_to_a_file_or_variable_path(quoted), "grant: {quoted}");
+    assert!(
+        body_written_to_a_file_or_variable_path(quoted),
+        "grant: {quoted}"
+    );
     // Fail-closed: a prefix outside the grant keeps today's body scan.
     for prefix in [
         "S=$(pwd)\n",

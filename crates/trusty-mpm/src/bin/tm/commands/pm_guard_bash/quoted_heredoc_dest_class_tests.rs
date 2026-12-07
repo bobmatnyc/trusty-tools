@@ -534,9 +534,8 @@ fn guard_12361_quoted_literal_value_keeps_the_deny_bounds() {
 /// Test: itself.
 #[test]
 fn guard_12361_parser_no_grant_arms_are_refused() {
-    let json = |prefix: &str, op: &str| {
-        format!("{prefix}cat > \"$S/scan.py\" {op}\n{JSON_BODY}\nEOF")
-    };
+    let json =
+        |prefix: &str, op: &str| format!("{prefix}cat > \"$S/scan.py\" {op}\n{JSON_BODY}\nEOF");
     let m = "S=$(mktemp -d); ";
     // #12361: no grant; the hook verdict for a delimiter with trailing text is the heredoc delimiter parser's, not this change's
     let grant_only = [
