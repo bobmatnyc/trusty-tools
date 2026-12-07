@@ -86,7 +86,8 @@ An ask can call the read-only `service_directory` tool. It takes no arguments.
 For each local Trusty service it gives the id, the everyday names ("event
 service" is `trusty-events`), a one-line purpose, its health and what this
 assistant may do with it. The event bus's health is read in that call through
-`events.health`; the other services come second-hand from `console.fleet_status`.
+`events.health` (a version that is not a short plain token prints as
+`unreadable`); the other services come second-hand from `console.fleet_status`.
 Each failure is named: no socket, connect refused, peer hung up, directory mode,
 timeout, RPC error, or a reply that does not decode. The output says when the
 data directory is overridden, and names a socket only relative to the data

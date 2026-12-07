@@ -196,13 +196,45 @@ pub(crate) fn render(
     })
 }
 
+/// Printed in place of a peer `version` that is not a short plain token.
+pub(crate) const UNREADABLE_VERSION: &str = "unreadable";
+
+/// The longest peer `version` printed as is.
+const MAX_VERSION_CHARS: usize = 32;
+
+/// `version` when it is a short plain token, else [`UNREADABLE_VERSION`].
+///
+/// Why: the version is the one peer string printed; it must not carry text.
+/// What: 1 to [`MAX_VERSION_CHARS`] ASCII letters, digits, `.`, `-` or `+`.
+/// Test: `super::tests::service_directory_tests::a_hostile_version_is_replaced_by_a_fixed_word`.
+fn version_token(version: &str) -> &str {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+');
+    if !version.is_empty() && version.len() <= MAX_VERSION_CHARS && version.chars().all(plain) {
+        version
+    } else {
+        UNREADABLE_VERSION
+    }
+}
+
 /// The `health` part of the `trusty-events` row, read directly.
+///
+/// What: `up` only for an ok reply that names the event service; a reply
+/// naming another service is `wrong_service`, a non-ok one
+/// `reported_not_ok`. Neither echoes the peer's status or service text.
+/// Test: `super::tests::service_directory_tests::a_not_ok_reply_is_never_up`,
+/// `super::tests::service_directory_tests::an_ok_reply_from_another_service_is_never_up`.
 fn events_health(read: &Result<EventsHealth, ReadFailure>, at: &str) -> Value {
     let mut out = json!({ "source": METHOD_EVENTS_HEALTH, "read": "direct", "read_at": at });
     match read {
+        // #12453: only the event bus itself may report the event bus up.
+        Ok(h) if h.service != EVENTS_SERVICE => {
+            out["state"] = json!("wrong_service");
+            out["meaning"] = json!("the socket answered as a different service");
+        }
         Ok(h) if h.status == EVENTS_HEALTH_OK => {
             out["state"] = json!("up");
-            out["version"] = json!(h.version);
+            // #12453: a peer string is printed only as a short plain token.
+            out["version"] = json!(version_token(&h.version));
             out["uptime_secs"] = json!(h.uptime_secs);
         }
         Ok(_) => {
