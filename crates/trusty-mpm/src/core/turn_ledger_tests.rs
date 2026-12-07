@@ -1,0 +1,373 @@
+//! Unit tests for [`super`] — the per-turn ledger (#12897).
+
+use super::*;
+use crate::core::turn_ledger_read::{list_turns, render_turns};
+
+/// One assistant transcript line in Claude Code's shape.
+fn assistant(id: &str, stop: &str, input: u64, output: u64) -> String {
+    let stop = if stop == "null" {
+        "null".to_string()
+    } else {
+        format!("\"{stop}\"")
+    };
+    format!(
+        r#"{{"type":"assistant","isSidechain":false,"message":{{"id":"{id}","role":"assistant","stop_reason":{stop},"usage":{{"input_tokens":{input},"cache_creation_input_tokens":3,"cache_read_input_tokens":10,"output_tokens":{output}}}}}}}"#
+    )
+}
+
+const TOOL_RESULT: &str = r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"t-1","type":"tool_result","content":"ok"}]},"toolUseResult":{"stdout":"ok"}}"#;
+const META: &str =
+    r#"{"type":"user","isMeta":true,"message":{"role":"user","content":"Caveat: local commands"}}"#;
+const SHELL: &str =
+    r#"{"type":"user","message":{"role":"user","content":"<bash-stdout>done</bash-stdout>"}}"#;
+const PROMPT: &str =
+    r#"{"type":"user","message":{"role":"user","content":"please fix the build"}}"#;
+
+/// A Claude config dir holding a transcript; returns (config dir, transcript).
+fn config_with_transcript() -> (tempfile::TempDir, PathBuf) {
+    let cfg = tempfile::tempdir().expect("config dir");
+    let dir = cfg.path().join("projects").join("p");
+    std::fs::create_dir_all(&dir).expect("mkdir projects");
+    let path = dir.join("s1.jsonl");
+    std::fs::write(&path, "").expect("create transcript");
+    (cfg, path)
+}
+
+fn append(path: &Path, lines: &[&str]) {
+    use std::io::Write as _;
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .expect("open transcript");
+    for line in lines {
+        writeln!(f, "{line}").expect("append line");
+    }
+}
+
+/// Run one PM turn: prompt at the current transcript end, `lines`, then Stop.
+fn pm_turn(root: &Path, cfg: &Path, transcript: &Path, lines: &[&str]) -> TurnOutcome {
+    let raw = transcript.to_str().expect("utf-8 path");
+    let offset = prompt_offset(Some(cfg), Some(raw));
+    begin_turn(root, "s1", offset, Some("rv-T1w@1207".into())).expect("begin turn");
+    append(transcript, lines);
+    record_pm_stop(root, Some(cfg), "s1", Some(raw)).expect("a PM row")
+}
+
+/// Criterion 1: three tool calls, one row, output summed per message id.
+#[test]
+fn a_pm_turn_with_three_tool_calls_writes_one_row_summed_per_message() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, transcript) = config_with_transcript();
+    // An earlier turn the offset must exclude.
+    append(
+        &transcript,
+        &[PROMPT, assistant("m-0", "end_turn", 1, 1000).as_str()],
+    );
+    let (a1, a2, a3) = (
+        assistant("m-1", "tool_use", 2, 5),
+        assistant("m-2", "tool_use", 2, 7),
+        assistant("m-3", "tool_use", 2, 11),
+    );
+    let fin = assistant("m-4", "end_turn", 2, 13);
+    let lines: [&str; 12] = [
+        PROMPT,
+        &a1,
+        &a1,
+        TOOL_RESULT,
+        &a2,
+        &a2,
+        TOOL_RESULT,
+        &a3,
+        &a3,
+        &a3,
+        TOOL_RESULT,
+        &fin,
+    ];
+    let outcome = pm_turn(root.path(), cfg.path(), &transcript, &lines);
+    assert!(outcome.written(), "{outcome:?}");
+    let listing = list_turns(root.path(), None, 0);
+    assert_eq!(listing.rows.len(), 1, "{listing:?}");
+    let row = &listing.rows[0];
+    assert_eq!(
+        row.tokens.output_tokens,
+        5 + 7 + 11 + 13,
+        "per id, not per line"
+    );
+    assert_eq!(row.tokens.input_tokens, 8);
+    assert_eq!(row.tokens.cache_read_input_tokens, 40);
+    assert_eq!(row.turn, 1);
+    assert_eq!(row.kind, TurnKind::Pm);
+    assert_eq!(row.task.as_deref(), Some("rv-T1w@1207"));
+    assert!(!row.incomplete && !row.truncated && row.error.is_none());
+}
+
+/// Criterion 2: tool-result, meta and shell-output lines neither split the
+/// turn nor change its number.
+#[test]
+fn tool_result_meta_and_shell_lines_do_not_split_a_turn() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, transcript) = config_with_transcript();
+    let (a1, fin) = (
+        assistant("m-1", "tool_use", 1, 4),
+        assistant("m-2", "end_turn", 1, 6),
+    );
+    let outcome = pm_turn(
+        root.path(),
+        cfg.path(),
+        &transcript,
+        &[PROMPT, a1.as_str(), TOOL_RESULT, META, SHELL, fin.as_str()],
+    );
+    assert_eq!(outcome.record.turn, 1);
+    assert_eq!(outcome.record.tokens.output_tokens, 10);
+    let next = pm_turn(
+        root.path(),
+        cfg.path(),
+        &transcript,
+        &[PROMPT, fin.as_str()],
+    );
+    assert_eq!(
+        next.record.turn, 2,
+        "the meta and shell lines started no turn"
+    );
+    assert_eq!(list_turns(root.path(), Some("s1"), 0).rows.len(), 2);
+}
+
+/// A last assistant line that is not `end_turn` still writes, marked incomplete.
+#[test]
+fn an_unfinished_last_message_marks_the_row_incomplete() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, transcript) = config_with_transcript();
+    let a1 = assistant("m-1", "tool_use", 1, 4);
+    let outcome = pm_turn(root.path(), cfg.path(), &transcript, &[PROMPT, a1.as_str()]);
+    assert!(outcome.written());
+    assert!(outcome.record.incomplete);
+}
+
+/// Criteria 4 and the fail-open rule: an unwritable turns directory is
+/// reported as not written, and the call returns normally.
+#[test]
+fn an_unwritable_turns_dir_reports_the_row_as_not_written() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, transcript) = config_with_transcript();
+    std::fs::create_dir_all(root.path().join("usage")).expect("mkdir usage");
+    std::fs::write(turns_dir_in(root.path()), "not a directory").expect("blocker");
+    let fin = assistant("m-1", "end_turn", 1, 4);
+    let outcome = pm_turn(
+        root.path(),
+        cfg.path(),
+        &transcript,
+        &[PROMPT, fin.as_str()],
+    );
+    assert!(matches!(outcome.stored, Stored::Failed(_)), "{outcome:?}");
+    assert!(!outcome.written());
+}
+
+/// Criterion 5: a day at its cap returns day-full, the row is not written,
+/// and the reader flags the day undercounted.
+#[test]
+fn a_full_day_is_not_written_and_reads_as_undercounted() {
+    let root = tempfile::tempdir().expect("root");
+    let dir = turns_dir_in(root.path());
+    let mut row = TurnRecord::new("s1", 1, TurnKind::Pm);
+    row.ts = "2026-12-07T10:00:00Z".into();
+    assert_eq!(append_turn_bounded(&dir, &row, 10, 14), Stored::Written);
+    row.turn = 2;
+    assert_eq!(append_turn_bounded(&dir, &row, 10, 14), Stored::DayFull);
+    row.turn = 3;
+    assert_eq!(append_turn_bounded(&dir, &row, 10, 14), Stored::DayFull);
+    let listing = list_turns(root.path(), None, 0);
+    assert_eq!(listing.rows.len(), 1, "only the written row: {listing:?}");
+    assert_eq!(listing.undercounted_days, vec!["2026-12-07".to_string()]);
+    assert_eq!(
+        listing.skipped_lines, 0,
+        "the day_full sentinel is not malformed"
+    );
+    assert!(render_turns(&listing).contains("UNDERCOUNTED 2026-12-07"));
+}
+
+/// Criterion 6: a PM transcript outside the config dir is never read.
+#[test]
+fn a_pm_transcript_outside_the_config_dir_is_never_read() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, _) = config_with_transcript();
+    let elsewhere = tempfile::tempdir().expect("elsewhere");
+    let outside = elsewhere.path().join("s1.jsonl");
+    std::fs::write(
+        &outside,
+        format!("{}\n", assistant("m-1", "end_turn", 1, 99)),
+    )
+    .expect("w");
+    let raw = outside.to_str().expect("utf-8");
+    begin_turn(root.path(), "s1", 0, None).expect("begin");
+    let outcome = record_pm_stop(root.path(), Some(cfg.path()), "s1", Some(raw)).expect("row");
+    assert!(outcome.written());
+    assert_eq!(outcome.record.tokens, TurnTokens::default());
+    assert_eq!(
+        outcome.record.error.as_deref(),
+        Some(ERROR_TRANSCRIPT_REFUSED)
+    );
+}
+
+/// Criterion 6: an agent transcript outside the config dir is never read.
+#[test]
+fn an_agent_transcript_outside_the_config_dir_is_never_read() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, _) = config_with_transcript();
+    let elsewhere = tempfile::tempdir().expect("elsewhere");
+    let outside = elsewhere.path().join("agent-a1.jsonl");
+    std::fs::write(
+        &outside,
+        format!("{}\n", assistant("m-1", "end_turn", 1, 99)),
+    )
+    .expect("w");
+    begin_turn(root.path(), "s1", 0, None).expect("begin");
+    let raw = outside.to_str().expect("utf-8");
+    let outcome = record_agent_stop(
+        root.path(),
+        Some(cfg.path()),
+        "s1",
+        Some("a1"),
+        None,
+        Some(raw),
+    )
+    .expect("row");
+    assert!(outcome.written());
+    assert_eq!(outcome.record.tokens.output_tokens, 0);
+    assert_eq!(
+        outcome.record.error.as_deref(),
+        Some(ERROR_TRANSCRIPT_REFUSED)
+    );
+    assert_eq!(outcome.record.kind, TurnKind::Agent);
+    assert_eq!(
+        outcome.record.task, None,
+        "a missing binding is a null task"
+    );
+}
+
+/// Criterion 8: n then n + 1 in one session; a new session id starts at 1.
+#[test]
+fn two_prompts_number_n_and_n_plus_one_and_a_new_session_starts_at_one() {
+    let root = tempfile::tempdir().expect("root");
+    let first = begin_turn(root.path(), "s1", 0, None).expect("first");
+    let second = begin_turn(root.path(), "s1", 0, None).expect("second");
+    let other = begin_turn(root.path(), "s2", 0, None).expect("other");
+    assert_eq!((first.turn, second.turn, other.turn), (1, 2, 1));
+    assert_eq!(prompt_offset(None, Some("/nowhere/s1.jsonl")), 0);
+}
+
+/// Criterion 8: a failed state write is reported, and the Stop after it
+/// records turn 0 with an error rather than the previous number.
+#[test]
+fn a_failed_state_write_never_reuses_the_previous_number() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, transcript) = config_with_transcript();
+    let fin = assistant("m-1", "end_turn", 1, 4);
+    let first = pm_turn(
+        root.path(),
+        cfg.path(),
+        &transcript,
+        &[PROMPT, fin.as_str()],
+    );
+    assert_eq!(first.record.turn, 1);
+    // The write arm: a blocked state directory fails loudly.
+    let blocked = tempfile::tempdir().expect("blocked root");
+    std::fs::create_dir_all(blocked.path().join("usage")).expect("mkdir");
+    std::fs::write(blocked.path().join("usage").join(KIND_TURN_STATE), "x").expect("blocker");
+    assert!(begin_turn(blocked.path(), "s1", 0, None).is_err());
+    // What a failed write leaves: the consumed state of turn 1.
+    let fin2 = assistant("m-2", "end_turn", 1, 6);
+    append(&transcript, &[PROMPT, fin2.as_str()]);
+    let raw = transcript.to_str().expect("utf-8");
+    let second = record_pm_stop(root.path(), Some(cfg.path()), "s1", Some(raw)).expect("row");
+    assert_eq!(second.record.turn, 0, "never turn 1 again");
+    assert_eq!(second.record.error.as_deref(), Some(ERROR_NO_TURN_STATE));
+    assert_eq!(
+        second.record.tokens.output_tokens, 6,
+        "only the new stretch"
+    );
+    assert_eq!(second.record.task, None);
+}
+
+/// Criterion 9: a written record reads back equal, including a null task.
+#[test]
+fn a_record_round_trips_through_the_reader_with_a_null_task() {
+    let root = tempfile::tempdir().expect("root");
+    let mut pm = TurnRecord::new("s1", 4, TurnKind::Pm);
+    pm.tokens = TurnTokens {
+        input_tokens: 1,
+        cache_creation_input_tokens: 2,
+        cache_read_input_tokens: 3,
+        output_tokens: 4,
+    };
+    pm.incomplete = true;
+    let mut agent = TurnRecord::new("s1", 4, TurnKind::Agent);
+    agent.agent_id = Some("a1".into());
+    agent.task = Some("rv-T1w@1207".into());
+    agent.error = Some(ERROR_TRANSCRIPT_UNREADABLE.into());
+    let dir = turns_dir_in(root.path());
+    for row in [&pm, &agent] {
+        assert_eq!(
+            append_turn_bounded(&dir, row, TURNS_DAY_CAP_BYTES, TURNS_KEEP_DAYS),
+            Stored::Written
+        );
+    }
+    let text = std::fs::read_to_string(dir.join(format!("{}.jsonl", &pm.ts[..10]))).expect("r");
+    assert!(text.contains("\"task\":null"), "{text}");
+    let listing = list_turns(root.path(), Some("s1"), 0);
+    assert_eq!(listing.rows, vec![pm, agent]);
+    assert_eq!(
+        list_turns(root.path(), Some("s1"), 1).rows.len(),
+        1,
+        "limit"
+    );
+    assert!(
+        list_turns(root.path(), Some("s9"), 0).rows.is_empty(),
+        "session filter"
+    );
+}
+
+/// Criterion 10: a malformed line is skipped and the listing goes on.
+#[test]
+fn a_malformed_ledger_line_is_skipped_by_the_reader() {
+    let root = tempfile::tempdir().expect("root");
+    let dir = turns_dir_in(root.path());
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let mut row = TurnRecord::new("s1", 1, TurnKind::Pm);
+    row.ts = "2026-12-07T10:00:00Z".into();
+    let good = serde_json::to_string(&row).expect("json");
+    let body = format!("{good}\nnot json\n{{\"ts\":\"x\"}}\n{good}\n");
+    std::fs::write(dir.join("2026-12-07.jsonl"), body).expect("write");
+    let listing = list_turns(root.path(), None, 0);
+    assert_eq!(listing.rows.len(), 2);
+    assert_eq!(listing.skipped_lines, 2);
+    assert!(render_turns(&listing).contains("skipped 2 malformed line(s)"));
+}
+
+/// A turn larger than the cap is folded from its tail and marked truncated.
+#[test]
+fn a_turn_larger_than_the_cap_is_marked_truncated() {
+    let (_cfg, transcript) = config_with_transcript();
+    let (a1, a2) = (
+        assistant("m-1", "tool_use", 1, 4),
+        assistant("m-2", "end_turn", 1, 6),
+    );
+    append(&transcript, &[a1.as_str(), a2.as_str()]);
+    let whole = fold_turn_capped(&transcript, 0, u64::MAX, true).expect("fold");
+    assert!(!whole.truncated);
+    assert_eq!(whole.tokens.output_tokens, 10);
+    let cap = a2.len() as u64 + 10;
+    let tail = fold_turn_capped(&transcript, 0, cap, true).expect("fold");
+    assert!(tail.truncated);
+    assert_eq!(
+        tail.tokens.output_tokens, 6,
+        "only the whole line in the window"
+    );
+    let rewritten = fold_turn_capped(&transcript, u64::MAX, u64::MAX, true).expect("fold");
+    assert!(rewritten.truncated, "an offset past EOF");
+}
+
+#[test]
+fn a_stamp_yields_its_task_id() {
+    assert_eq!(task_from_stamp("Task: rv-T1w@1207"), "rv-T1w@1207");
+    assert_eq!(task_from_stamp("rv-T1w"), "rv-T1w");
+}
