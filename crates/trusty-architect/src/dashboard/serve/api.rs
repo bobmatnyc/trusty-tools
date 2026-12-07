@@ -30,7 +30,9 @@ fn s(v: &str) -> PyValue {
     PyValue::Str(v.to_owned())
 }
 
-fn open_store(opts: &ServeOptions) -> Result<PyStore, ServeError> {
+/// The server's document store for `opts`; reads open nothing for writing.
+// #12717: shared with `annotated::StoreSteps`, the production step reader.
+pub(super) fn open_store(opts: &ServeOptions) -> Result<PyStore, ServeError> {
     let o = Options {
         fmt: Some(opts.store_format.clone()),
         ..Options::default()
