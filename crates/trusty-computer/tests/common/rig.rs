@@ -10,7 +10,7 @@
 //! agent session that redeems its code and holds the lease.
 //! Test: `tests/broker_spike.rs`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -92,6 +92,10 @@ pub struct Rig {
 /// A window order the test sets; empty (nothing on screen) until set (#11756).
 pub struct FakeWindowLister {
     pub list: Mutex<Result<Vec<WindowRecord>, String>>,
+    /// #11813: answered, one per read, before `list`.
+    pub queued: Mutex<VecDeque<Result<Vec<WindowRecord>, String>>>,
+    /// #11813: pid -> executable path; an unlisted pid fails the lookup.
+    pub executables: Mutex<HashMap<u32, String>>,
     /// Reads answered so far.
     pub reads: AtomicU64,
 }
@@ -100,6 +104,8 @@ impl Default for FakeWindowLister {
     fn default() -> FakeWindowLister {
         FakeWindowLister {
             list: Mutex::new(Ok(Vec::new())),
+            queued: Mutex::new(VecDeque::new()),
+            executables: Mutex::new(HashMap::new()),
             reads: AtomicU64::new(0),
         }
     }
@@ -110,12 +116,37 @@ impl FakeWindowLister {
     pub fn set(&self, list: Result<Vec<WindowRecord>, String>) {
         *self.list.lock().expect("windows") = list;
     }
+
+    /// Answer the next read with `list`, before any queued earlier is used up.
+    pub fn queue(&self, list: Result<Vec<WindowRecord>, String>) {
+        self.queued.lock().expect("queued").push_back(list);
+    }
+
+    /// Report `path` as the executable of `pid`.
+    pub fn set_executable(&self, pid: u32, path: &str) {
+        self.executables
+            .lock()
+            .expect("executables")
+            .insert(pid, path.to_owned());
+    }
 }
 
 impl WindowLister for FakeWindowLister {
     fn on_screen(&self) -> Result<Vec<WindowRecord>, String> {
         self.reads.fetch_add(1, Ordering::SeqCst);
+        if let Some(next) = self.queued.lock().expect("queued").pop_front() {
+            return next;
+        }
         self.list.lock().expect("windows").clone()
+    }
+
+    fn executable(&self, pid: u32) -> Result<String, String> {
+        self.executables
+            .lock()
+            .expect("executables")
+            .get(&pid)
+            .cloned()
+            .ok_or_else(|| format!("pid {pid}: no executable"))
     }
 }
 

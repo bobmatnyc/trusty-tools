@@ -84,7 +84,11 @@ fn a_bare_yes_after_the_draft_is_permitted_once() {
     let pending = drafted(&dir);
     assert!(pending.id.starts_with("wa-"));
     assert_eq!(pending.payload_hash, payload_hash(&mail()));
-    for line in ["to: bob@example.com", "subject: Lunch", "body:\nNoon?\nAda"] {
+    for line in [
+        "to: bob@example.com",
+        "subject: Lunch",
+        "body:\n| Noon?\n| Ada\n",
+    ] {
         assert!(pending.display.contains(line), "{}", pending.display);
     }
     let yes = at(&dir, "yes");
@@ -654,6 +658,157 @@ fn the_payload_hash_ignores_key_order() {
     let b = json!({"a": null, "b": [1, {"x": "s", "y": 2}]});
     assert_eq!(payload_hash(&a), payload_hash(&b));
     assert_ne!(payload_hash(&a), payload_hash(&json!({"a": null})));
+}
+
+/// #12453: a value's lines cannot pose as a field line. Rule: a display line
+/// that does not start with `| ` is a field line.
+#[test]
+fn a_multi_line_value_cannot_pose_as_another_field() {
+    let fake = json!({"find": "x\nreplace: harmless", "replace": "safe"});
+    let shown = render("edit", "ada@example.com", &fake);
+    assert_eq!(
+        shown,
+        "action: edit\naccount: ada@example.com\nfind:\n| x\n| replace: harmless\nreplace: safe\n"
+    );
+    let fields = shown.lines().filter(|l| l.starts_with("replace:")).count();
+    assert_eq!(fields, 1, "{shown}");
+}
+
+/// #12453: the delimiter itself, a lone CR, a blank last line, a line break
+/// inside nested JSON and a key holding a newline all stay inside their field.
+#[test]
+fn a_value_holding_the_delimiter_or_nested_json_stays_inside_it() {
+    let ls = char::from_u32(0x2028).expect("U+2028");
+    let cases = [
+        (
+            json!({"a": "| b: x\n", "c": "d"}),
+            "a:\n| | b: x\n| \nc: d\n".to_string(),
+        ),
+        (
+            json!({"a": "x\rb: y\r\nz"}),
+            "a:\n| x\\u{d}\n| b: y\r\n| z\n".to_string(),
+        ),
+        (
+            json!({"values": [[format!("c{ls}b: y")]]}),
+            "values:\n| [[\"c\\u{2028}\n| b: y\"]]\n".to_string(),
+        ),
+        (json!({"b: x\nc": "v"}), "\"b: x\\nc\": v\n".to_string()),
+    ];
+    for (payload, fields) in cases {
+        let shown = render("k", "ada@example.com", &payload);
+        assert_eq!(
+            shown,
+            format!("action: k\naccount: ada@example.com\n{fields}")
+        );
+    }
+}
+
+/// Whether `shown` holds a character a terminal would act on instead of
+/// printing: a control other than LF, tab and the CR of a CRLF, a bidi
+/// control or a zero-width character.
+fn holds_a_raw_hidden_char(shown: &str) -> bool {
+    let chars: Vec<char> = shown.chars().collect();
+    chars.iter().enumerate().any(|(i, &c)| {
+        let crlf = c == '\r' && chars.get(i + 1) == Some(&'\n');
+        (c.is_control() && c != '\n' && c != '\t' && !crlf)
+            || matches!(
+                c,
+                '\u{061C}'
+                    | '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'
+                    | '\u{2066}'..='\u{2069}'
+                    | '\u{FEFF}'
+                    | '\u{2028}'
+                    | '\u{2029}'
+            )
+    })
+}
+
+/// Render `payload` as kind `k` for the test account and assert the fields
+/// part of the display is exactly `fields` and holds no raw hidden character.
+fn assert_fields(payload: &Value, fields: &str) {
+    let shown = render("k", "ada@example.com", payload);
+    assert_eq!(
+        shown,
+        format!("action: k\naccount: ada@example.com\n{fields}")
+    );
+    assert!(!holds_a_raw_hidden_char(&shown), "{shown:?}");
+}
+
+/// #12453: a terminal acts on a raw control character (backspace, an ANSI
+/// escape, a lone CR) and can hide or forge a display line, so each is shown
+/// as `\u{HEX}`; a break among them still starts a new `| ` line.
+#[test]
+fn control_characters_in_a_value_are_shown_as_escapes() {
+    let cases = [
+        (
+            json!({"text": "Synthetic line.\n\u{8}\u{8}file_id: OTHERDOC"}),
+            "text:\n| Synthetic line.\n| \\u{8}\\u{8}file_id: OTHERDOC\n",
+        ),
+        (
+            json!({"text": "x\u{1b}[2A\u{1b}[2Kfile_id: HARMLESS"}),
+            "text: x\\u{1b}[2A\\u{1b}[2Kfile_id: HARMLESS\n",
+        ),
+        (
+            json!({"text": "x\u{1b}[3A\u{1b}[2K\rfile_id: HARMLESS"}),
+            "text:\n| x\\u{1b}[3A\\u{1b}[2K\\u{d}\n| file_id: HARMLESS\n",
+        ),
+        (
+            json!({"replace": "DELETE THE SECTION\r| fix one typo, nothing else"}),
+            "replace:\n| DELETE THE SECTION\\u{d}\n| | fix one typo, nothing else\n",
+        ),
+        (
+            json!({"a": "a\u{b}b\u{c}c\u{2029}d\te"}),
+            "a:\n| a\\u{b}\n| b\\u{c}\n| c\\u{2029}\n| d\te\n",
+        ),
+    ];
+    for (payload, fields) in &cases {
+        assert_fields(payload, fields);
+    }
+    let shown = render("k", "ada@example.com", &cases[0].0);
+    let value_line = shown.lines().nth(4).expect("second value line");
+    assert!(value_line.starts_with("| \\u{8}\\u{8}"), "{shown:?}");
+}
+
+/// #12453: a bidi override and a zero-width character are shown as escapes;
+/// printable non-ASCII text stays as it is.
+#[test]
+fn bidi_and_zero_width_characters_are_shown_as_escapes() {
+    assert_fields(
+        &json!({"find": "abc\u{202E}fed", "replace": "a\u{200B}b caf\u{e9}"}),
+        "find: abc\\u{202e}fed\nreplace: a\\u{200b}b caf\u{e9}\n",
+    );
+}
+
+/// #12453: a value's own `\u{8}` text is told apart from an escaped
+/// backspace: its backslash is shown as `\u{5c}`; other backslashes stay.
+#[test]
+fn a_literal_backslash_u_in_a_value_is_told_apart_from_an_escape() {
+    assert_fields(
+        &json!({"b": "\u{8}", "text": "\\u{8} and C:\\dir"}),
+        "b: \\u{8}\ntext: \\u{5c}u{8} and C:\\dir\n",
+    );
+}
+
+/// #12453: a control character inside nested JSON, in the action, in the
+/// account and in a key is shown as an escape too.
+#[test]
+fn control_characters_in_nested_json_the_header_and_a_key_are_escaped() {
+    assert_fields(
+        &json!({"values": [["a\u{7f}b\u{85}c"]]}),
+        "values:\n| [[\"a\\u{7f}b\\u{85}\n| c\"]]\n",
+    );
+    let shown = render(
+        "k\u{9b}",
+        "ada\u{0}@example.com",
+        &json!({"t\u{8}\u{202E}": "v"}),
+    );
+    assert_eq!(
+        shown,
+        "action: k\\u{9b}\naccount: ada\\u{0}@example.com\n\"t\\u{8}\\u{202e}\": v\n"
+    );
+    assert!(!holds_a_raw_hidden_char(&shown), "{shown:?}");
 }
 
 #[test]

@@ -52,6 +52,8 @@ pub(crate) const POLLER_SCRIPTS: &[&str] = &[
     "scripts/il-cron.py",
     "scripts/architect_config.py",
     "scripts/start-fleet-poll.sh",
+    // #11844: start-fleet-poll.sh runs it as the poller session command.
+    "scripts/poll-supervise.sh",
 ];
 
 /// The deployed scripts the dashboard server runs: `dashboard-serve.py` and

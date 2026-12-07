@@ -6,9 +6,13 @@ What: the tutorial fence parser (parse_blocks, which rejects a fence it cannot
   classify), secret redaction (secret_values, redact) and the redact-then-
   truncate step output reader (step_output), the --keep scrub of the
   runner's files (scrub_runner), the macOS sandbox profile (PROFILE), the
+  session prelude (PRELUDE), the --set-env parser (parse_set_env), the
   env-dump reader, the host
-  snapshot and diff used by the macOS host check, the OS label and the lsof
-  check for processes still holding files under the root (root_holders).
+  snapshot and diff used by the macOS host check, the OS label, the lsof
+  check for processes still holding files under the root (root_holders) and
+  the daemon socket-path budget for the sandbox HOME (socket_budget_error) and
+  the 0700, own-user check of the sandbox parent (private_dir), and the refusal
+  of a --pass-env/--set-env NAME the sandbox sets itself (managed_clash).
 Test: scripts/tutorial_sandbox_selftest.sh
 """
 
@@ -18,12 +22,33 @@ import glob
 import os
 import platform as pyplatform
 import re
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 SECRET_NAME = re.compile(r"TOKEN|SECRET|KEY|PASSWORD", re.IGNORECASE)
 MIN_SECRET_LEN = 4
+
+# The session prelude. __ts_step sources one step file under set -e: a failing
+# command ends the shell with its status, which the runner reads as the step's
+# exit code. A step that turns set -e off still reports its last status.
+PRELUDE = """__ts_envdump() {
+  local n
+  for n in $(compgen -e); do printf '%s=%s\\0' "$n" "${!n}"; done > "$1"
+}
+__ts_step() {
+  set -e
+  . "$1" >"$2" 2>&1 </dev/null
+  __ts_rc=$?
+  set +e
+  __ts_envdump "$3"
+  printf '__TS_DONE__ %s\\n' "$__ts_rc"
+}
+trap '__ts_envdump "RUNNER/env-exit"' EXIT
+printf '__TS_DONE__ 0\\n'
+"""
+
 # CommonMark: an opening fence is indented 0-3 spaces; 4+ is an indented code
 # block at the margin, but a fence inside a list item (rendered as code).
 FENCE_OPEN = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
@@ -228,6 +253,84 @@ def diff_snapshots(before: dict, after: dict) -> list[str]:
     return sorted(changes, key=lambda c: c[2:])
 
 
+# sockaddr_un.sun_path bytes, NUL included (trusty-common uds::sun_path_capacity).
+SUN_PATH = {"mac": 104, "linux": 108}
+SOCKET_MARGIN = 8
+# The data dir under HOME (dirs::data_dir; the session sets XDG_DATA_HOME on Linux).
+DATA_DIR = {"mac": "Library/Application Support", "linux": ".local/share"}
+# Daemons that bind trusty_common::daemon_socket_path: <data>/<app>/<app>.sock.
+SOCKET_APPS = ("trusty-analyze", "trusty-console", "trusty-events", "trusty-memory",
+               "trusty-search", "trusty-mpm")
+# Sockets at a fixed place under HOME (trusty-secrets SOCKET_SUBPATH, trusty-browser state).
+# HOME-relative names, joined to the sandbox HOME only to measure socket-path length.
+HOME_SOCKETS = (".trusty-tools/trusty-secrets/secrets.sock",  # path-literal: allow (length only)
+                ".trusty/browser/enrollment.sock")
+
+
+def longest_socket(home: str, platform: str) -> str:
+    """The longest known daemon socket path under `home`; the first listed wins a tie."""
+    data = f"{home}/{DATA_DIR[platform]}"
+    paths = [f"{data}/{a}/{a}.sock" for a in SOCKET_APPS] + [f"{home}/{p}" for p in HOME_SOCKETS]
+    return max(paths, key=lambda p: len(os.fsencode(p)))
+
+
+def socket_budget_error(home: str, platform: str) -> str | None:
+    """None when every known socket under `home` fits sun_path with SOCKET_MARGIN to spare.
+
+    Else one line naming the longest socket path, its byte count and the budget:
+    sun_path less the NUL less the margin (95 bytes on macOS, 99 on Linux).
+    """
+    path = longest_socket(home, platform)
+    size, cap = len(os.fsencode(path)), SUN_PATH[platform]
+    budget = cap - 1 - SOCKET_MARGIN
+    if size <= budget:
+        return None
+    label = "macOS" if platform == "mac" else "Linux"
+    return (f"sandbox HOME is too long for a daemon socket: {path} is {size} bytes, over the "
+            f"{budget}-byte budget ({cap}-byte {label} sun_path, less the NUL and an "
+            f"{SOCKET_MARGIN}-byte margin)")
+
+
+def private_dir(path: Path) -> str | None:
+    """Make `path` a 0700 directory this user owns; else one line saying why not.
+
+    On macOS the parent is /Users/Shared/.tsb, in a folder every local user
+    can write. lstat, not stat: a symlink planted there is refused, never followed.
+    """
+    try:
+        path.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        return f"cannot create the sandbox parent {path}: {exc}"
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISDIR(st.st_mode):
+            return f"the sandbox parent {path} is not a directory (a symlink or file); remove it"
+        if st.st_uid != os.getuid():
+            return (f"the sandbox parent {path} is owned by uid {st.st_uid}, not this user "
+                    f"(uid {os.getuid()}); another user's folder is never used")
+        os.chmod(path, 0o700)
+    except OSError as exc:
+        return f"cannot use the sandbox parent {path}: {exc}"
+    return None
+
+
+def managed_clash(managed: dict[str, str], pass_env: list[str],
+                  settings: dict[str, str]) -> str | None:
+    """None, or one line naming each --pass-env/--set-env NAME already in `managed`.
+
+    `managed` is the environment the sandbox built for itself, so the refused set
+    follows populate() and cannot drift: an override would move HOME off the
+    checked socket budget or hide tmux servers from teardown.
+    """
+    clash = sorted((set(pass_env) | set(settings)) & set(managed))
+    if not clash:
+        return None
+    return (f"--pass-env/--set-env {', '.join(clash)}: the sandbox sets "
+            f"{'this' if len(clash) == 1 else 'these'} itself; it cannot be overridden")
+
+
 def os_label(platform: str) -> str:
     """`macOS 26.6.2 arm64` or `Ubuntu 24.04 x86_64`."""
     arch = pyplatform.machine()
@@ -263,3 +366,21 @@ def root_holders(root: Path) -> tuple[set[int], str | None]:
     if r.returncode not in (0, 1) or errors:
         return pids, f"lsof exited {r.returncode}: {'; '.join(errors)[:300]}"
     return pids, None
+
+
+def parse_set_env(items: list[str], pass_env: list[str]) -> dict[str, str]:
+    """Return the --set-env NAME=VALUE items as a dict, or raise ValueError on the first bad one."""
+    settings: dict[str, str] = {}
+    for arg in items:
+        name, eq, value = arg.partition("=")
+        if not eq or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError(f"--set-env {arg!r}: expected NAME=VALUE with a valid NAME")
+        if name in pass_env:
+            raise ValueError(f"--set-env {name}: also named by --pass-env; use one or the other")
+        if SECRET_NAME.search(name):
+            raise ValueError(f"--set-env {name}: a secret-shaped name (TOKEN|SECRET|KEY|PASSWORD) "
+                             "is never echoed or redacted here; pass it with --pass-env")
+        if "\0" in value:
+            raise ValueError(f"--set-env {name}: a value cannot hold a NUL byte")
+        settings[name] = value
+    return settings

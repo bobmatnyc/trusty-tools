@@ -16,6 +16,13 @@
 //! yes ([`super::owner_turns::is_yes`]); it consumes that permission once and
 //! fails closed on every other path.
 //!
+//! Display rule: a display line that starts with `| ` is a line of the value
+//! of the nearest field line above it; every other line is a field line.
+//! Escape rule: a control (other than LF, tab and the CR of a CRLF), bidi or
+//! zero-width character is shown as `\u{HEX}`, a line break among them then
+//! ending the line; a value's own backslash before `u{` is shown as `\u{5c}`,
+//! so every `\u{` outside a quoted key is an escape.
+//!
 //! Caller pattern (with `crate::ask::bound_account::forced_account`):
 //! 1. `let account = forced_account(binding, assistant, provider)?;` — never
 //!    an account from the model's arguments.
@@ -241,20 +248,128 @@ fn write_canonical(value: &Value, out: &mut String) {
     }
 }
 
-/// The owner-facing text: kind, account, then each payload field.
-fn render(kind: &str, account: &str, payload: &Value) -> String {
-    let mut out = format!("action: {kind}\naccount: {account}\n");
-    match payload {
-        Value::Object(map) => {
-            for (key, value) in map {
-                match value {
-                    Value::String(s) if s.contains('\n') => out.push_str(&format!("{key}:\n{s}\n")),
-                    Value::String(s) => out.push_str(&format!("{key}: {s}\n")),
-                    other => out.push_str(&format!("{key}: {other}\n")),
+/// Prefix of every display line that carries part of a multi-line value.
+const VALUE_LINE: &str = "| ";
+
+/// Whether `c` can end a line where the owner reads the display.
+fn is_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// Whether `c` is shown as an escape: a control character (tab and LF are
+/// handled by the caller), a line or paragraph separator, a bidi control or a
+/// zero-width character, each of which a terminal can act on unseen.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061C}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+                | '\u{2028}'
+                | '\u{2029}'
+        )
+}
+
+/// Append `c`, which `rest` follows, under the escape rule in the module doc.
+fn push_char(out: &mut String, c: char, rest: &str) {
+    if c == '\\' && rest.starts_with("u{") {
+        out.push_str("\\u{5c}");
+    } else if c != '\t' && c != '\n' && is_hidden(c) {
+        out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
+    } else {
+        out.push(c);
+    }
+}
+
+/// Append one field: `key: text` on one line, or, when `text` holds a line
+/// break, `key:` and then each line of `text` behind [`VALUE_LINE`]. Every
+/// character of `text` is kept in order, hidden ones as escapes; a key other
+/// than `[A-Za-z0-9_.-]+` is shown in Rust string-literal form.
+fn push_field(out: &mut String, key: &str, text: &str) {
+    let plain = !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if plain {
+        out.push_str(key);
+    } else {
+        // #12453: Debug quoting may leave a bidi or zero-width character raw.
+        for c in format!("{key:?}").chars() {
+            push_char(out, c, "");
+        }
+    }
+    if !text.contains(is_break) {
+        out.push_str(": ");
+        for (i, c) in text.char_indices() {
+            push_char(out, c, &text[i + c.len_utf8()..]);
+        }
+        out.push('\n');
+        return;
+    }
+    out.push_str(":\n");
+    out.push_str(VALUE_LINE);
+    for (i, c) in text.char_indices() {
+        let rest = &text[i + c.len_utf8()..];
+        match c {
+            '\n' => {
+                out.push('\n');
+                out.push_str(VALUE_LINE);
+            }
+            // A CR directly before an LF ends no line of its own.
+            '\r' if rest.starts_with('\n') => out.push('\r'),
+            _ => {
+                // #12453: any other break is escaped, then ends the line with LF.
+                push_char(out, c, rest);
+                if is_break(c) {
+                    out.push('\n');
+                    out.push_str(VALUE_LINE);
                 }
             }
         }
-        other => out.push_str(&format!("payload: {other}\n")),
+    }
+    out.push('\n');
+}
+
+/// Payload fields rendered first, in this order, before every other field.
+const HEADER_FIELDS: [&str; 4] = ["to", "cc", "bcc", "subject"];
+
+/// The owner-facing text: kind, account, then each payload field, the
+/// [`HEADER_FIELDS`] first so no body line sits above the recipients, under
+/// the display rule in the module doc.
+/// Rendering only: the hash is of the payload, never of this text.
+/// Test: `tests::a_multi_line_value_cannot_pose_as_another_field`,
+/// `tests::a_value_holding_the_delimiter_or_nested_json_stays_inside_it`,
+/// `tests::control_characters_in_a_value_are_shown_as_escapes`,
+/// `tests::bidi_and_zero_width_characters_are_shown_as_escapes`,
+/// `tests::a_literal_backslash_u_in_a_value_is_told_apart_from_an_escape`,
+/// `tests::control_characters_in_nested_json_the_header_and_a_key_are_escaped`,
+/// `super::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
+fn render(kind: &str, account: &str, payload: &Value) -> String {
+    // #12453: a value's lines are prefixed so none can read as a field line.
+    let mut out = String::new();
+    push_field(&mut out, "action", kind);
+    push_field(&mut out, "account", account);
+    match payload {
+        Value::Object(map) => {
+            // See #12453: recipients and subject above the body.
+            let rank = |key: &str| HEADER_FIELDS.iter().position(|h| *h == key);
+            let mut fields: Vec<(&String, &Value)> = map.iter().collect();
+            fields.sort_by_key(|(key, _)| rank(key).unwrap_or(HEADER_FIELDS.len()));
+            for (key, value) in fields {
+                match value {
+                    Value::String(s) => push_field(&mut out, key, s),
+                    other => push_field(&mut out, key, &other.to_string()),
+                }
+            }
+        }
+        other => push_field(&mut out, "payload", &other.to_string()),
     }
     out
 }
@@ -405,6 +520,68 @@ pub fn propose(
         payload_hash,
         display,
     })
+}
+
+/// The open action proposed in `turn`: the one a yes as the thread's next
+/// owner turn would grant, with the display the store holds.
+///
+/// Why: the owner must read the stored action, not the model's retelling.
+/// What: `None` when the store file does not exist (nothing is created).
+/// Otherwise, under the store lock, the not voided, not consumed proposal of
+/// `instance` and `turn`'s thread whose owner-turn position is the thread's
+/// position now. A newer proposal voids the older ones, so there is at most
+/// one. Errors as [`propose`] reports them.
+/// Test: `super::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
+pub fn pending_in_turn(
+    home: &Path,
+    instance: &str,
+    turn: &AskTurn,
+) -> Result<Option<PendingAction>, ApprovalError> {
+    // See #12453: a metadata error is an error, never "no pending action".
+    let exists = store_path(home)
+        .try_exists()
+        .map_err(|e| ApprovalError::Store {
+            reason: e.to_string(),
+        })?;
+    if !exists {
+        return Ok(None);
+    }
+    let log = open_store(home).map_err(|reason| ApprovalError::Store { reason })?;
+    let turns =
+        owner_turns(home, instance, turn).map_err(|reason| ApprovalError::Thread { reason })?;
+    let (count, anchor) = position(&turns);
+    let entries = fold(log.records());
+    Ok(entries
+        .into_iter()
+        .find(|(_, e)| {
+            !e.voided
+                && !e.consumed
+                && e.instance == instance
+                && e.thread_id == turn.thread_id()
+                && e.owner_turns == count
+                && e.anchor_sha256 == anchor
+        })
+        .map(|(id, e)| PendingAction {
+            id,
+            kind: e.kind,
+            payload_hash: e.payload_sha256,
+            display: e.display,
+        }))
+}
+
+/// The engine's pending-action block: a constant header naming the id, then
+/// `action.display` verbatim inside a code fence longer than any backtick
+/// run in it, so markdown renders it literally.
+/// Test: `super::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
+pub fn pending_block(action: &PendingAction) -> String {
+    let display = &action.display;
+    let longest = display.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    let newline = if display.ends_with('\n') { "" } else { "\n" };
+    format!(
+        "Pending action {id} (reply yes to approve):\n{fence}\n{display}{newline}{fence}",
+        id = action.id
+    )
 }
 
 /// Whether the owner permitted write action `id` of `kind` with exactly

@@ -1,10 +1,12 @@
-//! The ask engine's tool registry: read-only MCP tools, `okg_search` and
-//! `propose_handoff` (#11650, #12453).
+//! The ask engine's tool registry: read-only MCP tools, `okg_search`,
+//! `propose_handoff` and `send_email` (#11650, #12453).
 //!
 //! Why: slice 3 exposes only the read-only part of the MCP catalog. #12453:
 //! the one exception is `propose_handoff`, which writes a pending proposal to
 //! the instance's approvals ledger and dispatches nothing; `ta approve` is
-//! the owner's step. No MCP write or send tool is registered. The catalog carries no read/write
+//! the owner's step. `send_email` sends mail only after the owner's typed
+//! yes to that exact draft ([`super::mail`]); it calls gworkspace `compose_email` from a
+//! private registry. No MCP write or send tool is registered. The catalog carries no read/write
 //! marker (`trusty_common::stdio_mcp_client::McpTool` keeps only name,
 //! description and input schema), so the rule is an explicit allowlist of
 //! known read-only tools. Anything not on it is excluded, including every tool
@@ -13,7 +15,7 @@
 //! [`classify`] splits loaded tool names into kept and [`Exclusion`]s;
 //! [`build_registry`] registers the loaded set into a scratch registry, keeps
 //! only the allowlisted tools, and adds [`OkgSearchTool`],
-//! [`ProposeHandoffTool`] and the read-only [`WebSearchTool`] (#12453). No trusty-code coding tool (bash, file edit,
+//! [`ProposeHandoffTool`], [`SendEmailTool`] and the read-only [`WebSearchTool`] (#12453). No trusty-code coding tool (bash, file edit,
 //! delegate, finish) is ever registered.
 //! Test: `super::tests::tools_tests` — the whole module.
 
@@ -22,6 +24,7 @@ use std::sync::Arc;
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
 
+use super::mail::{GworkspaceSender, SendEmailTool};
 use super::okg_search::OkgSearchTool;
 use super::propose_handoff::ProposeHandoffTool;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
@@ -258,7 +261,8 @@ pub fn classify(loaded: &[String]) -> (Vec<String>, Vec<Exclusion>) {
 
 /// The registry one ask runs with, and what was left out.
 pub struct AskTools {
-    /// Allowlisted MCP tools, `okg_search`, `propose_handoff` and `web_search`.
+    /// Allowlisted MCP tools, `okg_search`, `propose_handoff`, `send_email`
+    /// and `web_search`.
     pub registry: ToolRegistry,
     /// Loaded MCP tools that were not registered.
     pub excluded: Vec<Exclusion>,
@@ -273,6 +277,8 @@ pub struct AskTools {
 /// with [`ToolRegistry::gated`], then registers [`OkgSearchTool`] rooted at
 /// the home's OKG, [`ProposeHandoffTool`] bound to the home and
 /// [`WebSearchTool`] (#12453).
+/// #12453: [`SendEmailTool`] sends through the scratch registry's gworkspace
+/// `compose_email`, which stays out of the returned registry.
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
 /// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`.
 pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
@@ -284,6 +290,9 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
     registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
     registry.register(Arc::new(WebSearchTool::live()));
+    // #12453: no account binding yet (M25 supplies it), so a send fails closed.
+    let sender = Arc::new(GworkspaceSender::from_loaded(&scratch));
+    registry.register(Arc::new(SendEmailTool::new(home.clone(), None, sender)));
     AskTools {
         registry,
         excluded,

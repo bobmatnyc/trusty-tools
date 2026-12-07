@@ -42,14 +42,30 @@
 #     keychain-denied      `security list-keychains` and find-generic-password
 #                          cannot reach securityd; launchctl cannot run; the
 #                          sandbox denies job-creation
-#     root-not-ephemeral   the root is under ~/.tutorial-sandbox, outside
-#                          every temp root tm calls ephemeral
+#     root-not-ephemeral   tm's is_ephemeral_build_path rule, read from
+#                          bin_resolve.rs, does not flag a tm under the root
+#     root-under-users-shared  the mac-mode root is /Users/Shared/.tsb/t.XXXXXXXX
+#                          and .tsb is a 0700 directory this user owns
+#     sandbox-parent-private  a symlinked or foreign-owned parent is refused
+#     long-home-runs       a /Users/<30-char name> home still runs: the root
+#                          does not sit under the user's home on macOS
+#     home-fits-socket-limit  the trusty-analyze socket path under the run's
+#                          HOME is at most 95 bytes (104 less NUL and margin)
+#     long-root-refused    a root too long for that socket exits 2 with one
+#                          message naming the path and byte counts; no step runs
 #     startup-cleanup      a session that fails to start leaves no root
 #     lsof-fails-closed    a missing or hanging lsof fails the run
 #     host-change-detected snapshot/diff flags an added and a changed path
+#     set-env-*            --set-env TRUSTY_YES=1 reaches the step, is listed in
+#                          the transcript and is not redacted
 #     refuse-*             linux mode outside a container, an unset or short
-#                          --pass-env
-#   On a host other than macOS only the plan and host-change cases run.
+#                          --pass-env, a --set-env that conflicts with --pass-env,
+#                          names a secret, or is malformed, and a --set-env or
+#                          --pass-env NAME the sandbox sets itself (one line, exit 2)
+#     socket-budget-paths  the HOME that overflowed sun_path on Linux is refused;
+#                          ~/.tsb/t.XXXXXXXX/h (Linux) and /Users/Shared/.tsb/t.XXXXXXXX/h
+#                          (macOS, 94-byte socket path) fit
+#   On a host other than macOS only the plan, host-change and socket-budget cases run.
 # Usage: ./scripts/tutorial_sandbox_selftest.sh
 # Exit: 0 when every case matches; 1 otherwise, printing each mismatch.
 # Test: this IS the test.
@@ -90,11 +106,10 @@ tjv() {
   python3 -c 'import json,sys; t=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$1" "$2"
 }
 rc() { cat "$WORK/$1.rc"; }
-# The parent of every sandbox root: the password-database home, physical path.
-SBPARENT="$(python3 -c 'import os,pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))')/.tutorial-sandbox"
-
-# The home itself: a transcript records host paths as ~/..., never this.
-REALHOME="${SBPARENT%/.tutorial-sandbox}"
+# The password-database home, physical path: a transcript records host paths as ~/..., never this.
+REALHOME="$(python3 -c 'import os,pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))')"
+# The parent of every mac-mode sandbox root (/Users/Shared/.tsb; ~/.tsb on Linux).
+SBPARENT=/Users/Shared/.tsb
 
 mkdir -p "$WORK/watched"
 
@@ -128,6 +143,56 @@ PY
 HC_RC=$?
 if [ "$HC_RC" -eq 0 ]; then ok host-change-detected; else bad host-change-detected "$WORK/hc.out"; fi
 
+# ------------------------------------------------------------------ socket budget (any host)
+# The old layout, which overflowed sun_path in a Linux container, is refused
+# (shown for a placeholder /home/user); ~/.tsb/t.XXXXXXXX/h fits there, and
+# /Users/Shared/.tsb/t.XXXXXXXX/h gives a 94-byte macOS socket path whatever
+# the user's home.
+python3 -c '
+import sys; sys.path.insert(0, sys.argv[1]); import tutorial_steps as s
+old = s.socket_budget_error("/home/user/.tutorial-sandbox/tutorial-sandbox.abcdefgh/home", "linux")
+print(old)
+assert old and "trusty-analyze.sock is 107 bytes, over the 99-byte budget" in old, old
+mac_home = "/Users/Shared/.tsb/t.abcdefgh/h"
+for home, plat in (("/home/user/.tsb/t.abcdefgh/h", "linux"), (mac_home, "mac")):
+    assert s.socket_budget_error(home, plat) is None, (home, plat)
+mac = s.longest_socket(mac_home, "mac")
+assert len(mac) == 94, (mac, len(mac))
+' "$REPO_ROOT/scripts/lib" >"$WORK/budget.out" 2>&1
+if [ $? -eq 0 ]; then ok socket-budget-paths; else bad socket-budget-paths "$WORK/budget.out"; fi
+
+# ------------------------------------------------------------------ sandbox parent (any host)
+# The parent must be a real directory this user owns; it is left 0700.
+# A symlink is refused, never followed; a root-owned temp dir stands in for a
+# folder another user owns (skipped when the selftest runs as root).
+ln -s "$WORK/watched" "$WORK/parent-link"
+mkdir -m 0755 "$WORK/parent-own"
+python3 -c '
+import os, sys; sys.path.insert(0, sys.argv[1]); import tutorial_steps as s
+from pathlib import Path
+work = Path(sys.argv[2])
+link = s.private_dir(work / "parent-link")
+print(link)
+assert link and "is not a directory" in link, link
+assert s.private_dir(work / "parent-own") is None and (work / "parent-own").stat().st_mode & 0o777 == 0o700
+assert s.private_dir(work / "parent-new") is None and (work / "parent-new").stat().st_mode & 0o777 == 0o700
+real_lstat = os.lstat
+def denied(p):
+    raise PermissionError(13, "Permission denied", str(p))
+os.lstat = denied
+try:
+    failed = s.private_dir(work / "parent-own")
+finally:
+    os.lstat = real_lstat
+print(failed)
+assert failed and failed.startswith("cannot use the sandbox parent") and "\n" not in failed, failed
+if os.getuid() != 0:
+    other = s.private_dir(Path(os.path.realpath("/tmp")))
+    print(other)
+    assert other and "is owned by uid 0, not this user" in other, other
+' "$REPO_ROOT/scripts/lib" "$WORK" >"$WORK/parent.out" 2>&1
+if [ $? -eq 0 ]; then ok sandbox-parent-private; else bad sandbox-parent-private "$WORK/parent.out"; fi
+
 if [ "$(uname -s)" != Darwin ]; then
   echo "  skip mac-mode cases: not macOS"
   echo "tutorial_sandbox_selftest: ${CASES} cases, ${FAILURES} failures"
@@ -159,22 +224,40 @@ if grep -Eq '^Checked on tm n/a, macOS [0-9.]+ (arm64|x86_64)$' "$WORK/pass.stdo
 else
   bad summary-line "$WORK/pass.stdout"
 fi
-if ! grep -qF "$REALHOME" "$T" && tj "$T" 't["root"].startswith("~/.tutorial-sandbox/")'; then
+if ! grep -qF "$REALHOME" "$T" && tj "$T" 't["root"].startswith("/Users/Shared/.tsb/t.")'; then
   ok transcript-no-home-path
 else
-  bad "transcript-no-home-path: $REALHOME found, or root not ~/-relative" "$T"
+  bad "transcript-no-home-path: $REALHOME found, or root not under /Users/Shared/.tsb" "$T"
 fi
 ROOT="$(tjv "$T" 't["root"]')"
 ROOT="${ROOT/#\~/$REALHOME}"
 if [ -n "$ROOT" ] && [ ! -e "$ROOT" ]; then ok root-removed; else bad "root-removed: $ROOT"; fi
-# tm's is_ephemeral_build_path (crates/trusty-common/src/bin_resolve.rs):
-# the SYSTEM_TEMP_ROOTS prefixes and the EPHEMERAL_PATH_SEGMENTS substrings.
+# tm's is_ephemeral_build_path (crates/trusty-common/src/bin_resolve.rs,
+# called by crates/trusty-mpm/src/core/standalone/hooks/mod.rs) must not call a
+# tm installed under the root temporary. SYSTEM_TEMP_ROOTS (component prefixes)
+# and EPHEMERAL_PATH_SEGMENTS (substrings) are read from that source.
+python3 - "$REPO_ROOT/crates/trusty-common/src/bin_resolve.rs" "$ROOT" >"$WORK/eph.out" 2>&1 <<'PY'
+import re, sys
+from pathlib import PurePosixPath as P
+src, root = open(sys.argv[1]).read(), sys.argv[2]
+def consts(name):
+    body = re.search(r"const " + name + r": &\[&str\] = &\[(.*?)\];", src, re.S).group(1)
+    return re.findall(r'"([^"]+)"', body)
+temp, segs = consts("SYSTEM_TEMP_ROOTS"), consts("EPHEMERAL_PATH_SEGMENTS")
+tm = P(root) / "h/.cargo/bin/tm"
+hits = [t for t in temp if tm.is_relative_to(t)] + [s for s in segs if s in str(tm)]
+hits += [c for c in tm.parts if c == "target" or c.startswith("target-")]
+print(tm, "temp roots", temp, "segments", segs, "hits", hits)
+sys.exit(1 if hits or not temp or not segs else 0)
+PY
+if [ $? -eq 0 ]; then ok root-not-ephemeral; else bad root-not-ephemeral "$WORK/eph.out"; fi
+# The macOS root is /Users/Shared/.tsb/t.XXXXXXXX, never under the
+# user's home, and its parent is a 0700 directory this user owns.
+PARENT_OK="$(python3 -c 'import os,sys; st=os.lstat(sys.argv[1]); print(int(st.st_uid == os.getuid() and st.st_mode & 0o7777 == 0o700 and not os.path.islink(sys.argv[1])))' "$SBPARENT" 2>&1)"
 case "$ROOT" in
-  /tmp/* | /private/tmp/* | /var/tmp/* | /private/var/tmp/* | /var/folders/* | /private/var/folders/* \
-    | *target/debug* | *target/release* | *.claude/worktrees/* | *.base/.worktrees/*)
-    bad "root-not-ephemeral: $ROOT" ;;
-  "$SBPARENT"/tutorial-sandbox.*) ok root-not-ephemeral ;;
-  *) bad "root-not-ephemeral: unexpected root path $ROOT" ;;
+  "$SBPARENT"/t.????????)
+    if [ "$PARENT_OK" = 1 ]; then ok root-under-users-shared; else bad "root-under-users-shared: $SBPARENT is not a 0700 own-user directory ($PARENT_OK)"; fi ;;
+  *) bad "root-under-users-shared: unexpected root path $ROOT" ;;
 esac
 if tj "$T" '"~/.trusty-mpm/config.toml" in t["host_check"]["watched"] and "~/.cargo/bin" in t["host_check"]["watched"] and t["host_check"]["changed_count"] == 0'; then # path-literal: allow (assertion string)
   ok default-host-check
@@ -247,6 +330,18 @@ else
   bad mktemp-like-installer "$WORK/mktemp/transcript.json"
 fi
 
+# ------------------------------------------------------------------ socket-path budget
+# macOS sun_path is 104 bytes with the NUL; the runner keeps an 8-byte
+# margin, so the longest daemon socket under the sandbox HOME is at most 95.
+runit sockpath "$FIX/socket-path.md" --platform mac --out "$WORK/sockpath" --watch "$WORK/watched"
+SOCKLEN="$(tjv "$WORK/sockpath/transcript.json" 't["steps"][0]["output"].strip()' 2>/dev/null)"
+if [ "$(rc sockpath)" = 0 ] && [ -n "$SOCKLEN" ] && [ "$SOCKLEN" -le 95 ]; then
+  ok home-fits-socket-limit
+else
+  echo "trusty-analyze socket path: ${SOCKLEN:-unknown} bytes (budget 95)" >>"$WORK/sockpath.stderr"
+  bad home-fits-socket-limit "$WORK/sockpath.stderr"
+fi
+
 # ------------------------------------------------------------------ redaction
 FAKE_API_TOKEN=fake-token-abc123 runit redact "$FIX/redact.md" --platform mac \
   --out "$WORK/redact" --watch "$WORK/watched" --pass-env FAKE_API_TOKEN
@@ -281,7 +376,7 @@ fi
 KEPT="$(tjv "$T" 't["root"]')"
 KEPT="${KEPT/#\~/$REALHOME}"
 case "$KEPT" in
-  "$SBPARENT"/tutorial-sandbox.* | /private/tmp/tutorial-sandbox.*)
+  "$SBPARENT"/t.*)
     if [ -d "$KEPT" ] && ! grep -rqa -e pat-Qz7Wv3Lm2Rx8Kd4 -e fake-token-abc123 "$KEPT"; then
       ok keep-no-env-dump
     else
@@ -376,6 +471,24 @@ if case == "startup":
         rc = "raised"
     print("rc", rc, "roots", made)
     sys.exit(0 if made and not made[0].exists() else 1)
+if case == "long-root":
+    from pathlib import Path
+    parent = Path(work) / ("long-root-" + "x" * 60)
+    ts.sandbox_parent = lambda: parent
+    rc = ts.main(args)
+    left = sorted(os.listdir(parent)) if parent.is_dir() else []
+    ran = os.path.exists(os.path.join(out, "transcript.json"))
+    print("rc", rc, "left", left, "transcript", ran)
+    sys.exit(0 if rc == 2 and not left and not ran else 1)
+if case == "long-home":
+    from pathlib import Path
+    home = Path(work) / "Users" / ("u" * 30)  # a /Users/<30-char name> home, under $WORK
+    home.mkdir(parents=True)
+    ts.real_home = lambda: home
+    rc = ts.main(args)
+    print("rc", rc, "roots", made)
+    sys.exit(0 if rc == 0 and made and made[0].parent == Path("/Users/Shared/.tsb")
+             and not made[0].exists() else 1)
 tutorial_steps.LSOF = "/nonexistent/lsof" if case == "lsof-missing" else os.path.join(work, "slow-lsof")
 tutorial_steps.LSOF_TIMEOUT = 0.5
 rc = ts.main(args)
@@ -385,6 +498,19 @@ sys.exit(0 if rc == 1 and any("lsof" in n for n in notes) and not made[0].exists
 PY
 }
 if harness startup >"$WORK/h-startup.out" 2>&1; then ok startup-cleanup; else bad startup-cleanup "$WORK/h-startup.out"; fi
+# A root whose HOME cannot hold the longest daemon socket is refused
+# (exit 2, one message naming the path and the byte counts), no step runs.
+LONG_RE='^tutorial_sandbox: refused: sandbox HOME is too long for a daemon socket: '
+LONG_RE+="$WORK/long-root-x{60}/t\\.[^/]{8}/h/Library/Application Support/trusty-analyze/trusty-analyze\\.sock"
+LONG_RE+=' is [0-9]+ bytes, over the 95-byte budget \(104-byte macOS sun_path, less the NUL and an 8-byte margin\)$'
+if harness long-root >"$WORK/h-long.out" 2>&1 && grep -Eq "$LONG_RE" "$WORK/h-long.out" \
+  && [ "$(grep -c 'refused:' "$WORK/h-long.out")" = 1 ]; then
+  ok long-root-refused
+else
+  bad long-root-refused "$WORK/h-long.out"
+fi
+# On macOS the root is under /Users/Shared/.tsb, so a long user home still runs.
+if harness long-home >"$WORK/h-home.out" 2>&1; then ok long-home-runs; else bad long-home-runs "$WORK/h-home.out"; fi
 if harness lsof-missing >"$WORK/h-lm.out" 2>&1 && harness lsof-slow >"$WORK/h-ls.out" 2>&1; then
   ok lsof-fails-closed
 else
@@ -410,6 +536,75 @@ if [ "$(rc short)" = 2 ] && grep -q 'TS_SELFTEST_SHORT: a value under 4 characte
   ok refuse-short-pass-env
 else
   bad refuse-short-pass-env "$WORK/short.stderr"
+fi
+
+# ------------------------------------------------------------------ --set-env: non-secret settings
+runit setenv "$FIX/setenv.md" --platform mac --out "$WORK/setenv" --watch "$WORK/watched" \
+  --set-env TRUSTY_YES=1
+T="$WORK/setenv/transcript.json"
+if [ "$(rc setenv)" = 0 ] && tj "$T" 't["steps"][0]["output"] == "1\n"'; then
+  ok set-env-reaches-step
+else
+  bad set-env-reaches-step "$T"
+fi
+if [ "$(rc setenv)" = 0 ] && tj "$T" 't["settings"] == {"TRUSTY_YES": "1"} and "REDACTED" not in json.dumps(t)'; then
+  ok set-env-not-redacted
+else
+  bad set-env-not-redacted "$T"
+fi
+FAKE_API_TOKEN=fake-token-abc123 runit seconf "$FIX/setenv.md" --platform mac --out "$WORK/seconf" \
+  --pass-env FAKE_API_TOKEN --set-env FAKE_API_TOKEN=1
+if [ "$(rc seconf)" = 2 ] && grep -q 'FAKE_API_TOKEN: also named by --pass-env' "$WORK/seconf.stderr" \
+  && [ ! -e "$WORK/seconf/transcript.json" ]; then
+  ok refuse-set-env-pass-env-conflict
+else
+  bad refuse-set-env-pass-env-conflict "$WORK/seconf.stderr"
+fi
+runit sesec "$FIX/setenv.md" --platform mac --out "$WORK/sesec" --set-env GH_TOKEN=1
+if [ "$(rc sesec)" = 2 ] && grep -q 'GH_TOKEN: a secret-shaped name' "$WORK/sesec.stderr" \
+  && [ ! -e "$WORK/sesec/transcript.json" ]; then
+  ok refuse-set-env-secret-name
+else
+  bad refuse-set-env-secret-name "$WORK/sesec.stderr"
+fi
+bad_ok=1
+for arg in NOEQUALS =1 1BAD=1 'BAD-NAME=1'; do
+  runit semal "$FIX/setenv.md" --platform mac --out "$WORK/semal" --set-env "$arg"
+  if [ "$(rc semal)" != 2 ] || ! grep -q 'expected NAME=VALUE' "$WORK/semal.stderr" \
+    || [ -e "$WORK/semal/transcript.json" ]; then
+    bad_ok=0
+    cat "$WORK/semal.stderr" >&2
+  fi
+done
+if [ "$bad_ok" = 1 ]; then
+  ok refuse-set-env-malformed
+else
+  bad refuse-set-env-malformed "$WORK/semal.stderr"
+fi
+# A NAME the sandbox sets itself (HOME, TMUX_TMPDIR, TUTORIAL_TMUX_SOCKET, ...)
+# cannot be overridden: an override moves HOME off the checked socket budget
+# and hides tmux servers from teardown.
+managed_ok=1
+: >"$WORK/semanaged.all"
+for arg in "--set-env HOME=$WORK/elsewhere" "--set-env TMUX_TMPDIR=$WORK/elsewhere" \
+  "--pass-env TUTORIAL_TMUX_SOCKET"; do
+  # shellcheck disable=SC2086  # $arg is two words on purpose
+  TUTORIAL_TMUX_SOCKET=selftest-socket runit semanaged "$FIX/setenv.md" --platform mac \
+    --out "$WORK/semanaged" --watch "$WORK/watched" $arg
+  name="${arg#--* }"
+  name="${name%%=*}"
+  if [ "$(rc semanaged)" != 2 ] || [ "$(wc -l <"$WORK/semanaged.stderr" | tr -d ' ')" != 1 ] \
+    || ! grep -q "^tutorial_sandbox: refused: --pass-env/--set-env $name: the sandbox sets" "$WORK/semanaged.stderr" \
+    || [ -e "$WORK/semanaged/transcript.json" ]; then
+    managed_ok=0
+  fi
+  { echo "[$arg] rc $(rc semanaged)"; cat "$WORK/semanaged.stderr"; } >>"$WORK/semanaged.all"
+  rm -rf "$WORK/semanaged"
+done
+if [ "$managed_ok" = 1 ]; then
+  ok refuse-sandbox-managed-name
+else
+  bad refuse-sandbox-managed-name "$WORK/semanaged.all"
 fi
 
 echo "tutorial_sandbox_selftest: ${CASES} cases, ${FAILURES} failures"
