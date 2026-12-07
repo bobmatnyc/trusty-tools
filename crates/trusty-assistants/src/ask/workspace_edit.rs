@@ -10,7 +10,8 @@
 //! calls the backend at once. A write reads the ask turn
 //! ([`AskTurn::current_or`]) on the calling task, then builds ONE canonical
 //! payload ([`WriteOp::payload`]); with no `approval_id` it calls `propose` and
-//! writes nothing; with one it calls `permission` with the same payload and
+//! writes nothing; with one it reads the file (an unreadable file is never
+//! written), then calls `permission` with the same payload and
 //! kind and, only on `Ok`, executes [`WriteOp::from_payload`] of that payload,
 //! then reads the change back. Document and sheet content is returned as JSON
 //! data fields only.
@@ -65,9 +66,6 @@ const ARG_KEYS: &[&str] = &[
 
 /// Characters of document text a result carries before it is cut.
 const MAX_RETURN_CHARS: usize = 50_000;
-
-/// Characters of each new-content field the owner display shows in full.
-const DISPLAY_CHARS: usize = 2_000;
 
 /// Register the Doc and Sheet edit tool for `home`.
 ///
@@ -383,49 +381,6 @@ fn clip(text: &str, max: usize) -> (String, bool) {
     }
 }
 
-/// One display line for new content, cut at [`DISPLAY_CHARS`] with its length.
-fn display_field(name: &str, value: &str) -> String {
-    let (shown, cut) = clip(value, DISPLAY_CHARS);
-    if cut {
-        let total = value.chars().count();
-        format!("{name} ({total} characters; the first {DISPLAY_CHARS} shown):\n{shown}\n")
-    } else {
-        format!("{name}:\n{shown}\n")
-    }
-}
-
-/// The owner-facing summary of one write: file, range or find-text, and the
-/// new content. Test: `a_write_without_an_id_proposes_and_writes_nothing`.
-pub fn owner_display(op: &WriteOp, account: &str) -> String {
-    let head = |what: &str, id: &str| format!("{what}\naccount: {account}\nfile id: {id}\n");
-    match op {
-        WriteOp::DocAppend { file_id, text } => {
-            head("append text to a Google Doc", file_id) + &display_field("text", text)
-        }
-        WriteOp::DocReplace {
-            file_id,
-            find,
-            replace,
-        } => {
-            head("replace text in a Google Doc (case-sensitive)", file_id)
-                + &display_field("find", find)
-                + &display_field("replace with", replace)
-        }
-        WriteOp::SheetWrite {
-            file_id,
-            range,
-            values,
-        } => {
-            let grid = serde_json::to_string(values).unwrap_or_default();
-            head(
-                "write values to a Google Sheet (as literal values)",
-                file_id,
-            ) + &format!("range: {range}\n")
-                + &display_field("values", &grid)
-        }
-    }
-}
-
 /// Whether a failed write call proves that nothing was applied.
 ///
 /// Why: #12453 — a write call that failed in transit may still have reached
@@ -525,8 +480,11 @@ impl WorkspaceEditTool {
     /// Why: #12453 — the owner's yes in the same chat thread is the only grant.
     /// What: reads the ask turn here, on the calling task, before any
     /// `spawn_blocking` (a blocking task does not see it); outside a turn the
-    /// gate refuses both calls.
+    /// gate refuses both calls. With an id it reads the file first
+    /// ([`run::read_before`]); a failed read writes nothing and never calls
+    /// `permission`, so the permission is not used.
     /// Test: `a_call_outside_an_ask_turn_proposes_and_writes_nothing`,
+    /// `an_unreadable_file_before_a_write_writes_nothing_and_keeps_the_permission`,
     /// `a_write_without_the_owners_yes_is_refused_and_writes_nothing`,
     /// `an_approved_append_is_written_once_and_verified`.
     async fn write(&self, account: String, op: WriteOp, approval_id: Option<String>) -> ToolResult {
@@ -536,9 +494,14 @@ impl WorkspaceEditTool {
         let payload = op.payload(&account);
         let ctx = self.ctx(turn, account.clone());
         let Some(id) = approval_id else {
-            let display = owner_display(&op, &account);
+            // #12453: the owner is shown the gate's full display of `payload`.
             let gate = tokio::task::spawn_blocking(move || propose(&ctx, kind, &payload)).await;
-            return run::proposed(gate, kind, display);
+            return run::proposed(gate, kind);
+        };
+        // #12453: an unreadable file is never written, and the permission is kept.
+        let before = match run::read_before(self.backend.as_ref(), &account, &op).await {
+            Ok(before) => before,
+            Err(e) => return run::unreadable(&e),
         };
         let checked = payload.clone();
         let gate_id = id.clone();
@@ -563,7 +526,7 @@ impl WorkspaceEditTool {
         // #12453 C: the write is rebuilt from the approved payload alone.
         match WriteOp::from_payload(&payload) {
             Ok((payload_account, op)) if payload_account == approved.account => {
-                run::execute(self.backend.as_ref(), &payload_account, &op, &id).await
+                run::execute(self.backend.as_ref(), &payload_account, &op, &id, before).await
             }
             _ => run::used_not_written("the approved action could not be read"),
         }
