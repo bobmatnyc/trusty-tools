@@ -261,7 +261,7 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
     const PINNED: [(&str, &str); 18] = [
         (
             "tm-fleet-check",
-            "8e41b332fcb147ddf9d81d95936315986e5768c4efcd9d91a4149f2e3e7b55fd",
+            "7488f9e8a69ba8817caccecb187002b0f5c951b9d6f867ba761cf16a741ac120",
         ),
         (
             "tm-context-refresh",
@@ -269,7 +269,7 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "architect-tmux-ops",
-            "4be6fa1b350ef09a43d49dde96870f496a74caac95d493c78fe37a44fa2b159d",
+            "a71efa564b6db6eca4ac4b2aaeeec11eaafca957af4f5dce6641cba56a18ab6c",
         ),
         (
             "architect-operating-rules",

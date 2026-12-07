@@ -86,6 +86,8 @@ pub const FLEET_CHECK: ShippedSkill = ShippedSkill {
         "b465a8a024783fa5bc33737b3efa3fc8f5bd9dc8e387b9781ab820de73220918",
         // #11433: the text before the throwaway-credential exception.
         "b9de2a3d6218fb68e8a99b0c632902d776505d46e4fc4756da45c8929fc9c425",
+        // #12897: the text before the relay's `Task: <id>`.
+        "8e41b332fcb147ddf9d81d95936315986e5768c4efcd9d91a4149f2e3e7b55fd",
     ],
 };
 
@@ -200,7 +202,11 @@ const PROJECT_PROVISION: ShippedSkill = ShippedSkill {
 /// `architect-tmux-ops`, edited since its first release (MB159a: r-079).
 const TMUX_OPS: ShippedSkill = ShippedSkill {
     stem: "architect-tmux-ops",
-    previous: &["e38c80da0581139ce727e1650cf6404594b2172de0e32077a7cea17956b02382"],
+    previous: &[
+        "e38c80da0581139ce727e1650cf6404594b2172de0e32077a7cea17956b02382",
+        // #12897: the text before the relay's `Task: <id>` and its two flags.
+        "4be6fa1b350ef09a43d49dde96870f496a74caac95d493c78fe37a44fa2b159d",
+    ],
 };
 
 /// `architect-host-admin`, edited since its first release (MB159a: builder
