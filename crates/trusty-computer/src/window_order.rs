@@ -17,7 +17,12 @@
 //! once, under the granted pid, and no window in front of it, of any app or
 //! layer, touches the path. The Dock's display-sized window counts only along
 //! the display edges where the Dock can be ([`DOCK_BAND`]).
+//! #11813: [`on_top_with`] names a path covered only by system notifications
+//! ([`is_notification`]) [`NOTIFICATION`], so the broker can wait for a
+//! banner to clear ([`NotificationWait`]); such a cover still refuses.
 //! Test: `tests/window_order.rs`; live: `tests/live_pointer.rs`.
+
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -38,6 +43,30 @@ pub const DOCK_LAYER: i64 = 20;
 ///
 /// The largest Dock tile is 128 points; the band adds room for its margin.
 pub const DOCK_BAND: f64 = 160.0;
+/// The refusal code of a drag whose path only system notifications cover (#11813).
+pub const NOTIFICATION: &str = "drag_blocked_by_notification";
+/// The executable of the process that owns macOS notification banners.
+///
+/// It lies on the sealed system volume, so no ordinary app can run a process
+/// from this path ([`is_notification`]).
+pub const NOTIFICATION_CENTER: &str =
+    "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter";
+
+/// How long, and how often, the broker re-checks a drag a notification covers (#11813).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotificationWait {
+    /// The longest total pause; zero refuses on the first check.
+    pub total: Duration,
+    /// The pause between two checks, taken without the broker lock.
+    pub poll: Duration,
+}
+
+/// The broker's default: a macOS banner shows for about 5 s; an alert stays
+/// until someone dismisses it.
+pub const NOTIFICATION_WAIT: NotificationWait = NotificationWait {
+    total: Duration::from_secs(8),
+    poll: Duration::from_millis(250),
+};
 
 /// One on-screen window as the window server reports it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,6 +88,8 @@ pub struct WindowRecord {
 pub trait WindowLister: Send + Sync {
     /// Every on-screen window of every app and layer, frontmost first.
     fn on_screen(&self) -> Result<Vec<WindowRecord>, String>;
+    /// The absolute path of the executable `pid` runs (#11813).
+    fn executable(&self, pid: u32) -> Result<String, String>;
 }
 
 /// The window server's own list, through CoreGraphics.
@@ -69,6 +100,27 @@ impl WindowLister for SystemWindowLister {
     fn on_screen(&self) -> Result<Vec<WindowRecord>, String> {
         cg::on_screen()
     }
+
+    fn executable(&self, pid: u32) -> Result<String, String> {
+        cg::executable(pid)
+    }
+}
+
+/// True when `w` is a system notification window.
+///
+/// Why: a banner sits above every app window, so focusing the granted window
+/// cannot clear it; the agent needs another answer (#11813).
+/// What: `w` is above normal windows (layer > 0) and its owner runs exactly
+/// [`NOTIFICATION_CENTER`], read from the kernel (`proc_pidpath`), not from a
+/// name or bundle id the app declares. A failed lookup is `false`, so the
+/// window is an ordinary cover. The answer never admits a drag: it picks the
+/// refusal code and whether the broker waits.
+/// Test: `notification_needs_the_system_executable_and_a_raised_layer`.
+pub fn is_notification(lister: &dyn WindowLister, w: &WindowRecord) -> bool {
+    w.layer > 0
+        && lister
+            .executable(w.pid)
+            .is_ok_and(|path| path == NOTIFICATION_CENTER)
 }
 
 /// The rectangles of `w` that take mouse events, as far as the list shows.
@@ -147,6 +199,33 @@ pub fn on_top(
     frame: Frame,
     points: &[(f64, f64)],
 ) -> Result<Value, Refusal> {
+    on_top_with(
+        windows,
+        pid,
+        window_id,
+        frame,
+        points,
+        &|_: &WindowRecord| false,
+    )
+}
+
+/// [`on_top`], naming a cover made only of system notifications (#11813).
+///
+/// What: the same checks; when every window that covers the path is one
+/// `notification` accepts, the refusal is [`NOTIFICATION`] and tells the
+/// agent an operator must dismiss it if it does not clear. Any other cover
+/// refuses [`REFUSAL`], naming the first such window. `notification` is
+/// asked about covering windows only.
+/// Postcondition: as [`on_top`]; `notification` never turns a cover into `Ok`.
+/// Test: `notification_cover_refuses_with_its_own_code`.
+pub fn on_top_with(
+    windows: &[WindowRecord],
+    pid: u32,
+    window_id: u64,
+    frame: Frame,
+    points: &[(f64, f64)],
+    notification: &dyn Fn(&WindowRecord) -> bool,
+) -> Result<Value, Refusal> {
     let blocked = |detail: String| (REFUSAL, detail);
     let mut named = windows
         .iter()
@@ -178,17 +257,32 @@ pub fn on_top(
         [one] => vec![(*one, *one)],
         many => many.windows(2).map(|s| (s[0], s[1])).collect(),
     };
-    let cover = windows[..rank].iter().find(|w| {
-        cover_rects(w)
-            .iter()
-            .any(|r| segments.iter().any(|(a, b)| touches(r, *a, *b)))
-    });
-    if let Some(w) = cover {
+    let covers: Vec<&WindowRecord> = windows[..rank]
+        .iter()
+        .filter(|w| {
+            cover_rects(w)
+                .iter()
+                .any(|r| segments.iter().any(|(a, b)| touches(r, *a, *b)))
+        })
+        .collect();
+    // #11813: a banner cannot be cleared by focusing; any other cover can.
+    if let Some(w) = covers.iter().find(|w| !notification(**w)) {
         return Err(blocked(format!(
             "window {} of pid {} (layer {}) is in front of the granted window on the drag path; \
              focus the granted window first",
             w.window_id, w.pid, w.layer
         )));
+    }
+    if let Some(w) = covers.first() {
+        return Err((
+            NOTIFICATION,
+            format!(
+                "window {} of pid {} (layer {}) is a system notification in front of the granted \
+                 window on the drag path; focusing the granted window does not move it; if it does \
+                 not clear by itself, an operator must dismiss the notification",
+                w.window_id, w.pid, w.layer
+            ),
+        ));
     }
     Ok(json!({"windows_in_front": rank, "layer": granted.layer}))
 }
@@ -198,6 +292,10 @@ pub fn on_top(
 mod cg {
     pub fn on_screen() -> Result<Vec<super::WindowRecord>, String> {
         Err("the window order is read on macOS only".into())
+    }
+
+    pub fn executable(pid: u32) -> Result<String, String> {
+        Err(format!("pid {pid}: the executable is read on macOS only"))
     }
 }
 
@@ -327,5 +425,21 @@ mod cg {
             }
             Ok(out)
         }
+    }
+
+    /// The kernel's path of the executable `pid` runs (`proc_pidpath`, #11813).
+    pub fn executable(pid: u32) -> Result<String, String> {
+        let id = i32::try_from(pid).map_err(|_| format!("pid {pid} out of range"))?;
+        // `PROC_PIDPATHINFO_MAXSIZE`.
+        let mut buf = vec![0_u8; 4096];
+        let size = u32::try_from(buf.len()).map_err(|_| "path buffer size".to_owned())?;
+        // SAFETY: `buf` is `size` bytes of writable memory owned here.
+        let got = unsafe { libc::proc_pidpath(id, buf.as_mut_ptr().cast(), size) };
+        let len = usize::try_from(got)
+            .ok()
+            .filter(|n| *n > 0 && *n <= buf.len())
+            .ok_or_else(|| format!("pid {pid}: no executable path"))?;
+        buf.truncate(len);
+        String::from_utf8(buf).map_err(|_| format!("pid {pid}: the executable path is not UTF-8"))
     }
 }
