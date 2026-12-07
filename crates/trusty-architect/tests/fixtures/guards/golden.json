@@ -1,0 +1,2133 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a0c198320b5f20b01194ef8771a703a51ccd77e0",
+  "scripts_tree": "f59e06f1488ea296dfebb52bb934dae6f60a4e70",
+  "scripts": {
+   "datg_guards.py": "1756514c7ee59b634a507a9b74dd0dc40da4181a",
+   "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
+   "datg_task.py": "5efeb91229907e04a8cd42095cbff6d78f6b0302",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "recorded_with": {
+  "python": "3.14.8"
+ },
+ "cases": [
+  {
+   "name": "card-hex-id-passes",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Goal: xx-G01 go. Task: xx-T1f",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": ""
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-base34-id-with-n-refused-shadow",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home",
+    "DATG_SESSION": "pm-a"
+   },
+   "prompt": "Goal: xx-G01\nTask: xx-T1n",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`. (shadow: not enforced)"
+    ]
+   },
+   "guards_jsonl": "{\"ts\": \"2026-05-28T20:26Z\", \"session\": \"pm-a\", \"guard\": \"card\", \"ref\": \"xx-G01\", \"text\": \"DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`.\"}\n",
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-base34-id-with-n-refused-enforce",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}, \"config\": {\"guard_mode\": \"enforce\"}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Goal: xx-G01\nTask: xx-T1n",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "enforce",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-done-task-shadow",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Goal: xx-G01 Task:xx-T2a",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: card xx-T2a is not an open task; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "warn",
+     "DATG: card xx-T2a is not an open task; add one with `datg.py add T --goal xx-G01 --title ...`. (shadow: not enforced)"
+    ]
+   },
+   "guards_jsonl": "{\"ts\": \"2026-05-28T20:26Z\", \"session\": \"\", \"guard\": \"card\", \"ref\": \"xx-G01\", \"text\": \"DATG: card xx-T2a is not an open task; add one with `datg.py add T --goal xx-G01 --title ...`.\"}\n",
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-other-goal-enforce",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}, \"config\": {\"guard_mode\": \"enforce\"}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Goal:  xx-G01 Task:\txx-T2b",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "enforce",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: card xx-T2b is under xx-G02, not xx-G01."
+   },
+   "dispatch_card": {
+    "ok": [
+     "block",
+     "DATG: card xx-T2b is under xx-G02, not xx-G01."
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-unknown-task",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Goal: xx-G01 Task: xx-T3c",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: card xx-T3c is not an open task; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "warn",
+     "DATG: card xx-T3c is not an open task; add one with `datg.py add T --goal xx-G01 --title ...`. (shadow: not enforced)"
+    ]
+   },
+   "guards_jsonl": "{\"ts\": \"2026-05-28T20:26Z\", \"session\": \"\", \"guard\": \"card\", \"ref\": \"xx-G01\", \"text\": \"DATG: card xx-T3c is not an open task; add one with `datg.py add T --goal xx-G01 --title ...`.\"}\n",
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-stamp-passes",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Task: xx-T1f@1207 Goal: xx-G01",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": ""
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-word-after-id",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Goal: xx-G01 Task: xx-T1fx",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`. (shadow: not enforced)"
+    ]
+   },
+   "guards_jsonl": "{\"ts\": \"2026-05-28T20:26Z\", \"session\": \"\", \"guard\": \"card\", \"ref\": \"xx-G01\", \"text\": \"DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`.\"}\n",
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-uppercase-hex",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Goal: xx-G01 Task: xx-T1F",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`. (shadow: not enforced)"
+    ]
+   },
+   "guards_jsonl": "{\"ts\": \"2026-05-28T20:26Z\", \"session\": \"\", \"guard\": \"card\", \"ref\": \"xx-G01\", \"text\": \"DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`.\"}\n",
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-no-goal-allows",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Task: xx-T1n only",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-base34-goal-not-seen",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Goal: xx-G0n Task: xx-T9z",
+   "goal": "xx-G0n",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G0n; add one with `datg.py add T --goal xx-G0n --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-guards-file-unwritable",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [
+    "proj/.trusty-mpm/datg/guards.jsonl"
+   ],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Goal: xx-G01 Task: xx-T1n",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`. (shadow: not enforced)"
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-config-not-object",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}, \"config\": \"enforce\"}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Goal: xx-G01 Task: xx-T1n",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-code-missing",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"goals\": [], \"tasks\": []}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Goal: xx-G01",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "error": "KeyError: 'code'"
+   },
+   "dispatch_card": {
+    "error": "KeyError: 'code'"
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-non-object-task",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [\"xx-T1f\", {\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "Goal: xx-G01 Task: xx-T1f",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   },
+   "guard_lines": [
+    "  FLAG guards not checked (AttributeError: 'str' object has no attribute 'get')"
+   ],
+   "card_check": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   },
+   "dispatch_card": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "card-unicode-session",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T1f\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T1n\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2a\", \"goal\": \"xx-G01\", \"status\": \"done\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T2b\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home",
+    "DATG_SESSION": "pm-ü"
+   },
+   "prompt": "Goal: xx-G01 Task: xx-T1n",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`. (shadow: not enforced)"
+    ]
+   },
+   "guards_jsonl": "{\"ts\": \"2026-05-28T20:26Z\", \"session\": \"pm-ü\", \"guard\": \"card\", \"ref\": \"xx-G01\", \"text\": \"DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`.\"}\n",
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "policy-conflicts-and-imports",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [{\"id\": \"xx-D01\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"keep 2 helpers and 3 reviewers\"}}], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}",
+    "proj/CLAUDE.md": "# Project rules\nRun 4 helpers at once.\nRun 2 helpers at once.\nUse three reviewers and   five   reviewers.\nAt 10:30 helpers meet; v2 helpers; 50% helpers; 3.5 helpers; two more agents; 3 more helpers.\nＲun 1 helper.\n```\n@{tmp}/proj/fenced.md\n6 helpers in a fence still count\n```\nSee `@code-span.md` and @sub/a.md, also @./local.md. and @~/home.md\nThen @{tmp}/outside.md and @missing.md and @sub\n",
+    "proj/sub/a.md": "@b.md\n1 helper\n",
+    "proj/sub/b.md": "@c.md\n",
+    "proj/sub/c.md": "@../d.md\n",
+    "proj/d.md": "@e.md\n@CLAUDE.md\n",
+    "proj/e.md": "Five hops: 7 helpers.\n@f.md\n",
+    "proj/f.md": "Six hops: 9 helpers.\n",
+    "proj/local.md": "8 reviewers here\n",
+    "proj/code-span.md": "11 helpers\n",
+    "proj/fenced.md": "12 helpers\n",
+    "home/home.md": "Home: 0 helpers\n",
+    "outside.md": "Outside: 6 reviewers\n",
+    "proj/.claude/CLAUDE.md": "Twelve Helpers listed\n",
+    "proj/CLAUDE.local.md": "local: 2 reviewer\n"
+   },
+   "dirs": [
+    "proj/sub"
+   ],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": [
+     "  FLAG policy conflict: CLAUDE.md:2 says \"Run 4 helpers at once.\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: CLAUDE.md:6 says \"Ｒun 1 helper.\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: CLAUDE.md:9 says \"6 helpers in a fence still count\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: .claude/CLAUDE.md:1 says \"Twelve Helpers listed\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: CLAUDE.local.md:1 says \"local: 2 reviewer\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: sub/a.md:2 says \"1 helper\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: local.md:1 says \"8 reviewers here\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: {tmp}/home/home.md:1 says \"Home: 0 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file."
+    ]
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [
+    "  FLAG policy conflict: CLAUDE.md:2 says \"Run 4 helpers at once.\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: CLAUDE.md:6 says \"Ｒun 1 helper.\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: CLAUDE.md:9 says \"6 helpers in a fence still count\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: .claude/CLAUDE.md:1 says \"Twelve Helpers listed\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: CLAUDE.local.md:1 says \"local: 2 reviewer\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: sub/a.md:2 says \"1 helper\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: local.md:1 says \"8 reviewers here\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: {tmp}/home/home.md:1 says \"Home: 0 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file."
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "policy-no-current-ruling",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [{\"id\": \"xx-D01\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"keep 2 helpers\", \"until\": \"2001-01-01T00:00:00Z\"}}, {\"id\": \"xx-D02\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"architect\", \"cite\": \"dashboard D7\", \"quote\": \"keep 2 helpers\"}}, {\"id\": \"xx-D03\", \"kind\": \"D\", \"status\": \"open\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"keep 2 helpers\"}}, {\"id\": \"xx-D04\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"keep 2 helpers\"}, \"superseded_by\": \"xx-D05\"}, {\"id\": \"xx-D05\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"no numbers here\"}}, {\"id\": \"xx-D06\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"two more helpers\"}}, {\"id\": \"xx-D07\", \"status\": \"answered\", \"source\": \"owner\"}], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}",
+    "proj/CLAUDE.md": "Run 4 helpers.\n"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "policy-until-future-and-unparsed",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [{\"id\": \"xx-D01\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"max 2 helpers\", \"until\": \"2999-01-01T00:00Z\"}}, {\"id\": \"xx-D02\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"use 1 reviewer\", \"until\": \"soon\"}}, {\"id\": \"xx-D03\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": null, \"quote\": [\"3 testers\"]}}], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}",
+    "proj/CLAUDE.md": "Run 4 helpers, 2 reviewers and 5 testers.\n"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": [
+     "  FLAG policy conflict: CLAUDE.md:1 says \"Run 4 helpers, 2 reviewers and 5 testers.\"; owner ruling xx-D01 says \"max 2 helpers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: CLAUDE.md:1 says \"Run 4 helpers, 2 reviewers and 5 testers.\"; owner ruling xx-D02 says \"use 1 reviewer\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: CLAUDE.md:1 says \"Run 4 helpers, 2 reviewers and 5 testers.\"; owner ruling xx-D03 says \"['3 testers']\" (owner turn: None). The ruling holds; raise a D for the owner before following the file."
+    ]
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [
+    "  FLAG policy conflict: CLAUDE.md:1 says \"Run 4 helpers, 2 reviewers and 5 testers.\"; owner ruling xx-D01 says \"max 2 helpers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: CLAUDE.md:1 says \"Run 4 helpers, 2 reviewers and 5 testers.\"; owner ruling xx-D02 says \"use 1 reviewer\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: CLAUDE.md:1 says \"Run 4 helpers, 2 reviewers and 5 testers.\"; owner ruling xx-D03 says \"['3 testers']\" (owner turn: None). The ruling holds; raise a D for the owner before following the file."
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "policy-capped-at-eight",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [{\"id\": \"xx-D01\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"keep 2 helpers and 3 reviewers\"}}], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}",
+    "proj/CLAUDE.md": "line 0: run 3 helpers\nline 1: run 4 helpers\nline 2: run 5 helpers\nline 3: run 6 helpers\nline 4: run 7 helpers\nline 5: run 8 helpers\nline 6: run 9 helpers\nline 7: run 10 helpers\nline 8: run 11 helpers\nline 9: run 12 helpers\n"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": [
+     "  FLAG policy conflict: CLAUDE.md:1 says \"line 0: run 3 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: CLAUDE.md:2 says \"line 1: run 4 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: CLAUDE.md:3 says \"line 2: run 5 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: CLAUDE.md:4 says \"line 3: run 6 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: CLAUDE.md:5 says \"line 4: run 7 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: CLAUDE.md:6 says \"line 5: run 8 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: CLAUDE.md:7 says \"line 6: run 9 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+     "  FLAG policy conflict: CLAUDE.md:8 says \"line 7: run 10 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file."
+    ]
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [
+    "  FLAG policy conflict: CLAUDE.md:1 says \"line 0: run 3 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: CLAUDE.md:2 says \"line 1: run 4 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: CLAUDE.md:3 says \"line 2: run 5 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: CLAUDE.md:4 says \"line 3: run 6 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: CLAUDE.md:5 says \"line 4: run 7 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: CLAUDE.md:6 says \"line 5: run 8 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: CLAUDE.md:7 says \"line 6: run 9 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
+    "  FLAG policy conflict: CLAUDE.md:8 says \"line 7: run 10 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file."
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "policy-ruling-without-id",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [{\"status\": \"answered\", \"source\": {\"by\": \"owner\", \"quote\": \"2 helpers\"}}], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}",
+    "proj/CLAUDE.md": "Run 4 helpers.\n"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "error": "KeyError: 'id'"
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [
+    "  FLAG guards not checked (KeyError: 'id')"
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "policy-roots-are-directories",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [{\"id\": \"xx-D01\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"keep 2 helpers and 3 reviewers\"}}], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}",
+    "proj/CLAUDE.local.md": "5 helpers\r\n"
+   },
+   "dirs": [
+    "proj/CLAUDE.md",
+    "proj/.claude/CLAUDE.md"
+   ],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": [
+     "  FLAG policy conflict: CLAUDE.local.md:1 says \"5 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file."
+    ]
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [
+    "  FLAG policy conflict: CLAUDE.local.md:1 says \"5 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file."
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "policy-items-not-list",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"xx\", \"items\": {\"a\": 1}, \"goals\": [], \"tasks\": []}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   },
+   "supersession_flags": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [
+    "  FLAG guards not checked (AttributeError: 'str' object has no attribute 'get')"
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "supersession-flags",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [{\"id\": \"xx-D01\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"a\"}, \"superseded_by\": \"xx-D02\"}, {\"id\": \"xx-D02\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"b\"}}, {\"id\": \"xx-D03\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"c\"}, \"superseded_by\": \"xx-D09\"}, {\"id\": \"xx-D04\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"d\"}, \"superseded_by\": \"xx-D05\"}, {\"id\": \"xx-D05\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"architect\", \"cite\": \"dashboard D7\", \"quote\": \"e\"}}, {\"id\": \"xx-D06\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"f\"}, \"superseded_by\": 7}, {\"id\": \"xx-D08\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"g\"}, \"superseded_by\": null}, {\"id\": 7, \"source\": {\"by\": \"owner\"}}, {\"superseded_by\": \"xx-D02\"}], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": [
+     "  FLAG supersession: xx-D03 is superseded by 'xx-D09', which is not an owner ruling in this ledger; confirm the current ruling with the owner.",
+     "  FLAG supersession: xx-D04 is superseded by 'xx-D05', which is not an owner ruling in this ledger; confirm the current ruling with the owner.",
+     "  FLAG supersession: xx-D08 is superseded by None, which is not an owner ruling in this ledger; confirm the current ruling with the owner."
+    ]
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [
+    "  FLAG supersession: xx-D03 is superseded by 'xx-D09', which is not an owner ruling in this ledger; confirm the current ruling with the owner.",
+    "  FLAG supersession: xx-D04 is superseded by 'xx-D05', which is not an owner ruling in this ledger; confirm the current ruling with the owner.",
+    "  FLAG supersession: xx-D08 is superseded by None, which is not an owner ruling in this ledger; confirm the current ruling with the owner."
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "supersession-unhashable-link",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [{\"id\": \"xx-D01\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"a\"}, \"superseded_by\": [\"xx-D02\"]}, {\"id\": \"xx-D02\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"b\"}}], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "error": "TypeError: cannot use 'list' as a dict key (unhashable type: 'list')"
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [
+    "  FLAG guards not checked (TypeError: cannot use 'list' as a dict key (unhashable type: 'list'))"
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "supersession-successor-source-text",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [{\"id\": \"xx-D01\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"a\"}, \"superseded_by\": \"xx-D02\"}, {\"id\": \"xx-D02\", \"source\": \"owner said\"}], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [
+    "  FLAG guards not checked (AttributeError: 'str' object has no attribute 'get')"
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "idle-ready-at-threshold",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T01\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T02\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T03\", \"goal\": \"xx-G09\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999100}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": [
+     "  FLAG idle ready work: xx-T01, xx-T02 ready, no card running and no agent recorded for 15 min. Dispatch the top card or record what it waits on."
+    ]
+   },
+   "guard_lines": [
+    "  FLAG idle ready work: xx-T01, xx-T02 ready, no card running and no agent recorded for 15 min. Dispatch the top card or record what it waits on."
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "idle-ready-below-threshold",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T01\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779999100}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1779999999999999,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "idle-ready-held-or-staffed",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T01\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779996000, \"hold\": \"waiting on owner\"}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "idle-written-not-int",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T01\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": \"1700000000\"}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "idle-goal-ranks-sorted",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}, {\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G03\", \"status\": \"parked\", \"rank\": 3, \"title\": \"goal xx-G03\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T00\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T01\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T02\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T03\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T04\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T05\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T06\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the widget\"}, {\"id\": \"xx-T07\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship the widget\"}], \"session\": {\"written_epoch\": 1779992739}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": [
+     "  FLAG idle ready work: xx-T00, xx-T01, xx-T02, xx-T03, xx-T04, xx-T05 ready, no card running and no agent recorded for 121 min. Dispatch the top card or record what it waits on."
+    ]
+   },
+   "guard_lines": [
+    "  FLAG idle ready work: xx-T00, xx-T01, xx-T02, xx-T03, xx-T04, xx-T05 ready, no card running and no agent recorded for 121 min. Dispatch the top card or record what it waits on."
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "repair-displacing-delivery",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T01\", \"goal\": \"xx-G01\", \"status\": \"running\", \"title\": \"repair: the hook\"}, {\"id\": \"xx-T02\", \"goal\": \"xx-G01\", \"status\": \"running\", \"title\": \"Re-run flaky tests\"}, {\"id\": \"xx-T03\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship the export\"}, {\"id\": \"xx-T04\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"fix the CI\"}, {\"id\": \"xx-T05\", \"goal\": \"xx-G02\", \"status\": \"open\", \"title\": \"ship more\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": [
+     "  FLAG repair displacing delivery: running xx-T01, xx-T02 are checker/repair work; delivery cards xx-T03 under xx-G01 wait. Run one delivery card or record why it cannot run."
+    ]
+   },
+   "guard_lines": [
+    "  FLAG repair displacing delivery: running xx-T01, xx-T02 are checker/repair work; delivery cards xx-T03 under xx-G01 wait. Run one delivery card or record why it cannot run."
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "repair-prefix-word-counts",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [{\"id\": \"xx-T01\", \"goal\": \"xx-G01\", \"status\": \"running\", \"title\": \"repaired? no: checking\"}, {\"id\": \"xx-T03\", \"goal\": \"xx-G01\", \"status\": \"open\", \"title\": \"ship it\"}], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": [
+     "  FLAG repair displacing delivery: running xx-T01 are checker/repair work; delivery cards xx-T03 under xx-G01 wait. Run one delivery card or record why it cannot run."
+    ]
+   },
+   "guard_lines": [
+    "  FLAG repair displacing delivery: running xx-T01 are checker/repair work; delivery cards xx-T03 under xx-G01 wait. Run one delivery card or record why it cannot run."
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "repair-loop-and-malformed-log",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-05-28T19:56Z\", \"ev\": \"done\", \"id\": \"xx-T40\", \"note\": \"fix the gate\"}\n{\"t\": \"2026-05-28T20:06Z\", \"ev\": \"done\", \"id\": \"xx-T41\", \"note\": \"flaky test rerun\"}\n{not json\n[1, 2]\n{\"ev\": \"done\", \"id\": \"xx-T49\"\n\n{\"t\": \"2026-05-28T20:16Z\", \"ev\": \"done\", \"id\": \"xx-G01\", \"note\": \"repair goal\"}\n{\"ts\": \"2026-05-28T20:00:00Z\", \"kind\": \"notice\", \"id\": \"x\"}\n{\"t\": \"2026-05-28T20:21Z\", \"ev\": \"done\", \"id\": \"xx-T42\", \"note\": \"Clippy warnings\"}\n{\"t\": \"2026-05-27T19:26Z\", \"ev\": \"done\", \"id\": \"xx-T43\", \"note\": \"Ship feature\"}\n{\"t\": \"2026-05-28T20:23Z\", \"ev\": \"done\", \"id\": \"xx-T44\\n\", \"note\": \"lint\"}\n"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": [
+     "  FLAG repair loop: 4 checker/repair cards closed in 24 h (xx-T40, xx-T41, xx-T42, xx-T44\n) and no delivery card. Pick the next delivery card before another repair."
+    ]
+   },
+   "guard_lines": [
+    "  FLAG repair loop: 4 checker/repair cards closed in 24 h (xx-T40, xx-T41, xx-T42, xx-T44\n) and no delivery card. Pick the next delivery card before another repair."
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "repair-loop-broken-by-delivery",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-05-28T19:56Z\", \"ev\": \"done\", \"id\": \"xx-T40\", \"note\": \"fix the gate\"}\n{\"t\": \"2026-05-28T20:06Z\", \"ev\": \"done\", \"id\": \"xx-T41\", \"note\": \"retries\"}\n{\"t\": \"2026-05-28T20:21Z\", \"ev\": \"done\", \"id\": \"xx-T42\", \"note\": \"tooling\"}\n{\"t\": \"2026-05-28T20:22Z\", \"ev\": \"done\", \"id\": \"xx-T43\", \"note\": \"ship the export\"}\n"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "repair-loop-log-unreadable",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [
+    "proj/.trusty-mpm/datg/log.jsonl"
+   ],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "goal-rank-missing",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\"}], \"items\": [], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "error": "KeyError: 'rank'"
+   },
+   "guard_lines": [
+    "  FLAG guards not checked (KeyError: 'rank')"
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "goal-rank-mixed-types",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": \"2\", \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "error": "TypeError: '<' not supported between instances of 'str' and 'int'"
+   },
+   "guard_lines": [
+    "  FLAG guards not checked (TypeError: '<' not supported between instances of 'str' and 'int')"
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "session-not-object",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [], \"session\": \"pm\"}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   },
+   "guard_lines": [
+    "  FLAG guards not checked (AttributeError: 'str' object has no attribute 'get')"
+   ],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  },
+  {
+   "name": "evidence-gaps",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[[\"task\", {\"id\": \"xx-T01\", \"outcome\": \"merged https://example.test/pr/4\"}], [\"task\", {\"id\": \"xx-T02\", \"outcome\": \"fixed in #123.\"}], [\"task\", {\"id\": \"xx-T03\", \"outcome\": \"see#12 and ##45\"}], [\"task\", {\"id\": \"xx-T04\", \"outcome\": \"issue #12345678 and #12a\"}], [\"task\", {\"id\": \"xx-T05\", \"outcome\": \"landed abc1234\"}], [\"task\", {\"id\": \"xx-T06\", \"outcome\": \"landed abcdefa and 1234567 and ABC12345x\"}], [\"task\", {\"id\": \"xx-T07\", \"outcome\": \"edited src/main.rs\"}], [\"task\", {\"id\": \"xx-T08\", \"outcome\": \"edited a/b.c and 1.2/3.4 and w/o.y\"}], [\"task\", {\"id\": \"xx-T09\", \"outcome\": \"Run #42 passed\"}], [\"task\", {\"id\": \"xx-T10\", \"outcome\": \"id 5 and run 3 and job12 \"}], [\"task\", {\"id\": \"xx-T11\", \"outcome\": \"job 12345 ok\"}], [\"task\", {\"id\": \"xx-T12\", \"outcome\": \"msg=99999 sent\"}], [\"task\", {\"id\": \"xx-T13\", \"outcome\": \"done, it works\"}], [\"task\", {\"id\": \"xx-T14\", \"outcome\": \"\"}], [\"task\", {\"id\": \"xx-T15\"}], [\"goal\", {\"id\": \"xx-G01\", \"outcome\": \"nothing\"}], [\"task\", {\"id\": 7, \"outcome\": \"a very long outcome with no reference at all a very long outcome with no reference at all a very long outcome with no reference at all \"}], [\"task\", {\"id\": \"xx-T16\", \"outcome\": \"docs/guide.markdown1 and x/y.toolongext9\"}], [\"task\", {\"id\": \"xx-T17\", \"outcome\": \"it's \\\"quoted\\\" ünïcode\"}]]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": [
+     [
+      "\"xx-T03\"",
+      "DATG: xx-T03 closed with no evidence in its outcome ('see#12 and ##45'); cite a PR or issue (#123), a SHA, a URL, a file path or a run id."
+     ],
+     [
+      "\"xx-T04\"",
+      "DATG: xx-T04 closed with no evidence in its outcome ('issue #12345678 and #12a'); cite a PR or issue (#123), a SHA, a URL, a file path or a run id."
+     ],
+     [
+      "\"xx-T06\"",
+      "DATG: xx-T06 closed with no evidence in its outcome ('landed abcdefa and 1234567 and ABC12345x'); cite a PR or issue (#123), a SHA, a URL, a file path or a run id."
+     ],
+     [
+      "\"xx-T08\"",
+      "DATG: xx-T08 closed with no evidence in its outcome ('edited a/b.c and 1.2/3.4 and w/o.y'); cite a PR or issue (#123), a SHA, a URL, a file path or a run id."
+     ],
+     [
+      "\"xx-T10\"",
+      "DATG: xx-T10 closed with no evidence in its outcome ('id 5 and run 3 and job12 '); cite a PR or issue (#123), a SHA, a URL, a file path or a run id."
+     ],
+     [
+      "\"xx-T13\"",
+      "DATG: xx-T13 closed with no evidence in its outcome ('done, it works'); cite a PR or issue (#123), a SHA, a URL, a file path or a run id."
+     ],
+     [
+      "\"xx-T14\"",
+      "DATG: xx-T14 closed with no evidence in its outcome (''); cite a PR or issue (#123), a SHA, a URL, a file path or a run id."
+     ],
+     [
+      "\"xx-T15\"",
+      "DATG: xx-T15 closed with no evidence in its outcome (''); cite a PR or issue (#123), a SHA, a URL, a file path or a run id."
+     ],
+     [
+      "7",
+      "DATG: 7 closed with no evidence in its outcome ('a very long outcome with no reference at all a very long out'); cite a PR or issue (#123), a SHA, a URL, a file path or a run id."
+     ],
+     [
+      "\"xx-T16\"",
+      "DATG: xx-T16 closed with no evidence in its outcome ('docs/guide.markdown1 and x/y.toolongext9'); cite a PR or issue (#123), a SHA, a URL, a file path or a run id."
+     ],
+     [
+      "\"xx-T17\"",
+      "DATG: xx-T17 closed with no evidence in its outcome ('it\\'s \"quoted\" ünïcode'); cite a PR or issue (#123), a SHA, a URL, a file path or a run id."
+     ]
+    ]
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[[\"task\", {\"id\": \"xx-T01\", \"outcome\": \"merged https://example.test/pr/4\"}], [\"task\", {\"id\": \"xx-T02\", \"outcome\": \"fixed in #123.\"}], [\"task\", {\"id\": \"xx-T03\", \"outcome\": \"see#12 and ##45\"}], [\"task\", {\"id\": \"xx-T04\", \"outcome\": \"issue #12345678 and #12a\"}], [\"task\", {\"id\": \"xx-T05\", \"outcome\": \"landed abc1234\"}], [\"task\", {\"id\": \"xx-T06\", \"outcome\": \"landed abcdefa and 1234567 and ABC12345x\"}], [\"task\", {\"id\": \"xx-T07\", \"outcome\": \"edited src/main.rs\"}], [\"task\", {\"id\": \"xx-T08\", \"outcome\": \"edited a/b.c and 1.2/3.4 and w/o.y\"}], [\"task\", {\"id\": \"xx-T09\", \"outcome\": \"Run #42 passed\"}], [\"task\", {\"id\": \"xx-T10\", \"outcome\": \"id 5 and run 3 and job12 \"}], [\"task\", {\"id\": \"xx-T11\", \"outcome\": \"job 12345 ok\"}], [\"task\", {\"id\": \"xx-T12\", \"outcome\": \"msg=99999 sent\"}], [\"task\", {\"id\": \"xx-T13\", \"outcome\": \"done, it works\"}], [\"task\", {\"id\": \"xx-T14\", \"outcome\": \"\"}], [\"task\", {\"id\": \"xx-T15\"}], [\"goal\", {\"id\": \"xx-G01\", \"outcome\": \"nothing\"}], [\"task\", {\"id\": 7, \"outcome\": \"a very long outcome with no reference at all a very long outcome with no reference at all a very long outcome with no reference at all \"}], [\"task\", {\"id\": \"xx-T16\", \"outcome\": \"docs/guide.markdown1 and x/y.toolongext9\"}], [\"task\", {\"id\": \"xx-T17\", \"outcome\": \"it's \\\"quoted\\\" ünïcode\"}]]"
+  },
+  {
+   "name": "evidence-null-outcome",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[[\"task\", {\"id\": \"xx-T01\", \"outcome\": null}]]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "error": "TypeError: 'NoneType' object is not subscriptable"
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[[\"task\", {\"id\": \"xx-T01\", \"outcome\": null}]]"
+  },
+  {
+   "name": "delivery-gaps",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[[\"task\", {\"id\": \"xx-T20\", \"outcome\": \"msg id: abc123def\", \"delivery\": \"sent\"}], [\"task\", {\"id\": \"xx-T21\", \"outcome\": \"api id 123456\", \"delivery\": \"acknowledged\"}], [\"task\", {\"id\": \"xx-T22\", \"outcome\": \"pane capture: logs/p.txt\", \"delivery\": \" Delivered \"}], [\"task\", {\"id\": \"xx-T23\", \"outcome\": \"x\", \"delivery\": \"bogus\"}], [\"task\", {\"id\": \"xx-T24\", \"outcome\": \"exit code 0\", \"needs\": \"delivered\"}], [\"task\", {\"id\": \"xx-T25\", \"outcome\": \"reply ref #77\", \"needs\": \"teleported\"}], [\"task\", {\"id\": \"xx-T26\", \"outcome\": \"nothing\", \"delivery\": 5, \"needs\": null}], [\"task\", {\"id\": \"xx-T27\", \"outcome\": 7, \"needs\": \"sent\"}], [\"task\", {\"id\": \"xx-T28\", \"outcome\": \"ack: 4f\", \"delivery\": \"acknowledged\", \"needs\": \"acknowledged\"}], [\"task\", {\"outcome\": \"inbox read = mail/1\", \"delivery\": \"delivered\"}], [\"task\", {\"id\": \"xx-T29\", \"outcome\": \"plain\"}], [\"goal\", {\"id\": \"xx-G01\", \"delivery\": \"sent\"}], [\"task\", {\"id\": \"xx-T30\", \"outcome\": \"message 12345\", \"delivery\": \"sent\", \"needs\": \"sent\"}], [\"task\", {\"id\": \"xx-T31\", \"outcome\": \"send: tok-abcdef\", \"needs\": \"sent\"}], [\"task\", {\"id\": \"xx-T32\", \"outcome\": \"mailbox: box/inbox and reply id = 12\", \"needs\": \"acknowledged\"}]]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."
+   },
+   "dispatch_card": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "error": "TypeError: expected string or bytes-like object, got 'int'"
+   },
+   "delivery_gaps": {
+    "ok": [
+     [
+      "\"xx-T21\"",
+      "DATG FLAG delivery: xx-T21 claims acknowledged but the outcome evidence supports sent; recorded sent. Cite the evidence (message id = sent, pane capture = delivered, reply ref = acknowledged)."
+     ],
+     [
+      "\"xx-T23\"",
+      "DATG FLAG delivery: xx-T23 state 'bogus' is not a delivery state (prepared, sent, delivered, acknowledged); recorded prepared."
+     ],
+     [
+      "\"xx-T24\"",
+      "DATG FLAG delivery: xx-T24 closed done at sent; the request needs delivered (DOC-87 9.5: it stays open once enforced)."
+     ],
+     [
+      "\"xx-T25\"",
+      "DATG FLAG delivery: xx-T25 needs 'teleported' is not a delivery state; delivery not confirmed."
+     ],
+     [
+      "\"xx-T26\"",
+      "DATG FLAG delivery: xx-T26 state 5 is not a delivery state (prepared, sent, delivered, acknowledged); recorded prepared."
+     ],
+     [
+      "\"xx-T26\"",
+      "DATG FLAG delivery: xx-T26 needs None is not a delivery state; delivery not confirmed."
+     ],
+     [
+      "\"xx-T27\"",
+      "DATG FLAG delivery: xx-T27 delivery not checked (TypeError: expected string or bytes-like object, got 'int'); recorded prepared."
+     ]
+    ]
+   },
+   "closed_after": "[[\"task\", {\"id\": \"xx-T20\", \"outcome\": \"msg id: abc123def\", \"delivery\": \"sent\"}], [\"task\", {\"id\": \"xx-T21\", \"outcome\": \"api id 123456\", \"delivery\": \"sent\"}], [\"task\", {\"id\": \"xx-T22\", \"outcome\": \"pane capture: logs/p.txt\", \"delivery\": \"delivered\"}], [\"task\", {\"id\": \"xx-T23\", \"outcome\": \"x\", \"delivery\": \"prepared\"}], [\"task\", {\"id\": \"xx-T24\", \"outcome\": \"exit code 0\", \"needs\": \"delivered\", \"delivery\": \"sent\"}], [\"task\", {\"id\": \"xx-T25\", \"outcome\": \"reply ref #77\", \"needs\": \"teleported\", \"delivery\": \"acknowledged\"}], [\"task\", {\"id\": \"xx-T26\", \"outcome\": \"nothing\", \"delivery\": \"prepared\", \"needs\": null}], [\"task\", {\"id\": \"xx-T27\", \"outcome\": 7, \"needs\": \"sent\", \"delivery\": \"prepared\"}], [\"task\", {\"id\": \"xx-T28\", \"outcome\": \"ack: 4f\", \"delivery\": \"acknowledged\", \"needs\": \"acknowledged\"}], [\"task\", {\"outcome\": \"inbox read = mail/1\", \"delivery\": \"delivered\"}], [\"task\", {\"id\": \"xx-T29\", \"outcome\": \"plain\"}], [\"goal\", {\"id\": \"xx-G01\", \"delivery\": \"sent\"}], [\"task\", {\"id\": \"xx-T30\", \"outcome\": \"message 12345\", \"delivery\": \"sent\", \"needs\": \"sent\"}], [\"task\", {\"id\": \"xx-T31\", \"outcome\": \"send: tok-abcdef\", \"needs\": \"sent\", \"delivery\": \"sent\"}], [\"task\", {\"id\": \"xx-T32\", \"outcome\": \"mailbox: box/inbox and reply id = 12\", \"needs\": \"acknowledged\", \"delivery\": \"acknowledged\"}]]"
+  },
+  {
+   "name": "state-malformed-names-enforce",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"xx\", \"config\": {\"guard_mode\" :  \"enforce\""
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "enforce",
+   "st_is_object": false
+  },
+  {
+   "name": "state-malformed-shadow",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"xx\", \"config\": {\"guard_mode\": \"shadow\""
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": false
+  },
+  {
+   "name": "state-unreadable",
+   "files": {},
+   "dirs": [
+    "proj/.trusty-mpm/datg/state.json"
+   ],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": false
+  },
+  {
+   "name": "state-missing",
+   "files": {},
+   "dirs": [
+    "proj/.trusty-mpm/datg"
+   ],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": false
+  },
+  {
+   "name": "state-not-object",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "[1, 2]"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": false
+  },
+  {
+   "name": "state-config-list",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"config\": [\"enforce\"], \"guard_mode\": \"enforce\"}"
+   },
+   "dirs": [],
+   "env": {
+    "HOME": "{tmp}/home"
+   },
+   "prompt": "",
+   "goal": "xx-G01",
+   "closed": "[]",
+   "now_us": 1780000000000000,
+   "raw_guard_mode": "shadow",
+   "st_is_object": true,
+   "policy_flags": {
+    "ok": []
+   },
+   "supersession_flags": {
+    "ok": []
+   },
+   "delivery_flags": {
+    "ok": []
+   },
+   "guard_lines": [],
+   "card_check": {
+    "error": "KeyError: 'code'"
+   },
+   "dispatch_card": {
+    "error": "KeyError: 'code'"
+   },
+   "guards_jsonl": null,
+   "evidence_gaps": {
+    "ok": []
+   },
+   "delivery_gaps": {
+    "ok": []
+   },
+   "closed_after": "[]"
+  }
+ ]
+}
