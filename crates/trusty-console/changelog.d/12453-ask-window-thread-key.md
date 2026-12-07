@@ -1,2 +1,0 @@
-Added
-- `POST /api/console/assistants/{id}/ask` takes an optional `thread_key` (1 to 64 ASCII letters, digits, `_` or `-`; anything else is `400 bad_thread_key`) and forwards it to the daemon as the request's `thread_key`, so each window thread is its own approval thread. A body without it sends the old request bytes. The turns route reads a logged turn's `thread_key` and returns it when present (#12453).

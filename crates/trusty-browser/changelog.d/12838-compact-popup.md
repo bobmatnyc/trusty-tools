@@ -1,2 +1,0 @@
-Changed
-- The extension popup is compact. A one-row header shows the title and a Connected or Not connected badge, with the account email under it; the large mascot is gone. One button shows at a time: Connect, or Disconnect. A successful Connect or Disconnect no longer repeats the state as a second line, so the status line carries only errors and the Retry path. The "Forget this profile" link is removed; `trusty-browser unpair <profile>` still removes a pairing ([#12838](https://github.com/bobmatnyc/trusty-tools/issues/12838)).
