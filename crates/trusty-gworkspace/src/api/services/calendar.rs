@@ -77,7 +77,7 @@ async fn manage_calendars_at(client: &BaseClient, args: Value, base: &str) -> Re
 /// CRUD over events within a calendar.
 /// Why: Single tool surfaces every event CRUD path so the model dispatches by `action`.
 /// What: Routes `list|get|insert|update|delete` to the Calendar v3 `/events` endpoints.
-/// `update` takes an optional `send_updates`, whose only accepted value is
+/// `create` and `update` take an optional `send_updates`, whose only accepted value is
 /// `none`, sent as `sendUpdates=none`; without it the request is unchanged.
 /// Test: `event_update_with_send_updates_none_asks_google_to_notify_nobody`,
 /// `event_update_without_send_updates_sends_no_query`,
@@ -142,7 +142,10 @@ async fn manage_events_at(client: &BaseClient, args: Value, api_base: &str) -> R
                      recurrence) or a raw 'event' object"
                 ));
             }
-            let url = format!("{api_base}/calendars/{calendar_id}/events");
+            let mut url = format!("{api_base}/calendars/{calendar_id}/events");
+            if let Some(mode) = send_updates(&args)? {
+                url.push_str(&format!("?sendUpdates={mode}"));
+            }
             client.post(&url, body, account).await
         }
         "update" => {
@@ -585,6 +588,27 @@ mod tests {
     /// The PATCH answer `{"id": "x1"}`.
     fn patched() -> ResponseTemplate {
         ResponseTemplate::new(200).set_body_json(json!({ "id": "x1" }))
+    }
+
+    #[tokio::test]
+    async fn private_copy_create_preserves_id_and_suppresses_guest_updates() {
+        let server = MockServer::start().await;
+        let event = json!({"id": "abc12345", "summary": "Meeting", "visibility": "private"});
+        Mock::given(method("POST"))
+            .and(path("/calendars/cal1/events"))
+            .and(query_param("sendUpdates", "none"))
+            .and(body_json(event.clone()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(event.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let args =
+            json!({"action":"create", "calendar_id":"cal1", "send_updates":"none", "event":event});
+        let client = BaseClient::for_test_with_token("a");
+        let out = manage_events_at(&client, args, &server.uri())
+            .await
+            .unwrap();
+        assert_eq!(out["id"], "abc12345");
     }
 
     #[tokio::test]
