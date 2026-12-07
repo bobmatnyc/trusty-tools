@@ -1,0 +1,2 @@
+Added
+- `tasks::track::tag::task_ref(text, TaskAnchor)`: the one matcher for an Intent Ledger task reference, `Task: <code>-T<xx>` with an optional `@MMDD` stamp. `TaskAnchor::Line` reads it at the start of a line (a dispatch prompt); `TaskAnchor::Token` reads it anywhere in one-line text (a relay). Dashboard ids (`T93`), goal ids (`ti-G01`) and issue numbers do not match. `trusty-mpm` calls it for its relay and PM-dispatch task-id check ([#12897](https://github.com/bobmatnyc/trusty-tools/issues/12897)).
