@@ -127,6 +127,8 @@ mod tm_hook_pm_guard_false_positives;
 mod tm_hook_pm_guard_stale_copy_10574;
 // #11353: GP-051 on the live `Agent` dispatch path.
 mod tm_hook_pm_guard_fable_11353;
+// #12897: GP-057, the PM dispatch's `Task:` line, in both modes.
+mod tm_hook_pm_guard_task_ref_12897;
 // #10033: `tm fleet relaunch` denied for every hooked session, under each bypass.
 mod tm_hook_pm_guard_fleet_relaunch_10033;
 mod tm_hook_pm_guard_head_switch;

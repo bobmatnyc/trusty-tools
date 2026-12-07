@@ -194,7 +194,7 @@ fn the_guard_verdicts_are_unchanged_per_role() {
 
 #[test]
 fn a_dispatch_is_allowed_for_a_pm_and_refused_for_a_subagent() {
-    let dispatch = || json!({ "subagent_type": "rust-engineer", "prompt": "go" });
+    let dispatch = || json!({ "subagent_type": "rust-engineer", "prompt": "Task: zz-T00\ngo" });
     let pm = session(Role::Pm);
     assert_verdict(verdict(&run(&pm, "Agent", dispatch())), None, "PM dispatch");
     let sub = session(Role::Subagent);
