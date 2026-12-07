@@ -4,7 +4,9 @@
 //! Why: slice 3 exposes only the read-only part of the MCP catalog. #12453:
 //! the one exception is `propose_handoff`, which writes a pending proposal to
 //! the instance's approvals ledger and dispatches nothing; `ta approve` is
-//! the owner's step. `send_email` sends mail only after the owner's typed
+//! the owner's step. #12832: the one write is [`ASK_WRITE_TOOL`],
+//! `save_markdown`, which saves markdown into the thread's own file store; the
+//! filter admits it by its exact name and nothing else. `send_email` sends mail only after the owner's typed
 //! yes to that exact draft ([`super::mail`]); it calls gworkspace `compose_email` from a
 //! private registry. No MCP write or send tool is registered. The catalog carries no read/write
 //! marker (`trusty_common::stdio_mcp_client::McpTool` keeps only name,
@@ -14,7 +16,7 @@
 //! What: [`READ_ONLY_MCP_TOOLS`] keyed by configured server name;
 //! [`classify`] splits loaded tool names into kept and [`Exclusion`]s;
 //! [`build_registry`] registers the loaded set into a scratch registry, keeps
-//! only the allowlisted tools, and adds [`OkgSearchTool`],
+//! only the allowlisted tools and [`ASK_WRITE_TOOL`], and adds [`OkgSearchTool`],
 //! [`ProposeHandoffTool`], [`SendEmailTool`] and the read-only [`WebSearchTool`] (#12453). No trusty-code coding tool (bash, file edit,
 //! delegate, finish) is ever registered.
 //! #12453: every gworkspace path of the registry (the wrapped reads, the own
@@ -34,10 +36,12 @@ use super::about_me::{AboutMe, AboutTurn};
 use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
 use super::conflicts::register_conflicts;
 use super::gw_scope::{self, SharedBinding};
+use super::live_state::ToolCalls;
 use super::mail::{GworkspaceSender, SendEmailTool};
 use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
 use super::okg_search::OkgSearchTool;
 use super::propose_handoff::ProposeHandoffTool;
+use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use super::tasks::{TASKS_TOOL_NAME, register_tasks};
 use super::web_search::WebSearchTool;
@@ -144,6 +148,12 @@ pub const THINGS_READ_TOOLS: &[&str] = &[
     "routines_list",
 ];
 
+/// The ask path's one write tool, admitted by [`read_only_view`] by this exact
+/// name (#12832). An MCP tool is composed `mcp__<server>__<tool>`, so no
+/// server's tool can take it.
+/// Test: `super::tests::save_markdown_tests::the_filter_admits_save_markdown_and_no_other_write`.
+pub const ASK_WRITE_TOOL: &str = SAVE_MARKDOWN_TOOL_NAME;
+
 /// One loaded MCP tool the ask engine did not register, and why.
 /// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,12 +257,14 @@ fn exclusion_reason(composed: &str) -> &'static str {
 }
 
 /// Split loaded tool names into the kept names and the exclusions.
-/// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`.
+/// #12832: [`ASK_WRITE_TOOL`] is kept by its exact name.
+/// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`,
+/// `super::tests::save_markdown_tests::the_filter_admits_save_markdown_and_no_other_write`.
 pub fn classify(loaded: &[String]) -> (Vec<String>, Vec<Exclusion>) {
     let mut kept = Vec::new();
     let mut excluded = Vec::new();
     for name in loaded {
-        if is_read_only(name) {
+        if is_read_only(name) || name == ASK_WRITE_TOOL {
             kept.push(name.clone());
         } else {
             excluded.push(Exclusion {
@@ -266,28 +278,34 @@ pub fn classify(loaded: &[String]) -> (Vec<String>, Vec<Exclusion>) {
 
 /// The registry one ask runs with, and what was left out.
 pub struct AskTools {
-    /// Allowlisted MCP tools, `okg_search`, `propose_handoff`, `send_email`,
+    /// Allowlisted MCP tools, `save_markdown`, `okg_search`, `propose_handoff`, `send_email`,
     /// `web_search`, the conflict tool and any granted own-write tool.
     pub registry: ToolRegistry,
     /// Loaded MCP tools that were not registered.
     pub excluded: Vec<Exclusion>,
     /// The MCP loader's own findings (servers down, bad files).
     pub diagnostics: McpDiagnostics,
+    /// The turn's tool-call record, held by `save_markdown`; the ask logs
+    /// into it ([`super::live_state::logged_into`], #12832 crit 7).
+    pub calls: ToolCalls,
 }
 
-/// Build the ask registry from a loaded MCP set for the instance at `home`.
+/// Build the ask registry from a loaded MCP set for the instance at `home`,
+/// saving files into thread `session`'s store.
 ///
 /// What: [`build_registry_bound`] over the home's own
-/// [`ConfigAccountBinding`], the `[gworkspace] account` of its `config.toml`.
+/// [`ConfigAccountBinding`], the `[gworkspace] account` of its `config.toml`,
+/// and `session`.
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
 /// `super::tests::gw_scope_tests::workspace_edit_is_not_in_the_ask_registry`.
-pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
+pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> AskTools {
     // See #12453: one binding for every gworkspace path of this registry.
     build_registry_bound(
         home,
         set,
         Arc::new(ConfigAccountBinding::for_home(home)),
         AboutTurn::default(),
+        session,
     )
 }
 
@@ -295,10 +313,11 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
 /// through `binding`.
 ///
 /// What: registers every loaded tool into a scratch registry through
-/// trusty-code's own [`register_configured_tools`], keeps the allowlisted ones
-/// with [`ToolRegistry::gated`], then registers [`OkgSearchTool`] rooted at
-/// the home's OKG, [`ProposeHandoffTool`] bound to the home and
-/// [`WebSearchTool`] (#12453).
+/// trusty-code's own [`register_configured_tools`], then #12832's
+/// [`SaveMarkdownTool`] for `<home>/attachments/<session>`; keeps the
+/// allowlisted ones and [`ASK_WRITE_TOOL`] with [`read_only_view`], then
+/// registers [`OkgSearchTool`] rooted at the home's OKG, [`ProposeHandoffTool`]
+/// bound to the home and [`WebSearchTool`] (#12453).
 /// #12453: the gworkspace reads are wrapped by `gw_scope::wrap` and
 /// [`SendEmailTool`] resolves its sender account, both through `binding`.
 /// The send goes through the scratch registry's gworkspace `compose_email`,
@@ -317,16 +336,23 @@ pub fn build_registry_bound(
     set: &McpToolSet,
     binding: SharedBinding,
     turn: AboutTurn,
+    session: &str,
 ) -> AskTools {
     let mut scratch = ToolRegistry::new();
     let diagnostics = register_configured_tools(&mut scratch, set);
+    let calls = ToolCalls::default();
+    // #12832 crit 7: `save_markdown` sees which documents this ask read.
+    scratch.register(Arc::new(
+        SaveMarkdownTool::new(home, session).with_calls(calls.clone()),
+    ));
+    let mut loaded = diagnostics.tools.clone();
+    loaded.push(ASK_WRITE_TOOL.to_string());
     let assistant = home.id().as_str();
     // #12453 M42: resolved per ask; an error refuses every memory read.
     let own = memory_read::own_palace_of(home);
     // #12945: `about_me` names the palace the memory reads are held to.
     let palace = own.clone().ok();
-    let (mut registry, excluded) =
-        read_only_view(&scratch, &diagnostics.tools, &binding, assistant, own);
+    let (mut registry, excluded) = read_only_view(&scratch, &loaded, &binding, assistant, own);
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #12453 M10: proposes only; `ta approve` dispatches.
     registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
@@ -358,6 +384,7 @@ pub fn build_registry_bound(
         registry,
         excluded,
         diagnostics,
+        calls,
     }
 }
 

@@ -13,7 +13,7 @@
  * Test: `frontmatter.test.ts`.
  */
 
-export const KINDS = ['feature', 'how-to', 'guide'] as const;
+export const KINDS = ['feature', 'how-to', 'guide', 'tutorial'] as const;
 export const STATUSES = ['draft', 'ready'] as const;
 
 export type ArticleKind = (typeof KINDS)[number];
@@ -34,12 +34,24 @@ export interface ArticleMeta {
 	video: string;
 	videoPoster: string;
 	author: string;
+	/** Position in the `/tutorials` list; `undefined` when unset. */
+	order?: number;
 }
 
 const REQUIRED = ['title', 'slug', 'summary', 'kind', 'status'] as const;
-const OPTIONAL = ['date', 'coming', 'hero', 'hero_alt', 'video', 'video_poster', 'author'] as const;
+const OPTIONAL = [
+	'date',
+	'coming',
+	'hero',
+	'hero_alt',
+	'video',
+	'video_poster',
+	'author',
+	'order'
+] as const;
 const KNOWN = new Set<string>([...REQUIRED, ...OPTIONAL]);
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const ORDER = /^\d+$/;
 
 /** Thrown with every problem in one article's front matter. */
 export class FrontMatterError extends Error {
@@ -125,6 +137,9 @@ export function parseArticleMeta(
 	if (fields.date && !ISO_DATE.test(fields.date)) {
 		problems.push(`date \`${fields.date}\` is not YYYY-MM-DD`);
 	}
+	if (fields.order && !ORDER.test(fields.order)) {
+		problems.push(`order \`${fields.order}\` is not a whole number`);
+	}
 	if (fields.hero && !fields.hero_alt) problems.push('`hero` is set but `hero_alt` is empty');
 	if (problems.length > 0) throw new FrontMatterError(file, problems);
 
@@ -140,6 +155,7 @@ export function parseArticleMeta(
 		heroAlt: fields.hero_alt ?? '',
 		video: fields.video ?? '',
 		videoPoster: fields.video_poster ?? '',
-		author: fields.author ?? ''
+		author: fields.author ?? '',
+		order: fields.order ? Number(fields.order) : undefined
 	};
 }

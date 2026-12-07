@@ -285,7 +285,7 @@ async fn the_tool_registers_without_a_key() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let set = McpToolSet::load_at(&empty_servers(&tmp), home.path()).await;
-    let tools = build_registry(&home, &set);
+    let tools = build_registry(&home, &set, "ta-ask:test");
     assert!(
         tool_names(&tools.registry).contains(&WEB_SEARCH_TOOL_NAME.to_string()),
         "{:?}",

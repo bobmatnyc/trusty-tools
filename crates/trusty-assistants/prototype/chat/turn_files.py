@@ -14,7 +14,10 @@ its header (``image_size``; absent when the header is not one it reads), so
 the terminal chat (``ta tui``, #12453 I6) can show them without fetching the
 file. Two GET routes read them back:
 
-- ``<prefix>/threads/<thread id>/files/<name>``: a produced file;
+- ``<prefix>/threads/<thread id>/files/<name>``: a produced file, else a
+  file a live ask saved for that thread under
+  ``<assistants-dir>/<assistant>/attachments/<thread id>/`` (#12832 Dc4,
+  ``ask_saved`` links them);
 - ``<prefix>/chat/attachments/<attachment id>``: an attachment, found again
   on disk after a restart.
 
@@ -35,10 +38,11 @@ import re
 import secrets
 import stat
 import struct
+import sys
 import urllib.parse
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from threads import ThreadError, check_thread_id
 from workspace import safe_filename
@@ -116,6 +120,35 @@ def save_produced(assistant: Any, tid: str, name: str, data: bytes) -> dict[str,
     tmp = folder / f".{clean}.{secrets.token_hex(4)}.tmp"
     tmp.write_bytes(data)
     os.replace(tmp, path)
+    return _meta(assistant, tid, clean, data)
+
+
+def ask_dir(assistants_dir: Optional[Path], assistant: Any, tid: str) -> Optional[Path]:
+    """``<assistants-dir>/<aid>/attachments/<tid>``: where a live ask saves its files (#12832 Dc4)."""
+    return None if assistants_dir is None else Path(assistants_dir) / assistant.id / "attachments" / check_thread_id(tid)
+
+
+def ask_saved(assistants_dir: Optional[Path], assistant: Any, tid: Optional[str], names: Iterable[str]) -> list[dict[str, Any]]:
+    """The files a live ask saved for thread ``tid``, as ``save_produced`` answers them (#12832 Dc4).
+
+    Why: the console names what the ask saved; the turn links each like a produced file.
+    What: each name is read from ``ask_dir``; one it cannot read there is
+    logged to stderr and left out, since its link would answer 404.
+    Test: ``test_threads.AskFilesTests.test_the_files_an_ask_saved_join_the_turn``.
+    """
+    out: list[dict[str, Any]] = []
+    for name in names:
+        folder = None if tid is None else ask_dir(assistants_dir, assistant, tid)
+        data = None if folder is None else _read_plain(folder, name)
+        if data is None:
+            sys.stderr.write(f"turn_files: ask file {name!r} of thread {tid} not found under {folder}\n")
+            continue
+        out.append(_meta(assistant, tid, name, data))
+    return out
+
+
+def _meta(assistant: Any, tid: str, clean: str, data: bytes) -> dict[str, Any]:
+    """A thread file's link, kind, size and preview."""
     meta: dict[str, Any] = {
         "name": clean, "size": len(data), "kind": kind_of(clean),
         "url": f"/api/assistants/{assistant.id}/threads/{tid}/files/{urllib.parse.quote(clean)}",
@@ -164,6 +197,10 @@ def serve_get(handler: Any, assistant: Any, path: str) -> bool:
         name = urllib.parse.unquote(m.group(2))
         try:
             data = _read_plain(files_dir(assistant, m.group(1)), name)
+            # #12832 Dc4: else a file the live ask saved for this thread.
+            folder = ask_dir(handler.server.assistants_dir, assistant, m.group(1))
+            if data is None and folder is not None:
+                data = _read_plain(folder, name)
         except ThreadError:
             data = None
         if data is None:

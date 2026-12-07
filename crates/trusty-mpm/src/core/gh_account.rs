@@ -387,16 +387,17 @@ where
 ///
 /// Why: the single entry point every caller that needs an authoritative,
 /// all-auth-modes answer uses — `hosts.yml` alone cannot see env-token auth.
-/// What: delegates to [`probe_gh_auth_with`] with a runner that returns
-/// `gh auth status`'s full output, or the spawn failure's reason.
-/// Test: covered via [`probe_gh_auth_with`]'s fake-runner tests.
+/// What: runs `gh auth status` through
+/// `gh_login_probe::probe_gh_auth_command`, which kills the child at `timeout`.
+/// Test: `a_hung_gh_auth_status_is_killed_at_the_row_bound`; the
+/// classification via [`probe_gh_auth_with`]'s fake-runner tests.
 pub fn probe_gh_auth(timeout: Duration) -> GhAuthProbe {
-    probe_gh_auth_with(timeout, || {
+    // #12943: `probe_gh_auth_with`'s abandoned thread left a hung `gh` running.
+    crate::core::gh_login_probe::probe_gh_auth_command(
         // #5475: single `gh` entry point.
-        trusty_common::gh::GhCommand::new(["auth", "status"])
-            .output_blocking()
-            .map_err(|e| e.to_string())
-    })
+        &trusty_common::gh::GhCommand::new(["auth", "status"]),
+        timeout,
+    )
 }
 
 /// Bound for the `gh auth status` / `gh auth switch` calls the [`enforce`]

@@ -491,6 +491,7 @@ impl super::AskEngine {
             origin: self.origin,
             client_surface: self.client_surface,
         };
-        build_registry_bound(&self.home, mcp, binding, turn)
+        // #12832: `save_markdown` writes into this ask's own file store.
+        build_registry_bound(&self.home, mcp, binding, turn, &self.file_session())
     }
 }

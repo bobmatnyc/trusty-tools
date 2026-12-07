@@ -206,7 +206,7 @@ async fn workspace_edit_is_not_in_the_ask_registry() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
     let set = McpToolSet::load_at(&empty_servers(&tmp), home.path()).await;
-    let registry = build_registry(&home, &set).registry;
+    let registry = build_registry(&home, &set, "ta-ask:test").registry;
     for name in WORKSPACE_EDIT_TOOLS
         .iter()
         .chain(CALENDAR_TOOLS)
@@ -235,7 +235,8 @@ async fn send_email_uses_the_same_bound_account() {
     });
     let thread = ask_thread_id(home.id());
 
-    let unbound_tools = build_registry_bound(&home, &set, unbound(), AboutTurn::default());
+    let unbound_tools =
+        build_registry_bound(&home, &set, unbound(), AboutTurn::default(), "ta-ask:test");
     let call = unbound_tools
         .registry
         .dispatch(SEND_EMAIL_TOOL_NAME, args.clone());
@@ -249,7 +250,13 @@ async fn send_email_uses_the_same_bound_account() {
         ToolResult::Success { text, .. } => panic!("drafted without a binding: {text}"),
     }
 
-    let bound_tools = build_registry_bound(&home, &set, bound_to(BOUND), AboutTurn::default());
+    let bound_tools = build_registry_bound(
+        &home,
+        &set,
+        bound_to(BOUND),
+        AboutTurn::default(),
+        "ta-ask:test",
+    );
     let call = bound_tools.registry.dispatch(SEND_EMAIL_TOOL_NAME, args);
     let text = match in_turn(engine_turn(&thread, Some(ASK)), call).await {
         ToolResult::Success { text, .. } => text,

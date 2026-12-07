@@ -156,7 +156,7 @@ async fn the_birch_prompt_is_looked_up_before_a_model_that_never_searches() {
 async fn the_lookup_is_recorded_in_the_tool_call_log() {
     let tmp = tempfile::tempdir().unwrap();
     let home = birch_home(&tmp);
-    let tools = build_registry(&home, &McpToolSet::default());
+    let tools = build_registry(&home, &McpToolSet::default(), "ta-ask:test");
     let (registry, calls) = live_state::logged(tools.registry);
     let mut transcript = Transcript::seed("system", BIRCH_PROMPT);
     let bound = Duration::from_secs(10);

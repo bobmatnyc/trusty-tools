@@ -29,7 +29,7 @@ import json
 import re
 import socket
 import threading
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 CONSOLE_HOST = "127.0.0.1"
 CONSOLE_PORT = 17954
@@ -48,6 +48,17 @@ class BackendError(Exception):
 
 class Cancelled(BackendError):
     """#12453 I7: the ask was stopped by ``ConsoleBackend.cancel``."""
+
+
+class Answer(str):
+    """An ask's answer text; ``files`` names what the ask saved for its thread (#12832 Dc4)."""
+
+    files: tuple[str, ...]
+
+    def __new__(cls, text: str, files: Iterable[str] = ()) -> "Answer":
+        self = super().__new__(cls, text)
+        self.files = tuple(files)
+        return self
 
 
 class _PinnedConnection(http.client.HTTPConnection):
@@ -206,7 +217,7 @@ class ConsoleBackend:
         return out
 
     def ask(self, question: str, instance: str = INSTANCE, key: Optional[str] = None,
-            thread_key: Optional[str] = None) -> str:
+            thread_key: Optional[str] = None, thread: Optional[str] = None) -> str:
         """One question to ``instance``; the final answer text, or ``BackendError``.
 
         With ``key``, ``cancel(key)`` from another thread stops it: ``Cancelled`` (#12453 I7).
@@ -220,11 +231,16 @@ class ConsoleBackend:
         payload: dict[str, Any] = {"question": question}
         if thread_key is not None:  # #12453: the console routes the ask to this thread
             payload["thread_key"] = check_thread_key(thread_key)
+        if thread is not None:
+            payload["thread_id"] = thread
         body = self._call("POST", path, payload, ASK_TIMEOUT, key)
         answer = body.get("answer")
+        files = body.get("files", [])
         if "error" in body or not isinstance(answer, str) or not answer.strip():
             raise BackendError(f"console ask: malformed answer body: {json.dumps(body)[:300]}")
-        return answer
+        if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
+            raise BackendError(f"console ask: files is not a list of names: {json.dumps(body)[:300]}")
+        return Answer(answer, files)
 
     def turns(self, limit: int = 50, instance: str = INSTANCE) -> list[dict[str, str]]:
         """The newest turns of ``instance``, oldest first, as ``{at, question, answer}``."""

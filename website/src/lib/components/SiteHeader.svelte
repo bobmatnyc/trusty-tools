@@ -23,7 +23,7 @@
 <header
 	class="sticky top-0 z-20 border-b border-foundry-border bg-foundry-bg/95 backdrop-blur supports-[backdrop-filter]:bg-foundry-bg/80"
 >
-	<!-- #12729: one row at every width. Six nav links do not fit beside the
+	<!-- #12729: one row at every width. Seven nav links do not fit beside the
 	     wordmark and toggle below `md`, so there they fold into a `<details>`
 	     menu (the docs sidebar's pattern: works before hydration, no focus
 	     trap). From `md` the nav is inline and `flex-nowrap`; `md`–`lg` uses

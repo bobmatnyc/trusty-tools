@@ -7,7 +7,8 @@ What: a fake console (``test_live.FakeConsole``) records each ask body.
 ``BackendTests`` drives ``ConsoleBackend.ask`` with and without a thread id
 and with ids that break the server rule (1 to 64 characters of
 ``[A-Za-z0-9_-]``). ``WindowTests`` drives a chat turn through the chat
-server and checks the body the console received. No real console is contacted.
+server and checks the body the console received: the thread id as both
+``thread_key`` and ``thread_id`` (#12832). No real console is contacted.
 Run: ``python3 -m unittest -v test_thread_key`` from this directory.
 """
 
@@ -65,6 +66,13 @@ class BackendTests(FakeCase):
         for body in posts(self.fake):
             self.assertNotIn("thread_key", body)  # not null, not an empty string
 
+    def test_no_thread_sends_no_thread_id(self) -> None:
+        self.backend.ask("hello")
+        self.backend.ask("again", thread_key=GOOD_ID)
+        self.assertEqual(posts(self.fake), [{"question": "hello"}, {"question": "again", "thread_key": GOOD_ID}])
+        for body in posts(self.fake):
+            self.assertNotIn("thread_id", body)  # not null, not an empty string
+
     def test_the_server_rule_limits_pass(self) -> None:
         for good in ("a", "A-z_0", "x" * 64):
             self.backend.ask("q", thread_key=good)
@@ -89,7 +97,7 @@ class WindowTests(FakeCase, ChatCase):
         with urllib.request.urlopen(f"{self.base}/api/assistants/uat/chat/stream/{d['turn_id']}", timeout=10) as r:
             r.read()
 
-    def test_a_window_ask_carries_its_thread_id_as_thread_key(self) -> None:
+    def test_a_window_ask_carries_its_thread_id_as_thread_key_and_thread_id(self) -> None:
         first = self.turn("uat", "first question")
         self.stream_turn(first)
         tid = first["thread"]["id"]
@@ -97,10 +105,11 @@ class WindowTests(FakeCase, ChatCase):
         self.stream_turn(second)
         other = self.turn("uat", "a new window")
         self.stream_turn(other)
+        oid = other["thread"]["id"]
         self.assertEqual(posts(self.fake), [
-            {"question": thread_names.ask_text("first question"), "thread_key": tid},
-            {"question": thread_names.ask_text("second question"), "thread_key": tid},
-            {"question": thread_names.ask_text("a new window"), "thread_key": other["thread"]["id"]},
+            {"question": thread_names.ask_text("first question"), "thread_key": tid, "thread_id": tid},
+            {"question": thread_names.ask_text("second question"), "thread_key": tid, "thread_id": tid},
+            {"question": thread_names.ask_text("a new window"), "thread_key": oid, "thread_id": oid},
         ])
         self.assertNotEqual(tid, other["thread"]["id"])
 

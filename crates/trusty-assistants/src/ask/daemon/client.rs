@@ -350,6 +350,7 @@ pub(super) fn thread_request_line(
         usage_log,
         kind,
         thread: thread.cloned(),
+        files_session: None,
         thread_key: None,
         origin,
         // #12945: `ta ask` reports no surface.

@@ -90,6 +90,48 @@ fn run_auth_status(dir: Option<&Path>) -> Result<GhOutput, String> {
     cmd.output_blocking().map_err(|e| e.to_string())
 }
 
+/// Run one `gh auth status` as `cmd` and kill it if it outlives `timeout`
+/// (#12943).
+///
+/// Why: `gh_account::run_bounded` stops waiting at its bound but abandons the
+/// thread, and that thread stays blocked in `Command::output()` with the `gh`
+/// child still running. Each doctor run against a hung `gh` left one more child
+/// behind.
+/// What: runs `cmd` through `bounded_proc::run_bounded`, which spawns it in its
+/// own process group and SIGKILLs and reaps that group at `timeout`, then
+/// classifies the run with [`classify_auth_status`]. A timeout is
+/// `Inconclusive` with the reason the abandoned-thread probe gave; a spawn
+/// failure keeps `GhCommand::output_blocking`'s wording.
+/// Test: `a_hung_gh_auth_status_is_killed_at_the_row_bound`.
+pub(crate) fn probe_gh_auth_command(cmd: &GhCommand, timeout: Duration) -> GhAuthProbe {
+    use crate::core::bounded_proc::{BoundedError, run_bounded};
+    use trusty_common::gh::GhError;
+    // #12943: kill the child at the bound; an abandoned thread does not.
+    let run = match run_bounded(cmd.to_std_command(), timeout) {
+        Ok(out) => Ok(GhOutput::from_parts(
+            cmd.argv_display(),
+            out.status.code(),
+            out.stdout,
+            out.stderr,
+        )),
+        Err(BoundedError::TimedOut) => {
+            return GhAuthProbe::Inconclusive(format!(
+                "`gh auth status` did not answer within {timeout:?}"
+            ));
+        }
+        Err(BoundedError::Spawn(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(GhError::NotInstalled.to_string())
+        }
+        Err(BoundedError::Spawn(source)) => Err(GhError::Spawn {
+            args: cmd.argv_display(),
+            source,
+        }
+        .to_string()),
+        Err(other) => Err(format!("`gh {}` {other}", cmd.argv_display())),
+    };
+    classify_auth_status(run)
+}
+
 /// Ask `gh` whether `login` is logged in, in every place tm keeps gh state for it.
 ///
 /// Why: see the module docs — the daemon's own environment can hold no gh
