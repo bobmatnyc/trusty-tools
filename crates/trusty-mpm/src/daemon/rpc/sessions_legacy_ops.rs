@@ -776,6 +776,8 @@ pub async fn ingest_hook(
     // Stopped now rather than Active until the reaper removes it.
     if post.event == HookEvent::SessionEnd && headless {
         state.update_session(&session, |s| s.status = SessionStatus::Stopped);
+        // #9879 AC4: the settled reaper keeps this Stopped record.
+        state.session_claudes().note_finished_headless(session);
     }
 
     // #2621 (code-critic MEDIUM): the idle-park surface+auto-nudge dispatch

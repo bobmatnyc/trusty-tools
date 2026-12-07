@@ -1178,3 +1178,103 @@ async fn a_resume_rebind_reads_the_claude_on_the_grants_own_server() {
         "the default server was asked: {calls}"
     );
 }
+
+/// Run one session through the hook path a `tm prompt` run takes when
+/// `headless`, or an interactive session otherwise: a socket `SessionStart`
+/// that binds a `claude` which has since exited, then a `SessionEnd`. The
+/// last event is then aged past one reap interval, as two reap ticks see it.
+async fn ended_bound_session(state: &std::sync::Arc<DaemonState>, headless: bool) -> SessionId {
+    use crate::daemon::rpc::sessions_legacy_ops::{ingest_hook, ingest_hook_from_socket_with};
+    let session = SessionId::new();
+    let payload = if headless {
+        serde_json::json!({ crate::core::headless_prompt::HEADLESS_PAYLOAD_KEY: true })
+    } else {
+        serde_json::json!({})
+    };
+    let post = |event| crate::daemon::api::HookPost {
+        session_id: session.0.to_string(),
+        event,
+        payload: payload.clone(),
+    };
+    let claude = exited_claude();
+    let bind =
+        move |held: std::sync::Arc<DaemonState>,
+              id: SessionId,
+              _peer: crate::daemon::services::delegation_repair_caller::RepairPeer| async move {
+            held.bind_session_claude(id, claude)
+        };
+    ingest_hook_from_socket_with(state, post(HookEvent::SessionStart), None, bind)
+        .await
+        .expect("SessionStart ingested");
+    assert_eq!(state.session_claudes().get(session), Some(claude), "bound");
+    ingest_hook(state, post(HookEvent::SessionEnd))
+        .await
+        .expect("SessionEnd ingested");
+
+    let window = std::time::Duration::from_secs(crate::daemon::REAP_INTERVAL_SECS + 1);
+    let long_ago = std::time::Instant::now()
+        .checked_sub(window)
+        .expect("the host has been up longer than one reap interval");
+    state
+        .session_claudes()
+        .events
+        .lock()
+        .insert(session, long_ago);
+    session
+}
+
+/// #9879 AC4: a finished `tm prompt` run's record outlives the reaper. Its
+/// bound `claude` is gone and its last event is older than a reap interval,
+/// yet the lookup `tm sessions info` and `tm sessions events` use still finds
+/// it, by id and by name, reading Stopped.
+#[tokio::test]
+async fn a_finished_headless_run_outlives_the_reaper_9879() {
+    use crate::core::session::SessionStatus;
+    let root = tempfile::tempdir().expect("tempdir");
+    let state = std::sync::Arc::new(daemon_at(root.path()));
+    let session = ended_bound_session(&state, true).await;
+
+    for tick in 0..2 {
+        let result = state.reap_against(&std::collections::HashSet::new());
+        assert_eq!(result.reaped, 0, "tick {tick}: {result:?}");
+    }
+
+    let by_id = state
+        .find_session(&session.0.to_string())
+        .expect("tm sessions info finds the run by id");
+    assert_eq!(by_id.status, SessionStatus::Stopped);
+    let by_name = state
+        .find_session(&by_id.tmux_name)
+        .expect("tm sessions info finds the run by name");
+    assert_eq!(by_name.id, session);
+    let events =
+        crate::daemon::rpc::sessions_legacy_ops::session_events(&state, &session.0.to_string())
+            .expect("events");
+    assert!(
+        events.events.len() >= 2,
+        "SessionStart and SessionEnd are kept: {:?}",
+        events.events
+    );
+}
+
+/// #9879 AC4: the exemption is the finished headless run only. An
+/// interactive session that went through the same path, and a headless run
+/// whose record no longer reads Stopped, are still reaped.
+#[tokio::test]
+async fn the_reaper_still_removes_an_ended_interactive_session_9879() {
+    use crate::core::session::SessionStatus;
+    let root = tempfile::tempdir().expect("tempdir");
+    let state = std::sync::Arc::new(daemon_at(root.path()));
+    let interactive = ended_bound_session(&state, false).await;
+    let reopened = ended_bound_session(&state, true).await;
+    state.update_session(&reopened, |s| s.status = SessionStatus::Active);
+
+    let result = state.reap_against(&std::collections::HashSet::new());
+
+    assert_eq!(result.reaped, 2, "{result:?}");
+    assert!(state.session(interactive).is_none(), "interactive reaped");
+    assert!(
+        state.session(reopened).is_none(),
+        "a live-reading record is reaped"
+    );
+}
