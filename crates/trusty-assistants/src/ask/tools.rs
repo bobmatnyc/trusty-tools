@@ -326,7 +326,11 @@ pub fn build_registry_bound(
     register_tasks(&mut registry, home);
     // See #12453: the send resolves its account through the same binding.
     let sender = Arc::new(GworkspaceSender::from_loaded(&scratch));
-    registry.register(Arc::new(SendEmailTool::new(home.clone(), Some(binding), sender)));
+    registry.register(Arc::new(SendEmailTool::new(
+        home.clone(),
+        Some(binding),
+        sender,
+    )));
     AskTools {
         registry,
         excluded,

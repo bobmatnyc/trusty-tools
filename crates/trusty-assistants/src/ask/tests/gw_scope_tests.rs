@@ -23,7 +23,9 @@ use crate::ask::mail::GWORKSPACE_SERVER;
 use crate::ask::owner_turns::in_turn;
 use crate::ask::owner_turns::test_support::engine_turn;
 use crate::ask::tasks::TASKS_TOOLS;
-use crate::ask::tools::{READ_ONLY_MCP_TOOLS, build_registry, build_registry_bound, read_only_view};
+use crate::ask::tools::{
+    READ_ONLY_MCP_TOOLS, build_registry, build_registry_bound, read_only_view,
+};
 use crate::ask::workspace_edit::WORKSPACE_EDIT_TOOLS;
 use crate::channels::accounts::ConfigAccountBinding;
 use crate::handoff::architect::ask_thread_id;
@@ -146,7 +148,10 @@ async fn the_model_account_argument_is_overwritten() {
             (unnamed, json!({ "account": BOUND, "query": "open" })),
         ]
     );
-    assert_eq!(scoped_args(json!("bad"), BOUND), json!({ "account": BOUND }));
+    assert_eq!(
+        scoped_args(json!("bad"), BOUND),
+        json!({ "account": BOUND })
+    );
 }
 
 /// An unset binding, and a binding whose `config.toml` cannot be parsed,
@@ -162,7 +167,10 @@ async fn an_unset_binding_refuses_with_no_mcp_call() {
     let (registry, calls) = view(&unset);
     let message = refused(&registry, &name, args.clone()).await;
     assert!(message.contains(NO_BOUND_ACCOUNT), "{message}");
-    assert!(message.contains("has no gworkspace account bound"), "{message}");
+    assert!(
+        message.contains("has no gworkspace account bound"),
+        "{message}"
+    );
 
     std::fs::write(home.config_path(), "[gworkspace\naccount = ").expect("write config");
     let message = refused(&registry, &name, args).await;
@@ -177,7 +185,10 @@ async fn list_accounts_returns_only_the_bound_account() {
     assert!(gworkspace_read_tools().contains(&LIST_ACCOUNTS));
     let (registry, calls) = view(&bound_to(BOUND));
     let name = composed_name(GWORKSPACE_SERVER, LIST_ACCOUNTS);
-    let text = match registry.dispatch(&name, json!({ "account": STEERED })).await {
+    let text = match registry
+        .dispatch(&name, json!({ "account": STEERED }))
+        .await
+    {
         ToolResult::Success { text, .. } => text,
         ToolResult::Error { message, .. } => panic!("{message}"),
     };
@@ -197,7 +208,11 @@ async fn workspace_edit_is_not_in_the_ask_registry() {
     for name in WORKSPACE_EDIT_TOOLS {
         assert!(!registry.contains(name), "{name} is registered");
     }
-    for name in CALENDAR_TOOLS.iter().chain(CONFLICTS_TOOLS).chain(TASKS_TOOLS) {
+    for name in CALENDAR_TOOLS
+        .iter()
+        .chain(CONFLICTS_TOOLS)
+        .chain(TASKS_TOOLS)
+    {
         assert!(registry.contains(name), "{name} is missing");
     }
 }
@@ -219,10 +234,15 @@ async fn send_email_uses_the_same_bound_account() {
     let thread = ask_thread_id(home.id());
 
     let unbound_tools = build_registry_bound(&home, &set, unbound());
-    let call = unbound_tools.registry.dispatch(SEND_EMAIL_TOOL_NAME, args.clone());
+    let call = unbound_tools
+        .registry
+        .dispatch(SEND_EMAIL_TOOL_NAME, args.clone());
     match in_turn(engine_turn(&thread, Some(ASK)), call).await {
         ToolResult::Error { message, .. } => {
-            assert!(message.contains("has no gworkspace account bound"), "{message}");
+            assert!(
+                message.contains("has no gworkspace account bound"),
+                "{message}"
+            );
         }
         ToolResult::Success { text, .. } => panic!("drafted without a binding: {text}"),
     }

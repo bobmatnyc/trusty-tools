@@ -760,7 +760,10 @@ async fn the_production_registry_fails_closed_on_a_pre_approved_draft() {
     let yes = engine_turn(&thread, Some("yes"));
     match in_turn(yes, tools.registry.dispatch(SEND_EMAIL_TOOL_NAME, args)).await {
         ToolResult::Error { message, .. } => {
-            assert!(message.contains("has no gworkspace account bound"), "{message}");
+            assert!(
+                message.contains("has no gworkspace account bound"),
+                "{message}"
+            );
             assert!(message.contains("nothing was sent"), "{message}");
         }
         ToolResult::Success { text, .. } => panic!("sent without a binding: {text}"),

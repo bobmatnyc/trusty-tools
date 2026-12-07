@@ -110,7 +110,9 @@ impl ToolExecutor for GwScopedTool {
         if self.tool == LIST_ACCOUNTS {
             return ToolResult::ok(json!({ "accounts": [{ "name": account }] }).to_string());
         }
-        self.inner.dispatch(&self.name, scoped_args(args, &account)).await
+        self.inner
+            .dispatch(&self.name, scoped_args(args, &account))
+            .await
     }
 }
 

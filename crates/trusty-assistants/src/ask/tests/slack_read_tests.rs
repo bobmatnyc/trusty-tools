@@ -56,7 +56,10 @@ fn view(tools: &[(&str, Value)]) -> (ToolRegistry, Vec<Arc<Mutex<Vec<Value>>>>) 
         loaded.push(name);
         logs.push(calls);
     }
-    (read_only_view(&scratch, &loaded, &unbound(), "izzie").0, logs)
+    (
+        read_only_view(&scratch, &loaded, &unbound(), "izzie").0,
+        logs,
+    )
 }
 
 async fn call(registry: &ToolRegistry, tool: &str, args: Value) -> Result<Value, String> {
