@@ -8,7 +8,7 @@
 //! Test: used by `crate::inference::bedrock::attempt_timeout_tests` and
 //! `crate::chat::bedrock_impl::attempt_timeout_tests`.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
@@ -67,6 +67,17 @@ pub(crate) async fn stalled_endpoint() -> (String, Heads) {
         drop(sock);
     })
     .await
+}
+
+/// Take the crate-wide env lock for a test's whole network section.
+///
+/// The SDK's default client reads the proxy variables at every dial, and
+/// `http_client`'s tests export `HTTP_PROXY` while holding this lock.
+pub(crate) fn proxy_env_guard() -> MutexGuard<'static, ()> {
+    // #12965: excludes the in-process HTTP_PROXY setter for every dial, retries included.
+    crate::data_dir::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 /// The value of header `name` in a lowercased request head.
