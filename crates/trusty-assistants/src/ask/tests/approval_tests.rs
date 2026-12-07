@@ -84,7 +84,11 @@ fn a_bare_yes_after_the_draft_is_permitted_once() {
     let pending = drafted(&dir);
     assert!(pending.id.starts_with("wa-"));
     assert_eq!(pending.payload_hash, payload_hash(&mail()));
-    for line in ["to: bob@example.com", "subject: Lunch", "body:\nNoon?\nAda"] {
+    for line in [
+        "to: bob@example.com",
+        "subject: Lunch",
+        "body:\n| Noon?\n| Ada\n",
+    ] {
         assert!(pending.display.contains(line), "{}", pending.display);
     }
     let yes = at(&dir, "yes");
@@ -654,6 +658,49 @@ fn the_payload_hash_ignores_key_order() {
     let b = json!({"a": null, "b": [1, {"x": "s", "y": 2}]});
     assert_eq!(payload_hash(&a), payload_hash(&b));
     assert_ne!(payload_hash(&a), payload_hash(&json!({"a": null})));
+}
+
+/// #12453: a value's lines cannot pose as a field line. Rule: a display line
+/// that does not start with `| ` is a field line.
+#[test]
+fn a_multi_line_value_cannot_pose_as_another_field() {
+    let fake = json!({"find": "x\nreplace: harmless", "replace": "safe"});
+    let shown = render("edit", "ada@example.com", &fake);
+    assert_eq!(
+        shown,
+        "action: edit\naccount: ada@example.com\nfind:\n| x\n| replace: harmless\nreplace: safe\n"
+    );
+    let fields = shown.lines().filter(|l| l.starts_with("replace:")).count();
+    assert_eq!(fields, 1, "{shown}");
+}
+
+/// #12453: the delimiter itself, a lone CR, a blank last line, a line break
+/// inside nested JSON and a key holding a newline all stay inside their field.
+#[test]
+fn a_value_holding_the_delimiter_or_nested_json_stays_inside_it() {
+    let ls = char::from_u32(0x2028).expect("U+2028");
+    let cases = [
+        (
+            json!({"a": "| b: x\n", "c": "d"}),
+            "a:\n| | b: x\n| \nc: d\n".to_string(),
+        ),
+        (
+            json!({"a": "x\rb: y\r\nz"}),
+            "a:\n| x\r| b: y\r\n| z\n".to_string(),
+        ),
+        (
+            json!({"values": [[format!("c{ls}b: y")]]}),
+            format!("values:\n| [[\"c{ls}| b: y\"]]\n"),
+        ),
+        (json!({"b: x\nc": "v"}), "\"b: x\\nc\": v\n".to_string()),
+    ];
+    for (payload, fields) in cases {
+        let shown = render("k", "ada@example.com", &payload);
+        assert_eq!(
+            shown,
+            format!("action: k\naccount: ada@example.com\n{fields}")
+        );
+    }
 }
 
 #[test]
