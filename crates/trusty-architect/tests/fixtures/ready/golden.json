@@ -1,0 +1,666 @@
+{
+ "bundled_source": {
+  "repo": "trusty-tools",
+  "commit": "30bd7c3ca7b8e81c6be7c7c86585f66e15fd05f8",
+  "scripts_tree": "3ebdf835303e533c23d45bb41187c0a45f5fb0d4",
+  "scripts": {
+   "datg_read.py": "e0d3c7abaf02118181bf5a75fb50a1a69ae33582",
+   "datg_ready.py": "488e7ebff3a2b855dd7686c1368e1addaffa95d1",
+   "datg_store.py": "a7ef0755dd38c03025b1da6ae27cac4db7a798f5"
+  }
+ },
+ "cases": [
+  {
+   "name": "ready",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 0,
+   "reasons": [],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "ready-with-hold",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"hold\": \"HOLD until the sample reset\"}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 0,
+   "reasons": [],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": "HOLD until the sample reset"
+   }
+  },
+  {
+   "name": "ready-open-task",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"ar-T01\", \"status\": \"open\"}], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 0,
+   "reasons": [],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "ready-running-task",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"ar-T01\", \"status\": \"running\"}], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 0,
+   "reasons": [],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "ready-owed-none",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": true}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 0,
+   "reasons": [],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "ready-max-age-future-write",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2100-01-01T00:00Z\", \"written_epoch\": 4102444800}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": 30.0,
+   "code": 0,
+   "reasons": [],
+   "info": {
+    "written_at": "2100-01-01T00:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "ready-since-before-write",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": "1767607199",
+   "max_age": null,
+   "code": 0,
+   "reasons": [],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "ready-stamp-dropped-after-newer-write",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}",
+    ".trusty-mpm/datg/stamp.json": "{\"v\": 2, \"changed_epoch\": 1767607800}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 0,
+   "reasons": [],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "ready-minute-precision-same-minute",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\"}}",
+    ".trusty-mpm/datg/stamp.json": "{\"v\": 3, \"changed_epoch\": 1767607230}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 0,
+   "reasons": [],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "task-missing",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "no task recorded (what is being worked on). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\""
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "task-vague",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \" TBD \", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "no task recorded (what is being worked on). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\""
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "task-short",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ab\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "no task recorded (what is being worked on). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\""
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "task-needs-owner-input",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"Needs owner input: what is the task?\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "no task recorded (what is being worked on). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\""
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "task-not-a-string",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": 12, \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "no task recorded (what is being worked on). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\""
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "next-missing",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "no next recorded (the next step). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\""
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "next-placeholder",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"x\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "no next recorded (the next step). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\""
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "next-vague",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"main\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "no next recorded (the next step). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\""
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "no-open-work",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"status\": \"done\"}], \"items\": [], \"tasks\": [{\"id\": \"ar-T01\", \"status\": \"closed\"}], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "no open goal or task item: there is no saved work to resume"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "owed-missing",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "what is owed is not recorded; set it with datg.py session set --owe CHECK=EXPECT@REF or --owe none"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "owed-none-false",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200, \"owed_none\": false}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "what is owed is not recorded; set it with datg.py session set --owe CHECK=EXPECT@REF or --owe none"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "crons-missing",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "the scheduled jobs are not recorded; set them with datg.py session set --cron ... or --cron none"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "stale-stamp",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}",
+    ".trusty-mpm/datg/stamp.json": "{\"v\": 3, \"changed_epoch\": 1767607800}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "the ledger was not written after the latest change (stale: state changed after the last write; written_at=2026-01-05T10:00Z)"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "stale-minute-precision",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\"}}",
+    ".trusty-mpm/datg/stamp.json": "{\"v\": 3, \"changed_epoch\": 1767607290}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "the ledger was not written after the latest change (stale: state changed after the last write; written_at=2026-01-05T10:00Z)"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "stale-since-iso",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": "2999-01-01T00:00Z",
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "the ledger was not written after the latest change (stale: state changed after the last write; written_at=2026-01-05T10:00Z)"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "stale-since-epoch-equal",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": "1767607200",
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "the ledger was not written after the latest change (stale: state changed after the last write; written_at=2026-01-05T10:00Z)"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "stale-max-age",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": 30.0,
+   "code": 1,
+   "reasons": [
+    "the ledger was not written after the latest change (stale: write older than 30.0 min; written_at=2026-01-05T10:00Z)"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "stale-no-write",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": []}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "the ledger was not written after the latest change (stale: no session write recorded)"
+   ],
+   "info": {
+    "written_at": null,
+    "hold": ""
+   }
+  },
+  {
+   "name": "hold-only",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"hold\": \"HOLD since 01:49Z\"}}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "no task recorded (what is being worked on). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\"",
+    "no next recorded (the next step). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\"",
+    "no open goal or task item: there is no saved work to resume",
+    "what is owed is not recorded; set it with datg.py session set --owe CHECK=EXPECT@REF or --owe none",
+    "the scheduled jobs are not recorded; set them with datg.py session set --cron ... or --cron none",
+    "the ledger was not written after the latest change (stale: no session write recorded)"
+   ],
+   "info": {
+    "written_at": null,
+    "hold": "HOLD since 01:49Z"
+   }
+  },
+  {
+   "name": "several-reasons",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {\"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}",
+    ".trusty-mpm/datg/stamp.json": "{\"v\": 3, \"changed_epoch\": 1767607800}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "no task recorded (what is being worked on). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\"",
+    "no next recorded (the next step). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\"",
+    "no open goal or task item: there is no saved work to resume",
+    "what is owed is not recorded; set it with datg.py session set --owe CHECK=EXPECT@REF or --owe none",
+    "the scheduled jobs are not recorded; set them with datg.py session set --cron ... or --cron none",
+    "the ledger was not written after the latest change (stale: state changed after the last write; written_at=2026-01-05T10:00Z)"
+   ],
+   "info": {
+    "written_at": "2026-01-05T10:00Z",
+    "hold": ""
+   }
+  },
+  {
+   "name": "no-session-key",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 1,
+   "reasons": [
+    "no task recorded (what is being worked on). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\"",
+    "no next recorded (the next step). Set the current task and next step: run python3 scripts/datg.py --project <P> session set --task \"...\" --next \"...\"",
+    "no open goal or task item: there is no saved work to resume",
+    "what is owed is not recorded; set it with datg.py session set --owe CHECK=EXPECT@REF or --owe none",
+    "the scheduled jobs are not recorded; set them with datg.py session set --cron ... or --cron none",
+    "the ledger was not written after the latest change (stale: no session write recorded)"
+   ],
+   "info": {
+    "written_at": null,
+    "hold": ""
+   }
+  },
+  {
+   "name": "missing-state-dir",
+   "files": {},
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 2,
+   "reasons": [
+    "the Intent Ledger is missing; run datg.py init"
+   ],
+   "info": {}
+  },
+  {
+   "name": "missing-state-file",
+   "files": {},
+   "dirs": [
+    ".trusty-mpm/datg/"
+   ],
+   "since": null,
+   "max_age": null,
+   "code": 2,
+   "reasons": [
+    "the Intent Ledger is missing; run datg.py init"
+   ],
+   "info": {}
+  },
+  {
+   "name": "state-is-a-directory",
+   "files": {},
+   "dirs": [
+    ".trusty-mpm/datg/state.json"
+   ],
+   "since": null,
+   "max_age": null,
+   "code": 2,
+   "reasons": [
+    "the Intent Ledger cannot be read (state.json malformed ([Errno 21] Is a directory: '<P>/.trusty-mpm/datg/state.json'); refusing to write)"
+   ],
+   "info": {}
+  },
+  {
+   "name": "state-empty",
+   "files": {
+    ".trusty-mpm/datg/state.json": ""
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 2,
+   "reasons": [
+    "the Intent Ledger cannot be read (state.json malformed (Expecting value: line 1 column 1 (char 0)); refusing to write)"
+   ],
+   "info": {}
+  },
+  {
+   "name": "state-not-json",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{oops"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 2,
+   "reasons": [
+    "the Intent Ledger cannot be read (state.json malformed (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); refusing to write)"
+   ],
+   "info": {}
+  },
+  {
+   "name": "state-extra-data",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\"} x"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 2,
+   "reasons": [
+    "the Intent Ledger cannot be read (state.json malformed (Extra data: line 1 column 16 (char 15)); refusing to write)"
+   ],
+   "info": {}
+  },
+  {
+   "name": "state-not-utf8",
+   "files": {
+    ".trusty-mpm/datg/state.json": {
+     "hex": "ff7b7d"
+    }
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 2,
+   "reasons": [
+    "the Intent Ledger cannot be read (state.json malformed ('utf-8' codec can't decode byte 0xff in position 0: invalid start byte); refusing to write)"
+   ],
+   "info": {}
+  },
+  {
+   "name": "state-bad-shape",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 1}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 2,
+   "reasons": [
+    "the Intent Ledger cannot be read (state.json malformed (bad shape); refusing to write)"
+   ],
+   "info": {}
+  },
+  {
+   "name": "state-session-not-object",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": null}"
+   },
+   "dirs": [],
+   "since": null,
+   "max_age": null,
+   "code": 2,
+   "reasons": [
+    "the Intent Ledger cannot be read (state.json malformed (bad shape); refusing to write)"
+   ],
+   "info": {}
+  },
+  {
+   "name": "since-unreadable",
+   "files": {
+    ".trusty-mpm/datg/state.json": "{\"code\": \"ar\", \"v\": 3, \"next\": {\"G\": 2, \"T\": 1}, \"goals\": [{\"id\": \"ar-G01\", \"title\": \"Ship the sample widget\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [], \"session\": {\"task\": \"ship the sample widget\", \"next\": \"run the widget check\", \"owed\": [], \"crons\": [], \"written_at\": \"2026-01-05T10:00Z\", \"written_epoch\": 1767607200}}"
+   },
+   "dirs": [],
+   "since": "later",
+   "max_age": null,
+   "code": 2,
+   "reasons": [
+    "the Intent Ledger cannot be read (unreadable: bad time 'later'; use ISO YYYY-MM-DDTHH:MMZ or epoch seconds)"
+   ],
+   "info": {}
+  }
+ ]
+}

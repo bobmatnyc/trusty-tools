@@ -180,6 +180,56 @@ fn count_status(st: &Map<String, Value>, list: &str, want: &[&str]) -> usize {
     })
 }
 
+/// One `datg_ready.op_ready` rule a ledger state fails, in the order Python checks them.
+// #12298: computed once here; `ready` and `crate::il::ready` each render it in their own words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unmet {
+    /// SESSION `task` is missing or a placeholder.
+    Task,
+    /// SESSION `next` is missing or a placeholder.
+    Next,
+    /// No active goal and no open or running task.
+    Work,
+    /// Neither `owed` nor a set `owed_none` is recorded.
+    Owed,
+    /// `crons` is not recorded.
+    Crons,
+}
+
+/// Why: the readiness rules of `datg_ready.op_ready` must exist once, for the
+/// restart gate's [`ready`] and the Python-worded `crate::il::ready::op_ready` (#12298).
+/// What: the rules a loaded `state.json` fails, in Python's order; freshness is
+/// not one of them (the callers ask their own `fresh`).
+/// Test: `rust_verdict_equals_datg_py_on_every_case`, `ready_golden_replays_against_the_port`.
+pub fn unmet(st: &Map<String, Value>) -> Vec<Unmet> {
+    let empty = Map::new();
+    let ses = st
+        .get("session")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let mut out = Vec::new();
+    if placeholder(ses.get("task")) {
+        out.push(Unmet::Task);
+    }
+    if placeholder(ses.get("next")) {
+        out.push(Unmet::Next);
+    }
+    if count_status(st, "goals", &["active"]) + count_status(st, "tasks", &["open", "running"]) == 0
+    {
+        out.push(Unmet::Work);
+    }
+    let owed_none = ses
+        .get("owed_none")
+        .is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
+    if !ses.contains_key("owed") && !owed_none {
+        out.push(Unmet::Owed);
+    }
+    if !ses.contains_key("crons") {
+        out.push(Unmet::Crons);
+    }
+    out
+}
+
 /// `datg.py ready`: the readiness check `self-clear.sh` `il_ok` runs.
 ///
 /// Ready (0) needs a SESSION task and next that are not placeholders, an
@@ -193,34 +243,20 @@ pub fn ready(dir: &Path, since: Option<f64>, max_age_min: Option<f64>, now: f64)
         Ok(st) => st,
         Err(e) => return Verdict::new(2, format!("the Intent Ledger cannot be read ({e})")),
     };
-    let empty = Map::new();
-    let ses = st
-        .get("session")
-        .and_then(Value::as_object)
-        .unwrap_or(&empty);
-    let mut reasons = Vec::new();
-    for (key, what) in [
-        ("task", "what is being worked on"),
-        ("next", "the next step"),
-    ] {
-        if placeholder(ses.get(key)) {
-            reasons.push(format!("no {key} recorded ({what})"));
-        }
-    }
-    if count_status(&st, "goals", &["active"]) + count_status(&st, "tasks", &["open", "running"])
-        == 0
-    {
-        reasons.push("no open goal or task item: there is no saved work to resume".to_owned());
-    }
-    let owed_none = ses
-        .get("owed_none")
-        .is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
-    if !ses.contains_key("owed") && !owed_none {
-        reasons.push("what is owed is not recorded".to_owned());
-    }
-    if !ses.contains_key("crons") {
-        reasons.push("the scheduled jobs are not recorded".to_owned());
-    }
+    // #12298: the rules come from `unmet`; this is the restart gate's wording, unchanged.
+    let mut reasons: Vec<String> = unmet(&st)
+        .into_iter()
+        .map(|u| {
+            match u {
+                Unmet::Task => "no task recorded (what is being worked on)",
+                Unmet::Next => "no next recorded (the next step)",
+                Unmet::Work => "no open goal or task item: there is no saved work to resume",
+                Unmet::Owed => "what is owed is not recorded",
+                Unmet::Crons => "the scheduled jobs are not recorded",
+            }
+            .to_owned()
+        })
+        .collect();
     let f = fresh(dir, since, max_age_min, now);
     match f.code {
         0 => {}
