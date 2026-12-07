@@ -777,8 +777,9 @@ pub fn ask_log_line(
 /// needs a tool call in this turn. #12832: it names `save_markdown`, the one
 /// write, and when to use it; criterion 7: a document is exported by
 /// `source`, never retyped; Dc4: two short saves ([`save_markdown::TWO_SAVES`]).
-/// #12841: it asks for a requested outline
-/// inline, with a plain statement that it cannot be saved. #12453: email
+/// #12841, #12832: what `save_markdown` cannot save (a canvas, an image, a
+/// non-Markdown file, an edit) is given inline, with a plain statement that it
+/// cannot be saved. #12453: email
 /// drafts are shown first and sent only after the owner's typed yes. #12860:
 /// a fact the user stated or corrected is credited to the conversation.
 /// #12945: it points at `about_me` for the assistant's own setup.
@@ -822,9 +823,10 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          Earlier turns are a record of what was said then, not current state. To report anything \
          a tool reads (tasks, messages, files, calendars), call that tool in this turn and quote \
          only what it returns; if you cannot call it, say you cannot read live state.\n\
-         Apart from that Markdown save, you cannot create, save or edit canvases, documents or \
-         files. Asked for anything else, give its content (for example an outline) inline in \
-         your reply and say you cannot save it. Never \
+         Apart from that Markdown save, you cannot create or save a canvas, an image or any \
+         file that is not Markdown, and you cannot edit an existing file. Asked for one of \
+         those, give what you can of it (for example a canvas's text) inline in your reply and \
+         say you cannot save it. Never \
          link a file under the OKG's `sources/` as the result: those are read-only ingested copies.\n\
          Name as a source only a document, file or URL a tool returned in this turn. A fact the \
          user stated or corrected in this conversation is credited to that message, never to a \

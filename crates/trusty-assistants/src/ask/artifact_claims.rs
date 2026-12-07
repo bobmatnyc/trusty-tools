@@ -60,12 +60,17 @@ const WRITE_VERBS: &[&str] = &[
     "create", "write", "save", "upload", "insert", "append", "put", "make", "copy",
 ];
 
+/// The artifact nouns a [`CLAIM`] ends in, as one regex alternation; #12832:
+/// shared with `save_claims`, which checks them on a turn that saved a file.
+pub(super) const CLAIM_NOUNS: &str = "canvas(?:es)?|outlines?|drafts?|documents?|docs?|files?|\
+     pages?|notes?|agendas?|briefs?|plans?|reports?|summary|summaries";
+
 /// #12841 option (b): the assistant's own claim, and nothing else: "I
 /// created the review canvas", "We've saved your outline".
 static CLAIM: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)\b(?:I|we)(?:['’]ve|\s+have)?\s+(?:created|saved)\s+(?:the|your|a)\s+(?:[\w'-]+\s+){0,3}?(?:canvas(?:es)?|outlines?|drafts?|documents?|docs?|files?|pages?|notes?|agendas?|briefs?|plans?|reports?|summary|summaries)\b",
-    )
+    Regex::new(&format!(
+        r"(?i)\b(?:I|we)(?:['’]ve|\s+have)?\s+(?:created|saved)\s+(?:the|your|a)\s+(?:[\w'-]+\s+){{0,3}}?(?:{CLAIM_NOUNS})\b",
+    ))
     .expect("static regex")
 });
 

@@ -640,3 +640,79 @@ fn a_failed_save_shows_one_notice_that_never_denies_the_tool() {
     assert!(out.contains(CANNOT_SAVE), "{out}");
     assert!(!out.contains(NO_FILE), "{out}");
 }
+
+/// `answer` settled as a turn that saved `article.md` and nothing else.
+fn settled_beside_the_article(answer: &str) -> String {
+    use crate::ask::turn_settle::settle_saves;
+    let tmp = tempfile::tempdir().unwrap();
+    let calls = [saved("article.md", "/p/article.md")];
+    settle_saves(answer, &instance(&tmp), &calls)
+}
+
+/// Assert `out` keeps `kept`, says once that `noun` was not saved, never
+/// denies the tool, and lists the saved article.
+fn assert_flags_once(out: &str, kept: &str, noun: &str) {
+    use crate::ask::artifact_claims::CANNOT_SAVE;
+    assert!(out.starts_with(kept), "{out}");
+    let note = format!("Not saved: the {noun}. No such file was written this turn.");
+    assert_eq!(out.matches(&note).count(), 1, "{out}");
+    assert_eq!(out.matches("Not saved").count(), 1, "{out}");
+    assert!(!out.contains(CANNOT_SAVE), "{out}");
+    assert!(!out.contains(NO_FILE), "{out}");
+    assert!(
+        out.ends_with(&format!(
+            "{SAVED_FILES_HEAD} `article.md` at `/p/article.md`."
+        )),
+        "{out}"
+    );
+}
+
+/// Why: #12832 review — one save switched off the unbacked-claim check, so a
+/// report no file holds stood beside the saved article.
+#[test]
+fn a_report_claimed_beside_one_save_is_flagged() {
+    let answer = "I saved the article and the report.";
+    let out = settled_beside_the_article(answer);
+    assert_flags_once(&out, answer, "report");
+}
+
+/// Why: #12832 review — "created" claims are checked on a turn that saved a
+/// file, as on a turn with no write.
+#[test]
+fn a_canvas_created_beside_one_save_is_flagged() {
+    let answer = "I saved the article. I also created the review canvas.";
+    let out = settled_beside_the_article(answer);
+    assert_flags_once(&out, answer, "canvas");
+}
+
+/// Why: #12832 review — a claim every saved file backs gets no not-saved
+/// note, by the old nouns or by the claim nouns now checked after a save.
+#[test]
+fn claims_of_saved_artifacts_by_main_nouns_are_not_flagged() {
+    use crate::ask::turn_settle::settle_saves;
+    for answer in [
+        "I saved the article.",
+        "I saved the article as a file.",
+        "I saved the outline of the Q3 plan.",
+    ] {
+        let out = settled_beside_the_article(answer);
+        assert_eq!(
+            out,
+            format!("{answer}\n\n{SAVED_FILES_HEAD} `article.md` at `/p/article.md`."),
+        );
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let calls = [
+        saved("article.md", "/p/article.md"),
+        saved("q3-report.md", "/p/q3-report.md"),
+    ];
+    let answer = "I saved the article. I also created the report.";
+    let out = settle_saves(answer, &instance(&tmp), &calls);
+    assert_eq!(
+        out,
+        format!(
+            "{answer}\n\n{SAVED_FILES_HEAD} `article.md` at `/p/article.md`; \
+             `q3-report.md` at `/p/q3-report.md`."
+        )
+    );
+}
