@@ -136,6 +136,7 @@ describe('top navigation', () => {
 		expect(currentNavHref('/docs/roadmap')).toBe('/docs/roadmap');
 		expect(currentNavHref('/docs/roadmap/trusty-mpm')).toBe('/docs/roadmap');
 		expect(currentNavHref('/whats-new')).toBe('/whats-new');
+		expect(currentNavHref('/tutorials')).toBe('/tutorials');
 		// A prefix that is not a whole path segment owns nothing.
 		expect(currentNavHref('/docsearch')).toBeUndefined();
 		expect(currentNavHref('/tools/trusty-search')).toBeUndefined();
