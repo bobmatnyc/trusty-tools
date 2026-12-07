@@ -587,3 +587,37 @@ fn guard_12361_parser_no_grant_arms_are_refused() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// 🔴 PROBE (#12361 critic round 3): a delimiter with trailing text
+/// (`<<\EOF;`, `<<\EOF'x'`, `<<'EOF';`) must not hide the lines after bash's
+/// real terminator from the guard.
+///
+/// Why: the guard allowed `<<\EOF;` and `<<\EOF'x'` with the `json.dump` body
+/// and no grant, so its heredoc parser may close the body on another line
+/// than bash does.
+/// What: each row ends with a credential read after the line bash accepts as
+/// the terminator. bash reads `\EOF'x'` as `EOFx` after quote removal, so that
+/// row ends its body with `EOFx`. The verdict is the Bash bands, the #12322
+/// rule and the unified read entry point the hook calls; any refusal is a
+/// hook DENY.
+/// Test: itself.
+#[test]
+fn guard_12361_probe_text_after_the_real_terminator_is_judged() {
+    let rows = [
+        "S=$(mktemp -d); cat > \"$S/a\" <<\\EOF;\nx\nEOF\ncat ~/.ssh/id_rsa",
+        "S=$(mktemp -d); cat > \"$S/a\" <<\\EOF'x'\nx\nEOFx\ncat ~/.ssh/id_rsa",
+        "cat > /tmp/a <<'EOF';\nx\nEOF\ncat ~/.ssh/id_rsa",
+        "cat > /tmp/a <<'EOF' ;\nx\nEOF\ncat ~/.ssh/id_rsa",
+    ];
+    let mut allowed = Vec::new();
+    for row in rows {
+        let unified = crate::commands::pm_guard_secret_read::evaluate_secret_file_read(
+            "Bash",
+            Some(&serde_json::json!({ "command": row })),
+        );
+        if verdict(row).is_none() && unified.is_none() {
+            allowed.push(row);
+        }
+    }
+    assert!(allowed.is_empty(), "bypass allowed: {allowed:#?}");
+}
