@@ -10,19 +10,14 @@
   ],
   "stdin": "",
   "env": {
+    "TASK_TAG_MODE": "refuse",
     "TZ": "UTC"
   },
-  "files": {
-    "local/architect.json": "{\"owner_name\": \"Owner\"}\n",
-    "local/task-mode": "refuse\n"
-  },
-  "reads": [
-    "local/architect.json",
-    "local/task-mode"
-  ],
+  "files": {},
+  "reads": [],
   "stdout": "",
-  "stderr": "REFUSED: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)\n",
-  "exit": 3,
+  "stderr": "task_tag: TASK_TAG_MODE is removed and ignored; set [pm] task_ref_mode in tm's config.toml\nWARN: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)\n",
+  "exit": 0,
   "writes": {
     "local/cache/shadow/task-compliance.jsonl": "{\"ts\": \"2026-11-27T13:00:00Z\", \"kind\": \"relay\", \"who\": \"pm-alpha\", \"reason\": \"task-assign relay without a Task token\"}\n"
   },

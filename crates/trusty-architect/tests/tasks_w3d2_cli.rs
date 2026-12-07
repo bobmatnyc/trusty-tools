@@ -191,7 +191,9 @@ fn cli_w3d2_usage_errors_exit_2() {
         &["task-tag", "relay-check", "--kind", "task-assign", "go"],
     );
     assert_eq!(refused.status.code(), Some(0), "warn mode sends");
-    w(&co.join("local/task-mode"), "refuse\n");
+    // #12897: refuse comes from `[pm] task_ref_mode` in tm's config.toml.
+    let config = root.join("home/.trusty-mpm/config.toml");
+    w(&config, "[pm]\ntask_ref_mode = \"refuse\"\n");
     let refused = tasks(
         &root,
         &co,
@@ -357,25 +359,36 @@ fn cli_factory_usage_wraps_like_argparse() {
 }
 
 #[test]
-fn cli_task_tag_voice_marker_is_the_configured_owner() {
-    // #12471: only `[<owner_name> via Codex` is a voice relay; the name comes
-    // from `local/architect.json`, never a constant.
+fn cli_task_tag_mode_is_the_tm_config_key() {
+    // #12897: the mode is `[pm] task_ref_mode` only. A `local/task-mode` file is
+    // named and ignored; no text exempts a relay; `--owner` does.
     let tmp = tempfile::tempdir().expect("tmp");
     let root = std::fs::canonicalize(tmp.path()).expect("realpath");
     let co = bare_factory(&root);
     w(&co.join("local/task-mode"), "refuse\n");
-    let relay = |t: &str| {
-        tasks(
-            &root,
-            &co,
-            &["task-tag", "relay-check", "--kind", "task-assign", t],
-        )
+    let relay = |flag: &str, t: &str| {
+        let mut args = vec!["task-tag", "relay-check", "--kind", "task-assign"];
+        if !flag.is_empty() {
+            args.push(flag);
+        }
+        args.push(t);
+        tasks(&root, &co, &args)
     };
-    let voice = relay("[Sample via Codex 12:00] go");
-    assert_eq!(voice.status.code(), Some(0), "{}", text(&voice.stderr));
-    assert_eq!(text(&voice.stderr), "", "a voice relay is silent");
-    for other in ["[Other via Codex] go", "[Sample Name via Codex] go"] {
-        let out = relay(other);
-        assert_eq!(out.status.code(), Some(3), "{other}: {}", text(&out.stderr));
+    let old = relay("", "go");
+    assert_eq!(old.status.code(), Some(0), "the removed file is ignored");
+    let err = text(&old.stderr);
+    assert!(
+        err.starts_with("task_tag: local/task-mode is removed and ignored; "),
+        "{err}"
+    );
+    let config = root.join("home/.trusty-mpm/config.toml");
+    w(&config, "[pm]\ntask_ref_mode = \"refuse\"\n");
+    for refused in ["[Sample via Codex 12:00] go", "URGENT go", "Task: T93 go"] {
+        let out = relay("", refused);
+        assert_eq!(out.status.code(), Some(3), "{refused}: {}", text(&out.stderr));
     }
+    let owner = relay("--owner", "go");
+    assert_eq!(owner.status.code(), Some(0), "{}", text(&owner.stderr));
+    let tagged = relay("", "go. Task: zz-T00@0101");
+    assert_eq!(tagged.status.code(), Some(0), "{}", text(&tagged.stderr));
 }
