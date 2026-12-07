@@ -42,8 +42,8 @@ driver, with the driver's bounded mode as its daemon-side limit. In detail:
   `invoke_menu` needs a grant that names it and takes only a path the
   window's last read listed: never the Apple or app menu, nor Quit, Close,
   Log Out, Shut Down, Restart, Force Quit, Move to Trash, Hide Others,
-  Show All, Print, Export, Save As, Services, Open With, Recent Items, Share
-  or System Settings; a menu call activates the
+  Show All, Print, Export, Save As, Services, Open With, Recent Items, Share,
+  System Settings or System Preferences; a menu call activates the
   target app, so granting `invoke_menu` lets the agent bring it to the front),
   the grant's scope, the one desktop lease, the element
   token gate, an audit line, the driver call, menu-bar removal, and a
@@ -133,10 +133,13 @@ A relaunched app has a new pid and needs a rescope.
    grants it redeemed.
 4. Five bad codes in 60 s lock out minting and redeeming.
 
-A grant covers the default tools only. Each opt-in tool needs its name in
-`--tools`: `screenshot_window`, `invoke_menu`, `coordinate_input` (click and
+A grant covers the default tools only. Every other tool needs its name in
+`--tools`. The broker tools are `screenshot_window`, `invoke_menu`, `coordinate_input` (click and
 drag at a coordinate), `window_management` (focus, move, resize),
-`clipboard_read`, `clipboard_write` and `app_quit`. The broker refuses a
+`clipboard_read`, `clipboard_write` and `app_quit`. The driver tools are
+`type_text`, `press_key`, `hotkey`, `set_value`, `launch_app`, `get_screen_size`,
+`get_session`, `list_sessions`, `start_session`, `end_session` and
+`check_permissions`. The broker refuses a
 grant that names `click_at`, `drag_at`, `focus_window`, `move_window`,
 `resize_window`, `read_clipboard`, `write_clipboard` or `quit_app` directly.
 
@@ -155,8 +158,8 @@ stops the daemon and exits the broker.
 | `computer_connect` | Redeem a `tc-` code for a grant and ask for the desktop lease (held or queued). |
 | `computer_status` | Lease state, queue position, grant TTL, driver version, telemetry state. |
 | `computer_release` | Give up the lease for the next grant. |
-| `computer_disconnect` | End the session and drop the grant binding. |
-| `computer_grants` | This session's grant (app, tools, expiry), never other grants. |
+| `computer_disconnect` | End the session and drop its grant bindings. |
+| `computer_grants` | This session's grants (app, tools, expiry), never other sessions' grants. |
 | `computer_apps` | Running pids of the granted app. |
 | `computer_windows` | Windows of the granted app. |
 | `computer_read` | AX tree of a granted window, menu bar removed, element tokens included; with an `invoke_menu` grant, also the allowed menu paths. |
@@ -171,7 +174,7 @@ stops the daemon and exits the broker.
 | `computer_key` | One key to the granted app; quit, close, hide and switch chords refused. |
 | `computer_hotkey` | A chord to the granted app, same refusals. |
 | `computer_launch` | Launch the granted bundle id in the background. |
-| `computer_invoke_menu` | Invoke a menu item by its label path (1 to 16 labels, each up to 200 characters), when the grant names `invoke_menu`. The path must be one `computer_read` listed; the Apple and app menus and the denied labels are never listed. Activates the target app. |
+| `computer_invoke_menu` | Invoke a menu item by its label path (2 to 16 labels, a menu and an item, each up to 200 characters), when the grant names `invoke_menu`. The path must be one `computer_read` listed; the Apple and app menus and the denied labels are never listed. Activates the target app. |
 | `computer_click_at` | Left click at a window-local point (top-left origin), when the grant names `coordinate_input`. Refused unless the point lies inside the window's frame, read just before the click. |
 | `computer_drag` | Left-button drag between two window-local points, when the grant names `coordinate_input`. Both points must lie inside the window's frame. Refused `drag_blocked_window_not_on_top` unless the granted window is on screen and nothing is in front of it on the drag path; activates the target app and restores the prior app. See "Known gaps" for notifications. |
 | `computer_focus` | Bring the granted window to the front, when the grant names `window_management`. Refused unless the window is the granted one and the daemon lists it under the granted pid. Takes the foreground from the user's current app. |
