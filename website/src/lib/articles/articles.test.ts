@@ -5,6 +5,7 @@ import {
 	formatDate,
 	homeSections,
 	showDrafts,
+	tutorialList,
 	type ArticleSource
 } from './articles';
 import { parseMediaMap } from './media';
@@ -102,6 +103,27 @@ describe('homeSections', () => {
 		expect(slugs(sections.guides)).toEqual(['guide']);
 	});
 
+	it('leaves tutorials out of every group, even a tutorial marked coming', () => {
+		const built = buildArticleSite(
+			[
+				source('feature', { date: '2026-01-01' }),
+				source('tutorial-newest', { kind: 'tutorial', order: '1', date: '2026-12-01' }),
+				source('tutorial-coming', { kind: 'tutorial', order: '2', coming: '2.0.0' })
+			],
+			NO_MEDIA,
+			true
+		);
+		const sections = homeSections(built);
+		const all = [
+			sections.lead,
+			...sections.coming,
+			...sections.features,
+			...sections.howTos,
+			...sections.guides
+		];
+		expect(all.map((article) => article?.slug)).toEqual(['feature']);
+	});
+
 	it('is empty when nothing renders', () => {
 		expect(homeSections([])).toEqual({
 			lead: undefined,
@@ -110,6 +132,27 @@ describe('homeSections', () => {
 			howTos: [],
 			guides: []
 		});
+	});
+});
+
+describe('tutorialList', () => {
+	const sources = [
+		source('feature', {}),
+		source('third', { kind: 'tutorial', order: '3', status: 'ready' }),
+		source('first', { kind: 'tutorial', order: '1', status: 'ready' }),
+		source('unordered', { kind: 'tutorial', status: 'ready' }),
+		source('second', { kind: 'tutorial', order: '2', date: '2026-12-01' }),
+		source('guide', { kind: 'guide', status: 'ready' })
+	];
+
+	it('lists only tutorials, by order, unordered last', () => {
+		const list = tutorialList(buildArticleSite(sources, NO_MEDIA, true));
+		expect(list.map((article) => article.slug)).toEqual(['first', 'second', 'third', 'unordered']);
+	});
+
+	it('drops a draft tutorial in production, by the collection draft rule', () => {
+		const list = tutorialList(buildArticleSite(sources, NO_MEDIA, false));
+		expect(list.map((article) => article.slug)).toEqual(['first', 'third', 'unordered']);
 	});
 });
 

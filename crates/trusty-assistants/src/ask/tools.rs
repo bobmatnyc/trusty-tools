@@ -1,10 +1,14 @@
-//! The ask engine's tool registry: read-only MCP tools, `okg_search` and
-//! `propose_handoff` (#11650, #12453).
+//! The ask engine's tool registry: read-only MCP tools, `okg_search`,
+//! `propose_handoff` and `send_email` (#11650, #12453).
 //!
 //! Why: slice 3 exposes only the read-only part of the MCP catalog. #12453:
 //! the one exception is `propose_handoff`, which writes a pending proposal to
 //! the instance's approvals ledger and dispatches nothing; `ta approve` is
-//! the owner's step. No MCP write or send tool is registered. The catalog carries no read/write
+//! the owner's step. #12832: the one write is [`ASK_WRITE_TOOL`],
+//! `save_markdown`, which saves markdown into the thread's own file store; the
+//! filter admits it by its exact name and nothing else. `send_email` sends mail only after the owner's typed
+//! yes to that exact draft ([`super::mail`]); it calls gworkspace `compose_email` from a
+//! private registry. No MCP write or send tool is registered. The catalog carries no read/write
 //! marker (`trusty_common::stdio_mcp_client::McpTool` keeps only name,
 //! description and input schema), so the rule is an explicit allowlist of
 //! known read-only tools. Anything not on it is excluded, including every tool
@@ -12,9 +16,15 @@
 //! What: [`READ_ONLY_MCP_TOOLS`] keyed by configured server name;
 //! [`classify`] splits loaded tool names into kept and [`Exclusion`]s;
 //! [`build_registry`] registers the loaded set into a scratch registry, keeps
-//! only the allowlisted tools, and adds [`OkgSearchTool`] and
-//! [`ProposeHandoffTool`]. No trusty-code coding tool (bash, file edit,
+//! only the allowlisted tools and [`ASK_WRITE_TOOL`], and adds [`OkgSearchTool`],
+//! [`ProposeHandoffTool`], [`SendEmailTool`] and the read-only [`WebSearchTool`] (#12453). No trusty-code coding tool (bash, file edit,
 //! delegate, finish) is ever registered.
+//! #12453: every gworkspace path of the registry (the wrapped reads, the own
+//! calendar, conflict and task tools, and `send_email`) acts as the account
+//! bound in the home's `config.toml`; `workspace_edit` is not registered.
+//! #12921: `own_calendar` and `own_tasks` are registered only when the home's
+//! `[grants]` table grants them ([`WriteGrants`]); the default is neither.
+//! #12945: the read-only [`AboutMe`] is registered last, inside the gate.
 //! Test: `super::tests::tools_tests` — the whole module.
 
 use std::sync::Arc;
@@ -22,10 +32,23 @@ use std::sync::Arc;
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
 
+use super::about_me::{AboutMe, AboutTurn};
+use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
+use super::conflicts::register_conflicts;
+use super::gw_scope::{self, SharedBinding};
+use super::live_state::ToolCalls;
+use super::mail::{GworkspaceSender, SendEmailTool};
+use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
 use super::okg_search::OkgSearchTool;
 use super::propose_handoff::ProposeHandoffTool;
+use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
+use super::service_directory::ServiceDirectory;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
+use super::tasks::{TASKS_TOOL_NAME, register_tasks};
+use super::web_search::WebSearchTool;
+use super::write_grants::WriteGrants;
 use crate::assistants::AssistantHome;
+use crate::channels::accounts::ConfigAccountBinding;
 
 /// Known read-only MCP tools, by the server name in `servers.toml`.
 ///
@@ -42,7 +65,7 @@ use crate::assistants::AssistantHome;
 /// to any path), and trusty-search `search_similar` (a `file` argument). The
 /// remaining path-like arguments are read filters only: trusty-search
 /// `path_prefix`, `glob` and `entry_point` scope a query of the index.
-/// `memory_recall` and `memory_recall_all` bump a drawer's access count on
+/// `memory_recall` bumps a drawer's access count on
 /// disk; that is bookkeeping, not a write the model controls. `granola-notes`
 /// is not listed: its server is an external binary with no source or
 /// `tools/list` fixture in this repo, so its schemas cannot be audited.
@@ -50,8 +73,15 @@ use crate::assistants::AssistantHome;
 /// ([`SLACK_READ_TOOLS`]); none takes a path. They are registered only through
 /// [`super::slack_read`]'s DM checks, and the server is spawned only for an
 /// instance whose `[mcp]` table lists it ([`super::mcp_scope`]).
+/// #12453 M39: `trusty-things` contributes the nine reads its staged
+/// connector proxies ([`THINGS_READ_TOOLS`]); like `slack-mcp` it is spawned
+/// only for an instance whose own `[mcp]` table defines it.
+/// #12453 M42: `trusty-memory` contributes only the reads that take a
+/// `palace` ([`MEMORY_READ_TOOLS`]), registered through
+/// [`super::memory_read`], which holds each to the instance's own palace.
 /// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`,
-/// `super::tests::tools_tests::path_argument_tools_are_never_registered`.
+/// `super::tests::tools_tests::path_argument_tools_are_never_registered`,
+/// `super::tests::connector_scope_tests::a_trusty_things_tool_off_the_read_list_is_refused`.
 pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
     (
         "trusty-search",
@@ -70,20 +100,8 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
             "search_health",
         ],
     ),
-    (
-        "trusty-memory",
-        &[
-            "memory_recall",
-            "memory_recall_all",
-            "memory_list",
-            "kg_query",
-            "kg_list_subjects",
-            "palace_list",
-            "palace_info",
-            "get_prompt_context",
-            "list_prompt_facts",
-        ],
-    ),
+    // #12453 M42: palace-taking reads only; wrapped by `memory_read`.
+    (MEMORY_SERVER, MEMORY_READ_TOOLS),
     (
         "trusty-mpm",
         &["session_list", "session_status", "project_list"],
@@ -110,7 +128,32 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
     ),
     // #12453: read tools only; wrapped by `slack_read`.
     (SLACK_SERVER, SLACK_READ_TOOLS),
+    // #12453 M39: home-status reads; every control or write is refused.
+    (THINGS_SERVER, THINGS_READ_TOOLS),
 ];
+
+/// The home-status connector's server name (#12453 M39).
+pub const THINGS_SERVER: &str = "trusty-things";
+
+/// The home-status connector's read tools: the connector's `READS` set.
+/// Test: `super::tests::connector_scope_tests::a_trusty_things_tool_off_the_read_list_is_refused`.
+pub const THINGS_READ_TOOLS: &[&str] = &[
+    "locations_list",
+    "rooms_list",
+    "devices_list",
+    "device_get",
+    "devices_active",
+    "devices_battery",
+    "scenes_list",
+    "rules_list",
+    "routines_list",
+];
+
+/// The ask path's one write tool, admitted by [`read_only_view`] by this exact
+/// name (#12832). An MCP tool is composed `mcp__<server>__<tool>`, so no
+/// server's tool can take it.
+/// Test: `super::tests::save_markdown_tests::the_filter_admits_save_markdown_and_no_other_write`.
+pub const ASK_WRITE_TOOL: &str = SAVE_MARKDOWN_TOOL_NAME;
 
 /// One loaded MCP tool the ask engine did not register, and why.
 /// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`.
@@ -215,12 +258,14 @@ fn exclusion_reason(composed: &str) -> &'static str {
 }
 
 /// Split loaded tool names into the kept names and the exclusions.
-/// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`.
+/// #12832: [`ASK_WRITE_TOOL`] is kept by its exact name.
+/// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`,
+/// `super::tests::save_markdown_tests::the_filter_admits_save_markdown_and_no_other_write`.
 pub fn classify(loaded: &[String]) -> (Vec<String>, Vec<Exclusion>) {
     let mut kept = Vec::new();
     let mut excluded = Vec::new();
     for name in loaded {
-        if is_read_only(name) {
+        if is_read_only(name) || name == ASK_WRITE_TOOL {
             kept.push(name.clone());
         } else {
             excluded.push(Exclusion {
@@ -234,50 +279,147 @@ pub fn classify(loaded: &[String]) -> (Vec<String>, Vec<Exclusion>) {
 
 /// The registry one ask runs with, and what was left out.
 pub struct AskTools {
-    /// Allowlisted MCP tools, `okg_search` and `propose_handoff`.
+    /// Allowlisted MCP tools, `save_markdown`, `okg_search`, `propose_handoff`, `send_email`,
+    /// `web_search`, the conflict tool and any granted own-write tool.
     pub registry: ToolRegistry,
     /// Loaded MCP tools that were not registered.
     pub excluded: Vec<Exclusion>,
     /// The MCP loader's own findings (servers down, bad files).
     pub diagnostics: McpDiagnostics,
+    /// The turn's tool-call record, held by `save_markdown`; the ask logs
+    /// into it ([`super::live_state::logged_into`], #12832 crit 7).
+    pub calls: ToolCalls,
 }
 
-/// Build the ask registry from a loaded MCP set for the instance at `home`.
+/// Build the ask registry from a loaded MCP set for the instance at `home`,
+/// saving files into thread `session`'s store.
+///
+/// What: [`build_registry_bound`] over the home's own
+/// [`ConfigAccountBinding`], the `[gworkspace] account` of its `config.toml`,
+/// and `session`.
+/// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
+/// `super::tests::gw_scope_tests::workspace_edit_is_not_in_the_ask_registry`.
+pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> AskTools {
+    // See #12453: one binding for every gworkspace path of this registry.
+    build_registry_bound(
+        home,
+        set,
+        Arc::new(ConfigAccountBinding::for_home(home)),
+        AboutTurn::default(),
+        session,
+    )
+}
+
+/// Build the ask registry for `home` with every gworkspace call bound
+/// through `binding`.
 ///
 /// What: registers every loaded tool into a scratch registry through
-/// trusty-code's own [`register_configured_tools`], keeps the allowlisted ones
-/// with [`ToolRegistry::gated`], then registers [`OkgSearchTool`] rooted at
-/// the home's OKG and [`ProposeHandoffTool`] bound to the home (#12453).
+/// trusty-code's own [`register_configured_tools`], then #12832's
+/// [`SaveMarkdownTool`] for `<home>/attachments/<session>`; keeps the
+/// allowlisted ones and [`ASK_WRITE_TOOL`] with [`read_only_view`], then
+/// registers [`OkgSearchTool`] rooted at the home's OKG, [`ProposeHandoffTool`]
+/// bound to the home and [`WebSearchTool`] (#12453).
+/// #12453: the gworkspace reads are wrapped by `gw_scope::wrap` and
+/// [`SendEmailTool`] resolves its sender account, both through `binding`.
+/// The send goes through the scratch registry's gworkspace `compose_email`,
+/// which stays out of the returned registry. The conflict tool, and the own
+/// calendar and task tools where [`WriteGrants`] grants them (#12921),
+/// resolve the same `[gworkspace] account` per call. #12945 (ruling Dd3):
+/// [`AboutMe`] is built from `turn` and the finished registry, then
+/// registered last; no tool is registered after this returns. #12453:
+/// `service_directory` is registered just before it, over the same registry.
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
-/// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`.
-pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
+/// `super::tests::service_directory_tests::the_tool_is_registered_through_the_gate`,
+/// `super::tests::about_me_tests::about_me_is_registered_and_lists_the_registry`,
+/// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`,
+/// `super::tests::gw_scope_tests::send_email_uses_the_same_bound_account`,
+/// `super::tests::write_grants_tests::an_instance_with_no_grant_gets_no_own_write_tool`.
+pub fn build_registry_bound(
+    home: &AssistantHome,
+    set: &McpToolSet,
+    binding: SharedBinding,
+    turn: AboutTurn,
+    session: &str,
+) -> AskTools {
     let mut scratch = ToolRegistry::new();
     let diagnostics = register_configured_tools(&mut scratch, set);
-    let (mut registry, excluded) = read_only_view(&scratch, &diagnostics.tools);
+    let calls = ToolCalls::default();
+    // #12832 crit 7: `save_markdown` sees which documents this ask read.
+    scratch.register(Arc::new(
+        SaveMarkdownTool::new(home, session).with_calls(calls.clone()),
+    ));
+    let mut loaded = diagnostics.tools.clone();
+    loaded.push(ASK_WRITE_TOOL.to_string());
+    let assistant = home.id().as_str();
+    // #12453 M42: resolved per ask; an error refuses every memory read.
+    let own = memory_read::own_palace_of(home);
+    // #12945: `about_me` names the palace the memory reads are held to.
+    let palace = own.clone().ok();
+    let (mut registry, excluded) = read_only_view(&scratch, &loaded, &binding, assistant, own);
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #12453 M10: proposes only; `ta approve` dispatches.
     registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
+    // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
+    registry.register(Arc::new(WebSearchTool::live()));
+    // See #12453: the conflict read; `workspace_edit` stays held.
+    register_conflicts(&mut registry, home);
+    // #12921: the own-write tools only where this instance's `[grants]` opts in.
+    let grants = WriteGrants::for_home(home);
+    if grants.allows(CALENDAR_TOOL_NAME) {
+        register_calendar(&mut registry, home);
+    }
+    if grants.allows(TASKS_TOOL_NAME) {
+        register_tasks(&mut registry, home);
+    }
+    // See #12453: the send resolves its account through the same binding.
+    let sender = Arc::new(GworkspaceSender::from_loaded(&scratch));
+    registry.register(Arc::new(SendEmailTool::new(
+        home.clone(),
+        Some(binding),
+        sender,
+    )));
+    // #12453: reads service health; `may_do` lists this registry's tools.
+    let directory = ServiceDirectory::live(&registry);
+    registry.register(Arc::new(directory));
+    // #12945 Dd3: last, so it lists the finished registry and itself.
+    let about = AboutMe::new(home, turn, &registry, palace, |name| {
+        std::env::var(name).ok()
+    });
+    registry.register(Arc::new(about));
     AskTools {
         registry,
         excluded,
         diagnostics,
+        calls,
     }
 }
 
 /// The allowlisted subset of `scratch`, given the names loaded into it.
 ///
 /// What: #12453 — the `slack-mcp` read tools are registered wrapped in
-/// [`slack_read::SlackReadTool`], never bare.
+/// [`slack_read::SlackReadTool`], and the gworkspace read tools in
+/// [`gw_scope::GwScopedTool`] bound through `binding` for `assistant`; never
+/// bare. #12453 M42: the trusty-memory reads are registered wrapped in
+/// [`memory_read::MemoryReadTool`], held to `own` (the instance's own palace,
+/// or why it cannot be resolved).
 /// Test: `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`,
-/// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`.
+/// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`,
+/// `super::tests::gw_scope_tests::every_allowlisted_gworkspace_tool_is_wrapped`,
+/// `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`.
 pub(crate) fn read_only_view(
     scratch: &ToolRegistry,
     loaded: &[String],
+    binding: &SharedBinding,
+    assistant: &str,
+    own: Result<String, String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {
     let (kept, excluded) = classify(loaded);
-    let (plain, slack) = slack_read::wrap(scratch, kept);
+    let (kept, slack) = slack_read::wrap(scratch, kept);
+    // See #12453: every gworkspace read runs as the bound account.
+    let (kept, gworkspace) = gw_scope::wrap(scratch, kept, binding, assistant);
+    let (plain, memory) = memory_read::wrap(scratch, kept, own);
     let mut registry = scratch.gated(&plain);
-    for tool in slack {
+    for tool in slack.into_iter().chain(gworkspace).chain(memory) {
         registry.register(tool);
     }
     (registry, excluded)

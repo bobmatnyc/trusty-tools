@@ -287,7 +287,8 @@ impl WorkstreamConnector for TmConnector {
         let resp = self
             .daemon
             .post(url)
-            .json(&json!({ "text": input }))
+            // #12897: a connector carries the owner's own text; never task-checked.
+            .json(&json!({ "text": input, "origin": "owner" }))
             .send()
             .await
             .map_err(transport_err)?;

@@ -37,10 +37,21 @@ class Base(unittest.TestCase):
         self.sp = datg.paths(self.p)[1]
         self.lp = datg.paths(self.p)[2]
         # #11101: Task-miss and WIP-cap records land in this test's own inbox, in warn mode
-        self._env = mock.patch.dict(os.environ, {"ARCHITECT_INBOX_DIR": os.path.join(self.p, "inbox")})
+        # #12897: and the task mode comes from this test's own tm config dir, never the operator's.
+        self._env = mock.patch.dict(os.environ, {"ARCHITECT_INBOX_DIR": os.path.join(self.p, "inbox"),
+                                                 "TRUSTY_MPM_CONFIG_DIR": os.path.join(self.p, "cfg")})
         self._env.start()
         self.addCleanup(self._env.stop)
         os.environ.pop("TASK_TAG_MODE", None)
+
+    def task_ref_mode(self, value):
+        """#12897: `[pm] task_ref_mode` in this test's tm config.toml (conftest may point it elsewhere), the one
+        task-mode setting."""
+        import task_tag
+        path = task_tag.config_file()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f'[pm]\ntask_ref_mode = "{value}"\n')
 
     def state(self):
         with open(self.sp) as f:
@@ -843,7 +854,7 @@ class TaskTagCase(Base):
     def test_refuse_mode_blocks_missing_unknown_and_reused_id(self):
         t = self.add_task()
         st = datg.load_state(self.p)
-        st["config"]["task_mode"] = "refuse"
+        self.task_ref_mode("refuse")
         ok = f"Goal: th-G01 Task: {t['id']}@{self.mmdd(t)}"
         self.assertEqual(datg.check_dispatch(st, ok, AFTER)[0], "allow")
         self.assertEqual(datg.check_dispatch(st, "Goal: th-G01 go", AFTER)[0], "block")
@@ -888,10 +899,7 @@ class TaskTagCase(Base):
         del datg.WARNINGS[:]
         self.add_task()                                   # 1 parked pair does not count: 2 active, no warning
         self.assertEqual(datg.WARNINGS, [])
-        st = datg.load_state(self.p)
-        st["config"]["task_mode"] = "refuse"
-        with open(self.sp, "w") as f:
-            json.dump(st, f)
+        self.task_ref_mode("refuse")
         with self.assertRaises(datg.DatgError):
             self.add_task()
 

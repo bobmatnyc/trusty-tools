@@ -8,7 +8,8 @@
 	 * Test: `src/lib/articles/articles.test.ts` (`homeSections`);
 	 * `tests/build-smoke.test.ts` checks the built home page.
 	 */
-	import type { Article, HomeSections } from '$lib/articles/articles';
+	import type { HomeSections } from '$lib/articles/articles';
+	import ArticleListItem from './ArticleListItem.svelte';
 	import ArticleMeta from './ArticleMeta.svelte';
 
 	let { sections }: { sections: HomeSections } = $props();
@@ -25,16 +26,6 @@
 	const linkClass =
 		'text-foundry-primary underline decoration-1 underline-offset-4 hover:decoration-2';
 </script>
-
-{#snippet item(article: Article)}
-	<li class="border-t border-foundry-border pt-4">
-		<h3 class="font-display text-lg font-semibold">
-			<a href="/articles/{article.slug}" class={linkClass}>{article.title}</a>
-		</h3>
-		<p class="mt-1 text-sm text-foundry-secondary">{article.summary}</p>
-		<div class="mt-2"><ArticleMeta {article} /></div>
-	</li>
-{/snippet}
 
 {#if sections.lead || lists.length > 0}
 	<section id="articles" aria-label="Articles" class="scroll-mt-24 border-b border-foundry-border">
@@ -63,13 +54,13 @@
 				</div>
 			{/if}
 
-			<div class="mt-12 grid gap-10 md:grid-cols-2">
+			<div class="mt-12 flex flex-wrap gap-10">
 				{#each lists as list (list.id)}
-					<div class="min-w-0">
+					<div class="min-w-0 grow basis-72">
 						<h2 id={list.id} class="scroll-mt-24 font-display text-2xl font-bold">{list.title}</h2>
 						<ul class="mt-4 space-y-4">
 							{#each list.items as article (article.slug)}
-								{@render item(article)}
+								<ArticleListItem {article} />
 							{/each}
 						</ul>
 					</div>

@@ -5,9 +5,9 @@ issue #12453 (brief MB1796). It shows one thread, a composer, the assistant's
 replies, and (mock mode only) a marker while a tool call runs. The marker
 never shows the tool's name, arguments or result.
 
-The assistant on screen heads the chat: its name is a selector on the top
-bar, beside the thread title, that lists the assistants the backend serves
-and switches to another (#12453). Each assistant keeps its own instructions label, state, history,
+The assistant on screen heads the page: the topmost bar, full width, shows
+its icon and name in its colour, and holds one tab per assistant the backend
+serves; a tab switches to that assistant (#12453, MB183c). Each assistant keeps its own instructions label, state, history,
 clips, files and briefs: the server keys all of it by assistant id
 (`assistants.py`), and every per-assistant route sits under
 `/api/assistants/<id>/`. A reply that arrives after the owner switched
@@ -102,6 +102,12 @@ Four actions sit inside the same chat screen:
   with neither there is no ledger fallback. A dir with no home for the
   assistant is unavailable; a home with no ledger file is a verified empty
   list.
+  Below the tasks, scheduled plans (#12865): one line per plan (title, next
+  run in the plan's zone, cadence, zone, state) from the console's
+  `GET /api/console/assistants/<id>/plans`, which runs `ta plan list`;
+  "No scheduled plans" only for a verified empty list; otherwise "Scheduled
+  plans unavailable" with the reason behind a closed toggle. There is no file
+  fallback: only `ta` computes a next run and a cadence.
 - **Turn activity.** While a turn is in flight the tools row shows its state,
   each set by one step of the real request: `waiting` (turn posted, no reply
   bytes), `working` (stream open, or a tool step whose content stays hidden),
@@ -331,18 +337,315 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   `<data dir>/<id>/threads/files/<thread id>/`. The owner's message is a
   right-aligned bubble with thumbnails of its image attachments above it.
   The header shows the thread title and, beneath it, "host • project".
-- Reading layout (#12453): one line on top (menu, back to the threads
-  screen, the assistant selector, title, then New chat and More). More
+- Assistant bar (#12453, MB183c): bar 1, about 44 px high and the full
+  window width, is filled with the selected assistant's colour and shows its
+  icon and name at the left and the switch at the right: a tab list
+  (`role="tablist"`, one `role="tab"` button per assistant, each with its
+  icon). A click, or Enter or Space on a focused tab, does what the old
+  dropdown did; arrows, Home and End move focus without switching. A tab
+  marks "answering" and "new reply" with a dot. At 820 px and below a tab
+  shows its icon only; its name stays for assistive tech, and the strip
+  scrolls inside itself when it is too long. A switch recolours bar 1, the
+  thread header's 3 px top line and the selected tab's underline in 200 ms,
+  with no transition under reduced motion. The look of an assistant comes
+  from `"look": {"icon": ..., "color": "#rrggbb"}` on its `/api/assistants`
+  entry when present: an icon of 1-2 letters or one emoji, set as text only,
+  and a colour matching `^#[0-9a-fA-F]{6}$`. Anything else falls back to the
+  default: the first letter of its name, upper case, and one of 8 palette
+  colours picked by a hash of its id. Text and icons on the colour are black
+  or white, whichever has the higher WCAG contrast. Every glyph in bar 1 and
+  in a tab sits on an untinted colour: bar 1's icon has a ring in the ink,
+  a hovered tab a 1 px ring, a selected tab the card colour. The lowest
+  ratio is 4.58:1 (the bound of the black-or-white rule, reached by
+  `#73785f`); over the 8 palette colours it is 5.14:1 (`#1f7a72`). An
+  assistant that a thread names but `/api/assistants` does not list gets a
+  neutral bar 1: the default surface colour, a `?` icon and its id, with no
+  tab selected. Outside bar 1 the colour appears only as the 3 px line and
+  the selected tab's underline; no body text sits on it.
+- Reading layout (#12453): bar 2 is the thread header, one line (menu, back
+  to the threads screen, title, then New chat and More). More
   holds the Artifacts entry (`/docs`), the state, mode, connection, build label,
   instructions, project, the brief and drawer buttons, pending files and
   the status line. An answer is unframed, full column width, 17 px: blank
   lines split paragraphs, `**bold**` is bold, and a bare http(s) URL, or an
   editor link `/docs?file=<path>` at a word start (#12832), is a
   new-tab link; anything else stays literal text (DOM only, no HTML
-  strings). Under each answer: copy (browser clipboard, no request),
-  branch, clip, then the time. The owner's message is a grey pill.
-  At 820 px and below the side padding is 48 px; at 640 px and below, 16 px. Live mode has no tool steps or produced files: its fold reads
+  strings). A closed ```` ``` ```` fence is a code block labelled with its
+  language (`[\w+-]{1,20}`, else `code`); a paragraph that is one absolute
+  path or one command line is a `path` or `command` block, and any line
+  that is one bare URL is a `link` block, splitting its paragraph around it
+  (#12453). A command line starts with `$ ` and a command word, with `./`,
+  or with a tool name followed by one argument or by a flag, path, `=` or
+  `.` argument; a tool name followed by plain words stays prose. A block has a wrap toggle (off for code, on for the rest)
+  and a copy button that puts the exact original string on the clipboard.
+  An unclosed fence stays plain text. Under each answer: copy (browser
+  clipboard, no request), branch, clip, then the time. The owner's message is a grey pill.
+  The column spans the window less a 32 px gutter each side (16 px at
+  640 px and below); a line of answer prose or of the owner's pill holds at
+  most 120 characters (MB183c). The cap is `52em` (884 px at 17 px; the pill
+  adds its 44 px of padding), calibrated on English prose: IBM Plex Sans
+  and the system-ui fallback (SF on macOS) both average about 0.45em
+  (7.6 px) per character, and a line holds 113-118 characters in either.
+  `ch` is not used: it is the width of "0", 0.6em in Plex and 0.63em in
+  the fallback, so the same `ch` cap gives the two fonts different counts. The cap holds while an
+  answer streams and after a stream that failed or closed early. Code,
+  path, command and link blocks, the request form, tables, charts,
+  previews, the drawer and the composer use the full column. Live mode has no tool steps or produced files: its fold reads
   "No tool steps reported".
+
+## Requests for a response (#12453 Part F)
+
+An assistant can end its turn by asking the owner a structured question.
+The chat records the request on that turn, in the thread's own file (no other
+store), takes the owner's answer or dismissal, and counts the open requests.
+An open request blocks nothing: the composer, other turns in the same thread
+and every other thread work as before. Server: `owner_requests.py`,
+`request_routes.py`, `threads.py`. Tests: `test_requests.py`.
+
+### The fence
+
+A reply raises a request when its text, as stored (the `thread-name:` line
+already removed, as for every reply), ends with one fenced block whose
+language is `ta-request` and whose body is one JSON object:
+
+````
+```ta-request
+{"id": "pick-slot", "question": "Which slot suits the review?", "fields": [
+  {"name": "slot", "label": "Slot", "kind": "choice", "choices": ["morning", "afternoon"], "required": true},
+  {"name": "remote", "label": "Remote?", "kind": "bool", "required": true},
+  {"name": "note", "label": "Note", "kind": "text", "required": false}]}
+```
+````
+
+- The opening line is exactly ```` ```ta-request ```` (trailing spaces or
+  tabs allowed); the closing line is ```` ``` ````; only whitespace may follow
+  it. A fence anywhere else in the reply, a second `ta-request` fence, or an
+  unclosed one records no request.
+- Request keys, exactly: `id`, `question`, `fields`. No other key.
+- `id`: matches `^[A-Za-z0-9_-]{1,64}$`.
+- `question`: a string, 1 to 1000 characters, not only whitespace; newlines
+  allowed.
+- `fields`: a list of 1 to 12 fields; field names unique.
+- Field keys, exactly: `name`, `label`, `kind`, `required`, plus `choices`
+  for a `choice` field only.
+  - `name`: matches `^[A-Za-z0-9_-]{1,64}$`.
+  - `label`: 1 to 200 characters, not only whitespace, none below U+0020
+    (so no newline or tab; DEL and other control characters at or above
+    U+007F are not refused).
+  - `kind`: `text`, `choice` or `bool`.
+  - `required`: `true` or `false`.
+  - `choices` (`choice` only): a list of 1 to 20 unique strings, each one
+    line of 1 to 200 characters.
+- The fence body is at most 8 KiB (UTF-8).
+
+Anything else (JSON that does not parse, a missing or extra key, an unknown
+kind, a value over a cap) records no request. The reply text is stored and
+shown byte for byte either way: the server never removes or rewrites the
+fence. Only a turn that finishes `done` records a request; a `failed` or
+`interrupted` turn records none.
+
+### On the turn
+
+`GET /api/threads/<id>` (the thread the page already loads) carries the
+request on its turn as `request`. A turn with no request has no `request`
+key; a thread file written before Part F has none on any turn and is read
+as is, never rewritten.
+
+```
+"request": {
+  "id": "pick-slot",
+  "question": "Which slot suits the review?",
+  "fields": [{"name", "label", "kind", "required", "choices"?}],   // as sent, checked
+  "status": "open" | "answered" | "dismissed",
+  "values": {"slot": "afternoon", "remote": false},   // answered only
+  "answer_turn": "turn_<16 hex>",                     // answered only: the owner turn that carried it
+  "answered_at": 1765000000.0,                        // answered only, epoch seconds
+  "dismissed_at": 1765000000.0                        // dismissed only
+}
+```
+
+A request is addressed by its turn: `<thread id>` plus `<turn id>` plus the
+request `id`. A turn holds at most one request, so an answer always resolves
+to exactly one request. A later turn in the same thread may reuse an id;
+the two requests stay separate, and answering one leaves the other as it
+was. The stream (`GET /api/chat/stream/<turn_id>`) sends no request event;
+after `done`, the page reads the turn's `request` from `GET
+/api/threads/<id>`.
+
+### Answer
+
+`POST /api/assistants/<assistant>/threads/<thread id>/turns/<turn id>/request/answer`
+(or unprefixed, for the default assistant), same-origin like every POST:
+
+```
+{"id": "pick-slot", "values": {"slot": "afternoon", "remote": false, "note": "bring the draft"}}
+```
+
+`values` maps field names to values: a `text` field takes a string of at
+most 4000 characters (a required one not only whitespace); a `choice` field
+takes one of its choices, exactly; a `bool` field takes `true` or `false`.
+An optional field may be left out or sent as `null`; it is then not stored
+in `values`.
+
+The server checks the thread, the turn, the request `id`, the request's
+status, the values, then that the assistant has no turn streaming, in this
+order (the first failure is the answer). Then it posts a normal owner turn in the
+same thread through the turn path `POST /api/chat/turn` uses
+(`thread_routes.start_turn`). The turn and the `answered` request are kept
+in one thread-file write: either both are saved or neither is.
+
+The owner turn's text is the line `Answer to request <id>:`, then one line
+per field, in the request's field order: `<name>: <value as JSON>` (strings
+quoted and escaped, booleans `true`/`false`, a field left out `null`).
+Lines are joined with `\n`; there is no trailing newline. Example:
+
+```
+Answer to request pick-slot:
+slot: "afternoon"
+remote: false
+note: "bring the \"draft\"\nplease"
+```
+
+Success, `200`: the body `POST /api/chat/turn` answers, plus the request:
+
+```
+{"turn_id": "turn_<16 hex>", "attachments": [], "thread": <summary, with "waiting">, "request": <the answered request>}
+```
+
+The page then streams the turn as any other:
+`GET /api/chat/stream/<turn_id>`. If that turn then ends `failed` or
+`interrupted` (for example the assistant's ask daemon is busy, or the turn
+is cancelled), the assistant never read the answer: the request goes back to
+`open`, exactly as it was before the answer (no `values`, `answer_turn` or
+`answered_at`), and the owner can answer again.
+
+The same holds after a chat server restart. A turn still saved `open` at
+start can never stream, because the turn table lives in memory, so the
+server saves it `interrupted` and reopens the request its answer was for. A
+thread file with no `open` turn is not rewritten. If that save fails, the
+server still starts, logs `threads: thread <thread id> not saved: <cause>`
+on stderr, and shows the request open; an answer then gets the 500 below
+until the file can be written. Delivery is at least once: if the console
+finished the ask after the chat server stopped, the owner may answer twice.
+
+Refusals change nothing (no turn, the request as it was) and answer
+`{"error": "<reason>"}`:
+
+| Status | Reason text | When |
+|---|---|---|
+| 403 | `origin '<origin>' is not this page's origin` | a cross-origin POST |
+| 404 | `unknown assistant` | the assistant prefix names no registered assistant |
+| 404 | `not found` | a turn id outside `[A-Za-z0-9_-]{1,64}`, or any other path shape |
+| 404 | `unknown thread` | the thread id is malformed or not this assistant's |
+| 404 | `turn <turn id> is not in thread <thread id>` | the thread has no such turn |
+| 404 | `unknown request` | the turn has no request, or its `id` is not the body's `id` |
+| 409 | `request is answered, not open` | already answered (a second answer posts no turn) |
+| 409 | `request is dismissed, not open` | dismissed |
+| 400 | `values is an object of field name to value` | `values` missing or not an object |
+| 400 | `unknown field <name>` | a name the request does not have (the first, sorted) |
+| 400 | `field <name> is required` | a required field left out, `null`, or blank text |
+| 400 | `field <name> is not one of its choices` | a `choice` value outside its list |
+| 400 | `field <name> is true or false` | a `bool` value that is not a JSON boolean |
+| 400 | `field <name> is text` | a `text` or `choice` value that is not a string |
+| 400 | `field <name> is over 4000 characters` | a text value over the cap |
+| 409 | `assistant is busy; answer when its turn ends` | a turn of this assistant is streaming |
+| 500 | `thread <thread id> not saved: <cause>` | the thread file could not be written |
+| 400 | `body is not JSON` / `body is not a JSON object` | a malformed body |
+| 413 | `body too large` | a body over the JSON cap |
+
+Values are checked field by field in the request's order, so the reason
+names the first field at fault. A request that is answered while another
+answer is in flight gets the 409 `answered` refusal: the status is checked
+again inside the write.
+
+### Dismiss
+
+`POST /api/assistants/<assistant>/threads/<thread id>/turns/<turn id>/request/dismiss`
+with `{"id": "pick-slot"}`: an `open` request becomes `dismissed`; no turn is
+posted and the assistant is not told. Success, `200`:
+
+```
+{"request": <the dismissed request>, "thread": <summary, with "waiting">}
+```
+
+Refusals: the same 403, 404 (`unknown assistant`, `not found`, `unknown thread`,
+`turn ... is not in thread ...`, `unknown request`), 409 (`request is
+answered, not open`, `request is dismissed, not open`), 500, 400 and 413
+rows as for an answer. A dismissed request cannot be reopened or answered.
+
+### Waiting counts
+
+Every thread summary (`GET /api/threads`, and the `thread` in the answers
+above and in `POST /api/chat/turn`) carries `waiting`: the number of `open`
+requests on that thread's turns, `0` for a thread with none. The server sends
+no per-project count; a project's badge is the sum of `waiting` over the rows
+the page shows under that project's heading, a nested child thread included
+even when it carries another project's label.
+
+A branched thread never holds an actionable request: "Branch from here"
+copies turns with their reply text, fence included, but with no `request`, so
+a copied turn adds nothing to `waiting`, its answer and dismiss routes answer
+404 `unknown request`, and the parent's requests are unchanged. A new turn in
+the child raises a request as usual.
+
+### On the page
+
+The page builds the form only from the `request` stored on a turn, never
+from the reply's fence. A reply whose fence the server did not record shows
+the fence as an ordinary `ta-request` code block. A stored request whose `id`
+or any field `name` fails `^[A-Za-z0-9_-]{1,64}$` (or that is otherwise not
+the stored shape) shows no form either. The form is one block (kind `form`,
+label `request`) in the place of the reply's closing `ta-request` fence; the
+rest of the reply renders as any reply. The question, labels, choices, values
+and every server reason are set as text. Element ids carry a page-wide
+counter, so two requests never share one, even with one request id.
+
+The block has three states, read from the stored `status`, so a reload shows
+the same one:
+
+- Open: the question, then one control per field in the request's order: a
+  text input for `text`, a radio group listing exactly the choices for
+  `choice` (none picked), a checkbox for `bool`. A required field reads
+  "(required)". Every control has a label; the form is a native form, so Tab,
+  Space and Enter fill and send it. "Send answer" first checks that each
+  required text has more than whitespace and each required choice is picked;
+  a gap names the field (`<label> is required`) and sends nothing. Otherwise
+  the page posts the answer and leaves every other check to the server. A
+  refusal or a network error keeps the form and the owner's values and shows
+  the reason (`Not sent: <status> <reason>`). "Dismiss" posts the dismissal;
+  a refusal shows `Not dismissed: ...` the same way.
+- Answered: the question, "Answered" and each field with its value, read-only
+  (`Yes`/`No` for a `bool`, `(left blank)` for a field left out); no control.
+  After an answer the page shows the owner turn and streams it as any turn
+  the owner types: the composer waits while it streams, as for every turn.
+- Dismissed: the question and "Dismissed"; no control, and no turn is added.
+
+When any turn's stream ends, the page reads the thread again: a request the
+turn raised appears as an open form, and an answer turn that ended `failed`
+or `interrupted` puts its request back to the open form with the owner's
+values. An open request disables nothing: the composer and every other turn
+and thread work as before.
+
+Waiting badges: in the threads screen, a thread row shows "N waiting" when
+its `waiting` is above 0, and a project heading shows the sum over the
+threads listed under it (its threads and their nested children); at 0 neither
+shows anything. An answer, a dismissal, a reopened request and a newly
+raised one update the open list in place, without a reload. Page test:
+`test_request_form.py`.
+
+### How the assistant learns the format
+
+The chat adds a format note to every question it sends to an assistant,
+the way it adds the thread-name request: an owner turn and an answer turn
+alike. The question sent is the owner's text, then the note
+(`owner_requests.FORMAT_NOTE`), then the thread-name request, in that order,
+so the name line may follow the fence. The note gives one valid example
+request, the keys, the three kinds and the field and choice caps, built from
+the validator's constants. It is 655 characters, about 165 tokens
+(characters / 4), on every ask. The console logs the question as sent;
+the chat removes both additions, so only the owner's text is stored and
+shown. No Rust and no assistant's instructions change. Tests:
+`test_request_note.py`.
 
 ## Directories
 
@@ -431,7 +734,7 @@ Client side, the page keeps one thread element per assistant (hidden when
 not selected) and a `turnOwner` map from turn id to assistant id, set when
 the owner presses send. The stream URL, the reply bubble and every later
 write resolve through `turnOwner`, never through the assistant on screen. A
-reply for a hidden assistant goes into its hidden thread, the selector marks
+reply for a hidden assistant goes into its hidden thread, its tab marks
 that assistant "new reply", and the status line says where it landed.
 
 ## Inline visualization
@@ -455,6 +758,17 @@ inside its own box at phone width, and shows its source as a caption. The
 server stores it per turn per assistant and re-derives it from the answer on
 every history load. Mock mode: ask `Mock A` for a chart or table.
 
+A Pending action block is shown as stored (#12453, `pending_action.py`). It
+starts at the first line that starts with `Pending action ` (case-sensitive)
+and runs to the end of the reply. In it the window changes nothing: a
+`thread-name:` line stays and names no thread, a `viz` span and table rows
+stay text and make no viz, a `Source` line stays. Text before the header is
+handled as above. The live stream, the mock stream and history share the rule.
+The page (`splitPending` in `static/index.html`) uses the same header rule and
+shows the block, from the header to the end of the reply, in a `pre` through
+`textContent`: no Markdown and no `ta-request` form swap. Every reply draw
+(history, the stream end, a viz takeaway redraw) goes through `renderReply`.
+
 ## Test
 
 No browser needed:
@@ -473,6 +787,17 @@ project above the message box and its re-select dialog.
 `test_reload.py` checks the build id route and page stamp and, under Node,
 the new-build bar: no reload without a click, Later, and the typed-text
 confirm.
+`test_requests.py` checks the fence rules and caps, the answer text and
+value checks, that a done turn records its request with the reply kept byte
+for byte (mock and live) and a failed or interrupted one records none, the
+answer and dismiss routes with one test per refusal, that a failed answer
+turn reopens its request, reused ids, `waiting`, an old thread file read
+unchanged, and that an open request blocks no turn.
+`test_request_form.py` runs the page under Node against a stand-in server
+for the request form: its fields and labels, the fence with no stored
+request, the page's required check, the answer and its stream, each refusal,
+dismiss, the three stored states, a reopened request, element ids, and the
+waiting badges per thread and per project.
 `test_threads_view.py` checks child threads, the cross-assistant list, a
 transcript reopened after a restart of the server and of a fake console,
 and, under Node, the menu, both views, the filter, opening a thread, "New
@@ -485,7 +810,7 @@ header, and a saved turn's fold.
 `test_header_projects.py` checks project titles and home folders from a
 fixture registry (joined, unjoined, removed, missing, malformed, never
 written) and on `/api/projects` and `/api/threads`, and, under Node, the
-assistant selector on the top bar, a switch to the last used thread, an
+assistant tabs in bar 1, a switch to the last used thread, an
 untitled thread, an assistant with no thread, and the project labels
 (every registry project in the Projects view, threadless ones too, and no
 path line for `Unsorted`).
@@ -547,13 +872,26 @@ answers a preview while a patched `socket.create_connection` and
 `copy_text` leads with the title and ends with the body. No clip, brief,
 preview or `copy_text` holds tool content.
 
+`test_assistant_bar.py` checks, under Node, the default letter icon and
+palette colour per id, the `look` contract with a hostile icon and colour,
+the black-or-white ink rule against 13 colours, the tab semantics and the
+neutral bar 1 for an assistant missing from the list; it composites each
+bar and tab state's background over 12 colours and checks every glyph at
+4.5:1. In headless Chrome at 2560, 1728, 1440, 820 and 390 px, with a
+stand-in `fetch` of five assistants and IBM Plex Sans inlined in the frame,
+it measures bar 1 and bar 2, the tabs, keyboard focus and a switch, the
+32 px gutters, characters per line of an answer and a long owner message,
+a turn streamed, failed and closed early through the page's own stream
+path, a code block at full column, and the page width.
+
 `test_layout.py` measures the composer in headless Chrome at 1440 px,
 820 px and 390 px (one, three and twenty lines of text), fires file drags and
 pastes at it, opens and closes the drawer over a scrolled chat, and
 measures the reading layout (top bar, More menu and Esc, answer, owner
 pill, composer pill, spacing); `test_reply_render.py` runs the page under
 Node for the reply renderer (paragraphs, bold, links, script-like text kept
-as text) and the copy, branch and clip icons; `test_drawer.py`
+as text, reply blocks with their label, wrap toggle and exact copy) and the
+copy, branch and clip icons; `test_drawer.py`
 covers brief links per assistant, brief persistence and the tasks route
 against a stub console; `test_drawer_client.py` runs the page script under
 Node for the drawer, the tasks panel states and the turn activity, driven by
@@ -579,11 +917,13 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /api/chat/stream/<turn_id>` | Server-Sent Events. Mock: `chunk` `{"text"}`, `tool` `{"state": "running"\|"done"}`, then `done`. Live: one `chunk` or one `failure` `{"error"}`, then `done`. Mock: one `file` `{"name", "size", "kind", "url", "preview"?}` after a tool step that produced a file. Either mode: at most one `viz` after the text, before `done`, and one `thread` `{"id", "name", "project", "project_source"}` when the reply named the thread. One read per turn; a second read answers 410. |
 | `GET /api/chat/history` | `{"mode": "mock"\|"console", "backend", "turns": [{"at", "question", "answer", "viz", "turn_id"}]}`; `502` with `{"error"}` when the console fails |
 | `POST /api/chat/attach?name=<file>` (raw body, 5 MB cap; header `X-Doc-Root: <root id>` for a picked file) | `{"id", "name", "size", "root"?}`; pass the ids as `"attachments"` on the next turn |
-| `GET /api/threads?assistant=<id>` | `{"threads": [summary], "assistants", "projects": [entry]}`, every registered assistant's threads (or one's), newest first, no turns; `projects` has one `{"name", "title", "path"}` per document root and per project the threads use |
+| `GET /api/threads?assistant=<id>` | `{"threads": [summary], "assistants", "projects": [entry]}`, every registered assistant's threads (or one's), newest first, no turns; each summary carries `turn_count` and `waiting` (open requests); `projects` has one `{"name", "title", "path"}` per document root and per project the threads use |
 | `GET /api/projects` | `{"projects": [...], "entries": [{"name", "title", "path"}]}`: the document roots, the assistant's default, `Unsorted` and the projects in use; `path` is `~/...` or null |
 | `POST /api/threads/<id>/project` `{"project"}` | the thread's summary, project chosen `manual`; 400 for a project not in the list |
 | `POST /api/threads` `{"parent"?, "from_turn"?, "from_part"?, "origin"?}` | a new thread's summary; a parent makes it a child (`branch` by default, or `task`); a branch with `from_turn` holds the parent's turns up to and including it (`from_part` `reply`, the default, or `message`: the owner's message only, state `unanswered`); 404 for another assistant's parent or a turn it lacks, 400 for another `from_part` |
-| `GET /api/threads/<id>` | the whole thread with its turns, from its file; 404 for an unknown or another assistant's thread |
+| `GET /api/threads/<id>` | the whole thread with its turns, from its file; 404 for an unknown or another assistant's thread. A turn may carry `request` (see "Requests for a response") |
+| `POST /api/threads/<id>/turns/<turn id>/request/answer` `{"id", "values"}` | the answer turn's `{"turn_id", "attachments", "thread", "request"}`; see "Requests for a response" for the refusals |
+| `POST /api/threads/<id>/turns/<turn id>/request/dismiss` `{"id"}` | `{"request", "thread"}`; no turn is posted |
 | `GET /api/threads/<id>/files/<name>` | a file the thread's turns produced; images as images, text as `text/plain`, else `application/octet-stream`, with `nosniff` and a sandbox CSP; 404 for a symlink, a hidden or unsafe name, or another thread's file |
 | `GET /api/chat/attachments/<id>` | an attachment's bytes for its thumbnail, found on disk after a restart; same types and headers |
 | `GET /api/clips` | `{"clips": [{"id", "turn_id", "excerpt"}]}` |
@@ -593,6 +933,7 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /api/briefs` | `{"briefs": [{"id", "title", "source", "url"}]}`, newest first |
 | `GET /api/briefs/<id>` | the stored brief; 404 for another assistant's brief |
 | `GET /api/tasks` | console mode: the console's `GET /api/console/assistants/<id>/handoffs` 200 answer passed through with `"source": "console"` (`ok` with `tasks` and optional `skipped`, `incomplete`, `unavailable`); a bad 200 body is `{"state": "unavailable", "reason"}`. A non-200 or refused connection reads the ledger when an assistants dir is set (`"source": "ledger"`, `ok` with `tasks`, `skipped`, `truncated`, or `incomplete`), else is unavailable. Mock mode: always unavailable |
+| `GET /api/plans` | console mode: the console's `GET /api/console/assistants/<id>/plans` list as `{"state": "ok", "source": "console", "plans": [{"id", "title", "cadence", "tz", "state", "next_run_local"}]}`, the title cut to 60; a non-200 (503 when the console finds no `ta`), a refused connection or a bad body is `{"state": "unavailable", "reason"}`. Mock mode: always unavailable |
 | `GET /assistants/<id>/briefs/<brief id>` | an HTML page showing that assistant's stored brief |
 | `GET /api/docs/roots` | `{"roots": [{"id", "name"}]}`; empty without `--doc-root`. Not per assistant |
 | `GET /api/docs/list?root=<id>&path=<rel>` | `{"root", "path", "entries": [{"name", "dir", "size"}]}`, folders first, no dotfiles; 400 or 403 on a refusal (see "Document roots") |
@@ -641,6 +982,7 @@ the files are written only. No route serves it.
 | Brief text | fixture: a fixed template over the selected text; no model |
 | Share previews (Slack, Google Docs, Notion) and destination labels | fixture: preview only, nothing sent, posted or created; no connector credential read |
 | Copy-to-clipboard of a preview | real, client-side only; `copy_text` tested headless, the clipboard step untested in a real browser |
+| Copy of a reply block (code, path, command, link) | real, client-side only; the string handed to the clipboard tested headless against a stubbed clipboard, the clipboard step untested in a real browser |
 | Assistant | live mode: real (`uat`, local Ollama model, read-only tools); mock mode: absent |
 | Assistant list, live mode | real: the console's `GET /api/console/assistants`; a turn on an instance whose ask daemon is not running shows the console's failure; the live check asked `uat` only |
 | Instructions label | a label naming the instance's own `instructions.md`; the file is not read |
@@ -654,6 +996,7 @@ the files are written only. No route serves it.
 | Document view, block edits, conflicts, undo | real prototype behaviour on the owner's `.md` files; a block prompt's answer is real in live mode, synthetic in mock mode |
 | Turn activity states | real: set from the turn's POST, stream open, SSE events and stream end |
 | Delegated tasks | real source only: the console handoffs route, else the assistant's handoff ledger read-only; unavailable when neither is there; mock mode never lists a task |
+| Scheduled plans | real source only: the console plan route; unavailable without it; mock mode never lists a plan |
 
 ## Files
 
@@ -668,16 +1011,20 @@ the files are written only. No route serves it.
 - `mock_stream.py`: the scripted reply and tool calls (mock mode, tests only).
 - `threads.py`: `ThreadStore`, the per-assistant thread files, names and projects.
 - `thread_names.py`: the `thread-name:` request and the filter that strips the line.
+- `pending_action.py`: where a Pending action block starts; the transforms leave it as stored.
 - `thread_routes.py`: the thread and project routes, `--default-project`.
+- `owner_requests.py`: the `ta-request` fence, its checks, the answer's value checks and text.
+- `request_routes.py`: the answer and dismiss routes.
 - `project_registry.py`: project titles and home folders from the `ta` project registry, read-only.
 - `turn_stream.py`: the mock and live turn streams and each turn's work record.
 - `turn_files.py`: produced files and the attachment and produced-file routes.
 - `static/index.html`: the page (HTML, CSS and JavaScript in one file).
 - `workspace.py`: attachments, clips, briefs (kept in `briefs.json`) and share previews.
-- `drawer_routes.py`: brief list and page, and the delegated-tasks route.
+- `drawer_routes.py`: brief list and page, the delegated-tasks route and the plans route.
 - `doc_roots.py`: the document-root guard (`DocRoots.resolve`, `listdir`, `read`, the fd walk `walk_dirs` with `open_folder` and `open_parent`, `DocRootError`).
 - `doc_routes.py`: the read-only `/api/docs/` routes and the `--doc-root` flag.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
-- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
+- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_pending_action.py`, `test_pending_action_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_requests.py`, `test_request_form.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
+- `test_assistant_bar.py`: the assistant bar, tab switch, looks and full-width column (Node; Chrome parts skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.

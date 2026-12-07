@@ -26,7 +26,11 @@ pub const FREEZES: [&str; 6] = [
 /// #12433: the trusty-tools commits a golden may record the bundled
 /// `python/trusty-architect/scripts` from (the bundled copy is the truth).
 #[allow(dead_code)] // #12433: read by `bundled_source_problems` only.
-pub const BUNDLED: [&str; 1] = ["6ef3c3d5ada7955f6fab54f114d2a09b26fa525d"];
+pub const BUNDLED: [&str; 2] = [
+    "6ef3c3d5ada7955f6fab54f114d2a09b26fa525d",
+    // #12298: the `datg_ready` golden (datg_read.py and datg_store.py changed since the first).
+    "30bd7c3ca7b8e81c6be7c7c86585f66e15fd05f8",
+];
 
 /// Why: a golden recorded from the bundled copy must name it, as a freeze golden names its freeze (#12433).
 /// What: [`record_problems`] over `golden["bundled_source"]`, with [`BUNDLED`] as the allowed commits.

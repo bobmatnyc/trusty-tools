@@ -43,8 +43,8 @@ const ALLOWLISTED_BOOTSTRAP_SITES: &[(&str, usize, &str)] = &[
         "#10042: `install_events_plist_for`'s `target.launchctl.bootstrap(...)` for \
          the trusty-events bus. Reached only through \
          `service_bootstrap::RealServiceEnv::run_service_install`, whose two callers \
-         — `bootstrap_one`'s fresh-install branch and `lifecycle::launchd_control`'s \
-         Start — both run `port_guard::guard_bootstrap` first. The bus binds no port \
+         — `bootstrap_one`'s fresh-install branch and `lifecycle::launchd_start` \
+         (Start) — both run `port_guard::guard_bootstrap` first. The bus binds no port \
          (`probe_http::uds_socket_for` resolves its socket, so \
          `resolve_guard_ports` is empty) and the guard passes vacuously",
     ),
@@ -67,20 +67,14 @@ const ALLOWLISTED_BOOTSTRAP_SITES: &[(&str, usize, &str)] = &[
         1,
         "`RealServiceEnv::bootstrap_fallback`'s `cfg.bootstrap()`. Reached only via \
          `bootstrap_one`, whose fresh-install and #3841 already-present branches are \
-         BOTH gated by `ServiceEnv::port_guard`, and via `verify_tail`'s second-layer \
-         repair, which is gated by the same seam",
-    ),
-    (
-        "commands/lifecycle.rs",
-        1,
-        "`launchd_control`'s Start `cfg.bootstrap()`, GATED by \
-         `port_guard::guard_bootstrap`. Restart's own `cfg.bootstrap()` left this file \
-         in #6618: it now issues through `LaunchdConfig::restart_gracefully`, which \
-         waits the label out of launchd first. That arm still calls \
-         `port_guard::guard_bootstrap` before its bootout, so the #4470 gate is \
-         unchanged — but the bootstrap itself is now in `trusty-common` and this scan \
-         only reads `trusty-installer/src`, so a future ungated bootstrap added THERE \
-         is invisible here",
+         BOTH gated by `ServiceEnv::port_guard`, via `verify_tail`'s second-layer \
+         repair, which is gated by the same seam, and (#12849) via \
+         `lifecycle::launchd_start`, `tctl start`'s Start arm, which calls \
+         `ServiceEnv::port_guard` first. #12849 moved that Start bootstrap out of \
+         `lifecycle.rs`, which no longer issues one: Restart's left in #6618 and \
+         goes through `LaunchdConfig::restart_gracefully` in `trusty-common`, after \
+         `port_guard::guard_bootstrap`; this scan only reads `trusty-installer/src`, \
+         so a future ungated bootstrap added THERE is invisible here",
     ),
 ];
 

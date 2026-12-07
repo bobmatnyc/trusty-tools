@@ -456,6 +456,12 @@ pub struct AssistantHomeConfig {
     /// [`crate::handoff::architect::ArchitectSettings`]; absent is `advisory`.
     #[serde(default)]
     pub architect: crate::handoff::architect::ArchitectSettings,
+    /// #12453: the gworkspace-mcp connector profile this assistant acts as,
+    /// and its calendar and task-list ids. See
+    /// [`crate::channels::accounts::GworkspaceConfig`]; absent binds no
+    /// account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gworkspace: Option<crate::channels::accounts::GworkspaceConfig>,
 }
 
 /// The seeded `instructions.md` body for a fresh home.

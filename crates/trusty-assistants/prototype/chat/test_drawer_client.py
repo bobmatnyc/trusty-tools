@@ -6,8 +6,8 @@ show under another, that the tasks panel tells unavailable from verified
 empty, and that the activity state follows a real turn.
 What: runs the page's own script under Node against a stand-in DOM (the
 ``test_viz_client.py`` approach). ``stub`` mode answers fetch from a
-test-only table: three assistants whose tasks answers are a list, a verified
-empty list and unavailable, and a briefs answer for ``uat`` held back until
+test-only table: three assistants whose tasks answers (and #12865 plans
+answers) are a list, a verified empty list and unavailable, and a briefs answer for ``uat`` held back until
 after the owner switched away. ``real`` mode points fetch at a running
 prototype server and replaces EventSource with a shim over a real streaming
 fetch: ``onopen`` fires on the response headers and each SSE block is
@@ -70,7 +70,9 @@ global.window = global;
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const walk = (n, f) => { f(n); (n.children || []).forEach((c) => walk(c, f)); };
 const links = () => { const out = []; walk(byId["brief-links"], (n) => { if (n.tagName === "a") out.push([n.href, n.textContent, n.target]); }); return out; };
-const select = async (aid, ms) => { byId.assistant.value = aid; byId.assistant.onchange(); await tick(ms); };
+// #12453 (MB183c): the switch is a tab strip; a click on the assistant's tab reaches its delegated handler.
+const select = async (aid, ms) => { const tab = byId.assistant.children.find((t) => t.dataset.aid === aid);
+  byId.assistant.onclick({ target: { closest: () => tab } }); await tick(ms); };
 const out = {};
 
 async function stub() {
@@ -83,14 +85,20 @@ async function stub() {
     fifth: { state: "ok", skipped: 2, tasks: [{ key: "k2", harness: "tc", at: "t", outcome: "running", title: "Odd task" },
       { key: "k3", harness: "tm", at: "t", outcome: "finished", title: "Done task" },
       { key: "k4", harness: "tm", at: "t", outcome: "pending", title: "Queued task" }] } };
+  // #12865: the plans answers — a list, verified empty, unavailable.
+  const PLANS = { uat: { state: "ok", source: "console", plans: [{ id: "p1", title: "Monthly report", next_run_local: "2027-01-01T09:00:00-05:00",
+      cadence: "monthly on day 1 at 09:00", tz: "America/New_York", state: "active" }] },
+    other: { state: "ok", source: "console", plans: [] }, third: { state: "unavailable", reason: "console plans: HTTP 503: ta_missing" },
+    fourth: { state: "ok", plans: [] }, fifth: { state: "ok", plans: [] } };
   let holdUat = false;
   global.EventSource = function () { this.addEventListener = () => {}; this.close = () => {}; };
   global.fetch = async (url) => {
-    const m = /\/api\/assistants\/([^/]+)\/(chat\/history|briefs|tasks)$/.exec(url);
+    const m = /\/api\/assistants\/([^/]+)\/(chat\/history|briefs|tasks|plans)$/.exec(url);
     let body = { mode: "console", backend: "fixture", default: "uat", assistants: ASSISTANTS };
     if (m && m[2] === "chat/history") body = { backend: "fixture", turns: [] };
     if (m && m[2] === "briefs") { if (m[1] === "uat" && holdUat) await tick(80); body = { briefs: BRIEFS[m[1]] }; }
     if (m && m[2] === "tasks") body = TASKS[m[1]];
+    if (m && m[2] === "plans") body = PLANS[m[1]];
     return { ok: true, json: async () => body };
   };
   new Function(code)();
@@ -107,12 +115,15 @@ async function stub() {
   out.closed = snap();
   byId["drawer-toggle"].onclick();
   await tick();
-  out.uat = { links: links(), tasks: byId.tasks.textContent, tasks_state: byId.tasks.dataset.state, placeholder: byId.text.placeholder };
+  out.uat = { links: links(), tasks: byId.tasks.textContent, tasks_state: byId.tasks.dataset.state, placeholder: byId.text.placeholder,
+    plans: byId.plans.textContent, plans_state: byId.plans.dataset.state };
   await select("other");
   out.other_placeholder = byId.text.placeholder;
-  out.other = { links: links(), tasks: byId.tasks.textContent, tasks_state: byId.tasks.dataset.state };
+  out.other = { links: links(), tasks: byId.tasks.textContent, tasks_state: byId.tasks.dataset.state,
+    plans: byId.plans.textContent, plans_state: byId.plans.dataset.state };
   await select("third");
-  out.third = { links: links(), tasks: byId.tasks.textContent, tasks_state: byId.tasks.dataset.state };
+  out.third = { links: links(), tasks: byId.tasks.textContent, tasks_state: byId.tasks.dataset.state,
+    plans: byId.plans.textContent, plans_state: byId.plans.dataset.state };
   const dets = []; let outside = [];
   walk(byId.tasks, (n) => { if (n.tagName === "details") dets.push(n); });
   const inside = new Set(); dets.forEach((d) => walk(d, (n) => inside.add(n)));
@@ -216,6 +227,18 @@ class DrawerClientTests(unittest.TestCase):
         self.assertEqual(self.got["third"]["tasks_state"], "unavailable")
         self.assertNotIn("No delegated tasks", self.got["third"]["tasks"])
 
+    def test_plans_list_tells_list_empty_and_unavailable_apart(self) -> None:
+        # #12865: title, next run, cadence, zone and state, from the console's plan route.
+        self.assertEqual(self.got["uat"]["plans_state"], "list")
+        self.assertIn("Monthly report \u00b7 next 2027-01-01T09:00:00-05:00 \u00b7 monthly on day 1 at 09:00"
+                      " \u00b7 America/New_York \u00b7 active", self.got["uat"]["plans"])
+        self.assertIn("source: console route", self.got["uat"]["plans"])
+        self.assertEqual(self.got["other"]["plans_state"], "empty")
+        self.assertIn("No scheduled plans", self.got["other"]["plans"])
+        self.assertEqual(self.got["third"]["plans_state"], "unavailable")
+        self.assertIn("Scheduled plans unavailable", self.got["third"]["plans"])
+        self.assertNotIn("No scheduled plans", self.got["third"]["plans"])
+
     def test_placeholder_is_one_line_with_the_name_and_the_hint_is_the_title(self) -> None:
         html = PAGE.read_text()
         tag = re.search(r"<textarea[^>]*id=\"text\"[^>]*>", html).group(0)
@@ -263,7 +286,8 @@ class FailingAsk(ConsoleBackend):
     def turns(self, limit: int = 50, instance: str = "uat") -> list[dict[str, str]]:
         return []
 
-    def ask(self, question: str, instance: str = "uat", key: str | None = None) -> str:
+    def ask(self, question: str, instance: str = "uat", key: str | None = None,
+            thread_key: str | None = None, thread: str | None = None) -> str:  # #12453: the real ask's signature
         raise BackendError("console ask: fixture failure")
 
 

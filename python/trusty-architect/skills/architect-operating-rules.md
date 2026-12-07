@@ -3,7 +3,7 @@ name: architect-operating-rules
 description: Architect skill. Load before any relay to a PM, any decision question to the owner, any observation or send into a pane, any escalation or notification, any message in the owner's voice, or any choice between trusty-search and trusty-memory. Covers how you work, the mandate and the owner's virtual twin, evidence labels, question ids, communication and voice, observation and verification, input and sends, the relay format, decisions, search order, escalation and notifications, and the technical level of owner-facing text. Architect only.
 user-invocable: true
 metadata:
-  version: "0.3.0"
+  version: "0.3.1"
 category: monitoring
 tags: [architect, relay, decisions, operating-rules]
 effort: high
@@ -259,7 +259,10 @@ never a higher one.
   the owner which answer went, and log it. Exit 2 means it could not check:
   do not send.
 - Send with the two-step pattern, `scripts/relay.sh <session> '<text>'`, then
-  capture to confirm a submitted turn and an acknowledgement. Keep one send
+  capture to confirm a submitted turn and an acknowledgement. The text names
+  the task it serves with `Task: <id>`, an Intent Ledger id such as
+  `Task: zz-T0x@0101` or `Task: zz-T0x`; `--no-task` (a framework cue) and
+  `--owner` (the owner's own words) go before the session name. Keep one send
   under about 600 characters; write anything longer to
   `local/briefs/<date>-<slug>.md` and send a short pointer to its absolute
   path. Procedure and traps: `architect-tmux-ops`.

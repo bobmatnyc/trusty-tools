@@ -9,7 +9,8 @@ What: ``serve_page`` answers ``GET /assistants/<id>/briefs/<brief id>``, a
 same-origin HTML page showing one stored brief of that assistant (escaped
 text, Foundry styles). ``serve_api`` answers, for an already resolved
 assistant, ``GET /api/briefs`` (``{"briefs": [{id, title, source, url}]}``,
-newest first), ``GET /api/briefs/<id>`` (the brief) and ``GET /api/tasks``.
+newest first), ``GET /api/briefs/<id>`` (the brief), ``GET /api/tasks`` and
+``GET /api/plans`` (#12865, ``plans_state``).
 ``tasks_state`` asks the console's handoffs route in console mode and passes
 a well-formed 200 answer through (``"source": "console"``). When the route does
 not answer 200 and an assistants dir is set, it reads that assistant's
@@ -43,6 +44,8 @@ TASK_FIELDS = ("key", "harness", "at", "outcome", "title")
 MAX_TASKS = 200
 MAX_TITLE = 60
 MAX_REASON = 200
+PLAN_FIELDS = ("id", "title", "cadence", "tz", "state")  # #12865: next_run_local is a string or null
+MAX_PLANS = 200
 OUTCOMES = ("pending", "dispatched", "failed", "outcome_unknown")  # the page shows any other as "status unavailable"
 
 
@@ -143,6 +146,42 @@ def tasks_state(backend: Optional[ConsoleBackend], aid: str, assistants_dir: Opt
     return answer
 
 
+def plans_state(backend: Optional[ConsoleBackend], aid: str) -> dict[str, Any]:
+    """The scheduled-plans answer for assistant ``aid`` (#12865).
+
+    Why: the drawer lists the assistant's plans from a real source only. ``ta``
+    owns the plan store and computes each next run and cadence, so the console
+    route, which runs ``ta plan list``, is the one source; there is no file fallback.
+    What: mock mode (``backend`` None) is unavailable. Console mode calls
+    ``GET /api/console/assistants/<aid>/plans``. A ``{"plans": [...]}`` body of at
+    most ``MAX_PLANS`` plans, each with the ``PLAN_FIELDS`` strings and a string or
+    null ``next_run_local``, is ``{"state": "ok", "source": "console", "plans"}``
+    with those six fields and the title cut to 60. An error status (the console's
+    503 when it finds no ``ta``), a refused connection or any other shape is
+    unavailable with a short cause.
+    Test: ``test_drawer.ConsolePlansTests``, ``test_drawer.TasksTests.test_mock_mode_plans_are_unavailable``.
+    """
+    if backend is None:
+        return _unavailable("mock stream (tests only): no plan store")
+    try:
+        body = backend.plans(aid)
+    except BackendError as e:
+        return _unavailable(f"console plans: {e}")
+    plans = body.get("plans") if isinstance(body, dict) else None
+    if not isinstance(plans, list) or len(plans) > MAX_PLANS:
+        return _unavailable("console plans: unexpected body")
+    out = []
+    for p in plans:
+        if not isinstance(p, dict) or not all(isinstance(p.get(k), str) for k in PLAN_FIELDS):
+            return _unavailable("console plans: a plan is not {id, title, cadence, tz, state}")
+        local = p.get("next_run_local")
+        if local is not None and not isinstance(local, str):
+            return _unavailable("console plans: next_run_local is not a string or null")
+        row = {k: p[k][:MAX_TITLE] if k == "title" else p[k] for k in PLAN_FIELDS}
+        out.append({**row, "next_run_local": local})
+    return {"state": "ok", "source": "console", "plans": out}
+
+
 def serve_api(handler: Any, assistant: Any, path: str) -> bool:
     """Answer a drawer route for ``assistant``; False when ``path`` is not one."""
     ws = assistant.workspace
@@ -151,6 +190,8 @@ def serve_api(handler: Any, assistant: Any, path: str) -> bool:
         handler._json(HTTPStatus.OK, {"briefs": listed})
     elif path == "/api/tasks":
         handler._json(HTTPStatus.OK, tasks_state(handler.server.backend, assistant.id, handler.server.assistants_dir))
+    elif path == "/api/plans":
+        handler._json(HTTPStatus.OK, plans_state(handler.server.backend, assistant.id))
     elif BRIEF_RE.match(path):
         try:
             handler._json(HTTPStatus.OK, ws.brief(BRIEF_RE.match(path).group(1)))

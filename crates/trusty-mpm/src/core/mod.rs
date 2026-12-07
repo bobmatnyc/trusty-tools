@@ -503,6 +503,11 @@ pub mod standalone;
 pub mod standing_rules;
 // #11398: the PM's per-turn `Task: <id>@<MMDD>` stamp from datg's `current`.
 pub mod turn_task_stamp;
+// #12897: per-turn records (session, turn, task, tokens) and their reader.
+pub mod turn_ledger;
+pub mod turn_ledger_read;
+// #12897: the task-id check on relays and PM dispatches, and its setting.
+pub mod task_ref;
 // #9389: the human-prompt predicate and the `tm hook --capture-prompt` drawer.
 pub mod prompt_capture;
 pub mod prompt_capture_transcript;

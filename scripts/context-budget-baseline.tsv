@@ -14,7 +14,7 @@ content/instructions/sections/framework-guaranteed-conventions.md	728
 content/instructions/sections/git-file-tracking.md	257
 content/instructions/sections/identity.md	720
 content/instructions/sections/memory.md	1049
-content/instructions/sections/messages-reports-sessions.md	1224
+content/instructions/sections/messages-reports-sessions.md	1359
 content/instructions/sections/non-overridable-rules.md	2171
 content/instructions/sections/phases.md	437
 content/instructions/sections/pm-allowlist.md	556
@@ -25,4 +25,4 @@ content/instructions/sections/subagent-re-engagement.md	404
 content/instructions/sections/tickets-prs-releases.md	484
 content/instructions/sections/workflow.md	3697
 content/instructions/output-styles/trusty-mpm.md	6798
-TOTAL	56651
+TOTAL	56786

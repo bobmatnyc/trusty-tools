@@ -81,6 +81,17 @@ pub enum AttachmentError {
         id: String,
         reason: String,
     },
+
+    /// #12832: text the markdown write refuses — binary, an image, or a
+    /// title naming another file type.
+    /// Test: `super::tests::markdown_tests::binary_image_and_other_types_are_refused`.
+    #[error("markdown file `{name}` is refused: {reason}")]
+    NotMarkdown { name: String, reason: String },
+
+    /// #12832: a symbolic link where the markdown write would go.
+    /// Test: `super::tests::markdown_tests::a_symlinked_session_or_manifest_is_refused`.
+    #[error("refusing to write through the symbolic link at {path}")]
+    SymlinkRefused { path: PathBuf },
 }
 
 impl AttachmentError {
@@ -100,6 +111,7 @@ impl AttachmentError {
                 | Self::TooManyFiles { .. }
                 | Self::InvalidId(_)
                 | Self::NotFound { .. }
+                | Self::NotMarkdown { .. }
         )
     }
 }

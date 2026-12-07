@@ -79,8 +79,33 @@ daemon (`ta ask-daemon <instance>`), which takes about 10 s; during that start
 asks reuse the running daemon and print no progress line. The daemon exits
 when idle. Each turn is appended to `~/trusty-agents/<id>/stores/ask-turns.jsonl`.
 
+To answer through an AMD Lemonade Server, set a `lemonade/<id>` model and the
+server's API root in the instance's `config.toml`. The address is used as
+written, with `/chat/completions` added; each instance has its own, and no
+API key is read. A `lemonade/` model without `base_url` is refused, and so is a
+`base_url` with no `lemonade/` model or with a user name or password in it. A
+failed request names the address tried. `brief_model` may be a `lemonade/`
+model too and uses the same address.
+
+```toml
+[ask]
+model = "lemonade/Qwen3-4B-GGUF"
+base_url = "http://127.0.0.1:8000/api/v1"
+```
+
 MCP clients can call `chat` with `{"instance":"izzie","question":"What did we decide?"}`. It uses the same instance history as `ta ask` and the console API.
 The Architect can call `post_decision` with `{"origin":"architect","instance":"izzie","key":"<key>","decision":"…"}`; each key gets one thread in `stores/threads/`, and a repeat returns the stored reply.
+
+An ask can call the read-only `service_directory` tool. It takes no arguments.
+For each local Trusty service it gives the id, the everyday names ("event
+service" is `trusty-events`), a one-line purpose, its health and what this
+assistant may do with it. The event bus's health is read in that call through
+`events.health` (a version that is not a short plain token prints as
+`unreadable`); the other services come second-hand from `console.fleet_status`.
+Each failure is named: no socket, connect refused, peer hung up, directory mode,
+timeout, RPC error, or a reply that does not decode. The output says when the
+data directory is overridden, and names a socket only relative to the data
+directory. The "may do" part lists the turn's registered tools for that service.
 
 ## `ta handoff`
 

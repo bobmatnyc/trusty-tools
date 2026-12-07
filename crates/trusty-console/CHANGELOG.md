@@ -6,6 +6,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.14.3] — 2026-12-07
+
+### Added
+
+- `architect_dashboard::router`, behind the new non-default `architect-dashboard` feature: serves the Architect dashboard port (`trusty_architect::dashboard::serve::Dashboard`) in-process at `/api/architect/{*path}` (the dashboard's `/api/...`) and `/tools/architect/` (its page and other paths). Every route refuses a request no gated listener admitted, and every write needs the console's own `Origin`. `build_router` does not mount it yet, and the SSE stream `GET /api/architect/events` is not served (404) (#12302).
+- `POST /api/console/assistants/{id}/ask` takes an optional `thread_key` (1 to 64 ASCII letters, digits, `_` or `-`; anything else is `400 bad_thread_key`) and forwards it to the daemon as the request's `thread_key`, so each window thread is its own approval thread. A body without it sends the old request bytes. The turns route reads a logged turn's `thread_key` and returns it when present (#12453).
+- `GET /api/console/assistants/{id}/handoffs` lists the tasks an assistant instance delegated with `ta handoff`, folded per key from `<home>/stores/handoffs.jsonl`: `key`, `harness` (`tm`/`tc`), `at`, `outcome` (`dispatched`, `failed`, `outcome_unknown`, or `pending` for the ledger's last, possibly in-flight intent; an earlier intent with no completion, or with an unreadable one, reads `outcome_unknown`) and a 60-character `title`, newest first. No ledger answers `{"state":"unavailable","reason":"no handoff ledger"}`; malformed lines are skipped and counted in `skipped`, and a ledger with only malformed lines answers `{"state":"incomplete","skipped":n}`. Outcomes are dispatch state only, never a harness's run state. The route is read-only and uses the instance validation, error contract and gated-listener guard of `/turns` (#12453).
+- Plan routes for trusty-assistants (#12865): `GET /api/console/assistants/{id}/plans` lists an assistant's plans, `POST` creates one, `DELETE .../plans/{plan_id}` deletes one, and `POST .../plans/{plan_id}/pause|resume` changes one. Each runs `ta plan … --json` as a subprocess with an argument list, never a shell, finding `ta` beside the console binary first, then on `PATH`. A refused request (bad rule, bad zone, no zone) answers `400` with the CLI's message; a missing `ta` answers `503` with `"kind":"ta_missing"` and no path. The writes need the console's own `Origin`, and every plan route is refused on an ungated listener.
+
+### Fixed
+
+- `GET /api/console/assistants/{id}/handoffs` serves a handoff to the Architect with `harness` `architect`; before, the fold skipped such a ledger record as malformed (#12453 M22).
+- The console's mirror of the trusty-assistants ask request now carries the optional `usage_log` field added in #12624. The console never sets it and omits it from the wire, so an older ask daemon receives the same request bytes (#12633).
+- `serve` no longer crash-loops under launchd when its port is held: with a live trusty-console on the port it logs one line naming the port and holder and exits 0; with any other holder it logs one WARN and re-checks in-process every 1 s doubling to 60 s, then starts once the port frees (#12849)
+- The plist `trusty-console service install` writes now uses `KeepAlive` `SuccessfulExit=false`, so launchd relaunches a crash but not a clean exit (#12849)
+- A failing `console_metrics` poll now backs off from the poll interval doubling to 120 s and resets on success; the poller, `McpServiceHandle` and service-state lines log one WARN when a service starts failing, one INFO when it recovers, and repeats at DEBUG; a service flapping between up and down warns at most once per 10 minutes (#12849)
+- `trusty-console service install` over an existing plist keeps that plist's `ProgramArguments` from `serve` on, so hand-set arguments such as `serve --tailscale --http 127.0.0.1:7788` survive a reinstall; a plist whose arguments it cannot read is refused rather than overwritten with the default (#12849)
+
+### Changed
+
+- Added a test for the activity feed connected/reconnecting label only (#10591)
+- The console's mirror of the trusty-assistants ask protocol follows protocol 2: `AskRequest` carries the optional `kind` field, and `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION` and `request_protocol` are mirrored. The console still sends a plain ask at protocol 1, which every daemon build answers, and accepts a reply only in the version it sent (#12453).
+- The console raises its open-file soft limit to `min(8192, hard limit)` at startup, before the token check and bind; it never lowers the limit or changes the hard limit, and a refused `setrlimit` prints one stderr line and startup continues (#12717)
+
 ## [0.14.2] — 2026-11-27
 
 ### Breaking

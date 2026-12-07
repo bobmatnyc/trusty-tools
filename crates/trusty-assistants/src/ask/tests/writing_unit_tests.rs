@@ -64,7 +64,7 @@ fn the_heading_is_the_first_title() {
 }
 
 /// A registry naming `desk` as a doc store at `store`.
-fn registry(okg: &Path, store: &Path) {
+pub(super) fn registry(okg: &Path, store: &Path) {
     std::fs::create_dir_all(okg.join("_sources")).unwrap();
     std::fs::write(
         okg.join("_sources/registry.toml"),

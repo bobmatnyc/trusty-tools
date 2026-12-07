@@ -8,10 +8,14 @@
 //! call, keeps the broker's snapshot of that window in step with the
 //! daemon's (the read replaces the daemon's element cache), and refuses any
 //! point outside the frame. A drag then passes the window-on-top gate
-//! ([`window_order::on_top`], #11756) on the window order read right after.
+//! ([`window_order::on_top`], #11756) on the window order read right after;
+//! a cover made only of system notifications refuses
+//! [`window_order::NOTIFICATION`] (#11813), which the broker re-checks.
+//! A click reads no window order: it is posted to the pid, not to the screen.
 //! Test: `click_at_outside_the_current_frame_is_refused`,
 //! `shrunk_window_refuses_a_point_valid_in_the_agents_view`,
-//! `covered_drag_is_refused_before_the_driver`.
+//! `covered_drag_is_refused_before_the_driver`,
+//! `notification_that_persists_is_refused_for_an_operator`.
 
 use serde_json::{Map, Value, json};
 
@@ -69,7 +73,17 @@ impl<L: Launcher> Inner<L> {
                 .windows
                 .on_screen()
                 .map_err(|e| (window_order::UNAVAILABLE, e))?;
-            let order = window_order::on_top(&windows, scope.pid, scope.window_id, frame, &points)?;
+            // #11813: name a banner cover; it refuses all the same.
+            let lister = &*self.windows;
+            let banner = |w: &window_order::WindowRecord| window_order::is_notification(lister, w);
+            let order = window_order::on_top_with(
+                &windows,
+                scope.pid,
+                scope.window_id,
+                frame,
+                &points,
+                &banner,
+            )?;
             audit["on_top"] = order;
         }
         Ok(audit)
