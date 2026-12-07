@@ -1095,9 +1095,14 @@ async fn a_request_without_a_thread_behaves_as_before() {
     .await;
 
     let (line, sent) = super::client::request_line("First", None, AskKind::Ask).unwrap();
+    // #12453: today's bytes plus the `ta ask` origin, which every request
+    // from this client now names.
     assert_eq!(
         (line.as_str(), sent),
-        ("{\"protocol\":1,\"question\":\"First\"}\n", 1)
+        (
+            "{\"protocol\":1,\"question\":\"First\",\"origin\":\"cli\"}\n",
+            1
+        )
     );
     let reply = raw_ask(&socket, &line).await;
     let mut keys: Vec<&str> = reply
