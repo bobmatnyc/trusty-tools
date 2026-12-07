@@ -117,7 +117,7 @@ fn refuse_mode_denies_a_dispatch_with_no_task_line() {
 // #12897: a ledger task line passes refuse mode, with today's empty stdout.
 #[test]
 fn refuse_mode_allows_a_ledger_task_line_unchanged() {
-    for prompt in ["Task: ar-Ter@1207\nFix it.", "Task: rv-T1w\nFix it."] {
+    for prompt in ["Task: zz-T0x@0101\nFix it.", "Task: zz-T0x\nFix it."] {
         let stdout = dispatch(json!(prompt), Some(REFUSE), &[]);
         assert_eq!(stdout.trim(), "", "{prompt}: {stdout}");
     }

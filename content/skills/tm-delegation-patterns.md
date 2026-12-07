@@ -114,7 +114,7 @@ pushed it past the 250K context notice mid-task.
 ## Structural Delegation Brief
 
 ```
-Task: ar-Ter@1207 [your Intent Ledger task id and its @MMDD stamp]
+Task: zz-T0x@0101 [your Intent Ledger task id and its @MMDD stamp]
 Agent: [deployed subagent_type]
 Requirements:
   Objective: [Specific measurable action and its measurable outcome]
@@ -131,7 +131,7 @@ Requirements:
 ```
 
 **The first line names the task.** It is `Task: <id>@MMDD` with an Intent Ledger
-id, such as `Task: ar-Ter@1207`; `Task: rv-T1w` also passes. A dashboard id
+id, such as `Task: zz-T0x@0101`; `Task: zz-T0x` also passes. A dashboard id
 (`T93`) or a goal id does not. Under `[pm] task_ref_mode` in
 `~/.trusty-mpm/config.toml`, a PM dispatch with no such line gets a warning in
 `warn` (the 2.0 default) and is denied as GP-057 in `refuse`.

@@ -1,7 +1,7 @@
 """Goldens for the W3d2 task_tag remainder (#12293): parse_pulse, has_task, strip_tags, relay_check.
 
 #12897: no text exempts a relay (the voice marker and `URGENT` scans are gone); a sixth relay field is `--owner`. Only a
-ledger id (`ar-Ter@1207`, `rv-T1w`) passes; `T93` and `ti-G01` do not. The compliance log goes to a temp inbox.
+ledger id (`zz-T0x@0101`, `zz-T0x`) passes; `T93` and `ti-G01` do not. The compliance log goes to a temp inbox.
 Usage: python3 -I -B gen_tag.py <architect>/scripts > tag.json
 """
 import json
@@ -40,8 +40,8 @@ RELAYS = [
     ["go do it", "status", False, False, "tm-a"],
     ["go do it", "task-assign", False, True, "tm-a"],
     ["go été", "task-assign", False, False, "tm-é"],
-    ["Task: ar-Ter@1207 go", "task-assign", False, False, "tm-a"],
-    ["go. Task: rv-T1w", "task-assign", False, False, "tm-a"],
+    ["Task: zz-T0x@0101 go", "task-assign", False, False, "tm-a"],
+    ["go. Task: zz-T0x", "task-assign", False, False, "tm-a"],
     ["Task: ti-G01 go", "task-assign", False, False, "tm-c"],
     ["go do it", "task-assign", False, False, "tm-a", True],
 ]

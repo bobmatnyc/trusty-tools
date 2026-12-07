@@ -21,7 +21,7 @@ Mode: warn (default) or refuse: config.task_mode in a datg state, else `[pm] tas
   names each one still present on stderr and ignores it. A config.toml that cannot be read, or a malformed value, is
   warn with one stderr line. The file is read by line (mode_in), with the rules of the Rust port (tag_mode.rs).
 Misses are appended to inbox/task-compliance.jsonl. CLI: `relay-check` (scripts/relay.sh calls it before typing),
-  `has-tag TEXT`, and `mode` (prints warn or refuse; relay.sh asks it when relay-check itself fails). relay-check passes only a ledger id (`Task: ar-Ter@1207`, `Task: rv-T1w`; not `T93`) and exempts by
+  `has-tag TEXT`, and `mode` (prints warn or refuse; relay.sh asks it when relay-check itself fails). relay-check passes only a ledger id (`Task: zz-T0x@0101`, `Task: zz-T0x`; not `T93`) and exempts by
   flag only: --urgent, --no-task (a framework cue) and --owner (the owner's own words). No text exempts a relay (#12897).
 Test: tests/test_task_tag.py, tests/test_il_block.py
 """

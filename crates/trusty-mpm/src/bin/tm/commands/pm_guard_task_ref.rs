@@ -2,8 +2,8 @@
 //!
 //! Why: a PM's `Agent`/`Task` dispatch must name the Intent Ledger task it
 //! serves on a line starting `Task: <id>`, so the turn ledger can attribute
-//! the agent's work. Owner ruling (2026-12-07): warn for one release, then
-//! refuse; `[pm] task_ref_mode` selects which. It lives here, not in
+//! the agent's work. It warns for one release, then refuses;
+//! `[pm] task_ref_mode` selects which. It lives here, not in
 //! `pm_guard.rs`, because that file sits at its 500-SLOC cap.
 //! What: [`evaluate`] reads the dispatch's `prompt`; [`gate`] applies the
 //! configured mode to a PM's own dispatch only (not a subagent's, not the
@@ -42,15 +42,15 @@ const CHECK: &str = "task-ref";
 
 /// The notice a warn-mode dispatch with no task line carries.
 pub(crate) const DISPATCH_WARNING: &str = "Task-id warning (#12897): this dispatch prompt has \
-     no line starting `Task: <id>` naming its Intent Ledger task (`Task: ar-Ter@1207` or \
-     `Task: rv-T1w`). It runs because [pm] task_ref_mode is \"warn\"; under \"refuse\" the \
+     no line starting `Task: <id>` naming its Intent Ledger task (`Task: zz-T0x@0101` or \
+     `Task: zz-T0x`). It runs because [pm] task_ref_mode is \"warn\"; under \"refuse\" the \
      guard refuses it. Put the `Task:` line first in the next dispatch prompt.";
 
 /// The refusal a refuse-mode dispatch with no task line gets; the policy tag
 /// (`[policy GP-057 task-ref; ...]`) is appended by the deny builder.
 pub(crate) const DISPATCH_REFUSAL: &str = "Dispatch denied (#12897): the prompt has no line \
      starting `Task: <id>` naming its Intent Ledger task, and [pm] task_ref_mode is \
-     \"refuse\". Add the line, such as `Task: ar-Ter@1207` or `Task: rv-T1w`, and re-issue \
+     \"refuse\". Add the line, such as `Task: zz-T0x@0101` or `Task: zz-T0x`, and re-issue \
      the dispatch.";
 
 /// What the rule does with one PM dispatch.
@@ -239,8 +239,8 @@ mod tests {
     #[test]
     fn a_dispatch_with_a_ledger_task_line_passes() {
         for prompt in [
-            "Task: ar-Ter@1207\nFix it.",
-            "Goal: zz-G00\nTask: rv-T1w\nFix it.",
+            "Task: zz-T0x@0101\nFix it.",
+            "Goal: zz-G00\nTask: zz-T0x\nFix it.",
         ] {
             for mode in [TaskRefMode::Warn, TaskRefMode::Refuse] {
                 let tool_input = input(Value::from(prompt));

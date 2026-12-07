@@ -228,7 +228,7 @@ def test_relay_refuse_mode_types_nothing_without_a_ledger_task_12897(tmp_path, t
     assert stub.calls() == []
 
 
-@pytest.mark.parametrize("task", ["Task: ar-Ter@1207", "Task: rv-T1w"])
+@pytest.mark.parametrize("task", ["Task: zz-T0x@0101", "Task: zz-T0x"])
 def test_relay_refuse_mode_sends_a_ledger_task_12897(tmp_path, task):
     text = f"{TEXT} {task}"
     stub = Stub(tmp_path, [box(), box(text)])
@@ -266,7 +266,7 @@ def test_relay_refuse_mode_types_nothing_when_the_check_fails_12897(tmp_path):
     stub = Stub(tmp_path, [box(), box(TEXT)])
     stub.task_ref_mode("refuse")
     stub.fail_python_from(2, only=True)
-    out = stub.run(RELAY, "tm-api", f"{TEXT} Task: rv-T1w")
+    out = stub.run(RELAY, "tm-api", f"{TEXT} Task: zz-T0x")
     assert out.returncode == 1 and "tm-api TASK-CHECK input=error" in out.stdout, out
     assert stub.calls() == []
 

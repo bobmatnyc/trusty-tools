@@ -888,7 +888,7 @@ async fn relay_refuse_mode_types_nothing() {
 /// Test: this function IS the test.
 #[tokio::test(start_paused = true)]
 async fn relay_refuse_mode_delivers_a_ledger_task() {
-    for text in ["Task: ar-Ter@1207 rebase", "rebase. Task: rv-T1w"] {
+    for text in ["Task: zz-T0x@0101 rebase", "rebase. Task: zz-T0x"] {
         let dir = crate::test_support::hermetic_temp_dir();
         let (mgr, fake, id) =
             active_session_showing(&dir, &format!("● Working…\n❯ {text}\n")).await;

@@ -527,7 +527,7 @@
   [
    "warn",
    [
-    "Task: ar-Ter@1207 go",
+    "Task: zz-T0x@0101 go",
     "task-assign",
     false,
     false,
@@ -541,7 +541,7 @@
   [
    "warn",
    [
-    "go. Task: rv-T1w",
+    "go. Task: zz-T0x",
     "task-assign",
     false,
     false,
@@ -752,7 +752,7 @@
   [
    "refuse",
    [
-    "Task: ar-Ter@1207 go",
+    "Task: zz-T0x@0101 go",
     "task-assign",
     false,
     false,
@@ -766,7 +766,7 @@
   [
    "refuse",
    [
-    "go. Task: rv-T1w",
+    "go. Task: zz-T0x",
     "task-assign",
     false,
     false,

@@ -27,13 +27,13 @@ pub static FABLE_CAP: GuardPolicy = policy(
     GUARD_STAYS_ON,
 );
 
-/// #12897 (owner ruling 2026-12-07): a PM dispatch names its ledger task.
+/// #12897: a PM dispatch names its ledger task.
 /// Refuse mode only; warn mode lets the dispatch run with a notice.
 pub static TASK_REF: GuardPolicy = policy(
     "GP-057",
     "task-ref",
-    "With [pm] task_ref_mode = \"refuse\", no PM Agent or Task dispatch whose prompt has no line starting `Task: <id>` with an Intent Ledger id (`Task: ar-Ter@1207`, `Task: rv-T1w`).",
-    "#12897 (owner ruling 2026-12-07)",
+    "With [pm] task_ref_mode = \"refuse\", no PM Agent or Task dispatch whose prompt has no line starting `Task: <id>` with an Intent Ledger id (`Task: zz-T0x@0101`, `Task: zz-T0x`).",
+    "#12897",
     PM,
     false,
     None,

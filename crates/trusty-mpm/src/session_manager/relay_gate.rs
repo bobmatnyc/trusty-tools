@@ -77,7 +77,7 @@ mod tests {
             relay_verdict(refuse, RuntimeKind::Tcode, "rebase"),
             RelayVerdict::Pass
         );
-        for ok in ["Task: ar-Ter@1207 rebase", "rebase. Task: rv-T1w"] {
+        for ok in ["Task: zz-T0x@0101 rebase", "rebase. Task: zz-T0x"] {
             assert_eq!(relay_verdict(refuse, cc, ok), RelayVerdict::Pass, "{ok}");
         }
         for bad in ["Task: ti-G01 rebase", "Task: #12897 rebase"] {

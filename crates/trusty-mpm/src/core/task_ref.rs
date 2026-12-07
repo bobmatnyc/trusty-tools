@@ -2,7 +2,7 @@
 //!
 //! Why: a relay into a PM session and a PM's `Agent`/`Task` dispatch must name
 //! the Intent Ledger task they serve, so the turn ledger can attribute the
-//! work. Owner ruling (2026-12-07): warn for one release, then refuse. One
+//! work. The check warns for one release, then refuses. One
 //! setting carries both values, and [`TaskRefMode`]'s `Default` is the single
 //! place a later release flips.
 //! What: [`TaskRefMode`] (`[pm] task_ref_mode` in `~/.trusty-mpm/config.toml`),
@@ -52,12 +52,12 @@ impl TaskRefMode {
 
 /// Why a relay was refused; the HTTP 409 and MCP `reason` carry it.
 pub const RELAY_REFUSED_REASON: &str = "task_id_missing: a relay into a PM session needs a \
-     `Task: <id>` reference naming its Intent Ledger task (`Task: ar-Ter@1207` or \
-     `Task: rv-T1w`); nothing was typed";
+     `Task: <id>` reference naming its Intent Ledger task (`Task: zz-T0x@0101` or \
+     `Task: zz-T0x`); nothing was typed";
 
 /// The warning a delivered relay with no reference carries.
 pub const RELAY_WARNING: &str = "task_id_missing: this relay names no `Task: <id>` Intent \
-     Ledger task (`Task: ar-Ter@1207` or `Task: rv-T1w`); it was delivered because \
+     Ledger task (`Task: zz-T0x@0101` or `Task: zz-T0x`); it was delivered because \
      [pm] task_ref_mode is \"warn\", and will be refused under \"refuse\"";
 
 /// Whether one-line relay text carries a ledger `Task: <id>` token anywhere.
@@ -171,8 +171,8 @@ mod tests {
     #[test]
     fn relay_and_dispatch_checks_take_ledger_ids_only() {
         for ok in [
-            "Task: ar-Ter@1207",
-            "Task: rv-T1w",
+            "Task: zz-T0x@0101",
+            "Task: zz-T0x",
             "rebase now. Task: zz-T00@0101",
         ] {
             assert!(relay_has_task(ok), "{ok}");

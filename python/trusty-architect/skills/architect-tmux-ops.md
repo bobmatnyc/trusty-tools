@@ -60,7 +60,7 @@ again next pass. When `NOT-OURS` left your text in the box, it is still your
 text: clear it on the next pass only after you capture and confirm that.
 
 A relay names the task it serves: put `Task: <id>` with an Intent Ledger id
-anywhere in the text, such as `Task: ar-Ter@1207` or `Task: rv-T1w`. A
+anywhere in the text, such as `Task: zz-T0x@0101` or `Task: zz-T0x`. A
 dashboard id (`T93`) does not count. Before typing, `relay.sh` checks for it.
 The setting is `[pm] task_ref_mode` in tm's config.toml. In `warn` (the 2.0
 default) a relay without one is sent with one `WARN` line on stderr. In

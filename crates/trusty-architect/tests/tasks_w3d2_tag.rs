@@ -279,7 +279,7 @@ fn tag_relay_cli_mode_comes_from_the_config_only() {
     ] {
         assert_eq!(run(&r_env, None, miss), refused, "{miss}");
     }
-    for hit in ["go. Task: ar-Ter@1207", "Task: rv-T1w go"] {
+    for hit in ["go. Task: zz-T0x@0101", "Task: zz-T0x go"] {
         assert_eq!(run(&r_env, None, hit), (String::new(), 0), "{hit}");
     }
     for flag in ["--owner", "--no-task", "--urgent"] {

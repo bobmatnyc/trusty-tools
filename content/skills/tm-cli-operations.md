@@ -309,7 +309,7 @@ tm session rename <new-name>           # rename the CURRENT session (in-session 
 ```
 
 `send` into a Claude Code session is a relay: its text carries `Task: <id>`
-with an Intent Ledger id, such as `Task: ar-Ter@1207`. The setting
+with an Intent Ledger id, such as `Task: zz-T0x@0101`. The setting
 `[pm] task_ref_mode` in `~/.trusty-mpm/config.toml` is `warn` in 2.0 (sent, with
 a warning) and becomes `refuse` in a later release (exit non-zero,
 `task_id_missing`, nothing typed) (#12897).

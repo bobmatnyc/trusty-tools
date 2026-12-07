@@ -32,7 +32,7 @@ multiple possible approaches, or an unfamiliar codebase. Skipped when the user
 gave an explicit command or the task is simple operational work.
 
 ```
-Task: ar-Ter@1207 [your Intent Ledger task id and its @MMDD stamp]
+Task: zz-T0x@0101 [your Intent Ledger task id and its @MMDD stamp]
 Objective: Analyze requirements for [feature]
 Return: Technical requirements, gaps, measurable criteria, approach
 ```
@@ -41,7 +41,7 @@ Return: Technical requirements, gaps, measurable criteria, approach
 is a separate agent).
 
 ```
-Task: ar-Ter@1207 [your Intent Ledger task id and its @MMDD stamp]
+Task: zz-T0x@0101 [your Intent Ledger task id and its @MMDD stamp]
 Objective: Review proposed solution
 Use: think/deepthink for analysis
 Return: Approval status with specific recommendations

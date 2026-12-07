@@ -127,7 +127,7 @@ pub enum TaskAnchor {
 /// when the text carried one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRef {
-    /// The ledger id, `ar-Ter`.
+    /// The ledger id, `zz-T0x`.
     pub id: String,
     /// The `MMDD` after `@`, or `None` for an unstamped reference.
     pub stamp: Option<String>,
@@ -274,10 +274,10 @@ mod tests {
     fn task_ref_accepts_stamped_and_unstamped_ledger_ids() {
         for anchor in [TaskAnchor::Line, TaskAnchor::Token] {
             assert_eq!(
-                task_ref("Task: ar-Ter@1207", anchor),
-                r("ar-Ter", Some("1207"))
+                task_ref("Task: zz-T0x@0101", anchor),
+                r("zz-T0x", Some("1207"))
             );
-            assert_eq!(task_ref("Task: rv-T1w", anchor), r("rv-T1w", None));
+            assert_eq!(task_ref("Task: zz-T0x", anchor), r("zz-T0x", None));
             assert_eq!(
                 task_ref("Task: zz-T00@0101 | done: x", anchor),
                 r("zz-T00", Some("0101"))

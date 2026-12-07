@@ -77,8 +77,8 @@ class RelayCase(unittest.TestCase):
         r = lambda text, **kw: task_tag.relay_check(text, mode_override="refuse", **kw)[0]
         self.assertEqual(r("do it", kind="task-assign"), 1)
         # #12897: only a ledger id passes; a dashboard id, a goal id and any text exemption no longer do.
-        self.assertEqual(r("do it Task: ar-Ter@1207", kind="task-assign"), 0)
-        self.assertEqual(r("Task: rv-T1w do it", kind="task-assign"), 0)
+        self.assertEqual(r("do it Task: zz-T0x@0101", kind="task-assign"), 0)
+        self.assertEqual(r("Task: zz-T0x do it", kind="task-assign"), 0)
         self.assertEqual(r("do it Task: T93", kind="task-assign"), 1)
         self.assertEqual(r("do it Task: zz-G00", kind="task-assign"), 1)
         self.assertEqual(r("URGENT prod down", kind="task-assign"), 1)
