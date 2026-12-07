@@ -7,20 +7,25 @@
 //! builds it: in-process [`Dashboard::handle`] (no socket) over a temp copy
 //! of the synthetic `tests/fixtures/serve/tree`. The real readers run on the
 //! synthetic `tests/fixtures/views` goldens, materialized the way
-//! `tests/views_parity.rs` does it, `tasks.db` included.
+//! `tests/views_parity.rs` does it, `tasks.db` included. The production
+//! items annotation (#12717 step 4) runs over the same store and `tasks.db`.
 
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
+use trusty_architect::dashboard::serve::annotated::AnnotatingViews;
 use trusty_architect::dashboard::serve::{
     Attachment, DashRequest, Dashboard, DiskSwr, Exchange, OwnRoute, PaneOutcome, ServeOptions,
     ViewError, Views,
 };
 use trusty_architect::dashboard::views::{il, tasks, viz};
-use trusty_architect::{FakeClock, SystemClock};
+use trusty_architect::tasks::track::annotate::{BUCKET_S, Movement, MovementInputs};
+use trusty_architect::tasks::track::event_store::EventStore;
+use trusty_architect::{Clock, FakeClock, SystemClock};
 
 /// The parity harness's harness clock (`NOW`).
 const HARNESS_NOW: f64 = 4_070_908_860.0;
@@ -155,6 +160,12 @@ impl Views for FdViews {
 fn start(dir: &Path) -> Dashboard {
     let tree = dir.join("tree");
     copy_tree(&fixture("tree"), &tree);
+    Dashboard::new(options(&tree), Arc::new(FdViews)).expect("handler builds")
+}
+
+/// The server's options over the copied fixture tree `tree`.
+fn options(tree: &Path) -> ServeOptions {
+    let tree = tree.to_path_buf();
     let tpl = tree.join("templates/dashboard");
     let config = [
         ("mode", "architect"),
@@ -167,7 +178,7 @@ fn start(dir: &Path) -> Dashboard {
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
     .collect();
     let projects = vec![("architect".to_owned(), tree.clone())];
-    let opts = ServeOptions {
+    ServeOptions {
         port: PORT,
         store_root: tree.join("store"),
         store_format: "dir".into(),
@@ -191,8 +202,7 @@ fn start(dir: &Path) -> Dashboard {
         claude_projects: tree.join("claude"),
         tmux: Arc::new(|| Some(["tm-alpha", "tm-gamma"].map(String::from).into())),
         harness_clock: Arc::new(FakeClock::new(HARNESS_NOW)),
-    };
-    Dashboard::new(opts, Arc::new(FdViews)).expect("handler builds")
+    }
 }
 
 /// One `GET` through the handler; panics unless it answers 200.
@@ -293,6 +303,19 @@ fn s(v: &Value, k: &str) -> String {
         .to_owned()
 }
 
+/// #12717: a clock one messages bucket later at every reading, so each
+/// annotate call misses the per-bucket cache and runs the `sqlite3` scan.
+struct Stepping(Mutex<f64>);
+
+impl Clock for Stepping {
+    fn now_unix(&self) -> f64 {
+        let mut t = self.0.lock().expect("clock");
+        *t += BUCKET_S as f64;
+        *t
+    }
+    fn sleep(&self, _: Duration) {}
+}
+
 /// This process's open descriptors. Fails, never skips, when unreadable.
 fn open_fds() -> usize {
     let dir = if cfg!(target_os = "linux") {
@@ -326,11 +349,13 @@ fn assert_flat(phase: &str, mut call: impl FnMut()) {
 /// close on one request exhausts the process limit after hours of polling
 /// (#12717). The one per-query child process is the read-only `sqlite3` that
 /// `tasks_db::query` spawns, reached through `tasks::build` (`/api/viz/tasks`).
-/// What: three measured phases, each a warm-up call then [`CALLS`] calls
+/// What: four measured phases, each a warm-up call then [`CALLS`] calls
 /// held to [`TOLERANCE`]: `GET /api/items` through [`Dashboard::handle`];
-/// the real `il::fleet_il` over the `fleet-cards` golden; and the real
+/// the real `il::fleet_il` over the `fleet-cards` golden; the real
 /// `tasks::build` over the `main` golden's `tasks.db`, one `sqlite3` child
-/// per query. `/api/fleet` is not in the routed phase: its cache holds a
+/// per query; and the production [`AnnotatingViews::annotate_items`] (#12717
+/// step 4) over the server's store and that `tasks.db`, one messages scan per
+/// call. `/api/fleet` is not in the routed phase: its cache holds a
 /// snapshot for 4 s on the wall clock, so repeat calls would not rebuild;
 /// the `fleet_il` phase drives the real fleet builder instead.
 /// Test: `dashboard_serve_fd_count_stays_flat`.
@@ -376,5 +401,35 @@ fn dashboard_serve_fd_count_stays_flat() {
     let days = c["days"].as_i64().expect("days");
     assert_flat("tasks::build", || {
         tasks::build(&inp, VIEWS_NOW, days).expect("tasks::build answers");
+    });
+
+    // #12717: the production items annotation: the store-backed step read on
+    // the server's store and the read-only `sqlite3` messages scan over the
+    // same `tasks.db`, one scan per call.
+    let mut opts = options(&dir.path().join("tree"));
+    opts.clock = Arc::new(Stepping(Mutex::new(VIEWS_NOW)));
+    let movement = Movement::new(
+        EventStore::new(&inp.inbox, Box::new(Vec::new), Box::new(|| VIEWS_NOW)),
+        MovementInputs {
+            events_db: inp.db.clone(),
+            shares: Box::new(BTreeMap::new),
+            names: Box::new(BTreeMap::new),
+            on_adjust: None,
+        },
+        Box::new(|| VIEWS_NOW),
+    );
+    let views = AnnotatingViews::open(
+        Arc::new(FdViews),
+        &opts,
+        inp.db.clone(),
+        movement,
+        tasks_root.join("mpm"),
+    )
+    .expect("the store opens");
+    let items = r#"[{"id": "T01", "version": 1, "data": {"kind": "task", "status": "open", "title": "synthetic task"}}]"#;
+    assert_flat("AnnotatingViews::annotate_items", || {
+        views
+            .annotate_items(items.to_owned())
+            .expect("annotate_items answers");
     });
 }

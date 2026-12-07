@@ -13,7 +13,7 @@
 //! Test: `decisions_view_reads_nothing`, `tasks_view_reads_open_steps_only`,
 //! `one_messages_scan_per_bucket`, `concurrent_calls_share_one_scan`,
 //! `reader_errors_fail_closed` (annotate_tests.rs).
-// #12717: step 2, the annotate cost module; the production `Views` wiring is step 4.
+// #12717: step 2, the annotate cost module; `serve::annotated` wires it (step 4).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
