@@ -47,10 +47,11 @@
 //!   OKG file, the note names those figures and credits them to the user's
 //!   message (its correction, when that turn says `correct…`). Dates, times
 //!   and years (`1900`–`2099`) are not figures.
-//! - When the OKG holds more than [`MAX_FILES_SCANNED`] files, or cannot be
+//! - When the OKG holds more than [`MAX_FILES_SCANNED`] files, cannot be
 //!   walked (a missing directory is an empty OKG; a permission or I/O error
-//!   is not), the answer is returned byte for byte: a scan that stopped
-//!   early proves no label false. When an OKG file cannot be read whole
+//!   is not), or holds a markdown file that could not be read for its title,
+//!   the answer is returned byte for byte: a scan that stopped early or
+//!   missed a title proves no label false. When an OKG file cannot be read whole
 //!   (unreadable, or over [`FIGURE_SCAN_BYTES`]), no figure is credited to
 //!   the user. Checking a checked answer again changes nothing.
 //! - Cost: [`checked`] does all its file reads in one blocking task, off the
@@ -155,11 +156,13 @@ pub struct Knowledge {
 }
 
 impl Knowledge {
-    /// The OKG under `okg`; `None` when it holds more than `budget` files or
-    /// cannot be walked, so a truncated scan never makes a real label look
-    /// false. A missing `okg` is an empty, complete OKG.
+    /// The OKG under `okg`; `None` when it holds more than `budget` files,
+    /// cannot be walked, or holds a markdown file whose title could not be
+    /// read, so a truncated scan never makes a real label look false. A
+    /// missing `okg` is an empty, complete OKG.
     /// Test: `super::tests::source_labels_tests::a_scan_over_the_cap_leaves_the_answer_alone`,
-    /// `super::tests::source_labels_tests::an_unreadable_knowledge_base_leaves_the_answer_alone`.
+    /// `super::tests::source_labels_tests::an_unreadable_knowledge_base_leaves_the_answer_alone`,
+    /// `super::tests::source_labels_tests::an_unreadable_markdown_file_leaves_the_answer_alone`.
     pub fn scan(okg: &Path, budget: usize) -> Option<Self> {
         let mut kb = Self::default();
         // #12860: `exists()` is false on a permission error; only a clean "no" is empty.
@@ -182,7 +185,11 @@ impl Knowledge {
             }
             kb.files.push(path.to_path_buf());
         }
-        let docs = okg_docs::documents(okg, budget);
+        // #12860: an unreadable markdown file may hold a title, so no label is proved false.
+        let (docs, skipped) = okg_docs::documents_with_skips(okg, budget);
+        if skipped > 0 {
+            return None;
+        }
         kb.names.extend(
             docs.iter()
                 .flat_map(|d| d.titles.iter())

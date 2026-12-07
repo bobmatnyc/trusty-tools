@@ -16,8 +16,8 @@
 //!   ingested source as an artifact (#12841).
 //! - `cited_sources` — every file an answer cites must exist (#12831).
 //! - `config` — the `[ask]` table ([`AskSettings`]).
-//! - `coverage_totals`, `relayed_status` — no coverage total and no task
-//!   status a source read in the ask does not state (#12881).
+//! - `coverage_totals` — no coverage total a source read in the ask does not
+//!   state (#12881).
 //! - `tools` — the read-only registry ([`build_registry`]).
 //! - `okg_search` — [`OkgSearchTool`].
 //! - `mcp_scope` — the instance's `[mcp]` table over the global MCP servers
@@ -91,8 +91,6 @@ pub mod propose_handoff;
 pub mod recall;
 // #12453: concept groups for paraphrase recall.
 pub mod recall_concepts;
-// #12881: a task a source reports as relayed is reported as relayed.
-pub mod relayed_status;
 // #12518: per-request provider usage as JSON Lines.
 pub mod request_usage;
 // #12453: Slack read tools without direct messages.
@@ -538,10 +536,9 @@ impl AskEngine {
     /// gets [`writing::read_titled`] too. #12841: a request naming a document
     /// gets [`source_lookup::read`], and its answer [`source_lookup::settle`].
     /// #12860: its answer gets [`source_labels::checked`] after the path check.
-    /// #12881: then [`coverage_totals::checked`] and [`relayed_status::checked`].
+    /// #12881: then [`coverage_totals::checked`].
     /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,
     /// `tests::coverage_totals_tests::an_invented_coverage_total_is_dropped_and_the_sources_named`,
-    /// `tests::relayed_status_tests::a_relayed_task_reported_as_not_started_is_reported_as_relayed`,
     /// `tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
     /// `tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`,
     /// `tests::artifact_claims_tests::a_thread_ask_gets_the_same_check` (#12841).
@@ -628,8 +625,6 @@ impl AskEngine {
         let answer = source_labels::checked(&answer, &self.home, question, window, &calls).await;
         // #12881: a coverage total no source read states is dropped.
         let answer = coverage_totals::checked(&answer, &calls);
-        // #12881: a relayed task is never reported as started, done or not started.
-        let answer = relayed_status::checked(&answer, &calls);
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }

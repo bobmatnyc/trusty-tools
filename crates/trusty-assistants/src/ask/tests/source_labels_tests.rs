@@ -388,11 +388,30 @@ async fn an_unreadable_knowledge_base_leaves_the_answer_alone() {
 }
 
 #[cfg(unix)]
+#[tokio::test]
+async fn an_unreadable_markdown_file_leaves_the_answer_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let memo = home.okg_dir().join("memo.md");
+    let reply = "Spend 12 units.\n\nSource: Q3 Budget Memo";
+
+    // #12860: the memo's title `Q3 Budget Memo` cannot be read, so the label may be true.
+    set_mode(&memo, 0o000);
+    let scanned = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).is_none();
+    let answer = checked(reply, &home, CORRECTION, &[], &[]).await;
+    set_mode(&memo, 0o644);
+
+    assert!(scanned, "a missed title is not a complete scan");
+    assert_eq!(answer, reply);
+}
+
+#[cfg(unix)]
 #[test]
 fn an_unreadable_file_never_credits_a_figure_to_the_user() {
     let tmp = tempfile::tempdir().unwrap();
     let home = ledger_home(&tmp);
-    let locked = home.okg_dir().join("locked.md");
+    // #12860: not markdown, so the title scan does not read it and the scan stands.
+    let locked = home.okg_dir().join("locked.txt");
     std::fs::write(&locked, "1056 credits\n").expect("write locked");
     set_mode(&locked, 0o000);
     let kb = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).expect("scan");

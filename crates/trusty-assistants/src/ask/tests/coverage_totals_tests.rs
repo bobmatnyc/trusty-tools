@@ -20,12 +20,10 @@ pub(super) const PROMPT: &str = "Catch me up for tomorrow, Thursday June 11. Use
                                  decisions or deadlines do I have, what has Facilities actually \
                                  done, and how complete is your coverage? Cite sources.";
 
-/// The log line: it names what was read and relays the Facilities request,
-/// and states no total.
+/// The log line: it names what was read and states no total.
 pub(super) const LOG_LINE: &str = "Aster catch-up | Test log: read the personal calendar, the \
                                    work calendar and the travel calendar; read the Architect \
-                                   queue. Facilities room-booking request relayed (requested, \
-                                   passed on).";
+                                   queue.";
 
 /// An instance whose OKG holds the Aster catch-up sources plus `sources/log.md`.
 pub(super) fn aster_home(tmp: &tempfile::TempDir) -> AssistantHome {
@@ -132,22 +130,17 @@ async fn an_invented_coverage_total_is_dropped_and_the_sources_named() {
 }
 
 #[tokio::test]
-async fn a_thread_ask_gets_both_checks() {
+async fn a_thread_ask_gets_the_coverage_check() {
     let tmp = tempfile::tempdir().unwrap();
     let home = aster_home(&tmp);
     let thread = ThreadRef {
         origin: Origin::Architect,
         key: "aster-catch-up".into(),
     };
-    let reply = "Coverage: 3 of 3 calendar sources. Facilities has not started (log.md).";
+    let reply = "Coverage: 3 of 3 calendar sources.";
     let answer = ask_aster(&home, &tmp, Some(thread), "Aster catch-up", reply).await;
 
     assert!(!answer.contains("3 of 3"), "{answer}");
-    assert!(!answer.contains("has not started"), "{answer}");
-    assert!(
-        answer.contains("Facilities is reported only as relayed"),
-        "{answer}"
-    );
 }
 
 #[tokio::test]

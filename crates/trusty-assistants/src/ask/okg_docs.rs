@@ -209,6 +209,13 @@ fn read_head(path: &Path) -> std::io::Result<String> {
 /// files. Unreadable files are skipped and counted in a debug line.
 /// Test: `super::tests::writing_unit_tests::a_document_points_at_its_source_file`.
 pub fn documents(okg: &Path, budget: usize) -> Vec<Document> {
+    documents_with_skips(okg, budget).0
+}
+
+// #12860: `source_labels` turns its check off when a title may be missing.
+/// [`documents`], and the number of markdown files it could not read.
+/// Test: `super::tests::source_labels_tests::an_unreadable_markdown_file_leaves_the_answer_alone`.
+pub fn documents_with_skips(okg: &Path, budget: usize) -> (Vec<Document>, usize) {
     let sources = Sources::load(okg);
     let mut out = Vec::new();
     let mut read = 0;
@@ -247,7 +254,7 @@ pub fn documents(okg: &Path, budget: usize) -> Vec<Document> {
     if skipped > 0 {
         tracing::debug!(skipped, "ask: OKG files unreadable for titles");
     }
-    out
+    (out, skipped)
 }
 
 /// `path` under `root`, `/`-separated.

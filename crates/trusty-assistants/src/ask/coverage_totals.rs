@@ -225,9 +225,8 @@ fn clause_of(answer: &str, span: &Range<usize>) -> Range<usize> {
 /// The byte ranges of `answer` no answer check reads: fenced code, inline
 /// code, `>` quote lines and `"…"`/`“…”` quotes on one line.
 /// Test: `super::tests::coverage_totals_tests::each_form_is_kept_or_rewritten_by_the_rule`,
-/// `super::tests::coverage_totals_tests::an_odd_quote_shields_no_later_total`,
-/// `super::tests::relayed_status_tests::each_form_is_kept_or_rewritten_by_the_rule`.
-pub(crate) fn protected(answer: &str) -> Vec<Range<usize>> {
+/// `super::tests::coverage_totals_tests::an_odd_quote_shields_no_later_total`.
+fn protected(answer: &str) -> Vec<Range<usize>> {
     static INLINE: OnceLock<Regex> = OnceLock::new();
     let inline = INLINE.get_or_init(|| {
         Regex::new(r"(?m)^[ \t]*>[^\n]*|“[^“”\n]*”")
