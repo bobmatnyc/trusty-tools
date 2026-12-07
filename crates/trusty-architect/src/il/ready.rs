@@ -48,7 +48,7 @@ impl Ready {
 /// is the text the task/next hint names. `now` is the clock `op_fresh` reads.
 /// Ready (0) needs every rule of [`unmet`] met and a fresh write; 1 gives one
 /// reason per failed rule; 2 means missing or unreadable, with an empty info.
-/// Test: `ready_golden_replays_against_the_port`.
+/// Test: `ready_golden_replays_against_the_port`, `a_non_object_item_makes_op_ready_unreadable`.
 pub fn op_ready(
     project: &Path,
     paths: &Paths,
@@ -67,6 +67,11 @@ pub fn op_ready(
     let rules = match to_serde(&st) {
         Value::Object(m) => unmet(&m),
         _ => unmet(&Map::new()), // never taken: `shape_ok` proved an object
+    };
+    // #12298: a non-object `goals`/`tasks` item is code 2; Python exits 1 with a traceback.
+    let rules = match rules {
+        Ok(rules) => rules,
+        Err(e) => return Ready::unreadable(format!("the Intent Ledger cannot be read ({e})")),
     };
     let mut reasons: Vec<String> = rules.into_iter().map(|u| render(u, &shown)).collect();
     let (code, msg) = fresh(paths, since, max_age, now);
