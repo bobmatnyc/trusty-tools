@@ -593,6 +593,30 @@ async fn an_unresolvable_socket_is_reported_unavailable() {
     assert_eq!(status.last_error, Some(FailureKind::Unavailable));
 }
 
+/// #12453: `start` resolves the bus socket through `events_socket_path`, so
+/// `TRUSTY_EVENTS_SOCKET` moves where the console subscribes while its own
+/// data directory stays where it is.
+#[tokio::test]
+async fn start_subscribes_on_the_socket_trusty_events_socket_names() {
+    use trusty_common::control_bus::TRUSTY_EVENTS_SOCKET_ENV;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut stub = stub_in(tmp.path());
+    let spawned = {
+        let _guard = crate::detect::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // SAFETY: serialised by `detect::ENV_LOCK`; removed before it drops.
+        unsafe { std::env::set_var(TRUSTY_EVENTS_SOCKET_ENV, &stub.socket) };
+        let spawned = super::start(Arc::new(EventsRelay::new()));
+        unsafe { std::env::remove_var(TRUSTY_EVENTS_SOCKET_ENV) };
+        spawned
+    };
+    let _client = Running(spawned.expect("the named socket resolves"));
+    let conn = stub.next_conn().await;
+    assert_eq!(conn.since(), (None, None), "a new client starts live");
+}
+
 #[test]
 fn backoff_doubles_and_stops_at_its_ceiling() {
     let (initial, max) = (Duration::from_millis(100), Duration::from_secs(2));

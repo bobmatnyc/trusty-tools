@@ -138,6 +138,12 @@ cannot produce a number exits 2 instead of reporting 0. Fixtures:
 | `TRUSTY_MPM_URL` | `tm` / `trusty-mpm` CLI, hooks, MCP stdio bridge, TUIs, bots | **Retired as a daemon selector** ([#6288](https://github.com/bobmatnyc/trusty-tools/issues/6288)). Every client reaches the daemon over its unix socket (`TRUSTY_MPM_SOCKET`). A loopback value (`127.0.0.1`, `localhost`, `::1`) is ignored with one stderr notice; a value naming another host is refused before the command runs (`tm hook` prints the refusal and runs with no daemon). No client reads the console gateway, the `daemon.lock` address or `127.0.0.1:7880` any more. |
 | `TRUSTY_MPM_SOCKET` | every trusty-mpm client | The daemon socket every client dials, overriding `<data dir>/trusty-mpm.sock` (`trusty_common::daemon_socket_path`). Under `TRUSTY_SANDBOX=1` with no `TRUSTY_DATA_DIR_OVERRIDE`, a client refuses to resolve the host's socket unless this is set (#9556). An absent or unreachable socket is an error naming this path; nothing falls back to TCP (#6288). |
 
+## trusty-events — event bus
+
+| Variable | Required by | Purpose |
+|---|---|---|
+| `TRUSTY_EVENTS_SOCKET` | every caller of `trusty_common::control_bus::events_socket_path` / `events_dial_socket_path`: the `trusty-events` daemon's default bind path, `trusty-console`'s bus subscriber and status row, `trusty-assistants`' service directory ([#12453](https://github.com/bobmatnyc/trusty-tools/issues/12453)) | Absolute path of the event bus's Unix socket, used byte for byte in place of `<data dir>/trusty-events/trusty-events.sock`, so a process with its own data directory (the assistants console) still reaches the real bus. Resolving it creates nothing, and the dial's trust checks still apply: a symlink, a directory not at `0700` or a socket not at `0600` is refused. A bad value is an error naming the variable, never a fall-back to the default path: set but empty or blank, leading or trailing whitespace, a relative path, a value ending in `/`, an existing directory, or a value that is not valid Unicode. Unlike `TRUSTY_SEARCH_SOCKET`, an empty value is an error, not "unset". |
+
 ## Per-repo gh identity
 
 An owner binds a per-repo `gh` identity in tm config. An agent never constructs, fetches or switches a token itself; a blocked agent reports the block to the PM ([BASE-AGENT](../../content/agents/BASE-AGENT.md) credential rule; rule history #8557, #8371, #8133). The identity comes from the ProjectRegistry pin or the `[accounts]` org map in `~/.trusty-mpm/config.toml`, never from the agent.
