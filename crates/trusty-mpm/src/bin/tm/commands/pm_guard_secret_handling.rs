@@ -319,9 +319,11 @@ fn after_plain_assignments(command: &str) -> (&str, Vec<(&str, String)>) {
 /// or more `NAME=value` words, optionally behind `export`, `declare` or
 /// `typeset` with no option; `None` otherwise (#12361).
 ///
-/// What: a value is literal path bytes, or one `mktemp` substitution, whose
-/// value is the path it creates ([`mktemp_value`]). Words split at blanks
-/// outside `$(…)`, backticks and double quotes ([`assignment_words`]).
+/// What: a value is literal path bytes, the same bytes inside one `"…"` or
+/// `'…'` span (resolved as the unquoted value), or one `mktemp`
+/// substitution, whose value is the path it creates ([`mktemp_value`]). Any
+/// other single-quoted value answers `None`. Words split as
+/// [`assignment_words`] splits them.
 fn plain_assignments(statement: &str) -> Option<Vec<(&str, String, bool)>> {
     // #12361 critic: bash splits words on blanks only; U+00A0, `\v` or `\f`
     // joins what `split_whitespace` would cut into two assignments.
@@ -345,11 +347,16 @@ fn plain_assignments(statement: &str) -> Option<Vec<(&str, String, bool)>> {
         if !is_shell_name(name) {
             return None;
         }
-        let literal = value
+        // #12361: quoted literal value resolves as the unquoted value.
+        let unquoted = quoted_inner(value).unwrap_or(value);
+        let literal = unquoted
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "/._-:+@,%".contains(c));
         if literal {
-            triples.push((name, value.to_owned(), false));
+            triples.push((name, unquoted.to_owned(), false));
+        } else if value.contains('\'') {
+            // A single quote outside the literal form keeps the no-grant path.
+            return None;
         } else {
             triples.push((name, mktemp_value(value)?, true));
         }
@@ -357,14 +364,39 @@ fn plain_assignments(statement: &str) -> Option<Vec<(&str, String, bool)>> {
     (!triples.is_empty()).then_some(triples)
 }
 
-/// `statement` split at blanks outside `$(…)`, backticks and double quotes;
-/// `None` for a single quote, a backslash, or a span left open (#12361).
+/// The bytes inside `value` when it is one `"…"` or `'…'` span holding no
+/// other quote; `None` otherwise (#12361).
+fn quoted_inner(value: &str) -> Option<&str> {
+    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let inner = value.strip_prefix(quote)?.strip_suffix(quote)?;
+    (!inner.contains(['"', '\''])).then_some(inner)
+}
+
+/// `statement` split into words at blanks, the way bash splits an assignment
+/// statement, or `None` when the guard cannot split it as bash would (#12361).
+///
+/// Why: [`plain_assignments`] grants on the values these words carry, so a
+/// blank inside a quote or a substitution must not cut one word into two
+/// assignments (`S="/tmp/x .env"`), and a form the splitter does not model
+/// must stop the grant rather than guess.
+/// What: splits at a space or tab outside `$(…)`, backticks, double quotes
+/// and single quotes. A single quote opens a span only at the top level; a
+/// single quote inside double quotes, a substitution or backticks answers
+/// `None`, as do a backslash anywhere and a span left open.
+/// Test: `guard_12361_an_assigned_variable_dest_quoted_body_is_data`,
+/// `guard_12361_parser_no_grant_arms_are_refused`,
+/// `guard_12361_json_body_verdict_equals_plain_body_verdict`.
 fn assignment_words(statement: &str) -> Option<Vec<&str>> {
     let (mut words, mut start) = (Vec::new(), 0);
-    let (mut depth, mut tick, mut dquote) = (0usize, false, false);
+    let (mut depth, mut tick, mut dquote, mut squote) = (0usize, false, false, false);
     let mut chars = statement.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
+        if squote {
+            squote = c != '\'';
+            continue;
+        }
         match c {
+            '\'' if depth == 0 && !tick && !dquote => squote = true,
             '\'' | '\\' => return None,
             '"' => dquote = !dquote,
             '`' => tick = !tick,
@@ -383,7 +415,7 @@ fn assignment_words(statement: &str) -> Option<Vec<&str>> {
             _ => {}
         }
     }
-    if depth > 0 || tick || dquote {
+    if depth > 0 || tick || dquote || squote {
         return None;
     }
     if statement.len() > start {
@@ -393,8 +425,19 @@ fn assignment_words(statement: &str) -> Option<Vec<&str>> {
 }
 
 /// `command` with a `<<\WORD` or `<<-\WORD` delimiter on its first line
-/// spelled `<<'WORD'` or `<<-'WORD'`: bash quotes the body either way
-/// (#12361). Any other spelling is returned as it is.
+/// spelled `<<'WORD'` or `<<-'WORD'`, or `command` unchanged (#12361).
+///
+/// Why: bash quotes the body for `<<\EOF` exactly as for `<<'EOF'`, but the
+/// #9150 delimiter allowlist behind [`lone_inert_heredoc`] reads only the
+/// quoted-word spellings, so a `<<\EOF` body was scanned as argv.
+/// What: rewrites the first `<<` (after an optional `-`) followed by `\` and a
+/// word of `[A-Za-z0-9_.-]` that ends the line or is followed by a blank. A
+/// word with trailing text (`<<\EOF;`, `<<\EOF'x'`), a backslash inside the
+/// word (`<<E\OF`) or an empty word is returned unchanged, so the caller's
+/// checks see the original text and grant nothing new. The rewrite feeds the
+/// grant check only; every other rule judges the original command.
+/// Test: `guard_12361_a_quoted_body_never_changes_the_verdict_class`,
+/// `guard_12361_parser_no_grant_arms_are_refused`.
 fn backslash_delimiter_quoted(command: &str) -> Cow<'_, str> {
     let line = command.lines().next().unwrap_or_default();
     let Some(op) = line.find("<<") else {
