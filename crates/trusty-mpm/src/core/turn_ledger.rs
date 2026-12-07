@@ -273,25 +273,89 @@ fn write_record(root: &Path, kind: &str, key: &str, text: &str) -> std::io::Resu
     Ok(())
 }
 
+/// How a turn state is stored; a parameter so a test can make the write fail.
+type WriteState = fn(&Path, &str, &TurnState) -> std::io::Result<()>;
+
+/// Where [`retire_turn_state`] keeps a state: `<state path>.spent`.
+fn spent_state_path(root: &Path, session_id: &str) -> Option<PathBuf> {
+    session_record_path_in(root, KIND_TURN_STATE, session_id).map(|p| p.with_extension("spent"))
+}
+
+/// A retired state; it numbers the next prompt and labels agent rows, never a PM row.
+fn read_spent_turn_state(root: &Path, session_id: &str) -> Option<TurnState> {
+    let text = std::fs::read_to_string(spent_state_path(root, session_id)?).ok()?;
+    serde_json::from_str(text.trim()).ok()
+}
+
+/// Take the session's state out of `Stop`'s reach after a failed state write.
+///
+/// Why: a state that could not be updated lets the next `Stop` record its turn
+/// a second time (#12897 review MEDIUM).
+/// What: renames the state to [`spent_state_path`], which keeps its number for
+/// the next prompt and writes no data; if the rename fails, removes the state,
+/// which works on a full disk but lets the numbering restart. Best effort.
+/// Test: `an_interrupted_turn_is_not_recorded_again_after_a_failed_prompt_write`,
+/// `a_failed_stop_mark_never_records_the_turn_twice`.
+fn retire_turn_state(root: &Path, session_id: &str) {
+    let (Some(path), Some(spent)) = (
+        session_record_path_in(root, KIND_TURN_STATE, session_id),
+        spent_state_path(root, session_id),
+    ) else {
+        return;
+    };
+    crate::core::home_write_fence::check(&spent); // #8545
+    if let Err(rename) = std::fs::rename(&path, &spent)
+        && let Err(remove) = std::fs::remove_file(&path)
+        && remove.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%rename, %remove, "#12897: turn state not retired");
+    }
+}
+
 /// Start the session's next PM turn at `UserPromptSubmit`.
 ///
-/// What: turn `n + 1` after a stored turn `n`, else `1`; stores the
-/// transcript `offset` and `task` with it.
-/// Test: `two_prompts_number_n_and_n_plus_one_and_a_new_session_starts_at_one`.
+/// What: turn `n + 1` after a stored (or retired) turn `n`, else `1`; stores
+/// the transcript `offset` and `task` with it. When the write fails and the
+/// stored turn was never stopped (an interrupted turn), the stored state is
+/// retired, so the next `Stop` writes no row rather than a second row for it.
+/// Test: `two_prompts_number_n_and_n_plus_one_and_a_new_session_starts_at_one`,
+/// `an_interrupted_turn_is_not_recorded_again_after_a_failed_prompt_write`.
 pub fn begin_turn(
     root: &Path,
     session_id: &str,
     offset: u64,
     task: Option<String>,
 ) -> std::io::Result<TurnState> {
-    let turn = read_turn_state(root, session_id).map_or(1, |s| s.turn.saturating_add(1));
+    begin_turn_with(root, session_id, offset, task, write_turn_state)
+}
+
+/// [`begin_turn`] with the state writer as a parameter.
+fn begin_turn_with(
+    root: &Path,
+    session_id: &str,
+    offset: u64,
+    task: Option<String>,
+    write: WriteState,
+) -> std::io::Result<TurnState> {
+    let previous = read_turn_state(root, session_id);
+    let turn = previous
+        .as_ref()
+        .map(|s| s.turn)
+        .or_else(|| read_spent_turn_state(root, session_id).map(|s| s.turn))
+        .map_or(1, |n| n.saturating_add(1));
     let state = TurnState {
         turn,
         offset,
         task,
         stopped: false,
     };
-    write_turn_state(root, session_id, &state)?;
+    if let Err(e) = write(root, session_id, &state) {
+        // #12897: an unstopped turn n must not be recorded again at the next Stop.
+        if previous.is_some_and(|s| !s.stopped) {
+            retire_turn_state(root, session_id);
+        }
+        return Err(e);
+    }
     Ok(state)
 }
 
@@ -313,14 +377,33 @@ pub fn prompt_offset(config_dir: Option<&Path>, transcript_path: Option<&str>) -
 /// module doc). An unstopped state gives its turn and task; a state `Stop`
 /// already consumed gives turn `0` with [`ERROR_NO_TURN_STATE`], folding only
 /// what followed the previous fold. The state is then marked stopped at the
-/// fold's end (best effort).
+/// fold's end; when that write fails the state is retired, so a second `Stop`
+/// writes no row.
 /// Test: `a_pm_turn_with_three_tool_calls_writes_one_row_summed_per_message`,
-/// `a_failed_state_write_never_reuses_the_previous_number`.
+/// `a_failed_state_write_never_reuses_the_previous_number`,
+/// `a_failed_stop_mark_never_records_the_turn_twice`.
 pub fn record_pm_stop(
     root: &Path,
     config_dir: Option<&Path>,
     session_id: &str,
     transcript_path: Option<&str>,
+) -> Option<TurnOutcome> {
+    record_pm_stop_with(
+        root,
+        config_dir,
+        session_id,
+        transcript_path,
+        write_turn_state,
+    )
+}
+
+/// [`record_pm_stop`] with the state writer as a parameter.
+fn record_pm_stop_with(
+    root: &Path,
+    config_dir: Option<&Path>,
+    session_id: &str,
+    transcript_path: Option<&str>,
+    write: WriteState,
 ) -> Option<TurnOutcome> {
     let state = read_turn_state(root, session_id)?;
     let mut record = TurnRecord::new(session_id, 0, TurnKind::Pm);
@@ -338,8 +421,10 @@ pub fn record_pm_stop(
         stopped: true,
         ..state
     };
-    if let Err(e) = write_turn_state(root, session_id, &stopped) {
+    if let Err(e) = write(root, session_id, &stopped) {
         tracing::warn!(error = %e, "#12897: turn state not marked stopped");
+        // #12897: a state still readable as unstopped would repeat this turn.
+        retire_turn_state(root, session_id);
     }
     Some(store(root, record))
 }
@@ -349,7 +434,8 @@ pub fn record_pm_stop(
 /// Why: an agent continued after a stop (`SendMessage`, or a stop another hook
 /// blocked) stops again on the same transcript; folding from byte 0 each time
 /// counted every earlier run again.
-/// What: `None` when the parent session has no [`TurnState`]. The row's turn
+/// What: `None` when the parent session has no [`TurnState`], stored or
+/// retired. The row's turn
 /// is the PM turn current at this stop, not necessarily the dispatching turn.
 /// `task` is the binding the stop event carries. The fold starts where this
 /// agent's previous written row ended ([`KIND_AGENT_FOLD`]), else at 0; an
@@ -367,7 +453,9 @@ pub fn record_agent_stop(
     task: Option<&str>,
     agent_transcript_path: Option<&str>,
 ) -> Option<TurnOutcome> {
-    let state = read_turn_state(root, session_id)?;
+    // #12897: a retired state still names the PM turn an agent stopped in.
+    let state =
+        read_turn_state(root, session_id).or_else(|| read_spent_turn_state(root, session_id))?;
     let mut record = TurnRecord::new(session_id, state.turn, TurnKind::Agent);
     record.agent_id = agent_id.map(str::to_string);
     record.task = task.map(str::to_string);

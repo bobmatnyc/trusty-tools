@@ -314,6 +314,112 @@ fn two_prompts_number_n_and_n_plus_one_and_a_new_session_starts_at_one() {
     assert_eq!(prompt_offset(None, Some("/nowhere/s1.jsonl")), 0);
 }
 
+/// A state writer that always fails, as a full disk would.
+fn failing_write(_: &Path, _: &str, _: &TurnState) -> std::io::Result<()> {
+    Err(std::io::Error::other("injected state write failure"))
+}
+
+/// Review MEDIUM case 1: turn 1 is interrupted (no `Stop`), the prompt for
+/// turn 2 fails to store its state, then `Stop` fires: no second turn-1 row.
+#[test]
+fn an_interrupted_turn_is_not_recorded_again_after_a_failed_prompt_write() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, transcript) = config_with_transcript();
+    let raw = transcript.to_str().expect("utf-8");
+    let offset = prompt_offset(Some(cfg.path()), Some(raw));
+    assert_eq!(
+        begin_turn(root.path(), "s1", offset, None)
+            .expect("t1")
+            .turn,
+        1
+    );
+    let interrupted = assistant("m-1", "tool_use", 1, 4);
+    append(&transcript, &[PROMPT, interrupted.as_str()]);
+    let offset = prompt_offset(Some(cfg.path()), Some(raw));
+    assert!(begin_turn_with(root.path(), "s1", offset, None, failing_write).is_err());
+    let fin = assistant("m-2", "end_turn", 1, 6);
+    append(&transcript, &[PROMPT, fin.as_str()]);
+    assert!(
+        record_pm_stop(root.path(), Some(cfg.path()), "s1", Some(raw)).is_none(),
+        "no second row for turn 1"
+    );
+    assert!(list_turns(root.path(), None, 0).rows.is_empty());
+    let next = begin_turn(root.path(), "s1", 0, None).expect("next prompt");
+    assert_eq!(next.turn, 2, "numbering continues; no row ever carried 2");
+}
+
+/// Review MEDIUM case 2: the write marking turn 1 stopped fails, then a second
+/// `Stop` fires: still one row for turn 1, and the next prompt is turn 2.
+#[test]
+fn a_failed_stop_mark_never_records_the_turn_twice() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, transcript) = config_with_transcript();
+    let raw = transcript.to_str().expect("utf-8");
+    begin_turn(root.path(), "s1", 0, None).expect("t1");
+    let fin = assistant("m-1", "end_turn", 1, 4);
+    append(&transcript, &[PROMPT, fin.as_str()]);
+    let first = record_pm_stop_with(
+        root.path(),
+        Some(cfg.path()),
+        "s1",
+        Some(raw),
+        failing_write,
+    )
+    .expect("a row");
+    assert!(first.written(), "{first:?}");
+    assert_eq!(first.record.turn, 1);
+    assert!(
+        record_pm_stop(root.path(), Some(cfg.path()), "s1", Some(raw)).is_none(),
+        "the second Stop writes no row"
+    );
+    assert_eq!(list_turns(root.path(), None, 0).rows.len(), 1);
+    let next = begin_turn(root.path(), "s1", 0, None).expect("next prompt");
+    assert_eq!(next.turn, 2);
+}
+
+/// An unreadable transcript (a directory at the path) still writes a row, with
+/// zero tokens and the unreadable marker.
+#[test]
+fn an_unreadable_transcript_writes_a_zero_token_row_marked_unreadable() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, _) = config_with_transcript();
+    let dir = cfg.path().join("projects").join("p").join("s1-dir.jsonl");
+    std::fs::create_dir_all(&dir).expect("a directory at the path");
+    let raw = dir.to_str().expect("utf-8");
+    begin_turn(root.path(), "s1", 0, None).expect("begin");
+    let outcome = record_pm_stop(root.path(), Some(cfg.path()), "s1", Some(raw)).expect("row");
+    assert!(outcome.written(), "{outcome:?}");
+    assert_eq!(outcome.record.tokens, TurnTokens::default());
+    assert_eq!(
+        outcome.record.error.as_deref(),
+        Some(ERROR_TRANSCRIPT_UNREADABLE)
+    );
+}
+
+/// A malformed transcript line is skipped and the rest of the fold counts.
+#[test]
+fn a_malformed_transcript_line_is_skipped_and_the_rest_counts() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, transcript) = config_with_transcript();
+    let (a1, fin) = (
+        assistant("m-1", "tool_use", 1, 4),
+        assistant("m-2", "end_turn", 1, 6),
+    );
+    let broken = r#"{"type":"assistant","message":{"id":"m-x","usage":{"output_tokens":"#;
+    let outcome = pm_turn(
+        root.path(),
+        cfg.path(),
+        &transcript,
+        &[PROMPT, a1.as_str(), broken, "not json", fin.as_str()],
+    );
+    assert!(outcome.written(), "{outcome:?}");
+    assert_eq!(
+        outcome.record.tokens.output_tokens, 10,
+        "4 + 6, broken line skipped"
+    );
+    assert!(outcome.record.error.is_none() && !outcome.record.incomplete);
+}
+
 /// Criterion 8: a failed state write is reported, and the Stop after it
 /// records turn 0 with an error rather than the previous number.
 #[test]
@@ -328,11 +434,8 @@ fn a_failed_state_write_never_reuses_the_previous_number() {
         &[PROMPT, fin.as_str()],
     );
     assert_eq!(first.record.turn, 1);
-    // The write arm: a blocked state directory fails loudly.
-    let blocked = tempfile::tempdir().expect("blocked root");
-    std::fs::create_dir_all(blocked.path().join("usage")).expect("mkdir");
-    std::fs::write(blocked.path().join("usage").join(KIND_TURN_STATE), "x").expect("blocker");
-    assert!(begin_turn(blocked.path(), "s1", 0, None).is_err());
+    // The write arm, on the root under test: the prompt's write fails loudly.
+    assert!(begin_turn_with(root.path(), "s1", 0, None, failing_write).is_err());
     // What a failed write leaves: the consumed state of turn 1.
     let fin2 = assistant("m-2", "end_turn", 1, 6);
     append(&transcript, &[PROMPT, fin2.as_str()]);
