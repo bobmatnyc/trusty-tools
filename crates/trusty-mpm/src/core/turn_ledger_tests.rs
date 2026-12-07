@@ -48,7 +48,7 @@ fn append(path: &Path, lines: &[&str]) {
 fn pm_turn(root: &Path, cfg: &Path, transcript: &Path, lines: &[&str]) -> TurnOutcome {
     let raw = transcript.to_str().expect("utf-8 path");
     let offset = prompt_offset(Some(cfg), Some(raw));
-    begin_turn(root, "s1", offset, Some("rv-T1w@1207".into())).expect("begin turn");
+    begin_turn(root, "s1", offset, Some("zz-T00@0101".into())).expect("begin turn");
     append(transcript, lines);
     record_pm_stop(root, Some(cfg), "s1", Some(raw)).expect("a PM row")
 }
@@ -97,7 +97,7 @@ fn a_pm_turn_with_three_tool_calls_writes_one_row_summed_per_message() {
     assert_eq!(row.tokens.cache_read_input_tokens, 40);
     assert_eq!(row.turn, 1);
     assert_eq!(row.kind, TurnKind::Pm);
-    assert_eq!(row.task.as_deref(), Some("rv-T1w@1207"));
+    assert_eq!(row.task.as_deref(), Some("zz-T00@0101"));
     assert!(!row.incomplete && !row.truncated && row.error.is_none());
 }
 
@@ -302,7 +302,7 @@ fn a_record_round_trips_through_the_reader_with_a_null_task() {
     pm.incomplete = true;
     let mut agent = TurnRecord::new("s1", 4, TurnKind::Agent);
     agent.agent_id = Some("a1".into());
-    agent.task = Some("rv-T1w@1207".into());
+    agent.task = Some("zz-T00@0101".into());
     agent.error = Some(ERROR_TRANSCRIPT_UNREADABLE.into());
     let dir = turns_dir_in(root.path());
     for row in [&pm, &agent] {
@@ -368,6 +368,6 @@ fn a_turn_larger_than_the_cap_is_marked_truncated() {
 
 #[test]
 fn a_stamp_yields_its_task_id() {
-    assert_eq!(task_from_stamp("Task: rv-T1w@1207"), "rv-T1w@1207");
-    assert_eq!(task_from_stamp("rv-T1w"), "rv-T1w");
+    assert_eq!(task_from_stamp("Task: zz-T00@0101"), "zz-T00@0101");
+    assert_eq!(task_from_stamp("zz-T00"), "zz-T00");
 }

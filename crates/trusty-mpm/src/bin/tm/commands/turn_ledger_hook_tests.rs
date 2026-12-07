@@ -36,10 +36,10 @@ fn agent_transcript() -> (tempfile::TempDir, std::path::PathBuf) {
 fn a_prompt_stores_turn_offset_and_task() {
     let root = tempfile::tempdir().expect("root");
     let payload = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1"});
-    let state = on_prompt_in(root.path(), None, &payload, Some("Task: rv-T1w@1207")).expect("ok");
+    let state = on_prompt_in(root.path(), None, &payload, Some("Task: zz-T00@0101")).expect("ok");
     assert_eq!(state.turn, 1);
     assert_eq!(state.offset, 0);
-    assert_eq!(state.task.as_deref(), Some("rv-T1w@1207"));
+    assert_eq!(state.task.as_deref(), Some("zz-T00@0101"));
     let state = on_prompt_in(root.path(), None, &payload, None).expect("ok");
     assert_eq!(
         (state.turn, state.task),
@@ -90,7 +90,7 @@ fn a_blocked_subagent_stop_writes_no_row_and_the_next_writes_one() {
     );
     assert!(blocked.is_none());
     assert!(list_turns(root.path(), None, 0).rows.is_empty());
-    let task = Some("rv-T1w@1207");
+    let task = Some("zz-T00@0101");
     let outcome = agent_stop_in(
         root.path(),
         Some(cfg.path()),
