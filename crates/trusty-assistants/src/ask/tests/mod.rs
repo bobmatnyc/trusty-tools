@@ -13,6 +13,8 @@ mod catch_up_retrieval_tests;
 // #12831: a cited file must exist.
 mod cited_sources_tests;
 mod config_tests;
+// #12881: a coverage total must be stated by a source read in the ask.
+mod coverage_totals_tests;
 // #12453 M39: an instance-scoped connector (`trusty-things`).
 mod connector_scope_tests;
 mod engine_tests;
@@ -36,6 +38,8 @@ mod request_usage_tests;
 mod slack_read_tests;
 // #12841: a request built on a named document searches the OKG first.
 mod source_lookup_tests;
+// #12860: a source label must name a known source.
+mod source_labels_tests;
 // #12453 M23: origin-labelled threads.
 mod thread_tests;
 mod tools_tests;
