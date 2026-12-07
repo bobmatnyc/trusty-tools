@@ -120,7 +120,8 @@ pub fn reserved_ids(paths: &Paths) -> HashSet<String> {
 }
 
 /// Python `a == b` for JSON: dicts compare as maps, `1 == 1.0 == True`.
-fn py_eq(a: &Json, b: &Json) -> bool {
+// #12301: shared with the fleet-poll-ledger port's changed-state check.
+pub(crate) fn py_eq(a: &Json, b: &Json) -> bool {
     let num = |v: &Json| match v {
         Json::Int(n) => Some(*n as f64),
         Json::Float(f) => Some(*f),
