@@ -144,7 +144,9 @@ pub(super) async fn ready(home: &AssistantHome, llm: &Arc<Scripted>, toml: &Path
             .with_account_binding(super::bound_to("personal-test"));
         let root = engine.project_root().expect("project root");
         let set = engine.mcp_tools(&root).await.expect("MCP scope");
-        if tool_names(&build_registry(home, &set).registry).contains(&LIST_TASKS.to_string()) {
+        if tool_names(&build_registry(home, &set, "ta-ask:test").registry)
+            .contains(&LIST_TASKS.to_string())
+        {
             return engine;
         }
         shared.reset();

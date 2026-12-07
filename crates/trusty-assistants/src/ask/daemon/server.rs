@@ -19,8 +19,8 @@ use tokio::sync::{Mutex, Notify, watch};
 use trusty_common::uds::{UdsSecurityError, bind_singleton_hardened, peer_uid};
 
 use super::{
-    AskDaemonError, AskReply, AskRequest, MAX_LINE_BYTES, MIN_PROTOCOL_VERSION, OwnedSocketPath,
-    ReplyErrorKind, ReplyOutcome, THREAD_PROTOCOL_VERSION,
+    AskDaemonError, AskReply, AskRequest, FILES_PROTOCOL_VERSION, MAX_LINE_BYTES,
+    MIN_PROTOCOL_VERSION, OwnedSocketPath, ReplyErrorKind, ReplyOutcome,
 };
 use crate::ask::{AskEngine, AskError, SharedMcp};
 
@@ -424,7 +424,7 @@ async fn handle(stream: UnixStream, shared: &Shared) {
         Ok(request) => request,
         Err((kind, message)) => {
             let outcome = ReplyOutcome::Error { kind, message };
-            write_reply(&mut write, THREAD_PROTOCOL_VERSION, outcome).await;
+            write_reply(&mut write, FILES_PROTOCOL_VERSION, outcome, Vec::new()).await;
             return;
         }
     };
@@ -461,20 +461,21 @@ async fn handle(stream: UnixStream, shared: &Shared) {
         shared.count(|c| c.abandoned += 1);
         return;
     };
-    let outcome = match result {
-        Ok(answer) => {
+    let (outcome, files) = match result {
+        Ok((answer, files)) => {
             shared.count(|c| c.answered += 1);
-            ReplyOutcome::Answer { answer }
+            (ReplyOutcome::Answer { answer }, files)
         }
         Err(e) => {
             shared.count(|c| c.failed += 1);
-            ReplyOutcome::Error {
+            let outcome = ReplyOutcome::Error {
                 kind: ReplyErrorKind::Ask,
                 message: e.to_string(),
-            }
+            };
+            (outcome, Vec::new())
         }
     };
-    write_reply(&mut write, protocol, outcome).await;
+    write_reply(&mut write, protocol, outcome, files).await;
 }
 
 /// The request in `line`, or the reply-error to send instead.
@@ -488,15 +489,16 @@ fn parse_request(line: &str) -> Result<AskRequest, (ReplyErrorKind, String)> {
     let value: serde_json::Value =
         serde_json::from_str(line).map_err(|e| bad(format!("not JSON: {e}")))?;
     let theirs = value.get("protocol").and_then(serde_json::Value::as_u64);
-    // #12453: version 1 (no kind), 2 (kind) and 3 (thread, M23) are accepted.
-    let spoken = u64::from(MIN_PROTOCOL_VERSION)..=u64::from(THREAD_PROTOCOL_VERSION);
+    // #12453: version 1 (no kind), 2 (kind) and 3 (thread, M23) are accepted;
+    // #12832 Dc4: 4 (files_session) too.
+    let spoken = u64::from(MIN_PROTOCOL_VERSION)..=u64::from(FILES_PROTOCOL_VERSION);
     if !theirs.is_some_and(|v| spoken.contains(&v)) {
         let theirs = theirs.map_or_else(|| "none".to_string(), |v| v.to_string());
         return Err((
             ReplyErrorKind::ProtocolMismatch,
             format!(
                 "the client speaks protocol {theirs}, this daemon speaks \
-                 {MIN_PROTOCOL_VERSION} to {THREAD_PROTOCOL_VERSION}"
+                 {MIN_PROTOCOL_VERSION} to {FILES_PROTOCOL_VERSION}"
             ),
         ));
     }
@@ -511,7 +513,7 @@ async fn run_ask(
     request: AskRequest,
     cancel: Arc<AtomicBool>,
     began: &AtomicBool,
-) -> Result<String, AskError> {
+) -> Result<(String, Vec<String>), AskError> {
     let _turn = shared.ask_lock.lock().await;
     began.store(true, Ordering::SeqCst);
     // A client that left while queued never reaches the model.
@@ -526,13 +528,15 @@ async fn run_ask(
         .with_request_usage_log(request.usage_log)
         .with_kind(request.kind.unwrap_or_default())
         .with_thread(request.thread)
+        // #12832 Dc4: the UI thread's own file store, validated at the parse.
+        .with_files_session(request.files_session)
         .with_thread_key(request.thread_key)
         // #12453: the request's origin decides whether its turn is the owner's.
         .with_origin(request.origin)
         // #12945: display only; `about_me` prints it, no gate reads it.
         .with_client_surface(request.client_surface)
         .under_ask_lock();
-    engine.ask_with_cancel(&request.question, cancel).await
+    engine.ask_with_files(&request.question, cancel).await
 }
 
 /// Resolve when the client closes its end, or when the daemon stops.
@@ -558,12 +562,19 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
     let _ = stop.wait_for(|stopping| *stopping).await;
 }
 
-/// Write `outcome` as this daemon's reply; a client already gone is not an error.
-async fn write_reply(write: &mut OwnedWriteHalf, protocol: u32, outcome: ReplyOutcome) {
+/// Write `outcome` and the ask's saved `files` as this daemon's reply; a
+/// client already gone is not an error.
+async fn write_reply(
+    write: &mut OwnedWriteHalf,
+    protocol: u32,
+    outcome: ReplyOutcome,
+    files: Vec<String>,
+) {
     let reply = AskReply {
         protocol,
         daemon_pid: std::process::id(),
         outcome,
+        files,
     };
     let mut line = match serde_json::to_string(&reply) {
         Ok(line) => line,

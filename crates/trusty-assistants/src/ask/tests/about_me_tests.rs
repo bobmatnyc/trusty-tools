@@ -103,7 +103,7 @@ async fn about_me_is_registered_and_lists_the_registry() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let set = McpToolSet::load_at(&empty_servers(&tmp), home.path()).await;
-    let registry = build_registry(&home, &set).registry;
+    let registry = build_registry(&home, &set, "ta-ask:test").registry;
     let names = tool_names(&registry);
     assert!(names.contains(&ABOUT_ME_TOOL_NAME.to_string()), "{names:?}");
 
@@ -352,7 +352,7 @@ async fn no_secret_path_or_other_instance_reaches_the_output() {
         .expect("ensure");
     std::fs::write(home.config_path(), "[memory]\nfan_out = [\"home-b\"]\n").unwrap();
     let set = McpToolSet::load_at(&empty_servers(&tmp), home.path()).await;
-    let registry = build_registry(&home, &set).registry;
+    let registry = build_registry(&home, &set, "ta-ask:test").registry;
     let built = registry.dispatch(ABOUT_ME_TOOL_NAME, json!({})).await;
     // Process env is never set here (#12945): the fake key goes through the seam.
     let tool = AboutMe::new(&home, AboutTurn::default(), &registry, None, |_| {

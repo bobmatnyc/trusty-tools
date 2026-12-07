@@ -167,8 +167,15 @@ impl ToolExecutor for LoggedTool {
 /// is warned about and left out.
 /// Test: `super::tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`.
 pub fn logged(registry: ToolRegistry) -> (ToolRegistry, ToolCalls) {
-    let inner = Arc::new(registry);
     let calls = ToolCalls::default();
+    (logged_into(registry, calls.clone()), calls)
+}
+
+/// [`logged`] recording into `calls`, a record a tool of the turn already
+/// holds (#12832 crit 7: `save_markdown` checks what this ask read).
+/// Test: `super::tests::save_markdown_tests::inline_content_for_a_known_document_is_refused`.
+pub fn logged_into(registry: ToolRegistry, calls: ToolCalls) -> ToolRegistry {
+    let inner = Arc::new(registry);
     let mut out = ToolRegistry::new();
     for schema in inner.schemas() {
         let Some(name) = schema["function"]["name"].as_str().map(str::to_string) else {
@@ -183,7 +190,7 @@ pub fn logged(registry: ToolRegistry) -> (ToolRegistry, ToolCalls) {
             calls: calls.clone(),
         }));
     }
-    (out, calls)
+    out
 }
 
 /// Whether `name` is a [`LIVE_TOOLS`] connector tool.

@@ -30,7 +30,7 @@ use super::ask::{AskFailure, AskLimits, ask_socket_with_surface};
 use super::routes::{
     blocking, error, instances_or_500, list_handler, turns_handler, unknown_instance,
 };
-use super::{AGENTS_APP_NAME, InstanceId, ReplyErrorKind, plans, socket_path_in};
+use super::{AGENTS_APP_NAME, FilesSession, InstanceId, ReplyErrorKind, plans, socket_path_in};
 use crate::routes::origin_guard::WriteOrigins;
 use crate::server::AppState;
 use crate::tailnet_peer::AdmittedBy;
@@ -177,6 +177,9 @@ async fn require_same_origin(
 #[serde(deny_unknown_fields)]
 struct AskBody {
     question: String,
+    /// #12832 Dc4: the chat thread whose file store the ask saves into.
+    #[serde(default)]
+    thread_id: Option<String>,
     /// #12453: the window-thread key, forwarded to the daemon; absent is the
     /// instance's one plain-ask thread.
     #[serde(default)]
@@ -227,16 +230,18 @@ struct AskLog {
 
 /// `POST /api/console/assistants/{id}/ask` — one question to a running instance.
 ///
-/// What: `{"question":"…", "thread_key"?:"…", "client_surface"?:"…"}` in;
-/// `200 {"instance","answer"}` out. `thread_key` (#12453) names the window
+/// What: `{"question":"…", "thread_id"?:"thr_…", "thread_key"?:"…",
+/// "client_surface"?:"…"}` in; `200 {"instance","answer","files"}` out,
+/// `files` naming what the ask saved into that thread's store (#12832 Dc4).
+/// `thread_key` (#12453) names the window
 /// thread; it is forwarded to the daemon. `client_surface` (#12945) is
 /// display-only metadata: an oversized or non-token value is refused with
 /// `400` `bad_client_surface` before any dial, never normalised or forwarded.
 /// Refusals, in
 /// order: `400` invalid id (before any filesystem or socket access); `413`
 /// body over [`MAX_ASK_BODY_BYTES`] or question over [`MAX_QUESTION_BYTES`];
-/// `400` malformed body, blank question, bad `thread_key` or bad
-/// `client_surface`; `404` an id `ta list` does not
+/// `400` malformed body, blank question, a `thread_id` that is not a thread
+/// id, bad `thread_key` or bad `client_surface` (before any dial); `404` an id `ta list` does not
 /// name, with `available`; `503` with a `ta ask-daemon` hint when no daemon serves
 /// the socket (the console never starts one); `504` on a connect or ask
 /// timeout; `502` with a `kind` for a daemon error or a bad reply; `500` when
@@ -315,7 +320,7 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
         )
             .into_response();
     };
-    let parsed = match parse_question(body) {
+    let (parsed, files_session) = match parse_question(body) {
         Ok(parsed) => parsed,
         Err((status, outcome, message)) => {
             log.outcome = outcome;
@@ -364,14 +369,17 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
     let pending = ask_socket_with_surface(
         &socket,
         &parsed.question,
+        files_session.as_ref(),
         parsed.thread_key.as_deref(),
         parsed.client_surface.as_deref(),
         limits,
     );
     match pending.await {
-        Ok(answer) => {
+        Ok(answered) => {
             log.outcome = "answer";
-            Json(json!({ "instance": id, "answer": answer })).into_response()
+            let body =
+                json!({ "instance": id, "answer": answered.answer, "files": answered.files });
+            Json(body).into_response()
         }
         Err(failure) => {
             let (status, outcome, body) = failure_response(&id, &failure);
@@ -416,17 +424,20 @@ async fn read_body(body: Body) -> Result<Bytes, Refusal> {
         })
 }
 
-/// The checked body, or why it is refused.
+/// The checked body and its files session, or why it is refused.
 /// Test: `ask_with_an_oversize_question_is_413`, `ask_with_a_blank_question_is_400`,
+/// `ask_with_a_bad_thread_id_is_400_before_the_daemon`,
 /// `ask_with_a_bad_thread_key_is_400`,
 /// `ask_with_a_bad_client_surface_is_400_and_never_dials` (`tests/assistants_ask.rs`).
-fn parse_question(body: Result<Bytes, Refusal>) -> Result<AskBody, Refusal> {
+fn parse_question(
+    body: Result<Bytes, Refusal>,
+) -> Result<(AskBody, Option<FilesSession>), Refusal> {
     let bytes = body?;
     let parsed: AskBody = serde_json::from_slice(&bytes).map_err(|e| {
         (
             StatusCode::BAD_REQUEST,
             "bad_body",
-            format!("the body must be {{\"question\": \"…\"}}: {e}"),
+            format!("the body must be {{\"question\": \"…\", \"thread_id\"?: \"thr_…\"}}: {e}"),
         )
     })?;
     if parsed.question.trim().is_empty() {
@@ -443,6 +454,13 @@ fn parse_question(body: Result<Bytes, Refusal>) -> Result<AskBody, Refusal> {
             format!("a question is at most {MAX_QUESTION_BYTES} bytes"),
         ));
     }
+    // #12832 Dc4: refused here, never sent, so a bad id saves nothing anywhere.
+    let files_session = parsed
+        .thread_id
+        .as_deref()
+        .map(FilesSession::parse)
+        .transpose()
+        .map_err(|reason| (StatusCode::BAD_REQUEST, "bad_thread_id", reason))?;
     if parsed
         .thread_key
         .as_deref()
@@ -471,7 +489,7 @@ fn parse_question(body: Result<Bytes, Refusal>) -> Result<AskBody, Refusal> {
             ),
         ));
     }
-    Ok(parsed)
+    Ok((parsed, files_session))
 }
 
 /// Map an [`AskFailure`] to a status, a log outcome and a body naming no path.

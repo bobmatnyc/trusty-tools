@@ -206,7 +206,10 @@ async fn ask_returns_the_answer_and_holds_the_write_half_open() {
     let (status, body) =
         post_ask(fx.state(), "izzie", &question("what is it?"), Some(ORIGIN)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body, json!({ "instance": "izzie", "answer": "forty-two" }));
+    assert_eq!(
+        body,
+        json!({ "instance": "izzie", "answer": "forty-two", "files": [] })
+    );
     let seen = daemon.await.expect("daemon task");
     assert_eq!(
         seen.request,
@@ -215,6 +218,53 @@ async fn ask_returns_the_answer_and_holds_the_write_half_open() {
     assert!(
         !seen.eof_before_reply,
         "the console closed its write half before the reply"
+    );
+}
+
+/// #12832 Dc4: the chat thread id goes to the daemon as `files_session` at
+/// protocol 4, and the files the ask saved come back in the body.
+#[tokio::test]
+async fn ask_with_a_thread_id_forwards_it_and_returns_the_files() {
+    let fx = Fixture::new(&["izzie"]);
+    let reply = reply_line(&json!({
+        "protocol": 4, "daemon_pid": 4242, "outcome": "answer", "answer": "saved",
+        "files": ["article.md", "teaser.md"]
+    }));
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    let body = json!({ "question": "save it", "thread_id": "thr_0123456789abcdef" }).to_string();
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        got,
+        json!({ "instance": "izzie", "answer": "saved", "files": ["article.md", "teaser.md"] })
+    );
+    let seen = daemon.await.expect("daemon task");
+    assert_eq!(
+        seen.request,
+        json!({ "protocol": 4, "question": "save it", "files_session": "thr_0123456789abcdef" })
+    );
+}
+
+/// #12832 Dc4: a `thread_id` that is not a thread id is `400` and never dialled.
+#[tokio::test]
+async fn ask_with_a_bad_thread_id_is_400_before_the_daemon() {
+    let fx = Fixture::new(&["izzie"]);
+    let listener = std::os::unix::net::UnixListener::bind(fx.socket("izzie")).expect("bind");
+    listener.set_nonblocking(true).expect("nonblocking");
+    for bad in ["ta-ask:izzie", "thr_0123", "../thr_0123456789abcdef"] {
+        let body = json!({ "question": "q", "thread_id": bad }).to_string();
+        let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {got}");
+        assert!(
+            got["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("thread id")),
+            "{got}"
+        );
+    }
+    assert!(
+        listener.accept().is_err(),
+        "a bad thread id reached the daemon socket"
     );
 }
 

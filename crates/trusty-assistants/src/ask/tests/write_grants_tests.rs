@@ -33,6 +33,7 @@ fn registered(home: &AssistantHome) -> Vec<String> {
             &McpToolSet::default(),
             unbound(),
             AboutTurn::default(),
+            "ta-ask:test",
         )
         .registry,
     )

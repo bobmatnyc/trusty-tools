@@ -36,6 +36,8 @@ mod mcp_startup_tests;
 mod recall_tests;
 // #12518: the per-request usage log.
 mod request_usage_tests;
+// #12832: the one write tool, `save_markdown`.
+mod save_markdown_tests;
 // #12453: the Slack read tools without direct messages.
 mod slack_read_tests;
 // #12841: a request built on a named document searches the OKG first.

@@ -20,7 +20,7 @@ use crate::ask::tools::{
 };
 use crate::ask::{
     ABOUT_ME_TOOL_NAME, AskEngine, Exclusion, OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME,
-    SEND_EMAIL_TOOL_NAME, WEB_SEARCH_TOOL_NAME,
+    SAVE_MARKDOWN_TOOL_NAME, SEND_EMAIL_TOOL_NAME, WEB_SEARCH_TOOL_NAME,
 };
 use crate::assistants::AssistantHome;
 use crate::handoff::Ledger;
@@ -176,20 +176,23 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
 
 /// The ask registry's native tools, sorted. See #12453: the conflict tool is
 /// registered; `workspace_edit` is not. #12921: the own calendar and task
-/// tools are not, with no `[grants]` row (`write_grants_tests`).
+/// tools are not, with no `[grants]` row (`write_grants_tests`). #12832:
+/// `save_markdown` is.
 const ASK_NATIVE_TOOLS: &[&str] = &[
     // #12945: the read-only `about_me`, registered inside the gate.
     ABOUT_ME_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
+    SAVE_MARKDOWN_TOOL_NAME,
     SEND_EMAIL_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,
 ];
 
 /// Why: #12453 AC4 — the registry admits the native `propose_handoff`,
 /// `send_email` (approval-gated, see `mail_tests`) and the read-only
-/// `web_search`, and no coding tool and no MCP write or send tool.
+/// `web_search`, and no coding tool and no MCP write or send tool;
+/// #12832 — the one write is `save_markdown`.
 /// Test: itself.
 #[tokio::test]
 async fn the_registry_holds_no_coding_write_or_send_tool() {
@@ -198,7 +201,7 @@ async fn the_registry_holds_no_coding_write_or_send_tool() {
     let servers = empty_servers(&tmp);
 
     let set = McpToolSet::load_at(&servers, home.path()).await;
-    let tools = build_registry(&home, &set);
+    let tools = build_registry(&home, &set, "ta-ask:izzie");
     assert_eq!(tool_names(&tools.registry), ASK_NATIVE_TOOLS);
 
     // What the model is actually offered on an ask.

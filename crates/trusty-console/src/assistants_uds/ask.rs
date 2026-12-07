@@ -8,7 +8,8 @@
 //! What: [`ask_socket`] dials a hardened socket (owner, `0600`, `0700`
 //! directory — the same check `ta`'s client runs), writes one [`AskRequest`]
 //! line, reads one [`AskReply`] line of at most [`AskLimits::max_reply_bytes`],
-//! and reports every failure as an [`AskFailure`]. Connect and the whole ask
+//! and reports every failure as an [`AskFailure`]. #12832 Dc4: a request may
+//! name a [`FilesSession`]; the answer comes back with the saved files. Connect and the whole ask
 //! are both bounded; on a timeout the stream is dropped, which the daemon
 //! reads as a hang-up and cancels that ask.
 //! Test: `ask_tests.rs` beside this file (a fake daemon on a temp socket).
@@ -21,7 +22,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use trusty_common::uds::{UdsSecurityError, connect_hardened};
 
-use super::{AskReply, AskRequest, ReplyErrorKind, ReplyOutcome, request_protocol};
+use super::{AskReply, AskRequest, FilesSession, ReplyErrorKind, ReplyOutcome, sent_protocol};
 
 /// Bound on dialling the socket.
 ///
@@ -106,13 +107,12 @@ pub enum AskFailure {
     #[error("malformed reply: {0}")]
     BadReply(String),
     /// The daemon speaks another protocol version.
-    #[error(
-        "the daemon replied in protocol {theirs}, the console sent {}",
-        request_protocol(None)
-    )]
+    #[error("the daemon replied in protocol {theirs}, the console sent {sent}")]
     ProtocolMismatch {
         /// The daemon's version, `0` when absent.
         theirs: u64,
+        /// The version the console sent.
+        sent: u32,
     },
     /// The daemon replied with an error outcome.
     #[error("the daemon refused the ask ({kind:?})")]
@@ -124,25 +124,38 @@ pub enum AskFailure {
     },
 }
 
+/// One answered ask: the answer and the names of the files it saved.
+/// Test: `ask_tests::an_answer_parses`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answered {
+    /// The model's answer.
+    pub answer: String,
+    /// The files the ask saved, in call order (#12832 Dc4).
+    pub files: Vec<String>,
+}
+
 /// Ask the daemon serving `socket` one question; never starts a daemon.
 ///
 /// Why: the one dial the ask route makes (#11748).
 /// What: the connect is bounded by `limits.connect_timeout`, and the connect
 /// plus the exchange by `limits.ask_timeout`. The write half stays open until
-/// the reply line is read. `thread_key` (#12453) goes as the request's
-/// `thread_key`.
+/// the reply line is read. With `files_session` the request goes at
+/// protocol 4 and the ask's saves land in that thread's store (#12832 Dc4).
+/// `thread_key` (#12453) goes as the request's `thread_key`.
 ///
 /// # Errors
 ///
 /// An [`AskFailure`] naming what went wrong; see each variant.
-/// Test: `ask_tests.rs`.
+/// Test: `ask_tests.rs`, `ask_with_a_thread_id_forwards_it_and_returns_the_files`
+/// (`tests/assistants_ask.rs`).
 pub async fn ask_socket(
     socket: &Path,
     question: &str,
+    files_session: Option<&FilesSession>,
     thread_key: Option<&str>,
     limits: AskLimits,
-) -> Result<String, AskFailure> {
-    ask_socket_with_surface(socket, question, thread_key, None, limits).await
+) -> Result<Answered, AskFailure> {
+    ask_socket_with_surface(socket, question, files_session, thread_key, None, limits).await
 }
 
 /// [`ask_socket`] with the client's reported surface (#12945), sent as the
@@ -151,17 +164,26 @@ pub async fn ask_socket(
 pub(crate) async fn ask_socket_with_surface(
     socket: &Path,
     question: &str,
+    files_session: Option<&FilesSession>,
     thread_key: Option<&str>,
     client_surface: Option<&str>,
     limits: AskLimits,
-) -> Result<String, AskFailure> {
+) -> Result<Answered, AskFailure> {
     let run = async {
         let stream = match tokio::time::timeout(limits.connect_timeout, connect(socket)).await {
             Ok(connected) => connected?,
             Err(_) => return Err(AskFailure::ConnectTimeout(limits.connect_timeout)),
         };
         let max_reply = limits.max_reply_bytes;
-        exchange(stream, question, thread_key, client_surface, max_reply).await
+        exchange(
+            stream,
+            question,
+            files_session,
+            thread_key,
+            client_surface,
+            max_reply,
+        )
+        .await
     };
     // #11748: dropping the stream on timeout is the daemon's cancel signal.
     match tokio::time::timeout(limits.ask_timeout, run).await {
@@ -205,17 +227,21 @@ async fn connect(socket: &Path) -> Result<UnixStream, AskFailure> {
 async fn exchange(
     stream: UnixStream,
     question: &str,
+    files_session: Option<&FilesSession>,
     thread_key: Option<&str>,
     client_surface: Option<&str>,
     max_reply: usize,
-) -> Result<String, AskFailure> {
+) -> Result<Answered, AskFailure> {
     let (read, mut write) = stream.into_split();
-    // #12453: no kind, so version 1, which every daemon build accepts.
+    // #12453: no kind, so version 1, which every daemon build accepts;
+    // #12832 Dc4: version 4 with a files session.
+    let sent = sent_protocol(files_session);
     let request = AskRequest {
-        protocol: request_protocol(None),
+        protocol: sent,
         question: question.to_owned(),
         usage_log: None,
         kind: None,
+        files_session: files_session.cloned(),
         // #12453: any protocol version carries it; absent keeps the old bytes.
         thread_key: thread_key.map(str::to_owned),
         // #12945: display only; absent keeps the old bytes.
@@ -254,25 +280,31 @@ async fn exchange(
             AskFailure::Disconnected
         });
     }
-    parse_reply(&reply)
+    parse_reply(&reply, sent)
 }
 
-/// The answer in one reply line, or the failure it reports.
-/// Test: `ask_tests::a_daemon_error_is_a_failure`, `ask_tests::a_protocol_mismatch_is_a_failure`.
-pub(crate) fn parse_reply(line: &[u8]) -> Result<String, AskFailure> {
+/// The answer and saved files in one reply line to a request sent at
+/// protocol `sent`, or the failure it reports.
+/// Test: `ask_tests::a_daemon_error_is_a_failure`, `ask_tests::a_protocol_mismatch_is_a_failure`,
+/// `ask_tests::an_answer_parses`.
+pub(crate) fn parse_reply(line: &[u8], sent: u32) -> Result<Answered, AskFailure> {
     let value: serde_json::Value =
         serde_json::from_slice(line).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     let theirs = value.get("protocol").and_then(serde_json::Value::as_u64);
     // #12453: the daemon echoes the request's version; any other is a mismatch.
-    if theirs != Some(u64::from(request_protocol(None))) {
+    if theirs != Some(u64::from(sent)) {
         return Err(AskFailure::ProtocolMismatch {
             theirs: theirs.unwrap_or(0),
+            sent,
         });
     }
     let reply: AskReply =
         serde_json::from_value(value).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     match reply.outcome {
-        ReplyOutcome::Answer { answer } => Ok(answer),
+        ReplyOutcome::Answer { answer } => Ok(Answered {
+            answer,
+            files: reply.files,
+        }),
         ReplyOutcome::Error { kind, message } => Err(AskFailure::Daemon { kind, message }),
     }
 }
