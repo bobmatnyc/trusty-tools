@@ -152,7 +152,9 @@ pub(crate) fn gh_output_bounded(
 /// same error wording: a non-zero exit is `GhError::NonZero`'s text and blank
 /// stdout is `GhError::Empty`'s. `None` is a timeout; `Ok` is stdout, trimmed.
 /// Test: `the_api_probe_reads_an_answering_gh`,
-/// `the_token_call_reads_an_answering_gh`, `the_token_call_reports_a_missing_gh`.
+/// `the_token_call_reads_an_answering_gh`, `the_token_call_reports_a_missing_gh`,
+/// `the_bounded_stdout_call_fails_on_a_non_zero_exit`,
+/// `the_bounded_stdout_call_fails_on_blank_stdout`.
 pub(crate) fn gh_nonempty_stdout_bounded(
     cmd: &GhCommand,
     timeout: Duration,

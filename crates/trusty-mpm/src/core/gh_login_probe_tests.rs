@@ -318,3 +318,49 @@ fn the_login_probe_reports_a_missing_gh() {
         other => panic!("a missing gh must not answer, got {other:?}"),
     }
 }
+
+/// `gh_nonempty_stdout_bounded` over an answering stub that prints `stdout`
+/// and exits `code`; `None` (a timeout) fails the test.
+#[cfg(unix)]
+fn nonempty_stdout_of_stub(stdout: &str, code: i32) -> Result<String, String> {
+    let stub = crate::core::gh_stub_tests::StubGh::answering(stdout, code);
+    let cmd = super::with_gh_path(
+        trusty_common::gh::GhCommand::new(["auth", "token"]),
+        Some(&stub.path()),
+    );
+    super::gh_nonempty_stdout_bounded(&cmd, BOUND).expect("an answering gh is no timeout")
+}
+
+/// #12964: a non-zero exit is `GhError::NonZero`'s text, never `Ok`, and the
+/// text does not carry stdout.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn the_bounded_stdout_call_fails_on_a_non_zero_exit() {
+    let printed = ["printed", "by", "a", "failing", "gh"].join("-");
+    let Err(err) = nonempty_stdout_of_stub(&format!("{printed}\n"), 1) else {
+        panic!("a non-zero exit must not be Ok");
+    };
+    assert!(
+        err.starts_with("`gh auth token` failed (exit 1)"),
+        "err: {err}"
+    );
+    assert!(!err.contains(&printed), "the error carries stdout: {err}");
+}
+
+/// #12964: whitespace-only stdout on a zero exit is `GhError::Empty`'s text,
+/// never `Ok`, and the text does not carry stdout.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn the_bounded_stdout_call_fails_on_blank_stdout() {
+    let blank = " \t \n\n";
+    let Err(err) = nonempty_stdout_of_stub(blank, 0) else {
+        panic!("blank stdout must not be Ok");
+    };
+    assert!(
+        err.starts_with("`gh auth token` returned empty output"),
+        "err: {err}"
+    );
+    assert!(!err.contains(blank), "the error carries stdout: {err}");
+}

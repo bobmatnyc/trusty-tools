@@ -459,12 +459,14 @@ pub const GH_USER_ENV_VAR: &str = "GH_USER";
 /// account rather than the one named (#5851). A project that pins
 /// `github.config_dir` never reaches this function; one that does not still
 /// gets the pre-#5851 behaviour rather than nothing.
-/// What: bounded by [`GH_ENFORCE_TIMEOUT`], with the `gh` child killed at the
-/// bound (#12964); returns the trimmed stdout token
+/// What: returns within [`GH_ENFORCE_TIMEOUT`] plus the runner's pipe-drain
+/// wait (`bounded_proc::PIPE_DRAIN_WAIT`, at most once per pipe), with the
+/// `gh` child killed at the timeout (#12964); returns the trimmed stdout token
 /// on a zero exit with non-empty output, else an `Err` describing why (`gh`
 /// missing, account not logged in, empty output, or a timeout) — never
 /// panics, never retries.
-/// Test: `a_hung_gh_auth_token_is_killed_at_its_bound`,
+/// Test: `a_hung_gh_is_killed_through_the_public_token_entry_point` calls this
+/// function; `a_hung_gh_auth_token_is_killed_at_its_bound`,
 /// `the_token_call_reads_an_answering_gh`, `the_token_call_reports_a_missing_gh`
 /// through [`gh_token_via_cli_with`]; the resolver via
 /// [`resolve_gh_account_env_with`]'s fake-resolver tests.
@@ -712,7 +714,8 @@ pub fn resolve_gh_account_env(
 /// blocking pool, looks the result up against every registered project's
 /// `repo_url` (async — [`crate::project::ProjectRegistry::list`]), and — when
 /// a match pins a `gh_account` — mints its token via a SECOND blocking-pool
-/// hop (`gh auth token -u <account>` can block up to [`GH_ENFORCE_TIMEOUT`]).
+/// hop (`gh auth token -u <account>` can block up to [`GH_ENFORCE_TIMEOUT`]
+/// plus the runner's pipe-drain wait, `bounded_proc::PIPE_DRAIN_WAIT` per pipe).
 /// Both blocking hops run via `tokio::task::spawn_blocking` so this can be
 /// awaited directly from an async spawn/resume handler without stalling the
 /// executor (review follow-up; mirrors `daemon::managed_routes::summary::
@@ -1435,6 +1438,110 @@ github.com
                 ),
                 "err: {err}"
             );
+        }
+
+        /// Set only in the child test process's own environment: run the half.
+        const ENTRY_CHILD_ENV: &str = "TM_12964_TOKEN_ENTRY_CHILD";
+        /// The line the child half prints once its own assertions passed.
+        const ENTRY_CHILD_OK: &str = "tm-12964-token-entry-child-ok";
+        /// The child half's full test path, for `--exact`.
+        const ENTRY_CHILD_TEST: &str =
+            "core::gh_account::tests::token_child::gh_token_via_cli_child_half";
+        /// How long the parent waits for the child test process to exit.
+        const ENTRY_CHILD_BOUND: Duration = Duration::from_secs(15);
+
+        /// Kills and reaps the child test process if the parent fails first.
+        struct ChildTestProcess(std::process::Child);
+
+        impl Drop for ChildTestProcess {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        /// #12964: the public entry point `gh_token_via_cli` itself kills a
+        /// hung `gh` at its bound. The call runs in a child test process whose
+        /// own `PATH` finds the stub; this process's environment is unchanged.
+        /// The child half asserts the outcome and time; this half asserts the
+        /// child passed and that the stub is no longer running.
+        /// Test: itself; `gh_token_via_cli_child_half` is its child half.
+        #[test]
+        fn a_hung_gh_is_killed_through_the_public_token_entry_point() {
+            let mut stub = StubGh::hanging();
+            let logs = tempfile::tempdir().expect("child log dir");
+            let (out_log, err_log) = (logs.path().join("stdout"), logs.path().join("stderr"));
+            let exe = std::env::current_exe().expect("the test binary's own path");
+            let mut cmd = std::process::Command::new(exe);
+            cmd.args([
+                "--exact",
+                ENTRY_CHILD_TEST,
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(ENTRY_CHILD_ENV, "1")
+            .env("PATH", stub.path())
+            .env_remove(crate::core::gh_session_shim::GH_SHIM_ENV)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::fs::File::create(&out_log).expect("child stdout log"))
+            .stderr(std::fs::File::create(&err_log).expect("child stderr log"));
+            // No inherited credential reaches the child or its stub.
+            for var in [
+                "GH_TOKEN",
+                "GITHUB_TOKEN",
+                "GH_ENTERPRISE_TOKEN",
+                "GITHUB_ENTERPRISE_TOKEN",
+            ] {
+                cmd.env_remove(var);
+            }
+            let mut child =
+                ChildTestProcess(cmd.spawn().expect("the child test process must start"));
+
+            let end = std::time::Instant::now() + ENTRY_CHILD_BOUND;
+            let status = loop {
+                match child.0.try_wait().expect("poll the child test process") {
+                    Some(status) => break Some(status),
+                    None if std::time::Instant::now() >= end => break None,
+                    None => std::thread::sleep(Duration::from_millis(50)),
+                }
+            };
+            drop(child);
+            let out = std::fs::read_to_string(&out_log).unwrap_or_default();
+            let err = std::fs::read_to_string(&err_log).unwrap_or_default();
+            assert!(
+                status.is_some_and(|s| s.success()) && out.contains(ENTRY_CHILD_OK),
+                "the child test process failed or never ran its half ({status:?}, \
+                 bound {ENTRY_CHILD_BOUND:?}):\n--- stdout\n{out}\n--- stderr\n{err}"
+            );
+            stub.assert_reaped("`gh_token_via_cli` in the child test process");
+        }
+
+        /// Child half of `a_hung_gh_is_killed_through_the_public_token_entry_point`:
+        /// a no-op unless that test set [`ENTRY_CHILD_ENV`] for this process.
+        /// Test: this IS the helper.
+        #[test]
+        fn gh_token_via_cli_child_half() {
+            if std::env::var_os(ENTRY_CHILD_ENV).is_none() {
+                return;
+            }
+            let started = std::time::Instant::now();
+            let result = gh_token_via_cli(ACCOUNT);
+            let elapsed = started.elapsed();
+            // Never print an `Ok` value: match instead of `expect_err`.
+            let err = match result {
+                Ok(_) => panic!("a hung gh must not yield a token"),
+                Err(err) => err,
+            };
+            assert!(
+                err.contains("`gh auth token -u tm-test-12964` did not respond within 5s"),
+                "err: {err}"
+            );
+            assert!(
+                elapsed >= GH_ENFORCE_TIMEOUT
+                    && elapsed < GH_ENFORCE_TIMEOUT + Duration::from_secs(3),
+                "the call ran {elapsed:?} against a {GH_ENFORCE_TIMEOUT:?} bound"
+            );
+            println!("{ENTRY_CHILD_OK}");
         }
     }
 }
