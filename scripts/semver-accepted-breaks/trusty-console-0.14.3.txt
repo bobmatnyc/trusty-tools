@@ -1,0 +1,8 @@
+crate   trusty-console
+version 0.14.3
+reason  Auto-recorded by preflight-publish.sh CHECK 5 under the internal numbering policy: a public-API break never forces a major version. See docs/reference/semver-gate.md.
+accept  constructible_struct_adds_field field AskRequest.kind
+accept  constructible_struct_adds_field field AskRequest.thread_key
+accept  constructible_struct_adds_field field AskRequest.usage_log
+accept  constructible_struct_adds_field field Turn.thread_key
+accept  function_parameter_count_changed trusty_console::assistants_uds::ask::ask_socket now takes 4 parameters instead of 3
