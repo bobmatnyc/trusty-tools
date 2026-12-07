@@ -239,9 +239,10 @@ fn system_quitter_timeout_after_check_is_pending() {
     let q = fake_osascript(&dir, &format!("echo {CHECKED_MARK} >&2\nexec sleep 30"));
     let start = Instant::now();
     assert_eq!(q.quit(1, "x.y"), Ok(QuitOutcome::Pending));
+    let took = start.elapsed();
     assert!(
-        start.elapsed() < Duration::from_secs(10),
-        "killed at the deadline"
+        took < Duration::from_secs(10),
+        "killed at the deadline, took {took:?}"
     );
 }
 
@@ -258,5 +259,7 @@ fn system_quitter_timeout_before_check_is_an_error() {
     assert_eq!(ok.quit(1, "x.y"), Ok(QuitOutcome::Accepted));
     let dir = tempfile::tempdir().expect("tmp");
     let failed = fake_osascript(&dir, &format!("echo {CHECKED_MARK} >&2\nexit 1"));
-    assert!(failed.quit(1, "x.y").is_err());
+    let r = failed.quit(1, "x.y");
+    // #11990: print the result, so a failure here says what came back.
+    assert!(r.is_err(), "want an error, got: {r:?}");
 }
