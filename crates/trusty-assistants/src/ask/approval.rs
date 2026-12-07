@@ -16,6 +16,9 @@
 //! yes ([`super::owner_turns::is_yes`]); it consumes that permission once and
 //! fails closed on every other path.
 //!
+//! Display rule: a display line that starts with `| ` is a line of the value
+//! of the nearest field line above it; every other line is a field line.
+//!
 //! Caller pattern (with `crate::ask::bound_account::forced_account`):
 //! 1. `let account = forced_account(binding, assistant, provider)?;` — never
 //!    an account from the model's arguments.
@@ -241,20 +244,69 @@ fn write_canonical(value: &Value, out: &mut String) {
     }
 }
 
-/// The owner-facing text: kind, account, then each payload field.
+/// Prefix of every display line that carries part of a multi-line value.
+const VALUE_LINE: &str = "| ";
+
+/// Whether `c` can end a line where the owner reads the display.
+fn is_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// Append one field: `key: text` on one line, or, when `text` holds a line
+/// break, `key:` and then each line of `text` behind [`VALUE_LINE`]. Every
+/// character of `text` is kept in order; a key other than `[A-Za-z0-9_.-]+`
+/// is shown quoted and escaped.
+fn push_field(out: &mut String, key: &str, text: &str) {
+    let plain = !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if plain {
+        out.push_str(key);
+    } else {
+        out.push_str(&format!("{key:?}"));
+    }
+    if !text.contains(is_break) {
+        out.push_str(": ");
+        out.push_str(text);
+        out.push('\n');
+        return;
+    }
+    out.push_str(":\n");
+    out.push_str(VALUE_LINE);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        // A CR directly before an LF ends no line of its own.
+        if is_break(c) && !(c == '\r' && chars.peek() == Some(&'\n')) {
+            out.push_str(VALUE_LINE);
+        }
+    }
+    out.push('\n');
+}
+
+/// The owner-facing text: kind, account, then each payload field, under the
+/// display rule in the module doc.
+/// Test: `tests::a_multi_line_value_cannot_pose_as_another_field`,
+/// `tests::a_value_holding_the_delimiter_or_nested_json_stays_inside_it`.
 fn render(kind: &str, account: &str, payload: &Value) -> String {
-    let mut out = format!("action: {kind}\naccount: {account}\n");
+    // #12453: a value's lines are prefixed so none can read as a field line.
+    let mut out = String::new();
+    push_field(&mut out, "action", kind);
+    push_field(&mut out, "account", account);
     match payload {
         Value::Object(map) => {
             for (key, value) in map {
                 match value {
-                    Value::String(s) if s.contains('\n') => out.push_str(&format!("{key}:\n{s}\n")),
-                    Value::String(s) => out.push_str(&format!("{key}: {s}\n")),
-                    other => out.push_str(&format!("{key}: {other}\n")),
+                    Value::String(s) => push_field(&mut out, key, s),
+                    other => push_field(&mut out, key, &other.to_string()),
                 }
             }
         }
-        other => out.push_str(&format!("payload: {other}\n")),
+        other => push_field(&mut out, "payload", &other.to_string()),
     }
     out
 }

@@ -1,0 +1,2 @@
+Security
+- The owner-approval display (`ask::approval`) now prefixes every line of a multi-line value with `| `, so a value's text can no longer read as another field line or end its value early. A value counts as multi-line when it holds any line break (LF, a lone CR, VT, FF, NEL, U+2028 or U+2029), nested JSON included; every character still appears in order. A key outside `[A-Za-z0-9_.-]` is shown quoted and escaped. The payload hash is unchanged, so an approval recorded earlier still verifies (#12453).
