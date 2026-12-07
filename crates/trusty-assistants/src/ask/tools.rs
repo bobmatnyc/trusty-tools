@@ -17,6 +17,11 @@
 //! only the allowlisted tools, and adds [`OkgSearchTool`],
 //! [`ProposeHandoffTool`], [`SendEmailTool`] and the read-only [`WebSearchTool`] (#12453). No trusty-code coding tool (bash, file edit,
 //! delegate, finish) is ever registered.
+//! #12453: every gworkspace path of the registry (the wrapped reads, the own
+//! calendar, conflict and task tools, and `send_email`) acts as the account
+//! bound in the home's `config.toml`; `workspace_edit` is not registered.
+//! #12921: `own_calendar` and `own_tasks` are registered only when the home's
+//! `[grants]` table grants them ([`WriteGrants`]); the default is neither.
 //! Test: `super::tests::tools_tests` — the whole module.
 
 use std::sync::Arc;
@@ -24,12 +29,18 @@ use std::sync::Arc;
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
 
+use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
+use super::conflicts::register_conflicts;
+use super::gw_scope::{self, SharedBinding};
 use super::mail::{GworkspaceSender, SendEmailTool};
 use super::okg_search::OkgSearchTool;
 use super::propose_handoff::ProposeHandoffTool;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
+use super::tasks::{TASKS_TOOL_NAME, register_tasks};
 use super::web_search::WebSearchTool;
+use super::write_grants::WriteGrants;
 use crate::assistants::AssistantHome;
+use crate::channels::accounts::ConfigAccountBinding;
 
 /// Known read-only MCP tools, by the server name in `servers.toml`.
 ///
@@ -261,8 +272,8 @@ pub fn classify(loaded: &[String]) -> (Vec<String>, Vec<Exclusion>) {
 
 /// The registry one ask runs with, and what was left out.
 pub struct AskTools {
-    /// Allowlisted MCP tools, `okg_search`, `propose_handoff`, `send_email`
-    /// and `web_search`.
+    /// Allowlisted MCP tools, `okg_search`, `propose_handoff`, `send_email`,
+    /// `web_search`, the conflict tool and any granted own-write tool.
     pub registry: ToolRegistry,
     /// Loaded MCP tools that were not registered.
     pub excluded: Vec<Exclusion>,
@@ -272,27 +283,65 @@ pub struct AskTools {
 
 /// Build the ask registry from a loaded MCP set for the instance at `home`.
 ///
+/// What: [`build_registry_bound`] over the home's own
+/// [`ConfigAccountBinding`], the `[gworkspace] account` of its `config.toml`.
+/// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
+/// `super::tests::gw_scope_tests::workspace_edit_is_not_in_the_ask_registry`.
+pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
+    // See #12453: one binding for every gworkspace path of this registry.
+    build_registry_bound(home, set, Arc::new(ConfigAccountBinding::for_home(home)))
+}
+
+/// Build the ask registry for `home` with every gworkspace call bound
+/// through `binding`.
+///
 /// What: registers every loaded tool into a scratch registry through
 /// trusty-code's own [`register_configured_tools`], keeps the allowlisted ones
 /// with [`ToolRegistry::gated`], then registers [`OkgSearchTool`] rooted at
 /// the home's OKG, [`ProposeHandoffTool`] bound to the home and
 /// [`WebSearchTool`] (#12453).
-/// #12453: [`SendEmailTool`] sends through the scratch registry's gworkspace
-/// `compose_email`, which stays out of the returned registry.
+/// #12453: the gworkspace reads are wrapped by `gw_scope::wrap` and
+/// [`SendEmailTool`] resolves its sender account, both through `binding`.
+/// The send goes through the scratch registry's gworkspace `compose_email`,
+/// which stays out of the returned registry. The conflict tool, and the own
+/// calendar and task tools where [`WriteGrants`] grants them (#12921),
+/// resolve the same `[gworkspace] account` per call.
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
-/// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`.
-pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
+/// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`,
+/// `super::tests::gw_scope_tests::send_email_uses_the_same_bound_account`,
+/// `super::tests::write_grants_tests::an_instance_with_no_grant_gets_no_own_write_tool`.
+pub fn build_registry_bound(
+    home: &AssistantHome,
+    set: &McpToolSet,
+    binding: SharedBinding,
+) -> AskTools {
     let mut scratch = ToolRegistry::new();
     let diagnostics = register_configured_tools(&mut scratch, set);
-    let (mut registry, excluded) = read_only_view(&scratch, &diagnostics.tools);
+    let assistant = home.id().as_str();
+    let (mut registry, excluded) =
+        read_only_view(&scratch, &diagnostics.tools, &binding, assistant);
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #12453 M10: proposes only; `ta approve` dispatches.
     registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
     registry.register(Arc::new(WebSearchTool::live()));
-    // #12453: no account binding yet (M25 supplies it), so a send fails closed.
+    // See #12453: the conflict read; `workspace_edit` stays held.
+    register_conflicts(&mut registry, home);
+    // #12921: the own-write tools only where this instance's `[grants]` opts in.
+    let grants = WriteGrants::for_home(home);
+    if grants.allows(CALENDAR_TOOL_NAME) {
+        register_calendar(&mut registry, home);
+    }
+    if grants.allows(TASKS_TOOL_NAME) {
+        register_tasks(&mut registry, home);
+    }
+    // See #12453: the send resolves its account through the same binding.
     let sender = Arc::new(GworkspaceSender::from_loaded(&scratch));
-    registry.register(Arc::new(SendEmailTool::new(home.clone(), None, sender)));
+    registry.register(Arc::new(SendEmailTool::new(
+        home.clone(),
+        Some(binding),
+        sender,
+    )));
     AskTools {
         registry,
         excluded,
@@ -303,17 +352,24 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
 /// The allowlisted subset of `scratch`, given the names loaded into it.
 ///
 /// What: #12453 — the `slack-mcp` read tools are registered wrapped in
-/// [`slack_read::SlackReadTool`], never bare.
+/// [`slack_read::SlackReadTool`], and the gworkspace read tools in
+/// [`gw_scope::GwScopedTool`] bound through `binding` for `assistant`; never
+/// bare.
 /// Test: `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`,
-/// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`.
+/// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`,
+/// `super::tests::gw_scope_tests::every_allowlisted_gworkspace_tool_is_wrapped`.
 pub(crate) fn read_only_view(
     scratch: &ToolRegistry,
     loaded: &[String],
+    binding: &SharedBinding,
+    assistant: &str,
 ) -> (ToolRegistry, Vec<Exclusion>) {
     let (kept, excluded) = classify(loaded);
-    let (plain, slack) = slack_read::wrap(scratch, kept);
+    let (kept, slack) = slack_read::wrap(scratch, kept);
+    // See #12453: every gworkspace read runs as the bound account.
+    let (plain, gworkspace) = gw_scope::wrap(scratch, kept, binding, assistant);
     let mut registry = scratch.gated(&plain);
-    for tool in slack {
+    for tool in slack.into_iter().chain(gworkspace) {
         registry.register(tool);
     }
     (registry, excluded)

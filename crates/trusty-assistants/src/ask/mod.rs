@@ -24,6 +24,8 @@
 //!   the model, and its answer is settled against the result (#12841).
 //! - `slack_read` — the seven `slack-mcp` read tools with direct messages kept
 //!   out (#12453).
+//! - `gw_scope` — the gworkspace read tools, run only as the bound account
+//!   (#12453).
 //! - `propose_handoff` — [`ProposeHandoffTool`], which only records a pending
 //!   handoff proposal for `ta approve` (#12453).
 //! - `mail` — [`SendEmailTool`], which shows a draft and sends it only after
@@ -63,6 +65,8 @@ pub mod conflicts;
 pub mod daemon;
 pub mod error;
 pub mod gw_backend;
+// #12453: the gworkspace read tools, forced onto the bound account.
+pub mod gw_scope;
 // #12832: handoff claims checked against the approvals ledger.
 pub mod handoff_claims;
 // #12830: tool-call logging and the live-state answer check.
@@ -87,6 +91,8 @@ pub mod recall_concepts;
 pub mod request_usage;
 // #12453: Slack read tools without direct messages.
 pub mod slack_read;
+// #12921: split out of this file to keep it under the SLOC cap.
+mod shared_mcp;
 // #12841: a request built on a named document searches the OKG first.
 pub mod source_lookup;
 pub mod tasks;
@@ -95,6 +101,8 @@ pub mod threads;
 pub mod tools;
 pub mod turn_log;
 pub mod workspace_edit;
+// #12921: `own_tasks` and `own_calendar` only where the instance grants them.
+pub mod write_grants;
 // #12832: the title read and the writing answer check.
 pub mod writing;
 // #12453: read-only live web search, key by reference.
@@ -129,6 +137,7 @@ pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
 pub use owner_turns::AskOrigin;
 pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
+pub use shared_mcp::SharedMcp;
 pub use threads::{Origin, ThreadRef, ThreadStore};
 pub use tools::{
     AskTools, Exclusion, READ_ONLY_MCP_TOOLS, build_registry, classify, serves_read_only_tools,
@@ -146,54 +155,6 @@ pub use web_search::{WEB_SEARCH_TOOL_NAME, WebSearchTool};
 /// with a scripted adapter.
 pub async fn ask(home: &AssistantHome, question: &str) -> Result<String, AskError> {
     AskEngine::production(home.clone())?.ask(question).await
-}
-
-/// The MCP tool set one daemon starts once and every ask of it reuses.
-///
-/// Why: #12655 — each ask spawned every MCP server again, so the first ask
-/// waited for the slowest cold handshake (about 10 s for a cold
-/// `trusty-search serve`), and a tool list that changed between asks broke
-/// the prompt cache.
-/// What: a cell filled by the first [`AskEngine::start_mcp`] or ask of any
-/// engine holding a clone; later callers get the same set, and a caller that
-/// arrives while it is starting waits for it. Each server keeps the full
-/// handshake bound; none is dropped while it is still starting.
-/// #12453: [`SharedMcp::reset`] swaps in an empty cell after a dropped ask,
-/// so the next caller loads a fresh set and the old one, with its stdio
-/// children, dies with its last holder.
-/// Test: `tests::mcp_startup_tests::a_slow_server_is_in_every_request_and_spawned_once`,
-/// `tests::mcp_startup_tests::engines_sharing_the_set_spawn_each_server_once`,
-/// `daemon::tests::a_hang_up_mid_tool_call_replaces_the_shared_mcp_set`.
-#[derive(Clone, Default)]
-pub struct SharedMcp(Arc<std::sync::Mutex<Arc<McpCell>>>);
-
-/// One load of the MCP set; [`SharedMcp`] holds the current one.
-type McpCell = tokio::sync::OnceCell<Arc<McpToolSet>>;
-
-impl std::fmt::Debug for SharedMcp {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SharedMcp")
-    }
-}
-
-impl SharedMcp {
-    /// The current cell. A caller keeps it for its whole load, so a
-    /// [`SharedMcp::reset`] meanwhile never hands it a half-filled cell.
-    fn cell(&self) -> Arc<McpCell> {
-        Arc::clone(&self.0.lock().unwrap_or_else(|e| e.into_inner()))
-    }
-
-    /// Forget the current set; the next caller loads a fresh one.
-    ///
-    /// Why: #12453 — an ask dropped mid tool call can leave a half-written
-    /// frame in a stdio child's pipe, and the next request would follow it.
-    /// What: swaps in an empty cell under the lock. The old set is dropped,
-    /// killing its children (`kill_on_drop`), once its last holder lets go;
-    /// a load already running on the old cell finishes there.
-    /// Test: `daemon::tests::a_hang_up_mid_tool_call_replaces_the_shared_mcp_set`.
-    pub fn reset(&self) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Arc::default();
-    }
 }
 
 /// Where the MCP server list comes from.
@@ -232,6 +193,8 @@ pub struct AskEngine {
     /// #12453: the entry point the ask came through; `None` is no owner
     /// channel, so its turns can neither propose nor grant.
     origin: Option<AskOrigin>,
+    /// See #12453: the gworkspace binding; `None` is the home's `config.toml`.
+    account_binding: Option<gw_scope::SharedBinding>,
 }
 
 impl AskEngine {
@@ -247,7 +210,16 @@ impl AskEngine {
             thread_key: None,
             open_turns: threads::OpenTurns::Refuse,
             origin: None,
+            account_binding: None,
         }
+    }
+
+    /// Bind this engine's gworkspace calls through `binding` (the test seam).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_account_binding(mut self, binding: gw_scope::SharedBinding) -> Self {
+        self.account_binding = Some(binding);
+        self
     }
 
     /// Use `shared` as this engine's MCP set, so engines built per ask by one
@@ -574,7 +546,11 @@ impl AskEngine {
         // #12655: the set is loaded once per engine group, never per ask.
         // #12453 M39: an unresolvable MCP scope refuses the ask here.
         let mcp = self.mcp_tools(project_root).await?;
-        let tools = build_registry(&self.home, &mcp);
+        // See #12453: every gworkspace call runs as the bound account.
+        let tools = match &self.account_binding {
+            Some(binding) => tools::build_registry_bound(&self.home, &mcp, Arc::clone(binding)),
+            None => build_registry(&self.home, &mcp),
+        };
         // #11650: a dead or broken MCP server must not be silent.
         tools.diagnostics.log();
         if !tools.excluded.is_empty() {
