@@ -23,10 +23,11 @@ fn only_a_production_dir_on_another_socket_is_refused() {
     assert_eq!(production_socket_mismatch(dir, true, &dotted), None);
 }
 
-/// #12840: `TRUSTY_DATA_DIR_OVERRIDE` without `TRUSTY_DATA_DIR` moves the
-/// socket but not the lock — the console's shape — and is refused.
+/// #12840: a socket shaped like the one an override yields, under another
+/// directory, is a mismatch for the production dir. The env path itself is
+/// `a_data_dir_override_without_trusty_data_dir_is_refused_before_the_lock`.
 #[test]
-fn a_data_dir_override_without_trusty_data_dir_is_refused() {
+fn a_console_shaped_socket_is_a_production_mismatch() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let production_dir = tmp.path().join("prod");
     std::fs::create_dir_all(&production_dir).expect("mkdir");

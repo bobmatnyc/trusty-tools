@@ -102,6 +102,28 @@ fn render_refusal(r: &StartSocketRefused) -> String {
     )
 }
 
+/// A start the gate stops before it takes the production data dir's lock.
+#[derive(Debug, thiserror::Error)]
+pub enum StartSocketError {
+    /// The start would serve the production data dir on another socket.
+    #[error(transparent)]
+    Refused(#[from] StartSocketRefused),
+    /// #12840: the bind socket cannot be resolved. The daemon would take the
+    /// production lock and only then fail on the same resolution.
+    #[error(
+        "refusing to start (#12840): cannot resolve the socket this daemon would bind for \
+         the production data dir {}: {reason}. It would hold that data dir's lock and then \
+         fail. Fix the environment, or isolate this daemon with --data-dir / TRUSTY_DATA_DIR.",
+        data_dir.display()
+    )]
+    Unresolvable {
+        /// The production data dir this start would have locked.
+        data_dir: PathBuf,
+        /// Why the bind socket could not be resolved.
+        reason: String,
+    },
+}
+
 /// The socket a `start` with no `--socket` binds, created nothing.
 ///
 /// Why: the gate must know the socket before anything is created or bound.
@@ -138,7 +160,7 @@ pub fn is_production_dir(lock_dir: &Path, seam: Option<&OsStr>) -> bool {
 /// (parent canonicalized, relative made absolute). Otherwise
 /// `Some(<lock_dir>/trusty-search.sock)`.
 /// Test: `only_a_production_dir_on_another_socket_is_refused`,
-/// `a_data_dir_override_without_trusty_data_dir_is_refused`.
+/// `a_console_shaped_socket_is_a_production_mismatch`.
 pub fn production_socket_mismatch(
     lock_dir: &Path,
     is_production: bool,
@@ -159,22 +181,15 @@ pub fn production_socket_mismatch(
 /// does and the bind socket from `named_socket` (`--socket`) or
 /// [`bind_socket_under`]. Only on a refusal does it read the holder: the pid
 /// from `daemon.lock` (live and flock-held) and its socket record. An
-/// unresolvable path is let through; the start then fails where it did before.
-/// Test: `tests/production_socket_gate_12840.rs`.
-pub fn check_start_socket(named_socket: Option<&Path>) -> Result<(), StartSocketRefused> {
+/// unresolvable lock dir is let through; the start then fails where it did
+/// before. An unresolvable bind socket on the production data dir is refused
+/// ([`StartSocketError::Unresolvable`]); on an isolated one it is let through.
+/// Test: `tests/production_socket_gate_12840.rs`,
+/// `an_unresolvable_bind_socket_is_refused_before_the_production_lock`.
+pub fn check_start_socket(named_socket: Option<&Path>) -> Result<(), StartSocketError> {
     let data_dir_override = std::env::var_os("TRUSTY_DATA_DIR");
     let Some(lock_dir) = super::daemon::resolve_daemon_dir(data_dir_override.as_deref()) else {
         return Ok(());
-    };
-    let bind_socket = match named_socket {
-        Some(path) => path.to_path_buf(),
-        None => match bind_socket_under(data_dir_override.as_deref()) {
-            Ok(path) => path,
-            Err(e) => {
-                tracing::warn!("socket gate: cannot resolve the bind socket ({e:#}); skipping");
-                return Ok(());
-            }
-        },
     };
     let seam = std::env::var_os(TEST_PRODUCTION_DATA_DIR_ENV);
     if let Some(value) = seam.as_deref() {
@@ -184,6 +199,24 @@ pub fn check_start_socket(named_socket: Option<&Path>) -> Result<(), StartSocket
         );
     }
     let production = is_production_dir(&lock_dir, seam.as_deref());
+    let bind_socket = match named_socket {
+        Some(path) => path.to_path_buf(),
+        None => match bind_socket_under(data_dir_override.as_deref()) {
+            Ok(path) => path,
+            // #12840: the daemon resolves the same rule after it takes the
+            // lock, so a production start fails closed here, before the lock.
+            Err(e) if production => {
+                return Err(StartSocketError::Unresolvable {
+                    data_dir: lock_dir,
+                    reason: format!("{e:#}"),
+                });
+            }
+            Err(e) => {
+                tracing::warn!("socket gate: cannot resolve the bind socket ({e:#}); skipping");
+                return Ok(());
+            }
+        },
+    };
     let Some(production_socket) = production_socket_mismatch(&lock_dir, production, &bind_socket)
     else {
         return Ok(());
@@ -197,7 +230,8 @@ pub fn check_start_socket(named_socket: Option<&Path>) -> Result<(), StartSocket
         bind_socket,
         production_socket,
         holder,
-    })
+    }
+    .into())
 }
 
 /// Record that `pid` serves `socket`, in `<data_dir>/daemon.socket`.
