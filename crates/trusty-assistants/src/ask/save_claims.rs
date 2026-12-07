@@ -32,17 +32,21 @@ static CREATED_OR_SAVED: LazyLock<Regex> = LazyLock::new(|| {
     .expect("static regex")
 });
 
-/// One object of such a verb, at its start or after `,` or `and`: a
+/// What separates the objects of such a verb: `,` or `and`.
+static OBJECT_SEP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i),|\band\b").expect("static regex"));
+
+/// One object of such a verb, at the start of its [`OBJECT_SEP`] part: a
 /// determiner, up to three words and a [`CLAIM_NOUNS`] noun (group 1).
 static CLAIMED_OBJECT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"(?i)(?:^|,|\band\b)\s*(?:the|your|a)\s+(?:[\w'-]+\s+){{0,3}}?({CLAIM_NOUNS})\b"
+        r"(?i)^\s*(?:the|your|a)\s+(?:[\w'-]+\s+){{0,3}}?({CLAIM_NOUNS})\b"
     ))
     .expect("static regex")
 });
 
-/// [`CLAIM_NOUNS`] that name the saved file itself ("saved the article as a
-/// file"), so any saved file covers them.
+/// [`CLAIM_NOUNS`] that can re-describe a named artifact ("the article as a
+/// file"); then they are no claim of their own.
 const GENERIC: &[&str] = &["file", "document", "doc", "draft"];
 
 /// `noun` lower case and singular: "summaries" is "summary", "canvases" is
@@ -70,7 +74,7 @@ fn singular(noun: &str) -> String {
 /// the text before a passive save ("… has been saved") is scanned for
 /// [`ARTIFACT`]s; an artifact only mentioned elsewhere is no claim. #12832:
 /// each [`CLAIMED_OBJECT`] after a [`CREATED_OR_SAVED`] is a claim too,
-/// except a [`GENERIC`] noun.
+/// except a [`GENERIC`] noun after an [`ARTIFACT`] in the same object.
 fn claimed_artifacts(text: &str) -> Vec<String> {
     let mut nouns: Vec<String> = Vec::new();
     for sentence in SENTENCE_END.split(text) {
@@ -90,10 +94,16 @@ fn claimed_artifacts(text: &str) -> Vec<String> {
         }
         // #12832: main's claim verbs and nouns guard a turn that saved a file too.
         for verb in CREATED_OR_SAVED.find_iter(sentence) {
-            let objects = CLAIMED_OBJECT.captures_iter(&sentence[verb.end()..]);
-            for noun in objects.filter_map(|c| c.get(1)) {
-                let noun = singular(noun.as_str());
-                if !GENERIC.contains(&noun.as_str()) && !nouns.contains(&noun) {
+            for object in OBJECT_SEP.split(&sentence[verb.end()..]) {
+                let Some(found) = CLAIMED_OBJECT.captures(object).and_then(|c| c.get(1)) else {
+                    continue;
+                };
+                let noun = singular(found.as_str());
+                // #12832: a generic noun counts as its own claim unless it
+                // re-describes a named artifact ("the article as a file").
+                let redescribes =
+                    GENERIC.contains(&noun.as_str()) && ARTIFACT.is_match(&object[..found.start()]);
+                if !redescribes && !nouns.contains(&noun) {
                     nouns.push(noun);
                 }
             }
@@ -116,7 +126,9 @@ fn claimed_artifacts(text: &str) -> Vec<String> {
 /// `super::tests::save_markdown_tests::a_claim_of_only_the_saved_artifact_is_unchanged`,
 /// `super::tests::save_markdown_tests::a_report_claimed_beside_one_save_is_flagged`,
 /// `super::tests::save_markdown_tests::a_canvas_created_beside_one_save_is_flagged`,
-/// `super::tests::save_markdown_tests::claims_of_saved_artifacts_by_main_nouns_are_not_flagged`.
+/// `super::tests::save_markdown_tests::claims_of_saved_artifacts_by_main_nouns_are_not_flagged`,
+/// `super::tests::save_markdown_tests::a_draft_or_document_claimed_beside_one_save_is_flagged`,
+/// `super::tests::save_markdown_tests::generic_claims_are_counted_against_the_saved_files`.
 pub(super) fn unsaved_artifacts(text: &str, saved: &[String], reported: &[String]) -> Vec<String> {
     let nouns = claimed_artifacts(text);
     let covers = |file: &String, noun: &String| file.to_ascii_lowercase().contains(noun.as_str());

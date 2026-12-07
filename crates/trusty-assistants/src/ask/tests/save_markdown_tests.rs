@@ -716,3 +716,53 @@ fn claims_of_saved_artifacts_by_main_nouns_are_not_flagged() {
         )
     );
 }
+
+/// Why: #12832 delta review — a draft, document, doc or file claimed beside
+/// the saved article was never flagged, so the reply named a file not written.
+#[test]
+fn a_draft_or_document_claimed_beside_one_save_is_flagged() {
+    for (answer, noun) in [
+        ("I saved the article and the draft.", "draft"),
+        ("I saved the article and a document.", "document"),
+        ("I saved the article and the doc.", "doc"),
+        ("I saved the article and the file.", "file"),
+    ] {
+        let out = settled_beside_the_article(answer);
+        assert_flags_once(&out, answer, noun);
+    }
+    // A generic noun that only re-describes the saved file is no claim.
+    for answer in [
+        "I saved the draft.",
+        "I saved it as a document.",
+        "I saved the article as a draft.",
+    ] {
+        let out = settled_beside_the_article(answer);
+        assert_eq!(
+            out,
+            format!("{answer}\n\n{SAVED_FILES_HEAD} `article.md` at `/p/article.md`."),
+        );
+    }
+}
+
+/// Why: #12832 delta review — generic claims are counted: two with one saved
+/// file leave one unbacked; two saved files back both.
+#[test]
+fn generic_claims_are_counted_against_the_saved_files() {
+    use crate::ask::turn_settle::settle_saves;
+    let answer = "I saved the draft and the document.";
+    let out = settled_beside_the_article(answer);
+    assert_flags_once(&out, answer, "document");
+    let tmp = tempfile::tempdir().unwrap();
+    let calls = [
+        saved("article.md", "/p/article.md"),
+        saved("teaser.md", "/p/teaser.md"),
+    ];
+    let out = settle_saves(answer, &instance(&tmp), &calls);
+    assert_eq!(
+        out,
+        format!(
+            "{answer}\n\n{SAVED_FILES_HEAD} `article.md` at `/p/article.md`; \
+             `teaser.md` at `/p/teaser.md`."
+        )
+    );
+}
