@@ -531,6 +531,10 @@ pub struct SendInputResponse {
     /// #11796: set only when `sent` is false; the message a client surfaces.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// #12897: a relay with no `Task: <id>` delivered in warn mode; absent
+    /// otherwise, so every other body is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<&'static str>,
 }
 
 impl SendInputResponse {
@@ -549,6 +553,7 @@ impl SendInputResponse {
                     submit.reason().unwrap_or("the send was refused")
                 )
             }),
+            warning: None,
         }
     }
 }

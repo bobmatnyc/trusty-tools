@@ -141,3 +141,105 @@ async fn rest_send_delivers_into_an_empty_box() {
     let keys = fake.pane_key_calls.lock().unwrap().clone();
     assert_eq!(keys, vec![("%1".to_string(), "Enter".to_string())]);
 }
+
+/// #12897: write `[pm] task_ref_mode = "refuse"` under the daemon's root.
+fn set_refuse(root: &tempfile::TempDir) {
+    std::fs::write(
+        root.path().join("config.toml"),
+        "[pm]\ntask_ref_mode = \"refuse\"\n",
+    )
+    .expect("write config");
+}
+
+/// The tmux calls the fake recorded against a pane or session.
+fn tmux_calls(fake: &FakeTmuxDriver) -> usize {
+    fake.pane_literal_calls.lock().unwrap().len()
+        + fake.pane_key_calls.lock().unwrap().len()
+        + fake.pane_send_calls.lock().unwrap().len()
+        + fake.pane_capture_calls.lock().unwrap().len()
+        + fake.send_calls.lock().unwrap().len()
+}
+
+/// A send request with the default (relay) origin.
+fn relay(text: &str) -> SendInputRequest {
+    SendInputRequest { text: text.into() }
+}
+
+/// #12897: warn mode (no config) delivers a relay with no task over HTTP and
+/// MCP, and both answers carry `warning`.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn relay_without_task_warns_over_http_and_mcp() {
+    let text = "hello control";
+    let shown = format!("● Working…\n❯ {text}\n");
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+
+    let outcome = send_core(&state, &id, relay(text)).await;
+    let body = json_body(&outcome);
+    assert_eq!(outcome.status, 200, "{body}");
+    assert_eq!(body["sent"], serde_json::json!(true), "{body}");
+    assert!(
+        body["warning"]
+            .as_str()
+            .is_some_and(|w| w.contains("Task: <id>")),
+        "{body}"
+    );
+
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+    let value = crate::daemon::mcp_session::session_send(&state, &id, text)
+        .await
+        .expect("send");
+    assert_eq!(value["sent"], serde_json::json!(true), "{value}");
+    assert!(value["warning"].is_string(), "{value}");
+}
+
+/// #12897: refuse mode answers 409 `task_id_missing` over HTTP and
+/// `sent: false` over MCP, and the tmux layer sees no call.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn relay_without_task_is_refused_over_http_and_mcp() {
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let (state, fake, id) = active_session(&root, EMPTY_BOX, EMPTY_BOX).await;
+    set_refuse(&root);
+
+    let outcome = send_core(&state, &id, relay("hello control")).await;
+    let body = json_body(&outcome);
+    assert_eq!(outcome.status, 409, "{body}");
+    assert_eq!(body["sent"], serde_json::json!(false), "{body}");
+    assert_eq!(body["submit_state"], "task_id_missing", "{body}");
+    assert!(
+        body["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("Task: <id>")),
+        "{body}"
+    );
+    assert!(body["error"].is_string(), "{body}");
+
+    let value = crate::daemon::mcp_session::session_send(&state, &id, "Task: ti-G01 go")
+        .await
+        .expect("a refusal is a verdict");
+    assert_eq!(value["sent"], serde_json::json!(false), "{value}");
+    assert_eq!(value["submit_state"], "task_id_missing", "{value}");
+    assert!(value["reason"].is_string(), "{value}");
+    assert_eq!(tmux_calls(&fake), 0, "the tmux layer saw a call");
+}
+
+/// #12897: refuse mode delivers a relay that names a ledger task, and the body
+/// carries no `warning` key, as before.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn relay_with_task_is_delivered_in_refuse_mode_without_warning() {
+    let text = "Task: zz-T00@0101 rebase";
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let shown = format!("● Working…\n❯ {text}\n");
+    let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+    set_refuse(&root);
+
+    let outcome = send_core(&state, &id, relay(text)).await;
+    let body = json_body(&outcome);
+    assert_eq!(outcome.status, 200, "{body}");
+    assert_eq!(body["submit_state"], "submitted", "{body}");
+    assert!(body.get("warning").is_none(), "{body}");
+}
