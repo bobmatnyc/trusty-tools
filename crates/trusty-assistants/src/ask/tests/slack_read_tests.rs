@@ -57,7 +57,7 @@ fn view(tools: &[(&str, Value)]) -> (ToolRegistry, Vec<Arc<Mutex<Vec<Value>>>>) 
         logs.push(calls);
     }
     (
-        read_only_view(&scratch, &loaded, &unbound(), "izzie").0,
+        read_only_view(&scratch, &loaded, &unbound(), "izzie", Ok("izzie".into())).0,
         logs,
     )
 }
@@ -252,7 +252,14 @@ fn scripted_view(read_tool: &str, script: Script) -> (ToolRegistry, Log, Log) {
         script,
         calls: Arc::clone(&list_log),
     }));
-    let view = read_only_view(&scratch, &[read_name, list_name], &unbound(), "izzie").0;
+    let view = read_only_view(
+        &scratch,
+        &[read_name, list_name],
+        &unbound(),
+        "izzie",
+        Ok("izzie".into()),
+    )
+    .0;
     (view, read_log, list_log)
 }
 

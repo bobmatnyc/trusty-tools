@@ -23,6 +23,8 @@ mod live_state_tests;
 mod live_state_unit_tests;
 // #12453: `send_email`, sent only after the owner's typed yes.
 mod mail_tests;
+// #12453 M42: trusty-memory reads held to the own palace.
+mod memory_read_tests;
 // #12453: the instance's `[mcp]` table in an ask.
 mod mcp_scope_tests;
 // #12655: MCP startup before the first model request.

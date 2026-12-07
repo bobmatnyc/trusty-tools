@@ -510,7 +510,13 @@ async fn the_gworkspace_sender_calls_compose_email_send_on_the_account() {
     let mut loaded = ToolRegistry::new();
     loaded.register(stub.clone());
     let name = composed_name(GWORKSPACE_SERVER, COMPOSE_EMAIL_TOOL);
-    let (view, _) = read_only_view(&loaded, std::slice::from_ref(&name), &unbound(), "izzie");
+    let (view, _) = read_only_view(
+        &loaded,
+        std::slice::from_ref(&name),
+        &unbound(),
+        "izzie",
+        Ok("izzie".into()),
+    );
     assert!(tool_names(&view).is_empty());
 
     let draft = Draft {

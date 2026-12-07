@@ -86,7 +86,7 @@ fn view(binding: &SharedBinding) -> (ToolRegistry, Calls) {
             calls: Arc::clone(&calls),
         }));
     }
-    let (registry, _) = read_only_view(&scratch, &loaded, binding, "izzie");
+    let (registry, _) = read_only_view(&scratch, &loaded, binding, "izzie", Ok("izzie".into()));
     (registry, calls)
 }
 

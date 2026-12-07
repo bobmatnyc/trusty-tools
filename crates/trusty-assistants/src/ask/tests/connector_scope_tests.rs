@@ -66,15 +66,15 @@ done
 "#;
 
 /// One fixture server on disk.
-struct Fixture {
-    script: PathBuf,
-    started: PathBuf,
+pub(super) struct Fixture {
+    pub(super) script: PathBuf,
+    pub(super) started: PathBuf,
     calls: PathBuf,
 }
 
 impl Fixture {
     /// The `tools/call` lines the server received.
-    fn calls(&self) -> String {
+    pub(super) fn calls(&self) -> String {
         std::fs::read_to_string(&self.calls).unwrap_or_default()
     }
 }
@@ -82,7 +82,7 @@ impl Fixture {
 /// Write a fixture named `tag` under `dir` serving `tools`, and run it once
 /// with no input so a new executable's first launch is paid outside the MCP
 /// handshake bound.
-fn fixture(dir: &Path, tag: &str, tools: &[&str]) -> Fixture {
+pub(super) fn fixture(dir: &Path, tag: &str, tools: &[&str]) -> Fixture {
     let script = dir.join(format!("{tag}.sh"));
     let started = dir.join(format!("{tag}.started"));
     let calls = dir.join(format!("{tag}.calls"));
@@ -127,7 +127,7 @@ fn entry(prefix: &str, name: &str, script: &Path) -> String {
 }
 
 /// A global `servers.toml` under `dir` holding `entries` (`(name, script)`).
-fn global(dir: &Path, entries: &[(&str, &Path)]) -> PathBuf {
+pub(super) fn global(dir: &Path, entries: &[(&str, &Path)]) -> PathBuf {
     let path = dir.join("servers.toml");
     let body: String = entries
         .iter()
@@ -138,7 +138,7 @@ fn global(dir: &Path, entries: &[(&str, &Path)]) -> PathBuf {
 }
 
 /// A provisioned home for instance `id` under `root`.
-fn home(root: &Path, id: &str) -> AssistantHome {
+pub(super) fn home(root: &Path, id: &str) -> AssistantHome {
     let id = AssistantInstanceId::new(id).expect("valid id");
     let home = AssistantHome::under(root.join("trusty-agents"), id);
     home.ensure().expect("ensure");
@@ -411,13 +411,12 @@ async fn an_instance_without_a_table_sees_the_global_reads_only() {
     assert!(!shared.started.exists());
 }
 
-/// Why: documents current behaviour, not a target. The ask path does not
-/// scope trusty-memory to the asking instance's palace: an instance with no
-/// `[mcp]` table is offered `palace_list` and `memory_recall_all`, and a
-/// `memory_recall` naming another instance's palace reaches the server with
-/// that id unchanged. Palace scoping, if added, turns this test red on purpose.
+/// Why: #12453 M42 — an ask reads only the asking instance's own palace. A
+/// `memory_recall` naming another instance's palace is refused before the
+/// call, so the server never sees that id; a recall naming no palace reaches
+/// the server with the instance's own (its id, with no `[memory] palace`).
 #[tokio::test]
-async fn an_ask_forwards_another_instances_palace_id_to_trusty_memory() {
+async fn an_ask_never_forwards_another_instances_palace_id_to_trusty_memory() {
     let tmp = tempfile::tempdir().unwrap();
     let memory = fixture(
         tmp.path(),
@@ -430,6 +429,7 @@ async fn an_ask_forwards_another_instances_palace_id_to_trusty_memory() {
     let recall = composed_name("trusty-memory", "memory_recall");
     let llm = Arc::new(Scripted::new(vec![
         tool_call(&recall, json!({ "palace": "home-b", "query": "plans" })),
+        tool_call(&recall, json!({ "query": "plans" })),
         text("ok"),
     ]));
     AskEngine::new(a, llm.clone())
@@ -437,23 +437,12 @@ async fn an_ask_forwards_another_instances_palace_id_to_trusty_memory() {
         .ask("hi")
         .await
         .expect("the ask answers");
-    let mut offered: Vec<String> = llm.requests()[0]
-        .tools
-        .iter()
-        .flatten()
-        .map(|t| t.function.name.clone())
-        .filter(|name| name.starts_with("mcp__"))
-        .collect();
-    offered.sort();
 
-    assert_eq!(
-        offered,
-        ["memory_recall", "memory_recall_all", "palace_list"]
-            .map(|t| composed_name("trusty-memory", t))
-    );
+    let calls = memory.calls();
     assert!(
-        memory.calls().contains(r#""palace":"home-b""#),
-        "{:?}",
-        memory.calls()
+        !calls.contains("home-b"),
+        "a foreign palace reached the server: {calls}"
     );
+    assert!(calls.contains(r#""palace":"home-a""#), "{calls}");
+    assert_eq!(calls.lines().count(), 1, "{calls}");
 }
