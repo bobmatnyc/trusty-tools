@@ -1,6 +1,6 @@
 [package]
 name = "trusty-gworkspace"
-version = "0.3.1"  # #10746 S13: additive api::bulk and BaseClient::with_loopback_root
+version = "0.3.2"  # #12453: send_updates on event update; append refuses an unread document
 edition = "2024" # edition 2024 required: let-chains used in api/client.rs, api/services/gmail/, api/services/docs/ (issue #258)
 description = "Google Workspace MCP server for the Trusty suite"
 license.workspace = true
