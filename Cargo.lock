@@ -12086,7 +12086,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-mpm"
-version = "1.16.1"
+version = "1.16.2"
 dependencies = [
  "anyhow",
  "async-trait",
