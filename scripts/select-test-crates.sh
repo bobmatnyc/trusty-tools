@@ -353,6 +353,7 @@ trusty-console crates/trusty-assistants/src/ask/config.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/mod.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/run.rs
 trusty-console crates/trusty-assistants/src/ask/owner_turns.rs
+trusty-console crates/trusty-assistants/src/ask/save_markdown.rs
 trusty-console crates/trusty-assistants/src/ask/turn_log.rs
 trusty-console crates/trusty-assistants/src/assistants/home.rs
 trusty-console crates/trusty-assistants/src/assistants/instance.rs
