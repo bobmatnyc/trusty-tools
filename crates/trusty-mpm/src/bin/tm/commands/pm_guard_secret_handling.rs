@@ -305,7 +305,11 @@ fn after_plain_assignments(command: &str) -> (&str, Vec<(&str, String)>) {
         rest = rest[at + sep..].trim_start();
     }
     // #12361: `TMPDIR` moves a default `mktemp`; `PATH` may run another one.
-    if from_mktemp && assigned.iter().any(|(n, _)| matches!(*n, "TMPDIR" | "PATH")) {
+    if from_mktemp
+        && assigned
+            .iter()
+            .any(|(n, _)| matches!(*n, "TMPDIR" | "PATH"))
+    {
         return (start, Vec::new());
     }
     (rest, assigned)
@@ -404,7 +408,12 @@ fn backslash_delimiter_quoted(command: &str) -> Cow<'_, str> {
     let len = tail
         .find(|c: char| !(c.is_ascii_alphanumeric() || "_.-".contains(c)))
         .unwrap_or(tail.len());
-    if len == 0 || !tail[len..].chars().next().is_none_or(|c| c == ' ' || c == '\t') {
+    if len == 0
+        || !tail[len..]
+            .chars()
+            .next()
+            .is_none_or(|c| c == ' ' || c == '\t')
+    {
         return Cow::Borrowed(command);
     }
     let word_at = op + 2 + dash;

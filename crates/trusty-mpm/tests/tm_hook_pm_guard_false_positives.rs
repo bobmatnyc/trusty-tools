@@ -651,7 +651,10 @@ fn pm_guard_allows_a_mktemp_dest_quoted_heredoc_12361() {
     assert_eq!(allowed.trim(), "", "must allow: {reported}\ngot: {allowed}");
     let secret = reported.replace("$S/scan.py", "$S/.env");
     let denied = pm_guard_stdout_in(&secret, cwd.path());
-    assert!(denied.contains("\"deny\""), "must deny: {secret}\ngot: {denied}");
+    assert!(
+        denied.contains("\"deny\""),
+        "must deny: {secret}\ngot: {denied}"
+    );
 }
 
 /// #12361 phase 2 (Architect 13:51Z): the assigned-variable grant cannot be

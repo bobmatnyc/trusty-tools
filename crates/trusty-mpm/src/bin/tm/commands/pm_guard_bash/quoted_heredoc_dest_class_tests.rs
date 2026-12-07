@@ -303,9 +303,27 @@ fn guard_12361_secret_dest_and_live_body_still_refuse_class() {
             }
             rows.push(command(prefix, "\"${S}/.env\"", "<<'EOF'", false, body));
         }
-        rows.push(command("S=$(mktemp -d); ", "\"$S/id_rsa\"", "<<'EOF'", false, body));
-        rows.push(command("S=$(mktemp -d); ", "\"$S/server.pem\"", "<<\\EOF", false, body));
-        rows.push(command("S=$(mktemp -d)\n", "\"$S\"/.env.local", "<<-'EOF'", true, body));
+        rows.push(command(
+            "S=$(mktemp -d); ",
+            "\"$S/id_rsa\"",
+            "<<'EOF'",
+            false,
+            body,
+        ));
+        rows.push(command(
+            "S=$(mktemp -d); ",
+            "\"$S/server.pem\"",
+            "<<\\EOF",
+            false,
+            body,
+        ));
+        rows.push(command(
+            "S=$(mktemp -d)\n",
+            "\"$S\"/.env.local",
+            "<<-'EOF'",
+            true,
+            body,
+        ));
     }
     // An unquoted delimiter: the body is shell text and is still judged.
     for live in ["$(cat ~/.ssh/id_rsa)", "`cat ~/.ssh/id_rsa`", "$(cat .env)"] {
@@ -359,14 +377,23 @@ fn guard_12361_an_unparsed_heredoc_or_unresolved_dest_keeps_the_scan() {
         h("S=$(echo /tmp/x); ", "\"$S/scan.py\""),
         h("S=$(mktemp -d -p \"$D\"); ", "\"$S/scan.py\""),
         h("S=$(mktemp -d --bogus); ", "\"$S/scan.py\""),
-        h("S=$(mktemp -d -p /home/user/.claude); ", "\"$S/settings.json\""),
+        h(
+            "S=$(mktemp -d -p /home/user/.claude); ",
+            "\"$S/settings.json\"",
+        ),
         h("S=$(mktemp -d XXXXXX); ", "\"$S/scan.py\""),
-        h("TMPDIR=/home/user/.claude; S=$(mktemp -d); ", "\"$S/scan.py\""),
+        h(
+            "TMPDIR=/home/user/.claude; S=$(mktemp -d); ",
+            "\"$S/scan.py\"",
+        ),
         h("PATH=/tmp/evil; S=$(mktemp -d); ", "\"$S/scan.py\""),
         h("S=$(mktemp -d; ", "\"$S/scan.py\""),
         h("S=$(mktemp -d)x; ", "\"$S/scan.py\""),
         h("S=$(mktemp -d); ", "\"$T/scan.py\""),
-        h("S=$(mktemp -d); S=/home/user/.claude; ", "\"$S/settings.json\""),
+        h(
+            "S=$(mktemp -d); S=/home/user/.claude; ",
+            "\"$S/settings.json\"",
+        ),
         h("S=$(mktemp -d)$(id); ", "\"$S/scan.py\""),
     ];
     let mut wrong = Vec::new();
