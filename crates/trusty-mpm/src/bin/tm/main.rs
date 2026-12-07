@@ -554,6 +554,7 @@ async fn main() -> anyhow::Result<()> {
         Some(Command::Divert { action }) => commands::divert::run(action).await,
         // #11033: the read side of the compress and opportunity ledgers.
         Some(Command::Savings { action }) => commands::savings_status::run(action),
+        Some(Command::Turns(args)) => commands::turns_cli::run(&args), // #12897
         Some(Command::Memory { action }) => memory(action).await,
         // #10973: a command after `--` selects the run mode (`compress_run`).
         Some(compress @ Command::Compress { .. }) => compress_run::dispatch(compress).await,
