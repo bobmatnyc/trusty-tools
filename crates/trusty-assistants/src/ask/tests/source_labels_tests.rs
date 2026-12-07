@@ -10,7 +10,7 @@ use serde_json::json;
 use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::live_state::ToolCallRecord;
 use crate::ask::okg_search::MAX_FILES_SCANNED;
-use crate::ask::source_labels::{Knowledge, UserFigures, check, conversation_note};
+use crate::ask::source_labels::{Knowledge, UserFigures, check, checked, conversation_note};
 use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME, Origin, ThreadRef, TurnLog, TurnRecord};
 use crate::assistants::AssistantHome;
 
@@ -265,6 +265,147 @@ fn a_scan_over_the_cap_leaves_the_answer_alone() {
     // Two files under a budget of one: the scan stops, so no label is judged.
     assert!(Knowledge::scan(&home.okg_dir(), 1).is_none());
     assert!(Knowledge::scan(&home.okg_dir(), 2).is_some());
+}
+
+#[test]
+fn a_label_holding_a_known_name_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let kb = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).expect("scan");
+    let user = [CORRECTION];
+    // #12860: a real title or file name with extra words is still that source.
+    for answer in [
+        "Source: the Q3 Budget Memo",
+        "Source: Q3 Budget Memo v2",
+        "Source: Q3 Budget Memo - Finance",
+        "Source: ledger.md:3",
+        "Source: ledger file",
+    ] {
+        assert_eq!(check(answer, &kb, &user, &[]), answer, "for {answer}");
+    }
+    // A title a successful tool returned, with a word added.
+    let sheet = "Source: Q3 Budget spreadsheet";
+    let read = call("mcp__fixture__read", "fixture", true, "Q3 Budget: 12 units");
+    assert_eq!(check(sheet, &kb, &user, &[read]), sheet);
+    assert_ne!(check(sheet, &kb, &user, &[]), sheet);
+    // One word of a real name (`ledger`) inside four invented ones keeps nothing.
+    assert_eq!(
+        check(&invented_reply(), &kb, &user, &[]),
+        format!(
+            "44 test credits per site (1056 / 24).\n\nSource: {}",
+            credited_note()
+        )
+    );
+}
+
+#[test]
+fn list_items_under_a_sources_header_are_labels() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let kb = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).expect("scan");
+    let user = ["Revise the brief."];
+    let answer = format!(
+        "44 credits.\n\n**Sources:**\n- Q3 Budget Memo\n- {INVENTED}\n* [ledger](sources/ledger.md)\n\
+         1. https://example.invalid/report\n2) this conversation\n\nDone."
+    );
+    let want = format!(
+        "44 credits.\n\n**Sources:**\n- Q3 Budget Memo\n- {}\n* [ledger](sources/ledger.md)\n\
+         1. https://example.invalid/report\n2) this conversation\n\nDone.",
+        conversation_note(INVENTED, None)
+    );
+    let once = check(&answer, &kb, &user, &[]).into_owned();
+    assert_eq!(once, want);
+    assert_eq!(check(&once, &kb, &user, &[]), once);
+
+    let only = format!("Sources:\n- {INVENTED}");
+    assert_eq!(
+        check(&only, &kb, &user, &[]),
+        format!("Sources:\n- {}", conversation_note(INVENTED, None))
+    );
+    let real = "Sources:\n- sources/ledger.md\n- Q3 Budget Memo";
+    assert_eq!(check(real, &kb, &user, &[]), real);
+}
+
+#[test]
+fn a_date_in_a_correction_is_not_a_figure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let kb = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).expect("scan");
+    let user = ["Correction: as of 2026-11-02 the total is 1,200."];
+    let answer = format!("The total is 1,200 as of 2026-11-02.\n\nSource: {INVENTED}");
+    let credit = UserFigures {
+        figures: vec!["1200".into()],
+        correction: true,
+    };
+
+    assert_eq!(
+        check(&answer, &kb, &user, &[]),
+        format!(
+            "The total is 1,200 as of 2026-11-02.\n\nSource: {}",
+            conversation_note(INVENTED, Some(&credit))
+        )
+    );
+}
+
+#[tokio::test]
+async fn checked_leaves_the_answer_alone_over_the_scan_cap() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let bulk = home.okg_dir().join("bulk");
+    std::fs::create_dir_all(&bulk).expect("bulk dir");
+    for i in 0..MAX_FILES_SCANNED {
+        std::fs::write(bulk.join(format!("{i}.txt")), "x").expect("write bulk");
+    }
+    let reply = invented_reply();
+
+    let answer = checked(&reply, &home, CORRECTION, &[], &[]).await;
+    assert_eq!(answer, reply);
+}
+
+/// Sets `path`'s Unix mode bits.
+#[cfg(unix)]
+fn set_mode(path: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unreadable_knowledge_base_leaves_the_answer_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let parent = home.okg_dir().parent().expect("okg parent").to_path_buf();
+    let reply = invented_reply();
+
+    // #12860: the OKG cannot even be stat'ed, which is not "no OKG".
+    set_mode(&parent, 0o000);
+    let scanned = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).is_none();
+    let answer = checked(&reply, &home, CORRECTION, &[], &[]).await;
+    set_mode(&parent, 0o755);
+
+    assert!(scanned, "an unreadable OKG is not a complete scan");
+    assert_eq!(answer, reply);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_file_never_credits_a_figure_to_the_user() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let locked = home.okg_dir().join("locked.md");
+    std::fs::write(&locked, "1056 credits\n").expect("write locked");
+    set_mode(&locked, 0o000);
+    let kb = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).expect("scan");
+
+    let out = check(&invented_reply(), &kb, &[CORRECTION], &[]).into_owned();
+    set_mode(&locked, 0o644);
+    assert_eq!(
+        out,
+        format!(
+            "44 test credits per site (1056 / 24).\n\nSource: {}",
+            conversation_note(INVENTED, None)
+        )
+    );
 }
 
 #[test]

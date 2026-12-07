@@ -5,47 +5,72 @@
 //! that is nowhere in the knowledge base, and did not say the figure came
 //! from the user. No path was cited, so [`super::cited_sources`] (#12831)
 //! does not see it. The engine checks the label itself, as #12831 does.
+//! A rewrite that denies a real source is worse than a missed invented one,
+//! so where the rule cannot tell, it leaves the answer alone.
 //!
 //! What, the whole rule:
 //! - A source label is a line, outside fenced code, that starts (after
 //!   spaces and an optional `-`, `*` or `+` list marker) with `Source:` or
 //!   `Sources:`, any case, the word optionally in `*`/`_` emphasis. The
-//!   label is the rest of that line. Nothing else is a label: not `source`
+//!   label is the rest of that line. When that rest is empty, each list
+//!   item (`-`, `*`, `+`, `1.` or `1)`) on the lines directly below, up to
+//!   the first other line, is a label. Nothing else is a label: not `source`
 //!   in prose, a table cell (`| Source |`), a quote (`> Source:`), a
 //!   parenthesised `(source: …)`, or a heading.
 //! - A label is kept byte for byte when it says the fact came from the
 //!   conversation (a word `conversation`, `chat`, `correction`, `corrected`,
 //!   `user` or `your`), or when ANY piece of it is a known source. Pieces are
 //!   the whole label and its parts split at `,`, `;`, `|`, `(`, `)`, ` and `
-//!   and ` & `. A piece is a known source when it holds `/`, `://`,
-//!   `www.` or a markdown link (paths are #12831's), or when its words
-//!   (lower-cased letters and digits; other characters ignored) equal: a
-//!   title of an OKG document, the path, file name or stem of any file under
-//!   the OKG, `knowledge base`, `knowledge graph` or `okg`; or appear as whole
-//!   words in the question, an earlier user turn of the replay window or a
-//!   successful tool result of this ask; or share a word of three or more
-//!   letters with the name or server of a successful tool call; or name a
-//!   live source (`calendar`, `gmail`, `mail`, `email`, `inbox`, `task`,
-//!   `tasks`, `drive`, `slack`, `web`) when a tool other than `okg_search`
-//!   succeeded in this ask. Matching is word-exact, never fuzzy: a near miss
-//!   in case or punctuation is the same words, so it is kept.
+//!   and ` & `. Words are lower-cased letters and digits; other characters
+//!   are ignored. A piece is a known source when it holds `/`, `://`,
+//!   `www.` or a markdown link (paths are #12831's), or when:
+//!   - its words equal, or hold as a whole-word phrase, a known name: a
+//!     title of an OKG document, the path, file name or stem of any file
+//!     under the OKG, `knowledge base`, `knowledge graph` or `okg`;
+//!   - a run of its words appears as a whole-word phrase in a successful
+//!     tool result of this ask;
+//!   - its words appear as whole words in the question, an earlier user turn
+//!     of the replay window or a successful tool result;
+//!   - it shares a word of three or more letters with the name or server of
+//!     a successful tool call; or it names a live source (`calendar`,
+//!     `gmail`, `mail`, `email`, `inbox`, `task`, `tasks`, `drive`, `slack`,
+//!     `web`) when a tool other than `okg_search` succeeded in this ask.
+//!
+//!   A contained phrase counts only when it identifies a source: it has two
+//!   or more words outside [`FILLER_WORDS`] (numbers and `v2`-style versions
+//!   are filler too), or its one such word is the label's only one. So
+//!   `ledger file` and `ledger.md:3` name the file `ledger.md`, while
+//!   `Juniper Orchard cost ledger addendum` adds four words to `ledger` and
+//!   is not kept by it.
 //! - Any other label is replaced by [`conversation_note`]. When a figure of
 //!   the answer is in a user turn but in no successful tool result and no
 //!   OKG file, the note names those figures and credits them to the user's
-//!   message (its correction, when that turn says `correct…`).
+//!   message (its correction, when that turn says `correct…`). Dates, times
+//!   and years (`1900`–`2099`) are not figures.
 //! - When the OKG holds more than [`MAX_FILES_SCANNED`] files, or cannot be
-//!   walked, the answer is returned byte for byte: a scan that stopped early
-//!   proves no label false. Checking a checked answer again changes nothing.
+//!   walked (a missing directory is an empty OKG; a permission or I/O error
+//!   is not), the answer is returned byte for byte: a scan that stopped
+//!   early proves no label false. When an OKG file cannot be read whole
+//!   (unreadable, or over [`FIGURE_SCAN_BYTES`]), no figure is credited to
+//!   the user. Checking a checked answer again changes nothing.
+//! - Cost: [`checked`] does all its file reads in one blocking task, off the
+//!   async runtime. The figure pass runs only when a label is replaced and a
+//!   figure is a candidate; it reads each OKG file at most once, at most
+//!   [`FIGURE_SCAN_BYTES`] + 1 bytes each, over at most [`MAX_FILES_SCANNED`]
+//!   files, whatever the number of figures.
 //!
-//! What it cannot catch: a label that also names one real source
-//! (`Source: ledger and the Orchard addendum`); a label that names an
-//! existing document which does not hold the figure; a title given in prose
-//! or a table rather than a `Source:` line.
+//! What it cannot catch: a label that mixes a real source with an invented
+//! one (`Source: Q3 Budget Memo and the Orchard addendum`); a label whose
+//! words are a phrase the user typed, or a two-word phrase a tool result
+//! holds; a label that names an existing document which does not hold the
+//! figure; a title given in prose, a table or a quote rather than a
+//! `Source:` line or a list item under one.
 //!
 //! Test: `super::tests::source_labels_tests` — the whole module.
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -59,6 +84,9 @@ use crate::assistants::AssistantHome;
 
 /// Bytes of one OKG file read when looking for a figure.
 const FIGURE_SCAN_BYTES: u64 = 256 * 1024;
+
+/// Longest run of label words matched against a tool result.
+const MAX_PHRASE_WORDS: usize = 8;
 
 /// Label words that say the fact came from the conversation.
 const CONVERSATION_WORDS: &[&str] = &[
@@ -78,6 +106,45 @@ const LIVE_WORDS: &[&str] = &[
     "calendar", "gmail", "mail", "email", "inbox", "task", "tasks", "drive", "slack", "web",
 ];
 
+/// Words that do not identify a source: articles, file kinds, places in a file.
+// #12860: a real name plus these words is still that name (`ledger file`).
+const FILLER_WORDS: &[&str] = &[
+    "a",
+    "an",
+    "the",
+    "of",
+    "in",
+    "from",
+    "see",
+    "per",
+    "at",
+    "file",
+    "files",
+    "document",
+    "doc",
+    "docs",
+    "page",
+    "pages",
+    "p",
+    "line",
+    "lines",
+    "section",
+    "sheet",
+    "spreadsheet",
+    "note",
+    "notes",
+    "md",
+    "markdown",
+    "txt",
+    "pdf",
+    "csv",
+    "version",
+    "draft",
+    "copy",
+    "source",
+    "sources",
+];
+
 /// What the OKG holds: the normalised names of its files and documents.
 #[derive(Debug, Default)]
 pub struct Knowledge {
@@ -88,13 +155,15 @@ pub struct Knowledge {
 }
 
 impl Knowledge {
-    /// The OKG under `okg`; `None` when it holds more than `budget` files,
-    /// so a truncated scan never makes a real label look false.
-    /// Test: `super::tests::source_labels_tests::a_scan_over_the_cap_leaves_the_answer_alone`.
+    /// The OKG under `okg`; `None` when it holds more than `budget` files or
+    /// cannot be walked, so a truncated scan never makes a real label look
+    /// false. A missing `okg` is an empty, complete OKG.
+    /// Test: `super::tests::source_labels_tests::a_scan_over_the_cap_leaves_the_answer_alone`,
+    /// `super::tests::source_labels_tests::an_unreadable_knowledge_base_leaves_the_answer_alone`.
     pub fn scan(okg: &Path, budget: usize) -> Option<Self> {
         let mut kb = Self::default();
-        if !okg.exists() {
-            // No OKG: no document exists, so the scan is complete and empty.
+        // #12860: `exists()` is false on a permission error; only a clean "no" is empty.
+        if !okg.try_exists().ok()? {
             return Some(kb);
         }
         for entry in walkdir::WalkDir::new(okg).follow_links(false) {
@@ -123,15 +192,28 @@ impl Knowledge {
         Some(kb)
     }
 
-    /// Whether some OKG file holds `figure` as a whole number.
-    fn holds_figure(&self, figure: &str) -> bool {
+    /// Which of `wanted` some OKG file holds, reading each file at most once;
+    /// `None` when a file cannot be read whole, since it may hold any of them.
+    // #12860: one pass for every figure, instead of one full pass per figure.
+    fn held_figures(&self, wanted: &BTreeSet<String>) -> Option<BTreeSet<String>> {
         use std::io::Read;
-        self.files.iter().any(|f| {
+        let mut held = BTreeSet::new();
+        for f in &self.files {
+            if held.len() == wanted.len() {
+                break;
+            }
             let mut bytes = Vec::new();
-            let read = std::fs::File::open(f)
-                .and_then(|file| file.take(FIGURE_SCAN_BYTES).read_to_end(&mut bytes));
-            read.is_ok() && figures(&String::from_utf8_lossy(&bytes)).contains(figure)
-        })
+            let file = std::fs::File::open(f).ok()?;
+            file.take(FIGURE_SCAN_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            if bytes.len() as u64 > FIGURE_SCAN_BYTES {
+                return None;
+            }
+            let found = figures(&String::from_utf8_lossy(&bytes));
+            held.extend(wanted.intersection(&found).cloned());
+        }
+        Some(held)
     }
 }
 
@@ -140,10 +222,11 @@ impl Knowledge {
 /// Why: the one call site, in the ask engine after [`super::cited_sources`],
 /// so a plain ask and a thread ask both get it before any log write.
 /// What: returns `answer` unchanged, without touching the disk, when it has
-/// no label; else scans the OKG off the async runtime and applies [`check`]
-/// with the question and the window's user turns.
+/// no label; else scans the OKG and applies [`check`] with the question and
+/// the window's user turns, both in one blocking task off the async runtime.
 /// Test: `super::tests::source_labels_tests::an_invented_title_after_a_chat_correction_is_credited_to_the_user`,
-/// `super::tests::source_labels_tests::a_thread_ask_gets_the_same_check`.
+/// `super::tests::source_labels_tests::a_thread_ask_gets_the_same_check`,
+/// `super::tests::source_labels_tests::checked_leaves_the_answer_alone_over_the_scan_cap`.
 pub async fn checked(
     answer: &str,
     home: &AssistantHome,
@@ -155,24 +238,36 @@ pub async fn checked(
         return answer.to_string();
     }
     let okg = home.okg_dir();
-    let scanned = tokio::task::spawn_blocking(move || Knowledge::scan(&okg, MAX_FILES_SCANNED));
-    let Ok(Some(kb)) = scanned.await else {
-        tracing::debug!(instance = %home.id(), "ask: OKG not fully scanned; source labels left alone");
-        return answer.to_string();
-    };
-    let mut user: Vec<&str> = window.iter().map(|t| t.question.as_str()).collect();
-    user.push(question);
-    let out = check(answer, &kb, &user, calls);
-    if let Cow::Owned(_) = out {
-        tracing::warn!(instance = %home.id(), "ask: source labels naming no document were replaced");
+    let mut user: Vec<String> = window.iter().map(|t| t.question.clone()).collect();
+    user.push(question.to_string());
+    let (text, calls) = (answer.to_string(), calls.to_vec());
+    // #12860: the figure reads in `check` run here too, never on the runtime.
+    let task = tokio::task::spawn_blocking(move || {
+        let kb = Knowledge::scan(&okg, MAX_FILES_SCANNED)?;
+        let user: Vec<&str> = user.iter().map(String::as_str).collect();
+        match check(&text, &kb, &user, &calls) {
+            Cow::Borrowed(_) => Some(None),
+            Cow::Owned(out) => Some(Some(out)),
+        }
+    });
+    match task.await {
+        Ok(Some(Some(out))) => {
+            tracing::warn!(instance = %home.id(), "ask: source labels naming no document were replaced");
+            out
+        }
+        Ok(Some(None)) => answer.to_string(),
+        _ => {
+            tracing::debug!(instance = %home.id(), "ask: OKG not fully scanned; source labels left alone");
+            answer.to_string()
+        }
     }
-    out.into_owned()
 }
 
 /// `answer` with each label that names no known source, against `kb`, the
 /// `user` turns and `calls`, replaced by [`conversation_note`]; borrowed when
-/// none is.
+/// none is. It may read OKG files, so an async caller runs it off the runtime.
 /// Test: `super::tests::source_labels_tests::each_label_form_is_kept_or_replaced_by_the_rule`,
+/// `super::tests::source_labels_tests::a_label_holding_a_known_name_is_kept`,
 /// `super::tests::source_labels_tests::a_checked_answer_is_unchanged_by_a_second_check`.
 pub fn check<'a>(
     answer: &'a str,
@@ -181,8 +276,9 @@ pub fn check<'a>(
     calls: &[ToolCallRecord],
 ) -> Cow<'a, str> {
     let ok: Vec<&ToolCallRecord> = calls.iter().filter(|c| c.ok).collect();
+    let results: Vec<String> = ok.iter().map(|c| padded(&c.text)).collect();
     let mut read: Vec<String> = user.iter().map(|u| padded(u)).collect();
-    read.extend(ok.iter().map(|c| padded(&c.text)));
+    read.extend(results.iter().cloned());
     let tool_words: HashSet<String> = ok
         .iter()
         .flat_map(|c| [c.name.as_str(), c.server.as_str()])
@@ -201,6 +297,7 @@ pub fn check<'a>(
         raw || (!words.is_empty()
             && (kb.names.contains(&words)
                 || STORE_NAMES.contains(&words.as_str())
+                || holds_name(&words, kb, &results)
                 || read.iter().any(|r| r.contains(&format!(" {words} ")))
                 || words.split(' ').any(|w| tool_words.contains(w))
                 || (live && words.split(' ').any(|w| LIVE_WORDS.contains(&w)))))
@@ -223,6 +320,51 @@ pub fn check<'a>(
     }
     out.push_str(&answer[at..]);
     Cow::Owned(out)
+}
+
+/// Whether the normalised `words` of a piece hold a known name, or a run of
+/// them is in a successful tool result, as a phrase that identifies a source.
+// #12860: a real title with extra words (`the Q3 Budget Memo v2`) is that title.
+fn holds_name(words: &str, kb: &Knowledge, results: &[String]) -> bool {
+    let padded_words = format!(" {words} ");
+    let all: Vec<&str> = words.split(' ').collect();
+    let core = core_words(&all);
+    let named = kb
+        .names
+        .iter()
+        .map(String::as_str)
+        .chain(STORE_NAMES.iter().copied())
+        .any(|n| identifies(n, &core) && padded_words.contains(&format!(" {n} ")));
+    named
+        || (0..all.len()).any(|i| {
+            (i + 1..=all.len().min(i + MAX_PHRASE_WORDS)).any(|j| {
+                let run = all[i..j].join(" ");
+                identifies(&run, &core) && results.iter().any(|r| r.contains(&format!(" {run} ")))
+            })
+        })
+}
+
+/// Whether the phrase `name` identifies a source inside a label whose
+/// non-filler words are `label_core`: two or more of its own, or the one.
+fn identifies(name: &str, label_core: &[&str]) -> bool {
+    let all: Vec<&str> = name.split(' ').collect();
+    let core = core_words(&all);
+    core.len() >= 2 || (core.len() == 1 && core == label_core)
+}
+
+/// The words of `words` that are not filler, numbers or `v2`-style versions.
+fn core_words<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    words
+        .iter()
+        .copied()
+        .filter(|w| {
+            let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+            !(FILLER_WORDS.contains(w)
+                || digits(w)
+                || w.strip_prefix('v').is_some_and(digits)
+                || w.strip_prefix('p').is_some_and(digits))
+        })
+        .collect()
 }
 
 /// Figures credited to the user, and whether a turn holding them corrects.
@@ -255,15 +397,39 @@ pub fn conversation_note(label: &str, credit: Option<&UserFigures>) -> String {
     }
 }
 
-/// The byte range of each label's text (after `Source:`), outside fences.
-fn labels(answer: &str) -> Vec<std::ops::Range<usize>> {
+/// The byte range of each label's text (after `Source:`, or each list item
+/// under an empty `Sources:`), outside fences, in order.
+/// Test: `super::tests::source_labels_tests::list_items_under_a_sources_header_are_labels`.
+fn labels(answer: &str) -> Vec<Range<usize>> {
     let fences = fenced(answer);
-    label_pattern()
-        .captures_iter(answer)
-        .filter_map(|c| c.get(1))
-        .map(|m| m.range())
-        .filter(|r| !r.is_empty() && !fences.iter().any(|f| f.start < r.end && r.start < f.end))
-        .collect()
+    let mut out = Vec::new();
+    for c in label_pattern().captures_iter(answer) {
+        let (Some(whole), Some(label)) = (c.get(0), c.get(1)) else {
+            continue;
+        };
+        if !label.is_empty() {
+            out.push(label.range());
+            continue;
+        }
+        // #12860: a bare `Sources:` header; the list items below it are the labels.
+        let mut at = whole.end() + 1;
+        while let Some(line) = answer.get(at..).filter(|s| !s.is_empty()) {
+            let end = line.find('\n').map_or(answer.len(), |n| at + n);
+            let line = &answer[at..end];
+            let item = item_pattern().captures(line).and_then(|i| i.get(1));
+            match item {
+                Some(i) if !label_pattern().is_match(line) && !i.is_empty() => {
+                    out.push(at + i.start()..at + i.end());
+                }
+                _ => break,
+            }
+            at = end + 1;
+        }
+    }
+    out.retain(|r| !r.is_empty() && !fences.iter().any(|f| f.start < r.end && r.start < f.end));
+    out.sort_by_key(|r| r.start);
+    out.dedup();
+    out
 }
 
 /// Whether `label` says the fact came from the conversation.
@@ -284,7 +450,8 @@ fn pieces(label: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The answer's figures that a user turn holds and no successful tool result
-/// or OKG file does; `None` when there are none.
+/// or OKG file does; `None` when there are none, or when an OKG file that
+/// may hold one cannot be read whole.
 fn user_figures(
     answer: &str,
     user: &[&str],
@@ -292,11 +459,17 @@ fn user_figures(
     kb: &Knowledge,
 ) -> Option<UserFigures> {
     let read: BTreeSet<String> = ok.iter().flat_map(|c| figures(&c.text)).collect();
-    let from_user: Vec<String> = figures(answer)
+    let candidates: BTreeSet<String> = figures(answer)
         .into_iter()
         .filter(|f| user.iter().any(|u| figures(u).contains(f)))
-        .filter(|f| !read.contains(f) && !kb.holds_figure(f))
+        .filter(|f| !read.contains(f))
         .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    // #12860: an unreadable file may hold the figure, so nothing is credited.
+    let held = kb.held_figures(&candidates)?;
+    let from_user: Vec<String> = candidates.difference(&held).cloned().collect();
     if from_user.is_empty() {
         return None;
     }
@@ -310,17 +483,36 @@ fn user_figures(
     })
 }
 
-/// The numbers of two or more digits in `text`, separators removed.
+/// The numbers of two or more digits in `text`, separators removed; dates,
+/// times and years are not figures.
+/// Test: `super::tests::source_labels_tests::a_date_in_a_correction_is_not_a_figure`.
 fn figures(text: &str) -> BTreeSet<String> {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     let pattern = PATTERN.get_or_init(|| {
-        Regex::new(r"\d[\d,]*(?:\.\d+)?").expect("figure pattern is a valid static regex")
+        // #12860: dates and times match first, as one token, so they are skipped whole.
+        Regex::new(
+            r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.]\d{1,2}[/.]\d{2,4}|\d{1,2}:\d{2}|\d[\d,]*(?:\.\d+)?",
+        )
+        .expect("figure pattern is a valid static regex")
     });
     pattern
         .find_iter(text)
-        .map(|m| m.as_str().trim_end_matches(',').replace(',', ""))
+        .map(|m| m.as_str())
+        .filter(|s| !s.contains(['-', '/', ':']) && !is_date_like(s))
+        .map(|s| s.trim_end_matches(',').replace(',', ""))
         .filter(|f| f.chars().filter(char::is_ascii_digit).count() >= 2)
+        .filter(|f| !is_year(f))
         .collect()
+}
+
+/// Whether a dotted token is a `d.m.yyyy` date rather than a decimal.
+fn is_date_like(s: &str) -> bool {
+    s.matches('.').count() == 2
+}
+
+/// Whether `f` is a year, 1900 to 2099.
+fn is_year(f: &str) -> bool {
+    f.len() == 4 && (f.starts_with("19") || f.starts_with("20")) && !f.contains('.')
 }
 
 /// `text` normalised, with a space at each end for whole-word containment.
@@ -334,6 +526,15 @@ fn label_pattern() -> &'static Regex {
     PATTERN.get_or_init(|| {
         Regex::new(r"(?im)^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__|\*|_)?sources?(?:\*\*|__|\*|_)?[ \t]*:(?:\*\*|__|\*|_)?[ \t]*([^\n]*?)[ \t]*$")
             .expect("label pattern is a valid static regex")
+    })
+}
+
+/// A list item line; group 1 is its text.
+fn item_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+([^\n]*?)[ \t]*$")
+            .expect("item pattern is a valid static regex")
     })
 }
 
