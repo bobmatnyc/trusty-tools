@@ -93,10 +93,10 @@ use std::time::Duration;
 
 use anyhow::Context;
 
-use crate::core::gh_login_probe::with_gh_path;
+use crate::core::gh_login_probe::{gh_nonempty_stdout_bounded, gh_output_bounded, with_gh_path};
 use crate::core::trusty_tools_config::GithubConfig;
 
-use super::{GH_ENFORCE_TIMEOUT, extract_login_token, run_bounded};
+use super::{GH_ENFORCE_TIMEOUT, extract_login_token};
 
 /// Environment variable that scopes every `gh` invocation to a private config
 /// home — the project-isolation primitive [`ensure_gh_account_for_project`]
@@ -256,7 +256,8 @@ pub(crate) fn api_login_scoped(config_dir: &str, host: &str) -> Result<String, S
 /// (#12964 test seam).
 ///
 /// What: [`api_login_scoped`]'s body after the in-process stub check; the
-/// production call passes [`GH_ENFORCE_TIMEOUT`] and `None`.
+/// production call passes [`GH_ENFORCE_TIMEOUT`] and `None`. The child runs
+/// through `gh_nonempty_stdout_bounded`, which kills it at `timeout`.
 /// Test: `a_hung_gh_api_user_is_killed_at_its_bound`,
 /// `the_api_probe_reads_an_answering_gh`, `the_api_probe_reports_a_missing_gh`.
 fn api_login_scoped_with(
@@ -265,26 +266,19 @@ fn api_login_scoped_with(
     timeout: Duration,
     gh_path: Option<&OsStr>,
 ) -> Result<String, String> {
-    let dir = config_dir.to_string();
-    let host = host.to_string();
-    let gh_path = gh_path.map(OsStr::to_os_string);
-    run_bounded(timeout, move || {
-        // #5475: single `gh` entry point. `nonempty_stdout_blocking` folds a
-        // non-zero exit and a blank login into the same `Err`.
-        Some(
-            with_gh_path(
-                scoped_gh(["api", "user", "--jq", ".login"], &dir, &host),
-                gh_path.as_deref(),
-            )
-            .nonempty_stdout_blocking()
-            .map_err(|e| format!("`gh api user --jq .login` failed: {e}")),
-        )
-    })
-    .unwrap_or_else(|| {
-        Err(format!(
+    // #5475: single `gh` entry point. A non-zero exit and a blank login fold
+    // into the same `Err`, as `nonempty_stdout_blocking` folded them.
+    let cmd = with_gh_path(
+        scoped_gh(["api", "user", "--jq", ".login"], config_dir, host),
+        gh_path,
+    );
+    // #12964: kill the gh child at the bound; the thread runner abandoned it.
+    match gh_nonempty_stdout_bounded(&cmd, timeout) {
+        Some(run) => run.map_err(|e| format!("`gh api user --jq .login` failed: {e}")),
+        None => Err(format!(
             "`gh api user --jq .login` did not respond within {timeout:?}"
-        ))
-    })
+        )),
+    }
 }
 
 /// Log when the scoped `hosts.yml` and the credential name different logins.
@@ -403,7 +397,8 @@ fn run_gh_scoped(config_dir: &str, host: &str, args: [&'static str; 2]) -> anyho
 /// test seam).
 ///
 /// What: [`run_gh_scoped`]'s body after the in-process stub check; the
-/// production call passes [`GH_ENFORCE_TIMEOUT`] and `None`.
+/// production call passes [`GH_ENFORCE_TIMEOUT`] and `None`. The child runs
+/// through `gh_output_bounded`, which kills it at `timeout`.
 /// Test: `a_hung_scoped_gh_auth_status_is_killed_at_its_bound`,
 /// `the_scoped_status_reads_an_answering_gh`,
 /// `the_scoped_status_reports_a_missing_gh`.
@@ -414,26 +409,20 @@ fn run_gh_scoped_with(
     timeout: Duration,
     gh_path: Option<&OsStr>,
 ) -> anyhow::Result<String> {
-    let config_dir = config_dir.to_string();
-    let host = host.to_string();
-    let gh_path = gh_path.map(OsStr::to_os_string);
-    run_bounded(timeout, move || {
-        // #5475: single `gh` entry point. A non-zero exit still yields text —
-        // only a spawn failure is an error here.
-        Some(
-            with_gh_path(scoped_gh(args, &config_dir, &host), gh_path.as_deref())
-                .output_blocking()
-                .map(|out| out.combined())
-                .map_err(|e| format!("failed to spawn `gh {}`: {e}", args.join(" "))),
-        )
-    })
-    .unwrap_or_else(|| {
-        Err(format!(
+    // #5475: single `gh` entry point. A non-zero exit still yields text —
+    // only a spawn failure is an error here.
+    let cmd = with_gh_path(scoped_gh(args, config_dir, host), gh_path);
+    // #12964: kill the gh child at the bound; the thread runner abandoned it.
+    let text = match gh_output_bounded(&cmd, timeout) {
+        Some(run) => run
+            .map(|out| out.combined())
+            .map_err(|e| format!("failed to spawn `gh {}`: {e}", args.join(" "))),
+        None => Err(format!(
             "`gh {}` did not respond within {timeout:?}",
             args.join(" ")
-        ))
-    })
-    .map_err(|msg| anyhow::anyhow!(msg))
+        )),
+    };
+    text.map_err(|msg| anyhow::anyhow!(msg))
 }
 
 /// Build a `gh` invocation pinned to one config dir, host, and no env token.

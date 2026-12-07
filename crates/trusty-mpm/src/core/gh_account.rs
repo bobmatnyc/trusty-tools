@@ -459,7 +459,8 @@ pub const GH_USER_ENV_VAR: &str = "GH_USER";
 /// account rather than the one named (#5851). A project that pins
 /// `github.config_dir` never reaches this function; one that does not still
 /// gets the pre-#5851 behaviour rather than nothing.
-/// What: bounded by [`GH_ENFORCE_TIMEOUT`]; returns the trimmed stdout token
+/// What: bounded by [`GH_ENFORCE_TIMEOUT`], with the `gh` child killed at the
+/// bound (#12964); returns the trimmed stdout token
 /// on a zero exit with non-empty output, else an `Err` describing why (`gh`
 /// missing, account not logged in, empty output, or a timeout) — never
 /// panics, never retries.
@@ -479,32 +480,25 @@ pub(crate) fn gh_token_via_cli_with(
     timeout: Duration,
     gh_path: Option<&std::ffi::OsStr>,
 ) -> Result<String, String> {
+    use crate::core::gh_login_probe::{gh_nonempty_stdout_bounded, with_gh_path};
     // #5851: `-u` does not discriminate on a keyring-backed machine — this is
     // the fallback for a project with no `config_dir`, not the selector.
-    let owned = account.to_string();
-    let gh_path = gh_path.map(std::ffi::OsStr::to_os_string);
-    run_bounded(timeout, move || {
-        // #5475: the non-zero and empty-output arms are the entry point's
-        // `nonempty_stdout_blocking`; the failure message stays local because
-        // it names the pinned account.
-        Some(
-            // #9750: `-u` names the account; the session's shim must not answer.
-            crate::core::gh_login_probe::with_gh_path(
-                crate::core::gh_shim_path::bypass_session_shim(trusty_common::gh::GhCommand::new(
-                    ["auth", "token", "-u", &owned],
-                )),
-                gh_path.as_deref(),
-            )
-            .nonempty_stdout_blocking()
-            .map_err(|e| format!("`gh auth token -u {owned}` failed: {e}")),
-        )
-    })
-    .unwrap_or_else(|| {
-        Err(format!(
+    // #9750: `-u` names the account; the session's shim must not answer.
+    let cmd = with_gh_path(
+        crate::core::gh_shim_path::bypass_session_shim(trusty_common::gh::GhCommand::new([
+            "auth", "token", "-u", account,
+        ])),
+        gh_path,
+    );
+    // #12964: kill the gh child at the bound; the thread runner abandoned it.
+    // #5475: the non-zero and empty-output arms keep `nonempty_stdout`'s words.
+    match gh_nonempty_stdout_bounded(&cmd, timeout) {
+        Some(run) => run.map_err(|e| format!("`gh auth token -u {account}` failed: {e}")),
+        None => Err(format!(
             "`gh auth token -u {account}` did not respond within {timeout:?} \
              (is `gh` installed and on PATH?)"
-        ))
-    })
+        )),
+    }
 }
 
 /// The spawn-env overrides resolved for one project, plus any diagnostic the
