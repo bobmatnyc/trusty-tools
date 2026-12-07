@@ -331,6 +331,34 @@ fn parse_config_keys() {
     }
 }
 
+/// #12739: `archive-agent` prints by default; `--install` and `--tm-path` parse.
+#[test]
+fn parse_archive_agent() {
+    let cli = Cli::try_parse_from(["trusty-installer", "archive-agent"]).expect("parses");
+    assert!(matches!(
+        cli.command,
+        Commands::ArchiveAgent {
+            install: false,
+            tm_path: None
+        }
+    ));
+    let cli = Cli::try_parse_from([
+        "trusty-installer",
+        "archive-agent",
+        "--install",
+        "--tm-path",
+        "/opt/tm",
+    ])
+    .expect("parses");
+    match cli.command {
+        Commands::ArchiveAgent { install, tm_path } => {
+            assert!(install);
+            assert_eq!(tm_path.as_deref(), Some(std::path::Path::new("/opt/tm")));
+        }
+        other => panic!("expected ArchiveAgent, got {other:?}"),
+    }
+}
+
 /// Parse `trusty-installer port`.
 #[test]
 fn parse_port() {
@@ -573,6 +601,17 @@ fn parse_sign() {
         Commands::Sign { target, .. } => {
             assert_eq!(target, SignTargetArg::Secrets);
             assert_eq!(target.as_set_name(), "trusty-secrets");
+        }
+        other => panic!("expected Sign, got {other:?}"),
+    }
+
+    // #12265: `trusty-architect` is a valid `tctl sign` target.
+    let architect = Cli::try_parse_from(["trusty-installer", "sign", "trusty-architect"])
+        .expect("sign trusty-architect parses");
+    match architect.command {
+        Commands::Sign { target, .. } => {
+            assert_eq!(target, SignTargetArg::Architect);
+            assert_eq!(target.as_set_name(), "trusty-architect");
         }
         other => panic!("expected Sign, got {other:?}"),
     }

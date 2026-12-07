@@ -1,0 +1,20 @@
+{
+  "version": 3,
+  "argv": [
+    "has-tag",
+    "Task: T1a"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/architect.json": "{\"owner_name\": \"Owner\"}\n"
+  },
+  "reads": [],
+  "stdout": "",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

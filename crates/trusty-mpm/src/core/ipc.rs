@@ -38,7 +38,9 @@ pub enum Response {
     /// Reply carrying a session list.
     Sessions { sessions: Vec<Session> },
     /// Reply confirming a session was created.
-    SessionStarted { session: Session },
+    /// #11090: boxed; `Session` outgrew the other variants
+    /// (`clippy::large_enum_variant`). The wire form is unchanged.
+    SessionStarted { session: Box<Session> },
     /// Generic acknowledgement.
     Ok,
     /// The request failed; carries a human-readable reason.

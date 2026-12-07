@@ -1,5 +1,9 @@
 # trusty-daemon-common
 
+A library used by trusty-browser and trusty-computer for shared macOS broker-daemon plumbing: peer uid check, owner-only files, Developer ID signing, launchd plist and audit-log rotation.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 Shared plumbing for the `trusty-browser` and `trusty-computer` broker daemons
 (issue #11692):
 

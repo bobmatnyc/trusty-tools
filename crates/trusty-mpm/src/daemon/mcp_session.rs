@@ -350,9 +350,11 @@ pub async fn session_activity(
 /// ([`crate::session_manager::SubmitState`]); `sent` is `false` for the one
 /// state that positively proves non-delivery and keeps its pre-#5699 `true`
 /// when the pane could not be read — an unobservable pane is not evidence of
-/// failure.
+/// failure. #12236: a `not_echoed_uncleared` answer adds `box_residual`
+/// ([`crate::session_manager::BoxResidual::to_json`]).
 /// Test: `session_send_unknown_id_errors`,
-/// `session_send_reports_an_unsubmitted_paste` in the `tests` module.
+/// `session_send_reports_an_unsubmitted_paste` in the `tests` module;
+/// `box_residual_json_marks_unknown_as_not_empty`.
 pub async fn session_send(
     state: &Arc<DaemonState>,
     session_id: &str,
@@ -361,18 +363,24 @@ pub async fn session_send(
     let id = parse_managed_id(session_id)?;
     let mgr = state.session_manager().await;
     let record = mgr.get(&id).await.map_err(managed_err)?;
-    let submit = mgr
-        .send_input_observed(&id, text)
+    let outcome = mgr
+        .send_input_observed_outcome(&id, text)
         .await
         .map_err(managed_err)?;
-    Ok(json!({
+    let submit = outcome.state;
+    let mut answer = json!({
         "id": record.id.to_string(),
         "sent": submit.delivered(),
         "submit_state": submit.as_str(),
         // #10747: why `sent` is false; #11798: or why not to resend.
         "reason": submit.reason(),
         "tmux_name": record.tmux_name,
-    }))
+    });
+    // #12236: what a failed clear left in the box; present only then.
+    if let Some(residual) = outcome.residual {
+        answer["box_residual"] = residual.to_json();
+    }
+    Ok(answer)
 }
 
 /// Bulk-tear-down every ephemeral session (`session_decommission_ephemeral` tool, #1508).

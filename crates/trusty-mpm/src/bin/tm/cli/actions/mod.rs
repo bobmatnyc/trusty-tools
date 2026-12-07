@@ -16,12 +16,19 @@
 //! still exercises these types through the same `crate::cli::<Type>` paths.
 
 mod agent;
+// #12739: `tm archive run`.
+mod archive;
 // #9822: `tm architect` — the Rust stand-ins for the Architect's scripts.
 mod architect;
 // #10063: `tm architect dashboard` — the dashboard store's verbs.
 mod architect_dashboard;
 mod auth;
 mod catalog;
+// #10119: `tm channels routes`.
+mod channels;
+#[cfg(test)]
+#[path = "channels_tests.rs"]
+mod channels_tests;
 // #8378 PR-C: `tm content install|update|status` (ADR-0064).
 mod content;
 mod coordinator;
@@ -63,6 +70,11 @@ mod services;
 mod sessctl;
 mod session;
 mod shell;
+// #10184: `tm skills source|sync`.
+mod skills;
+#[cfg(test)]
+#[path = "skills_tests.rs"]
+mod skills_tests;
 mod slack;
 mod telegram;
 // #5843: the `tm wait` condition-poll primitive's flag set.
@@ -72,8 +84,10 @@ mod watch;
 pub(crate) use agent::AgentAction;
 pub(crate) use architect::{ArchitectAction, UpArgs};
 pub(crate) use architect_dashboard::{DashboardArgs, DashboardVerb};
+pub(crate) use archive::ArchiveAction;
 pub(crate) use auth::AuthAction;
 pub(crate) use catalog::CatalogAction;
+pub(crate) use channels::{ChannelsAction, RoutesAction};
 pub(crate) use content::ContentAction;
 pub(crate) use coordinator::CoordinatorAction;
 pub(crate) use dbatg::{DbatgArgs, DbatgVerb};
@@ -110,6 +124,7 @@ pub(crate) use services::ServicesAction;
 pub(crate) use sessctl::SessctlAction;
 pub(crate) use session::SessionAction;
 pub(crate) use shell::ShellArg;
+pub(crate) use skills::{SkillSourceAction, SkillsAction};
 pub(crate) use slack::SlackCmd;
 pub(crate) use telegram::TelegramCmd;
 pub(crate) use wait::{WaitArgs, WaitFor};

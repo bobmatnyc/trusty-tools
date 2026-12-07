@@ -1,0 +1,25 @@
+{
+  "version": 3,
+  "argv": [
+    "relay-check",
+    "--kind",
+    "status",
+    "build the parser"
+  ],
+  "stdin": "",
+  "env": {
+    "TASK_TAG_MODE": "refuse",
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/architect.json": "{\"owner_name\": \"Owner\"}\n"
+  },
+  "reads": [
+    "local/architect.json"
+  ],
+  "stdout": "",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

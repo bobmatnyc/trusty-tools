@@ -1,0 +1,2 @@
+Fixed
+- A Chrome profile upgraded from a build with per-site access no longer keeps it: at every start the extension removes each host permission its manifest does not declare (for example `https://intranet.example/*`), unregisters leftover `site-*` scripts and deletes the dead workflow `pending` record. The optional `https://*/*` that Connect requests stays. A step that fails is logged to the extension console and never stops the extension from starting ([#12437](https://github.com/bobmatnyc/trusty-tools/issues/12437)).

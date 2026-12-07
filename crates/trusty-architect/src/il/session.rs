@@ -164,7 +164,8 @@ pub fn apply_session(st: &mut Json, a: &Json, ctx: &mut Ctx) -> IlResult<Ev> {
         Some(s @ Json::Obj(_)) => s.clone(),
         _ => Json::Obj(Vec::new()),
     };
-    for (k, mx) in [("task", 160), ("next", 200)] {
+    // #12502: msg_limits NEXT_MAX, 400.
+    for (k, mx) in [("task", 160), ("next", 400)] {
         if let Some(v) = a.opt(k) {
             ses.set(k, lim(Some(v), k, mx, true, false)?);
         }

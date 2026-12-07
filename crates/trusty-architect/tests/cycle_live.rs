@@ -132,7 +132,13 @@ fn live_cycle_renames_exactly_and_sends_nothing() -> TestResult {
         after.lines().any(|l| l == "scratch-other\t0\tkeepme"),
         "a non-tm window is left alone: {after}"
     );
-    assert!(env.written("tm-arch-scratch")?.is_empty());
+    // #12169: name the alert kinds and the alert file when this fails.
+    let kinds = env.written("tm-arch-scratch")?;
+    assert!(
+        kinds.is_empty(),
+        "alert kinds for tm-arch-scratch: {kinds:?}\n--- alerts.jsonl ---\n{}",
+        env.alerts_raw()
+    );
     assert!(
         env.log().contains("window-rename tm-arch-scratch:"),
         "{}",

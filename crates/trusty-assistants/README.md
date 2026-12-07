@@ -1,5 +1,9 @@
 # trusty-assistants
 
+`trusty-assistants` (binary `ta`) is the assistant core: channels, listeners, memory, knowledge and OKG, with a stdio MCP dispatch surface.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 Formerly `trusty-agents`; #11632 renamed the crate and its binary (`tagent`
 is now `ta`, and `tagent` stays as a deprecated alias for one release).
 
@@ -26,7 +30,7 @@ ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>
                          Hand a task to trusty-mpm or trusty-code
 ta config <verb> …       Manage inference provider credentials (API keys)
 ta config profile <verb> Show or set the user profile
-ta mcp-serve             Serve the dispatch_task tool as a stdio MCP server
+ta mcp-serve             Serve chat and dispatch_task as a stdio MCP server
 ```
 
 `ta <verb> --help` (or `-h`) prints that verb's usage and exits 0.
@@ -75,6 +79,9 @@ daemon (`ta ask-daemon <instance>`), which takes about 10 s; during that start
 asks reuse the running daemon and print no progress line. The daemon exits
 when idle. Each turn is appended to `~/trusty-agents/<id>/stores/ask-turns.jsonl`.
 
+MCP clients can call `chat` with `{"instance":"izzie","question":"What did we decide?"}`. It uses the same instance history as `ta ask` and the console API.
+The Architect can call `post_decision` with `{"origin":"architect","instance":"izzie","key":"<key>","decision":"…"}`; each key gets one thread in `stores/threads/`, and a repeat returns the stored reply.
+
 ## `ta handoff`
 
 `ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>` hands one task
@@ -93,6 +100,8 @@ without one, `tm` uses the instance home.
 ```bash
 ta handoff izzie --to tc -- "add a --dry-run flag to the export script"
 ```
+
+An assistant can also propose a handoff to the Architect (`propose_handoff` target `architect`, no `project_dir` needed); `ta approve <instance> <key> --yes` sends it once with the assistant id, thread, channel and the instance's `[architect] authority` (only `advisory`, the default, is accepted; any other value is refused when `config.toml` loads).
 
 ## Where it keeps data
 
@@ -134,6 +143,17 @@ personal or CTO template. Offline, for both instances:
 ```bash
 TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role personal izzie "hello"
 TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role cto cto-assistant "hello"
+```
+
+`scripts/e2e_assistants_recovery.sh` checks that one conversation survives a
+switch of transport and a restart (#12453). It sends turns through the
+console HTTP API and the MCP `chat` tool, restarts the console, the MCP client
+and the daemon, and asserts the order of the turn log. It runs offline with
+the echo mock, in an empty sandbox. `scripts/e2e_assistants_recovery_selftest.sh`
+covers its arguments and refusals without binaries.
+
+```bash
+scripts/e2e_assistants_recovery.sh --ta-bin "$T/debug/ta" --console-bin "$T/debug/trusty-console"
 ```
 
 ## Build and test

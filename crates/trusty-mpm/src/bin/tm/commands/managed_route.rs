@@ -468,7 +468,9 @@ mod tests {
         );
         assert!(
             to_command(&SessionAction::Resume {
-                id_or_name: "x".into()
+                id_or_name: Some("x".into()),
+                all: false,
+                dry_run: false,
             })
             .is_none()
         );

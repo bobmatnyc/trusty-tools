@@ -1,0 +1,2 @@
+Fixed
+- Two concurrent requests to a cold-parked index both succeed again. The second request waits for the first one's load and uses the same index; it no longer answers `index_loading` while the first load runs. A restore past its deadline still answers `index_loading`, and an index in neither store whose warm-boot restore is running still answers `index_loading` instead of `unknown index` (#12827).

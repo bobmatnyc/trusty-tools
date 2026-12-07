@@ -97,30 +97,27 @@ impl<'s> SessionService<'s> {
     /// session absent from that set, and reports the count and names. When
     /// tmux is unavailable nothing is reaped — reaping against an empty list
     /// would wrongly delete every session.
+    /// #11090: the reap follows tmux renames first, and the names it reports
+    /// are those of the removed ids, so a followed session is never listed.
     /// Test: `reap_removes_sessions_absent_from_tmux`.
-    pub fn reap(&self) -> ReapResult {
-        let before: Vec<String> = self
+    pub async fn reap(&self) -> ReapResult {
+        let before: Vec<(crate::core::session::SessionId, String)> = self
             .state
             .list_sessions()
             .into_iter()
-            .map(|s| s.tmux_name)
+            .map(|s| (s.id, s.tmux_name))
             .collect();
         let outcome = match TmuxDriver::discover() {
-            Ok(driver) => self.state.reap_dead_sessions(&driver),
+            Ok(driver) => self.state.reap_dead_sessions(&driver).await,
             Err(_) => {
                 tracing::info!("tmux unavailable; skipping dead-session reap");
                 crate::daemon::state::ReapResult::default()
             }
         };
-        let after: std::collections::HashSet<String> = self
-            .state
-            .list_sessions()
-            .into_iter()
-            .map(|s| s.tmux_name)
-            .collect();
         let sessions: Vec<String> = before
             .into_iter()
-            .filter(|name| !after.contains(name))
+            .filter(|(id, _)| self.state.session(*id).is_none())
+            .map(|(_, name)| name)
             .collect();
         ReapResult {
             reaped: outcome.reaped,
@@ -228,13 +225,18 @@ impl<'s> SessionService<'s> {
 /// PID discovery retries for a few seconds (claude takes 1-3 s to appear after
 /// `send-keys`), so it must not block the request handler — it runs in a
 /// short-lived background task.
-/// What: spawns a Tokio blocking task that calls
-/// [`crate::core::process::find_claude_pid_in_tmux_on`] on the server
-/// listening on `tmux_socket` (`None`: the default server, #10101); on success
-/// it records the PID via [`DaemonState::set_session_pid`]. Failure is logged,
-/// never fatal; a socket naming no reachable server looks up nothing.
-/// Test: `set_session_pid_updates_field` covers the state mutation it performs;
-/// the discovery itself is covered in `trusty-mpm-core`;
+/// What: spawns a Tokio blocking task on the server listening on
+/// `tmux_socket` (`None`: the default server, #10101). #11090: `tm launch`
+/// registers BEFORE it creates the tmux session, so the task first waits,
+/// bounded by [`SESSION_APPEAR_ATTEMPTS`], for the session to exist, and
+/// gives up when it never does or the record is removed. Once it exists the
+/// task records the session's tmux identity
+/// ([`DaemonState::capture_tmux_identity`]), then calls
+/// [`crate::core::process::find_claude_pid_in_tmux_on`] and records the PID
+/// via [`DaemonState::set_session_pid`]. Failure is logged, never fatal; a
+/// socket naming no reachable server looks up nothing.
+/// Test: `a_launch_registered_before_its_tmux_session_records_its_identity_11090`;
+/// `set_session_pid_updates_field` covers the PID mutation;
 /// `find_claude_pid_on_a_named_server_asks_only_that_server` the routing.
 pub fn spawn_pid_capture(
     state: std::sync::Arc<DaemonState>,
@@ -251,23 +253,36 @@ pub fn spawn_pid_capture(
         }
     };
     tokio::spawn(async move {
+        let task_state = std::sync::Arc::clone(&state);
         let captured = tokio::task::spawn_blocking(move || {
-            crate::core::process::find_claude_pid_in_tmux_on(
+            // #11090: the tmux session may not exist yet; an identity read
+            // before it does finds no pane and is never retried.
+            if !await_tmux_session(&task_state, id, server.as_deref(), &tmux_name) {
+                return None;
+            }
+            task_state.capture_tmux_identity(id);
+            Some(crate::core::process::find_claude_pid_in_tmux_on(
                 server.as_deref(),
                 &tmux_name,
                 10,
                 std::time::Duration::from_millis(500),
-            )
+            ))
         })
         .await;
         match captured {
-            Ok(Some(pid)) => {
+            Ok(Some(Some(pid))) => {
                 if state.set_session_pid(id, pid) {
                     tracing::info!("tracked claude PID {pid} for session {id:?}");
                 }
             }
-            Ok(None) => {
+            Ok(Some(None)) => {
                 tracing::warn!("could not find claude PID for session {id:?}");
+            }
+            Ok(None) => {
+                tracing::warn!(
+                    "tmux session for {id:?} never appeared; no claude PID or tmux identity \
+                     recorded (#11090)"
+                );
             }
             Err(e) => {
                 tracing::warn!("PID-capture task failed for session {id:?}: {e}");
@@ -275,6 +290,45 @@ pub fn spawn_pid_capture(
         }
     });
 }
+
+/// How many times [`await_tmux_session`] probes, [`SESSION_APPEAR_DELAY`]
+/// apart: ~30 s, covering `tm launch`'s splash between its registration and
+/// its tmux create (#11090).
+const SESSION_APPEAR_ATTEMPTS: u32 = 60;
+
+/// The pause between two [`await_tmux_session`] probes.
+const SESSION_APPEAR_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Block until tmux session `tmux_name` exists on `server` (#11090).
+///
+/// What: `true` once a pane of the session answers; `false` when the record
+/// `id` is removed first (a failed launch deregisters) or the
+/// [`SESSION_APPEAR_ATTEMPTS`] probes run out.
+/// Test: `a_launch_registered_before_its_tmux_session_records_its_identity_11090`.
+fn await_tmux_session(
+    state: &DaemonState,
+    id: crate::core::session::SessionId,
+    server: Option<&str>,
+    tmux_name: &str,
+) -> bool {
+    let target = crate::core::tmux::TmuxTarget::session(tmux_name);
+    for attempt in 0..SESSION_APPEAR_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(SESSION_APPEAR_DELAY);
+        }
+        if state.session(id).is_none() {
+            return false;
+        }
+        if crate::core::process::tmux_target_pid_on(server, &target).is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+#[path = "session_service_capture_tests.rs"]
+mod capture_tests;
 
 #[cfg(test)]
 mod tests {
@@ -348,14 +402,14 @@ mod tests {
         assert!(matches!(err, DaemonError::SessionNotActive { .. }));
     }
 
-    #[test]
-    fn reap_removes_sessions_absent_from_tmux() {
+    #[tokio::test]
+    async fn reap_removes_sessions_absent_from_tmux() {
         // With tmux typically absent in CI, reap is a no-op and reports zero.
         // The result shape must still be well-formed.
         let state = DaemonState::new();
         active_session(&state);
         let svc = SessionService::new(&state);
-        let result = svc.reap();
+        let result = svc.reap().await;
         assert_eq!(result.reaped, result.sessions.len());
     }
 }

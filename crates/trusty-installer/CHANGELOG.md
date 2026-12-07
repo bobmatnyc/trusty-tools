@@ -6,6 +6,118 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.17.6] — 2026-12-06
+
+### Breaking
+
+- `download::Outcome::Fallback` gains a `failure: Option<PrebuiltFailure>`
+  field. A `match` or construction that names the variant's fields must add
+  it or use `..`. `PrebuiltFailure` is a new `#[non_exhaustive]` enum:
+  `ReleaseList(ReleaseListUnavailable)` when the GitHub release list could not
+  be fetched, `Archive(ArchiveUnavailable)` when a resolved release's archive
+  was not. Both structs are new public types in `download` (Refs #12262,
+  #12278).
+
+### Added
+
+- The macOS signing set signs `trusty-architect-commit-hooks` and `trusty-architect-build-pipeline`, and `tctl sign trusty-architect` covers all 29 binaries (#12282, #12284)
+- `tctl install` places and `tctl sign` signs `trusty-architect-instructions`, the port of `instructions.py`: all 28 `src/bin` targets of `trusty-architect` are placed and signed (#12283).
+- The macOS signing set signs `trusty-architect-secondary-guard`, so all 28 `trusty-architect` binaries are signed (#12286).
+- The macOS signing set signs `trusty-architect-project-lifecycle`, so all 28 `trusty-architect` binaries are signed (#12287).
+- The macOS signing set signs `trusty-architect-session`, so all 33 `trusty-architect` binaries are signed (#12289).
+- The macOS signing set signs `trusty-architect-hooks`, so all 35 `trusty-architect` binaries are signed (#12291).
+- The macOS signing set signs `trusty-architect-tasks`, so all 35 `trusty-architect` binaries are signed (#12292).
+- The macOS signing set signs `trusty-architect-il-jobs`, so all 34 `trusty-architect` binaries are signed (#12294).
+- The macOS signing set signs `trusty-architect-mcp`, so all 37 `trusty-architect` binaries are signed (#12300).
+- `tctl install` sets the Architect up once trusty-mpm lands: after the content step it runs the placed `tm install`, then `tm fleet init --no-launch`. Each command gets one line as it starts and one report line when it ends. It never launches a session. A failure keeps the binaries, exits non-zero and names the one command to retry. An Architect that already exists or runs elsewhere is a WARN; two recorded Architects is a failure. A failed trusty-browser build or sign does not stop the Architect setup, but it exits non-zero and names its own retry (`tm install` or `tctl sign trusty-browser`) unless `tm fleet init` rebuilt the browser itself. `--no-service` / `TCTL_NO_SERVICE_BOOTSTRAP` skips the step and names `tm install && tm fleet init --no-launch`. `install.sh` now prints `tm architect` as the single next step (#12443).
+- `tctl archive-agent` prints the daily `tm archive run` LaunchAgent plist; `--install` writes it to `~/Library/LaunchAgents` and loads it. The job runs once a day from `StartCalendarInterval`, does not run at load, and exits after one pass (#12739).
+
+### Fixed
+
+- The stale-socket probe test no longer reads `Serving` when a concurrent test's
+  forked child holds the dropped listener's fd. The fixture binds the socket
+  without `listen()`, so no copy of the fd can accept a dial (Refs #12056).
+- `tctl install` now fails, exit 2, when a member's release resolves but its
+  archive for this host cannot be fetched and the `cargo install` fallback
+  also fails. The error names the archive, for example
+  `trusty-summarizer-0.2.0-aarch64-apple-darwin.tar.gz`. Before, an optional
+  member such as trusty-summarizer was skipped as "no prebuilt for this
+  platform" and the install exited 0 (Refs #12262, #12278).
+- `tctl install` also fails, exit 2, when the GitHub release list cannot be
+  fetched (HTTP 403 or 429 rate limit, a 5xx, a network fault, unparseable
+  JSON) and the `cargo install` fallback fails. The error names the
+  release-list failure, for example `403 Forbidden`. Before, this read as "no
+  release published" and an optional member was skipped with exit 0 (Refs
+  #12262).
+- An optional member with no published release still skips with exit 0
+  (#12341). Its skip line now names that cause and the cargo error, instead
+  of a fixed platform reason.
+- `tctl install` and `tctl upgrade` place `trusty-summarizer-convert` beside
+  `trusty-summarizer` from the release archive, and report trusty-summarizer
+  done only when the converter is beside the CLI and `trusty-summarizer
+  worker` reports it working. An archive without the converter is refused
+  and falls back to `cargo install`, which builds the CLI alone; that result
+  now fails the member with an error naming the converter, where before it
+  could report success (Refs #12470).
+- `tctl install --yes` no longer downloads and runs `https://claude.ai/install.sh` when Claude Code is missing; it prints the command and continues, as #1818 specified. The script fetch after an interactive yes, and the npm route, now fail within 30s on a dead network, and a failed download is reported as a failure instead of passing through `sh` as success (#12473)
+- `tctl upgrade --check` (and `tctl updates`) no longer reports "All stable-set tools are up to date." when crates.io lookups fail: it names each tool it could not check and exits 1 (#12474)
+- `tctl upgrade` without `--check` no longer reports "up to date" when crates.io lookups fail: it lists the updates it found and the tools it could not check, applies nothing, and exits 1 (#12474)
+- `tctl --help` no longer describes the member passthrough or Phase-0 stubs. `tctl <member> <verb>` still exits 2, and now names the command to run instead, such as `trusty-memory doctor` or `tctl doctor --self-check trusty-memory`, on stderr (or as `use_instead` with `--json`) (#12476).
+- `tctl version` reports `stack_version: 2.0.0`, the stack release named by `STACK_VERSION` in `stable_set.rs`, instead of the `0.0.0-scaffold` placeholder. The public `commands::version::PHASE0_STACK_VERSION` constant is removed (#12477).
+- `tctl doctor --self-check` no longer fails members with no `version` verb: a static probe table marks each member `contract` (strict `version --json` check) or `version-only` (`--version` must name the member and a semver), and output labels each mode. Exit codes: 0 (contract pass), 4 (version-only pass, not a full contract pass), 2 (any failure, as before, including a missing binary or timeout) and 3 (usage error, as before) (#12484)
+- `tctl install --no-service` no longer ends NOT VERIFIED with exit 2: its verify step checks binaries and versions only, starts, probes and waits for no daemon, names the skipped daemons and the command that starts them, and exits 0 when the binaries pass (#12485)
+- `tctl status` and `verify` now show why an on-demand trusty-analyze failed to start: the probe-failure reason carries the stderr the child wrote to its log during that attempt, and `tctl status` prints it under the member row and as `detail` in `--json` (#12486).
+- `tctl install` creates or tightens the data directory of each socket daemon (trusty-memory, trusty-search, trusty-analyze, trusty-mpm, trusty-events) at 0700 regardless of umask, and fails the install if it cannot; under umask 0002 the dirs were 0775 and every dial refused them (#12487)
+- `tctl install` now runs the just-placed `tm install` after `tm content update`, so a fresh install deploys tm's agents and skills and `tm doctor` no longer fails its agents, skills, skill_source and deployment rows. It runs with `TM_SKIP_MCP_AUTO_SETUP=1` on that child only, so an install from prebuilts never starts a `cargo install trusty-browser` source build; the tail prints one line naming `tm install` as the separate browser MCP opt-in. A failed deploy, or one skipped because a content step failed, exits non-zero and names `tm install`; the binaries stay installed. `--dry-run` lists the step (#12488).
+- `tctl install` no longer prints `deployment: clean` while `tm doctor`'s `deployment` row fails. After `tm install` it runs the just-placed `tm validate`, the check behind that doctor row, and folds the result into the install's deployment verdict. A real gap reads `deployment: drifted`, names `tm validate --repair` in the tail, and exits 2. A fresh install, which `tm validate` passes with only its first-launch info line, ends clean. A check that did not run or could not answer is never read as clean (#12488).
+- `tctl upgrade` no longer aborts every upgrade when one stable-set member has no crates.io release (crates.io answers 404, as for trusty-summarizer before its first publish): it skips that member, upgrades the rest, prints one `warning: skipped <member>: no release on crates.io` line per skipped member, and exits 5 (`EXIT_SKIPPED_UNPUBLISHED`) instead of 0. Every other lookup failure (network, timeout, HTTP 5xx, parse) still stops the run with exit 1 and applies nothing, as in #12474. A failed member (2), a missing confirmation (3) or a decline (4) keeps its own code (#12846)
+- `tctl upgrade --check` (and `tctl updates`) reports such a member in a `skipped` list and the warning line, not as "up to date", and exits 5 when nothing else failed (#12846)
+
+### Documentation
+
+- Source comments that said "2.0.0 ships the summarizer" now name the trusty-mpm 2.0.0 release and the crate version it ships, trusty-summarizer 0.2.0 (tag `trusty-summarizer-v0.2.0`) ([#12489](https://github.com/bobmatnyc/trusty-tools/issues/12489)).
+
+## [0.17.5] — 2026-11-30
+
+### Added
+
+- `tctl install` places `trusty-summarizer` with the rest of the stack: it is an optional, non-daemon stable-set member, so a fresh install puts it on PATH and a host with no prebuilt for it still installs everything else ([#12262](https://github.com/bobmatnyc/trusty-tools/issues/12262)).
+- `tctl install` installs trusty-architect, an OPTIONAL non-daemon member placed before trusty-mpm: the release archive (or `cargo install trusty-architect`) puts all 22 `trusty-architect-*` binaries in `$CARGO_HOME/bin` (default `~/.cargo/bin`) with the other trusty binaries, health-gated through `trusty-architect-sched --version` (Refs [#12265](https://github.com/bobmatnyc/trusty-tools/issues/12265))
+- `tctl install` signs the trusty-architect binaries with the rest, each with identifier `com.trusty.<binary>`, and `tctl sign trusty-architect` signs them explicitly (Refs [#12265](https://github.com/bobmatnyc/trusty-tools/issues/12265))
+- `tctl config` skips trusty-architect, whose scheduler CLI has no `config` verb, so a bare `tctl config` with it installed no longer reports a failing row (Refs [#12265](https://github.com/bobmatnyc/trusty-tools/issues/12265))
+- The macOS signing set signs `trusty-architect-share-requests`, the `share_requests.py` port (#12279)
+- The macOS signing set signs `trusty-architect-rc`, and the `architect_release_12265` guard now fails when any `trusty-architect` binary is missing from the signing set (#12281)
+
+### Fixed
+
+- The macOS signing set now signs `trusty-architect-inbox`, so every one of the 26 `trusty-architect` binaries is signed (Refs [#12288](https://github.com/bobmatnyc/trusty-tools/issues/12288))
+- The macOS signing set now signs `trusty-architect-cli-profile` and `trusty-architect-dream-catchup`, so every one of the 24 `trusty-architect` binaries is signed (Refs [#12333](https://github.com/bobmatnyc/trusty-tools/issues/12333))
+- `tctl install` skips an optional member that has no release archive and no crates.io crate even when its binary is already installed, and exits 0; a required member in that state still fails the install ([#12341](https://github.com/bobmatnyc/trusty-tools/issues/12341)).
+
+## [0.17.4] — 2026-11-28
+
+### Breaking
+
+- trusty-installer 0.17.3 ships a public-API break under the internal numbering
+  policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-installer-0.17.3.txt` (Refs #8699).
+- trusty-installer 0.17.4 ships a public-API break under the internal numbering
+  policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-installer-0.17.4.txt` (Refs #11587).
+  `SignTargetArg` gains four variants, `Browser`, `Console`, `Review` and `Installer`, so an exhaustive `match` over it must add arms.
+  `commands::macos_signing::post_install_search` and `post_install_mpm` are removed. Signing moved to the install-step signer
+  (`InstallSigner::sign_then_start` and `sign_member`), and the no-certificate TCC guidance they printed is now
+  `commands::macos_signing::post_install_guidance(member, json, existed_before, primary_path)`.
+
+### Fixed
+
+- `tctl install` signs every installed trusty binary through one step: each member's binaries as they land, before their service starts, then any other signable binary in the install directory, such as trusty-secrets and trusty-browser. Each signature is read back, and the install prints one line per binary. A binary already Developer-ID signed with its identifier is left alone. A failed signature with an identity configured makes the run exit 2. With no identity configured, each binary gets a `NOT signed` warning and the exit code is unchanged. The `--json` report carries a `signing` array (Refs #11587).
+- A member whose binary fails to sign is not started: `tctl install` skips its service or supervisor bootstrap, and `tctl upgrade` signs each upgraded binary before it restarts the daemon and restarts nothing when the sign fails. Either run then exits non-zero (Refs #11587).
+- `tctl sign` accepts `trusty-browser` (both binaries, identifier `com.trusty.browser`), `trusty-console`, `trusty-review` and `trusty-installer` (Refs #11587).
+- The `macos_signing` doc comment no longer links to the removed `post_install_search` and `post_install_mpm` hooks (Refs #11587).
+
+### Changed
+
+- `tctl sign <target>` exits 3 when no Developer ID Application certificate is available, and keeps exit 1 for every other signing failure, so a caller can tell the two apart. `scripts/install-trusty-memory-signed.sh` and `scripts/install-trusty-assistants-signed.sh` now soft-pass only exit 3, exiting 0 with `NOT SIGNED` as the last output line; a codesign error, a locked keychain or a wrong-Team-ID signature prints an ERROR line and exits 1 (Refs #11683).
+
 ## [0.17.3] — 2026-11-27
 
 ### Breaking

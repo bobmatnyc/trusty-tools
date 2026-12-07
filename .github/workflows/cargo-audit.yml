@@ -76,6 +76,7 @@ jobs:
 
       # #11094: the OKF extraction worker is its own workspace with its own
       # lock, which a plain `cargo audit` never reads.
+      # #12778: xberg 1.5.5 resolves calamine 0.39, so no waiver applies.
       - name: Run cargo audit (workers/okf-extract/Cargo.lock)
         run: cargo audit --file workers/okf-extract/Cargo.lock
 

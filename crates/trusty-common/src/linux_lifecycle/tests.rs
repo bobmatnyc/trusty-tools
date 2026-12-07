@@ -227,6 +227,39 @@ fn read_error_is_skipped_only_for_a_vanished_or_foreign_entry() {
     }
 }
 
+// #12238: an exit between the scan's `exe` read and its `environ` open failed
+// a concurrent scan with EACCES. Only a task whose mm is gone — no `VmSize:`
+// in `status` and an empty `cmdline` — is an exit; every other shape stays
+// unreadable, so an undumpable or mid-`exec` process still fails closed.
+#[test]
+fn an_unreadable_environ_is_an_exit_only_when_the_mm_is_released() {
+    let root = tempfile::tempdir().expect("fake proc");
+    let table = ProcessTable::at(root.path());
+    let live_status: &[u8] = b"Name:\tlc\nState:\tS (sleeping)\nVmSize:\t1000 kB\n";
+    let exited_status: &[u8] = b"Name:\tlc\nState:\tR (running)\n";
+    let argv: &[u8] = b"/opt/bin/daemon\0serve\0";
+    let cases: [(u32, &[u8], &[u8], bool); 4] = [
+        (101, exited_status, b"", true),
+        (102, live_status, argv, false),
+        (103, live_status, b"", false),
+        (104, exited_status, argv, false),
+    ];
+    for (pid, status, cmdline, released) in cases {
+        let dir = root.path().join(pid.to_string());
+        std::fs::create_dir(&dir).expect("fake entry");
+        std::fs::write(dir.join("status"), status).expect("fake status");
+        std::fs::write(dir.join("cmdline"), cmdline).expect("fake cmdline");
+        assert_eq!(
+            liveness::released_its_mm(pid, &table),
+            released,
+            "pid {pid}"
+        );
+    }
+    assert!(liveness::released_its_mm(999, &table), "a vanished entry");
+    let me = std::process::id();
+    assert!(!liveness::released_its_mm(me, &ProcessTable::system()));
+}
+
 // #11085: every entry point without `_with_table` scans the real `/proc`.
 #[test]
 fn the_system_process_table_is_proc() {

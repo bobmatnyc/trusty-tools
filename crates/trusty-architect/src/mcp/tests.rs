@@ -1,0 +1,289 @@
+//! Failure-path tests of the MCP bridge (#12300 W4c): malformed requests,
+//! unknown methods, crashes, stdin and stdout errors, the status runner and
+//! the reply wait. The recorded sessions cover the happy paths byte for byte.
+
+use std::io::{self, Cursor, Read, Write};
+use std::path::Path;
+use std::time::Duration;
+
+use super::cli::run;
+use super::rpc::serve;
+use super::tools::{get_reply, status};
+use super::{Deps, Fault, StatusCmd, has_ctrl, id_ok, sender_ok};
+use crate::clock::FakeClock;
+use crate::pyjson_load::loads;
+
+const NOW: f64 = 1_795_784_400.0;
+
+fn no_env(_: &str) -> Option<String> {
+    None
+}
+
+fn nonce() -> io::Result<String> {
+    Ok("00000001".to_owned())
+}
+
+fn deps<'a>(root: Option<&Path>, clock: &'a FakeClock, status: Vec<StatusCmd>) -> Deps<'a> {
+    Deps {
+        env: &no_env,
+        checkout: root.map(Path::to_path_buf),
+        status,
+        clock,
+        nonce: &nonce,
+    }
+}
+
+fn argv(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// Runs the command line on `stdin`; returns stdout, stderr and the exit code.
+fn run_on(args: &[&str], stdin: &[u8], d: &Deps<'_>) -> (String, String, i32) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run(
+        &argv(args),
+        &mut Cursor::new(stdin.to_vec()),
+        &mut out,
+        &mut err,
+        d,
+    );
+    (
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+        code,
+    )
+}
+
+#[test]
+fn serve_answers_malformed_lines_and_keeps_serving() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = FakeClock::new(NOW);
+    let d = deps(Some(dir.path()), &clock, Vec::new());
+    let input = b"{not json\n[1]\n\n   \n{\"jsonrpc\":\"1.0\",\"id\":3,\"method\":\"ping\"}\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}\n";
+    let (out, err, code) = run_on(&["serve"], input, &d);
+    assert_eq!(
+        out,
+        concat!(
+            "{\"jsonrpc\": \"2.0\", \"id\": null, \"error\": {\"code\": -32700, \"message\": \"parse error\"}}\n",
+            "{\"jsonrpc\": \"2.0\", \"id\": null, \"error\": {\"code\": -32600, \"message\": \"invalid request\"}}\n",
+            "{\"jsonrpc\": \"2.0\", \"id\": 3, \"error\": {\"code\": -32600, \"message\": \"invalid request\"}}\n",
+            "{\"jsonrpc\": \"2.0\", \"id\": 4, \"result\": {}}\n",
+        )
+    );
+    assert_eq!((err.as_str(), code), ("", 0));
+}
+
+#[test]
+fn serve_answers_an_unknown_method_with_32601_and_a_notification_with_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = FakeClock::new(NOW);
+    let d = deps(Some(dir.path()), &clock, Vec::new());
+    let input = b"{\"jsonrpc\":\"2.0\",\"method\":\"nope\"}\n{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"method\":\"nope\"}\n";
+    let (out, _, code) = run_on(&["serve"], input, &d);
+    assert_eq!(
+        out,
+        "{\"jsonrpc\": \"2.0\", \"id\": \"x\", \"error\": {\"code\": -32601, \"message\": \"method not found: nope\"}}\n"
+    );
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn serve_stops_with_a_crash_on_a_non_object_params() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = FakeClock::new(NOW);
+    let d = deps(Some(dir.path()), &clock, Vec::new());
+    let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":[1]}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n";
+    let (out, err, code) = run_on(&["serve"], input, &d);
+    assert_eq!(out, "", "the line after the crash is never answered");
+    assert_eq!(
+        err,
+        "AttributeError: 'list' object has no attribute 'get'\n"
+    );
+    assert_eq!(code, 1);
+}
+
+#[test]
+fn send_rejects_an_unhashable_kind_as_a_crash() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = FakeClock::new(NOW);
+    let d = deps(Some(dir.path()), &clock, Vec::new());
+    let input = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"architect_send","arguments":{"text":"hi","sender":"codex","kind":["fyi"]}}}"#;
+    let (out, err, code) = run_on(&["serve"], input, &d);
+    assert_eq!(out, "");
+    assert_eq!(
+        err,
+        "TypeError: cannot use 'list' as a dict key (unhashable type: 'list')\n"
+    );
+    assert_eq!(code, 1);
+    assert!(!dir.path().join("inbox").exists(), "nothing is queued");
+}
+
+struct BrokenPipe;
+
+impl Write for BrokenPipe {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(io::Error::from_raw_os_error(libc::EPIPE))
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn serve_reports_a_broken_stdout() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = FakeClock::new(NOW);
+    let d = deps(Some(dir.path()), &clock, Vec::new());
+    let mut err = Vec::new();
+    let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n";
+    let code = run(
+        &argv(&["serve"]),
+        &mut Cursor::new(input.to_vec()),
+        &mut BrokenPipe,
+        &mut err,
+        &d,
+    );
+    assert_eq!(code, 1);
+    assert_eq!(
+        String::from_utf8_lossy(&err),
+        "BrokenPipeError: [Errno 32] Broken pipe\n"
+    );
+}
+
+struct FailingStdin;
+
+impl Read for FailingStdin {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::from_raw_os_error(libc::EIO))
+    }
+}
+
+#[test]
+fn serve_reports_a_stdin_read_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = FakeClock::new(NOW);
+    let d = deps(Some(dir.path()), &clock, Vec::new());
+    let inbox = d.inbox().unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let mut input = io::BufReader::new(FailingStdin);
+    let r = serve(&mut input, &mut out, &mut err, &d, &inbox);
+    assert_eq!(
+        r,
+        Err(Fault::Crash(
+            "OSError: [Errno 5] Input/output error".to_owned()
+        ))
+    );
+    assert!(out.is_empty());
+}
+
+#[test]
+fn serve_reports_stdin_that_is_not_utf8() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = FakeClock::new(NOW);
+    let d = deps(Some(dir.path()), &clock, Vec::new());
+    let (out, err, code) = run_on(&["serve"], b"\xff\xfe\n", &d);
+    assert_eq!(out, "");
+    assert!(err.starts_with("UnicodeDecodeError: "), "{err}");
+    assert_eq!(code, 1);
+}
+
+#[test]
+fn status_reports_a_missing_command() {
+    let clock = FakeClock::new(NOW);
+    let cmds = vec![("IL digest", argv(&["/nonexistent/w4c/datg", "digest"]))];
+    let d = deps(None, &clock, cmds);
+    assert_eq!(
+        status(&d),
+        Ok("## IL digest\ncould not run: FileNotFoundError: [Errno 2] No such file or directory: '/nonexistent/w4c/datg'".to_owned())
+    );
+}
+
+#[test]
+fn status_output_not_utf8_is_a_value_fault() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = FakeClock::new(NOW);
+    let cmds = vec![("IL digest", argv(&["/bin/sh", "-c", "printf '\\377'"]))];
+    let d = deps(Some(dir.path()), &clock, cmds);
+    assert_eq!(status(&d), Err(Fault::Value));
+    let input =
+        br#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"architect_status"}}"#;
+    let (out, _, code) = run_on(&["serve"], input, &d);
+    assert_eq!(
+        out,
+        "{\"jsonrpc\": \"2.0\", \"id\": null, \"error\": {\"code\": -32700, \"message\": \"parse error\"}}\n"
+    );
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn get_reply_waits_then_reports_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = FakeClock::new(NOW);
+    let d = deps(Some(dir.path()), &clock, Vec::new());
+    let inbox = d.inbox().unwrap();
+    let args = loads(r#"{"id": "0123456789ab", "wait_seconds": 5}"#).unwrap();
+    assert_eq!(get_reply(&args, &d, &inbox), Ok("pending".to_owned()));
+    assert_eq!(clock.sleeps(), vec![Duration::from_secs(2); 3]);
+}
+
+#[test]
+fn run_without_an_inbox_refuses() {
+    let clock = FakeClock::new(NOW);
+    let d = deps(None, &clock, Vec::new());
+    let (out, err, code) = run_on(&["serve"], b"", &d);
+    assert_eq!(out, "");
+    assert!(err.contains("no Architect checkout"), "{err}");
+    assert_eq!(code, 1);
+}
+
+#[test]
+fn patterns_follow_python_re_dollar() {
+    assert!(sender_ok("codex") && sender_ok("codex\n") && sender_ok("a.b_c-D9"));
+    assert!(!sender_ok("") && !sender_ok("\n") && !sender_ok("codex\n\n") && !sender_ok("a b"));
+    assert!(sender_ok(&"x".repeat(64)) && !sender_ok(&"x".repeat(65)));
+    assert!(id_ok("0123456789ab") && id_ok("0123456789ab\n"));
+    assert!(!id_ok("0123456789AB") && !id_ok("0123456789a") && !id_ok("0123456789abc"));
+    assert!(!has_ctrl("tab\tnew\nline\r") && has_ctrl("bell\u{7}") && has_ctrl("del\u{7f}"));
+}
+
+/// The recordings avoid `tm-` names (the replay scrubber refuses them), so
+/// the pane-pointer line of a reply to a PM sender is pinned here.
+#[test]
+fn reply_to_a_tm_sender_asks_for_a_pane_pointer() {
+    let dir = tempfile::tempdir().unwrap();
+    let line = r#"{"ts": "2026-11-27T12:50:00Z", "session": "mcp:tm-proj-01", "kind": "fyi", "source": "mcp", "sender": "tm-proj-01", "nonce": "0000000b", "text": "build is green"}"#;
+    std::fs::create_dir_all(dir.path().join("inbox")).unwrap();
+    std::fs::write(
+        dir.path().join("inbox/pm-messages.jsonl"),
+        format!("{line}\n"),
+    )
+    .unwrap();
+    let mid: String = crate::sha1::sha1_hex(line.as_bytes())
+        .chars()
+        .take(12)
+        .collect();
+    let clock = FakeClock::new(NOW);
+    let d = deps(Some(dir.path()), &clock, Vec::new());
+    let o = super::verbs::reply(
+        &mid,
+        "Ship the release from main today.",
+        false,
+        &d,
+        &d.inbox().unwrap(),
+    );
+    assert_eq!(
+        (o.stdout.as_str(), o.stderr.as_str(), o.code),
+        (
+            format!("replied and acked {mid}\npane pointer needed: tm-proj-01\n").as_str(),
+            "",
+            0
+        )
+    );
+    let acks = std::fs::read_to_string(dir.path().join("inbox/pm-acks.jsonl")).unwrap();
+    assert_eq!(
+        acks,
+        format!(
+            "{{\"ts\": \"2026-11-27T13:00:00Z\", \"id\": \"{mid}\", \"outcome\": \"replied via architect-mcp\"}}\n"
+        )
+    );
+}

@@ -50,7 +50,8 @@ async fn poll_corpus_for(lane: &Bm25Lane, palace: &str, query: &str) -> Vec<Stri
 /// CANONICAL palace's own corpus, read over that palace's socket by a client
 /// this test builds itself.
 /// Test: this test itself.
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_aliased_write_indexes_into_the_resolved_palaces_corpus() {
     // The write path embeds; the mock keeps that off the ONNX model-download
     // path. It has no bearing on which socket the index request is sent to,

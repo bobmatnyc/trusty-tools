@@ -1,0 +1,2 @@
+Fixed
+- The `trusty-memory` daemon runtime now runs at most 64 blocking-pool threads instead of tokio's default of 512; further blocking work queues. A burst of redb reads and writes no longer starts hundreds of threads. Threads parked behind a stalled write (#8314) are not freed by the cap, so other blocking work waits until that write ends. The user-scope rulings search no longer holds a blocking thread while it waits on more blocking work, so a full pool cannot deadlock it (#12757).

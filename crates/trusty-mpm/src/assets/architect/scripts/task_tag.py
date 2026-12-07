@@ -31,7 +31,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
-IL_ID = r"[a-z][a-z0-9]{1,7}-T[0-9a-f]{2}"
+IL_ID = r"[a-z][a-z0-9]{1,7}-T[0-9a-km-np-z]{2}"   # #11135: base 34 (ids36.DIGIT_RE); hex ids still match
 DASH_ID = r"T[0-9a-f]{2,4}"
 LOOSE_RE = re.compile(
     rf"(?<![\w-])Task:[ \t]*(?:(?P<il>{IL_ID})(?:@(?P<stamp>\d{{4}}))?|(?P<dash>{DASH_ID}))(?![\w@-])")
@@ -147,7 +147,7 @@ def relay_check(text, kind="", urgent=False, no_task=False, session="", mode_ove
 # ---- structured IL block (DOC-89 v1, #11133 phase 1) ------------------------------------------------
 # #11133: phase 1 parses the block beside the legacy line; no hook enforces it yet (DOC-89 section 12).
 
-BLOCK_ID = r"[a-z][a-z0-9]{1,7}-[GDAT][0-9a-f]{2}"
+BLOCK_ID = r"[a-z][a-z0-9]{1,7}-[GDAT][0-9a-km-np-z]{2}"   # #11135: base 34; hex ids still match
 BLOCK_ID_RE = re.compile(rf"^{BLOCK_ID}$")
 BLOCK_FENCE_RE = re.compile(r"^(`{3,}|~{3,})[ \t]*il[ \t]*$")
 BLOCK_LINE_RE = re.compile(r"^([a-z]+): (.+)$")
@@ -213,7 +213,7 @@ def _secret_shape(value):
 
 def _check_id(value, letters, key):
     if not BLOCK_ID_RE.match(value) or value.split("-")[1][0] not in letters:
-        return f"{key}: bad id {value!r} (want <code>-<{'|'.join(letters)}><hex2>, code [a-z][a-z0-9]{{1,7}})"
+        return f"{key}: bad id {value!r} (want <code>-<{'|'.join(letters)}><b34x2>, code [a-z][a-z0-9]{{1,7}})"
     return None
 
 

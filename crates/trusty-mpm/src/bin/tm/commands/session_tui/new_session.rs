@@ -93,6 +93,9 @@ pub(crate) enum Target {
         /// [`local_checkout_for`]'s answer for the registry row, resolved when
         /// the list is built; `None` when `repo_url` names no project at all.
         checkout: Option<PathBuf>,
+        /// #12216: the row is `registered_via: auto`, so the picker offers it
+        /// only when it is the cwd repo ([`super::new_session_cwd::with_cwd`]).
+        auto: bool,
     },
     /// #11822: the cwd repo, when no registry row names it.
     Cwd(ProjectIdentity),
@@ -466,6 +469,7 @@ impl NewSessionFlow {
                     name,
                     repo,
                     checkout,
+                    ..
                 }) => match request_for_registered(name, repo, checkout.as_deref()) {
                     Ok(request) => Step::Create(request),
                     Err(message) => Step::Reject(message),

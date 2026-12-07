@@ -12,25 +12,25 @@
 //! `a_read_during_a_batch_sees_task_session_and_header_together`,
 //! `a_read_behind_a_hung_writer_is_unavailable_within_the_wait`.
 
-use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::super::error::DashError;
+use crate::ledger::store::FlockGuard;
 
 /// The lock file's name under the store root.
 pub const LOCK_FILE: &str = ".lock";
 
-/// Holds `<root>/.lock` exclusively until the returned file drops.
+/// Holds `<root>/.lock` exclusively until the returned guard drops.
 ///
 /// # Errors
 /// [`DashError::Unavailable`] when `wait` passes; [`DashError::Io`].
-pub(super) fn acquire(root: &Path, wait: Duration) -> Result<File, DashError> {
+pub(super) fn acquire(root: &Path, wait: Duration) -> Result<FlockGuard, DashError> {
     crate::ledger::store::lock(&root.join(LOCK_FILE), Some(wait)).map_err(DashError::from)
 }
 
-/// Holds `<root>/.lock` shared until the returned file drops, so a read waits
+/// Holds `<root>/.lock` shared until the returned guard drops, so a read waits
 /// for a batch in progress but never for another read (#10679).
 ///
 /// `None` when there is no lock file to open: a read never creates one (a
@@ -40,9 +40,9 @@ pub(super) fn acquire(root: &Path, wait: Duration) -> Result<File, DashError> {
 /// # Errors
 /// [`DashError::Unavailable`] when `wait` passes; [`DashError::Io`] when
 /// `flock` fails for another reason.
-pub(super) fn acquire_shared(root: &Path, wait: Duration) -> Result<Option<File>, DashError> {
+pub(super) fn acquire_shared(root: &Path, wait: Duration) -> Result<Option<FlockGuard>, DashError> {
     let path = root.join(LOCK_FILE);
-    let file = match File::open(&path) {
+    let file = match std::fs::File::open(&path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(DashError::io(&path)(e)),
@@ -51,7 +51,8 @@ pub(super) fn acquire_shared(root: &Path, wait: Duration) -> Result<Option<File>
     loop {
         // SAFETY: the fd is open for the life of `file`; flock touches nothing else.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
-            return Ok(Some(file));
+            // #12183: the guard unlocks on drop, not only on close.
+            return Ok(Some(FlockGuard::locked(file)));
         }
         let err = std::io::Error::last_os_error();
         if err.kind() != std::io::ErrorKind::WouldBlock {
@@ -66,3 +67,7 @@ pub(super) fn acquire_shared(root: &Path, wait: Duration) -> Result<Option<File>
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[cfg(test)]
+#[path = "lock_tests.rs"]
+mod tests;

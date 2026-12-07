@@ -221,6 +221,7 @@ async fn decommissioned_widget() -> (
             project_key: Some("acme/widget".into()),
             decommissioned_at: Some(now),
             archived_at: Some(now),
+            registered_via: None,
         })
         .await
         .expect("register decommissioned widget");

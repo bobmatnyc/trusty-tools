@@ -5,7 +5,7 @@
 //! route that makes a model run. Three of them apply here, on top of the
 //! router-wide ones: the routes refuse a request no gated listener admitted,
 //! the POST needs a same-origin `Origin`, and each ask is logged with its peer.
-//! What: [`router`] mounts the three assistants routes behind
+//! What: [`router`] mounts the assistants routes behind
 //! [`require_gated_listener`], and the POST behind [`require_same_origin`] and
 //! a body cap. [`ask_handler`] validates, dials the instance's running daemon
 //! through [`ask_socket`], maps the outcome to a status, and logs one line.
@@ -20,7 +20,7 @@ use axum::extract::{DefaultBodyLimit, Path as AxumPath, Request, State};
 use axum::http::{StatusCode, header::ORIGIN};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::json;
@@ -30,7 +30,7 @@ use super::ask::{AskFailure, AskLimits, ask_socket};
 use super::routes::{
     blocking, error, instances_or_500, list_handler, turns_handler, unknown_instance,
 };
-use super::{AGENTS_APP_NAME, InstanceId, ReplyErrorKind, socket_path_in};
+use super::{AGENTS_APP_NAME, InstanceId, ReplyErrorKind, plans, socket_path_in};
 use crate::routes::origin_guard::WriteOrigins;
 use crate::server::AppState;
 use crate::tailnet_peer::AdmittedBy;
@@ -52,24 +52,64 @@ pub const MAX_CONCURRENT_ASKS: usize = 4;
 /// Four times the question cap leaves room for JSON escaping.
 pub const MAX_ASK_BODY_BYTES: usize = 4 * MAX_QUESTION_BYTES;
 
-/// The three assistants routes, each refused on an ungated listener.
+/// The assistants routes, each refused on an ungated listener.
 ///
 /// Why: #11748 item 5 — the assistants routes may be served only where the
 /// loopback guard or the tailnet peer gate ran. The router-level guards are
 /// per listener, so a router served any other way (a plain `axum::serve` on a
 /// public address) would otherwise answer.
-/// What: the two PR1 GETs and the POST, with [`require_gated_listener`] as a
-/// route layer over all three; the POST also carries [`require_same_origin`]
-/// and a [`MAX_ASK_BODY_BYTES`] body limit.
+/// What: the GETs (#12453 adds `handoffs`, #12865 `plans`) and the writes,
+/// with [`require_gated_listener`] as a route layer over all of them. The ask
+/// POST and the #12865 plan writes (create, delete, pause, resume) also
+/// carry [`require_same_origin`]; the ask and the create carry a body limit.
 /// Test: `ungated_listener_cannot_reach_assistants` (`tests/assistants_ask.rs`).
 pub(crate) fn router(self_origins: WriteOrigins) -> Router<AppState> {
     Router::new()
         .route("/api/console/assistants", get(list_handler))
         .route("/api/console/assistants/{id}/turns", get(turns_handler))
+        // #12453: read-only, behind the same gated-listener layer as `/turns`.
+        .route(
+            "/api/console/assistants/{id}/handoffs",
+            get(super::handoffs::handoffs_handler),
+        )
         .route(
             "/api/console/assistants/{id}/ask",
             post(ask_handler)
                 .layer(DefaultBodyLimit::max(MAX_ASK_BODY_BYTES))
+                .route_layer(from_fn_with_state(
+                    self_origins.clone(),
+                    require_same_origin,
+                )),
+        )
+        // #12865: the plan routes; every write needs the same-origin guard.
+        .route(
+            "/api/console/assistants/{id}/plans",
+            get(plans::list_handler).merge(
+                post(plans::create_handler)
+                    .layer(DefaultBodyLimit::max(plans::MAX_PLAN_BODY_BYTES))
+                    .route_layer(from_fn_with_state(
+                        self_origins.clone(),
+                        require_same_origin,
+                    )),
+            ),
+        )
+        .route(
+            "/api/console/assistants/{id}/plans/{plan_id}",
+            delete(plans::delete_handler).route_layer(from_fn_with_state(
+                self_origins.clone(),
+                require_same_origin,
+            )),
+        )
+        .route(
+            "/api/console/assistants/{id}/plans/{plan_id}/pause",
+            post(plans::pause_handler).route_layer(from_fn_with_state(
+                self_origins.clone(),
+                require_same_origin,
+            )),
+        )
+        .route(
+            "/api/console/assistants/{id}/plans/{plan_id}/resume",
+            post(plans::resume_handler)
                 .route_layer(from_fn_with_state(self_origins, require_same_origin)),
         )
         .route_layer(from_fn(require_gated_listener))
@@ -96,7 +136,7 @@ async fn require_gated_listener(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-/// Refuse with `403` a POST whose `Origin` is missing or not the console's own.
+/// Refuse with `403` a write whose `Origin` is missing or not the console's own.
 ///
 /// Why: #11748 item 6. The router-wide write guard admits a POST with no
 /// `Origin` (for `curl` and `tm`); a model run from the browser page must
@@ -121,11 +161,12 @@ async fn require_same_origin(
     if let Err(reason) = verdict {
         warn!(
             reason,
-            "assistants: refused an ask whose Origin is {reason}"
+            path = req.uri().path(),
+            "assistants: refused a write whose Origin is {reason}"
         );
         return error(
             StatusCode::FORBIDDEN,
-            "an ask needs the console's own Origin header",
+            "a write needs the console's own Origin header",
         );
     }
     next.run(req).await
@@ -136,6 +177,26 @@ async fn require_same_origin(
 #[serde(deny_unknown_fields)]
 struct AskBody {
     question: String,
+    /// #12453: the window-thread key, forwarded to the daemon; absent is the
+    /// instance's one plain-ask thread.
+    #[serde(default)]
+    thread_key: Option<String>,
+}
+
+/// Longest window-thread key; a mirror of trusty-assistants'
+/// `ask/owner_turns.rs` `MAX_THREAD_KEY_LEN`.
+/// Test: `assistants_uds::tests::the_mirrored_constants_match_the_source`.
+pub(crate) const MAX_THREAD_KEY_LEN: usize = 64;
+
+/// Whether `key` is 1 to [`MAX_THREAD_KEY_LEN`] ASCII letters, digits, `_`
+/// or `-`: trusty-assistants' `valid_thread_key`, checked here for a `400`.
+/// Test: `ask_with_a_bad_thread_key_is_400` (`tests/assistants_ask.rs`).
+fn valid_thread_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= MAX_THREAD_KEY_LEN
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// What the per-ask log line records; filled in as the ask proceeds.
@@ -147,10 +208,12 @@ struct AskLog {
 
 /// `POST /api/console/assistants/{id}/ask` — one question to a running instance.
 ///
-/// What: `{"question":"…"}` in; `200 {"instance","answer"}` out. Refusals, in
+/// What: `{"question":"…", "thread_key"?:"…"}` in; `200 {"instance","answer"}`
+/// out. `thread_key` (#12453) names the window thread; it is forwarded to the
+/// daemon. Refusals, in
 /// order: `400` invalid id (before any filesystem or socket access); `413`
 /// body over [`MAX_ASK_BODY_BYTES`] or question over [`MAX_QUESTION_BYTES`];
-/// `400` malformed body or blank question; `404` an id `ta list` does not
+/// `400` malformed body, blank question or bad `thread_key`; `404` an id `ta list` does not
 /// name, with `available`; `503` with a `ta ask-daemon` hint when no daemon serves
 /// the socket (the console never starts one); `504` on a connect or ask
 /// timeout; `502` with a `kind` for a daemon error or a bad reply; `500` when
@@ -229,8 +292,8 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
         )
             .into_response();
     };
-    let question = match parse_question(body) {
-        Ok(q) => q,
+    let (question, thread_key) = match parse_question(body) {
+        Ok(parsed) => parsed,
         Err((status, outcome, message)) => {
             log.outcome = outcome;
             return error(status, message);
@@ -274,7 +337,8 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
         }
     };
     let socket = socket_path_in(&data_dir, &id);
-    match ask_socket(&socket, &question, state.assistants_ask_limits).await {
+    let limits = state.assistants_ask_limits;
+    match ask_socket(&socket, &question, thread_key.as_deref(), limits).await {
         Ok(answer) => {
             log.outcome = "answer";
             Json(json!({ "instance": id, "answer": answer })).into_response()
@@ -322,10 +386,10 @@ async fn read_body(body: Body) -> Result<Bytes, Refusal> {
         })
 }
 
-/// The question in `body`, or why it is refused.
-/// Test: `ask_with_an_oversize_question_is_413`, `ask_with_a_blank_question_is_400`
-/// (`tests/assistants_ask.rs`).
-fn parse_question(body: Result<Bytes, Refusal>) -> Result<String, Refusal> {
+/// The question and window-thread key in `body`, or why it is refused.
+/// Test: `ask_with_an_oversize_question_is_413`, `ask_with_a_blank_question_is_400`,
+/// `ask_with_a_bad_thread_key_is_400` (`tests/assistants_ask.rs`).
+fn parse_question(body: Result<Bytes, Refusal>) -> Result<(String, Option<String>), Refusal> {
     let bytes = body?;
     let parsed: AskBody = serde_json::from_slice(&bytes).map_err(|e| {
         (
@@ -348,7 +412,20 @@ fn parse_question(body: Result<Bytes, Refusal>) -> Result<String, Refusal> {
             format!("a question is at most {MAX_QUESTION_BYTES} bytes"),
         ));
     }
-    Ok(parsed.question)
+    if parsed
+        .thread_key
+        .as_deref()
+        .is_some_and(|k| !valid_thread_key(k))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "bad_thread_key",
+            format!(
+                "thread_key must be 1 to {MAX_THREAD_KEY_LEN} ASCII letters, digits, `_` or `-`"
+            ),
+        ));
+    }
+    Ok((parsed.question, parsed.thread_key))
 }
 
 /// Map an [`AskFailure`] to a status, a log outcome and a body naming no path.

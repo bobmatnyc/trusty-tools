@@ -115,23 +115,20 @@ fn tracked_scaffold_paths(project_dir: &Path) -> Option<BTreeSet<String>> {
     if !project_dir.join(".git").exists() {
         return None;
     }
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(project_dir)
-        .args([
-            "ls-files",
-            "--",
-            ".claude/agents",
-            ".claude/skills",
-            ".claude/output-styles",
-        ])
-        .output()
-        .ok()?;
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(project_dir).args([
+        "ls-files",
+        "--",
+        ".claude/agents",
+        ".claude/skills",
+        ".claude/output-styles",
+    ]);
+    // #12689: killed at the budget; the row reads Unknown through its wrapper.
+    let output = crate::core::doctor_bounded::run_child(cmd).ok()?;
     if !output.status.success() {
         return None;
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    Some(text.lines().map(str::to_owned).collect())
+    Some(output.stdout.lines().map(str::to_owned).collect())
 }
 
 /// Render the exact, copy-pasteable remediation for a non-empty collision

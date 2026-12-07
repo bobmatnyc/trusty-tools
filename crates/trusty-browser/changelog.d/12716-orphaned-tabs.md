@@ -1,0 +1,2 @@
+Added
+- `browser_tabs` marks a tab with `"orphaned": true` when a session that has ended opened it and left it open. No tab is closed at session end, and a user tab a session only selected is never marked. Every other entry is unchanged. The broker keeps this list in memory, so a broker restart loses it; Chrome tab ids do not survive a browser restart either ([#12716](https://github.com/bobmatnyc/trusty-tools/issues/12716)).

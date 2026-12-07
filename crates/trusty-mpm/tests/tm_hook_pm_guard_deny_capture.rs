@@ -198,8 +198,13 @@ fn a_build_the_lease_refuses_is_denied_and_recorded() {
         .find(|e| e.record.crate_target == "trusty_mpm::pm_guard")
         .unwrap_or_else(|| panic!("no pm-guard record among {errors:#?}"));
     let fields = &deny.record.fields;
+    // #10567: the #8879 script guard's bash parser refuses the unterminated
+    // `$(` first, so the record carries its label.
+    let parse_refused = stdout.contains("bash parser") && fields.contains("check=secret-file-read");
     assert!(
-        fields.contains("check=main-checkout-write") || fields.contains("check=build-lease"),
+        fields.contains("check=main-checkout-write")
+            || fields.contains("check=build-lease")
+            || parse_refused,
         "{fields}"
     );
     for part in [command, "session=s-8722"] {

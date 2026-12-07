@@ -55,12 +55,23 @@ const TURN_LOG: &str = "trusty-assistants/src/ask/turn_log.rs";
 const HOME: &str = "trusty-assistants/src/assistants/home.rs";
 const INSTANCE: &str = "trusty-assistants/src/assistants/instance.rs";
 const HEALTH: &str = "trusty-agents-common/src/health.rs";
+const ASK_CONFIG: &str = "trusty-assistants/src/ask/config.rs";
+const OWNER_TURNS: &str = "trusty-assistants/src/ask/owner_turns.rs";
 
 #[test]
 fn the_mirrored_constants_match_the_source() {
     declares(
         DAEMON,
         &format!("pub const PROTOCOL_VERSION: u32 = {PROTOCOL_VERSION};"),
+    );
+    // #12453: a request without a kind goes at the oldest version.
+    declares(
+        DAEMON,
+        &format!("pub const MIN_PROTOCOL_VERSION: u32 = {MIN_PROTOCOL_VERSION};"),
+    );
+    declares(
+        DAEMON,
+        "pub fn request_protocol(kind: Option<AskKind>) -> u32 {\n    if kind.is_some() {\n        PROTOCOL_VERSION\n    } else {\n        MIN_PROTOCOL_VERSION\n    }\n}",
     );
     declares(
         HOME,
@@ -107,6 +118,18 @@ fn the_mirrored_constants_match_the_source() {
     declares(DAEMON, "pub const MAX_LINE_BYTES: u64 = 1024 * 1024;");
     // #11748: the client keeps its write half open; EOF cancels the ask.
     declares(DAEMON, "keeps its write half OPEN");
+    // #12453: the window-thread key rule the route checks for a 400.
+    declares(
+        OWNER_TURNS,
+        &format!(
+            "pub const MAX_THREAD_KEY_LEN: usize = {};",
+            ask_route::MAX_THREAD_KEY_LEN
+        ),
+    );
+    declares(
+        OWNER_TURNS,
+        ".all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')",
+    );
 }
 
 /// #11748 review (ruling (a)): the 503 hint names a verb `ta` accepts, which
@@ -147,8 +170,35 @@ fn the_wire_structs_match_the_source() {
     let (path, text) = source(DAEMON);
     assert_eq!(
         struct_fields(&path, &text, "AskRequest"),
-        ["protocol: u32", "question: String"]
+        // #12633: #12624 added `usage_log`; #12453 added `kind`.
+        // #12453 M23: `thread`, sent at protocol 3; the console sends none.
+        [
+            "protocol: u32",
+            "question: String",
+            "usage_log: Option<PathBuf>",
+            "kind: Option<AskKind>",
+            "thread: Option<ThreadRef>",
+            "thread_key: Option<String>"
+        ]
     );
+    // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.
+    let (config_path, config) = source(ASK_CONFIG);
+    let kind_field = "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub kind: Option<AskKind>,";
+    assert!(
+        text.contains(kind_field),
+        "`{kind_field}` is not in {}",
+        path.display()
+    );
+    for needle in [
+        "#[serde(rename_all = \"lowercase\")]\npub enum AskKind {",
+        "    #[default]\n    Ask,\n    /// A brief.\n    Brief,\n}",
+    ] {
+        assert!(
+            config.contains(needle),
+            "`{needle}` is not in {}",
+            config_path.display()
+        );
+    }
     assert_eq!(
         struct_fields(&path, &text, "AskReply"),
         ["protocol: u32", "daemon_pid: u32", "outcome: ReplyOutcome"]
@@ -177,17 +227,32 @@ fn the_turn_record_fields_match_the_source() {
     assert!(text.contains("#[serde(deny_unknown_fields)]\npub struct TurnRecord {"));
     assert_eq!(
         struct_fields(&path, &text, "TurnRecord"),
-        ["v: u32", "at: String", "question: String", "answer: String"]
+        [
+            "v: u32",
+            "at: String",
+            "question: String",
+            "answer: String",
+            "thread_key: Option<String>"
+        ]
     );
+    // #12453: an unkeyed line keeps its old bytes.
+    assert!(text.contains(
+        "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub thread_key: Option<String>,"
+    ));
 }
 
 /// AC4: the JSON shape is pinned as literals; a change on either side fails.
 #[test]
 fn the_wire_shapes_are_pinned() {
-    assert_eq!(PROTOCOL_VERSION, 1);
+    assert_eq!(PROTOCOL_VERSION, 2);
+    assert_eq!(request_protocol(None), 1);
+    assert_eq!(request_protocol(Some(AskKind::Brief)), 2);
     let req = AskRequest {
-        protocol: PROTOCOL_VERSION,
+        protocol: request_protocol(None),
         question: "q".into(),
+        usage_log: None,
+        kind: None,
+        thread_key: None,
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
@@ -220,6 +285,35 @@ fn the_wire_shapes_are_pinned() {
     ] {
         assert_eq!(serde_json::to_value(kind).expect("ser"), json!(text));
     }
+    for (kind, text) in [(AskKind::Ask, "ask"), (AskKind::Brief, "brief")] {
+        assert_eq!(serde_json::to_value(kind).expect("ser"), json!(text));
+    }
+}
+
+/// #12633: a request without `usage_log` keeps the pre-#12624 bytes, so an
+/// older daemon parses it, and a line without the field still parses here.
+#[test]
+fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
+    let req = AskRequest {
+        protocol: request_protocol(None),
+        question: "q".into(),
+        usage_log: None,
+        kind: None,
+        thread_key: None,
+    };
+    let line = serde_json::to_string(&req).expect("ser");
+    assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);
+    let back: AskRequest = serde_json::from_str(&line).expect("de");
+    assert_eq!(back, req);
+    let with: AskRequest =
+        serde_json::from_value(json!({"protocol": 1, "question": "q", "usage_log": "/u.jsonl"}))
+            .expect("de");
+    assert_eq!(with.usage_log.as_deref(), Some(Path::new("/u.jsonl")));
+    // #12453: a request with a kind parses too.
+    let brief: AskRequest =
+        serde_json::from_value(json!({"protocol": 2, "question": "q", "kind": "brief"}))
+            .expect("de");
+    assert_eq!(brief.kind, Some(AskKind::Brief));
 }
 
 #[test]
@@ -365,4 +459,108 @@ fn the_window_drops_its_first_partial_line() {
 
     let whole = read_tail_window(&log, 10, 9 * width).expect("read");
     assert_eq!((whole.total, whole.skipped, whole.truncated), (9, 0, false));
+}
+
+const LEDGER: &str = "trusty-assistants/src/handoff/ledger.rs";
+const HANDOFF: &str = "trusty-assistants/src/handoff/mod.rs";
+
+/// #12453: the ledger file, version, record tags and fields the console folds
+/// are `ta`'s own; a change there fails here.
+#[test]
+fn the_ledger_mirror_matches_the_source() {
+    declares(
+        LEDGER,
+        &format!(
+            "pub const LEDGER_FILE: &str = \"{}\";",
+            handoffs::LEDGER_FILE
+        ),
+    );
+    declares(
+        LEDGER,
+        &format!(
+            "pub const LEDGER_RECORD_VERSION: u32 = {};",
+            handoffs::LEDGER_RECORD_VERSION
+        ),
+    );
+    declares(LEDGER, "home.stores_dir().join(LEDGER_FILE)");
+    for needle in [
+        "#[serde(tag = \"kind\", rename_all = \"snake_case\")]\npub enum LedgerRecord {",
+        "    Intent {\n        v: u32,\n        key: String,\n        at: String,\n        target: Target,\n        task: String,\n    },",
+        "    Done {\n        v: u32,\n        key: String,\n        at: String,\n        result: Outcome,\n    },",
+        "#[serde(tag = \"outcome\", rename_all = \"snake_case\")]\npub enum Outcome {",
+        "    Dispatched {",
+        "    Failed { error: String },",
+        "    OutcomeUnknown { error: String },",
+        // The fold: the first intent keeps target and task; a later one reopens.
+        ".and_modify(|e| e.outcome = open.clone())",
+        // #12453 (critic): an open intent reads `OutcomeUnknown` in `ta`.
+        "let open = Outcome::OutcomeUnknown {",
+        "A completion with no intent before it is\n    /// ignored.",
+    ] {
+        declares(LEDGER, needle);
+    }
+    // #12453 M22: `Target` gained `Architect`; the console's `Harness` mirrors it.
+    declares(
+        HANDOFF,
+        "#[serde(rename_all = \"snake_case\")]\npub enum Target {\n    /// trusty-mpm, through its durable managed session.\n    Tm,\n    /// trusty-code, through `task.run`.\n    Tc,\n    /// The Architect, through `architect_send`; only `ta approve` sends to it.\n    // #12453 M22\n    Architect,\n}",
+    );
+}
+
+/// #12453 (D6 open): the title is at most 60 characters, cut between chars.
+#[test]
+fn a_task_title_is_cut_on_a_char_boundary() {
+    assert_eq!(handoffs::TITLE_MAX_CHARS, 60);
+    assert_eq!(handoffs::task_title("short"), "short");
+    assert_eq!(handoffs::task_title(&"é".repeat(70)), "é".repeat(60));
+    assert_eq!(handoffs::task_title(&"x".repeat(60)), "x".repeat(60));
+}
+
+const PLAN_MOD: &str = "trusty-assistants/src/plan/mod.rs";
+const PLAN_CLI: &str = "trusty-assistants/src/plan/cli.rs";
+const PLAN_RULE: &str = "trusty-assistants/src/plan/rule.rs";
+
+/// #12865: the `ta plan` surface the plan routes run — the refusal status,
+/// the flags `add_args` emits, the rule shape `RuleBody` mirrors, and the
+/// list object the GET passes through.
+#[test]
+fn the_plan_contract_matches_the_source() {
+    declares(
+        PLAN_MOD,
+        &format!("pub const EXIT_REFUSED: u8 = {};", plans_cli::EXIT_REFUSED),
+    );
+    for flag in [
+        "\"--assistant\"",
+        "\"--instruction\"",
+        "\"--title\"",
+        "\"--once\"",
+        "\"--every\"",
+        "\"--hourly\"",
+        "\"--daily\"",
+        "\"--weekly\"",
+        "\"--monthly\"",
+        "\"--tz\"",
+        "\"--monitor\"",
+        "\"--json\"",
+    ] {
+        declares(PLAN_CLI, flag);
+    }
+    declares(PLAN_CLI, "\"pause\" | \"resume\" | \"delete\" =>");
+    declares(
+        PLAN_CLI,
+        "println!(\"{}\", serde_json::json!({ \"plans\": views }));",
+    );
+    // `cli_message` reads the reason after this prefix.
+    declares(
+        "trusty-assistants/src/cli.rs",
+        "eprintln!(\"Error: {refused}\");",
+    );
+    for shape in [
+        "#[serde(tag = \"kind\", rename_all = \"snake_case\")]\npub enum Rule {",
+        "Every { secs: u64 },",
+        "Hourly,",
+        "Monthly {\n        day: u32,",
+        "weekday: Weekday,",
+    ] {
+        declares(PLAN_RULE, shape);
+    }
 }

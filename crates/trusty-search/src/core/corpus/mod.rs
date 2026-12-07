@@ -24,6 +24,8 @@
 
 pub mod contrib;
 mod corpus_ops;
+// #10664: which embedder produced this corpus's vectors.
+mod embedder_stamp;
 // #10738: the identity stamp and pending-bump marker in `_meta`.
 mod identity_meta;
 // #10110: range reads and one-transaction deletes for a batch removal.
@@ -36,10 +38,14 @@ mod meta_ops;
 // timeout is never reported as a corrupted on-disk format.
 pub mod open_failure;
 pub(crate) mod open_guard;
+// #12819: a refused reopen logs once per index per minute, not per query.
+pub(crate) mod refusal_log;
 // #8884: the durable record of refused embeddings, read at restore.
 mod refusal_ops;
 // #9169: when a reindex last committed the corpus, read by project.resolve.
 mod reindex_stamp;
+// #12819: an open running redb's repair tells the open gate to wait for it.
+pub(crate) mod repair_watch;
 mod store_impl;
 mod tables;
 // #5357: `_meta` fault injectors for the fail-closed regression tests. Kept out
@@ -54,7 +60,7 @@ mod types;
 pub(crate) use self::batch_remove_ops::SelectedRows;
 pub use self::corpus_ops::{PathRewrite, PathRewriteOutcome};
 pub use self::open_failure::CorpusOpenFailure;
-pub(crate) use self::open_guard::open_serialized;
+pub(crate) use self::open_guard::{open_refused, open_serialized};
 pub(crate) use self::reindex_stamp::read_reindexed_unix_at;
 pub use self::store_impl::CorpusStore;
 // #6171: the KG load gate lives in `core::symbol_graph` and needs the format

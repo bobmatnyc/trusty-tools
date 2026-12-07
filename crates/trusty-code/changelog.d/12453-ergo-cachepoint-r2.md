@@ -1,0 +1,3 @@
+Fixed
+
+- A `bedrock/us.amazon.ergo-1.0` turn whose last tool result is followed by a user message (for example the task replayed after a compaction) no longer fails with a 400 `ValidationException` ("Cache point cannot be inserted after the preceding content block"). Every Ergo request is now sent with no cache points and no `temperature`, both of which Ergo rejects, so each call makes one accepted request instead of two rejected attempts and a third. A "cache point" rejection from a model id that hides Ergo, such as an application inference profile, now gets the cache-point retry too. Opus, Nova and other models keep their cache points and temperature (#12453).

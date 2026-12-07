@@ -8,6 +8,36 @@ Unreleased changes live as fragments in `changelog.d/`.
 
 ---
 
+## [0.10.1] — 2026-11-30
+
+### Added
+
+- `page_read` and `page_find` list elements with an `onclick` attribute, a `tabindex` of 0 or more, or a `cursor:pointer` they set themselves, marked `hint: "clickable"`. Entries report `hidden` (`aria-hidden`, `inert`, `opacity` or `clipped`) and `covered: true` when `elementFromPoint` at the element's centre answers another element (#11359)
+
+### Fixed
+
+- A standing grant no longer ends with `browser_gone` when Chrome stops the idle MV3 extension worker while the browser stays open. The 45 s reconnect grace is gone: a grant whose worker left waits with no deadline, ops answer `BrowserDisconnected` meanwhile, and the grant ends only on revoke, unenroll, or a worker hello from a new browser incarnation (a browser restart). Grants restored after a broker restart follow the same rule. The extension worker no longer empties its grant table and drops the `https://*/*` permission after 105 s without a broker answer; the broker's next acknowledgement is the only prune (#11570)
+- A Keychain read that raises a prompt nobody answers no longer hangs the broker sockets: the read fails with a named `KeychainTimeout` error after 10 s, a second read while it is still blocked fails at once with `KeychainBusy`, and the socket answers its usual error (#12110)
+- `page_click` and the other trusted-input actions, `page_screenshot` and `page_emulate` no longer answer a bare `DebuggerBusy` when Chrome refuses the debugger attach. A leftover attachment of Trusty Browser's own is detached and the attach retried once, and two commands on one tab take turns (a later one waits up to 2 s) instead of the second being refused. Any refusal that remains names its `holder` (`trusty-browser`, `extension-frame` for a page that carries another extension's frame, such as a password manager's menu on a sign-in page, or `unknown`), Chrome's `cause` with any URL removed, and a `next` step (#12244)
+- `page_click` on an element in a cross-origin child frame waits, up to 1 s, for the child to draw two frames of its own and reads the owner's position again before the first input event, so a cold start no longer sends the click before the browser can route it to the child. A child that draws nothing in that time is refused `Obscured` with no input sent (#12255)
+- Every `OutcomeUnknown` from the extension names a `reason` and the `site` that raised it, plus the `frame` for a frame action, and the broker relays them. A click the child frame did not see adds `landed` (`owner`, `top`, `none` or `unknown`), so a click the top page received instead is reported (#12255)
+
+### Security
+
+- Typing into password, new-password and one-time-code fields (`page_type`, `page_type_at` and character `page_press`) now answers `NotTypable` with `tab` and `origin` unless the owner allowed typing for that exact site from the extension popup. Grants live in broker memory and end with Disconnect or a browser restart; no agent, operator or MCP request can create one (#12246).
+- `page_read` and `page_find` no longer report the value of a field whose `autocomplete` is `current-password`, `new-password` or `one-time-code`, in any frame, and no element name, `text` match or `include_text` text carries the content of such a field (#12246).
+- `page_type_at` classifies the field its click focused in the top document and in same-origin child frames as the last step before any text is sent, and answers `NotTypable` with a null `origin` when the focused element does not hold the click point. A click on a `label` that focuses its control, and a click under a `delegatesFocus` shadow host whose tree holds the focus, type as before; a wrapper that moves focus with a script `focus()` call refuses. Focus on a cross-origin child frame, an `embed`, an `object` holding another origin, or a `fencedframe` answers `NotTypable` with a null `origin` for `page_type_at` and for `page_press` with a null `ref`; an `embed` refuses whatever its origin. In `page_type_at` any exception refuses the same way. Null-ref `page_press` with focus in a cross-origin child changed from `NotEditable` to `NotTypable` for every key, Enter included. Typing into cross-origin child frames through focus is left to #12311 (#12246).
+- `page_type` and `page_press` through a frame-scoped ref classify the field in the child frame's own document: a secret field there answers `NotTypable` naming the child's origin unless the owner granted that exact origin; a grant for the top site does not cover it (#12246).
+
+## [0.10.0] — 2026-11-28
+
+### Added
+
+- `browser_open_tab` opens a background tab at an allowed URL and returns it already leased to the session; `browser_close_tab` closes only a tab the session opened, answering `TabNotOpened` for a user tab leased with `browser_select` and `TabNotLeased` for a tab the session does not lease (#11208)
+- `page_screenshot` returns the viewport as a PNG image block with a `capture_id`, the image size, the captured region and the viewport metrics (CSS size, devicePixelRatio, zoom, scroll), captured with CDP `Page.captureScreenshot` over the existing `debugger` permission; a capture over the size budget answers `CaptureTooLarge` and is never downscaled (#11211)
+- `page_click_at` and `page_type_at` take image pixels of a capture, map them to CSS pixels and dispatch trusted CDP input; they answer `StaleCapture` for a capture older than 5 s or a changed viewport, and `OutOfViewport` for a point outside it (#11211)
+- A screenshot whose image aspect ratio differs from its region by more than 2% (the viewport resized mid-capture) answers `StaleCapture`; an `open_tab` or `close_tab` with an unknown outcome is journaled, so a retry with the same `request_id` never opens a second tab, and a tab the extension created but could not finish is closed (#11211)
+
 ## [0.9.0] — 2026-11-27
 
 ### Fixed

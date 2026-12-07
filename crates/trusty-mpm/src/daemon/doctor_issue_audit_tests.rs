@@ -166,3 +166,94 @@ fn issue_audit_check_never_fails() {
         assert_eq!(check.name, CHECK_NAME);
     }
 }
+
+/// #12445: the `gh` bound leaves room for the config reads under the row's.
+#[test]
+fn the_gh_budget_fits_inside_the_row_budget() {
+    assert!(
+        AUDIT_GH_BUDGET < crate::core::doctor_bounded::ROW_BUDGET,
+        "{AUDIT_GH_BUDGET:?}"
+    );
+}
+
+/// Kills the stub `gh` on drop, so a red run leaves no sleeper behind and
+/// does not hold the runtime's blocking pool at shutdown.
+struct KillOnDrop(Option<libc::pid_t>);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            // SAFETY: `kill` takes no pointers; a stale pid only yields ESRCH.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+}
+
+/// Whether `pid` still names a process (a reaped child does not).
+fn pid_alive(pid: libc::pid_t) -> bool {
+    // SAFETY: signal 0 only checks that the pid exists.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// The pid the stub `gh` wrote to `pid_file`, polled until `deadline`.
+///
+/// `None` when no complete pid appeared in time; the caller fails on that.
+fn wait_for_pid(pid_file: &std::path::Path, deadline: Duration) -> Option<libc::pid_t> {
+    let end = std::time::Instant::now() + deadline;
+    loop {
+        let pid = std::fs::read_to_string(pid_file)
+            .ok()
+            .and_then(|s| s.trim().parse().ok());
+        if pid.is_some() || std::time::Instant::now() >= end {
+            return pid;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// #12445: a `gh` that hangs is killed at the row's own `gh` bound, and the
+/// row reads Unknown — never Ok — with no `gh` child left running.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hung_gh_is_killed_before_the_row_budget() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pid_file = dir.path().join("gh.pid");
+    let script = format!(
+        "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+        pid_file.display()
+    );
+    trusty_common::exec_stub::write_executable(&dir.path().join("gh"), script)
+        .expect("write stub gh");
+    let gh_env = GhEnv::from_identity_vars(vec![(
+        crate::core::gh_session_shim::GH_SHIM_ENV.to_string(),
+        dir.path().to_string_lossy().into_owned(),
+    )]);
+
+    // The `gh` budget leaves room for a fresh stub's first exec on macOS,
+    // which can take longer than 500 ms; it stays below the row bound.
+    let gh_budget = Duration::from_secs(2);
+    let row_bound = Duration::from_secs(5);
+    let row = crate::core::doctor_bounded::row_within(
+        CHECK_NAME,
+        row_bound,
+        check_issue_audit_recent_with(None, gh_env, gh_budget),
+    )
+    .await;
+    let pid = wait_for_pid(&pid_file, Duration::from_secs(5));
+    let _guard = KillOnDrop(pid);
+
+    assert_eq!(row.name, CHECK_NAME);
+    assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+    let pid = pid.unwrap_or_else(|| {
+        panic!(
+            "the stub gh never wrote {} within the deadline, so the test cannot tell \
+             whether it was killed: {}",
+            pid_file.display(),
+            row.message
+        )
+    });
+    assert!(
+        !pid_alive(pid),
+        "the stub gh (pid {pid}) is still running after the row returned: {}",
+        row.message
+    );
+}

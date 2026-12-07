@@ -35,7 +35,7 @@ mod band;
 pub(crate) mod box_text;
 mod completion;
 mod config;
-mod ctx;
+pub(crate) mod ctx; // #12294: ctx-watch reuses `pid_alive`
 pub mod ctx_bar;
 mod cycle;
 pub mod dep_health;
@@ -50,9 +50,11 @@ mod lock;
 // #9167: a delivered wake is reported through the caller's sink.
 mod messages;
 pub mod owner_answers;
+pub mod owner_kinds; // #11881
 pub mod pm_intake;
 pub mod push;
-mod pyfmt;
+// See #12028: `architect_config` reads numbers through it too.
+pub(crate) mod pyfmt;
 pub mod routines;
 mod run;
 mod self_ctx_alerts;
@@ -60,6 +62,7 @@ pub mod self_refresh;
 mod session;
 mod shadow;
 mod sink;
+pub mod skip;
 pub mod slack;
 mod state;
 pub mod steps;
@@ -87,7 +90,7 @@ pub use config::{
 };
 pub use ctx::{TranscriptCtx, pane_session_id};
 pub use cycle::{Collected, Sensors, Stopped, collect};
-pub use events::{EVENT_TYPES, read_events};
+pub use events::{EVENT_TYPES, read_events, read_events_with};
 pub use host::{
     DISK_HIGH, DiskUsage, HostProbe, SystemHostProbe, host_alerts, parse_vm_stat_swaps,
 };
@@ -111,13 +114,3 @@ pub use windows::{plan_window_renames, rename_windows};
 
 /// The Architect's own tmux session: the only pane the poller may wake.
 pub const SUPERVISOR: &str = "tm-architect";
-
-/// Sessions the poller never watches, and whose events it drops.
-/// df-T7i P1b adds the ILIO trial Architect's two sessions (ar-T2f).
-pub const SKIP_SESSIONS: [&str; 5] = [
-    "tm-architect",
-    "tm-supervisor-collector",
-    "tm-architect-poll",
-    "tm-architect-ilio",
-    "tm-architect-ilio-poll",
-];

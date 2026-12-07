@@ -21,7 +21,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use trusty_common::uds::{UdsSecurityError, connect_hardened};
 
-use super::{AskReply, AskRequest, PROTOCOL_VERSION, ReplyErrorKind, ReplyOutcome};
+use super::{AskReply, AskRequest, ReplyErrorKind, ReplyOutcome, request_protocol};
 
 /// Bound on dialling the socket.
 ///
@@ -106,7 +106,10 @@ pub enum AskFailure {
     #[error("malformed reply: {0}")]
     BadReply(String),
     /// The daemon speaks another protocol version.
-    #[error("the daemon speaks protocol {theirs}, the console {PROTOCOL_VERSION}")]
+    #[error(
+        "the daemon replied in protocol {theirs}, the console sent {}",
+        request_protocol(None)
+    )]
     ProtocolMismatch {
         /// The daemon's version, `0` when absent.
         theirs: u64,
@@ -126,7 +129,8 @@ pub enum AskFailure {
 /// Why: the one dial the ask route makes (#11748).
 /// What: the connect is bounded by `limits.connect_timeout`, and the connect
 /// plus the exchange by `limits.ask_timeout`. The write half stays open until
-/// the reply line is read.
+/// the reply line is read. `thread_key` (#12453) goes as the request's
+/// `thread_key`.
 ///
 /// # Errors
 ///
@@ -135,6 +139,7 @@ pub enum AskFailure {
 pub async fn ask_socket(
     socket: &Path,
     question: &str,
+    thread_key: Option<&str>,
     limits: AskLimits,
 ) -> Result<String, AskFailure> {
     let run = async {
@@ -142,7 +147,7 @@ pub async fn ask_socket(
             Ok(connected) => connected?,
             Err(_) => return Err(AskFailure::ConnectTimeout(limits.connect_timeout)),
         };
-        exchange(stream, question, limits.max_reply_bytes).await
+        exchange(stream, question, thread_key, limits.max_reply_bytes).await
     };
     // #11748: dropping the stream on timeout is the daemon's cancel signal.
     match tokio::time::timeout(limits.ask_timeout, run).await {
@@ -186,12 +191,18 @@ async fn connect(socket: &Path) -> Result<UnixStream, AskFailure> {
 async fn exchange(
     stream: UnixStream,
     question: &str,
+    thread_key: Option<&str>,
     max_reply: usize,
 ) -> Result<String, AskFailure> {
     let (read, mut write) = stream.into_split();
+    // #12453: no kind, so version 1, which every daemon build accepts.
     let request = AskRequest {
-        protocol: PROTOCOL_VERSION,
+        protocol: request_protocol(None),
         question: question.to_owned(),
+        usage_log: None,
+        kind: None,
+        // #12453: any protocol version carries it; absent keeps the old bytes.
+        thread_key: thread_key.map(str::to_owned),
     };
     let mut line = serde_json::to_vec(&request).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     line.push(b'\n');
@@ -235,7 +246,8 @@ pub(crate) fn parse_reply(line: &[u8]) -> Result<String, AskFailure> {
     let value: serde_json::Value =
         serde_json::from_slice(line).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     let theirs = value.get("protocol").and_then(serde_json::Value::as_u64);
-    if theirs != Some(u64::from(PROTOCOL_VERSION)) {
+    // #12453: the daemon echoes the request's version; any other is a mismatch.
+    if theirs != Some(u64::from(request_protocol(None))) {
         return Err(AskFailure::ProtocolMismatch {
             theirs: theirs.unwrap_or(0),
         });

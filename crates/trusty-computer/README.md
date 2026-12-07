@@ -1,5 +1,9 @@
 # trusty-computer
 
+`trusty-computer` is a broker and MCP server that lets local AI agents drive one granted macOS app through a bounded cua-driver daemon.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 A broker that lets local AI agents drive one operator-granted macOS app
 through a bounded [Cua Driver](https://github.com/trycua/cua) 0.23.2 daemon.
 An agent reads the app's Accessibility (AX) tree with the menu bar removed and

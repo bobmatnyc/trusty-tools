@@ -52,7 +52,7 @@ fn launch_leaves_a_tracked_gitignore_untouched() {
     // process `$HOME` — `#[serial]` + this override keep it off the
     // operator's file.
     let tmp_home = crate::test_support::hermetic_temp_dir();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = crate::test_support::hermetic_temp_dir();
     let project = tmp.path();
     // An outdated block from a pre-#8758 launch: it lacks most managed paths,
@@ -103,7 +103,7 @@ fn prepare_session_skips_gitignore_when_project_is_not_git_repo() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_gitignores_scaffolding_when_project_is_git_repo` above.
     let tmp_home = crate::test_support::hermetic_temp_dir();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = crate::test_support::hermetic_temp_dir();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());

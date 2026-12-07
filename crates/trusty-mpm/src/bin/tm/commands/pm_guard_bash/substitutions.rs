@@ -302,6 +302,15 @@ pub(crate) fn command_substitutions(command: &str) -> Vec<Substitution> {
     with_expanded(found, command, heredocs.expanding())
 }
 
+/// Every `$( … )` and backtick body the unquoted here-document bodies of
+/// `command` run, read with each body's quotes as literal text (#12431).
+pub(super) fn expanding_heredoc_substitutions(
+    command: &str,
+    heredocs: &HeredocBodies,
+) -> Vec<Substitution> {
+    with_expanded(Vec::new(), command, heredocs.expanding())
+}
+
 /// `found` extended with the `$( … )` and backtick bodies each `expanding`
 /// here-document body runs, read with the body's quotes as literal text, and
 /// any body already listed dropped (#9155).

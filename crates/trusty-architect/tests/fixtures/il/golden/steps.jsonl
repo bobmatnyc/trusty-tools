@@ -64,7 +64,7 @@
 {"stdout": "IL-REJECT MISSING next: required fields task,done,pct,next\n", "stderr": "", "code": 1}
 {"stdout": "IL-REJECT ORDER task: fields in the order goal,task,done,pct,est,remaining,open,new,remind,close...\n", "stderr": "", "code": 1}
 {"stdout": "IL-REJECT FIELD weird: unknown field; allowed goal,task,done,pct,est,remaining,open,new,remind,close,next,delta,need,decided,act,evidence,refs,error,feedback,merge\n", "stderr": "", "code": 1}
-{"stdout": "IL-REJECT LONG done: line over 240 characters\n", "stderr": "", "code": 1}
+{"stdout": "OK\n", "stderr": "IL-WARN LONG done: 306 > 240\n", "code": 0}
 {"stdout": "IL-REJECT SECRET done: a secret-shaped value; record its location only\n", "stderr": "", "code": 1}
 {"stdout": "IL-REJECT PCT pct: an integer 0-100\n", "stderr": "", "code": 1}
 {"stdout": "IL-REJECT BADID task: fx-T0o is not base 34 (no o, no l; did you mean 0 or 1)\n", "stderr": "", "code": 1}

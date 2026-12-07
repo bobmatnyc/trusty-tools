@@ -47,6 +47,7 @@ launcher_args() {
   case "$1" in
     sandbox_secrets_console) ARGS=(--secrets-bin "$STUB" --console-bin "$STUB") ;;
     sandbox_assistants_console) ARGS=(--console-bin "$STUB" --ta-bin "$STUB" --bind 127.0.0.1:1) ;;
+    sandbox_assistants_chat) ARGS=(--console-bin "$STUB" --ta-bin "$STUB") ;;
     *) ARGS=(--bin "$STUB") ;;
   esac
   TAIL=()
@@ -55,7 +56,8 @@ launcher_args() {
 
 # (1) every launcher admits paths inside --dir and refuses one outside.
 for launcher in sandbox_daemon sandbox_search_daemon sandbox_code_daemon sandbox_secrets_console \
-  sandbox_computer_daemon sandbox_assistants_ask sandbox_assistants_console sandbox_memory_daemon; do
+  sandbox_computer_daemon sandbox_assistants_ask sandbox_assistants_console sandbox_memory_daemon \
+  sandbox_assistants_chat; do
   launcher_args "$launcher"
   N=$((${N:-0} + 1)); D="$WORK/d$N"
   mkdir -p "$D"

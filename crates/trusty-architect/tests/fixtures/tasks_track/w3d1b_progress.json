@@ -1,0 +1,54 @@
+{
+ "expected": {
+  "dry_after": {},
+  "pcts": {
+   "aq-T0b": [
+    22,
+    true
+   ],
+   "aq-T1c": [
+    42,
+    true
+   ],
+   "aq-T2d": [
+    5,
+    false
+   ],
+   "aq-T3e": [
+    95,
+    true
+   ]
+  },
+  "res": {
+   "aq-T0b": [
+    10,
+    22,
+    3
+   ],
+   "aq-T1c": [
+    null,
+    42,
+    2
+   ],
+   "aq-T3e": [
+    95,
+    95,
+    2
+   ]
+  },
+  "state": "{\"last_run\": 1795176000.0, \"seen\": {\"msg:q9:aq-T1c\": 1795174300.0, \"ilio:2026-11-20T11:10Z:aq-T0b:5aaf89\": 1795173000.0, \"ilio:2026-11-20T11:13Z:aq-T3e:11f6ad\": 1795173180.0, \"msg:q1:aq-T1c\": 1795173600.0, \"msg:0bc4552134e2:aq-T0b\": 1795173660.0, \"msg:0bc4552134e2:aq-T1c\": 1795173660.0, \"tx:aq-T3e:498659\": 1795174000.0, \"tx:aq-T0b:498659\": 1795175900.0}}"
+ },
+ "files": {
+  "il/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-11-20T11:10Z\", \"id\": \"aq-T0b\", \"ev\": \"update\", \"note\": \"progress\"}\n{\"t\": \"2026-11-20T11:11Z\", \"id\": \"aq-T0b\", \"ev\": \"update\", \"note\": \"commit abc\"}\n{\"t\": \"2026-11-20T11:12Z\", \"id\": \"aq-T0b\", \"ev\": \"update\", \"note\": \"pulse\"}\n{\"t\": \"2026-11-20T11:13Z\", \"id\": \"aq-T3e\", \"ev\": \"update\", \"note\": \"x\"}\n{\"t\": \"2026-11-18T07:13Z\", \"id\": \"aq-T1c\", \"ev\": \"update\", \"note\": \"too old\"}\n",
+  "il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"T\": \"05\"}, \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"aq-T0b\", \"status\": \"open\", \"title\": \"a\", \"goal\": \"aq-G01\", \"pct\": 10}, {\"id\": \"aq-T1c\", \"status\": \"running\", \"title\": \"b\", \"goal\": \"aq-G01\"}, {\"id\": \"aq-T2d\", \"status\": \"done\", \"title\": \"c\", \"goal\": \"aq-G01\", \"pct\": 5}, {\"id\": \"aq-T3e\", \"status\": \"open\", \"title\": \"d\", \"goal\": \"aq-G01\", \"pct\": 95}]}",
+  "inbox/mcp-messages.jsonl": "{\"id\": \"q1\", \"ts\": \"2026-11-20T11:20:00Z\", \"text\": \"Task: aq-T1c@1120 | done: x | pct: 40\"}\n{\"ts\": \"2026-11-20T11:21:00Z\", \"text\": \"aq-T0b and aq-T1c moved\"}\n{\"id\": \"q1\", \"ts\": \"2026-11-20T11:20:00Z\", \"text\": \"Task: aq-T1c@1120 | done: x | pct: 40\"}\n",
+  "inbox/pm-messages.jsonl": "{\"ts\": \"2026-11-20T11:21:00Z\", \"text\": \"aq-T0b and aq-T1c moved\"}\n",
+  "repo/README": "not a git repo\n",
+  "state/task-progress.json": "{\"last_run\": 1795174200.0, \"seen\": {\"msg:old:aq-T0b\": 1794744000.0, \"msg:q9:aq-T1c\": 1795174300.0}}"
+ },
+ "now": 1795176000.0,
+ "sql": [
+  "CREATE TABLE msgs (msg_id TEXT, col TEXT, ts REAL)",
+  "INSERT INTO msgs VALUES ('x1','aq-T3e',1795172999.5),('x2','aq-T3e',1795174000.0),('x3','aq-T0b',1795175900.0),('x4',NULL,1795175950.0),('x5','aq-T9z',1795175960.0)"
+ ]
+}

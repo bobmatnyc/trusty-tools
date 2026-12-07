@@ -1,0 +1,2 @@
+Fixed
+- `trusty-memory stop` now stops only the daemon listening on the socket this environment resolves, found by the kernel's peer pid. A `trusty-memory` daemon on another socket or data dir keeps running. With nothing bound to the socket, `stop` signals nothing, exits non-zero and names the socket. On macOS the `com.trusty.memory` unit is still stopped by label when it runs that daemon (#12227).

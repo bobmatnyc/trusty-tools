@@ -18,7 +18,8 @@
 //! Wire protocol: one connection carries one ask. The client writes one
 //! newline-terminated [`AskRequest`] and keeps its write half OPEN; the daemon
 //! writes one newline-terminated [`AskReply`]. EOF on the daemon's read side
-//! therefore means the client is gone, and the daemon cancels that ask.
+//! therefore means the client is gone, and the daemon drops that ask with any
+//! model call in flight; no answer is logged for it (#12453).
 //!
 //! Idle exit: the daemon exits when no connection is open, no ask is in
 //! flight, and its spawner has released it (closed the daemon's stdin). Every
@@ -39,14 +40,46 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trusty_common::uds::UdsSecurityError;
 
+use crate::ask::{AskKind, ThreadRef};
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
-pub use client::{DaemonLauncher, START_BUDGET, ask_at, ask_instance};
+pub use client::{DaemonLauncher, START_BUDGET, ask_at, ask_instance, post_to_thread};
 pub use run::run_daemon;
 pub use server::{Bound, BoundDaemon, EngineFactory, ServeExit, ServeOptions, ServeSummary, bind};
 
-/// The wire protocol version both ends must speak.
-pub const PROTOCOL_VERSION: u32 = 1;
+/// The version a request carrying `kind` is sent at.
+///
+/// Why: #12453 — version 2 adds [`AskRequest::kind`]. A daemon built before
+/// it accepts only version 1 and drops unknown fields, so a brief sent at
+/// version 1 would run on the everyday model without a word. A request with a
+/// kind is therefore sent at version 2: an old daemon refuses it, and the
+/// client reports [`AskDaemonError::ProtocolMismatch`].
+/// Test: `tests::a_brief_is_refused_by_a_version_1_daemon`.
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// The newest wire protocol version this build speaks: a request carrying
+/// [`AskRequest::thread`] is sent at it (#12453 M23).
+///
+/// Why: a daemon of an older build accepts at most version 2 and drops
+/// unknown fields, so it would answer a thread request as a plain ask and log
+/// it to ask-turns.jsonl. At version 3 it refuses instead.
+/// Test: `tests::a_thread_request_goes_at_version_3_and_writes_only_its_thread`.
+pub const THREAD_PROTOCOL_VERSION: u32 = 3;
+
+/// The oldest version this daemon accepts. A request without a kind is sent
+/// at this version, so a running daemon of an older build still answers it.
+/// Test: `tests::a_request_without_a_usage_log_is_unchanged_on_the_wire`.
+pub const MIN_PROTOCOL_VERSION: u32 = 1;
+
+/// The version a request carrying `kind` is sent at.
+/// Test: `tests::a_brief_is_refused_by_a_version_1_daemon`.
+pub fn request_protocol(kind: Option<AskKind>) -> u32 {
+    if kind.is_some() {
+        PROTOCOL_VERSION
+    } else {
+        MIN_PROTOCOL_VERSION
+    }
+}
 
 /// The `ta` verb that runs one instance's daemon.
 pub const DAEMON_VERB: &str = "ask-daemon";
@@ -64,17 +97,46 @@ pub const MAX_LINE_BYTES: u64 = 1024 * 1024;
 /// Test: `tests::an_ask_round_trips_and_the_daemon_exits_idle`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskRequest {
-    /// The sender's [`PROTOCOL_VERSION`].
+    /// The sender's version: [`request_protocol`] of `kind`.
     pub protocol: u32,
     /// The question, as typed.
     pub question: String,
+    /// Where to log this ask's per-request usage (#12518): the client's
+    /// `TA_ASK_USAGE_LOG`, absolute. Sent per ask, never read from the
+    /// daemon's own environment, so a running daemon of this build or later
+    /// honours it and a daemon started with the variable does not log other
+    /// asks. A running daemon from an older build drops the field silently.
+    /// Omitted from the wire when `None`, so the request is unchanged.
+    /// Test: `tests::a_usage_log_in_the_request_reaches_the_daemons_engine`,
+    /// `tests::a_request_without_a_usage_log_is_unchanged_on_the_wire`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_log: Option<PathBuf>,
+    /// What the ask is for (#12453); absent means [`AskKind::Ask`] and is
+    /// omitted from the wire. Needs protocol 2 ([`PROTOCOL_VERSION`]).
+    /// Test: `tests::a_brief_in_the_request_runs_on_the_brief_model`,
+    /// `tests::an_old_format_request_still_parses`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<AskKind>,
+    /// #12453 M23: the origin-labelled thread to answer in; absent is a plain
+    /// ask on ask-turns.jsonl, and is omitted from the wire. Needs protocol 3
+    /// ([`THREAD_PROTOCOL_VERSION`]).
+    /// Test: `tests::a_thread_request_goes_at_version_3_and_writes_only_its_thread`,
+    /// `tests::a_request_without_a_thread_behaves_as_before`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadRef>,
+    /// #12453: the window-thread key of a plain ask; absent is the
+    /// instance's one plain-ask thread, and is omitted from the wire. Any
+    /// protocol version carries it; an older daemon ignores it.
+    /// Test: `tests::a_thread_key_in_the_request_reaches_the_engine`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_key: Option<String>,
 }
 
 /// The daemon's one reply on a connection.
 /// Test: `tests::an_ask_round_trips_and_the_daemon_exits_idle`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskReply {
-    /// The daemon's [`PROTOCOL_VERSION`].
+    /// The request's version, echoed; [`THREAD_PROTOCOL_VERSION`] on a refusal.
     pub protocol: u32,
     /// The daemon's process id, so a client can tell daemons apart.
     pub daemon_pid: u32,

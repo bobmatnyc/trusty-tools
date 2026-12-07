@@ -5,6 +5,9 @@ defines each package. It deliberately does not copy package versions: run
 `cargo metadata --no-deps --format-version 1` for the live package set,
 versions, publishability, and targets.
 
+For what each crate does and how to configure it, ask the Architect or read its
+`trusty-tools` skill (`content/instructions/architect/skills/trusty-tools.md`).
+
 ## Sources of truth
 
 - Root `Cargo.toml`: workspace membership and shared dependency policy.

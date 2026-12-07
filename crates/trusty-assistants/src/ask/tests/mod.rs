@@ -6,10 +6,41 @@
 //! What: the shared fixtures; the tests live in the submodules.
 //! Test: this module IS the test surface.
 
+// #12841: no unbacked creation claim, no source file as an artifact.
+mod artifact_claims_tests;
+// #12869: a catch-up search keeps files holding fewer of its terms.
+mod catch_up_retrieval_tests;
+// #12831: a cited file must exist.
+mod cited_sources_tests;
 mod config_tests;
+// #12453 M39: an instance-scoped connector (`trusty-things`).
+mod connector_scope_tests;
 mod engine_tests;
+// #12830: live-state answers after replayed turns.
+mod live_state_tests;
+mod live_state_unit_tests;
+// #12453: `send_email`, sent only after the owner's typed yes.
+mod mail_tests;
+// #12453: the instance's `[mcp]` table in an ask.
+mod mcp_scope_tests;
+// #12655: MCP startup before the first model request.
+mod mcp_startup_tests;
+mod recall_tests;
+// #12518: the per-request usage log.
+mod request_usage_tests;
+// #12453: the Slack read tools without direct messages.
+mod slack_read_tests;
+// #12841: a request built on a named document searches the OKG first.
+mod source_lookup_tests;
+// #12453 M23: origin-labelled threads.
+mod thread_tests;
 mod tools_tests;
 mod turn_log_tests;
+// #12453: the read-only web search, HTTP stubbed on loopback.
+mod web_search_tests;
+// #12832: the writing flow: search by title, multi-word search, handoff replies.
+mod writing_tests;
+mod writing_unit_tests;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -103,6 +134,7 @@ pub(super) fn text(body: &str) -> ChatResponse {
         AssistantMessage {
             content: Some(body.into()),
             tool_calls: vec![],
+            reasoning: Vec::new(),
         },
         "stop",
     )
@@ -121,6 +153,7 @@ pub(super) fn tool_call(name: &str, args: serde_json::Value) -> ChatResponse {
                     arguments: args.to_string(),
                 },
             }],
+            reasoning: Vec::new(),
         },
         "tool_calls",
     )

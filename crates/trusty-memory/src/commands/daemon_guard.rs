@@ -266,7 +266,8 @@ mod tests {
     /// a second daemon would fight the first for redb's write lock, which is
     /// the #1152 outage.
     /// Test: itself.
-    #[tokio::test(flavor = "multi_thread")]
+    // #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn ensure_daemon_running_returns_early_when_something_is_serving() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let socket = tmp.path().join("sockets").join("trusty-memory.sock");
@@ -294,7 +295,7 @@ mod tests {
     /// What: a `Launchd` verdict over a socket nothing serves waits, never
     /// spawns, and errors naming the unit.
     /// Test: itself.
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn ensure_daemon_running_defers_to_a_launchd_unit_instead_of_spawning() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let err = ensure_daemon_running_with(
@@ -322,7 +323,7 @@ mod tests {
     /// on the socket; the readiness wait then succeeds exactly as it does for a
     /// real daemon.
     /// Test: itself.
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn ensure_daemon_running_spawns_when_no_launchd_unit_owns_the_socket() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let socket = tmp.path().join("sockets").join("trusty-memory.sock");

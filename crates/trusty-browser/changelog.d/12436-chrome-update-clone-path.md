@@ -1,0 +1,3 @@
+Fixed
+- Chrome enrolment no longer fails with `host_parent_not_chrome` after Chrome updates itself while running. The broker now accepts the parent Chrome's `code_sign_clone` executable path (`/private/var/folders/<a>/<b>/X/com.google.Chrome.code_sign_clone/code_sign_clone.<id>/Google Chrome.app.bundle/Contents/MacOS/Google Chrome`) as well as `/Applications/Google Chrome.app`; the live Chrome code-signature check on the parent still decides identity ([#12436](https://github.com/bobmatnyc/trusty-tools/issues/12436)).
+- A `host_parent_not_chrome` refusal in the extension popup now names the cause and the remedy (relaunch Chrome), followed by the reason code ([#12436](https://github.com/bobmatnyc/trusty-tools/issues/12436)).

@@ -1,0 +1,92 @@
+{
+ "commit_msg": [
+  {
+   "name": "no-id",
+   "msg": "fix stuff\n"
+  },
+  {
+   "name": "merge",
+   "msg": "Merge branch 'x'\n"
+  },
+  {
+   "name": "revert-no-id",
+   "msg": "Revert \"thing\"\n"
+  },
+  {
+   "name": "bare-live",
+   "msg": "feat: thing (zz-Tab)\n\nbody zz-Tab again, xzz-Tab not, -zz-Tab not\n"
+  },
+  {
+   "name": "dated-archived",
+   "msg": "fix zz-Tab@1002 old one\n"
+  },
+  {
+   "name": "dated-bad",
+   "msg": "fix zz-Tab@0101\n"
+  },
+  {
+   "name": "dated-unknown",
+   "msg": "fix zz-Tzz@0101\n"
+  },
+  {
+   "name": "foreign-prefix",
+   "msg": "chore xx-T12 work\n"
+  },
+  {
+   "name": "has-tokens",
+   "msg": "fix zz-Tab\n\nTokens: msgs=1\n"
+  },
+  {
+   "name": "since-commit",
+   "msg": "more zz-Tab\n",
+   "prior": "first zz-Tab\n\nTask: zz-Tab@1116\n"
+  },
+  {
+   "name": "no-db",
+   "msg": "fix zz-Tab\n",
+   "no_db": true
+  },
+  {
+   "name": "comment-and-archived",
+   "msg": "# zz-Tab is in a comment\nreal zz-Tcd\n"
+  },
+  {
+   "name": "null-created",
+   "msg": "zz-Tef work\n"
+  },
+  {
+   "name": "crlf",
+   "msg": "fix zz-Tab\r\n\r\nbody\r\n"
+  }
+ ],
+ "il_note": [
+  {
+   "sha": "0123456789abcdef",
+   "paths": []
+  },
+  {
+   "sha": "0123456789abcdef",
+   "paths": [
+    "a.txt",
+    "dir/b.rs"
+   ]
+  },
+  {
+   "sha": "abc",
+   "paths": [
+    "p00/some/longer/path/name.rs",
+    "p01/some/longer/path/name.rs",
+    "p02/some/longer/path/name.rs",
+    "p03/some/longer/path/name.rs",
+    "p04/some/longer/path/name.rs",
+    "p05/some/longer/path/name.rs",
+    "p06/some/longer/path/name.rs",
+    "p07/some/longer/path/name.rs",
+    "p08/some/longer/path/name.rs",
+    "p09/some/longer/path/name.rs",
+    "p10/some/longer/path/name.rs",
+    "p11/some/longer/path/name.rs"
+   ]
+  }
+ ]
+}

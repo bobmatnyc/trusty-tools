@@ -11,6 +11,8 @@
 #   starts) from a caller environment holding fake secrets. Cases:
 #     allowlist  only the pinned and forwarded names reach the stub; the fake
 #                GITHUB_TOKEN, OPENROUTER_API_KEY and SLACK_BOT_TOKEN never do
+#     usage-log  an exported TA_ASK_USAGE_LOG reaches the stub; unexported,
+#                the allowlist case proves it does not
 #     argv-cwd   exactly `ask <instance> <question>`, run from <dir>/home
 #     role       `--role cto` seeds instructions.md from the cto template;
 #                no `--role` and no instructions.md refuses
@@ -19,6 +21,11 @@
 #                socket, makes the launcher exit 1 and TERM that pid
 #     refusals   a --dir resolving to the real home, an ancestor `.env.local`,
 #                and an instance id with a `/` each refuse
+#     mcp-stubs  `--mcp-stubs` with TCODE_MOCK_LLM=record sets the record log
+#                and writes servers.toml naming three allowlisted stubs, no
+#                Slack; the copied stub answers tools/list (#12655)
+#     warm       `--warm` runs two asks on one launcher-started daemon, prints
+#                its ready line, TERMs its pid and ends idle (#12655)
 #     dry-run    prints env and argv and starts nothing
 #
 # Usage: ./scripts/sandbox_assistants_ask_selftest.sh
@@ -34,6 +41,7 @@ LAUNCHER="$SCRIPT_DIR/sandbox_assistants_ask.sh"
 WORK="$(mktemp -d /tmp/tasb.XXXXXX)"
 WORK="$(cd "$WORK" && pwd -P)"
 DAEMON=""
+USAGE_LOG=""
 cleanup() {
   if [ -n "$DAEMON" ]; then kill "$DAEMON" 2>/dev/null || true; fi
   rm -rf "$WORK"
@@ -51,12 +59,28 @@ cat > "$STUB" <<'STUB'
 #!/usr/bin/env bash
 # A stand-in for `ta`: `ask` records what it was given and writes the
 # lifecycle lines of a daemon; `ask-daemon` just stays alive.
+data="$TRUSTY_DATA_DIR_OVERRIDE/trusty-agents"
 if [ "$1" = "ask-daemon" ]; then
-  /bin/sleep 60
+  if [ -f "$HOME/../linger" ]; then
+    /bin/sleep 60
+    exit 0
+  fi
+  # #12655 --warm: a daemon that prints ready, logs like `ta`, exits on TERM.
+  log="$data/trusty-agents-$2.log"
+  sock="$data/trusty-agents-$2.sock"
+  : > "$sock"
+  trap 'printf "ask daemon \`%s\`: pid %s exited (signalled)\n" "$2" "$$" >> "$log"; /bin/rm -f "$sock"; exit 0' TERM
+  printf 'ask daemon `%s`: ready at 1 ms, pid %s\n' "$2" "$$" >> "$log"
+  printf 'ask daemon `%s`: serving %s as pid %s\n' "$2" "$sock" "$$" >> "$log"
+  echo ready
+  while :; do /bin/sleep 1 & wait $!; done
+fi
+/bin/mkdir -p "$data"
+echo ask >> "$HOME/../asks"
+if [ -e "$data/trusty-agents-$2.sock" ] && [ ! -f "$HOME/../linger" ]; then
+  echo "echoed: $3"
   exit 0
 fi
-data="$TRUSTY_DATA_DIR_OVERRIDE/trusty-agents"
-/bin/mkdir -p "$data"
 /usr/bin/env > "$HOME/../stub.env"
 printf '%s\n' "$@" > "$HOME/../stub.argv"
 /bin/pwd -P > "$HOME/../stub.cwd"
@@ -75,15 +99,16 @@ STUB
 chmod +x "$STUB"
 
 # run NAME ARGS...: launcher with polluted caller env; sets $RC, output in
-# $WORK/NAME.out.
+# $WORK/NAME.out. A non-empty $USAGE_LOG exports TA_ASK_USAGE_LOG to it.
 run() {
   local name="$1"
   shift
   RC=0
   # The optional forwarded names are unset so the allowlist is exact.
-  env -u LANG -u LC_ALL -u RUST_LOG -u TMPDIR \
+  env -u LANG -u LC_ALL -u RUST_LOG -u TMPDIR -u TA_ASK_USAGE_LOG \
+    ${USAGE_LOG:+"TA_ASK_USAGE_LOG=$USAGE_LOG"} \
     GITHUB_TOKEN=ghp_fake OPENROUTER_API_KEY=sk-or-fake SLACK_BOT_TOKEN=xoxb-fake \
-    TCODE_MOCK_LLM=echo SANDBOX_IDLE_WAIT_SECS=2 \
+    TCODE_MOCK_LLM="${MOCK:-echo}" SANDBOX_IDLE_WAIT_SECS=2 \
     "$LAUNCHER" --bin "$STUB" "$@" > "$WORK/$name.out" 2>&1 || RC=$?
 }
 
@@ -135,6 +160,51 @@ if [ "$RC" -ne 1 ] || ! grep -q '.env.local' "$WORK/envl.out"; then fail "refusa
 [ ! -e "$WORK/envl/inner/stub.argv" ] || fail "refusals: ta ran under an ancestor .env.local"
 run slash --dir "$WORK/s1" --dry-run "a/b" hi
 [ "$RC" -eq 1 ] || fail "refusals: instance id with / exit $RC, want 1"
+
+# --- usage-log (#12453) ------------------------------------------------
+dir="$WORK/s5"
+mkdir -p "$dir"
+USAGE_LOG="$dir/usage.jsonl"
+run s5 --dir "$dir" --role personal personal hi
+USAGE_LOG=""
+[ "$RC" -eq 0 ] || fail "usage-log: exit $RC: $(cat "$WORK/s5.out")"
+grep -qx "TA_ASK_USAGE_LOG=$dir/usage.jsonl" "$dir/stub.env" \
+  || fail "usage-log: exported TA_ASK_USAGE_LOG did not reach the stub"
+grep -q 'OPENROUTER_API_KEY' "$dir/stub.env" && fail "usage-log: OPENROUTER_API_KEY leaked"
+
+# --- record + mcp-stubs (#12655) ----------------------------------------
+dir="$WORK/s6"
+mkdir -p "$dir"
+MOCK=record
+run s6 --dir "$dir" --role personal --mcp-stubs personal hi
+MOCK=""
+[ "$RC" -eq 0 ] || fail "mcp-stubs: exit $RC: $(cat "$WORK/s6.out")"
+grep -qx "TCODE_MOCK_LLM_RECORD_LOG=$dir/mock-requests.log" "$dir/stub.env" \
+  || fail "record: the launcher did not set TCODE_MOCK_LLM_RECORD_LOG"
+toml="$dir/home/.trusty-tools/mcp/servers.toml"
+for name in trusty-memory trusty-mpm trusty-search; do
+  grep -qx "name = \"$name\"" "$toml" 2>/dev/null || fail "mcp-stubs: $name not in $toml"
+done
+grep -q 'slack' "$toml" 2>/dev/null && fail "mcp-stubs: a slack server was seeded"
+reply="$(printf '%s\n' '{"jsonrpc":"2.0","id":7,"method":"tools/list"}' \
+  | "$dir/mcp-stubs/stub.sh" trusty-search search 0 "$dir/mcp-stubs/spawns.log")"
+case "$reply" in
+  *'"id":7,'*'"name":"search"'*) ;;
+  *) fail "mcp-stubs: stub tools/list reply [$reply]" ;;
+esac
+grep -qx 'trusty-search spawned' "$dir/mcp-stubs/spawns.log" || fail "mcp-stubs: stub start not logged"
+
+# --- warm (#12655) -------------------------------------------------------
+dir="$WORK/s7"
+mkdir -p "$dir"
+run s7 --dir "$dir" --role personal --warm personal hi
+[ "$RC" -eq 0 ] || fail "warm: exit $RC: $(cat "$WORK/s7.out")"
+[ "$(wc -l < "$dir/asks" 2>/dev/null | tr -d ' ')" = 2 ] || fail "warm: want 2 asks on one daemon"
+grep -q 'ask 2 start_ms=[0-9]' "$WORK/s7.out" || fail "warm: no ask 2 start stamp"
+grep -q ': ready at 1 ms, pid' "$WORK/s7.out" || fail "warm: ready line not printed"
+wpid="$(sed -n 's/.*--warm: sent TERM to daemon pid \([0-9]*\)$/\1/p' "$WORK/s7.out")"
+[ -n "$wpid" ] || fail "warm: no TERM to the daemon pid"
+grep -q 'idle: no daemon serves personal' "$WORK/s7.out" || fail "warm: daemon not idle after TERM"
 
 # --- dry-run ------------------------------------------------------------
 dir="$WORK/s4"

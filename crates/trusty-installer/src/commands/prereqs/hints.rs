@@ -132,6 +132,45 @@ pub struct InstallHint {
     pub auto_cmd: Option<String>,
     /// Human-readable manual-install instruction, always available.
     pub manual_note: String,
+    /// URL of the remote installer script `auto_cmd` downloads and pipes to a
+    /// shell, or `None` for a package-manager command. A `Some` hint runs only
+    /// on an explicit TTY `y`, never under `--yes`.
+    // #12473: `--yes` must never fetch and run a remote script the user did not name.
+    pub remote_script: Option<&'static str>,
+}
+
+/// Claude Code's native installer script.
+pub const CLAUDE_INSTALL_SCRIPT_URL: &str = "https://claude.ai/install.sh";
+
+/// Upper bound, in seconds, on any prereq network fetch tctl itself starts.
+// #12473: a blocked network made the script fetch hang ~150s; cap it at 30s.
+pub const PREREQ_FETCH_TIMEOUT_SECS: u64 = 30;
+
+/// The command a user runs by hand to install Claude Code from its script.
+///
+/// Why: under `--yes` tctl prints this instead of running it (#12473).
+/// What: the plain `curl -fsSL <url> | sh` form Claude Code documents.
+/// Test: `yes_never_runs_remote_install_script`.
+pub fn claude_manual_script_cmd() -> String {
+    format!("curl -fsSL {CLAUDE_INSTALL_SCRIPT_URL} | sh")
+}
+
+/// The bounded, fail-closed command tctl runs after an interactive `y`.
+///
+/// Why: `curl … | sh` waits as long as curl does, and a failed curl hands `sh`
+/// empty input, so the pipeline exits 0 and reads as success (#12473).
+/// What: downloads the script into a variable with `--connect-timeout 10` and
+/// `--max-time` [`PREREQ_FETCH_TIMEOUT_SECS`]; on a failed download it prints
+/// one line naming the URL and exits 1; only a complete download reaches `sh`.
+/// Test: `claude_script_fetch_fails_fast_and_closed_on_dead_network`.
+fn claude_bounded_script_cmd() -> String {
+    let url = CLAUDE_INSTALL_SCRIPT_URL;
+    let t = PREREQ_FETCH_TIMEOUT_SECS;
+    format!(
+        "script=$(curl -fsSL --connect-timeout 10 --max-time {t} {url}) || \
+         {{ echo \"could not download {url} within {t}s (network unreachable or blocked)\" >&2; exit 1; }}; \
+         printf '%s\\n' \"$script\" | sh"
+    )
 }
 
 /// Select the install hint for a binary on the given platform.
@@ -144,8 +183,9 @@ pub struct InstallHint {
 ///   `sudo apt-get install -y tmux`; Linux + dnf → `sudo dnf install -y tmux`;
 ///   Linux + pacman → `sudo pacman -S tmux`; otherwise `auto_cmd = None` with
 ///   platform-appropriate manual note.
-/// - `claude`: npm on PATH → `npm install -g @anthropic-ai/claude-code`;
-///   macOS/Linux without npm → `curl -fsSL https://claude.ai/install.sh | sh`;
+/// - `claude`: npm on PATH → `npm install -g @anthropic-ai/claude-code` with a
+///   30s fetch bound; macOS/Linux without npm → the bounded fetch of
+///   `https://claude.ai/install.sh`, flagged `remote_script` (#12473);
 ///   unknown platform without npm → `auto_cmd = None`. Manual note always
 ///   includes `https://claude.ai/download`.
 /// - `rtk`: `auto_cmd = None` on every platform — detection only; the manual
@@ -168,6 +208,7 @@ pub fn install_hint_for(binary: &str, platform: &PlatformInfo) -> InstallHint {
             manual_note: format!(
                 "Install `{other}` via your system package manager or its official documentation."
             ),
+            remote_script: None,
         },
     }
 }
@@ -192,6 +233,7 @@ fn hint_tmux(platform: &PlatformInfo) -> InstallHint {
     InstallHint {
         auto_cmd,
         manual_note,
+        remote_script: None,
     }
 }
 
@@ -214,18 +256,27 @@ fn hint_rtk() -> InstallHint {
         manual_note: "install with `brew install rtk`; do not run `rtk init`, \
                       tm invokes rtk directly"
             .to_owned(),
+        remote_script: None,
     }
 }
 
 fn hint_claude(platform: &PlatformInfo) -> InstallHint {
-    let auto_cmd = if platform.npm_available {
-        Some("npm install -g @anthropic-ai/claude-code".to_owned())
+    let (auto_cmd, remote_script) = if platform.npm_available {
+        // #12473: bound npm's registry fetch so a dead network fails in <=30s.
+        let ms = PREREQ_FETCH_TIMEOUT_SECS * 1000;
+        (
+            Some(format!(
+                "npm install -g --fetch-timeout={ms} --fetch-retries=0 @anthropic-ai/claude-code"
+            )),
+            None,
+        )
     } else {
         match &platform.os {
-            Os::MacOs | Os::Linux => {
-                Some("curl -fsSL https://claude.ai/install.sh | sh".to_owned())
-            }
-            Os::Unknown => None,
+            Os::MacOs | Os::Linux => (
+                Some(claude_bounded_script_cmd()),
+                Some(CLAUDE_INSTALL_SCRIPT_URL),
+            ),
+            Os::Unknown => (None, None),
         }
     };
     InstallHint {
@@ -233,6 +284,7 @@ fn hint_claude(platform: &PlatformInfo) -> InstallHint {
         manual_note: "Install Claude Code: https://claude.ai/download \
                       (or `npm install -g @anthropic-ai/claude-code`)"
             .to_owned(),
+        remote_script,
     }
 }
 
@@ -356,15 +408,15 @@ mod tests {
     }
 
     /// Why: npm on PATH → claude should be installed via npm for reliability.
-    /// What: Asserts auto_cmd == Some("npm install -g @anthropic-ai/claude-code").
+    /// What: Asserts auto_cmd is an `npm install -g @anthropic-ai/claude-code`.
     /// Test: This is the test.
     #[test]
     fn hint_claude_npm() {
         let hint = install_hint_for("claude", &macos_with_npm());
-        assert_eq!(
-            hint.auto_cmd,
-            Some("npm install -g @anthropic-ai/claude-code".to_owned())
-        );
+        let cmd = hint.auto_cmd.as_deref().unwrap_or("");
+        assert!(cmd.starts_with("npm install -g "), "got: {cmd}");
+        assert!(cmd.ends_with(" @anthropic-ai/claude-code"), "got: {cmd}");
+        assert!(hint.remote_script.is_none());
         assert!(hint.manual_note.contains("claude.ai/download"));
     }
 

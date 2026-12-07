@@ -12,8 +12,8 @@ import sys
 from datetime import datetime, timezone
 
 from datg_ops import write_ops_ev
-from datg_store import (DatgError, Locked, _atomic_write, _size, answered_times, commit, load_state, log_rec,
-                        now_iso, paths, prune_state)
+from datg_store import (DatgError, Locked, _atomic_write, _largest, _size, answered_times, commit, load_state,
+                        log_rec, now_iso, paths, prune_state)
 
 # ---- logs, archive, prune, rotate ------------------------------------------------
 
@@ -23,8 +23,10 @@ def op_prune(project, dry_run=False, hours=24, require_outcome=False):
         before = _size(paths(project)[1])
         gone = prune_state(st, answered_times(project), hours, require_outcome)
         ids = [o["id"] for _, o in gone]
-        if not gone:
-            return "nothing to prune"
+        if not gone:   # #12622: say why nothing is prunable and what to do next
+            n = len(st["items"]) + len(st["tasks"])
+            return (f"nothing to prune: {n} open items and tasks; largest: {_largest(st)}; "
+                    "close <id> to free space")
         if dry_run:
             return f"dry-run: would archive {len(ids)}: {', '.join(ids)}"
         commit(project, st, [{"id": f"{st['code']}-prune", "ev": "update", "note": f"archived {len(ids)}"}], gone)

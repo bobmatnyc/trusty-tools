@@ -132,7 +132,10 @@ pub(crate) async fn correlate_session_start(
         .filter(|r| matches!(r.state, crate::session_manager::ManagedSessionState::Active))
         .filter(|r| r.kind != crate::session_manager::SessionKind::ArchitectAux)
         .collect();
-    link_claude_session(state, &mgr, &matched, &hook_cwd, cwd_str, claude_session_id).await;
+    // #9879: a `tm prompt` id is never linked to a record sharing its cwd.
+    if !crate::core::headless_prompt::payload_is_headless(payload) {
+        link_claude_session(state, &mgr, &matched, &hook_cwd, cwd_str, claude_session_id).await;
+    }
     taint
 }
 
@@ -370,16 +373,21 @@ pub(super) fn session_end_defers(
     probe: &dyn crate::daemon::orphan_gc::ChildLivenessProbe,
 ) -> bool {
     let socket_dir = crate::core::tmux_server::ambient_socket_dir();
-    session_end_defers_in(tmux_name, socket, &socket_dir, probe)
+    // #12427: the production gate always lists within the fixed probe budget.
+    let budget = crate::core::tmux_server::PROBE_BUDGET;
+    session_end_defers_in(tmux_name, socket, &socket_dir, probe, budget)
 }
 
 /// [`session_end_defers`] with the workspace servers in `socket_dir`.
 ///
+/// Why (#12427): `budget` is a parameter so the test that proves the gate
+/// reads the workspace server does not depend on wall-clock headroom.
 /// What: lists the panes on the server `socket` names
 /// ([`crate::core::tmux_server::server_of_socket`]) and applies
 /// [`session_end_pane_still_live`]. A workspace server is listed through
-/// [`crate::daemon::orphan_gc_servers::list_server_panes`], bounded by the
-/// probe budget, so a hung server cannot hold the caller. A socket outside
+/// [`crate::daemon::orphan_gc_servers::list_server_panes_within`], bounded by
+/// `budget` (production: the probe budget), so a hung server cannot hold the
+/// caller. A socket outside
 /// `socket_dir` defers and runs no tmux: the record stays `Active`, and the
 /// managed reaper stops it only once its server is gone. tmux absent, a
 /// failed listing, or one that outlives the budget proceeds, as before.
@@ -391,6 +399,7 @@ pub(super) fn session_end_defers_in(
     socket: Option<&std::path::Path>,
     socket_dir: &std::path::Path,
     probe: &dyn crate::daemon::orphan_gc::ChildLivenessProbe,
+    budget: std::time::Duration,
 ) -> bool {
     let server = match crate::core::tmux_server::server_of_socket(socket, socket_dir) {
         Ok(server) => server,
@@ -403,9 +412,10 @@ pub(super) fn session_end_defers_in(
         return false;
     };
     let panes = match server.as_deref() {
-        Some(server) => {
-            crate::daemon::orphan_gc_servers::list_server_panes(&driver, socket_dir, server)
-        }
+        // #12427: bounded by the caller's budget, PROBE_BUDGET in production.
+        Some(server) => crate::daemon::orphan_gc_servers::list_server_panes_within(
+            &driver, socket_dir, server, budget,
+        ),
         None => driver.list_managed_panes().ok(),
     };
     panes.is_some_and(|panes| session_end_pane_still_live(tmux_name, &panes, probe))

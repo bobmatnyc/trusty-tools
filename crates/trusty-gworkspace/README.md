@@ -1,5 +1,9 @@
 # trusty-gworkspace
 
+`trusty-gworkspace` is the Google Workspace MCP server for the Trusty suite.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 Google Workspace MCP server for the Trusty suite — a Rust port of the
 Python [`gworkspace-mcp`](https://pypi.org/project/gworkspace-mcp/) project.
 

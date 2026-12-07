@@ -20,6 +20,8 @@ pub mod detect;
 pub mod exec_heartbeat;
 pub mod hints;
 pub mod phase;
+#[cfg(test)]
+mod remote_script_tests; // #12473
 
 use crate::commands::progress_ui::narrator;
 

@@ -91,6 +91,10 @@ pub const MOCK_LLM_ECHO_SOAK: &str = "echo-soak";
 /// [`MOCK_LLM_ECHO_SOAK`] — see [`SoakLoadEchoLlmClient`]'s module docs.
 pub const MOCK_LLM_ECHO_SOAK_LOAD: &str = "echo-soak-load";
 
+// #12453 (I2): live-check mock with a running window
+/// The `TCODE_MOCK_LLM` value that selects [`SlowEchoLlmClient`]: one `bash` `sleep 15`, then a final reply.
+pub const MOCK_LLM_ECHO_SLOW: &str = "echo-slow";
+
 /// Build the `Arc<dyn InferenceAdapter>` `task.run` executions share.
 ///
 /// Why: the single seam that decides "real model or offline mock" — kept
@@ -115,12 +119,17 @@ pub const MOCK_LLM_ECHO_SOAK_LOAD: &str = "echo-soak-load";
 /// `task::mock_llm::tests::real_client_builds_without_openrouter_key`.
 pub fn build_llm_client() -> Result<Arc<dyn InferenceAdapter>, RpcError> {
     match std::env::var(MOCK_LLM_ENV).ok().as_deref() {
+        // #12655: live-check mock recording each request's time and tools.
+        Some(MOCK_LLM_RECORD) => return Ok(Arc::new(RecordingEchoLlmClient::from_env())),
         Some(MOCK_LLM_ECHO) => return Ok(Arc::new(EchoLlmClient::new())),
         Some(MOCK_LLM_ECHO_FANOUT) => return Ok(Arc::new(FanoutEchoLlmClient::new())),
         Some(MOCK_LLM_ECHO_RECALL) => return Ok(Arc::new(RecallEchoLlmClient::new())),
         Some(MOCK_LLM_ECHO_SEARCH) => return Ok(Arc::new(SearchEchoLlmClient::new())),
         Some(MOCK_LLM_ECHO_SOAK) => return Ok(Arc::new(SoakEchoLlmClient::new())),
         Some(MOCK_LLM_ECHO_SOAK_LOAD) => return Ok(Arc::new(SoakLoadEchoLlmClient::new())),
+        Some(MOCK_LLM_ECHO_SLOW) => return Ok(Arc::new(SlowEchoLlmClient::new())),
+        // #12453: sliced wait a `ta ask` cancel can interrupt
+        Some(MOCK_LLM_ECHO_WAIT) => return Ok(Arc::new(WaitEchoLlmClient::new())),
         _ => {}
     }
     Ok(Arc::new(DispatchingLlmClient::new()))
@@ -181,6 +190,48 @@ impl InferenceAdapter for EchoLlmClient {
         };
         serde_json::from_value(fixture).map_err(|e| {
             InferenceError::MissingConfig(format!("EchoLlmClient: invalid scripted fixture: {e}"))
+        })
+    }
+}
+
+/// Scripted client for [`MOCK_LLM_ECHO_SLOW`]: `bash` `sleep 15`, then a short final reply.
+///
+/// Test: `task::mock_llm::tests::echo_slow_mode_parses_and_starts_with_sleep_15`.
+pub struct SlowEchoLlmClient {
+    cursor: AtomicUsize,
+}
+
+impl SlowEchoLlmClient {
+    /// Construct a fresh client at the start of its script.
+    pub fn new() -> Self {
+        Self {
+            cursor: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl Default for SlowEchoLlmClient {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl InferenceAdapter for SlowEchoLlmClient {
+    crate::llm::mock_adapter_identity!("mock-echo-slow");
+
+    async fn chat(&self, _req: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        let fixture = match self.cursor.fetch_add(1, Ordering::SeqCst) {
+            0 => bash_response_named("call-sleep", "sleep 15"),
+            1 => stop_response("slow turn finished"),
+            idx => {
+                return Err(InferenceError::MissingConfig(format!(
+                    "SlowEchoLlmClient script exhausted at call {idx}"
+                )));
+            }
+        };
+        serde_json::from_value(fixture).map_err(|e| {
+            InferenceError::MissingConfig(format!("SlowEchoLlmClient: invalid fixture: {e}"))
         })
     }
 }
@@ -568,6 +619,19 @@ pub use mock_llm_soak::SoakEchoLlmClient;
 mod mock_llm_soak_load;
 pub use mock_llm_soak_load::SoakLoadEchoLlmClient;
 
+// #12453: `echo-wait`, split out for the 500-SLOC cap like `mock_llm_soak`.
+#[path = "mock_llm_wait.rs"]
+mod mock_llm_wait;
+pub use mock_llm_wait::{
+    MOCK_LLM_ECHO_WAIT, WAIT_ECHO_ANSWER, WAIT_SLICE, WAIT_SLICES, WAIT_TOOL_NAME,
+    WaitEchoLlmClient,
+};
+
+/// [`RecordingEchoLlmClient`] (#12655), split out for the 500-SLOC cap.
+#[path = "mock_llm_record.rs"]
+mod mock_llm_record;
+pub use mock_llm_record::{MOCK_LLM_RECORD, MOCK_LLM_RECORD_LOG_ENV, RecordingEchoLlmClient};
+
 /// Serializes every test in this crate that sets/reads the process-wide
 /// [`MOCK_LLM_ENV`] var — `cargo test` runs tests in parallel within one
 /// binary, and an unguarded `set_var`/`remove_var` pair would race across
@@ -747,6 +811,39 @@ mod tests {
             std::env::remove_var(MOCK_LLM_ENV);
         }
         assert!(result.is_ok(), "echo mode must never fail to construct");
+    }
+
+    /// `echo-slow` selects its client, and the first turn is `bash` `sleep 15`.
+    #[tokio::test]
+    async fn echo_slow_mode_parses_and_starts_with_sleep_15() {
+        let _guard = MOCK_LLM_ENV_LOCK.lock().await;
+        // SAFETY: test-only env mutation; serialized by `MOCK_LLM_ENV_LOCK`.
+        unsafe {
+            std::env::set_var(MOCK_LLM_ENV, "echo-slow");
+        }
+        let result = build_llm_client();
+        unsafe {
+            std::env::remove_var(MOCK_LLM_ENV);
+        }
+        let client = result.expect("echo-slow must construct");
+        assert_eq!(client.name(), "mock-echo-slow");
+        let req = ChatRequest {
+            model: "mock".to_string(),
+            messages: vec![],
+            temperature: None,
+            max_tokens: None,
+            tools: None,
+            tool_choice: None,
+            usage: None,
+            response_schema: None,
+            stop: None,
+        };
+        let turn1 = client.chat(&req).await.expect("turn 1");
+        let call = &turn1.first_tool_calls()[0];
+        assert_eq!(call.function.name, "bash");
+        assert!(call.function.arguments.contains("sleep 15"));
+        let turn2 = client.chat(&req).await.expect("turn 2");
+        assert!(turn2.first_tool_calls().is_empty());
     }
 
     /// `build_llm_client` must succeed even when `OPENROUTER_API_KEY` is

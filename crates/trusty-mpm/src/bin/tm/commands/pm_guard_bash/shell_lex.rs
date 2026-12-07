@@ -215,7 +215,7 @@ fn carrier(program: &str) -> &str {
 /// The command string word `program` runs from its arguments `rest`, if it
 /// is a carrier: a shell's `-c`, `env`/`genv` `-S`, `flock -c`, `xargs`' argv
 /// or `eval`'s operands.
-fn carried_string(program: &str, rest: &[String]) -> Option<String> {
+pub(crate) fn carried_string(program: &str, rest: &[String]) -> Option<String> {
     let base = carrier(program);
     match base {
         _ if DASH_C_SHELLS.contains(&base) => dash_c_argument(rest),
@@ -271,7 +271,7 @@ const SHELL_LONG_OPTS_WITH_ARG: &[&str] = &["--rcfile", "--init-file"];
 /// no operand follows.
 /// Test: `wrappers_do_not_hide_the_inner_command_from_the_git_verb_rules`,
 /// `refuses_a_dump_through_every_dash_c_spelling`.
-fn dash_c_argument(rest: &[String]) -> Option<String> {
+pub(crate) fn dash_c_argument(rest: &[String]) -> Option<String> {
     let mut saw_c = false;
     let mut i = 0;
     while let Some(tok) = rest.get(i) {
@@ -458,6 +458,8 @@ pub(super) struct QuoteScan {
     states: Vec<Quote>,
     /// `true` when the command's quotes are all closed.
     pub(super) balanced: bool,
+    /// #12429: the quote state after the last byte.
+    pub(super) end: Quote,
 }
 
 impl QuoteScan {
@@ -474,9 +476,18 @@ impl QuoteScan {
     /// Test: `quote_scan_marks_single_and_double`, `quote_scan_backslash_escape`,
     /// `quote_scan_reports_unbalanced`.
     pub(super) fn new(command: &str) -> Self {
+        Self::starting_in(command, Quote::None)
+    }
+
+    /// [`QuoteScan::new`] for text that starts inside quote state `start`.
+    ///
+    /// Why (#12429): a here-document scan that reads one line at a time must
+    /// carry a multi-line `"…"` from the line that opens it to the lines after.
+    /// Test: `heredoc_bodies_carry_a_multi_line_quote_12429`.
+    pub(super) fn starting_in(command: &str, start: Quote) -> Self {
         let bytes = command.as_bytes();
         let mut states = Vec::with_capacity(bytes.len());
-        let mut cur = Quote::None;
+        let mut cur = start;
         let mut i = 0;
         while i < bytes.len() {
             let c = bytes[i];
@@ -524,6 +535,7 @@ impl QuoteScan {
         QuoteScan {
             states,
             balanced: cur == Quote::None,
+            end: cur,
         }
     }
 

@@ -1,0 +1,3 @@
+Changed
+
+- GLM 5.3 on Bedrock (`us.zai.glm-5.3`) gets its own pair row: one prompt-cache point by default, right after the system prompt, in `DailyDriver` runs, as Amazon Ergo does, and none in history, after tool results or on the tool list. Before, it had no row and got every cache marker. Kimi K3 and K3.1 on Bedrock are sent no `temperature`, so Bedrock no longer rejects the first attempt of each request and tcode no longer retries it. Kimi and Qwen3 Coder Next on Bedrock still get no cache point, because Bedrock rejects one for them; Bedrock still caches Kimi's prompt without a marker. An explicit `TCODE_CACHE_PLACEMENT` still replaces the default. The OpenRouter rows and every other provider + model pair are sent the same requests as before (#12703).

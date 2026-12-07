@@ -1,0 +1,3 @@
+{"tmux_session": "tm-alpha", "cwd": "/fixture/old", "session_id": "sid-old"}
+{"tmux_session": "tm-alpha", "cwd": "/fixture/alpha", "session_id": "sid-alpha"}
+{"tmux_session": "tm-gamma", "cwd": "/fixture/gamma/.claude/worktrees/w1", "session_id": "sid-gamma"}

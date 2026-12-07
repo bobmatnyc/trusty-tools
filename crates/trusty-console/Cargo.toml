@@ -36,7 +36,7 @@ name        = "trusty-console"
 # `/api/secrets/*` bridge to the trusty-secrets socket), `AppState::with_secrets`
 # and `AppState::secrets`; `ServeArgs` and `serve_tailnet` are unchanged.
 # Publish after trusty-secrets 0.1.6, which carries the `ancestry` feature.
-version     = "0.14.2"
+version     = "0.14.3"
 edition     = "2024"
 rust-version.workspace = true
 license.workspace      = true
@@ -124,6 +124,17 @@ trusty-secrets     = { workspace = true, features = ["api", "ancestry"] }
 rand_core          = { workspace = true }
 # #9066 (Architect Q2): `proc_pidinfo` for the macOS peer-pid lookup.
 libc               = { workspace = true }
+
+# #12302: the Architect dashboard port (`architect_dashboard`). Optional and
+# off by default: the routes are shadow-only until the cutover wires them.
+# The edge is console -> architect; trusty-architect is a leaf and never
+# depends back.
+trusty-architect   = { workspace = true, optional = true }
+
+[features]
+default = []
+# #12302: compile `architect_dashboard::router` and its adapter.
+architect-dashboard = ["dep:trusty-architect"]
 
 [dev-dependencies]
 tempfile       = { workspace = true }

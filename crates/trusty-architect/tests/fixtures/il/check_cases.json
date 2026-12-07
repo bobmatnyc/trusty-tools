@@ -26,8 +26,8 @@
  ],
  "lookalike_o_comma": [
   "```il\ntask: fx-T01, fx-D0o\ndone: x\npct: 1\nnext: y\n```\n",
-  "IL-REJECT BADID task: fx-D0o is not base 34 (no o, no l; did you mean 0 or 1)\n",
-  1
+  "OK\n",
+  0
  ],
  "remind_form": [
   "```il\ntask: fx-T01\ndone: x\npct: 1\nremind: oops\nnext: y\n```\n",
@@ -91,7 +91,7 @@
  ],
  "new_too_long": [
   "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: T \"t\" done_when=\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"\nnext: y\n```\n",
-  "IL-REJECT LONG new: line over 1200 characters\n",
+  "IL-REJECT LONG new: 1223 > 1200\n",
   1
  ],
  "tabbed_fence": [

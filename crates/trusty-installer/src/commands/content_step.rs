@@ -53,6 +53,31 @@ pub struct RunOutput {
 pub trait CommandRunner {
     /// Runs `program` with `args`; `Err` when it could not be started.
     fn run(&self, program: &Path, args: &[&str]) -> std::io::Result<RunOutput>;
+
+    /// Runs `program` with `args` and `env` added to the child's environment
+    /// only (#12488).
+    ///
+    /// Why: `tm install` must run with `TM_SKIP_MCP_AUTO_SETUP=1`, and only
+    /// that child may see it.
+    /// What: the default runs [`Self::run`] when `env` is empty and refuses
+    /// with `Unsupported` otherwise, so a runner that cannot set the child's
+    /// environment never runs the command without it.
+    /// Test: `the_deploy_runs_tm_install_with_auto_setup_skipped_12488`.
+    fn run_env(
+        &self,
+        program: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> std::io::Result<RunOutput> {
+        if env.is_empty() {
+            self.run(program, args)
+        } else {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "this runner cannot set a child's environment",
+            ))
+        }
+    }
 }
 
 /// How long a `--version` or content-check probe may run (#10607). Same bound
@@ -94,7 +119,16 @@ impl ProcessRunner {
 
 impl CommandRunner for ProcessRunner {
     fn run(&self, program: &Path, args: &[&str]) -> std::io::Result<RunOutput> {
-        bounded_run(program, args, self.limit)
+        bounded_run(program, args, &[], self.limit)
+    }
+
+    fn run_env(
+        &self,
+        program: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> std::io::Result<RunOutput> {
+        bounded_run(program, args, env, self.limit)
     }
 }
 
@@ -106,7 +140,12 @@ impl CommandRunner for ProcessRunner {
 /// counts as a timeout too. Errors: the spawn error, or `TimedOut`.
 /// Test: `deployment_probe_tests::a_hung_member_is_a_failed_check_not_a_stall_10607`,
 /// `deployment_probe_tests::a_bounded_run_returns_what_the_child_printed_10607`.
-fn bounded_run(program: &Path, args: &[&str], limit: Duration) -> std::io::Result<RunOutput> {
+fn bounded_run(
+    program: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    limit: Duration,
+) -> std::io::Result<RunOutput> {
     let deadline = Instant::now() + limit;
     let timed_out = || {
         std::io::Error::new(
@@ -117,7 +156,7 @@ fn bounded_run(program: &Path, args: &[&str], limit: Duration) -> std::io::Resul
             ),
         )
     };
-    let mut child = spawn_piped(program, args)?;
+    let mut child = spawn_piped(program, args, env)?;
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     let status = loop {
@@ -149,10 +188,16 @@ const POLL: Duration = Duration::from_millis(10);
 
 /// Spawns with piped output, retrying the ETXTBSY window a just-written
 /// binary can hit (#6231) on the same bounded backoff `fresh_exec` uses.
-fn spawn_piped(program: &Path, args: &[&str]) -> std::io::Result<std::process::Child> {
+/// `env` is set on the child only (#12488).
+fn spawn_piped(
+    program: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> std::io::Result<std::process::Child> {
     let spawn = || {
         std::process::Command::new(program)
             .args(args)
+            .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

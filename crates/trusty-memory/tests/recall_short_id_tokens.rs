@@ -115,7 +115,8 @@ async fn seed_rulings(state: &AppState) -> Uuid {
 /// Why (#9279 AC1): "ruling e1" must rank the E1 ruling 1st (today 12th).
 /// What: the service recall and the MCP `memory_recall` both put the E1
 /// ruling first, with the BM25 lane on.
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ruling_e1_recalls_its_drawer_first() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let state = state_with_lane(&tmp).await;

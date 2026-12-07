@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 
 import pytest
+# #12446: every launch carries the keychain flags.
+from browser_args import with_keychain
 from file_io_fixture import DOWNLOAD_TEXT, file_site
 from playwright.async_api import async_playwright
 from playwright.sync_api import sync_playwright
@@ -41,7 +43,7 @@ PAGE = """
 @pytest.fixture()
 def page():
     with sync_playwright() as driver:
-        browser = driver.chromium.launch()
+        browser = driver.chromium.launch(args=with_keychain())
         try:
             tab = browser.new_page()
             tab.set_content(PAGE)
@@ -98,7 +100,7 @@ def trusted(body, content=None):
     """Run ``body(tab)`` against ``content`` (default PAGE) in a fresh Chromium, bounded to 60 s."""
     async def main():
         async with async_playwright() as driver:
-            browser = await driver.chromium.launch()
+            browser = await driver.chromium.launch(args=with_keychain())
             try:
                 page = await browser.new_page()
                 await page.set_content(content or PAGE)
@@ -403,7 +405,7 @@ FIXTURE = Path(__file__).with_name("fixtures") / "select.html"
 @pytest.fixture()
 def select_page():
     with sync_playwright() as driver:
-        browser = driver.chromium.launch()
+        browser = driver.chromium.launch(args=with_keychain())
         try:
             tab = browser.new_page()
             tab.goto(FIXTURE.as_uri())
@@ -475,7 +477,7 @@ FEED = Path(__file__).with_name("fixtures") / "feed.html"
 @pytest.fixture()
 def feed():
     with sync_playwright() as driver:
-        browser = driver.chromium.launch()
+        browser = driver.chromium.launch(args=with_keychain())
         try:
             tab = browser.new_page(viewport={"width": 800, "height": 600})
             tab.goto(FEED.as_uri())
@@ -492,7 +494,7 @@ KEYS = Path(__file__).with_name("fixtures") / "keys.html"
 @pytest.fixture()
 def keys():
     with sync_playwright() as driver:
-        browser = driver.chromium.launch()
+        browser = driver.chromium.launch(args=with_keychain())
         try:
             tab = browser.new_page()
             tab.set_content(KEYS.read_text())
@@ -506,7 +508,7 @@ def keys():
 @pytest.fixture()
 def files_page():
     with file_site() as site, sync_playwright() as driver:
-        browser = driver.chromium.launch()
+        browser = driver.chromium.launch(args=with_keychain())
         try:
             tab = browser.new_page(accept_downloads=True)
             tab.goto(site.origin + "/")
@@ -874,7 +876,7 @@ def test_hover_fires_enter_over_and_move_then_leaves_the_old_target(page):
 
 def test_hover_fixture_reveals_the_hover_action():
     with sync_playwright() as driver:
-        browser = driver.chromium.launch()
+        browser = driver.chromium.launch(args=with_keychain())
         try:
             tab = browser.new_page()
             tab.goto(HOVER.as_uri())

@@ -33,10 +33,12 @@ mod readiness_e2e;
 mod recall_content_e2e;
 mod roster_deploy_e2e;
 mod search_hits_e2e;
+mod serve_boot_memory_e2e;
 mod session_e2e;
 mod task_e2e;
 mod thin_clients_uds_10169;
 mod tui_client_engine;
+mod user_tier_parity_e2e;
 
 /// Why: `autotests = false` (#9302) means a new `tests/*.rs` file compiles
 /// into no binary until something mounts it, so its tests would never run.

@@ -7,6 +7,9 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+// #12379: how long a test that does not test the deadline lets the stub run.
+const HARNESS_BOUND: Duration = Duration::from_secs(120);
+
 /// Write an executable shell script standing in for git.
 #[cfg(unix)]
 fn fake_git(dir: &Path, body: &str) -> std::path::PathBuf {
@@ -69,7 +72,11 @@ fn bounded_git_caps_stdout_and_says_so() {
         tmp.path(),
         &bin.to_string_lossy(),
         &[],
-        Some(Duration::from_secs(10)),
+        // #12379: a harness bound, not the deadline under test (that is
+        // `bounded_git_kills_a_run_past_its_deadline`). A loaded host can
+        // take over 10 s to run the stub; the poll loop returns as soon as
+        // it exits, so a generous bound costs nothing on a quiet one.
+        Some(HARNESS_BOUND),
         4,
     )
     .expect("the fake git succeeds");

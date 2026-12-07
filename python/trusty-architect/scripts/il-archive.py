@@ -4,7 +4,7 @@
 Why: the owner 2026-10-17 03:56Z: "Decision archiving (any IL archiving) should be scripted." The Architect did it by hand
 with dashboard_ids.py, trusty-memory and dashboard-db.py; this makes the order and the failure rules deterministic.
 What: three verbs.
-  dashboard retire --prefix D [--keep-free 64] [--dry-run]  done items chosen by dashboard_derive.retire_candidates
+  dashboard retire --prefix D [--keep-free SPACE/4] [--dry-run]  done items chosen by dashboard_derive.retire_candidates
   dashboard prune [--days 7] [--dry-run]                    done/cancelled/wont_do items at least N days old whose
                                                             depends_on items are all done (or already gone)
   pm-ledger prune --project DIR [--days 7] [--dry-run]      archive.jsonl lines (<DIR>/.trusty-mpm/datg/, written by
@@ -310,7 +310,7 @@ def build_parser():
     d = sub.add_parser("dashboard").add_subparsers(dest="action", required=True)
     r = d.add_parser("retire")
     r.add_argument("--prefix", required=True)
-    r.add_argument("--keep-free", type=int, default=64)
+    r.add_argument("--keep-free", type=int, default=derive.SPACE // 4)  # #12433: a quarter of the id space
     p = d.add_parser("prune")
     p.add_argument("--days", type=int, default=7)
     m = sub.add_parser("pm-ledger").add_subparsers(dest="action", required=True)

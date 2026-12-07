@@ -1,0 +1,2 @@
+Added
+- The palace room `prompts` is write-only for agents. `memory_recall`, `memory_recall_deep`, `memory_recall_all` (and so the prompt-context hook), dream consolidation, dedup, the `palace_dream` fading list and KG extraction (on write and in `kg-rebuild`) never read a drawer stored there, even when a call names `room: "prompts"`. Writes, `memory_list` and `memory_forget` still reach it. When the room registry cannot be read, recall serves no room rather than risk serving a prompt (#9389).

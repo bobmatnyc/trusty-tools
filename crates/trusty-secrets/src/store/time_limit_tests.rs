@@ -30,6 +30,8 @@ fn names() -> (VaultName, SecretKey) {
 #[derive(Debug, Default)]
 struct Hangs {
     calls: AtomicUsize,
+    /// #11786: answer the `keychain` id instead of `hangs`.
+    keychain: bool,
 }
 
 impl Hangs {
@@ -43,6 +45,9 @@ impl Hangs {
 
 impl SecretBackend for Hangs {
     fn id(&self) -> BackendId {
+        if self.keychain {
+            return BackendId::keychain();
+        }
         BackendId::from_static("hangs")
     }
 
@@ -439,6 +444,233 @@ fn time_limited_item_with_an_abandoned_call_fails_fast_until_that_call_ends() {
     }
 }
 
+/// Why: #11429 — a `set` abandoned at the limit that lands once its prompt
+/// is approved must still publish its index row, and nothing else may.
+/// What: under [`late_write::scoped`], a `set` that times out runs its hook
+/// only after the write lands, on the call's thread; a timed-out `set` that
+/// then fails (here, panics) and a `set` that returns in time drop the hook
+/// unrun. A hook parked for a call that never takes it is dropped too.
+/// Test: itself.
+#[test]
+fn time_limited_set_that_lands_after_its_timeout_runs_its_late_hook() {
+    // A hook that reports on `rx` when it runs; a dropped hook disconnects.
+    let hook = || -> (LateHook, mpsc::Receiver<()>) {
+        let (tx, rx) = mpsc::channel();
+        let hook: LateHook = Box::new(move || {
+            let _ = tx.send(());
+        });
+        (hook, rx)
+    };
+    let (vault, key) = names();
+    let value = SecretValue::new("sk-fake-11429");
+    for panic_on_release in [false, true] {
+        let backend = Arc::new(FirstCallBlocks {
+            panic_on_release,
+            ..FirstCallBlocks::default()
+        });
+        let limited = TimeLimited::new(Arc::clone(&backend) as Arc<dyn SecretBackend>, LIMIT);
+        let (late, ran) = hook();
+        let (b, v, k, val) = (limited.clone(), vault.clone(), key.clone(), value.clone());
+        let (first, _) = returns_in_time(move || late_write::scoped(late, || b.set(&v, &k, &val)));
+        assert!(
+            matches!(
+                first,
+                Err(SecretsError::Timeout {
+                    operation: "set",
+                    ..
+                })
+            ),
+            "{first:?}"
+        );
+        assert_eq!(ran.try_recv(), Err(mpsc::TryRecvError::Empty), "ran early");
+        backend.release();
+        let want = if panic_on_release {
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        } else {
+            Ok(())
+        };
+        assert_eq!(ran.recv_timeout(MARGIN), want, "panic={panic_on_release}");
+    }
+
+    let in_time = TimeLimited::new(Arc::new(MemoryBackend::new()), LIMIT);
+    let (late, ran) = hook();
+    late_write::scoped(late, || in_time.set(&vault, &key, &value)).unwrap();
+    assert_eq!(
+        ran.recv_timeout(MARGIN),
+        Err(mpsc::RecvTimeoutError::Disconnected),
+        "a set that returned in time ran its hook"
+    );
+
+    let (late, ran) = hook();
+    late_write::scoped(late, || in_time.get(&vault, &key)).unwrap();
+    assert_eq!(ran.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    assert!(late_write::take().is_none(), "the hook outlived its scope");
+}
+
+/// A backend whose value `set` blocks until the sender [`SetBlocks::new`]
+/// returns is dropped, as a Keychain write does while its prompt is open.
+/// Every other call answers from memory at once.
+#[derive(Debug)]
+struct SetBlocks {
+    store: MemoryBackend,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl SetBlocks {
+    fn new() -> (Arc<Self>, mpsc::Sender<()>) {
+        let (tx, rx) = mpsc::channel();
+        let backend = Self {
+            store: MemoryBackend::new(),
+            release: Mutex::new(rx),
+        };
+        (Arc::new(backend), tx)
+    }
+}
+
+impl SecretBackend for SetBlocks {
+    fn id(&self) -> BackendId {
+        BackendId::from_static("set-blocks")
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::READ | Capabilities::WRITE
+    }
+
+    fn get(&self, v: &VaultName, k: &SecretKey) -> Result<Option<SecretValue>, SecretsError> {
+        self.store.get(v, k)
+    }
+
+    fn set(&self, v: &VaultName, k: &SecretKey, value: &SecretValue) -> Result<(), SecretsError> {
+        if let Ok(rx) = self.release.lock() {
+            let _ = rx.recv();
+        }
+        self.store.set(v, k, value)
+    }
+
+    fn delete(&self, v: &VaultName, k: &SecretKey) -> Result<bool, SecretsError> {
+        self.store.delete(v, k)
+    }
+
+    fn holds_agent_controls(&self) -> bool {
+        self.store.holds_agent_controls()
+    }
+
+    fn control_item(
+        &self,
+        item: ControlItem,
+        v: &VaultName,
+        k: Option<&SecretKey>,
+    ) -> Result<bool, SecretsError> {
+        self.store.control_item(item, v, k)
+    }
+
+    fn set_control_item(
+        &self,
+        item: ControlItem,
+        v: &VaultName,
+        k: Option<&SecretKey>,
+        on: bool,
+    ) -> Result<(), SecretsError> {
+        self.store.set_control_item(item, v, k, on)
+    }
+}
+
+/// The index lock bound in the late-row tests; the default is 10 s.
+const LATE_LOCK: Duration = Duration::from_millis(500);
+
+/// A `set` through `configure`'s store that times out on [`SetBlocks`],
+/// then lands while another writer holds the vault's index lock for `hold`.
+///
+/// What: returns the index and the lock holder's thread, which ends when
+/// it lets the lock go.
+fn late_set_under_held_lock(
+    hold: Duration,
+    configure: impl FnOnce(SecretStore) -> SecretStore,
+) -> (TempDir, NamesIndex, std::thread::JoinHandle<()>) {
+    let (vault, key) = names();
+    let tmp = TempDir::new().unwrap();
+    let index = NamesIndex::at(tmp.path().join("index")).with_lock_timeout(LATE_LOCK);
+    let (backend, release) = SetBlocks::new();
+    let limited: Arc<dyn SecretBackend> = Arc::new(TimeLimited::new(backend, LIMIT));
+    let store = configure(SecretStore::new(limited, index.clone()));
+    let (set, _) = returns_in_time(move || {
+        store
+            .set(&vault, &key, &SecretValue::new("sk-fake-11429"))
+            .map(drop)
+    });
+    assert!(
+        matches!(
+            set,
+            Err(SecretsError::Timeout {
+                operation: "set",
+                ..
+            })
+        ),
+        "{set:?}"
+    );
+    let path = index.path_for(&names().0);
+    let (held_tx, held_rx) = mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        crate::store::platform::with_exclusive_lock(&path, MARGIN, || {
+            let _ = held_tx.send(());
+            std::thread::sleep(hold);
+            Ok(())
+        })
+        .unwrap();
+    });
+    held_rx
+        .recv_timeout(MARGIN)
+        .expect("the lock holder started");
+    // The prompt is approved: the abandoned write lands under the held lock.
+    drop(release);
+    (tmp, index, holder)
+}
+
+/// Why: #11429 — a `set` holds its vault's index lock across its Keychain
+/// call; a late row that waited once for that lock was lost behind it.
+/// What: the lock is held 1.5 lock bounds after the write lands; the late
+/// row waits past one bound and lands once the lock frees, within the
+/// test's margin.
+/// Red before the fix: one wait of the bound, then the row was dropped.
+/// Test: itself.
+#[test]
+fn late_row_retries_past_a_held_index_lock() {
+    let (vault, key) = names();
+    let (_tmp, index, holder) = late_set_under_held_lock(LATE_LOCK * 3 / 2, |s| s);
+    let until = Instant::now() + MARGIN;
+    while index.get(&vault, &key).unwrap().is_none() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    holder.join().unwrap();
+    let row = index.get(&vault, &key).unwrap();
+    let row = row.expect("the late row landed once the lock was free");
+    assert_eq!(row.length, "sk-fake-11429".len());
+}
+
+/// Why: #11429 — a late row that still could not be written was on stderr
+/// only, while the reply had told the user to verify with `list`.
+/// What: the lock is held past every late-row wait; the store's late-row
+/// audit gets the vault, the key and the `LockTimeout`, and no row lands.
+/// Test: itself.
+#[test]
+fn late_row_records_a_permanent_index_lock_failure() {
+    let (vault, key) = names();
+    let (tx, rx) = mpsc::channel();
+    let audit: late_write::LateRowAudit =
+        Arc::new(move |v: &VaultName, k: &SecretKey, e: SecretsError| {
+            let _ = tx.send((v.clone(), k.clone(), e));
+        });
+    let hold = LATE_LOCK * (late_write::LATE_ROW_ATTEMPTS + 2);
+    let (_tmp, index, holder) =
+        late_set_under_held_lock(hold, move |s| s.with_late_row_audit(audit));
+    let recorded = rx.recv_timeout(hold + MARGIN);
+    holder.join().unwrap();
+    let (v, k, e) = recorded.expect("a late row that failed is recorded");
+    assert_eq!((v, k), (vault.clone(), key.clone()));
+    assert!(matches!(e, SecretsError::LockTimeout { .. }), "{e:?}");
+    assert!(index.get(&vault, &key).unwrap().is_none());
+}
+
 /// A backend whose every call panics.
 #[derive(Debug)]
 struct Panics;
@@ -517,4 +749,88 @@ fn time_limited_timeout_notes_its_wait_and_an_abandoned_item_refusal() {
     assert!(note.abandoned_item, "{note:?}");
     assert_eq!(note.waited, Duration::ZERO);
     assert_eq!(backend.calls.load(Ordering::SeqCst), 1, "no second thread");
+}
+
+/// Why: #11786 — a time-out reply named no Keychain item, so the operator
+/// could not tell which item's access prompt waited.
+/// What: a Keychain time-out notes the vault as a value item's service and
+/// the control item's own service for a control item; a vault-wide call and
+/// a backend that is not the Keychain note none.
+/// Test: itself.
+#[test]
+fn time_limited_timeout_names_the_keychain_service_of_the_item() {
+    use crate::store::timeout_note::scoped;
+    let (vault, key) = names();
+    let keychain = Arc::new(Hangs {
+        keychain: true,
+        ..Hangs::default()
+    });
+    let limited = TimeLimited::new(keychain as Arc<dyn SecretBackend>, LIMIT);
+    let service = |note: Option<super::super::timeout_note::TimeoutNote>| {
+        note.expect("a timed-out call leaves a note").service
+    };
+    let (_, note) = scoped(|| limited.control_item(ControlItem::DenyMigrated, &vault, None));
+    assert_eq!(
+        service(note).as_deref(),
+        Some("trusty-secrets.agents-deny-migrated")
+    );
+    let (_, note) = scoped(|| limited.get(&vault, &key));
+    assert_eq!(service(note).as_deref(), Some("trusty/acme/web"));
+    let (_, note) = scoped(|| limited.list_names(&vault));
+    assert_eq!(service(note), None);
+
+    let other = TimeLimited::new(Arc::new(Hangs::default()) as Arc<dyn SecretBackend>, LIMIT);
+    let (_, note) = scoped(|| other.control_item(ControlItem::DenyMigrated, &vault, None));
+    assert_eq!(service(note), None);
+}
+
+/// Why: #11786 AC8 — the time-out error text named a control item only by
+/// its vault and `(none)`, so a log or doctor row could not say which
+/// Keychain item's authorization prompt waited.
+/// What: a Keychain control-item read that times out carries the item's
+/// service and account in `vault` and `key`, and its text names the service
+/// and the authorization prompt; a value read names its vault as the
+/// service. Another backend's time-out names no prompt.
+/// Red before the fix: the text read `for (none) in trusty/acme/web` and
+/// named no prompt.
+/// Test: itself.
+#[test]
+fn time_limited_keychain_control_timeout_text_names_the_item_and_the_prompt() {
+    let (vault, key) = names();
+    let keychain = Arc::new(Hangs {
+        keychain: true,
+        ..Hangs::default()
+    });
+    let limited = TimeLimited::new(keychain as Arc<dyn SecretBackend>, LIMIT);
+    let err = limited
+        .control_item(ControlItem::DenyMigrated, &vault, None)
+        .expect_err("a hung control read times out");
+    assert!(
+        matches!(
+            &err,
+            SecretsError::Timeout { vault: service, key: account, .. }
+                if service == "trusty-secrets.agents-deny-migrated" && account == "trusty/acme/web"
+        ),
+        "{err:?}"
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("Keychain item `trusty-secrets.agents-deny-migrated`"),
+        "{text}"
+    );
+    assert!(text.contains("authorization prompt"), "{text}");
+
+    let err = limited
+        .get(&vault, &key)
+        .expect_err("a hung read times out");
+    assert!(
+        err.to_string().contains("Keychain item `trusty/acme/web`"),
+        "{err}"
+    );
+
+    let other = TimeLimited::new(Arc::new(Hangs::default()) as Arc<dyn SecretBackend>, LIMIT);
+    let err = other
+        .control_item(ControlItem::DenyMigrated, &vault, None)
+        .expect_err("a hung control read times out");
+    assert!(!err.to_string().contains("authorization prompt"), "{err}");
 }

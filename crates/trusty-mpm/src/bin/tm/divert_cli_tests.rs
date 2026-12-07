@@ -30,7 +30,8 @@ fn cli_parses_hook_divert_check() {
             standing_rules: false,
             turn_task: false,
             pm_guard_shadow: false,
-            completion_evidence: false
+            completion_evidence: false,
+            capture_prompt: false
         }
     ));
 }

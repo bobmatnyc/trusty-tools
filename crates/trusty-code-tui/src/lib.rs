@@ -38,6 +38,10 @@
 //! thin-client axiom. Also adds the inline-picker half of that routing
 //! (DOC-50 §3.2/§6 Q6): a bare `/name` matching `TuiEngine::picker(name)`
 //! opens [`ReplApp::active_picker`] instead of forwarding.
+//! **#12453 I1** adds [`turn_view`]: the serializable turn view-model (tool
+//! calls folded per turn, the daemon's turn start, the mid-turn message
+//! queue) that the terminal UI, the web chat view and `ta tui` share. Like
+//! [`event`] and [`model`], it has no terminal-library dependency.
 //! See DOC-50 §5 for the full slice breakdown (Slice 10 is the tagent
 //! cutover this crate is building toward).
 //!
@@ -68,6 +72,8 @@ pub mod render;
 pub mod run;
 pub mod terminal;
 pub mod text;
+// #12453 (I1): the shared turn view-model; no terminal or product types.
+pub mod turn_view;
 pub mod widgets;
 
 pub use app::{ChatLine, ChatRole, Delegation, ReplApp, ToolCard};
@@ -82,3 +88,4 @@ pub use model::{
 };
 pub use run::{KeyReaderGuard, TuiModel, event_loop, run, spawn_key_reader};
 pub use terminal::TerminalGuard;
+pub use turn_view::{Submission, TurnInput, TurnOutcome, TurnView, TurnViewError};

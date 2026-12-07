@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- #11358: element-finding fixture. Every row repeats the same "Edit" and "Delete" buttons; only the row's
+     text tells them apart. Read by tests/extension/test_element_finding.py. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Table rows QA</title>
+<style>
+  body { margin: 0; font: 14px sans-serif; }
+  table { margin: 8px; border-collapse: collapse; }
+  td { border: 1px solid #888; padding: 2px 6px; }
+</style>
+</head>
+<body>
+<table>
+  <caption>Users</caption>
+  <thead><tr><th>Name</th><th>Email</th><th>Actions</th></tr></thead>
+  <tbody>
+    <tr><td>Alice</td><td>alice@example.com</td><td><button>Edit</button> <button>Delete</button></td></tr>
+    <tr><td>Bob</td><td>bob@example.com</td><td><button>Edit</button> <button>Delete</button></td></tr>
+    <tr><td>Carol</td><td>carol@example.com</td><td><button>Edit</button> <button>Delete</button></td></tr>
+  </tbody>
+</table>
+</body>
+</html>

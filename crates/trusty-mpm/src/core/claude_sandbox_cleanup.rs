@@ -15,7 +15,9 @@
 //! `settings.local.json` is never touched: 1.14.14 and 1.14.15 only read it
 //! (`sandbox_settings_verify.rs`), and their one writer, `write_project_tier`,
 //! went through `merge_settings`, which writes `settings.json` alone.
-//! `~/.claude/settings.json` is never touched: the 1.14.14 writer refused it.
+//! No sandbox key is removed from `~/.claude/settings.json`: the 1.14.14 writer
+//! refused it. #12077: the pass removes tm's `statusLine` there, once
+//! (`claude_settings_statusline_cleanup.rs`).
 //! Test: `claude_sandbox_cleanup_tests.rs`.
 
 use std::path::{Path, PathBuf};
@@ -188,6 +190,49 @@ pub(super) fn prune_locked(
     .map_err(write)?
 }
 
+/// [`prune_locked`] for a removal-only prune, publishing the original text
+/// with the removed members cut out (#12077 criterion e).
+///
+/// Why: the launch-key pass removes whole keys and `skillOverrides` entries
+/// only, so it can keep the operator's key order, formatting and final
+/// newline, where [`prune_locked`]'s re-serialise sorts them.
+/// What: as [`prune_locked`], through
+/// [`crate::core::settings_text_edit::rewrite_to`].
+///
+/// # Errors
+///
+/// As [`prune_locked`]; an edit the text cannot carry is a
+/// [`SandboxCleanupError::Write`], and nothing is written.
+///
+/// Test: `a_launch_key_rewrite_keeps_key_order_and_the_final_newline_12077`.
+pub(super) fn prune_locked_in_place(
+    file: &Path,
+    ours: &Value,
+    whole: &[&str],
+) -> Result<Option<Value>, SandboxCleanupError> {
+    let write = |source| SandboxCleanupError::Write {
+        path: file.to_path_buf(),
+        source,
+    };
+    crate::core::settings_lock::with_settings_lock(
+        file,
+        || -> Result<Option<Value>, SandboxCleanupError> {
+            let Some((text, read)) = super::detect::read_text_object(file)? else {
+                return Ok(None);
+            };
+            let mut pruned = read.clone();
+            if prune(&mut pruned, ours, whole) {
+                let edited = crate::core::settings_text_edit::rewrite_to(&text, &pruned)
+                    .map_err(|why| write(std::io::Error::other(why)))?;
+                crate::core::settings_lock::publish_bytes(file, edited.as_bytes())
+                    .map_err(write)?;
+            }
+            Ok(Some(read))
+        },
+    )
+    .map_err(write)?
+}
+
 /// The key labels of `removed`, for a marker.
 pub(super) fn removed_labels(removed: &[TmSandboxKey]) -> Vec<String> {
     removed.iter().map(|k| k.key.clone()).collect()
@@ -222,7 +267,9 @@ pub(super) fn write_marker(marker: &Path, body: &Value) -> Result<(), SandboxCle
 /// 1. the project tier, [`clean_tm_sandbox_keys_once`];
 /// 2. tm's user tier `<config_dir>/settings.json` when the launch has a
 ///    config dir, [`clean_tm_user_sandbox_keys_once`];
-/// 3. when `opted_in` is false and the project tier's marker exists, so
+/// 3. #12077: tm's `statusLine` in `<home>/.claude/settings.json`, once
+///    ([`super::clean_tm_home_statusline_once`]);
+/// 4. when `opted_in` is false and the project tier's marker exists, so
 ///    step 1 has read the record, the role record is deleted, but only when
 ///    `role` could have shared it ([`delete_role_record`]).
 ///
@@ -248,6 +295,8 @@ pub fn clean_tm_sandbox_keys_on_launch(
     if let Some(dir) = config_dir {
         log_user_outcome(dir, clean_tm_user_sandbox_keys_once(dir, home));
     }
+    // #12077: the `statusLine` tm wrote into `<home>/.claude/settings.json`.
+    super::statusline_cleanup::clean_tm_home_statusline_on_launch(home, config_dir);
     // #12077 slice 3b: owner answer 2 — the record goes once the project tier
     // has read it and finished; an opted-in launch keeps it.
     let tm_dir = workspace.join(".trusty-mpm");
@@ -353,9 +402,10 @@ fn log_project_outcome(workspace: &Path, outcome: Result<CleanupOutcome, Sandbox
 /// Remove from `have` each leaf of `ours` it holds with the same value;
 /// `true` when `have` changed.
 ///
-/// What: the detector's rule (`collect`) applied as a removal. Objects recurse
-/// by key; a list under a key in `whole` goes only when equal to tm's list,
-/// any other list loses each entry `ours` lists; a scalar key goes when equal.
+/// What: the detector's rule (`collect`) applied as a removal. A list or object
+/// under a key in `whole` goes only when equal to tm's value; other objects
+/// recurse by key, any other list loses each entry `ours` lists; a scalar key
+/// goes when equal.
 /// A container emptied by the removal goes too. `retain` keeps the remaining
 /// keys and entries in their order.
 fn prune(have: &mut Value, ours: &Value, whole: &[&str]) -> bool {
@@ -367,8 +417,11 @@ fn prune(have: &mut Value, ours: &Value, whole: &[&str]) -> bool {
                     continue;
                 };
                 let drop = match value {
-                    // #12077 slice 3b: a whole-list key is tm's only when equal.
-                    Value::Array(_) if whole.contains(&key.as_str()) => child == value,
+                    // #12077 slice 3b: a whole-list key is tm's only when equal;
+                    // #12077 part 4b: so is a whole-object key (`attribution`).
+                    Value::Array(_) | Value::Object(_) if whole.contains(&key.as_str()) => {
+                        child == value
+                    }
                     Value::Object(_) | Value::Array(_) => {
                         let pruned = prune(child, value, whole);
                         changed |= pruned;

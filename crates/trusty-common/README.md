@@ -1,5 +1,9 @@
 # trusty-common
 
+A library of shared utilities and provider-agnostic streaming chat (`ChatProvider`, `OllamaProvider`, OpenRouter, tool use) used across the trusty-* projects.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 [![crates.io](https://img.shields.io/crates/v/trusty-common.svg)](https://crates.io/crates/trusty-common)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 

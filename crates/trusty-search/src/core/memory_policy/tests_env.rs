@@ -306,7 +306,8 @@ fn test_ram_detection_returns_nonzero() {
 /// `CodeBm25Index::corpus_cap()` to that policy's `bm25_corpus_cap`.
 /// What: in an isolated child (`apply_to_env` writes process-global env,
 /// #6369), resolves the policy at one RAM size per tier, applies it, and
-/// compares. The tiers' caps differ, so a cap that ignores the policy fails.
+/// compares each applied cap to the tier's exact value, so a cap that ignores
+/// the policy fails. #12844: Large and XLarge both set 400,000.
 /// Test: this test.
 #[test]
 fn applying_a_tier_policy_sets_the_cap_the_bm25_lane_reports() {
@@ -318,24 +319,26 @@ fn applying_a_tier_policy_sets_the_cap_the_bm25_lane_reports() {
         return;
     }
     let mut caps = std::collections::BTreeSet::new();
-    for (ram_mb, tier) in [
-        (12 * 1024, MemoryTier::Degraded),
-        (24 * 1024, MemoryTier::Medium),
-        (48 * 1024, MemoryTier::Large),
-        (128 * 1024, MemoryTier::XLarge),
+    for (ram_mb, tier, expected_cap) in [
+        (12 * 1024, MemoryTier::Degraded, 50_000),
+        (24 * 1024, MemoryTier::Medium, 100_000),
+        (48 * 1024, MemoryTier::Large, 400_000),
+        (128 * 1024, MemoryTier::XLarge, 400_000),
     ] {
         // SAFETY: this isolated child runs one test on one thread. Clearing the
         // override keeps the previous tier's applied cap out of this policy.
         unsafe { std::env::remove_var("TRUSTY_BM25_CORPUS_CAP") };
         let policy = MemoryPolicy::from_total_ram_mb(ram_mb);
         assert_eq!(policy.tier, tier);
+        assert_eq!(policy.bm25_corpus_cap, expected_cap, "{tier}: tier cap");
         policy.apply_to_env();
         assert_eq!(
             CodeBm25Index::corpus_cap(),
-            policy.bm25_corpus_cap,
+            expected_cap,
             "{tier}: the BM25 lane reports a cap the tier did not set"
         );
         caps.insert(policy.bm25_corpus_cap);
     }
-    assert_eq!(caps.len(), 4, "every tier must set its own cap: {caps:?}");
+    // Large and XLarge share 400,000 (#12844); the other two are distinct.
+    assert_eq!(caps.len(), 3, "distinct tier caps: {caps:?}");
 }

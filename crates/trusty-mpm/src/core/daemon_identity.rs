@@ -54,7 +54,8 @@ pub struct DaemonLock {
     /// #6288 S3a: the daemon binds no TCP port and writes
     /// this empty. The key is still written so an older `tm`, whose struct
     /// requires it, parses a new lock; `#[serde(default)]` lets a later
-    /// release drop it. Removal is due in 2.0.0.
+    /// release drop it. #12267: kept through every 2.0.x release so a 1.15.x
+    /// `tm` can still parse the lock after a rollback; removal waits for 3.0.0.
     #[serde(default)]
     pub addr: String,
     /// RFC-3339 timestamp of the write, for operator diagnostics only.

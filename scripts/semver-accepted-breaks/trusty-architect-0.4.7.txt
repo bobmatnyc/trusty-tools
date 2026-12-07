@@ -1,0 +1,42 @@
+crate   trusty-architect
+version 0.4.7
+reason  Auto-recorded by preflight-publish.sh CHECK 5 under the internal numbering policy: a public-API break never forces a major version. See docs/reference/semver-gate.md.
+accept  constructible_struct_adds_field field Effective.source
+accept  constructible_struct_adds_field field Footer.reminders
+accept  constructible_struct_adds_field field FooterLinks.questions_url
+accept  constructible_struct_adds_field field FooterLinks.reminders
+accept  constructible_struct_adds_field field RecordSpec.clock
+accept  constructible_struct_adds_field field RecordSpec.fakes
+accept  constructible_struct_adds_field field Recording.clock
+accept  constructible_struct_adds_field field Recording.fakes
+accept  constructible_struct_adds_field field Report.known_absent
+accept  constructible_struct_adds_field field Tally.blockers
+accept  constructible_struct_adds_field field Tally.decisions
+accept  constructible_struct_adds_field field Tally.interactive
+accept  enum_variant_added variant Channel:FakeCalls
+accept  enum_variant_added variant NamedKey:CtrlU
+accept  enum_variant_added variant NamedKey:Escape
+accept  function_missing function trusty_architect::dashboard::last_activity
+accept  function_missing function trusty_architect::dashboard::pending
+accept  function_missing function trusty_architect::dashboard::pending::last_activity
+accept  function_missing function trusty_architect::dashboard::pending::pending
+accept  function_missing function trusty_architect::dashboard::pending::stale_tasks
+accept  function_missing function trusty_architect::dashboard::stale_tasks
+accept  function_parameter_count_changed trusty_architect::dashboard::ids::retire_candidates now takes 4 parameters instead of 3
+accept  pub_module_level_const_missing ELIGIBLE_5H
+accept  pub_module_level_const_missing IDLE_GRACE
+accept  pub_module_level_const_missing WARN_5H_MIN
+accept  struct_missing struct trusty_architect::dashboard::Pending
+accept  struct_missing struct trusty_architect::dashboard::PendingEvent
+accept  struct_missing struct trusty_architect::dashboard::SkippedField
+accept  struct_missing struct trusty_architect::dashboard::StaleTask
+accept  struct_missing struct trusty_architect::dashboard::StaleTasks
+accept  struct_missing struct trusty_architect::dashboard::pending::Pending
+accept  struct_missing struct trusty_architect::dashboard::pending::PendingEvent
+accept  struct_missing struct trusty_architect::dashboard::pending::SkippedField
+accept  struct_missing struct trusty_architect::dashboard::pending::StaleTask
+accept  struct_missing struct trusty_architect::dashboard::pending::StaleTasks
+accept  struct_pub_field_missing field idle_alerted of struct PaneState
+accept  struct_pub_field_missing field idle_held of struct PaneState
+accept  struct_pub_field_missing field idle_screen of struct PaneState
+accept  struct_pub_field_missing field idle_seen of struct PaneState

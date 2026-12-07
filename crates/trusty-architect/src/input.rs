@@ -14,9 +14,10 @@ use crate::tmux::{Keys, PaneId, Tmux, send_keys};
 /// which a plain capture shows exactly like a human's draft. The Architect must
 /// never submit or overwrite a draft.
 /// What: the states `input-state.py` reports, under the same names
-/// (`no-prompt`, `empty`, `suggestion`, `typed`, `poll`). [`classify_input`] is the
-/// parity port of the script's classifier; [`crate::input_state_for_send`] is
-/// the fail-closed reading `send_guarded` takes (#9171 A2).
+/// (`no-prompt`, `empty`, `suggestion`, `busy`, `typed`, `poll`). [`classify_input`]
+/// is the parity port of the script's box classifier, [`classify_turn`] of its
+/// `classify_turn` (adds `busy`); [`crate::input_state_for_send`] is the
+/// fail-closed reading `send_guarded` takes (#9171 A2).
 /// Test: `input_state_names_round_trip`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InputState {
@@ -26,6 +27,9 @@ pub enum InputState {
     Empty,
     /// The box holds only a dim auto-suggestion, which typing replaces.
     Suggestion,
+    /// The box is empty or holds a suggestion while a turn runs: text typed
+    /// now queues behind the turn. Only [`classify_turn`] reports it (#12433).
+    Busy,
     /// The box holds text someone typed.
     Typed,
     /// The box holds only a poller wake line, left stale by an interrupted
@@ -35,10 +39,11 @@ pub enum InputState {
 
 impl InputState {
     /// Every state, in the order `input-state.py` documents them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::NoPrompt,
         Self::Empty,
         Self::Suggestion,
+        Self::Busy,
         Self::Typed,
         Self::Poll,
     ];
@@ -49,6 +54,7 @@ impl InputState {
             Self::NoPrompt => "no-prompt",
             Self::Empty => "empty",
             Self::Suggestion => "suggestion",
+            Self::Busy => "busy",
             Self::Typed => "typed",
             Self::Poll => "poll",
         }
@@ -92,7 +98,8 @@ impl FromStr for InputState {
 /// the last such row, SGR escapes removed and stripped, is `Empty` when blank,
 /// `Suggestion` when the raw row carries dim (`ESC[2m`), else `Typed`. It reads
 /// one row only and does not check that the row is the input box; use
-/// [`crate::input_state_for_send`] before sending keys.
+/// [`crate::input_state_for_send`] before sending keys. It never reports
+/// `Busy`; [`classify_turn`] does.
 /// Test: `test_input_box_classifier_is_input_states`,
 /// `input_state_matches_python_goldens`.
 pub fn classify_input(capture: &str) -> (InputState, String) {
@@ -115,6 +122,49 @@ pub fn classify_input(capture: &str) -> (InputState, String) {
         InputState::Typed
     };
     (state, text)
+}
+
+/// `input-state.py`'s `classify_turn`: [`classify_input`], with `empty` and
+/// `suggestion` read as [`InputState::Busy`] while a turn runs.
+///
+/// Why: #12433: a box drawn under a running turn reads empty, and a
+/// line typed into it queues behind the turn instead of submitting. The
+/// `input-state` verb and the rc-lib ports read this state, never the bare box.
+/// What: `typed` and `poll` keep their state (typed text is never overwritten);
+/// `empty` and `suggestion` become `busy` when [`turn_running`] holds.
+/// Test: `input_state_turn_matches_checkout_golden`,
+/// `a_running_turn_reads_busy_never_empty`.
+pub fn classify_turn(capture: &str) -> (InputState, String) {
+    let (state, text) = classify_input(capture);
+    if state.accepts_input() && turn_running(capture) {
+        return (InputState::Busy, text);
+    }
+    (state, text)
+}
+
+/// `input-state.py`'s `turn_running`: "esc to interrupt" on or below the
+/// last `❯` row, or the nearest column-0 row above it (past blank, indented
+/// and rule rows) is a status line: a spinner glyph, a space, and a `…`.
+/// Test: `turn_running_reads_the_status_line_above_the_box`,
+/// `input_state_turn_matches_checkout_golden`.
+pub(crate) fn turn_running(capture: &str) -> bool {
+    let plain: Vec<String> = splitlines(capture).into_iter().map(strip_sgr).collect();
+    let Some(idx) = plain.iter().rposition(|l| l.contains('❯')) else {
+        return false;
+    };
+    if plain[idx..].iter().any(|l| l.contains("esc to interrupt")) {
+        return true;
+    }
+    for l in plain[..idx].iter().rev() {
+        let first = l.chars().next();
+        if strip(l).is_empty() || first.is_some_and(is_space) || l.contains('─') {
+            continue;
+        }
+        let mut c = l.chars();
+        let glyph = c.next().is_some_and(|g| "·✢✳✶✻✽*∗".contains(g));
+        return glyph && c.next() == Some(' ') && l.contains('…');
+    }
+    false
 }
 
 /// `box_text(capture)`: the last `❯` row's text after the glyph, plus the
@@ -296,11 +346,13 @@ const PASTE_PLACEHOLDER: &str = "[Pasted text #";
 /// Why: a burst typed into a busy Claude Code pane can lose its head, and an
 /// Enter then submits only the tail (#10747). Every typed-then-Enter path
 /// checks the box with this one predicate before pressing Enter.
-/// What: the box text ([`classify_input`]) starts with the first
-/// [`ECHO_PREFIX_CHARS`] characters of `text`'s first line, or starts with
-/// Claude Code's `[Pasted text #N ...]` placeholder for a collapsed paste.
-/// An empty `text` never matches.
-/// Test: `box_holds_text_accepts_echo_and_placeholder_and_rejects_a_tail`.
+/// What: the box text (`box_text`: the `❯` row plus its wrapped rows),
+/// whitespace removed, starts with the first [`ECHO_PREFIX_CHARS`] characters
+/// of `text`'s first line, whitespace removed; or the box starts with Claude
+/// Code's `[Pasted text #N ...]` placeholder for a collapsed paste. An empty
+/// `text` never matches.
+/// Test: `box_holds_text_accepts_echo_and_placeholder_and_rejects_a_tail`,
+/// `box_holds_text_accepts_a_word_wrapped_echo`.
 pub fn box_holds_text(capture: &str, text: &str) -> bool {
     let want: String = text
         .trim_start()
@@ -309,13 +361,17 @@ pub fn box_holds_text(capture: &str, text: &str) -> bool {
         .unwrap_or("")
         .chars()
         .take(ECHO_PREFIX_CHARS)
+        .filter(|c| !c.is_whitespace())
         .collect();
-    let want = want.trim_end();
     if want.is_empty() {
         return false;
     }
-    let (_, typed) = classify_input(capture);
-    typed.starts_with(want) || typed.starts_with(PASTE_PLACEHOLDER)
+    // #12646: Claude Code word-wraps the box and indents each wrapped row, so
+    // a long word near the row's end moves the head of `text` off the `❯`
+    // row; compare the whole box with whitespace removed, not that row alone.
+    let boxed = box_text(capture);
+    let typed: String = boxed.chars().filter(|c| !c.is_whitespace()).collect();
+    typed.starts_with(&want) || boxed.trim_start().starts_with(PASTE_PLACEHOLDER)
 }
 
 /// Types `text` into `pane` and submits it, each step guarded (#11365).
@@ -387,6 +443,27 @@ mod tests {
         let empty = format!("out\n{rule}\n❯ \n{rule}\n");
         assert!(!box_holds_text(&empty, sent));
         assert!(!box_holds_text(&full, "   "), "empty text never matches");
+    }
+
+    /// #12646: the incident text in an 80-column pane. Claude Code moved the
+    /// 40-character SHA to an indented second row, so the `❯` row held only
+    /// 38 of the 60 compared characters; pre-fix this read as not echoed.
+    #[test]
+    fn box_holds_text_accepts_a_word_wrapped_echo() {
+        let sent = "[tm-trusty-tui] #12453 I1 merged: main \
+                    8b18c9ba49b79eb0b8f45fc894d5f66824eee9a1 (PR #12628).";
+        let rule = "────────────";
+        let wrapped = format!(
+            "out\n{rule}\n❯ [tm-trusty-tui] #12453 I1 merged: main\n  \
+             8b18c9ba49b79eb0b8f45fc894d5f66824eee9a1 (PR #12628).\n{rule}\n"
+        );
+        assert!(box_holds_text(&wrapped, sent));
+        let head_lost =
+            format!("out\n{rule}\n❯ 8b18c9ba49b79eb0b8f45fc894d5f66824eee9a1\n{rule}\n");
+        assert!(
+            !box_holds_text(&head_lost, sent),
+            "a dropped head must not pass"
+        );
     }
 
     #[test]

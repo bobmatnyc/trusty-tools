@@ -162,7 +162,7 @@ name = "trusty-mpm"
 # Version-only commit.
 # 1.13.0 (Refs #11047): minor — 1.12.2 is published on crates.io and this PR
 # adds a feature (Architect dashboard Decisions sort by project) under `src/**`.
-version = "1.14.16"
+version = "1.16.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -374,7 +374,9 @@ required-features = ["daemon"]
 trusty-agents-common = { workspace = true }
 # JSON-RPC / MCP primitives, extracted from `trusty_common::mcp` by ADR-0040 (#5803).
 # `memory_rpc` did NOT move — it arrives through `trusty-common/catchup` below.
-trusty-mcp = { path = "../trusty-mcp", version = "0.2.3" }
+# #12707: `config` for `claude_approval`, the `.mcp.json` approval resolver
+# trusty-code shares.
+trusty-mcp = { path = "../trusty-mcp", version = "0.2.5", features = ["config"] }
 trusty-common = { workspace = true, features = [
     "cli-help",
     # #5811: the single palace-resolution entry point. Session launch exports
@@ -469,7 +471,7 @@ toml.workspace = true
 # (`parse_dotenv` for `import`) and `api` (the method types).
 trusty-secrets = { path = "../trusty-secrets", version = "0.9", default-features = false, features = ["server"] }
 # #8454 S2c: `tm doctor` loads the channel route policy read-only.
-trusty-channels = { path = "../trusty-channels", version = "0.3.0", optional = true }
+trusty-channels = { path = "../trusty-channels", version = "0.4.0", optional = true }
 # #9270: the memory engine's stable path, `trusty_memory::engine`. OPTIONAL and
 # enabled only by `sm-memory` / `manager-memory`: trusty-memory always carries
 # the engine (hnsw_rs + ONNX Runtime), and a default trusty-mpm

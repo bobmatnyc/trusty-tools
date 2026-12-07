@@ -280,6 +280,10 @@ pub(crate) fn process_instance<'d>(
         Ok(environ) if environ_matches(&environ, &desc.instance_env) => Ok(path),
         Ok(_) => Ok(Instance::Not),
         Err(e) if vanished(&e) => Ok(Instance::Not),
+        // #12238: an exit after the `exe` read leaves `environ` root-owned (EACCES).
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied && released_its_mm(pid, table) => {
+            Ok(Instance::Not)
+        }
         Err(source) => Err(LifecycleError::InstanceUnreadable {
             pid,
             binary: desc.binary.clone(),
@@ -304,6 +308,29 @@ pub(crate) fn status_admits(status: &[u8], pid: u32, euid: u32) -> Result<bool, 
         });
     };
     Ok(uid == euid && !matches!(state, 'Z' | 'X'))
+}
+
+/// Whether `pid` has released its address space, as an exiting process has.
+///
+/// Why: #12238 — the kernel makes a task with no mm own its `/proc/<pid>`
+/// files as root, so a process that exits between the scan's `exe` read and
+/// its `environ` open fails that open with EACCES, which read a concurrent
+/// exit as [`LifecycleError::InstanceUnreadable`].
+/// What: read after the EACCES. `status` with no `VmSize:` line and `cmdline`
+/// with zero bytes are both the kernel's answer for a task with no mm; a
+/// vanished entry counts as either. A released mm never returns, so both hold
+/// for an exit. An undumpable live process, or one mid-`exec`, still has an
+/// mm and stays unreadable; any other read error is not a release.
+/// Test: `an_unreadable_environ_is_an_exit_only_when_the_mm_is_released`,
+/// `a_same_uid_entry_with_an_unreadable_environment_and_a_released_mm_is_not_running`.
+pub(crate) fn released_its_mm(pid: u32, table: &ProcessTable) -> bool {
+    let no_mm = |file: &str, empty: fn(&[u8]) -> bool| match std::fs::read(table.entry(pid, file)) {
+        Ok(body) => empty(&body),
+        Err(e) => vanished(&e),
+    };
+    no_mm("status", |s| {
+        !s.split(|b| *b == b'\n').any(|l| l.starts_with(b"VmSize:"))
+    }) && no_mm("cmdline", <[u8]>::is_empty)
 }
 
 fn vanished(e: &io::Error) -> bool {

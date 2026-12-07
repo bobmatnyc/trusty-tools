@@ -70,6 +70,9 @@ LANE	features	trusty-common/content-resolver,trusty-common/integrity
 # #9271: gates `log_buffer::capture_logs`, `atomic_file::test_support` and
 # `credentials::env_guard` (cfg sites, so not NO-CFG).
 LANE	features	trusty-common/test-support
+# #12302: the Architect dashboard mount (`architect_dashboard`) behind the
+# default-off `architect-dashboard` feature.
+LANE	features	trusty-console/architect-dashboard
 # #8616: `load-dynamic` joined this row once `ort_probe.rs` (mod-private,
 # `cfg(any(feature = "load-dynamic", feature = "cuda", test))`) gated a cfg
 # site on it, which rotted the prior NO-CFG row. `cargo doc` never runs the
