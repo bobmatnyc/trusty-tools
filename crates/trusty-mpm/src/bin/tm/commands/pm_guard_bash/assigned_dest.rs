@@ -389,4 +389,4 @@ fn is_shell_name(s: &str) -> bool {
 // #12322: the source of each assigned name, and the unresolved-destination rule.
 #[path = "assigned_sources.rs"]
 mod sources;
-pub(crate) use sources::opaque_dest;
+pub(crate) use sources::{mktemp_value, opaque_dest};

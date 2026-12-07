@@ -11,9 +11,11 @@
 //! cannot read, so the read rule's deny stands.
 //! Test: `pm_guard_secret_handling_tests.rs`.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use crate::commands::hook_rewrite::strip_wrapper_prefix;
+use crate::commands::pm_guard_bash::substitutions::mktemp_value;
 use crate::commands::pm_guard_bash::{lone_inert_heredoc, tokenize};
 use crate::commands::pm_guard_secret_read::{
     NESTED_COMMAND_MARKERS, Scan, command_basename, is_secret_read_target, secret_files_named_in,
@@ -221,13 +223,20 @@ const VARIABLE_PLACEHOLDER: &str = "TM_PM_GUARD_VAR";
 /// resolve through those values to a path under a system temp root
 /// ([`lands_in_system_temp`]). The trust-anchor rule reads only some assigned
 /// destinations (a bare `"$S"` as a name in the working directory), so the
-/// grant must not lean on it.
+/// grant must not lean on it. C1 class (#12361): a value may also be one
+/// `mktemp` substitution ([`mktemp_value`]), an assignment may sit behind
+/// `declare`/`typeset`, and a `<<\WORD` delimiter reads as `<<'WORD'`.
 /// Test: `guard_12361_a_quoted_body_cat_to_a_variable_path_is_data`,
 /// `guard_12361_an_assigned_variable_dest_quoted_body_is_data`,
-/// `guard_12361_an_assigned_variable_cannot_reach_an_anchor_or_secret`.
+/// `guard_12361_an_assigned_variable_cannot_reach_an_anchor_or_secret`,
+/// `guard_12361_a_quoted_body_never_changes_the_verdict_class`,
+/// `guard_12361_an_unparsed_heredoc_or_unresolved_dest_keeps_the_scan`.
 pub(crate) fn body_written_to_a_file_or_variable_path(command: &str) -> bool {
     // #12361: `S=/tmp/x` before the heredoc copies nothing either.
     let (command, assigned) = after_plain_assignments(command);
+    // #12361: `<<\EOF` quotes the body as `<<'EOF'` does.
+    let quoted = backslash_delimiter_quoted(command);
+    let command: &str = &quoted;
     if body_written_to_a_file(command) {
         return true;
     }
@@ -265,16 +274,18 @@ pub(crate) fn body_written_to_a_file_or_variable_path(command: &str) -> bool {
 /// `(name, value)` pairs skipped; `command` itself and no pairs when it opens
 /// with anything else (#12361).
 ///
-/// What: drops statements such as `S=/tmp/x/` or `export S=/tmp/x A=b`, each
-/// ended by a newline, `;` or `&&`, while every word is `NAME=value` with a
-/// value of literal path bytes only ([`plain_assignments`]). A quote, a `$`,
-/// a `~`, a glob, a substitution, a background `&` or any other word stops the
-/// skip, so the caller judges the rest as before. A name assigned twice skips
-/// nothing: the trust-anchor rule reads only the first value.
-fn after_plain_assignments(command: &str) -> (&str, Vec<(&str, &str)>) {
+/// What: drops statements such as `S=/tmp/x/`, `export S=/tmp/x A=b` or
+/// `S=$(mktemp -d)`, each ended by a newline, `;` or `&&`, while every word is
+/// `NAME=value` ([`plain_assignments`]). Any other word, a background `&`, or
+/// a `;`/`&` inside a substitution stops the skip, so the caller judges the
+/// rest as before. A name assigned twice skips nothing: the trust-anchor rule
+/// reads only the first value. A `mktemp` value beside a `TMPDIR` or `PATH`
+/// assignment skips nothing: either one moves or replaces the `mktemp` call.
+fn after_plain_assignments(command: &str) -> (&str, Vec<(&str, String)>) {
     let start = command.trim_start();
     let mut rest = start;
-    let mut assigned: Vec<(&str, &str)> = Vec::new();
+    let mut assigned: Vec<(&str, String)> = Vec::new();
+    let mut from_mktemp = false;
     while let Some(at) = rest.find(['\n', ';', '&']) {
         let sep = match &rest[at..] {
             s if s.starts_with("&&") => 2,
@@ -284,21 +295,30 @@ fn after_plain_assignments(command: &str) -> (&str, Vec<(&str, &str)>) {
         let Some(found) = plain_assignments(&rest[..at]) else {
             break;
         };
-        for (name, value) in found {
+        for (name, value, mktemp) in found {
             if assigned.iter().any(|(n, _)| *n == name) {
                 return (start, Vec::new());
             }
+            from_mktemp |= mktemp;
             assigned.push((name, value));
         }
         rest = rest[at + sep..].trim_start();
     }
+    // #12361: `TMPDIR` moves a default `mktemp`; `PATH` may run another one.
+    if from_mktemp && assigned.iter().any(|(n, _)| matches!(*n, "TMPDIR" | "PATH")) {
+        return (start, Vec::new());
+    }
     (rest, assigned)
 }
 
-/// The `(name, value)` pairs `statement` assigns when it is one or more
-/// `NAME=value` words, optionally behind `export`, whose values hold only
-/// literal path bytes; `None` otherwise (#12361).
-fn plain_assignments(statement: &str) -> Option<Vec<(&str, &str)>> {
+/// The `(name, value, from_mktemp)` triples `statement` assigns when it is one
+/// or more `NAME=value` words, optionally behind `export`, `declare` or
+/// `typeset` with no option; `None` otherwise (#12361).
+///
+/// What: a value is literal path bytes, or one `mktemp` substitution, whose
+/// value is the path it creates ([`mktemp_value`]). Words split at blanks
+/// outside `$(…)`, backticks and double quotes ([`assignment_words`]).
+fn plain_assignments(statement: &str) -> Option<Vec<(&str, String, bool)>> {
     // #12361 critic: bash splits words on blanks only; U+00A0, `\v` or `\f`
     // joins what `split_whitespace` would cut into two assignments.
     if statement
@@ -307,25 +327,93 @@ fn plain_assignments(statement: &str) -> Option<Vec<(&str, &str)>> {
     {
         return None;
     }
-    let mut words = statement
-        .split([' ', '\t'])
-        .filter(|w| !w.is_empty())
-        .peekable();
-    if words.peek() == Some(&"export") {
+    let mut words = assignment_words(statement)?.into_iter().peekable();
+    // #12361: at top level `declare`/`typeset` with no option assigns a global.
+    if words
+        .peek()
+        .is_some_and(|w| matches!(*w, "export" | "declare" | "typeset"))
+    {
         words.next();
     }
-    let mut pairs = Vec::new();
+    let mut triples = Vec::new();
     for word in words {
         let (name, value) = word.split_once('=')?;
+        if !is_shell_name(name) {
+            return None;
+        }
         let literal = value
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "/._-:+@,%".contains(c));
-        if !is_shell_name(name) || !literal {
-            return None;
+        if literal {
+            triples.push((name, value.to_owned(), false));
+        } else {
+            triples.push((name, mktemp_value(value)?, true));
         }
-        pairs.push((name, value));
     }
-    (!pairs.is_empty()).then_some(pairs)
+    (!triples.is_empty()).then_some(triples)
+}
+
+/// `statement` split at blanks outside `$(…)`, backticks and double quotes;
+/// `None` for a single quote, a backslash, or a span left open (#12361).
+fn assignment_words(statement: &str) -> Option<Vec<&str>> {
+    let (mut words, mut start) = (Vec::new(), 0);
+    let (mut depth, mut tick, mut dquote) = (0usize, false, false);
+    let mut chars = statement.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\'' | '\\' => return None,
+            '"' => dquote = !dquote,
+            '`' => tick = !tick,
+            '$' if chars.peek().is_some_and(|(_, n)| *n == '(') => {
+                chars.next();
+                depth += 1;
+            }
+            '(' if depth > 0 => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            ' ' | '\t' if depth == 0 && !tick && !dquote => {
+                if at > start {
+                    words.push(&statement[start..at]);
+                }
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    if depth > 0 || tick || dquote {
+        return None;
+    }
+    if statement.len() > start {
+        words.push(&statement[start..]);
+    }
+    Some(words)
+}
+
+/// `command` with a `<<\WORD` or `<<-\WORD` delimiter on its first line
+/// spelled `<<'WORD'` or `<<-'WORD'`: bash quotes the body either way
+/// (#12361). Any other spelling is returned as it is.
+fn backslash_delimiter_quoted(command: &str) -> Cow<'_, str> {
+    let line = command.lines().next().unwrap_or_default();
+    let Some(op) = line.find("<<") else {
+        return Cow::Borrowed(command);
+    };
+    let dash = usize::from(line[op + 2..].starts_with('-'));
+    let after = &line[op + 2 + dash..];
+    let Some(tail) = after.strip_prefix('\\') else {
+        return Cow::Borrowed(command);
+    };
+    let len = tail
+        .find(|c: char| !(c.is_ascii_alphanumeric() || "_.-".contains(c)))
+        .unwrap_or(tail.len());
+    if len == 0 || !tail[len..].chars().next().is_none_or(|c| c == ' ' || c == '\t') {
+        return Cow::Borrowed(command);
+    }
+    let word_at = op + 2 + dash;
+    Cow::Owned(format!(
+        "{}'{}'{}",
+        &command[..word_at],
+        &tail[..len],
+        &command[word_at + 1 + len..]
+    ))
 }
 
 /// Whether `s` is a shell variable name: `[A-Za-z_][A-Za-z0-9_]*`.
@@ -346,12 +434,17 @@ fn replace_plain_variables(line: &str) -> Option<String> {
 /// assigned it, is an absolute path with no `..` under a system temp root
 /// whose name the read rule does not refuse (#12361). An unassigned
 /// variable, another `$` form or a second `$` answers `false`.
-fn lands_in_system_temp(dest: &str, assigned: &[(&str, &str)]) -> bool {
+fn lands_in_system_temp(dest: &str, assigned: &[(&str, String)]) -> bool {
     // #12361 critic: `"$S$T"` may join fragments into a secret-shaped name.
     if dest.matches('$').count() != 1 {
         return false;
     }
-    let value = |name: &str| assigned.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    let value = |name: &str| {
+        assigned
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.as_str())
+    };
     let Some(resolved) = substitute_variables(dest, value) else {
         return false;
     };
