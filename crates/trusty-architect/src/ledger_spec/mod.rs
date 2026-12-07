@@ -36,6 +36,10 @@
 //! prints with no terminal and `COLUMNS` unset; a test that reads stdin
 //! sees end of file; a name or traceback holding a lone surrogate is a
 //! protocol error; tests see `sys.argv` as the script path alone.
+//!
+//! Known difference: the script's help text names a private ledger task id;
+//! the port prints `<task-id>` in its place, and the golden's `cli-help`
+//! stdout carries the same token (`gen.py` replaces it when recording).
 //! Test: `ledger_spec_golden_replays_against_the_port`,
 //! `ledger_spec_golden_records_its_source` (tests/ledger_spec_parity.rs),
 //! `ledger_spec_is_unreachable_from_live_entry_points`.
@@ -305,11 +309,12 @@ fn usage(prog: &str) -> String {
     argparse::usage(prog, "[-h] [--spec SPEC]")
 }
 
-/// The `-h` text: the docstring's first line wrapped at argparse's default width.
+/// The `-h` text: the docstring's first line wrapped at argparse's default
+/// width, its task id replaced by `<task-id>` as `gen.py` records it.
 fn help(prog: &str) -> String {
     format!(
         "{}\nledger_spec_check.py: run the drift guards of docs/specs/SPEC-ARCHITECT-\n\
-         LEDGER.md and report by invariant id (ar-T79, stdlib only).\n\noptions:\n  \
+         LEDGER.md and report by invariant id (<task-id>, stdlib only).\n\noptions:\n  \
          -h, --help   show this help message and exit\n  --spec SPEC\n",
         usage(prog)
     )

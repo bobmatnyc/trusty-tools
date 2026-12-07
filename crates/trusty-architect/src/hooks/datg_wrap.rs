@@ -256,7 +256,7 @@ pub fn run(cx: &Context) -> Wrapped {
 }
 
 /// Why: the SessionStart context is cut to the cap and the full text is one
-/// file away (Bob Dph 2026-11-16, ar-T4w); nothing else is touched.
+/// file away; nothing else is touched.
 /// What: the inline `python3 -c` stage over the verb's output `out`, with
 /// `cap` the `DATG_HOOK_CAP` text and `spill` the `DATG_FULL` path. Returns
 /// what it prints; a raised path prints `out` unchanged.

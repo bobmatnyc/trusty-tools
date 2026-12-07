@@ -11,9 +11,13 @@ path), stdout, exit code, whether stderr was empty, and `run`'s rows and stale n
 was not reached). Stderr text is kept for the `cli-` cases only (argparse's usage and error lines);
 elsewhere it would be a traceback, which names temp paths and differs by Python version. No temp
 path is written. Every text is made up.
+One redaction (#12298): the frozen help text names a private ledger task id. In the `cli-help`
+case only, the `(<id>, stdlib only)` parenthetical of stdout has its id replaced by `<task-id>`;
+the rule must match exactly once or the recording fails. Nothing else is rewritten.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -104,6 +108,8 @@ LONG = "self.fail(" + repr("long detail " + "éx" * 120 + " end") + ")"
 LINES = 'raise ValueError("first line\\nsecond   \\n\\n")'
 SEPS = 'raise ValueError("alpha\\u2028omega \\x1c tail\\t")'
 OK = "{spec}"
+# The one redaction (see the docstring): the task id in the help text's parenthetical.
+HELP_ID = re.compile(r"\(ar-T[0-9A-Za-z]+, stdlib only\)")
 
 # name, spec text, {module file: source}, module name, args
 CASES = [
@@ -180,8 +186,12 @@ def run_case(name, spec_text, modules, module, args):
     p = subprocess.run([sys.executable, "-I", "-X", "utf8", "-B", "-c", CHILD, SRC, case, module, saved,
                         json.dumps(argv)], env=env, cwd=scratch, capture_output=True, timeout=60)
     got = json.load(open(saved, encoding="utf-8")) if os.path.isfile(saved) else None
+    stdout = p.stdout.decode("utf-8")
+    if name == "cli-help":
+        stdout, n = HELP_ID.subn("(<task-id>, stdlib only)", stdout)
+        assert n == 1, (name, n)
     out = {"name": name, "spec": spec_text, "modules": modules, "module": module, "args": args,
-           "stdout": p.stdout.decode("utf-8"), "exit": p.returncode, "stderr_empty": p.stderr == b"",
+           "stdout": stdout, "exit": p.returncode, "stderr_empty": p.stderr == b"",
            "stderr": p.stderr.decode("utf-8") if name.startswith("cli-") else None,
            "rows": got and got["rows"], "stale": got and got["stale"]}
     shutil.rmtree(tmp)

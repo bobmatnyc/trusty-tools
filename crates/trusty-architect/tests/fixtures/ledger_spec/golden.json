@@ -641,7 +641,7 @@
    "args": [
     "--help"
    ],
-   "stdout": "usage: ledger_spec_check.py [-h] [--spec SPEC]\n\nledger_spec_check.py: run the drift guards of docs/specs/SPEC-ARCHITECT-\nLEDGER.md and report by invariant id (ar-T79, stdlib only).\n\noptions:\n  -h, --help   show this help message and exit\n  --spec SPEC\n",
+   "stdout": "usage: ledger_spec_check.py [-h] [--spec SPEC]\n\nledger_spec_check.py: run the drift guards of docs/specs/SPEC-ARCHITECT-\nLEDGER.md and report by invariant id (<task-id>, stdlib only).\n\noptions:\n  -h, --help   show this help message and exit\n  --spec SPEC\n",
    "exit": 0,
    "stderr_empty": true,
    "stderr": "",
