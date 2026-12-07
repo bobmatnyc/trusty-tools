@@ -315,9 +315,16 @@ fn guard_12361_secret_dest_and_live_body_still_refuse_class() {
         }
     }
     rows.push("cat .env".to_string());
-    rows.push("gh api -X DELETE repos/o/r/actions/secrets/K".to_string());
     let allowed: Vec<&String> = rows.iter().filter(|c| verdict(c).is_none()).collect();
     assert!(allowed.is_empty(), "bypass allowed: {allowed:#?}");
+    // C4: the #8875 rule sits in the unified read entry point, not in the
+    // bands `refusal` composes.
+    let delete = "gh api -X DELETE repos/o/r/actions/secrets/K";
+    let unified = crate::commands::pm_guard_secret_read::evaluate_secret_file_read(
+        "Bash",
+        Some(&serde_json::json!({ "command": delete })),
+    );
+    assert!(unified.is_some(), "bypass allowed: {delete}");
 }
 
 /// 🔴 FAIL-CLOSED ERROR ARMS (#12361 C1): a here-document the guard cannot
@@ -325,17 +332,29 @@ fn guard_12361_secret_dest_and_live_body_still_refuse_class() {
 /// a `mktemp` it cannot trust keeps the copy rule's body scan, so the
 /// `json.dump` body still refuses.
 ///
-/// Rows: an unterminated quoted body; a non-`mktemp` substitution; a
-/// `mktemp` the guard cannot parse; a parsed `mktemp` outside a temp root;
-/// a `mktemp` after the command sets `TMPDIR` or `PATH`; an unclosed
-/// substitution; a variable the prefix never assigns; a reassigned name.
+/// Rows: a non-`mktemp` substitution; a `mktemp` the guard cannot parse; a
+/// parsed `mktemp` outside a temp root; a `mktemp` after the command sets
+/// `TMPDIR` or `PATH`; an unclosed substitution; a variable the prefix never
+/// assigns; a reassigned name. An unterminated quoted body gets no grant
+/// either; its verdict is main's (allowed on 011b504374: bash writes the body
+/// up to the end of input, and no rule reads it as a source), pinned so the
+/// grant cannot change it.
 /// Test: itself.
 #[test]
 fn guard_12361_an_unparsed_heredoc_or_unresolved_dest_keeps_the_scan() {
     let h = |prefix: &str, dest: &str| command(prefix, dest, "<<'EOF'", false, JSON_BODY);
-    let rows = [
+    let unterminated = [
         format!("S=$(mktemp -d); cat > \"$S/scan.py\" <<'EOF'\n{JSON_BODY}"),
         format!("S=$(mktemp -d)\ncat > \"$S/scan.py\" <<'EOF'\n{JSON_BODY}\nEO"),
+    ];
+    for row in &unterminated {
+        assert!(
+            !body_written_to_a_file_or_variable_path(row),
+            "grant applied: {row:?}"
+        );
+        assert_eq!(verdict(row), None, "main's verdict moved: {row:?}");
+    }
+    let rows = [
         h("S=$(dirname /tmp/x/y); ", "\"$S/scan.py\""),
         h("S=$(echo /tmp/x); ", "\"$S/scan.py\""),
         h("S=$(mktemp -d -p \"$D\"); ", "\"$S/scan.py\""),
