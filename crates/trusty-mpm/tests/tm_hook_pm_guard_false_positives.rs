@@ -632,6 +632,28 @@ fn pm_guard_allows_an_assigned_variable_dest_quoted_heredoc_12361() {
     assert_denied("S=/tmp/x\ncat > \"$S/.env\" <<'EOF'\nX=1\nEOF");
 }
 
+/// #12361 C1: the command the 2026-12-07 live check on tm 1.16.1 found
+/// refused by GP-016, judged by the whole `tm hook --pm-guard` dispatch.
+///
+/// Why: `S=$(mktemp -d)` took no path through the assigned-variable grant, so
+/// the copy rule read the `json.dump([{k:r[k] …` body as a secret source.
+/// What: the payload's cwd is a fresh temp directory that is neither a git
+/// checkout nor a linked worktree, stated so the GP-006 trust-anchor verdict,
+/// which depends on the cwd, is not left to the runner. ALLOW the reported
+/// command verbatim; DENY the same `mktemp` destination with a `.env` name.
+/// Test: itself; the class table in
+/// `guard_12361_a_quoted_body_never_changes_the_verdict_class`.
+#[test]
+fn pm_guard_allows_a_mktemp_dest_quoted_heredoc_12361() {
+    let cwd = tempfile::tempdir().expect("tempdir");
+    let reported = "S=$(mktemp -d); cat > \"$S/scan.py\" <<'EOF'\nimport json\njson.dump([{k:r[k] for k in r} for r in rows], open(out, \"w\"))\nEOF";
+    let allowed = pm_guard_stdout_in(reported, cwd.path());
+    assert_eq!(allowed.trim(), "", "must allow: {reported}\ngot: {allowed}");
+    let secret = reported.replace("$S/scan.py", "$S/.env");
+    let denied = pm_guard_stdout_in(&secret, cwd.path());
+    assert!(denied.contains("\"deny\""), "must deny: {secret}\ngot: {denied}");
+}
+
 /// #12361 phase 2 (Architect 13:51Z): the assigned-variable grant cannot be
 /// turned toward a trust anchor or a secret-shaped file, judged by the whole
 /// `tm hook --pm-guard` dispatch.

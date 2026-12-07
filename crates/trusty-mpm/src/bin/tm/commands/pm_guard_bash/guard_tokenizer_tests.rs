@@ -33,6 +33,10 @@ use crate::commands::pm_guard_secret_read::evaluate_secret_file_read_command;
 #[path = "unplaced_segment_tests.rs"]
 mod unplaced_segment_tests;
 
+// #12361 C1: the quoted-body verdict across every destination spelling.
+#[path = "quoted_heredoc_dest_class_tests.rs"]
+mod quoted_heredoc_dest_class_tests;
+
 /// A cwd outside any repository, so the deletion rule's repo-root arm is not
 /// what any row below is measuring.
 fn cwd() -> &'static Path {
