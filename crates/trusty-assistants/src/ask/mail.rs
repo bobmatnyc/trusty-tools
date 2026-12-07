@@ -37,7 +37,8 @@ pub const SEND_EMAIL_TOOL_NAME: &str = "send_email";
 /// The approval-gate action kind; fixed here, never taken from the model.
 pub const SEND_MAIL_KIND: &str = "send_mail";
 /// The provider whose bound account sends the mail.
-pub const MAIL_PROVIDER: &str = "google";
+/// See #12453: the gworkspace binding the ask's read tools use, never a second one.
+pub const MAIL_PROVIDER: &str = super::gw_backend::GWORKSPACE_PROVIDER;
 /// The server-config name of the Google Workspace MCP server.
 pub const GWORKSPACE_SERVER: &str = "gworkspace";
 /// The Google Workspace MCP tool that sends mail.

@@ -16,6 +16,8 @@ mod config_tests;
 // #12453 M39: an instance-scoped connector (`trusty-things`).
 mod connector_scope_tests;
 mod engine_tests;
+// #12453: every gworkspace tool runs as the bound account.
+mod gw_scope_tests;
 // #12830: live-state answers after replayed turns.
 mod live_state_tests;
 mod live_state_unit_tests;
@@ -44,7 +46,7 @@ mod writing_unit_tests;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use trusty_code::llm::{
@@ -53,6 +55,8 @@ use trusty_code::llm::{
 };
 use trusty_common::inference::{ProviderCapabilities, ProviderId, capabilities};
 
+use crate::ask::bound_account::{AccountBinding, AccountError};
+use crate::ask::gw_scope::SharedBinding;
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
 /// An adapter that replays queued replies and records every request.
@@ -177,6 +181,31 @@ pub(super) fn empty_servers(tmp: &tempfile::TempDir) -> PathBuf {
     let path = tmp.path().join("servers.toml");
     std::fs::write(&path, "").expect("write servers.toml");
     path
+}
+
+/// A fixed gworkspace binding: `Some(account)` resolves to it, `None` is unbound.
+struct FixedBinding(Option<&'static str>);
+
+impl AccountBinding for FixedBinding {
+    fn resolve(&self, assistant: &str, provider: &str) -> Result<String, AccountError> {
+        match self.0 {
+            Some(account) => Ok(account.to_string()),
+            None => Err(AccountError::NoBinding {
+                assistant: assistant.to_string(),
+                provider: provider.to_string(),
+            }),
+        }
+    }
+}
+
+/// A shared binding that resolves every call to `account`.
+pub(super) fn bound_to(account: &'static str) -> SharedBinding {
+    Arc::new(FixedBinding(Some(account)))
+}
+
+/// A shared binding with no account bound.
+pub(super) fn unbound() -> SharedBinding {
+    Arc::new(FixedBinding(None))
 }
 
 /// The name of every tool in a registry, sorted.

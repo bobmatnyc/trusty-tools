@@ -24,6 +24,8 @@
 //!   the model, and its answer is settled against the result (#12841).
 //! - `slack_read` — the seven `slack-mcp` read tools with direct messages kept
 //!   out (#12453).
+//! - `gw_scope` — the gworkspace read tools, run only as the bound account
+//!   (#12453).
 //! - `propose_handoff` — [`ProposeHandoffTool`], which only records a pending
 //!   handoff proposal for `ta approve` (#12453).
 //! - `mail` — [`SendEmailTool`], which shows a draft and sends it only after
@@ -63,6 +65,8 @@ pub mod conflicts;
 pub mod daemon;
 pub mod error;
 pub mod gw_backend;
+// #12453: the gworkspace read tools, forced onto the bound account.
+pub mod gw_scope;
 // #12832: handoff claims checked against the approvals ledger.
 pub mod handoff_claims;
 // #12830: tool-call logging and the live-state answer check.
@@ -228,6 +232,8 @@ pub struct AskEngine {
     /// #12453 M23: how `begin` treats an `open` turn; only the daemon,
     /// holding its ask lock, sets [`threads::OpenTurns::RecoverOrphan`].
     open_turns: threads::OpenTurns,
+    /// See #12453: the gworkspace binding; `None` is the home's `config.toml`.
+    account_binding: Option<gw_scope::SharedBinding>,
 }
 
 impl AskEngine {
@@ -242,7 +248,16 @@ impl AskEngine {
             thread: None,
             thread_key: None,
             open_turns: threads::OpenTurns::Refuse,
+            account_binding: None,
         }
+    }
+
+    /// Bind this engine's gworkspace calls through `binding` (the test seam).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_account_binding(mut self, binding: gw_scope::SharedBinding) -> Self {
+        self.account_binding = Some(binding);
+        self
     }
 
     /// Use `shared` as this engine's MCP set, so engines built per ask by one
@@ -557,7 +572,11 @@ impl AskEngine {
         // #12655: the set is loaded once per engine group, never per ask.
         // #12453 M39: an unresolvable MCP scope refuses the ask here.
         let mcp = self.mcp_tools(project_root).await?;
-        let tools = build_registry(&self.home, &mcp);
+        // See #12453: every gworkspace call runs as the bound account.
+        let tools = match &self.account_binding {
+            Some(binding) => tools::build_registry_bound(&self.home, &mcp, Arc::clone(binding)),
+            None => build_registry(&self.home, &mcp),
+        };
         // #11650: a dead or broken MCP server must not be silent.
         tools.diagnostics.log();
         if !tools.excluded.is_empty() {

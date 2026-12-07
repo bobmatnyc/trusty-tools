@@ -10,9 +10,12 @@ use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::{Scripted, empty_servers, instance, text, tool_call, tool_names};
+use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
+use crate::ask::calendar::CALENDAR_TOOL_NAME;
+use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::okg_search::OkgSearchTool;
 use crate::ask::propose_handoff::ProposeHandoffTool;
+use crate::ask::tasks::TASKS_TOOL_NAME;
 use crate::ask::tools::{
     REASON_PATH_ARG, REASON_SENDS, REASON_UNLISTED, REASON_WRITES, build_registry, classify,
     is_read_only, read_only_view,
@@ -126,7 +129,7 @@ fn path_argument_tools_are_never_registered() {
         .iter()
         .map(|(t, _)| t.to_string())
         .collect();
-    let (view, excluded) = read_only_view(&scratch, &loaded);
+    let (view, excluded) = read_only_view(&scratch, &loaded, &unbound(), "izzie");
     assert!(tool_names(&view).is_empty(), "{:?}", tool_names(&view));
     let reasons: Vec<(&str, &str)> = excluded
         .iter()
@@ -160,16 +163,19 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
     {
         scratch.register(Arc::new(Named(name)));
     }
-    let (view, _) = read_only_view(&scratch, &catalog());
+    let (view, _) = read_only_view(&scratch, &catalog(), &unbound(), "izzie");
     let mut expected: Vec<String> = KEPT.iter().map(|t| t.to_string()).collect();
     expected.sort();
     assert_eq!(tool_names(&view), expected);
 }
 
-/// The ask registry: `okg_search`, `propose_handoff`, `send_email` and
-/// `web_search`, sorted.
+/// The ask registry's native tools, sorted. See #12453: the own calendar,
+/// conflict and task tools are registered; `workspace_edit` is not.
 const ASK_NATIVE_TOOLS: &[&str] = &[
+    CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
+    CALENDAR_TOOL_NAME,
+    TASKS_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
     SEND_EMAIL_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,
