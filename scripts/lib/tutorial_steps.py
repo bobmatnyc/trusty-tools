@@ -262,7 +262,9 @@ DATA_DIR = {"mac": "Library/Application Support", "linux": ".local/share"}
 SOCKET_APPS = ("trusty-analyze", "trusty-console", "trusty-events", "trusty-memory",
                "trusty-search", "trusty-mpm")
 # Sockets at a fixed place under HOME (trusty-secrets SOCKET_SUBPATH, trusty-browser state).
-HOME_SOCKETS = (".trusty-tools/trusty-secrets/secrets.sock", ".trusty/browser/enrollment.sock")
+# HOME-relative names, joined to the sandbox HOME only to measure socket-path length.
+HOME_SOCKETS = (".trusty-tools/trusty-secrets/secrets.sock",  # path-literal: allow (length only)
+                ".trusty/browser/enrollment.sock")
 
 
 def longest_socket(home: str, platform: str) -> str:
