@@ -24,7 +24,7 @@ use super::{CONFLICT, Crash, cut, docs::dumps, id_of};
 use crate::Clock;
 use crate::il::Json;
 use crate::il::json::obj;
-use crate::process::{RunFailure, run_bounded};
+use crate::process::{RunFailure, run_bounded, run_bounded_input};
 use crate::pystr::strip;
 
 /// The bound on one child (#12294: the script has none).
@@ -99,6 +99,7 @@ impl Cx<'_> {
         args: &[String],
         dash_env: bool,
         bound: Duration,
+        input: Option<&str>,
     ) -> Result<Proc, Crash> {
         let Some((prog, pre)) = head.split_first() else {
             return Err(Crash::new("FileNotFoundError", "no command configured"));
@@ -109,7 +110,12 @@ impl Cx<'_> {
         if dash_env && let Some(root) = &self.db_root {
             cmd.env("DASHBOARD_ROOT", root);
         }
-        match run_bounded(cmd, bound) {
+        // #12294: task_steer at 2b2096bf06 sends its patch on stdin (`input=`).
+        let ran = match input {
+            None => run_bounded(cmd, bound),
+            Some(text) => run_bounded_input(cmd, Some(text.as_bytes().to_vec()), bound),
+        };
+        match ran {
             Ok(f) => Ok(Proc {
                 code: f
                     .status
@@ -135,7 +141,7 @@ impl Cx<'_> {
     /// The command cannot be started.
     pub fn datg(&self, args: &[&str]) -> Result<Proc, Crash> {
         let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
-        self.call(&self.datg, &args, false, CHILD_TIMEOUT)
+        self.call(&self.datg, &args, false, CHILD_TIMEOUT, None)
     }
 
     /// `db(args, env)`: the environment with `--root` as `DASHBOARD_ROOT`.
@@ -144,17 +150,20 @@ impl Cx<'_> {
     /// The command cannot be started.
     pub fn db(&self, args: &[&str]) -> Result<Proc, Crash> {
         let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
-        self.call(&self.db, &args, true, CHILD_TIMEOUT)
+        self.call(&self.db, &args, true, CHILD_TIMEOUT, None)
     }
 
-    /// `task_steer._db(args, env)`: actor `task-steer`, 60 s.
+    /// Why: task_steer's dashboard calls, as `_db(args, env, stdin)` runs them.
+    /// What: actor `task-steer`, 60 s; `stdin` is written to the child's
+    /// standard input (#12294: the steering patch, sent as `--json -`).
+    /// Test: `ilsync_goldens_replay_against_the_port` (`full-sync`, `write-failures`).
     ///
     /// # Errors
     /// The command cannot be started.
-    pub fn steer_db(&self, args: &[&str]) -> Result<Proc, Crash> {
+    pub fn steer_db(&self, args: &[&str], stdin: Option<&str>) -> Result<Proc, Crash> {
         let mut all = vec!["--actor".to_owned(), "task-steer".to_owned()];
         all.extend(args.iter().map(|s| (*s).to_owned()));
-        self.call(&self.db, &all, true, STEER_TIMEOUT)
+        self.call(&self.db, &all, true, STEER_TIMEOUT, stdin)
     }
 
     /// `load_il(il_project)`: the IL as `datg show` prints it.

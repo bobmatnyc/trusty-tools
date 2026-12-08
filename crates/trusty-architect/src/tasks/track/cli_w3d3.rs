@@ -86,19 +86,25 @@ fn task_steer(
             }
         },
     };
-    let res = store_of(checkout, None, deps)
-        .and_then(|s| docs(&s, "items"))
-        .and_then(|items| {
-            match steer::plan_append(&items, &args[1], &args[2], &by, &gm_iso(now)) {
-                None => Ok(false),
-                Some(w) => record_writes(shadow, &[w]).map(|()| true),
-            }
-        });
-    match res {
-        Ok(true) => outcome("ok\n".into(), String::new(), 0),
-        Ok(false) => outcome("skipped\n".into(), String::new(), 0),
+    let items = match store_of(checkout, None, deps).and_then(|s| docs(&s, "items")) {
+        Ok(items) => items,
         // A steering hook never fails its caller.
-        Err(e) => outcome("skipped\n".into(), format!("task_steer: {e}\n"), 0),
+        Err(e) => return outcome("skipped\n".into(), format!("task_steer: {e}\n"), 0),
+    };
+    let Some(w) = steer::plan_append(&items, &args[1], &args[2], &by, &gm_iso(now)) else {
+        return outcome("skipped\n".into(), String::new(), 0);
+    };
+    match record_writes(shadow, &[w]) {
+        Ok(()) => outcome("ok\n".into(), String::new(), 0),
+        // #12294: at 2b2096bf06 a refused update names the task (`(r.stderr or r.stdout).strip()[:200]`).
+        Err(e) => {
+            let why: String = crate::pystr::strip(&e).chars().take(200).collect();
+            outcome(
+                "skipped\n".into(),
+                format!("task_steer: steering line not written for {}: {why}\n", args[1]),
+                0,
+            )
+        }
     }
 }
 

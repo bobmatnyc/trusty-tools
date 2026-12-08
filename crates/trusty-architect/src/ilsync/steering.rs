@@ -30,7 +30,8 @@ fn steer_items(items: &[Json]) -> Vec<steer::Item> {
 /// Why: an answered D/A that names a task becomes a line in that task's Steering log.
 /// What: `task_steer.sweep_answers(items, env, dry_run)` with the owner's
 /// name from config: per answer, re-list the items, append the entry pinned
-/// to the task item's version, then stamp the answered item once. A failure
+/// to the task item's version (the patch on stdin, #12294), then stamp the
+/// answered item once. A failure
 /// is printed to stderr and never fails the sync, as in the script.
 /// Test: `ilsync_goldens_replay_against_the_port` (`full-sync`, `write-failures`).
 pub(super) fn steering(cx: &Cx<'_>, items: &[Json], dry: bool, out: &mut String, err: &mut String) {
@@ -46,7 +47,7 @@ pub(super) fn steering(cx: &Cx<'_>, items: &[Json], dry: bool, out: &mut String,
             );
             continue;
         }
-        let fresh = match cx.steer_db(&["list", "items"]) {
+        let fresh = match cx.steer_db(&["list", "items"], None) {
             Err(e) => Err(e.to_string()),
             Ok(p) if p.code != 0 => {
                 let why = if p.stderr.is_empty() {
@@ -73,15 +74,11 @@ pub(super) fn steering(cx: &Cx<'_>, items: &[Json], dry: bool, out: &mut String,
             None => false,
             Some(w) => {
                 let (v, body) = (w.if_version.to_string(), dumps(&w.patch));
-                match cx.steer_db(&[
-                    "update",
-                    "items",
-                    &w.id,
-                    "--json",
-                    &body,
-                    "--if-version",
-                    &v,
-                ]) {
+                // #12294: at 2b2096bf06 the patch goes on stdin (`--json -`), never in argv.
+                match cx.steer_db(
+                    &["update", "items", &w.id, "--json", "-", "--if-version", &v],
+                    Some(&body),
+                ) {
                     Err(e) => {
                         line(err, &format!("task_steer: {e}"));
                         false
@@ -93,7 +90,14 @@ pub(super) fn steering(cx: &Cx<'_>, items: &[Json], dry: bool, out: &mut String,
                             } else {
                                 &p.stderr
                             };
-                            line(err, &format!("task_steer: {}", cut(strip(why), 200)));
+                            // #12294: the freeze names the task the line was not written for.
+                            line(
+                                err,
+                                &format!(
+                                    "task_steer: steering line not written for {r}: {}",
+                                    cut(strip(why), 200)
+                                ),
+                            );
                         }
                         p.code == 0
                     }
@@ -102,15 +106,18 @@ pub(super) fn steering(cx: &Cx<'_>, items: &[Json], dry: bool, out: &mut String,
         };
         if ok {
             let stamp = dumps(&obj([("steer_logged_at", cx.now().into())]));
-            if let Err(e) = cx.steer_db(&[
-                "update",
-                "items",
-                &iid,
-                "--json",
-                &stamp,
-                "--if-version",
-                &ver.to_string(),
-            ]) {
+            if let Err(e) = cx.steer_db(
+                &[
+                    "update",
+                    "items",
+                    &iid,
+                    "--json",
+                    &stamp,
+                    "--if-version",
+                    &ver.to_string(),
+                ],
+                None,
+            ) {
                 line(err, &format!("task_steer: sweep: {e}"));
                 break;
             }

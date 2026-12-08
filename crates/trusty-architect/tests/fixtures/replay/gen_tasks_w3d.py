@@ -108,6 +108,9 @@ def task_steer():
              env={"DASHBOARD_ROOT": "{ROOT}/q"}),
         case("too-few-args", ["add", "T1b"], files=s),
         case("by-without-value", ["add", "T1b", "text", "--by"], files=s),
+        # #12294: a refused update (the trial log cannot be written) names the task at 2b2096bf06.
+        case("add-write-refused", ["add", "T1b", "blocked step", "--by", "x"],
+             files=dict(s, **{"local/cache/shadow": "not a directory\n"})),
     ]
 
 
