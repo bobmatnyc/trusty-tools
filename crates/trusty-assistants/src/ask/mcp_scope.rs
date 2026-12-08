@@ -13,19 +13,25 @@
 //! wanted servers to an owner-only temporary `servers.toml` for trusty-code's
 //! loader; with no table it returns the global file untouched. #12453 M39:
 //! a global file that does not parse is an error, never "no global servers".
-//! Test: `super::tests::mcp_scope_tests` — the whole module.
+//! Test: `super::tests::mcp_scope_tests` — the whole module;
+//! `super::tests::metro_north_scope_tests::a_global_only_metro_north_reaches_no_instance`.
 
 use std::path::{Path, PathBuf};
 
 use trusty_mcp::config::{McpConfigFile, resolve};
 
 use super::slack_read::SLACK_SERVER;
-use super::tools::{THINGS_SERVER, serves_read_only_tools};
+use super::tools::{METRO_NORTH_SERVER, THINGS_SERVER, serves_read_only_tools};
 use crate::assistants::McpOverrides;
 
 /// Servers an ask spawns only for an instance whose `[mcp].servers` lists them.
 /// #12453 M39: `trusty-things` too, so a global entry reaches no instance.
-pub const INSTANCE_SCOPED_SERVERS: &[&str] = &[SLACK_SERVER, THINGS_SERVER];
+pub const INSTANCE_SCOPED_SERVERS: &[&str] = &[
+    SLACK_SERVER,
+    THINGS_SERVER,
+    // #12981: an instance-owned server; a global entry must reach no other instance.
+    METRO_NORTH_SERVER,
+];
 
 /// Whether an ask for an instance with `overrides` spawns `server`.
 /// Test: `super::tests::mcp_scope_tests::slack_is_wanted_only_where_the_instance_lists_it`.

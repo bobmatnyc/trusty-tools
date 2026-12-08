@@ -3,10 +3,12 @@
 //! Why: the ask spawns only servers on the read-only allowlist, so an
 //! instance whose `[mcp]` table defines `metro-north` got no train tool. The
 //! allowlist row names exactly two tools; any other tool of that server must
-//! still be dropped.
+//! still be dropped. The server is instance-scoped: a global entry reaches no
+//! instance whose own table omits it.
 //! What: a stdio fixture named `metro-north` (local script, synthetic tool
-//! names) wired into one instance's `[mcp]` table; the assertions read the
-//! tools the scripted model was offered and the fixture's `tools/call` log.
+//! names) wired into one instance's `[mcp]` table or the global
+//! `servers.toml`; the assertions read the tools the scripted model was
+//! offered, the fixture's start marker and its `tools/call` log.
 //! Test: this module IS the test surface.
 
 #![cfg(unix)]
@@ -112,4 +114,23 @@ async fn a_third_metro_north_tool_is_still_dropped() {
 
     assert_eq!(names, reads_composed());
     assert!(!own.calls().contains(UNLISTED), "{:?}", own.calls());
+}
+
+/// Why: #12981 — `metro-north` is instance-scoped: a global-only entry is
+/// never started for an instance whose own table omits it, so a generic
+/// instance is offered no train tool.
+#[tokio::test]
+async fn a_global_only_metro_north_reaches_no_instance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shared = fixture(tmp.path(), "mnr-shared", READS);
+    let servers = global(tmp.path(), &[(SERVER, &shared.script)]);
+    let generic = home(tmp.path(), "generic");
+
+    let names = offered(generic, &servers, &[]).await;
+
+    assert!(names.is_empty(), "{names:?}");
+    assert!(
+        !shared.started.exists(),
+        "the global entry was started for a generic instance"
+    );
 }

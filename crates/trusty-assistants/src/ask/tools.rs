@@ -89,12 +89,13 @@ use crate::channels::accounts::ConfigAccountBinding;
 /// [`super::memory_read`], which holds each to the instance's own palace.
 /// #12981 (Architect option A): `metro-north` contributes its two named
 /// reads; the server is Izzie-owned and outside this repo, bound per
-/// instance by its `[mcp]` table.
+/// instance by its `[mcp]` table and instance-scoped (`mcp_scope`).
 /// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`,
 /// `super::tests::tools_tests::path_argument_tools_are_never_registered`,
 /// `super::tests::connector_scope_tests::a_trusty_things_tool_off_the_read_list_is_refused`,
 /// `super::tests::metro_north_scope_tests::an_instance_defining_metro_north_is_offered_its_two_reads`,
-/// `super::tests::metro_north_scope_tests::a_third_metro_north_tool_is_still_dropped`.
+/// `super::tests::metro_north_scope_tests::a_third_metro_north_tool_is_still_dropped`,
+/// `super::tests::metro_north_scope_tests::a_global_only_metro_north_reaches_no_instance`.
 pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
     (
         "trusty-search",
@@ -145,10 +146,13 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
     (THINGS_SERVER, THINGS_READ_TOOLS),
     // #12981: Izzie's read-only Metro-North server; these two tools only.
     (
-        "metro-north",
+        METRO_NORTH_SERVER,
         &["metro_north_departures", "metro_north_alerts"],
     ),
 ];
+
+/// Izzie's read-only Metro-North server name (#12981); instance-scoped.
+pub const METRO_NORTH_SERVER: &str = "metro-north";
 
 /// The home-status connector's server name (#12453 M39).
 pub const THINGS_SERVER: &str = "trusty-things";
