@@ -38,18 +38,21 @@ fn err<T>(kind: &'static str, msg: String) -> PyResult<T> {
     Err(PyErr { kind, msg })
 }
 
+// #12298: `type_of`, `str_of`, `index`, `items` and `top_goal` are crate-visible
+// so `il::hook`'s `summary` raises where the Python does.
+
 /// `type(v).__name__`.
-fn type_of(v: &Json) -> &'static str {
+pub(crate) fn type_of(v: &Json) -> &'static str {
     type_name(&from_json(v))
 }
 
 /// `str(v)` (and `f"{v}"`).
-fn str_of(v: &Json) -> String {
+pub(crate) fn str_of(v: &Json) -> String {
     pv_str(&from_json(v))
 }
 
 /// `v[key]`: `KeyError` on a dict without it, `TypeError` on a non-dict.
-fn index<'a>(v: &'a Json, key: &str) -> PyResult<&'a Json> {
+pub(crate) fn index<'a>(v: &'a Json, key: &str) -> PyResult<&'a Json> {
     match v {
         Json::Obj(_) => v.get(key).map_or_else(|| err("KeyError", py_repr(key)), Ok),
         Json::Str(_) => err(
@@ -79,7 +82,7 @@ fn dget<'a>(v: &'a Json, key: &str) -> PyResult<Option<&'a Json>> {
 }
 
 /// The items `for x in st[key]` visits; a non-list is out of `load_state`'s shape.
-fn items<'a>(st: &'a Json, key: &str) -> PyResult<&'a [Json]> {
+pub(crate) fn items<'a>(st: &'a Json, key: &str) -> PyResult<&'a [Json]> {
     match index(st, key)? {
         Json::Arr(a) => Ok(a),
         other => err(
@@ -293,7 +296,7 @@ fn py_lt(a: &Json, b: &Json) -> PyResult<bool> {
 }
 
 /// `sorted(active goals, key=rank)[0]`: the first lowest-ranked active goal.
-fn top_goal(goals: &[Json]) -> PyResult<&Json> {
+pub(crate) fn top_goal(goals: &[Json]) -> PyResult<&Json> {
     let mut ranked: Vec<(&Json, &Json)> = Vec::new();
     for g in goals {
         if is(Some(index(g, "status")?), "active") {

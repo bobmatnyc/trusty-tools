@@ -1,0 +1,1042 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "datg.py": "e43212e509d767af466e7585fd2d827bf264a67d",
+   "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",
+   "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
+   "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "recorded_with": {
+  "python": "3.14.8"
+ },
+ "now": 1796256000,
+ "cases": [
+  {
+   "name": "start-empty-ledger",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values.\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\nITEMS (open/answered)\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-ledger",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-reminders-due",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-12-02T09:00Z\", \"every\": null, \"note\": \"ping the vendor about the widget\", \"state\": \"fired\"}, {\"n\": 2, \"at\": \"2026-12-02T10:00Z\", \"every\": null, \"note\": \"still pending, past due\", \"state\": \"pending\"}, {\"n\": 3, \"at\": \"2026-12-09T10:00Z\", \"every\": null, \"note\": \"not due yet\", \"state\": \"pending\"}]}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nREMINDERS DUE, act on them this turn; <OWNER> acks with `ack <id>`: zq-T01#1 ping the vendor about the widget \\u00b7 zq-T01#2 still pending, past due\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\n    remind #1 2026-12-02T09:00Z [fired] ping the vendor about the widget\\n    remind #2 2026-12-02T10:00Z [pending] still pending, past due\\n    remind #3 2026-12-09T10:00Z [pending] not due yet\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-12-02T09:00Z\", \"every\": null, \"note\": \"ping the vendor about the widget\", \"state\": \"fired\"}, {\"n\": 2, \"at\": \"2026-12-02T10:00Z\", \"every\": null, \"note\": \"still pending, past due\", \"state\": \"pending\"}, {\"n\": 3, \"at\": \"2026-12-09T10:00Z\", \"every\": null, \"note\": \"not due yet\", \"state\": \"pending\"}]}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-per-pm-session",
+   "files": {
+    "proj/.trusty-mpm/datg/pm-a/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj",
+    "DATG_SESSION": "pm-a"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py --session pm-a <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST pm-a (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/pm-a/archive.jsonl\"}}",
+   "stderr": "",
+   "after": {
+    "pm-a": {
+     "dir": [
+      "state.json"
+     ]
+    }
+   },
+   "misses": []
+  },
+  {
+   "name": "start-env-session-without-directory",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj",
+    "DATG_SESSION": "pm-b"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST pm-b (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-state-dir",
+   "files": {
+    "elsewhere/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj",
+    "DATG_STATE_DIR": "{tmp}/elsewhere"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/elsewhere/archive.jsonl\"}}",
+   "stderr": "",
+   "after": {},
+   "misses": []
+  },
+  {
+   "name": "start-base-datg",
+   "files": {
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"archived_at\":\"2026-11-18T11:20Z\",\"closed_at\":\"2026-11-18T11:20Z\",\"kind\":\"task\",\"item\":{\"id\":\"fx-T03\",\"goal\":\"fx-G03\",\"title\":\"日本語 task with ünicode\",\"status\":\"done\",\"to\":\"\",\"outcome\":\"verified on host, PR #7\",\"created\":\"2026-11-18T11:15Z\",\"done_when\":\"done\"},\"cv\":25}\n",
+    "proj/.trusty-mpm/datg/log-20261101.jsonl": "{\"ts\":\"2026-11-01T09:00Z\",\"session\":\"\",\"kind\":\"act\",\"who\":\"tm-architect\",\"what\":\"old action\",\"owner_words\":\"\",\"evidence\":\"\",\"goal\":\"fx-G01\",\"refs\":\"issue #2\"}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-11-18T11:06Z\",\"id\":\"fx-init\",\"ev\":\"open\",\"note\":\"init\"}\n{\"t\":\"2026-11-18T11:07Z\",\"id\":\"fx-G01\",\"ev\":\"open\",\"note\":\"Ship the thing\"}\n{\"t\":\"2026-11-18T11:08Z\",\"id\":\"fx-G02\",\"ev\":\"open\",\"note\":\"Handle ad-hoc tasks (standing)\"}\n{\"t\":\"2026-11-18T11:09Z\",\"id\":\"fx-G03\",\"ev\":\"open\",\"note\":\"Later: tidy the docs\"}\n{\"t\":\"2026-11-18T11:10Z\",\"id\":\"fx-D01\",\"ev\":\"open\",\"note\":\"Which path? café ✓\"}\n{\"t\":\"2026-11-18T11:11Z\",\"id\":\"fx-A01\",\"ev\":\"open\",\"note\":\"Bob: sign the form\"}\n{\"t\":\"2026-11-18T11:12Z\",\"id\":\"fx-D02\",\"ev\":\"drift\",\"note\":\"drift: scope creeping\"}\n{\"t\":\"2026-11-18T11:13Z\",\"id\":\"fx-T01\",\"ev\":\"open\",\"note\":\"Write the spec\"}\n{\"t\":\"2026-11-18T11:14Z\",\"id\":\"fx-T02\",\"ev\":\"open\",\"note\":\"Port the parser\"}\n{\"t\":\"2026-11-18T11:15Z\",\"id\":\"fx-T03\",\"ev\":\"open\",\"note\":\"日本語 task with ünicode\"}\n{\"t\":\"2026-11-18T11:12Z\",\"id\":\"fx-D03\",\"ev\":\"open\",\"note\":\"Extra decision one\"}\n{\"t\":\"2026-11-18T11:12Z\",\"id\":\"fx-D04\",\"ev\":\"open\",\"note\":\"Extra decision two\"}\n{\"t\":\"2026-11-18T11:12Z\",\"id\":\"fx-D05\",\"ev\":\"open\",\"note\":\"Extra decision three\"}\n{\"t\":\"2026-11-18T11:12Z\",\"id\":\"fx-D06\",\"ev\":\"open\",\"note\":\"Extra decision four\"}\n{\"t\":\"2026-11-18T11:12Z\",\"id\":\"fx-D07\",\"ev\":\"open\",\"note\":\"Extra decision five\"}\n{\"t\":\"2026-11-18T11:15Z\",\"id\":\"fx-T04\",\"ev\":\"open\",\"note\":\"Review the parser output against the spec examples\"}\n{\"t\":\"2026-11-18T11:16Z\",\"id\":\"fx-T05\",\"ev\":\"open\",\"note\":\"Draft the migration plan for the old ledger\"}\n{\"t\":\"2026-11-18T11:16Z\",\"id\":\"fx-T06\",\"ev\":\"open\",\"note\":\"Benchmark the digest on the large ledger\"}\n{\"t\":\"2026-11-18T11:16Z\",\"id\":\"fx-T07\",\"ev\":\"open\",\"note\":\"Write the runbook for lock timeouts\"}\n{\"t\":\"2026-11-18T11:16Z\",\"id\":\"fx-T08\",\"ev\":\"open\",\"note\":\"Audit the log rotation edge cases\"}\n{\"t\":\"2026-11-18T11:16Z\",\"id\":\"fx-D01\",\"ev\":\"answered\",\"note\":\"Which path? café ✓\"}\n{\"t\":\"2026-11-18T11:17Z\",\"id\":\"fx-D02\",\"ev\":\"escalated\",\"note\":\"drift: scope creeping\"}\n{\"t\":\"2026-11-18T11:18Z\",\"id\":\"fx-T01\",\"ev\":\"update\",\"note\":\"pulse\"}\n{\"t\":\"2026-11-18T11:18Z\",\"id\":\"fx-T01\",\"ev\":\"update\",\"note\":\"reminder #1 2026-11-19T12:00Z\"}\n{\"t\":\"2026-11-18T11:18Z\",\"id\":\"fx-T02\",\"ev\":\"update\",\"note\":\"reminder #1 2026-11-18T12:00Z\"}\n{\"ts\":\"2026-11-18T11:18Z\",\"kind\":\"act\",\"session\":\"\",\"who\":\"tm-architect\",\"what\":\"recorded the spec decision\",\"owner_words\":\"go ahead\",\"evidence\":\"PR #1\",\"goal\":\"fx-G01\",\"refs\":\"PR #1\"}\n{\"ts\":\"2026-11-18T11:18Z\",\"kind\":\"act\",\"session\":\"\",\"who\":\"tm-architect\",\"what\":\"second action\",\"owner_words\":\"\",\"evidence\":\"\",\"goal\":\"\",\"refs\":\"\"}\n{\"t\":\"2026-11-18T11:19Z\",\"id\":\"fx-session\",\"ev\":\"update\",\"note\":\"Ship the thing\"}\n{\"t\":\"2026-11-18T11:20Z\",\"id\":\"fx-T03\",\"ev\":\"done\",\"note\":\"日本語 task with ünicode\"}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"fx\",\"v\":25,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":3},\"goals\":[{\"id\":\"fx-G01\",\"rank\":1,\"title\":\"Ship the thing\",\"finish\":\"v1 is out\",\"status\":\"active\",\"maps\":\"G9\"},{\"id\":\"fx-G02\",\"rank\":2,\"title\":\"Handle ad-hoc tasks (standing)\",\"finish\":\"\",\"status\":\"active\",\"maps\":\"\"},{\"id\":\"fx-G03\",\"rank\":8,\"title\":\"Later: tidy the docs\",\"finish\":\"\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[{\"id\":\"fx-D01\",\"kind\":\"question\",\"status\":\"answered\",\"goal\":\"fx-G01\",\"title\":\"Which path? café ✓\",\"opts\":[{\"l\":\"Fast\",\"rec\":true},{\"l\":\"Slow\",\"rec\":false}],\"answer\":\"Fast\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-A01\",\"kind\":\"action\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Bob: sign the form\",\"opts\":[{\"l\":\"done\",\"rec\":true},{\"l\":\"later\",\"rec\":false}],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D02\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"drift: scope creeping\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":\"architect\"},{\"id\":\"fx-D03\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision one\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D04\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision two\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D05\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G02\",\"title\":\"Extra decision three\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D06\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G02\",\"title\":\"Extra decision four\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D07\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision five\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null}],\"tasks\":[{\"id\":\"fx-T01\",\"goal\":\"fx-G01\",\"title\":\"Write the spec\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:13Z\",\"done_when\":\"spec merged; see local/briefs/2026-11-01-spec.md\",\"pulse\":\"drafting\",\"progress_at\":\"2026-11-18T11:18:40Z\",\"pct\":40,\"est\":\"2h\",\"remaining\":\"1h\",\"progress_note\":\"outline done\",\"est_in\":20000,\"est_out\":5000,\"act_in\":12500,\"act_out\":3200,\"act_models\":\"opus\",\"reminders\":[{\"n\":1,\"at\":\"2026-11-19T12:00Z\",\"every\":null,\"note\":\"check CI\",\"state\":\"pending\"}]},{\"id\":\"fx-T02\",\"goal\":\"fx-G02\",\"title\":\"Port the parser\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:14Z\",\"done_when\":\"tests green\",\"reminders\":[{\"n\":1,\"at\":\"2026-11-18T12:00Z\",\"every\":\"14d\",\"note\":\"nudge the reviewer\",\"state\":\"pending\"}]},{\"id\":\"fx-T04\",\"goal\":\"fx-G01\",\"title\":\"Review the parser output against the spec examples\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:15Z\",\"done_when\":\"examples reviewed; notes filed in the brief\"},{\"id\":\"fx-T05\",\"goal\":\"fx-G02\",\"title\":\"Draft the migration plan for the old ledger\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"plan reviewed by the owner\"},{\"id\":\"fx-T06\",\"goal\":\"fx-G01\",\"title\":\"Benchmark the digest on the large ledger\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"numbers in the report\"},{\"id\":\"fx-T07\",\"goal\":\"fx-G02\",\"title\":\"Write the runbook for lock timeouts\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"runbook merged\"},{\"id\":\"fx-T08\",\"goal\":\"fx-G03\",\"title\":\"Audit the log rotation edge cases\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"edge cases listed with tests\"}],\"next\":{\"G\":\"04\",\"D\":\"08\",\"A\":\"02\",\"T\":\"09\"},\"session\":{\"written_at\":\"2026-11-18T11:20Z\",\"written_epoch\":1795000840,\"task\":\"Ship the thing\",\"next\":\"write the spec\",\"waiting_on\":[{\"who\":\"owner\",\"what\":\"review\",\"since\":\"2026-11-18T11:19Z\"}],\"owed\":[{\"check\":\"ci\",\"expect\":\"green\",\"ref\":\"run 12\"}],\"owed_none\":false,\"agents\":[{\"id\":\"agt\",\"goal\":\"fx-G01\",\"what\":\"parser\"}],\"crons\":[{\"id\":\"c1\",\"schedule\":\"*/5 * * * *\",\"prompt\":\"poll\"}],\"refs\":[{\"key\":\"spec\",\"value\":\"local/briefs/spec.md\"}],\"ctx_use\":{\"at\":\"2026-11-18T11:19Z\",\"active\":40,\"stale\":20,\"ctx\":150000,\"keep\":\"keep this\"}}}\n"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: fx-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP fx-G01 Ship the thing; OPEN fx-A01,fx-D02,fx-D03,fx-D04,fx-D05; ANSWERED fx-D01\\nREMINDERS DUE, act on them this turn; <OWNER> acks with `ack <id>`: fx-T02#1 nudge the reviewer \\u00b7 fx-T01#1 check CI\\nIL DIGEST fx (fx) v25 written_at=2026-11-18T11:20Z IL=fresh ctx_before_clear=150k\\nSESSION\\n  task: Ship the thing\\n  next: write the spec\\n  waiting_on owner: review (since 2026-11-18T11:19Z)\\n  owed (1/8):\\n  owed: ci = green @ run 12\\n  agents: agt [fx-G01] parser\\n  cron c1 [*/5 * * * *] poll\\n  ref spec: local/briefs/spec.md\\n  ctx_use: active 40% stale 20% ctx 150000 at 2026-11-18T11:19Z keep: keep this\\nGOALS\\n  fx-G01 -> G9 r1 Ship the thing -> v1 is out\\n  fx-G02 r2 Handle ad-hoc tasks (standing)\\n  fx-G03 r8 Later: tidy the docs\\nITEMS (open/answered)\\n  fx-D01 [answered] Which path? caf\\u00e9 \\u2713 | answer: Fast\\n  fx-A01 [open] Bob: sign the form | rec: done\\n  fx-D02 [open] esc drift: scope creeping\\n  fx-D03 [open] Extra decision one\\n  fx-D04 [open] Extra decision two\\n  fx-D05 [open] Extra decision three\\n  fx-D06 [open] Extra decision four\\n  fx-D07 [open] Extra decision five\\nTASKS (open/running)\\n  fx-T01 [open] P2 fx-G01 Write the spec | pct 40 est 2h rem 1h tok act 12k/3.2k est 20k/5.0k x0.6/0.6 [opus] prog 348h ago STALE\\n    done_when: spec merged; see local/briefs/2026-11-01-spec.md\\n    remind #1 2026-11-19T12:00Z [pending] check CI\\n  fx-T02 [open] P4 fx-G02 Port the parser | pct - est - rem - prog 348h ago STALE\\n    done_when: tests green\\n    remind #1 2026-11-18T12:00Z every 14d [pending] nudge the reviewer\\n  fx-T04 [open] P2 fx-G01 Review the parser output against the spec examples | pct - est - rem - prog 348h ago STALE\\n    done_when: examples reviewed; notes filed in the brief\\n  fx-T05 [open] P4 fx-G02 Draft the migration plan for the old ledger | pct - est - rem - prog 348h ago STALE\\n    done_when: plan reviewed by the owner\\n  fx-T06 [open] P2 fx-G01 Benchmark the digest on the large ledger | pct - est - rem - prog 348h ago STALE\\n    done_when: numbers in the report\\n  fx-T07 [open] P4 fx-G02 Write the runbook for lock timeouts | pct - est - rem - prog 348h ago STALE\\n    done_when: runbook merged\\n  fx-T08 [open] P5 fx-G03 Audit the log rotation edge cases | pct - est - rem - prog 348h ago STALE\\n    done_when: edge cases listed with tests\\nRECENT\\n  2026-11-18T11:12Z fx-D02 drift drift: scope creeping\\n  2026-11-18T11:16Z fx-D01 answered Which path? caf\\u00e9 \\u2713\\n  2026-11-18T11:17Z fx-D02 escalated drift: scope creeping\\n  2026-11-18T11:20Z fx-T03 done \\u65e5\\u672c\\u8a9e task with \\u00fcnicode\\nRECENT ACTIONS (last 20, newest last)\\n  2026-11-01T09:00Z tm-architect: old action | goal: fx-G01 | refs: issue #2\\n  2026-11-18T11:18Z tm-architect: recorded the spec decision | owner: \\\"go ahead\\\" | ev: PR #1 | goal: fx-G01 | refs: PR #1\\n  2026-11-18T11:18Z tm-architect: second action\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\\n  brief: local/briefs/2026-11-01-spec.md\\n  brief: local/briefs/spec.md\"}}",
+   "stderr": "",
+   "after": {
+    "archive.jsonl": "{\"archived_at\":\"2026-11-18T11:20Z\",\"closed_at\":\"2026-11-18T11:20Z\",\"kind\":\"task\",\"item\":{\"id\":\"fx-T03\",\"goal\":\"fx-G03\",\"title\":\"日本語 task with ünicode\",\"status\":\"done\",\"to\":\"\",\"outcome\":\"verified on host, PR #7\",\"created\":\"2026-11-18T11:15Z\",\"done_when\":\"done\"},\"cv\":25}\n",
+    "log-20261101.jsonl": "{\"ts\":\"2026-11-01T09:00Z\",\"session\":\"\",\"kind\":\"act\",\"who\":\"tm-architect\",\"what\":\"old action\",\"owner_words\":\"\",\"evidence\":\"\",\"goal\":\"fx-G01\",\"refs\":\"issue #2\"}\n",
+    "log.jsonl": "{\"t\":\"2026-11-18T11:06Z\",\"id\":\"fx-init\",\"ev\":\"open\",\"note\":\"init\"}\n{\"t\":\"2026-11-18T11:07Z\",\"id\":\"fx-G01\",\"ev\":\"open\",\"note\":\"Ship the thing\"}\n{\"t\":\"2026-11-18T11:08Z\",\"id\":\"fx-G02\",\"ev\":\"open\",\"note\":\"Handle ad-hoc tasks (standing)\"}\n{\"t\":\"2026-11-18T11:09Z\",\"id\":\"fx-G03\",\"ev\":\"open\",\"note\":\"Later: tidy the docs\"}\n{\"t\":\"2026-11-18T11:10Z\",\"id\":\"fx-D01\",\"ev\":\"open\",\"note\":\"Which path? café ✓\"}\n{\"t\":\"2026-11-18T11:11Z\",\"id\":\"fx-A01\",\"ev\":\"open\",\"note\":\"Bob: sign the form\"}\n{\"t\":\"2026-11-18T11:12Z\",\"id\":\"fx-D02\",\"ev\":\"drift\",\"note\":\"drift: scope creeping\"}\n{\"t\":\"2026-11-18T11:13Z\",\"id\":\"fx-T01\",\"ev\":\"open\",\"note\":\"Write the spec\"}\n{\"t\":\"2026-11-18T11:14Z\",\"id\":\"fx-T02\",\"ev\":\"open\",\"note\":\"Port the parser\"}\n{\"t\":\"2026-11-18T11:15Z\",\"id\":\"fx-T03\",\"ev\":\"open\",\"note\":\"日本語 task with ünicode\"}\n{\"t\":\"2026-11-18T11:12Z\",\"id\":\"fx-D03\",\"ev\":\"open\",\"note\":\"Extra decision one\"}\n{\"t\":\"2026-11-18T11:12Z\",\"id\":\"fx-D04\",\"ev\":\"open\",\"note\":\"Extra decision two\"}\n{\"t\":\"2026-11-18T11:12Z\",\"id\":\"fx-D05\",\"ev\":\"open\",\"note\":\"Extra decision three\"}\n{\"t\":\"2026-11-18T11:12Z\",\"id\":\"fx-D06\",\"ev\":\"open\",\"note\":\"Extra decision four\"}\n{\"t\":\"2026-11-18T11:12Z\",\"id\":\"fx-D07\",\"ev\":\"open\",\"note\":\"Extra decision five\"}\n{\"t\":\"2026-11-18T11:15Z\",\"id\":\"fx-T04\",\"ev\":\"open\",\"note\":\"Review the parser output against the spec examples\"}\n{\"t\":\"2026-11-18T11:16Z\",\"id\":\"fx-T05\",\"ev\":\"open\",\"note\":\"Draft the migration plan for the old ledger\"}\n{\"t\":\"2026-11-18T11:16Z\",\"id\":\"fx-T06\",\"ev\":\"open\",\"note\":\"Benchmark the digest on the large ledger\"}\n{\"t\":\"2026-11-18T11:16Z\",\"id\":\"fx-T07\",\"ev\":\"open\",\"note\":\"Write the runbook for lock timeouts\"}\n{\"t\":\"2026-11-18T11:16Z\",\"id\":\"fx-T08\",\"ev\":\"open\",\"note\":\"Audit the log rotation edge cases\"}\n{\"t\":\"2026-11-18T11:16Z\",\"id\":\"fx-D01\",\"ev\":\"answered\",\"note\":\"Which path? café ✓\"}\n{\"t\":\"2026-11-18T11:17Z\",\"id\":\"fx-D02\",\"ev\":\"escalated\",\"note\":\"drift: scope creeping\"}\n{\"t\":\"2026-11-18T11:18Z\",\"id\":\"fx-T01\",\"ev\":\"update\",\"note\":\"pulse\"}\n{\"t\":\"2026-11-18T11:18Z\",\"id\":\"fx-T01\",\"ev\":\"update\",\"note\":\"reminder #1 2026-11-19T12:00Z\"}\n{\"t\":\"2026-11-18T11:18Z\",\"id\":\"fx-T02\",\"ev\":\"update\",\"note\":\"reminder #1 2026-11-18T12:00Z\"}\n{\"ts\":\"2026-11-18T11:18Z\",\"kind\":\"act\",\"session\":\"\",\"who\":\"tm-architect\",\"what\":\"recorded the spec decision\",\"owner_words\":\"go ahead\",\"evidence\":\"PR #1\",\"goal\":\"fx-G01\",\"refs\":\"PR #1\"}\n{\"ts\":\"2026-11-18T11:18Z\",\"kind\":\"act\",\"session\":\"\",\"who\":\"tm-architect\",\"what\":\"second action\",\"owner_words\":\"\",\"evidence\":\"\",\"goal\":\"\",\"refs\":\"\"}\n{\"t\":\"2026-11-18T11:19Z\",\"id\":\"fx-session\",\"ev\":\"update\",\"note\":\"Ship the thing\"}\n{\"t\":\"2026-11-18T11:20Z\",\"id\":\"fx-T03\",\"ev\":\"done\",\"note\":\"日本語 task with ünicode\"}\n",
+    "state.json": "{\"code\":\"fx\",\"v\":25,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":3},\"goals\":[{\"id\":\"fx-G01\",\"rank\":1,\"title\":\"Ship the thing\",\"finish\":\"v1 is out\",\"status\":\"active\",\"maps\":\"G9\"},{\"id\":\"fx-G02\",\"rank\":2,\"title\":\"Handle ad-hoc tasks (standing)\",\"finish\":\"\",\"status\":\"active\",\"maps\":\"\"},{\"id\":\"fx-G03\",\"rank\":8,\"title\":\"Later: tidy the docs\",\"finish\":\"\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[{\"id\":\"fx-D01\",\"kind\":\"question\",\"status\":\"answered\",\"goal\":\"fx-G01\",\"title\":\"Which path? café ✓\",\"opts\":[{\"l\":\"Fast\",\"rec\":true},{\"l\":\"Slow\",\"rec\":false}],\"answer\":\"Fast\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-A01\",\"kind\":\"action\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Bob: sign the form\",\"opts\":[{\"l\":\"done\",\"rec\":true},{\"l\":\"later\",\"rec\":false}],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D02\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"drift: scope creeping\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":\"architect\"},{\"id\":\"fx-D03\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision one\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D04\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision two\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D05\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G02\",\"title\":\"Extra decision three\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D06\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G02\",\"title\":\"Extra decision four\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D07\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision five\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null}],\"tasks\":[{\"id\":\"fx-T01\",\"goal\":\"fx-G01\",\"title\":\"Write the spec\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:13Z\",\"done_when\":\"spec merged; see local/briefs/2026-11-01-spec.md\",\"pulse\":\"drafting\",\"progress_at\":\"2026-11-18T11:18:40Z\",\"pct\":40,\"est\":\"2h\",\"remaining\":\"1h\",\"progress_note\":\"outline done\",\"est_in\":20000,\"est_out\":5000,\"act_in\":12500,\"act_out\":3200,\"act_models\":\"opus\",\"reminders\":[{\"n\":1,\"at\":\"2026-11-19T12:00Z\",\"every\":null,\"note\":\"check CI\",\"state\":\"pending\"}]},{\"id\":\"fx-T02\",\"goal\":\"fx-G02\",\"title\":\"Port the parser\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:14Z\",\"done_when\":\"tests green\",\"reminders\":[{\"n\":1,\"at\":\"2026-11-18T12:00Z\",\"every\":\"14d\",\"note\":\"nudge the reviewer\",\"state\":\"pending\"}]},{\"id\":\"fx-T04\",\"goal\":\"fx-G01\",\"title\":\"Review the parser output against the spec examples\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:15Z\",\"done_when\":\"examples reviewed; notes filed in the brief\"},{\"id\":\"fx-T05\",\"goal\":\"fx-G02\",\"title\":\"Draft the migration plan for the old ledger\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"plan reviewed by the owner\"},{\"id\":\"fx-T06\",\"goal\":\"fx-G01\",\"title\":\"Benchmark the digest on the large ledger\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"numbers in the report\"},{\"id\":\"fx-T07\",\"goal\":\"fx-G02\",\"title\":\"Write the runbook for lock timeouts\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"runbook merged\"},{\"id\":\"fx-T08\",\"goal\":\"fx-G03\",\"title\":\"Audit the log rotation edge cases\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"edge cases listed with tests\"}],\"next\":{\"G\":\"04\",\"D\":\"08\",\"A\":\"02\",\"T\":\"09\"},\"session\":{\"written_at\":\"2026-11-18T11:20Z\",\"written_epoch\":1795000840,\"task\":\"Ship the thing\",\"next\":\"write the spec\",\"waiting_on\":[{\"who\":\"owner\",\"what\":\"review\",\"since\":\"2026-11-18T11:19Z\"}],\"owed\":[{\"check\":\"ci\",\"expect\":\"green\",\"ref\":\"run 12\"}],\"owed_none\":false,\"agents\":[{\"id\":\"agt\",\"goal\":\"fx-G01\",\"what\":\"parser\"}],\"crons\":[{\"id\":\"c1\",\"schedule\":\"*/5 * * * *\",\"prompt\":\"poll\"}],\"refs\":[{\"key\":\"spec\",\"value\":\"local/briefs/spec.md\"}],\"ctx_use\":{\"at\":\"2026-11-18T11:19Z\",\"active\":40,\"stale\":20,\"ctx\":150000,\"keep\":\"keep this\"}}}\n"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-goal-without-status",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"rank\": 1}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"rank\": 1}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-item-without-status",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\"}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\"}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-goal-ranks-mixed",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": \"2\"}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": \"2\"}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-title-not-string",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": 7, \"status\": \"active\", \"rank\": 1}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": 7, \"status\": \"active\", \"rank\": 1}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-open-id-not-string",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": 5, \"status\": \"open\"}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": 5, \"status\": \"open\"}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-state-missing",
+   "files": {
+    "proj/keep": ""
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {},
+   "misses": []
+  },
+  {
+   "name": "start-state-malformed",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\","
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\","
+   },
+   "misses": []
+  },
+  {
+   "name": "start-state-bad-shape",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 1}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 1}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-cwd-from-payload",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\", \"cwd\": \"{tmp}/proj\"}",
+   "env": {},
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-cwd-not-string",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\", \"cwd\": 5}",
+   "env": {},
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-working-directory",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {},
+   "task_ref_mode": null,
+   "cwd": "proj",
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-nan-in-payload",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\", \"x\": NaN}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nTASKS (open/running)\\n  zq-T01 [open] P2 zq-G01 ship the widget | pct - est - rem - prog 591h ago STALE\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "pre-allow",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"Task: zq-T01@1108\\nGoal: zq-G01\\nDo the work.\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "pre-block-no-goal-no-task",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"do it\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": [
+    [
+     "dispatch",
+     "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "pre-block-task-tool",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Task\", \"tool_input\": {\"prompt\": \"do it\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": [
+    [
+     "dispatch",
+     "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "pre-warn-mode",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"mode\": \"warn\"}}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"do it\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj",
+    "DATG_SESSION": "pm-x"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), . (warn mode)\"}}",
+   "stderr": "",
+   "after": {
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"pm-x\",\"kind\":\"hook_warning\",\"text\":\"DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .\"}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"mode\": \"warn\"}}"
+   },
+   "misses": [
+    [
+     "dispatch",
+     "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ",
+     "pm-x"
+    ]
+   ]
+  },
+  {
+   "name": "pre-warn-unicode",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"mode\": \"warn\"}}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"Goal: zq-G02 Task: zq-T09 é\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"DATG: dispatch names non-active goal zq-G02. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names unknown or closed task zq-T09. (warn mode)\"}}",
+   "stderr": "",
+   "after": {
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"hook_warning\",\"text\":\"DATG: dispatch names non-active goal zq-G02. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names unknown or closed task zq-T09.\"}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"mode\": \"warn\"}}"
+   },
+   "misses": [
+    [
+     "dispatch",
+     "names unknown or closed task zq-T09",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "pre-warn-log-is-directory",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"mode\": \"warn\"}}",
+    "proj/.trusty-mpm/datg/log.jsonl": {
+     "dir": true
+    }
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"do it\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), . (warn mode)\"}}",
+   "stderr": "",
+   "after": {
+    "log.jsonl": {
+     "dir": []
+    },
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"mode\": \"warn\"}}"
+   },
+   "misses": [
+    [
+     "dispatch",
+     "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "pre-task-ambient-warn",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"Goal: zq-G01 do it\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), . (warn mode)\"}}",
+   "stderr": "",
+   "after": {
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"hook_warning\",\"text\":\"DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .\"}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": [
+    [
+     "dispatch",
+     "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "pre-task-ambient-refuse",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"Goal: zq-G01 do it\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": "refuse",
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": [
+    [
+     "dispatch",
+     "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "pre-task-config-warn-over-refuse",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"task_mode\": \"warn\"}}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"Goal: zq-G01 do it\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": "refuse",
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), . (warn mode)\"}}",
+   "stderr": "",
+   "after": {
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"hook_warning\",\"text\":\"DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .\"}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"task_mode\": \"warn\"}}"
+   },
+   "misses": [
+    [
+     "dispatch",
+     "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "pre-task-wrong-stamp-refuse",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"Goal: zq-G01 Task: zq-T01@1109\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": "refuse",
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"DATG: dispatch names zq-T01@1109 but that id was created @1108 (a reused id?).\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": [
+    [
+     "dispatch",
+     "names zq-T01@1109 but that id was created @1108 (a reused id?)",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "pre-subagent",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"do it\"}, \"agent_id\": \"a1\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "pre-other-tool",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Bash\", \"tool_input\": {\"prompt\": \"do it\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "pre-tool-input-string",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": \"x\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "pre-tool-input-missing",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G01). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": [
+    [
+     "dispatch",
+     "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "pre-prompt-int",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": 5}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "pre-goal-without-id",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"status\": \"active\", \"rank\": 1}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"do it\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"status\": \"active\", \"rank\": 1}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "pre-no-active-goal",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"done\", \"rank\": 1}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"do it\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"done\", \"rank\": 1}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "pre-task-without-status",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"Goal: zq-G01\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "pre-state-missing",
+   "files": {
+    "proj/keep": ""
+   },
+   "stdin": "{\"hook_event_name\": \"PreToolUse\", \"tool_name\": \"Agent\", \"tool_input\": {\"prompt\": \"do it\"}}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {},
+   "misses": []
+  },
+  {
+   "name": "stop-edit-turn",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"tool_use\", \"name\": \"Edit\", \"input\": {}}]}}\n"
+   },
+   "stdin": "{\"hook_event_name\": \"Stop\", \"transcript_path\": \"{tmp}/t.jsonl\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj",
+    "DATG_SESSION": "pm-x"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"pm-x\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "stop-read-only-turn",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"tool_use\", \"name\": \"Bash\", \"input\": {\"command\": \"ls -la\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": 2}"
+   },
+   "stdin": "{\"hook_event_name\": \"Stop\", \"transcript_path\": \"{tmp}/t.jsonl\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":2}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "stop-log-is-directory",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"tool_use\", \"name\": \"Edit\", \"input\": {}}]}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": {
+     "dir": true
+    }
+   },
+   "stdin": "{\"hook_event_name\": \"Stop\", \"transcript_path\": \"{tmp}/t.jsonl\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "datg: log write failed ([Errno 21] Is a directory: '{tmp}/proj/.trusty-mpm/datg/log.jsonl')\n",
+   "after": {
+    ".lock": "",
+    "log.jsonl": {
+     "dir": []
+    },
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "stop-stamp-is-directory",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"tool_use\", \"name\": \"Edit\", \"input\": {}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": {
+     "dir": true
+    }
+   },
+   "stdin": "{\"hook_event_name\": \"Stop\", \"transcript_path\": \"{tmp}/t.jsonl\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": {
+     "dir": []
+    },
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "stop-no-transcript",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"Stop\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "stop-bad-transcript-shape",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"tool_use\", \"name\": [\"Edit\"]}]}}\n"
+   },
+   "stdin": "{\"hook_event_name\": \"Stop\", \"transcript_path\": \"{tmp}/t.jsonl\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "stop-state-missing",
+   "files": {
+    "proj/keep": "",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"tool_use\", \"name\": \"Edit\", \"input\": {}}]}}\n"
+   },
+   "stdin": "{\"hook_event_name\": \"Stop\", \"transcript_path\": \"{tmp}/t.jsonl\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {},
+   "misses": []
+  },
+  {
+   "name": "stop-subagent",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"tool_use\", \"name\": \"Edit\", \"input\": {}}]}}\n"
+   },
+   "stdin": "{\"hook_event_name\": \"Stop\", \"transcript_path\": \"{tmp}/t.jsonl\", \"agent_id\": \"a\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "payload-empty",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "payload-malformed",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": ",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "payload-list",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "[\"SessionStart\"]",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "payload-unknown-event",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"Notification\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "payload-event-not-string",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "stdin": "{\"hook_event_name\": [\"SessionStart\"]}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"
+   },
+   "misses": []
+  }
+ ]
+}

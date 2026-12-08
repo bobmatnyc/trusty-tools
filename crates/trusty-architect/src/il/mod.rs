@@ -25,6 +25,7 @@ pub mod evidence;
 pub mod fit; // #12294: datg fits over-long free text (2b2096bf06)
 pub mod freshness;
 pub mod guards; // #12298: `datg_guards.py`, unwired
+pub mod hook; // #12298: `datg hook` (`hook_output`, `run_hook`), unwired
 pub mod ids;
 pub mod ilio;
 pub mod json;
