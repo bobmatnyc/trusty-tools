@@ -149,7 +149,8 @@ fn used(docs: &[PyDocOut], registry: &str) -> Result<HashSet<u32>, ViewsError> {
     for r in read_registry(Path::new(registry)).map_err(|l| last_line(&l))? {
         let id = id_str(&r).map_err(|l| last_line(&l))?;
         if id_like(id, false) {
-            got.insert(number(id));
+            // #12294: `number` reads base-34 ids and fails on a bad one.
+            got.insert(number(id).map_err(|l| last_line(&l))?);
         }
     }
     Ok(got)

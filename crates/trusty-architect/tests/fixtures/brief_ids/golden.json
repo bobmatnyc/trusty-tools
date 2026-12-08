@@ -1,0 +1,675 @@
+{
+ "clock": 1796688000,
+ "ids": [
+  {
+   "s": "B0000",
+   "any": true,
+   "brief": true,
+   "request": false,
+   "prefixed": false,
+   "token": true,
+   "number": {
+    "ok": 0
+   }
+  },
+  {
+   "s": "B00ff",
+   "any": true,
+   "brief": true,
+   "request": false,
+   "prefixed": false,
+   "token": true,
+   "number": {
+    "ok": 255
+   }
+  },
+  {
+   "s": "Bffff",
+   "any": true,
+   "brief": true,
+   "request": false,
+   "prefixed": false,
+   "token": true,
+   "number": {
+    "ok": 65535
+   }
+  },
+  {
+   "s": "MB0000",
+   "any": true,
+   "brief": true,
+   "request": false,
+   "prefixed": true,
+   "token": true,
+   "number": {
+    "ok": 0
+   }
+  },
+  {
+   "s": "MB00ff",
+   "any": true,
+   "brief": true,
+   "request": false,
+   "prefixed": true,
+   "token": true,
+   "number": {
+    "ok": 255
+   }
+  },
+  {
+   "s": "MBffff",
+   "any": true,
+   "brief": true,
+   "request": false,
+   "prefixed": true,
+   "token": true,
+   "number": {
+    "ok": 65535
+   }
+  },
+  {
+   "s": "MB000g",
+   "any": true,
+   "brief": true,
+   "request": false,
+   "prefixed": true,
+   "token": true,
+   "number": {
+    "ok": 65552
+   }
+  },
+  {
+   "s": "MB00g0",
+   "any": true,
+   "brief": true,
+   "request": false,
+   "prefixed": true,
+   "token": true,
+   "number": {
+    "ok": 66080
+   }
+  },
+  {
+   "s": "MBzzzz",
+   "any": true,
+   "brief": true,
+   "request": false,
+   "prefixed": true,
+   "token": true,
+   "number": {
+    "ok": 1401871
+   }
+  },
+  {
+   "s": "MB0azz",
+   "any": true,
+   "brief": true,
+   "request": false,
+   "prefixed": true,
+   "token": true,
+   "number": {
+    "ok": 78251
+   }
+  },
+  {
+   "s": "MR0000",
+   "any": true,
+   "brief": false,
+   "request": true,
+   "prefixed": true,
+   "token": true,
+   "number": {
+    "ok": 0
+   }
+  },
+  {
+   "s": "MR00ff",
+   "any": true,
+   "brief": false,
+   "request": true,
+   "prefixed": true,
+   "token": true,
+   "number": {
+    "ok": 525
+   }
+  },
+  {
+   "s": "MRzzzz",
+   "any": true,
+   "brief": false,
+   "request": true,
+   "prefixed": true,
+   "token": true,
+   "number": {
+    "ok": 1336335
+   }
+  },
+  {
+   "s": "MR000g",
+   "any": true,
+   "brief": false,
+   "request": true,
+   "prefixed": true,
+   "token": true,
+   "number": {
+    "ok": 16
+   }
+  },
+  {
+   "s": "B00ff\n",
+   "any": true,
+   "brief": true,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": {
+    "ok": 255
+   }
+  },
+  {
+   "s": "MB00ff\n",
+   "any": true,
+   "brief": true,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": {
+    "err": "ValueError: substring not found"
+   }
+  },
+  {
+   "s": "MB000g\n",
+   "any": true,
+   "brief": true,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": {
+    "err": "ValueError: substring not found"
+   }
+  },
+  {
+   "s": "MR0001\n",
+   "any": true,
+   "brief": false,
+   "request": true,
+   "prefixed": false,
+   "token": false,
+   "number": {
+    "err": "ValueError: substring not found"
+   }
+  },
+  {
+   "s": "",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  },
+  {
+   "s": "B00g0",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  },
+  {
+   "s": "MB00l0",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  },
+  {
+   "s": "MBo000",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  },
+  {
+   "s": "MR000",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  },
+  {
+   "s": "mb000g",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  },
+  {
+   "s": "XB0000",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  },
+  {
+   "s": "MB0000x",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  },
+  {
+   "s": "B000",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  },
+  {
+   "s": "Bfffff",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  },
+  {
+   "s": "MR00ff\n\n",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  },
+  {
+   "s": " MB000g",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  },
+  {
+   "s": "MB000G",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  },
+  {
+   "s": "MB٠000",
+   "any": false,
+   "brief": false,
+   "request": false,
+   "prefixed": false,
+   "token": false,
+   "number": null
+  }
+ ],
+ "patterns": {
+  "prefixed": "(?:MB|MR)[0-9a-km-np-z]{4}",
+  "id": "(?:MB[0-9a-km-np-z]{4}|MR[0-9a-km-np-z]{4}|M?B[0-9a-f]{4})"
+ },
+ "b34": [
+  {
+   "s": "0000",
+   "ok": 0
+  },
+  {
+   "s": "000g",
+   "ok": 16
+  },
+  {
+   "s": "zzzz",
+   "ok": 1336335
+  },
+  {
+   "s": "0azz",
+   "ok": 12715
+  },
+  {
+   "s": "00l0",
+   "err": "ValueError: substring not found"
+  }
+ ],
+ "enc34": [
+  {
+   "v": 0,
+   "ok": "0000"
+  },
+  {
+   "v": 15,
+   "ok": "000f"
+  },
+  {
+   "v": 16,
+   "ok": "000g"
+  },
+  {
+   "v": 33,
+   "ok": "000z"
+  },
+  {
+   "v": 34,
+   "ok": "0010"
+  },
+  {
+   "v": 1155,
+   "ok": "00zz"
+  },
+  {
+   "v": 1336335,
+   "ok": "zzzz"
+  },
+  {
+   "v": 1336336,
+   "err": "ValueError: id number out of range: 1336336"
+  },
+  {
+   "v": -1,
+   "err": "ValueError: id number out of range: -1"
+  }
+ ],
+ "allocate": [
+  {
+   "name": "empty",
+   "registry": "",
+   "media": [],
+   "ok": "MB000g"
+  },
+  {
+   "name": "old-mixed",
+   "registry": "{\"id\": \"B0003\", \"path\": \"local/briefs/B0003.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MB0010\", \"path\": \"local/briefs/MB0010.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"X1\", \"path\": \"local/briefs/X1.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "media": [
+    "B0020.json",
+    "MB0030.json"
+   ],
+   "ok": "MB000g"
+  },
+  {
+   "name": "top-mbffff",
+   "registry": "{\"id\": \"MBffff\", \"path\": \"local/briefs/MBffff.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "media": [],
+   "ok": "MB000g"
+  },
+  {
+   "name": "legacy-bffff",
+   "registry": "{\"id\": \"Bffff\", \"path\": \"local/briefs/Bffff.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "media": [],
+   "ok": "MB000g"
+  },
+  {
+   "name": "media-bffff",
+   "registry": "",
+   "media": [
+    "Bffff.json"
+   ],
+   "ok": "MB000g"
+  },
+  {
+   "name": "new-first",
+   "registry": "{\"id\": \"MB000g\", \"path\": \"local/briefs/MB000g.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MB00ff\", \"path\": \"local/briefs/MB00ff.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "media": [],
+   "ok": "MB000h"
+  },
+  {
+   "name": "skip-hex-run",
+   "registry": "{\"id\": \"MB0azz\", \"path\": \"local/briefs/MB0azz.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "media": [],
+   "ok": "MB0b0g"
+  },
+  {
+   "name": "near-end",
+   "registry": "{\"id\": \"MBzzzy\", \"path\": \"local/briefs/MBzzzy.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "media": [],
+   "ok": "MBzzzz"
+  },
+  {
+   "name": "exhausted",
+   "registry": "{\"id\": \"MBzzzz\", \"path\": \"local/briefs/MBzzzz.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "media": [],
+   "err": "RuntimeError: brief ids exhausted; ids never wrap"
+  },
+  {
+   "name": "requests-ignored",
+   "registry": "{\"id\": \"MR00zz\", \"path\": \"local/briefs/MR00zz.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MB0001\", \"path\": \"local/briefs/MB0001.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "media": [],
+   "ok": "MB000g"
+  },
+  {
+   "name": "newline-id",
+   "registry": "{\"id\": \"MB00ff\\n\", \"path\": \"local/briefs/MB00ff.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "media": [],
+   "err": "ValueError: substring not found"
+  }
+ ],
+ "allocate_request": [
+  {
+   "name": "empty",
+   "registry": "",
+   "ok": "MR0000"
+  },
+  {
+   "name": "mixed",
+   "registry": "{\"id\": \"MR0009\", \"path\": \"local/briefs/MR0009.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MB0zzz\", \"path\": \"local/briefs/MB0zzz.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MR0001\", \"path\": \"local/briefs/MR0001.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "ok": "MR000a"
+  },
+  {
+   "name": "hex-shaped",
+   "registry": "{\"id\": \"MR00ff\", \"path\": \"local/briefs/MR00ff.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "ok": "MR00fg"
+  },
+  {
+   "name": "exhausted",
+   "registry": "{\"id\": \"MRzzzz\", \"path\": \"local/briefs/MRzzzz.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "err": "RuntimeError: request ids exhausted; ids never wrap"
+  }
+ ],
+ "link": [
+  {
+   "name": "pair",
+   "registry": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MB000g\", \"path\": \"local/briefs/MB000g.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "a": "MR0000",
+   "b": "MB000g",
+   "result": null,
+   "after": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"brief\": \"MB000g\"}\n{\"id\": \"MB000g\", \"path\": \"local/briefs/MB000g.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"request\": \"MR0000\"}\n"
+  },
+  {
+   "name": "reversed",
+   "registry": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MB000g\", \"path\": \"local/briefs/MB000g.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "a": "MB000g",
+   "b": "MR0000",
+   "result": null,
+   "after": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"brief\": \"MB000g\"}\n{\"id\": \"MB000g\", \"path\": \"local/briefs/MB000g.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"request\": \"MR0000\"}\n"
+  },
+  {
+   "name": "old-hex-non-ascii",
+   "registry": "{\"id\": \"MR0001\", \"path\": \"local/briefs/MR0001.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MB00ff\", \"path\": \"local/briefs/MB00ff.md\", \"title\": \"Café ✓\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "a": "MB00ff",
+   "b": "MR0001",
+   "result": null,
+   "after": "{\"id\": \"MR0001\", \"path\": \"local/briefs/MR0001.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"brief\": \"MB00ff\"}\n{\"id\": \"MB00ff\", \"path\": \"local/briefs/MB00ff.md\", \"title\": \"Café ✓\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"request\": \"MR0001\"}\n"
+  },
+  {
+   "name": "relink",
+   "registry": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"brief\": \"MB000g\"}\n{\"id\": \"MB000h\", \"path\": \"local/briefs/MB000h.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MB000g\", \"path\": \"local/briefs/MB000g.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"request\": \"MR0000\"}\n",
+   "a": "MR0000",
+   "b": "MB000h",
+   "result": null,
+   "after": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"brief\": \"MB000h\"}\n{\"id\": \"MB000h\", \"path\": \"local/briefs/MB000h.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"request\": \"MR0000\"}\n{\"id\": \"MB000g\", \"path\": \"local/briefs/MB000g.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"request\": \"MR0000\"}\n"
+  },
+  {
+   "name": "legacy-b",
+   "registry": "{\"id\": \"MR0002\", \"path\": \"local/briefs/MR0002.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"B0003\", \"path\": \"local/briefs/B0003.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "a": "MR0002",
+   "b": "B0003",
+   "result": null,
+   "after": "{\"id\": \"MR0002\", \"path\": \"local/briefs/MR0002.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"brief\": \"B0003\"}\n{\"id\": \"B0003\", \"path\": \"local/briefs/B0003.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"request\": \"MR0002\"}\n"
+  },
+  {
+   "name": "two-briefs",
+   "registry": "{\"id\": \"MB000g\", \"path\": \"local/briefs/MB000g.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MB000h\", \"path\": \"local/briefs/MB000h.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "a": "MB000g",
+   "b": "MB000h",
+   "result": "ValueError: link needs one request id and one brief id: MB000g MB000h",
+   "after": "{\"id\": \"MB000g\", \"path\": \"local/briefs/MB000g.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MB000h\", \"path\": \"local/briefs/MB000h.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n"
+  },
+  {
+   "name": "two-requests",
+   "registry": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MR0001\", \"path\": \"local/briefs/MR0001.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "a": "MR0000",
+   "b": "MR0001",
+   "result": "ValueError: link needs one request id and one brief id: MR0000 MR0001",
+   "after": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MR0001\", \"path\": \"local/briefs/MR0001.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n"
+  },
+  {
+   "name": "lowercase",
+   "registry": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MB000g\", \"path\": \"local/briefs/MB000g.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "a": "mr0000",
+   "b": "MB000g",
+   "result": "ValueError: link needs one request id and one brief id: mr0000 MB000g",
+   "after": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MB000g\", \"path\": \"local/briefs/MB000g.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n"
+  },
+  {
+   "name": "missing-one",
+   "registry": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "a": "MR0000",
+   "b": "MB000g",
+   "result": "ValueError: not in registry: MB000g",
+   "after": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n"
+  },
+  {
+   "name": "missing-both",
+   "registry": "",
+   "a": "MR0000",
+   "b": "MB000g",
+   "result": "ValueError: not in registry: MR0000, MB000g",
+   "after": null
+  }
+ ],
+ "assign": [
+  {
+   "name": "request-new",
+   "registry": "",
+   "text": "# Ask\nbody\n",
+   "request": true,
+   "link_to": null,
+   "ok": [
+    "MR0000",
+    true
+   ],
+   "after_registry": "{\"id\": \"MR0000\", \"path\": \"local/briefs/x.md\", \"title\": \"Ask\", \"created\": \"2026-12-08T00:00:00Z\", \"project\": \"demo\"}\n",
+   "after_text": "<!-- brief-id: MR0000 -->\n# MR0000: Ask\nbody\n"
+  },
+  {
+   "name": "request-link",
+   "registry": "{\"id\": \"MB000g\", \"path\": \"local/briefs/MB000g.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "text": "# Ask\n",
+   "request": true,
+   "link_to": "MB000g",
+   "ok": [
+    "MR0000",
+    true
+   ],
+   "after_registry": "{\"id\": \"MB000g\", \"path\": \"local/briefs/MB000g.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"request\": \"MR0000\"}\n{\"id\": \"MR0000\", \"path\": \"local/briefs/x.md\", \"title\": \"Ask\", \"created\": \"2026-12-08T00:00:00Z\", \"project\": \"demo\", \"brief\": \"MB000g\"}\n",
+   "after_text": "<!-- brief-id: MR0000 -->\n# MR0000: Ask\n"
+  },
+  {
+   "name": "brief-link",
+   "registry": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "text": "# Plan\n",
+   "request": false,
+   "link_to": "MR0000",
+   "ok": [
+    "MB000g",
+    true
+   ],
+   "after_registry": "{\"id\": \"MR0000\", \"path\": \"local/briefs/MR0000.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"brief\": \"MB000g\"}\n{\"id\": \"MB000g\", \"path\": \"local/briefs/x.md\", \"title\": \"Plan\", \"created\": \"2026-12-08T00:00:00Z\", \"project\": \"demo\", \"request\": \"MR0000\"}\n",
+   "after_text": "<!-- brief-id: MB000g -->\n# MB000g: Plan\n"
+  },
+  {
+   "name": "brief-on-request-marker",
+   "registry": "",
+   "text": "<!-- brief-id: MR0000 -->\n# MR0000: Ask\n",
+   "request": false,
+   "link_to": null,
+   "err": "ValueError: local/briefs/x.md is already marked MR0000, not a brief id",
+   "after_registry": null,
+   "after_text": "<!-- brief-id: MR0000 -->\n# MR0000: Ask\n"
+  },
+  {
+   "name": "request-on-brief-marker",
+   "registry": "",
+   "text": "<!-- brief-id: MB000g -->\n# MB000g: Plan\n",
+   "request": true,
+   "link_to": null,
+   "err": "ValueError: local/briefs/x.md is already marked MB000g, not a request id",
+   "after_registry": null,
+   "after_text": "<!-- brief-id: MB000g -->\n# MB000g: Plan\n"
+  },
+  {
+   "name": "request-marked-unregistered",
+   "registry": "",
+   "text": "<!-- brief-id: MR0003 -->\n# MR0003: Ask\n",
+   "request": true,
+   "link_to": null,
+   "ok": [
+    "MR0003",
+    false
+   ],
+   "after_registry": "{\"id\": \"MR0003\", \"path\": \"local/briefs/x.md\", \"title\": \"Ask\", \"created\": \"2026-12-08T00:00:00Z\", \"project\": \"demo\"}\n",
+   "after_text": "<!-- brief-id: MR0003 -->\n# MR0003: Ask\n"
+  },
+  {
+   "name": "request-path-known",
+   "registry": "{\"id\": \"MB000g\", \"path\": \"local/briefs/x.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MR0004\", \"path\": \"local/briefs/x.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "text": "# Ask\n",
+   "request": true,
+   "link_to": null,
+   "ok": [
+    "MR0004",
+    false
+   ],
+   "after_registry": "{\"id\": \"MB000g\", \"path\": \"local/briefs/x.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MR0004\", \"path\": \"local/briefs/x.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n",
+   "after_text": "<!-- brief-id: MR0004 -->\n# MR0004: Ask\n"
+  },
+  {
+   "name": "link-missing",
+   "registry": "",
+   "text": "# Ask\n",
+   "request": true,
+   "link_to": "MB0zzz",
+   "err": "ValueError: not in registry: MB0zzz",
+   "after_registry": "{\"id\": \"MR0000\", \"path\": \"local/briefs/x.md\", \"title\": \"Ask\", \"created\": \"2026-12-08T00:00:00Z\", \"project\": \"demo\"}\n",
+   "after_text": "<!-- brief-id: MR0000 -->\n# MR0000: Ask\n"
+  }
+ ],
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc"
+  }
+ }
+}

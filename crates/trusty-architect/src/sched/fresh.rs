@@ -7,15 +7,18 @@
 //! What: [`check`] reads the job's artifact: `glob` (newest mtime of a path
 //! glob in its last segment; `~` expands) or `stamp` (`stamps/<id>.json`).
 //! `jsonl_event` and `json_field` are `Unsupported` here: `meta_due.py`
-//! checks those (open risk). `ids_headroom` is `Unsupported` too: its verdict
-//! is `id_headroom.verdict` over `local/owner-queue`, not ported yet, so the
-//! check claims neither fresh nor a miss (#12294). [`evaluate`] runs once per slot, after the
+//! checks those (open risk). `ids_headroom` is [`super::headroom::verdict`]
+//! over `local/owner-queue` (#12294): a pass is fresh at age 0, a failure is
+//! `Missing`, as `meta_registry.freshness` returns no time for it.
+//! [`evaluate`] runs once per slot, after the
 //! grace: fresh resets the misses, stale adds one, and at `escalate_after`
 //! (default 2) it returns one `meta_miss` [`Alert`], not another until the
 //! artifact turns fresh. [`meta_alert`] carries job id, title, path and age
-//! only, never a value from the job.
+//! (for `ids_headroom`, the verdict's prefix counts) only, never a value
+//! from the job.
 //! Test: `glob_freshness_uses_the_newest_mtime`, `stamp_freshness_reads_the_at_field`,
-//! `stale_artifact_escalates_once_per_streak_and_fresh_resets`.
+//! `stale_artifact_escalates_once_per_streak_and_fresh_resets`,
+//! `ids_headroom_check_fails_a_low_prefix_and_escalates`.
 
 use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
@@ -84,16 +87,36 @@ fn newest_mtime(pattern: &std::path::Path) -> Option<i64> {
     newest
 }
 
+/// `id_headroom.verdict` for an `ids_headroom` job: `Some((fresh, detail))`, else `None`.
+///
+/// Why: `meta_registry.freshness` answers this type from the store, not a path.
+/// What: the verdict over `<root>/local/owner-queue` (schemas at
+/// `<root>/schemas/dashboard`, store format from the process environment);
+/// a pass is `Fresh(0)`, a failure `Missing`.
+/// Test: `ids_headroom_check_fails_a_low_prefix_and_escalates`.
+// #12294: was `Unsupported`, so the M09 alarm could never fire.
+fn headroom(job: &Job, layout: &Layout, now: i64) -> Option<(Freshness, String)> {
+    if job.check.as_ref()?.artifact.kind != "ids_headroom" {
+        return None;
+    }
+    let (ok, detail) = super::headroom::verdict(
+        &layout.root.join("local/owner-queue"),
+        layout.root.join("schemas/dashboard"),
+        &|k| std::env::var(k).ok(),
+        now as f64,
+    );
+    let fresh = if ok {
+        Freshness::Fresh(0)
+    } else {
+        Freshness::Missing
+    };
+    Some((fresh, detail))
+}
+
 /// Reads `job`'s artifact against `max_age_h` at `now`.
 pub fn check(job: &Job, layout: &Layout, now: i64) -> Freshness {
-    // #12294: `meta_registry.freshness` hands `ids_headroom` to the unported
-    // `id_headroom.verdict`; never read a path or report fresh for it here.
-    if job
-        .check
-        .as_ref()
-        .is_some_and(|c| c.artifact.kind == "ids_headroom")
-    {
-        return Freshness::Unsupported;
+    if let Some((fresh, _)) = headroom(job, layout, now) {
+        return fresh;
     }
     let (Some(c), Some(path)) = (&job.check, artifact_path(job, layout)) else {
         return Freshness::Unsupported;
@@ -142,7 +165,11 @@ pub fn evaluate(job: &Job, js: &mut JobState, layout: &Layout, now: i64) -> Opti
         return None;
     }
     js.checked_slot = js.last_slot;
-    let age = match check(job, layout, now) {
+    let (fresh, verdict) = match headroom(job, layout, now) {
+        Some((f, detail)) => (f, Some(detail)),
+        None => (check(job, layout, now), None),
+    };
+    let age = match fresh {
         Freshness::Fresh(_) => {
             js.misses = 0;
             js.alerted = false;
@@ -157,6 +184,14 @@ pub fn evaluate(job: &Job, js: &mut JobState, layout: &Layout, now: i64) -> Opti
         return None;
     }
     js.alerted = true;
+    // #12294: the headroom miss names the low prefixes (`meta_due` appends the verdict detail).
+    if let Some(detail) = verdict {
+        return Some(meta_alert(
+            now,
+            &job.id,
+            &format!("{} {}: {detail}", job.id, job.title),
+        ));
+    }
     let path = artifact_path(job, layout).map_or_else(String::new, |p| p.display().to_string());
     Some(meta_alert(
         now,

@@ -14,12 +14,19 @@
 //! Test: the `brief-id` recordings in `tests/replay_writers.rs`.
 
 pub mod cli;
+// #12294: the 2b2096bf06 id grammar (base 34, MR requests) and the request/brief link.
+pub mod grammar;
+mod link;
+// #12294: `append` and `link` serialize on one lock beside the registry.
+mod lock;
 mod text;
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+pub use grammar::{IdError, is_any_id, is_brief_id, is_request_id, try_number};
+pub use link::{LinkError, link};
 pub use text::{marker_id, stamp, title_of};
 // #12299: the dashboard brief views read the same frontmatter and H1 id rules.
 pub(crate) use text::{drop_id, split_front};
@@ -29,9 +36,6 @@ use crate::pyjson_load::{PyValue, loads};
 use crate::pystr::{py_repr, strip};
 use crate::pyval::{dumps, py_str, repr, type_name};
 use crate::writers::{os_error, read_text};
-
-/// The highest brief number plus one; ids never wrap.
-const SPACE: u32 = 1 << 16;
 
 /// The checkout the module's paths hang off (`REPO`).
 #[derive(Debug, Clone)]
@@ -59,15 +63,14 @@ fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// `re.match(r"^M?B[0-9a-f]{4}$", v)` (`$` also before one final `\n`);
-/// `media` drops the optional `M` (`ID_RE`).
+/// `BRIEF_ID_RE.match(v)` (`$` also before one final `\n`); `media` is
+/// `ID_RE`, legacy `B` + four hex only.
+// #12294: a brief id is `B` + hex or `MB` + base 34 at the 2b2096bf06 freeze.
 pub(crate) fn id_like(v: &str, media: bool) -> bool {
+    if !media {
+        return is_brief_id(v);
+    }
     let v = v.strip_suffix('\n').unwrap_or(v);
-    let v = if media {
-        v
-    } else {
-        v.strip_prefix('M').unwrap_or(v)
-    };
     v.strip_prefix('B').is_some_and(|h| {
         h.len() == 4
             && h.bytes()
@@ -75,17 +78,10 @@ pub(crate) fn id_like(v: &str, media: bool) -> bool {
     })
 }
 
-/// `number(bid)`: `int(bid[-4:], 16)` of an id that passed [`id_like`].
-pub(crate) fn number(bid: &str) -> u32 {
-    let tail: String = bid
-        .chars()
-        .rev()
-        .take(4)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    u32::from_str_radix(strip(&tail), 16).unwrap_or(0)
+/// `number(bid)`: [`try_number`], its error as the traceback's last line.
+// #12294: base-34 ids read past SPACE; a bad id fails instead of reading as 0.
+pub(crate) fn number(bid: &str) -> Result<u32, String> {
+    try_number(bid).map_err(|e| e.last_line())
 }
 
 /// `r[key]` on a registry row, or the exception the script raises.
@@ -148,7 +144,7 @@ fn media_ids(media_dir: &Path) -> Result<HashSet<u32>, String> {
         if let Some(stem) = n.strip_suffix(".json")
             && id_like(stem, true)
         {
-            out.insert(number(&stem.chars().take(5).collect::<String>()));
+            out.insert(number(&stem.chars().take(5).collect::<String>())?);
         }
     }
     Ok(out)
@@ -161,25 +157,35 @@ pub(crate) fn used(paths: &Paths) -> Result<HashSet<u32>, String> {
     for r in read_registry(&paths.registry())? {
         let id = id_str(&r)?;
         if id_like(id, false) {
-            used.insert(number(id));
+            used.insert(number(id)?);
         }
     }
     Ok(used)
 }
 
-/// `allocate()`: the next id, `MB` + four lowercase hex digits.
+/// `allocate()`: the next brief id, `MB` + four base-34 digits.
 ///
 /// Why: ids are never reused, so the next one is past every id ever used.
-/// What: the highest number in the registry (`B` or `MB` ids) or the media
-/// store, plus one; `MB0000` when none; an error past `MBffff`.
-/// Test: the `brief-id/next-*` recordings.
+/// What: [`grammar::next_brief`] over the highest number in the registry
+/// (`B` or `MB` ids) or the media store: the first non-hex base-34 string
+/// above it (`MB000g` while every number is below 65536); an error past `MBzzzz`.
+/// Test: the `brief-id/next-*` recordings, `allocation_skips_all_hex_candidates`.
+// #12294: the 2b2096bf06 rule replaces "highest + 1 in hex".
 pub fn allocate(paths: &Paths) -> Result<String, String> {
-    let used = used(paths)?;
-    let n = used.iter().max().map_or(0, |m| m + 1);
-    if n >= SPACE {
-        return Err("RuntimeError: brief ids exhausted (MBffff reached); ids never wrap".into());
+    grammar::next_brief(used(paths)?.into_iter().max()).map_err(|e| e.last_line())
+}
+
+/// `allocate_request()`: `MR` + base-34 one past the highest request id in the registry.
+// #12294: request ids are their own family; the media store is not read.
+pub fn allocate_request(paths: &Paths) -> Result<String, String> {
+    let mut top = None;
+    for r in read_registry(&paths.registry())? {
+        let id = id_str(&r)?;
+        if is_request_id(id) {
+            top = top.max(Some(number(id)?));
+        }
     }
-    Ok(format!("MB{n:04x}"))
+    grammar::next_request(top).map_err(|e| e.last_line())
 }
 
 /// `os.path.abspath(path)`: joined to the working directory and
@@ -232,7 +238,8 @@ fn now_text(clock: &dyn Clock) -> String {
     )
 }
 
-/// `_append(registry, row)`: one `json.dumps` line appended, directory made first.
+/// `_append(registry, row)`: one `json.dumps` line appended, directory made first, under the
+/// registry lock (`an_append_racing_link_keeps_its_row`).
 fn append(registry: &Path, row: &[(&str, &str)]) -> Result<(), String> {
     if let Some(dir) = registry.parent() {
         std::fs::create_dir_all(dir).map_err(|e| os_error(&e, &s(dir)))?;
@@ -243,6 +250,9 @@ fn append(registry: &Path, row: &[(&str, &str)]) -> Result<(), String> {
             .collect(),
     );
     let line = format!("{}\n", dumps(&v, None, false));
+    // #12294: open and write under the registry lock, so a `link` rename cannot orphan the row.
+    let _lock = lock::RegistryLock::acquire(registry)
+        .map_err(|e| os_error(&e, &s(&lock::path(registry))))?;
     let mut f = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
@@ -269,9 +279,54 @@ pub fn assign(
     cwd: &Path,
     clock: &dyn Clock,
 ) -> Result<(String, bool), String> {
+    assign_kind(path, project, false, None, paths, cwd, clock)
+}
+
+/// `assign(path, project, request=..., link_to=...)`: `(id, created)`.
+///
+/// Why: a request (`MR`) and the brief it produced are stamped by one
+/// command and linked on both registry rows (#12294, freeze 2b2096bf06).
+/// What: [`assign`] with the id family chosen by `request` (a marker of the
+/// other family is a `ValueError`; a known path must carry this family's
+/// id; a new id comes from [`allocate_request`] or [`allocate`]), then, when
+/// `link_to` is given, [`link`] of the result and `link_to`.
+/// Test: `brief_ids_grammar_matches_the_freeze_goldens` (its `assign` cases).
+#[allow(clippy::too_many_arguments)] // #12294: the Python keyword set, plus the port's context.
+pub fn assign_kind(
+    path: &str,
+    project: &str,
+    request: bool,
+    link_to: Option<&str>,
+    paths: &Paths,
+    cwd: &Path,
+    clock: &dyn Clock,
+) -> Result<(String, bool), String> {
+    let res = assign_one(path, project, request, paths, cwd, clock)?;
+    if let Some(other) = link_to.filter(|o| !o.is_empty()) {
+        link(&res.0, other, &paths.registry()).map_err(|e| e.last_line())?;
+    }
+    Ok(res)
+}
+
+/// The body of [`assign_kind`] before the link.
+fn assign_one(
+    path: &str,
+    project: &str,
+    request: bool,
+    paths: &Paths,
+    cwd: &Path,
+    clock: &dyn Clock,
+) -> Result<(String, bool), String> {
+    let kind = if request { is_request_id } else { is_brief_id };
     let file = cwd.join(path);
     let text = read_text(&file).map_err(|e| e.last_line(path))?;
     let have = marker_id(&text);
+    if let Some(h) = have.as_deref().filter(|h| !kind(h)) {
+        let what = if request { "request" } else { "brief" };
+        return Err(format!(
+            "ValueError: {path} is already marked {h}, not a {what} id"
+        ));
+    }
     let relp = rel(path, paths, cwd);
     let rows = read_registry(&paths.registry())?;
     let reg = paths.registry();
@@ -300,7 +355,7 @@ pub fn assign(
     for r in &rows {
         if matches!(field(r, "path")?, PyValue::Str(p) if *p == relp) {
             let id = id_str(r)?;
-            if id_like(id, false) {
+            if kind(id) {
                 known = Some(id.to_owned());
             }
         }
@@ -309,7 +364,11 @@ pub fn assign(
         std::fs::write(&file, stamp(&text, &id, path)).map_err(|e| os_error(&e, path))?;
         return Ok((id, false));
     }
-    let bid = allocate(paths)?;
+    let bid = if request {
+        allocate_request(paths)?
+    } else {
+        allocate(paths)?
+    };
     let new = stamp(&text, &bid, path);
     std::fs::write(&file, &new).map_err(|e| os_error(&e, path))?;
     let title = title_of(&new, path);
