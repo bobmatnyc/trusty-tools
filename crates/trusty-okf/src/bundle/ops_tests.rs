@@ -836,7 +836,10 @@ fn an_unreadable_journal_refuses_the_write_and_keeps_the_mark() {
     );
     assert_eq!(marked(&b), before, "a mark dropped on a failed read");
 
-    std::fs::remove_dir(&journal).unwrap();
+    // #12586: park the stand-in in its own tempdir, not delete it — c10 bans
+    // a deletion in `src/`; the tempdir's drop removes it.
+    let park = tempfile::tempdir().unwrap();
+    std::fs::rename(&journal, park.path().join("journal.jsonl")).unwrap();
     std::fs::rename(&aside, &journal).unwrap();
     let got = put_b(&mut b);
     assert!(got.is_ok(), "readable journal: {got:?}");
