@@ -233,7 +233,7 @@ fn the_repo_skill_unit_loads_with_the_real_loader() {
     assert_eq!(tools, vec![TRAIN_SCHEDULE_TOOL, TRAIN_ALERTS_TOOL]);
     assert!(skill.instructions.contains(SKILL_TEXT));
     // #12679: the shipped unit reads the same feed as the tools' default.
-    let text = std::fs::read_to_string(repo_skill().join(MANIFEST_FILE)).expect(manifest);
+    let text = std::fs::read_to_string(repo_skill().join(MANIFEST_FILE)).expect("read manifest");
     let manifest: toml::Table = toml::from_str(&text).expect("toml");
     let config = manifest["config"].as_table().expect("[config]");
     assert_eq!(train_source(config).expect("config").url, DEFAULT_FEED_URL);
