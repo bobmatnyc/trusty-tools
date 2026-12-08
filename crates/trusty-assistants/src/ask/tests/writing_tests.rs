@@ -903,3 +903,61 @@ async fn an_ordinary_question_gets_no_by_title_reply() {
     let question = "How long should a short story be?";
     assert_eq!(ask(&home, &tmp, llm, question).await, NO_ACCESS);
 }
+
+/// #12832 item 11 (Architect ruling): a revise request naming an existing
+/// title is no lookup; the model's revision stands, unreplaced.
+#[tokio::test]
+async fn a_revise_request_by_title_keeps_the_model_revision() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [("lantern.md", "Noon Lantern"), ("harbor.md", OTHER_TITLE)];
+    let (home, _) = titled_home(&tmp, &drafts).await;
+    let revision =
+        "Here is the shorter draft: The lantern burned at noon, and the quay fell quiet.";
+    let llm = Arc::new(Scripted::new(vec![text(revision)]));
+    let question = "Revise my draft titled \"Noon Lantern\" to be shorter.";
+    let answer = ask(&home, &tmp, llm, question).await;
+    assert!(answer.contains(revision), "{answer}");
+    assert!(!answer.contains(NOT_FOUND), "{answer}");
+}
+
+/// #12832 item 11 (Architect ruling): a rewrite request for a title no
+/// document has is no lookup; the model's text stands, with no not-found
+/// reply.
+#[tokio::test]
+async fn a_rewrite_request_for_a_missing_title_keeps_the_model_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [
+        ("lantern.md", "A Lantern at Noon"),
+        ("harbor.md", OTHER_TITLE),
+    ];
+    let (home, _) = titled_home(&tmp, &drafts).await;
+    let reply = "A new article: at noon a lantern still burned above the empty quay.";
+    let llm = Arc::new(Scripted::new(vec![text(reply)]));
+    let question = "Rewrite the article titled \"Noon Lantern\".";
+    let answer = ask(&home, &tmp, llm, question).await;
+    assert!(answer.contains(reply), "{answer}");
+    assert!(!answer.contains(NOT_FOUND), "{answer}");
+    assert!(!answer.contains("was not found"), "{answer}");
+}
+
+/// #12832 item 11 (Architect ruling): on a found lookup, an answer that
+/// already holds the editor link stands; the link shows once and the source
+/// path is present.
+#[tokio::test]
+async fn a_found_title_keeps_an_answer_that_holds_the_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [("lantern.md", "Noon Lantern"), ("harbor.md", OTHER_TITLE)];
+    let (home, sources) = titled_home(&tmp, &drafts).await;
+    let editor = link(&sources[0]);
+    let kept = "It is a short piece about a lantern on a quay.";
+    let answer_text = format!("I found your draft. {kept}\n\nEditor link: {editor}");
+    let llm = Arc::new(Scripted::new(vec![text(&answer_text)]));
+    let answer = ask(&home, &tmp, llm, BY_TITLE).await;
+    assert!(answer.contains(kept), "{answer}");
+    assert_eq!(answer.matches(editor.as_str()).count(), 1, "{answer}");
+    assert!(
+        answer.contains(&sources[0].display().to_string()),
+        "{answer}"
+    );
+    assert_no_access_gone(BY_TITLE, &answer);
+}

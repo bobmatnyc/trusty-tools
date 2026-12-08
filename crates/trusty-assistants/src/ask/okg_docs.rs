@@ -340,8 +340,10 @@ static TITLED: LazyLock<Regex> = LazyLock::new(|| {
 
 /// The title an explicit by-title request names, or `None`.
 ///
-/// Why: #12832 item 11 — a request naming a draft by title gets that draft
-/// or a not-found reply, never the model's generic no-access reply.
+/// Why: #12832 item 11 — a lookup naming a draft by title gets that draft
+/// or a not-found reply, never the model's generic no-access reply. A
+/// question this matches is a lookup only without a build or revise verb:
+/// `writing::lookup_title` decides that, not this function.
 /// What: two forms, case-insensitive, the first in this order:
 /// `by title:` then the title, which ends at the first `.`, `!` or `?`
 /// followed by a space or the text's end, or at a line end (so the second
