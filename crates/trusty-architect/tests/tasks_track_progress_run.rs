@@ -430,3 +430,43 @@ fn progress_run_fails_closed_on_a_non_numeric_event_ts() {
 /// A saved state whose cursor no run computes: a full run goes on, and an
 /// unchanged file shows the cursor was not saved.
 const STALE_STATE: &str = r#"{"cursor": "0|0|stale", "last_run": 1.0}"#;
+
+/// Why: #12294 C1 fix round: the port turned a non-string tick note into
+/// text and counted the point as met; the script's `EVIDENCE_RE.search`
+/// raises `TypeError` on it and writes nothing.
+/// What: `aq-T5g`'s step 1 is done with the note `1234567` (an int). Per mode
+/// (full, dry, `only`) the run fails with the script's `TypeError` line,
+/// writes no ledger op and leaves the saved cursor as it was.
+/// Test: `progress_run_fails_closed_on_a_non_string_tick_note`.
+#[test]
+fn progress_run_fails_closed_on_a_non_string_tick_note() {
+    let g = golden();
+    let now = g["now"].as_f64().expect("now");
+    let case = json!({"broken_db": false, "state_file": STALE_STATE});
+    let modes = [
+        ("full", RunArgs::default()),
+        (
+            "dry",
+            RunArgs {
+                dry: true,
+                ..RunArgs::default()
+            },
+        ),
+        (
+            "only",
+            RunArgs {
+                only: Some("aq-T5g".to_owned()),
+                ..RunArgs::default()
+            },
+        ),
+    ];
+    let doc = r#"{"steps":{"1":{"done":true,"note":1234567}}}"#;
+    let want = "TypeError: expected string or bytes-like object, got 'int'";
+    for (mode, args) in &modes {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let (shadow, inputs) = world(tmp.path(), &g, &case);
+        w(&inputs.dashboard_root.join("step_progress/i5.json"), doc);
+        let e = assert_refused(&shadow, &inputs, args, now, mode, want);
+        assert_eq!(e, want, "{mode}: the script's line");
+    }
+}

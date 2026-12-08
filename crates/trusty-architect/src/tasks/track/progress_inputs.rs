@@ -148,6 +148,23 @@ fn key_number(key: &str) -> Option<u64> {
     parse_digits(&digits)
 }
 
+/// Why: the script hands a tick's `note or ""` to `EVIDENCE_RE.search`, which
+/// raises on a non-string; the port must not count it as met (#12294).
+/// What: a falsy note is `""`, a string is itself, anything else is the
+/// script's `TypeError`. Stricter than the script, which raises only when it
+/// reads that tick for a point of the task.
+/// Test: `progress_run_fails_closed_on_a_non_string_tick_note`.
+fn tick_note(note: Option<&Json>) -> Result<String, ProgressRunError> {
+    match note.filter(|v| v.truthy()) {
+        None => Ok(String::new()),
+        Some(Json::Str(s)) => Ok(s.clone()),
+        Some(other) => Err(ProgressRunError::Type(format!(
+            "expected string or bytes-like object, got '{}'",
+            py_type(other)
+        ))),
+    }
+}
+
 /// Why: a point is met by a done step only on the task's own item.
 /// What: Python `load_ticks` (lines 120-147): for every `step_progress/*.json`
 /// whose `items/<name>` is open or running and has `il` equal to `il_id`, the
@@ -158,7 +175,8 @@ fn key_number(key: &str) -> Option<u64> {
 ///
 /// # Errors
 /// What the script raises past its `except (OSError, ValueError)`: an item
-/// or doc that is not an object, `steps` of the wrong type.
+/// or doc that is not an object, `steps` of the wrong type, a done step
+/// whose note is not a string ([`tick_note`]).
 pub fn load_ticks(root: &Path, il_id: &str) -> Result<Ticks, ProgressRunError> {
     let mut out = Ticks::new();
     let sp_dir = root.join("step_progress");
@@ -195,11 +213,7 @@ pub fn load_ticks(root: &Path, il_id: &str) -> Result<Ticks, ProgressRunError> {
                 continue;
             }
             let at = iso_epoch(st.get("done_at")).unwrap_or(0.0);
-            let note = st
-                .get("note")
-                .filter(|v| v.truthy())
-                .map_or_else(String::new, Json::py_str);
-            out.insert(num, (at, note));
+            out.insert(num, (at, tick_note(st.get("note"))?));
         }
     }
     Ok(out)
