@@ -26,7 +26,11 @@ fn ok_json(result: &ToolResult) -> Value {
 }
 
 async fn find(tool: &InviteFindTool) -> Value {
-    ok_json(&tool.execute(json!({"query": "subject:(design review)"})).await)
+    ok_json(
+        &tool
+            .execute(json!({"query": "subject:(design review)"}))
+            .await,
+    )
 }
 
 /// The one calendar entry of `answer`'s first invite labelled `label`.
@@ -73,7 +77,12 @@ async fn two_invites_with_one_uid_report_the_higher_sequence_time() {
     assert_eq!(invite["time_zone"], "America/New_York");
     assert_eq!(invite["join_link"], JOIN);
     assert_eq!(invite["versions"].as_array().map(Vec::len), Some(2));
-    assert!(answer["selection_rule"].as_str().expect("rule").contains("SEQUENCE"));
+    assert!(
+        answer["selection_rule"]
+            .as_str()
+            .expect("rule")
+            .contains("SEQUENCE")
+    );
     let ops: Vec<&str> = fake.calls().iter().map(|c| c.op).collect::<Vec<_>>();
     assert!(!ops.contains(&"create"), "{ops:?}");
     assert!(fake.calls().iter().all(|c| c.account == ALPHA_ACCOUNT));
@@ -84,8 +93,17 @@ async fn two_invites_with_one_uid_report_the_higher_sequence_time() {
 #[tokio::test]
 async fn a_folded_cancel_invite_is_reported_cancelled() {
     let fake = Arc::new(rescheduled_mailbox());
-    let cancel = ics("CANCEL", 2, "20261211T140000", "20261211T150000", "STATUS:CANCELLED\r\n")
-        .replace("SUMMARY:Synthetic design review", "SUMMARY:Synthetic\r\n  design review");
+    let cancel = ics(
+        "CANCEL",
+        2,
+        "20261211T140000",
+        "20261211T150000",
+        "STATUS:CANCELLED\r\n",
+    )
+    .replace(
+        "SUMMARY:Synthetic design review",
+        "SUMMARY:Synthetic\r\n  design review",
+    );
     fake.mail("m-cancel", 1_765_500_000_000, &cancel);
     fake.hold(OWNER_CAL, calendar_event("evtorg001", "cancelled"));
     let (_dir, tool) = tool(fake);
@@ -159,7 +177,11 @@ async fn a_private_copy_counts_as_present_and_an_unset_owner_calendar_is_named()
     let (dir, source) = alpha_source(&alpha_row(""), Ok(true));
     let tool = InviteFindTool::new(source, fake);
     let answer = find(&tool).await;
-    assert_eq!(calendar(&answer, "own")["state"], "present_as_private_copy", "{answer}");
+    assert_eq!(
+        calendar(&answer, "own")["state"],
+        "present_as_private_copy",
+        "{answer}"
+    );
     assert_eq!(calendar(&answer, "owner")["state"], "not_configured");
     assert_eq!(answer["invites"][0]["on_calendar"], "yes");
     drop(dir);

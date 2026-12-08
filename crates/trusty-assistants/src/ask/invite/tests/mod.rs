@@ -164,7 +164,10 @@ impl InviteBackend for FakeWorkspace {
         attachment_id: &str,
     ) -> Result<String, BackendError> {
         self.record("attachment", account, message_id, json!(attachment_id));
-        let attachments = self.attachments.lock().map_err(|_| BackendError::Unexpected)?;
+        let attachments = self
+            .attachments
+            .lock()
+            .map_err(|_| BackendError::Unexpected)?;
         attachments
             .get(attachment_id)
             .cloned()
@@ -222,7 +225,11 @@ impl InviteBackend for FakeWorkspace {
         }
         let mut event = fields["event"].clone();
         let id = event["id"].as_str().unwrap_or("").to_string();
-        if self.stored(calendar_id).iter().any(|e| e["id"] == id.as_str()) {
+        if self
+            .stored(calendar_id)
+            .iter()
+            .any(|e| e["id"] == id.as_str())
+        {
             return Err(BackendError::Request);
         }
         if self.drop_create {

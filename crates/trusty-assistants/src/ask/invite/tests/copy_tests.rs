@@ -49,7 +49,10 @@ fn rig_with(config: &str, fake: Arc<FakeWorkspace>) -> Rig {
 }
 
 fn rig(fake: Arc<FakeWorkspace>) -> Rig {
-    rig_with(&alpha_row(&format!("owner_calendar = \"{OWNER_CAL}\"\n")), fake)
+    rig_with(
+        &alpha_row(&format!("owner_calendar = \"{OWNER_CAL}\"\n")),
+        fake,
+    )
 }
 
 fn args() -> Value {
@@ -94,7 +97,13 @@ async fn the_owners_yes_creates_one_copy_and_a_replay_writes_nothing() {
     let rig = rig(fake.clone());
     let first = ok_json(&say(&rig.tool, Some(ASK), args()).await);
     let display = first["owner_display"].as_str().expect("display");
-    for part in [OWNER_CAL, "2026-12-11T14:00:00-05:00", JOIN, "guests: none", "m-second"] {
+    for part in [
+        OWNER_CAL,
+        "2026-12-11T14:00:00-05:00",
+        JOIN,
+        "guests: none",
+        "m-second",
+    ] {
         assert!(display.contains(part), "{display}");
     }
     assert!(fake.creates().is_empty());
@@ -160,13 +169,25 @@ async fn a_copy_without_the_owners_yes_writes_nothing() {
     assert!(never.contains("no write action with id"), "{never}");
     let id = draft(&rig).await;
     let cases = [
-        (say(&rig.tool, None, with_id(&id)).await, "has not replied `yes`"),
-        (say(&rig.tool, Some("later"), with_id(&id)).await, "not a single yes"),
-        (rig.tool.execute(with_id(&id)).await, "not part of an ask turn"),
+        (
+            say(&rig.tool, None, with_id(&id)).await,
+            "has not replied `yes`",
+        ),
+        (
+            say(&rig.tool, Some("later"), with_id(&id)).await,
+            "not a single yes",
+        ),
+        (
+            rig.tool.execute(with_id(&id)).await,
+            "not part of an ask turn",
+        ),
     ];
     for (result, cause) in cases {
         let text = error_text(&result);
-        assert!(text.contains("permission refused") && text.contains(cause), "{text}");
+        assert!(
+            text.contains("permission refused") && text.contains(cause),
+            "{text}"
+        );
     }
     assert!(fake.creates().is_empty(), "{:?}", fake.creates());
     assert!(fake.stored(OWNER_CAL).is_empty());
@@ -214,7 +235,11 @@ async fn a_lost_answer_and_a_failed_read_back_stay_unknown_until_a_retry_reads_i
     let id = draft(&rig).await;
     let done = ok_json(&say(&rig.tool, Some("yes"), with_id(&id)).await);
     assert_eq!(
-        (done["status"].clone(), done["written"].clone(), done["verified"].clone()),
+        (
+            done["status"].clone(),
+            done["written"].clone(),
+            done["verified"].clone()
+        ),
         (json!("state_unknown"), json!("unknown"), json!(false)),
         "{done}"
     );
@@ -250,7 +275,10 @@ async fn a_failed_create_is_never_reported_as_created() {
     let rig = self::rig(fake.clone());
     let id = draft(&rig).await;
     let text = error_text(&say(&rig.tool, Some("yes"), with_id(&id)).await);
-    assert!(text.contains("not added") && text.contains("HTTP 403"), "{text}");
+    assert!(
+        text.contains("not added") && text.contains("HTTP 403"),
+        "{text}"
+    );
     let ops: Vec<&str> = fake.calls().iter().map(|c| c.op).collect();
     assert_eq!(ops.iter().filter(|op| **op == "get").count(), 3, "{ops:?}");
 }
@@ -281,7 +309,10 @@ async fn an_unset_or_ambiguous_target_asks_the_owner_and_records_nothing() {
     let cases = [
         (alpha_row(""), args()),
         ("id = \"alpha\"\n".to_string(), args()),
-        (alpha_row(&format!("owner_calendar = \"{OWNER_CAL}\"\n")), named),
+        (
+            alpha_row(&format!("owner_calendar = \"{OWNER_CAL}\"\n")),
+            named,
+        ),
     ];
     for (config, call) in cases {
         let fake = Arc::new(rescheduled_mailbox());
@@ -295,8 +326,17 @@ async fn an_unset_or_ambiguous_target_asks_the_owner_and_records_nothing() {
 
     let fake = Arc::new(FakeWorkspace::default());
     let instance = |day: &str| {
-        ics("REQUEST", 0, &format!("{day}T100000"), &format!("{day}T110000"), "")
-            .replace("SEQUENCE:0\r\n", &format!("SEQUENCE:0\r\nRECURRENCE-ID:{day}T100000\r\n"))
+        ics(
+            "REQUEST",
+            0,
+            &format!("{day}T100000"),
+            &format!("{day}T110000"),
+            "",
+        )
+        .replace(
+            "SEQUENCE:0\r\n",
+            &format!("SEQUENCE:0\r\nRECURRENCE-ID:{day}T100000\r\n"),
+        )
     };
     fake.mail("m-a", 1, &instance("20261214"));
     fake.mail("m-b", 2, &instance("20261221"));

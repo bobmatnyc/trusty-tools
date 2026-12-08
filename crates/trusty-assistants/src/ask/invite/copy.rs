@@ -28,7 +28,9 @@ use super::backend::InviteBackend;
 use super::find::{InviteGroup, query_of, read_invites, uid_of};
 use super::ics::Version;
 use super::{COPY_SEARCH_MAX, COPY_TOOL_NAME, KIND_INVITE_PRIVATE_COPY, copy_event_id, is_token};
-use crate::ask::approval::{ApprovalCtx, ApprovalError, AskTurn, PendingAction, permission, propose};
+use crate::ask::approval::{
+    ApprovalCtx, ApprovalError, AskTurn, PendingAction, permission, propose,
+};
 use crate::ask::bound_account::AccountError;
 use crate::ask::calendar::STEERING_KEYS;
 use crate::ask::gw_backend::{AccountSource, BackendError, account_refusal};
@@ -251,7 +253,9 @@ fn proposed(
             })
             .to_string(),
         ),
-        Ok(Err(e)) => refuse(&format!("the permission request could not be recorded: {e}")),
+        Ok(Err(e)) => refuse(&format!(
+            "the permission request could not be recorded: {e}"
+        )),
         Err(_) => refuse("the permission request did not complete"),
     }
 }
@@ -408,8 +412,8 @@ impl InviteCopyTool {
                 "note": "The organizer's latest version cancels the meeting. Nothing was added.",
             })));
         }
-        let copy = PrivateCopy::from_version(&account.identity, &calendar, group, latest)
-            .map_err(bad)?;
+        let copy =
+            PrivateCopy::from_version(&account.identity, &calendar, group, latest).map_err(bad)?;
         Ok((copy, approval_id))
     }
 

@@ -187,6 +187,8 @@ impl InviteBackend for LiveInvite {
         calendar_id: &str,
         fields: Value,
     ) -> Result<Value, BackendError> {
-        LiveCalendar.create_event(account, calendar_id, fields).await
+        LiveCalendar
+            .create_event(account, calendar_id, fields)
+            .await
     }
 }

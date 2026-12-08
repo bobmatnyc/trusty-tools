@@ -56,7 +56,10 @@ fn calendar_parts_are_found_inline_and_behind_an_attachment_id() {
 /// A folded SUMMARY and a folded join link read as one line each.
 #[test]
 fn a_folded_line_is_unfolded_before_it_is_read() {
-    assert_eq!(unfold("A:one\r\n two\r\n\tthree\r\nB:x\n"), ["A:onetwothree", "B:x"]);
+    assert_eq!(
+        unfold("A:one\r\n two\r\n\tthree\r\nB:x\n"),
+        ["A:onetwothree", "B:x"]
+    );
     let text = first_invite()
         .replace(
             "SUMMARY:Synthetic design review\r\n",
@@ -105,12 +108,24 @@ fn a_tzid_time_is_reported_with_its_zone_and_utc() {
 
 #[test]
 fn a_cancel_method_marks_the_version_cancelled() {
-    let cancel = ics("CANCEL", 2, "20261211T140000", "20261211T150000", "STATUS:CANCELLED\r\n");
+    let cancel = ics(
+        "CANCEL",
+        2,
+        "20261211T140000",
+        "20261211T150000",
+        "STATUS:CANCELLED\r\n",
+    );
     let event = &parse_ics(&cancel)[0];
     assert!(event.cancelled());
     assert!(event.from_organizer());
     let cancelled = "STATUS:CANCELLED\r\n";
-    let status_only = ics("REQUEST", 2, "20261211T140000", "20261211T150000", cancelled);
+    let status_only = ics(
+        "REQUEST",
+        2,
+        "20261211T140000",
+        "20261211T150000",
+        cancelled,
+    );
     assert!(parse_ics(&status_only)[0].cancelled());
     assert!(!parse_ics(&reschedule())[0].cancelled());
     // An attendee's reply is never the organizer's version.
@@ -123,7 +138,11 @@ fn two_versions_of_one_uid_yield_the_higher_sequence() {
     let versions = [
         version(&reschedule(), "m-second", 1),
         version(&first_invite(), "m-first", 2),
-        version(&ics("REPLY", 9, "20261212T090000", "20261212T100000", ""), "m-reply", 3),
+        version(
+            &ics("REPLY", 9, "20261212T090000", "20261212T100000", ""),
+            "m-reply",
+            3,
+        ),
     ];
     let best = latest(&versions).expect("a latest version");
     assert_eq!(best.message_id, "m-second");
@@ -149,7 +168,10 @@ fn the_copy_id_is_stable_and_in_googles_alphabet() {
     let id = copy_event_id(UID, None);
     assert_eq!(id, copy_event_id(UID, None));
     assert_eq!(id.len(), 32);
-    assert!(id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'v')), "{id}");
+    assert!(
+        id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'v')),
+        "{id}"
+    );
     assert_ne!(id, copy_event_id(UID, Some("20261211T140000")));
     assert_ne!(id, copy_event_id("other@example.com", None));
 }

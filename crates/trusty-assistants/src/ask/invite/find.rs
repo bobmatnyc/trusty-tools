@@ -101,7 +101,9 @@ pub(super) fn uid_of(args: &Value) -> Result<Option<String>, String> {
     match args.get("uid") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(uid))
-            if !uid.trim().is_empty() && uid.len() <= 1024 && !uid.chars().any(char::is_control) =>
+            if !uid.trim().is_empty()
+                && uid.len() <= 1024
+                && !uid.chars().any(char::is_control) =>
         {
             Ok(Some(uid.trim().to_string()))
         }
@@ -373,7 +375,11 @@ impl InviteFindTool {
             None | Some(Value::Null) => DEFAULT_MESSAGES,
             Some(v) => match v.as_u64() {
                 Some(n) if (1..=u64::from(MAX_MESSAGES)).contains(&n) => n as u32,
-                _ => return Err(refuse(format!("`max_messages` must be 1 to {MAX_MESSAGES}"))),
+                _ => {
+                    return Err(refuse(format!(
+                        "`max_messages` must be 1 to {MAX_MESSAGES}"
+                    )));
+                }
             },
         };
         let account = self
