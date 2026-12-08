@@ -20,7 +20,7 @@ use std::ffi::OsString;
 use thiserror::Error;
 use trusty_common::presence_local::{Authenticator, PresenceOutcome, headless_reason};
 
-use super::proof::{self, ApprovalProof, Claims, NonceSource, ProofError, ProofKey};
+use super::proof::{self, ApprovalProof, Binding, Claims, NonceSource, ProofError, ProofKey};
 
 /// The Keychain service of the approval key.
 pub const KEYCHAIN_SERVICE: &str = "trusty-assistants.architect-proxy";
@@ -80,6 +80,22 @@ impl KeySource for KeychainKeys {
     }
 }
 
+impl KeychainKeys {
+    /// The stored key, read without a dialog and never created (#13006).
+    ///
+    /// Why: `ta handoff verify` runs unattended for the Architect; it must
+    /// not wait for a person, and a missing key means nothing was sealed.
+    /// What: turns Keychain user interaction off for this process, then reads
+    /// the item. No item is `Ok(None)`; a read that would need a dialog fails
+    /// as `GateError::Key`. Off macOS it is always `GateError::Key`.
+    /// Test: the command's key seam,
+    /// `super::tests::verify_cmd_tests::a_missing_key_is_key_unavailable_and_creates_nothing`;
+    /// the live read is a macOS manual check (#13006).
+    pub fn read_without_prompt(&self) -> Result<Option<ProofKey>, GateError> {
+        keychain::get_without_prompt()
+    }
+}
+
 // #13004: named seam types (clippy::type_complexity at the test fakes).
 /// The approver's account name, or why it is unknown ([`process_owner`]).
 pub type OwnerLookup = dyn Fn() -> Result<String, String> + Sync;
@@ -104,26 +120,31 @@ pub struct PresenceGate<'a> {
 }
 
 impl PresenceGate<'_> {
-    /// Ask the owner to approve `request` under `key`, then seal its proof.
+    /// Ask the owner to approve `request` under `key`, then seal the proof
+    /// of the call `binding` describes.
     ///
     /// Why: criteria 1 and 2 of #13004 — a proof exists only after Granted;
-    /// SSH and every other presence result seal nothing.
+    /// SSH and every other presence result seal nothing. #13006: the proof
+    /// covers the exact text dispatched (`binding.text`), not the request.
     /// What, in order, stopping at the first failure: an SSH session is
     /// [`GateError::Ssh`]; an owner that does not resolve, or resolves empty,
-    /// is [`GateError::NoOwner`]; shows [`prompt_text`] and asks the
-    /// authenticator with the same text (`Declined` and `Unavailable` map to
-    /// their variants); reads the key; draws a nonce; seals with `iat` from
-    /// the clock. The body hashed is `request` verbatim, not the shown text.
+    /// is [`GateError::NoOwner`]; a key or text [`proof::check_sealable`]
+    /// refuses is [`GateError::Seal`], before any prompt; shows
+    /// [`prompt_text`] for `request` and asks the authenticator with the same
+    /// text (`Declined` and `Unavailable` map to their variants); reads the
+    /// key; draws a nonce; seals with `iat` from the clock.
     /// Test: `super::tests::proof_tests::a_granted_gate_shows_the_request_and_seals_a_verifiable_proof`,
     /// `super::tests::proof_tests::ssh_and_every_non_granted_result_seal_nothing`,
     /// `super::tests::proof_tests::a_key_or_nonce_failure_seals_nothing`,
     /// `super::tests::proof_tests::the_approver_is_the_process_account_not_user`,
-    /// `super::tests::proof_tests::two_seals_of_one_request_differ`.
+    /// `super::tests::proof_tests::two_seals_of_one_request_differ`,
+    /// `super::tests::proof_v2_tests::a_key_outside_printable_ascii_is_never_sealed`.
     pub fn seal(
         &self,
         assistant: &str,
         key: &str,
         request: &str,
+        binding: Binding<'_>,
     ) -> Result<ApprovalProof, GateError> {
         if let Some(why) = headless_reason(self.env) {
             return Err(GateError::Ssh(why.to_string()));
@@ -133,6 +154,8 @@ impl PresenceGate<'_> {
         if sub.is_empty() {
             return Err(GateError::NoOwner("the account name is empty".into()));
         }
+        // #13006: never ask the owner to approve what cannot be sealed.
+        proof::check_sealable(key, &binding)?;
         let reason = prompt_text(key, request);
         (self.show)(&reason);
         match self.presence.authenticate(&reason) {
@@ -149,7 +172,7 @@ impl PresenceGate<'_> {
             iat: (self.clock)(),
             nonce: &nonce,
         };
-        Ok(proof::seal(&secret, claims, request)?)
+        Ok(proof::seal(&secret, claims, binding)?)
     }
 }
 
@@ -177,20 +200,21 @@ pub fn prompt_text(key: &str, request: &str) -> String {
     let mut content = request.lines().map(str::trim).filter(|l| !l.is_empty());
     let first = content.next();
     let more_lines = content.count();
-    let mut shown = String::new();
+    // #13006: not `shown`, which would shadow the function of that name.
+    let mut head = String::new();
     let (mut width, mut cut) = (0usize, 0usize);
     for c in first.unwrap_or_default().chars() {
         let piece = visible(c);
         let len = piece.chars().count();
         if cut == 0 && width + len <= SHOWN_LINE_CHARS {
-            shown.push_str(&piece);
+            head.push_str(&piece);
             width += len;
         } else {
             cut += 1;
         }
     }
     if first.is_none() {
-        shown.push_str("(the request is blank)");
+        head.push_str("(the request is blank)");
     }
     let mut missing = Vec::new();
     if cut > 0 {
@@ -199,12 +223,25 @@ pub fn prompt_text(key: &str, request: &str) -> String {
     if more_lines > 0 {
         missing.push(format!("{more_lines} more line{}", plural(more_lines)));
     }
-    let key: String = key.chars().map(visible).collect();
-    let mut text = format!("approve request `{key}`: {shown}");
+    let key = shown(key);
+    let mut text = format!("approve request `{key}`: {head}");
     if !missing.is_empty() {
         text.push_str(&format!(" [NOT ALL SHOWN: {}]", missing.join(", ")));
     }
     text
+}
+
+/// `text` as shown to the owner on a terminal: every character
+/// [`needs_escape`] names, and tab, CR and LF, written as an escape.
+///
+/// Why: #13006 — every owner-facing print of a proposal key or task uses the
+/// prompt's escaping, so no print can hide or reorder text on the terminal.
+/// What: display only; callers keep the raw bytes for sealing, dispatch,
+/// storage and comparison.
+/// Test: `super::tests::approval_tests::a_replayed_notice_escapes_a_bidi_key`,
+/// `super::tests::approval_tests::the_review_escapes_control_characters_in_the_task`.
+pub fn shown(text: &str) -> String {
+    text.chars().map(visible).collect()
 }
 
 /// `c` as shown: itself, or an escape when [`needs_escape`] names it.
@@ -222,7 +259,7 @@ fn visible(c: char) -> String {
 /// interlinear annotation controls, and every [`is_default_ignorable`]
 /// character (bidirectional controls, zero-width characters, tags and the
 /// rest that render as nothing).
-fn needs_escape(c: char) -> bool {
+pub(crate) fn needs_escape(c: char) -> bool {
     // #13004: anything that renders as nothing would hide text from the owner.
     c.is_control()
         || matches!(c, '\u{2028}'..='\u{2029}' | '\u{FFF9}'..='\u{FFFB}')
@@ -371,6 +408,26 @@ mod keychain {
             .set_secret(bytes)
             .map_err(|e| GateError::Key(e.to_string()))
     }
+
+    // #13006: Security.framework is already linked through keyring's
+    // apple-native backend; this declares the one call it does not expose.
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        fn SecKeychainSetUserInteractionAllowed(state: u8) -> i32;
+    }
+
+    /// [`get`] with Keychain user interaction off for this process, so a
+    /// read that needs a dialog fails (`errSecInteractionNotAllowed`).
+    pub(super) fn get_without_prompt() -> Result<Option<ProofKey>, GateError> {
+        // SAFETY: takes one `Boolean` by value and touches no caller memory.
+        let rc = unsafe { SecKeychainSetUserInteractionAllowed(0) };
+        if rc != 0 {
+            return Err(GateError::Key(format!(
+                "Keychain interaction could not be turned off (OSStatus {rc})"
+            )));
+        }
+        get()
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -385,5 +442,9 @@ mod keychain {
 
     pub(super) fn set(_: &[u8]) -> Result<(), GateError> {
         Err(GateError::Key(NONE.into()))
+    }
+
+    pub(super) fn get_without_prompt() -> Result<Option<ProofKey>, GateError> {
+        get()
     }
 }

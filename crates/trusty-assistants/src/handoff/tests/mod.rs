@@ -17,6 +17,10 @@ mod flow_tests;
 mod ledger_tests;
 // #13004: the approval proof and the presence gate.
 mod proof_tests;
+// #13006: proof v2 — the binding, the transport and the published vectors.
+mod proof_v2_tests;
+// #13006: `ta handoff verify` and its nonce store.
+mod verify_cmd_tests;
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
@@ -276,16 +280,23 @@ impl TcClient for FakeTc {
 }
 
 /// An Architect that answers `arch-<n>`, or a queued failure; it records
-/// every `(sender, text)` it was sent, failed or not.
+/// every `(sender, text)` it was sent, failed or not, and (#13006) the
+/// `proof` argument of each send in the same order.
 #[derive(Default)]
 pub(super) struct FakeArchitect {
     pub seen: Mutex<Vec<(String, String)>>,
+    pub proofs: Mutex<Vec<Option<String>>>,
     pub fail: Mutex<VecDeque<CallError>>,
 }
 
 impl FakeArchitect {
     pub fn seen(&self) -> Vec<(String, String)> {
         self.seen.lock().expect("seen").clone()
+    }
+
+    /// The `proof` argument of every send, in order.
+    pub fn proofs(&self) -> Vec<Option<String>> {
+        self.proofs.lock().expect("proofs").clone()
     }
 
     pub fn fail_next(&self, e: CallError) {
@@ -295,10 +306,19 @@ impl FakeArchitect {
 
 #[async_trait]
 impl ArchitectClient for FakeArchitect {
-    async fn send(&self, sender: &str, text: &str) -> Result<String, CallError> {
+    async fn send(
+        &self,
+        sender: &str,
+        text: &str,
+        proof: Option<&str>,
+    ) -> Result<String, CallError> {
         let n = {
             let mut seen = self.seen.lock().expect("seen");
             seen.push((sender.to_string(), text.to_string()));
+            self.proofs
+                .lock()
+                .expect("proofs")
+                .push(proof.map(str::to_string));
             seen.len()
         };
         match self.fail.lock().expect("fail").pop_front() {

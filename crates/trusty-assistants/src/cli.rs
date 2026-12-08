@@ -81,6 +81,12 @@ const USAGE: &str = concat!(
 /// `failed_and_unreadable_items_are_named_and_the_run_exits_3`,
 /// `an_invalid_rule_exits_2_with_a_message`.
 pub fn run_to_completion() -> Result<()> {
+    // #13006: `ta handoff verify` needs no runtime; its exit code and one
+    // stdout line are its whole answer, so nothing else may print first.
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if is_handoff_verify(&argv) {
+        std::process::exit(crate::handoff::verify_cmd::run_stdio());
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -111,6 +117,13 @@ pub fn run_to_completion() -> Result<()> {
         std::process::exit(i32::from(crate::plan::EXIT_REFUSED));
     }
     result
+}
+
+/// Whether `argv` is exactly `<bin> handoff verify` (#13006); any further
+/// word leaves it to `ta handoff`, so an instance named `verify` still works.
+/// Test: `cli::tests::only_bare_handoff_verify_is_the_verify_command`.
+fn is_handoff_verify(argv: &[std::ffi::OsString]) -> bool {
+    matches!(argv, [_, verb, sub] if verb == "handoff" && sub == "verify")
 }
 
 /// What the binary does for one argv.
@@ -209,8 +222,9 @@ pub async fn run() -> Result<()> {
             };
             Ok(crate::ask::daemon::run_daemon(id).await?)
         }
-        Command::Handoff => run_handoff(&args[2..]).await,
-        Command::Approve => run_approve(&args[2..]).await,
+        // #13006: approve and handoff errors can hold a key; escape them for display.
+        Command::Handoff => crate::handoff::shown_result(run_handoff(&args[2..]).await),
+        Command::Approve => crate::handoff::shown_result(run_approve(&args[2..]).await),
         Command::List => run_list(),
         Command::Tui => Ok(crate::tui::run(&args[2..]).await?),
         Command::Okg => crate::okg_ingest_cli::run(&args[1..]).await,
@@ -332,7 +346,8 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
         architect: &architect,
     };
     let report = handoff(&home, &args, clients).await?;
-    println!("{}", serde_json::to_string(&report)?);
+    // #13006: escape invisible characters in the key with JSON escapes.
+    println!("{}", crate::handoff::report_json(&report)?);
     Ok(())
 }
 
@@ -358,7 +373,7 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
 /// `verbs_route`.
 async fn run_approve(rest: &[String]) -> Result<()> {
     use crate::handoff::approval_gate::{KeychainKeys, PresenceGate, process_owner};
-    use crate::handoff::approvals::{ApproveStep, approve_step};
+    use crate::handoff::approvals::{ApproveStep, approve_step, replayed_notice};
     use crate::handoff::architect::ARCHITECT_MCP_PROGRAM;
     use crate::handoff::proof::UrandomNonces;
     use crate::handoff::{Clients, StdioArchitect, StdioTm, UdsTc};
@@ -394,9 +409,11 @@ async fn run_approve(rest: &[String]) -> Result<()> {
         ApproveStep::Review(text) => print!("{text}"),
         ApproveStep::Dispatched(report) => {
             if report.replayed {
-                eprintln!("key `{key}` was already sent; nothing new was sent");
+                // #13006: the key is escaped before it reaches the terminal.
+                eprintln!("{}", replayed_notice(key));
             }
-            println!("{}", serde_json::to_string(&report)?);
+            // #13006: escape invisible characters in the key with JSON escapes.
+            println!("{}", crate::handoff::report_json(&report)?);
         }
     }
     Ok(())
@@ -559,6 +576,19 @@ mod tests {
 
     /// Why: each kept verb reaches its own handler.
     /// Test: itself.
+    #[test]
+    fn only_bare_handoff_verify_is_the_verify_command() {
+        let os = |words: &[&str]| -> Vec<std::ffi::OsString> {
+            words.iter().map(std::ffi::OsString::from).collect()
+        };
+        assert!(super::is_handoff_verify(&os(&["ta", "handoff", "verify"])));
+        assert!(!super::is_handoff_verify(&os(&[
+            "ta", "handoff", "verify", "--to", "tm", "x"
+        ])));
+        assert!(!super::is_handoff_verify(&os(&["ta", "handoff", "izzie"])));
+        assert!(!super::is_handoff_verify(&os(&["ta", "approve", "verify"])));
+    }
+
     #[test]
     fn verbs_route() {
         assert_eq!(classify(&argv(&[])), Command::Help);
