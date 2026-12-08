@@ -25,8 +25,8 @@
 //! #12921: `own_calendar` and `own_tasks` are registered only when the home's
 //! `[grants]` table grants them ([`WriteGrants`]); the default is neither.
 //! #12945: the read-only [`AboutMe`] is registered last, inside the gate.
-//! #12453 M24: an event or unknown-origin turn keeps only the reads
-//! ([`scope_for`], [`reads_only`]).
+//! #12453 M24: an event or unknown-origin turn, and any turn in an `event`
+//! thread, keeps only the reads ([`scope_for_turn`], [`reads_only`]).
 //! Test: `super::tests::tools_tests` — the whole module.
 
 use std::sync::Arc;
@@ -48,6 +48,7 @@ use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 use super::service_directory::ServiceDirectory;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use super::tasks::{TASKS_TOOL_NAME, register_tasks};
+use super::threads::Origin;
 use super::web_search::WebSearchTool;
 use super::write_grants::WriteGrants;
 use crate::assistants::AssistantHome;
@@ -331,8 +332,8 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> 
 /// [`AboutMe`] is built from `turn` and the finished registry, then
 /// registered last; no tool is registered after this returns. #12453:
 /// `service_directory` is registered just before it, over the same registry.
-/// #12453 M24: before both, [`scope_for`] `turn.origin` may cut the registry
-/// to [`reads_only`].
+/// #12453 M24: before both, [`scope_for_turn`] over `turn.origin` and
+/// `turn.thread_origin` may cut the registry to [`reads_only`].
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
 /// `super::tests::event_turn_tools_tests::an_unknown_origin_gets_the_read_only_set`,
 /// `super::tests::service_directory_tests::the_tool_is_registered_through_the_gate`,
@@ -366,6 +367,7 @@ pub fn build_registry_bound(
     // #12453 M10: proposes only; `ta approve` dispatches.
     registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
+    // #12453 F2: unlisted in the class table, so `reads_only` cuts it.
     registry.register(Arc::new(WebSearchTool::live()));
     // See #12453: the conflict read; `workspace_edit` stays held.
     register_conflicts(&mut registry, home);
@@ -386,7 +388,8 @@ pub fn build_registry_bound(
     )));
     super::skills::register_skills(&mut registry, home); // #12981: this home's own skills.
     // #12453 M24: before the two listings, so each lists only what stays.
-    let mut registry = match scope_for(turn.origin) {
+    // #12453 F3: an `event` thread is read-only whatever the request origin.
+    let mut registry = match scope_for_turn(turn.origin, turn.thread_origin) {
         ToolScope::Full => registry,
         ToolScope::ReadOnly => reads_only(&registry),
     };
@@ -434,6 +437,24 @@ pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
         Some(AskOrigin::Plan) => ToolScope::Full,
         Some(AskOrigin::Event) => ToolScope::ReadOnly,
         Some(AskOrigin::Unknown) => ToolScope::ReadOnly,
+    }
+}
+
+/// The [`ToolScope`] for a turn from `origin` in a thread from `thread`.
+///
+/// Why: #12453 F3 — the thread origin is its own wire field, so a request in
+/// an `event` thread could name `cli`, or no origin, and get the full set.
+/// What: an [`Origin::Event`] thread is [`ToolScope::ReadOnly`]; every other
+/// thread, and no thread, defers to [`scope_for`]. One named arm per
+/// [`Origin`] variant, no wildcard, so a new variant fails to compile.
+/// Test: `super::tests::event_turn_tools_tests::an_event_thread_is_read_only_whatever_the_origin`,
+/// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_keeps_todays_registry`.
+pub(crate) fn scope_for_turn(origin: Option<AskOrigin>, thread: Option<Origin>) -> ToolScope {
+    match thread {
+        Some(Origin::Event) => ToolScope::ReadOnly,
+        Some(Origin::Owner | Origin::Branch | Origin::Task | Origin::Architect) | None => {
+            scope_for(origin)
+        }
     }
 }
 

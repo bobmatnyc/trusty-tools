@@ -11,9 +11,9 @@
 
 use super::about_me::is_read_class;
 use super::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
-use super::tools::{ToolScope, scope_for};
+use super::tools::{ToolScope, scope_for_turn};
 use super::{
-    ABOUT_ME_TOOL_NAME, AskOrigin, OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME,
+    ABOUT_ME_TOOL_NAME, AskOrigin, OKG_SEARCH_TOOL_NAME, Origin, PROPOSE_HANDOFF_TOOL_NAME,
     SAVE_MARKDOWN_TOOL_NAME, SEND_EMAIL_TOOL_NAME, WEB_SEARCH_TOOL_NAME, save_markdown, skills,
 };
 use crate::assistants::{AssistantHome, own_index_id};
@@ -55,13 +55,31 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
 /// Test: `super::tests::event_turn_tools_tests::an_event_turn_prompt_names_only_registered_tools`,
 /// `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`.
 pub fn turn_prompt(home: &AssistantHome, instructions: &str, origin: Option<AskOrigin>) -> String {
-    let scope = scope_for(origin);
+    turn_prompt_in(home, instructions, origin, None)
+}
+
+/// The system prompt of a turn from `origin` in a thread from `thread`.
+///
+/// Why: #12453 F3 — a turn in an `event` thread runs with the read-only
+/// registry whatever its request origin, so its prompt must match.
+/// What: [`turn_prompt`]'s text under [`scope_for_turn`]; `thread: None` is
+/// [`turn_prompt`] exactly.
+/// Test: `super::tests::event_turn_tools_tests::an_event_thread_is_read_only_whatever_the_origin`,
+/// `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`.
+pub fn turn_prompt_in(
+    home: &AssistantHome,
+    instructions: &str,
+    origin: Option<AskOrigin>,
+    thread: Option<Origin>,
+) -> String {
+    // #12453 F3: the same scope `build_registry_bound` cuts the registry by.
+    let scope = scope_for_turn(origin, thread);
     prompt_offering(home, instructions, |name| offered(scope, name))
 }
 
 /// Whether a turn under `scope` holds the tool `name`.
 ///
-/// What: the cut `build_registry_bound` makes, from the same [`scope_for`]
+/// What: the cut `build_registry_bound` makes, from the same [`scope_for_turn`]
 /// scope and [`is_read_class`] class, so a tool classed as a non-read later
 /// drops out of the read-only prompt with no edit here.
 /// Test: `super::tests::event_turn_tools_tests::an_event_turn_prompt_names_only_registered_tools`.

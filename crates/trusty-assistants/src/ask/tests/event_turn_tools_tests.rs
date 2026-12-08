@@ -7,7 +7,9 @@
 //! MCP server runs and no account is bound; the registry is built over an
 //! empty tool set. The system prompt follows the registry: an event turn's
 //! prompt names only the tools it can call, and every other origin's prompt
-//! is pinned to the text built at 2fa2f34224.
+//! is pinned to the text built at 2fa2f34224. Fix round (F1-F3): the cut
+//! denies a tool the class table does not name, drops `web_search`, and
+//! applies to every turn in an `event` thread whatever its request origin.
 //! Test: this module IS the test surface.
 
 use std::sync::Arc;
@@ -22,12 +24,14 @@ use crate::ask::about_me::{AboutTurn, is_read_class};
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
+use crate::ask::skills::catalog::{TRAIN_ALERTS_TOOL, TRAIN_SCHEDULE_TOOL};
+use crate::ask::skills::{INSTRUCTIONS_FILE, MANIFEST_FILE, SKILLS_DIR};
 use crate::ask::tasks::TASKS_TOOL_NAME;
-use crate::ask::tools::{ToolScope, build_registry_bound, reads_only, scope_for};
+use crate::ask::tools::{ToolScope, build_registry_bound, reads_only, scope_for, scope_for_turn};
 use crate::ask::{
     ABOUT_ME_TOOL_NAME, AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, Origin,
     PROPOSE_HANDOFF_TOOL_NAME, SAVE_MARKDOWN_TOOL_NAME, SEND_EMAIL_TOOL_NAME, ThreadRef,
-    WEB_SEARCH_TOOL_NAME, system_prompt, turn_prompt,
+    WEB_SEARCH_TOOL_NAME, system_prompt, turn_prompt, turn_prompt_in,
 };
 use crate::assistants::AssistantHome;
 
@@ -56,12 +60,12 @@ const NEVER_ON_EVENT: &[&str] = &[
 ];
 
 /// The read tools a granted `Cli` registry holds over an empty tool set.
+/// #12453 F2: `web_search` is not one; its query text leaves the machine.
 const READS: &[&str] = &[
     ABOUT_ME_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
-    WEB_SEARCH_TOOL_NAME,
 ];
 
 /// `names`, owned and sorted.
@@ -241,6 +245,144 @@ async fn the_read_only_set_is_derived_from_the_tool_class() {
     assert_eq!(event, cli_reads);
 }
 
+/// #12453 F1: the cut denies by default. A tool the class table does not name
+/// is absent from the read-only registry; `web_search`, the one tool the
+/// prompt names that the table leaves out, is absent from the event prompt.
+#[tokio::test]
+async fn an_unlisted_tool_is_cut_from_an_event_turn() {
+    const UNLISTED: &str = "a_tool_the_class_table_does_not_name";
+    assert!(!is_read_class(UNLISTED));
+    let mut mixed = ToolRegistry::new();
+    for name in [UNLISTED, OKG_SEARCH_TOOL_NAME] {
+        mixed.register(Arc::new(Named(name)));
+    }
+    assert_eq!(
+        tool_names(&reads_only(&mixed)),
+        vec![OKG_SEARCH_TOOL_NAME.to_string()]
+    );
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let prompt = turn_prompt(&home, "be brief", Some(AskOrigin::Event));
+    assert!(
+        !prompt.contains(&format!("`{WEB_SEARCH_TOOL_NAME}`")),
+        "{prompt}"
+    );
+}
+
+/// Install the repo's Metro-North skill unit into `home`.
+fn install_train_skill(home: &AssistantHome) {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../content/agents/trusty-agents/agents/izzie/skills/metro-north");
+    let dir = home.path().join(SKILLS_DIR).join("metro-north");
+    std::fs::create_dir_all(&dir).expect("skill dir");
+    for file in [MANIFEST_FILE, INSTRUCTIONS_FILE] {
+        std::fs::copy(repo.join(file), dir.join(file)).expect("copy skill file");
+    }
+}
+
+/// #12453 F1: the deny default keeps every read the table names: allowlisted
+/// MCP reads, and a real skill's tools on a production event registry.
+#[tokio::test]
+async fn listed_mcp_and_skill_reads_survive_an_event_turn() {
+    let mut mixed = ToolRegistry::new();
+    for name in [
+        "mcp__trusty-search__search",
+        "mcp__gworkspace__search_gmail_messages",
+        SEND_EMAIL_TOOL_NAME,
+    ] {
+        mixed.register(Arc::new(Named(name)));
+    }
+    assert_eq!(
+        tool_names(&reads_only(&mixed)),
+        vec![
+            "mcp__gworkspace__search_gmail_messages".to_string(),
+            "mcp__trusty-search__search".to_string(),
+        ]
+    );
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    install_train_skill(&home);
+    let turn = AboutTurn {
+        origin: Some(AskOrigin::Event),
+        ..AboutTurn::default()
+    };
+    let registry = build_registry_bound(
+        &home,
+        &McpToolSet::default(),
+        unbound(),
+        turn,
+        "ta-ask:test",
+    )
+    .registry;
+    let names = tool_names(&registry);
+    for tool in [TRAIN_ALERTS_TOOL, TRAIN_SCHEDULE_TOOL] {
+        assert!(names.iter().any(|n| n == tool), "{tool}: {names:?}");
+    }
+    assert!(!names.iter().any(|n| n == SEND_EMAIL_TOOL_NAME), "{names:?}");
+}
+
+/// #12453 F2: `web_search` is not registered on an event or unknown-origin
+/// turn and not named in its prompt; a `Cli` turn keeps it in both.
+#[tokio::test]
+async fn web_search_is_not_offered_on_a_read_only_turn() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let named = format!("`{WEB_SEARCH_TOOL_NAME}`");
+    for origin in [AskOrigin::Event, AskOrigin::Unknown] {
+        let names = names_for(Some(origin), true);
+        assert!(
+            !names.iter().any(|n| n == WEB_SEARCH_TOOL_NAME),
+            "{origin:?}: {names:?}"
+        );
+        let prompt = turn_prompt(&home, "be brief", Some(origin));
+        assert!(!prompt.contains(&named), "{origin:?}: {prompt}");
+    }
+    let cli = names_for(Some(AskOrigin::Cli), true);
+    assert!(cli.iter().any(|n| n == WEB_SEARCH_TOOL_NAME), "{cli:?}");
+    let prompt = turn_prompt(&home, "be brief", Some(AskOrigin::Cli));
+    assert!(prompt.contains(&named), "{prompt}");
+}
+
+/// #12453 F3: a turn in an `event` thread is read-only whatever its request
+/// origin, `None` included: the registry sent to the model and the system
+/// prompt both. Outside a thread the same origins keep their scope.
+#[tokio::test]
+async fn an_event_thread_is_read_only_whatever_the_origin() {
+    let origins = [
+        Some(AskOrigin::Cli),
+        Some(AskOrigin::Mcp),
+        Some(AskOrigin::Plan),
+        Some(AskOrigin::Event),
+        Some(AskOrigin::Unknown),
+        None,
+    ];
+    for origin in origins {
+        assert_eq!(
+            scope_for_turn(origin, Some(Origin::Event)),
+            ToolScope::ReadOnly,
+            "{origin:?}"
+        );
+        assert_eq!(
+            scope_for_turn(origin, None),
+            scope_for(origin),
+            "{origin:?}"
+        );
+        let (_tmp, home, prompt, offered) = received(origin, true, true).await;
+        assert_eq!(offered, sorted(READS), "{origin:?}");
+        for tool in NEVER_ON_EVENT.iter().chain(&[WEB_SEARCH_TOOL_NAME]) {
+            assert!(
+                !prompt.contains(&format!("`{tool}`")),
+                "{origin:?} names {tool}: {prompt}"
+            );
+        }
+        assert!(prompt.contains("Your tools are read-only: "), "{prompt}");
+        let instructions = home.read_instructions().expect("instructions");
+        let event_prompt = turn_prompt_in(&home, &instructions, origin, Some(Origin::Event));
+        assert!(prompt.starts_with(&event_prompt), "{origin:?}: {prompt}");
+    }
+}
+
 /// What the model receives for one ask from `origin` in a fresh home, granted
 /// or not: in an event thread when `thread`, else a plain ask. Returns the
 /// temp root, the home, the full system prompt and the sorted tool names.
@@ -310,7 +452,6 @@ async fn an_event_turn_prompt_names_only_registered_tools() {
             OKG_SEARCH_TOOL_NAME,
             ABOUT_ME_TOOL_NAME,
             SERVICE_DIRECTORY_TOOL_NAME,
-            WEB_SEARCH_TOOL_NAME,
         ] {
             let named = format!("`{tool}`");
             assert!(
