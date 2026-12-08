@@ -23,7 +23,8 @@
 //! the command sets `TMPDIR`, its value is `$TMPDIR/<file>`, judged the same
 //! way. A `mktemp` the command defines as a function or alias is unreadable.
 //! A destination with a literal directory before the expansion keeps the
-//! #12419 judgment.
+//! #12419 judgment. #13016: a bare `$NAME` resolves only when its whole name
+//! does and every assigned shorter name does; `$C_` is not lifted by `C`.
 //! Test: `pm_guard_assigned_dest_tests.rs`
 //! (`an_unreadable_command_substitution_destination_is_refused_12322`,
 //! `an_unreadable_parameter_expansion_destination_is_refused_12322`,
@@ -35,7 +36,8 @@
 //! `an_unparseable_mktemp_or_destination_is_refused_12322`,
 //! `a_mktemp_function_or_alias_destination_is_refused_12322`,
 //! `a_mktemp_in_a_command_set_tmpdir_is_judged_there_12322`,
-//! `a_wrapped_or_composite_mktemp_destination_records_its_verdict_12322`).
+//! `a_wrapped_or_composite_mktemp_destination_records_its_verdict_12322`,
+//! `a_recorded_prefix_does_not_lift_a_longer_name_13016`).
 
 use super::{AnchorWrite, Assigned, MAX_DEPTH, is_shell_name, literal_value};
 use crate::commands::pm_guard_bash::continuation::joins_at;
@@ -66,6 +68,8 @@ enum Unresolved {
     MixedTemp,
     TooDeep,
     Shadowed,
+    /// #13016: unassigned, though a shorter name it starts with is assigned.
+    Unbraced,
 }
 
 impl Unresolved {
@@ -82,6 +86,10 @@ impl Unresolved {
             Self::Shadowed => {
                 "is assigned from `mktemp`, which the command redefines (a function, an alias \
                  or a `PATH` change)"
+            }
+            Self::Unbraced => {
+                "is not assigned in this command; to end a shorter name before more letters, \
+                 brace it (`\"${S}_bak\"`, not `\"$S\"_bak`)"
             }
         }
     }
@@ -273,8 +281,12 @@ impl Assigned {
             .map(|len| &after[..len])
             .filter(|name| self.kinds.contains_key(*name))
             .collect();
-        if known.is_empty() {
-            return self.unresolved_name(&after[..run], &format!("${}", &after[..run]), depth);
+        // #13016: the whole name must resolve too; a recorded prefix no longer
+        // lifts it. Every prefix is then checked as before.
+        let full = &after[..run];
+        if let Some((token, why)) = self.unresolved_name(full, &format!("${full}"), depth) {
+            let unbraced = why == Unresolved::Unassigned && !known.is_empty();
+            return Some((token, if unbraced { Unresolved::Unbraced } else { why }));
         }
         known
             .iter()
