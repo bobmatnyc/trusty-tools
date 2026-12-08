@@ -8,7 +8,11 @@
 //! [`recent_real`] (the 24 h count; an error when unreadable). Both open the
 //! database read-only through the system `sqlite3` (the crate links no
 //! SQLite, #9171 A1). The writer, `record`, is `commit_hooks::tasks_db`.
-//! Test: `tests/tasks_track_parity.rs` (`track_events_reads_match_python`).
+//! The task-progress readers [`task_events`] and [`max_eid`] and the kinds
+//! [`LEDGER`] and [`OWNER`] are as at freeze `2b2096bf06`; the writers
+//! `record_ledger` and `record_owner` have no Rust caller and are not ported.
+//! Test: `tests/tasks_track_parity.rs` (`track_events_reads_match_python`,
+//! `track_events_task_progress_readers_match_python`).
 // #12292: W3d1 tasks part 1.
 
 use std::collections::BTreeMap;
@@ -83,4 +87,70 @@ pub fn recent_real(db: &Path, now: f64) -> Result<i64, String> {
         .and_then(|r| r.first())
         .and_then(|n| n.trim().parse::<i64>().ok())
         .ok_or_else(|| "sqlite3 returned no count".to_owned())
+}
+
+// #12294: the task-progress event kinds and readers of track_events.py at 2b2096bf06.
+/// `LEDGER`: an `ilio apply` wrote the task's ledger row (src `ilio`).
+pub const LEDGER: &str = "ledger";
+/// `OWNER`: the owner answered an item that names the task (src `owner`).
+pub const OWNER: &str = "owner";
+
+/// One `task_events` row: `(eid, ts, kind, ref, msg_id)`.
+pub type TaskEvent = (i64, f64, String, String, String);
+
+/// `bare(task)`: a task id without its `@MMDD` stamp.
+pub fn bare(task: &str) -> &str {
+    task.split('@').next().unwrap_or_default()
+}
+
+/// Why: `task_progress.py` exits on an unchanged cursor before it reads
+/// events; the newest event id is that cursor's first part.
+/// What: `max_eid(db)`, the newest `eid`; 0 for a missing database, a
+/// missing table or an empty one.
+/// Test: `track_events_task_progress_readers_match_python`.
+pub fn max_eid(db: &Path) -> i64 {
+    if !db.exists() {
+        return 0;
+    }
+    query(db, "SELECT coalesce(max(eid), 0) FROM events;")
+        .ok()
+        .and_then(|rows| rows.first().and_then(|r| r.first()).cloned())
+        .and_then(|n| n.trim().parse::<i64>().ok())
+        .unwrap_or(0)
+}
+
+/// Why: progress counts a task's own recorded events, never a parent's.
+/// What: `task_events(db, tasks)`, `{bare id: rows oldest first}` for rows
+/// whose task is the id or the id stamped `@MMDD`; every asked id has an
+/// entry. A missing database leaves every list empty; a failed read keeps
+/// the ids read before it, as the script's `except sqlite3.Error: pass`.
+/// Test: `track_events_task_progress_readers_match_python`.
+pub fn task_events(db: &Path, tasks: &[String]) -> BTreeMap<String, Vec<TaskEvent>> {
+    let mut out: BTreeMap<String, Vec<TaskEvent>> =
+        tasks.iter().map(|t| (t.clone(), Vec::new())).collect();
+    if !db.exists() {
+        return out;
+    }
+    for t in tasks {
+        let sql = format!(
+            "SELECT eid, quote(ts), kind, ref, msg_id FROM events WHERE task = {} OR task LIKE {} ORDER BY ts, eid;",
+            crate::commit_hooks::tasks_db::lit(t),
+            crate::commit_hooks::tasks_db::lit(&format!("{t}@%"))
+        );
+        let Ok(rows) = query(db, &sql) else {
+            break;
+        };
+        let mut list = Vec::with_capacity(rows.len());
+        for row in rows {
+            let [eid, ts, kind, rf, msg_id] = row.as_slice() else {
+                continue;
+            };
+            let (Ok(eid), Ok(ts)) = (eid.parse::<i64>(), ts.parse::<f64>()) else {
+                continue;
+            };
+            list.push((eid, ts, kind.clone(), rf.clone(), msg_id.clone()));
+        }
+        out.insert(t.clone(), list);
+    }
+    out
 }
