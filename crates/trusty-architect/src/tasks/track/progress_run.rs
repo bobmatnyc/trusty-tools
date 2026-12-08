@@ -2,7 +2,7 @@
 //! the live IL tasks.
 //!
 //! Why: a task's figure must come from its own recorded evidence, the same
-//! way every time (ar-Ta5@1122), and the poller runs the pass every minute.
+//! way every time (#12294), and the poller runs the pass every minute.
 //! What: [`run`] (Python lines 195-229) and [`report`], the lines the
 //! script's `main` prints (lines 254-260). The ledger is the trial ledger
 //! `<shadow>/il` and the state `<shadow>/task-progress.json`, so nothing

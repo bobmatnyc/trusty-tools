@@ -183,7 +183,7 @@ pub fn load_ticks(root: &Path, il_id: &str) -> Result<Ticks, ProgressRunError> {
     Ok(out)
 }
 
-/// Why: an estimate never replaces what the PM reported (ar-Ta5@1122).
+/// Why: an estimate never replaces what the PM reported (#12294).
 /// What: Python `pm_figures` (lines 150-165): `{il id: progress}` of the open
 /// or running dashboard items whose `progress` is an object. `{}` when the
 /// items directory is absent; unreadable items are skipped.

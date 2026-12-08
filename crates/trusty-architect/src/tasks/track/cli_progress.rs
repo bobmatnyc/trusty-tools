@@ -50,7 +50,9 @@ const OPTS: [Opt; 5] = [
 ];
 
 const USAGE: &str = "usage: task_progress.py [-h] [--dry-run] [--no-sync] [--task TASK]\n                        [--override-pm]\n";
-const HELP_TEXT: &str = "\ntask_progress.py: deterministic task progress from a task's own recorded\nevents and its done-when points (ar-T79, rewritten ar-Ta5@1122).\n\noptions:\n  -h, --help     show this help message and exit\n  --dry-run      print every live task's old -> new figure and a summary;\n                 write nothing\n  --no-sync      do not start il_dashboard_sync after a change\n  --task TASK    compute this one task (no cursor) and start the sync for it\n                 alone\n  --override-pm  also move a task whose dashboard figure came from a newer PM\n                 event\n";
+// #12294: the script's description ends with an internal task id tag; the port
+// omits it, and gen_progress_cli.py strips it from the golden it records.
+const HELP_TEXT: &str = "\ntask_progress.py: deterministic task progress from a task's own recorded\nevents and its done-when points.\n\noptions:\n  -h, --help     show this help message and exit\n  --dry-run      print every live task's old -> new figure and a summary;\n                 write nothing\n  --no-sync      do not start il_dashboard_sync after a change\n  --task TASK    compute this one task (no cursor) and start the sync for it\n                 alone\n  --override-pm  also move a task whose dashboard figure came from a newer PM\n                 event\n";
 
 /// Why: the `task-progress` verb, the script's `main`.
 /// What: see the module doc. Exit 2 with argparse's usage error for an

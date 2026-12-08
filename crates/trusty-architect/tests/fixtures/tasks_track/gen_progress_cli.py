@@ -7,12 +7,14 @@ step_progress mtime, `now`) is the one progress_run.json recorded; a case may re
 file or break tasks.db. `run` is wrapped to pass the world's paths and `now`; `start_sync` is replaced by a
 recorder (nothing is spawned). Per run it records main's stdout, stderr (the world dir as <W>), exit code (an
 argparse SystemExit included) and the start_sync argument lists. COLUMNS=80 and prog task_progress.py fix the
-usage text. Every id, ref and note is made up.
+usage text. The recording drops the internal task id tag that ends the --help description (ID_TAG), the port's
+one departure in that text (#12294). Every id, ref and note is made up.
 """
 import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -37,6 +39,8 @@ NOW, MT = G["now"], G["mt"]
 QUIET = json.dumps({"code": "aq", "v": 3, "next": {"T": "06"}, "goals": [], "items": [], "tasks": [
     {"id": "aq-T2d", "status": "done", "title": "aq-T2d", "goal": "aq-G01", "pct": 5, "done_when": "x; y"},
     {"id": "aq-T3e", "status": "open", "title": "aq-T3e", "goal": "aq-G01", "pct": 40}]})
+# #12294: the description's closing `(<id>, rewritten <id>@MMDD)` tag; the recording keeps `points.`
+ID_TAG = re.compile(r" \([a-z][a-z0-9]*-T[0-9A-Za-z]+, rewritten [a-z][a-z0-9]*-T[0-9A-Za-z]+@[0-9]{4}\)")
 
 # name, argv per run, state file text (None: absent), db broken, ledger text (None: the recorded world's)
 CASES = [
@@ -106,7 +110,8 @@ def one(name, runs, state_text, broken, ledger):
             except SystemExit as e:
                 rc = e.code
         tp.run = orig
-        out.append({"argv": argv, "rc": rc, "stdout": so.getvalue(), "stderr": se.getvalue().replace(w, "<W>"),
+        out.append({"argv": argv, "rc": rc, "stdout": ID_TAG.sub("", so.getvalue()),
+                    "stderr": ID_TAG.sub("", se.getvalue().replace(w, "<W>")),
                     "syncs": syncs})
     shutil.rmtree(w)
     return {"name": name, "state_file": state_text, "broken_db": broken, "ledger": ledger, "runs": out}

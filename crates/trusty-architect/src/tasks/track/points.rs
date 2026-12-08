@@ -4,7 +4,7 @@
 //!
 //! Why: the Architect replaced the step rule ([`super::progress`]) with a rule
 //! that counts evidence per done-when point, so a figure no longer counts
-//! output or borrows a parent task's number (ar-Ta5@1122).
+//! output or borrows a parent task's number (#12294).
 //! What: the pure functions [`split_points`], [`point_kind`], [`evidence_ref`],
 //! [`pct_of`] and [`compute`]. The script's `MARKER_RE`, `OWNER_RE` and
 //! `EVIDENCE_RE` are matched by hand over `crate::pystr`'s Python character

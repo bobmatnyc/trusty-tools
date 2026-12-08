@@ -689,7 +689,10 @@ locked past the timeout, no `events` table) `task-progress` fails closed: it
 writes no figure and no cursor, prints one `task_progress: tasks.db
 unreadable: <cause>` line on stderr, exits 1 and starts no sync, `--task`
 included. The script read such a database as "no events" and saved a 0
-cursor. A database that reads and has no events is not an error. Watched repos and gh config directories come from the rig
+cursor. A database that reads and has no events is not an error.
+`task-progress --help` ends its description at `points.`, where the script's
+help text adds an internal task id tag; `gen_progress_cli.py` strips the tag
+from the help it records, so the golden has no id. Watched repos and gh config directories come from the rig
 table; the checkouts root from `local/architect.json` `projects_root`.
 `task-ingest --sweep` and `--backfill` print progress to stderr only: the
 fresh file count at the start, then `task_ingest: sweep N/M files, K rows,
