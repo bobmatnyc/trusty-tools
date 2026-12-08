@@ -352,29 +352,95 @@ async fn a_non_task_answer_is_left_byte_identical() {
     assert_eq!(call_count(&calls), 0, "no engine read");
 }
 
-/// REGRESSION (#12830, natural questions): a question that does not name
-/// `list_tasks` gets no engine read, no engine-added message and no reply
-/// swap, even with the task connector registered.
+/// Natural live-state task questions that name no tool (#12850).
+const NATURAL_QUESTIONS: &[&str] = &[
+    "What is my first open task?",
+    "What is on my task list now?",
+    "Is the task \"Collect saffron tickets\" still open?",
+];
+
+/// REGRESSION (#12850, criterion 1): after the four replayed turns a natural
+/// live-state task question, naming no tool, gets exactly one engine read of
+/// the registered task connector before a model that never calls a tool. The
+/// first request already holds the read as its newest message, and the
+/// answer keeps neither the stale title nor the invented id.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_question_that_does_not_name_the_tool_reads_nothing() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let home = seeded(&tmp);
-    let (toml, calls) = fixture(tmp.path(), false);
-    let reply = "Your first open task is return exhibit badge.";
-    let llm = Arc::new(Scripted::new(vec![text(reply)]));
-    let answer = ready(&home, &llm, &toml)
-        .await
-        .ask("What is my first open task?")
-        .await;
-    assert_eq!(call_count(&calls), 0, "no engine read: {answer:?}");
-    assert_eq!(answer.expect("the ask answers"), reply);
-    let requests = llm.requests();
-    assert_eq!(requests.len(), 1, "one model request");
-    assert!(
-        requests[0].messages.iter().all(|m| m.role != "tool"),
-        "no engine-added tool message"
-    );
+async fn a_natural_live_state_question_triggers_one_engine_read() {
+    for question in NATURAL_QUESTIONS {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = seeded(&tmp);
+        let (toml, calls) = fixture(tmp.path(), false);
+        let llm = Arc::new(Scripted::new(vec![text(&from_history())]));
+        let answer = ready(&home, &llm, &toml).await.ask(question).await;
+        assert_eq!(
+            call_count(&calls),
+            1,
+            "{question:?}: one engine read: {answer:?}"
+        );
+        let answer = answer.expect("the ask answers");
+        assert!(
+            !answer.contains(STALE_TITLE),
+            "{question:?}: stale title: {answer}"
+        );
+        assert!(
+            !answer.contains(INVENTED_ID),
+            "{question:?}: invented id: {answer}"
+        );
+        let requests = llm.requests();
+        assert_eq!(requests.len(), 1, "{question:?}: one model request");
+        let last = requests[0].messages.last().expect("a message");
+        assert_eq!(last.role, "tool", "{question:?}: the read is the newest");
+        let read = last.content.clone().unwrap_or_default();
+        assert!(
+            read.contains(FIXTURE_ID),
+            "{question:?}: the first request holds the read: {read}"
+        );
+    }
+}
+
+/// REGRESSION (#12850, criterion 2): with the task connector registered and
+/// the seed replayed, recap, drafting and write questions get no task read;
+/// the model's answer comes back byte for byte after one request.
+#[cfg(unix)]
+#[tokio::test]
+async fn recap_and_draft_questions_read_no_task_connector() {
+    for (question, reply) in [
+        (
+            "Summarise my emails above.",
+            "You mentioned two emails: one about the badge, one about the card.",
+        ),
+        (
+            "Draft an email to my boss about my open tasks.",
+            "Hi, here is where my open tasks stand: the badge is returned.",
+        ),
+        (
+            "What did I say about my tasks earlier?",
+            "You said the badge was returned and the card was next.",
+        ),
+        (
+            "Add a task to refill the amber spool tomorrow.",
+            "Which task list should it go on?",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = seeded(&tmp);
+        let (toml, calls) = fixture(tmp.path(), false);
+        let llm = Arc::new(Scripted::new(vec![text(reply)]));
+        let answer = ready(&home, &llm, &toml).await.ask(question).await;
+        assert_eq!(call_count(&calls), 0, "{question:?}: no read: {answer:?}");
+        assert_eq!(answer.expect("the ask answers"), reply, "{question:?}");
+        let requests = llm.requests();
+        assert_eq!(requests.len(), 1, "{question:?}: one model request");
+        assert!(
+            requests[0].messages.iter().all(|m| !m
+                .content
+                .as_deref()
+                .unwrap_or_default()
+                .contains(FIXTURE_ID)),
+            "{question:?}: no task read in the request"
+        );
+    }
 }
 
 /// REGRESSION (#12830 review, HIGH 3): an unbacked id is replaced only at its
