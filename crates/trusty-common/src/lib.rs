@@ -753,6 +753,17 @@ pub mod load_average;
 #[cfg(feature = "memory-pressure")]
 pub mod memory_pressure;
 
+/// The local presence check: Touch ID, or the login password (#12975).
+///
+/// Why: moved out of trusty-mpm so every crate that gates an action on a
+/// person at this Mac runs the one check, with its SSH refusal and timeout.
+/// What: [`presence_local::Authenticator`], [`presence_local::PresenceOutcome`]
+/// and [`presence_local::LocalAuthenticator`]; off macOS the authenticator
+/// answers `Unavailable`.
+/// Test: `an_ssh_caller_is_headless`.
+#[cfg(feature = "presence-local")]
+pub mod presence_local;
+
 /// Machine-tier detection + the proportional memory budget (#6820).
 ///
 /// Why: the suite's supported-hardware bar — 24 GB supported, 16 GB minimum,

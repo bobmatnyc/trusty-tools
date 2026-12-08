@@ -12,6 +12,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
+use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
 use crate::ask::okg_search::OkgSearchTool;
 use crate::ask::propose_handoff::ProposeHandoffTool;
 use crate::ask::tools::{
@@ -177,13 +178,18 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
 /// The ask registry's native tools, sorted. See #12453: the conflict tool is
 /// registered; `workspace_edit` is not. #12921: the own calendar and task
 /// tools are not, with no `[grants]` row (`write_grants_tests`). #12832:
-/// `save_markdown` is.
+/// `save_markdown` is. #12974: both invite tools are.
 const ASK_NATIVE_TOOLS: &[&str] = &[
     // #12945: the read-only `about_me`, registered inside the gate.
     ABOUT_ME_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
+    // #12974: the invite read and its approval-gated private copy.
+    COPY_TOOL_NAME,
+    FIND_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
+    // #12832 crit 7: the read of a saved file, offered beside `save_markdown`.
+    "read_saved_markdown",
     SAVE_MARKDOWN_TOOL_NAME,
     SEND_EMAIL_TOOL_NAME,
     // #12453: the read-only `service_directory`, registered inside the gate.
@@ -373,6 +379,35 @@ fn the_system_prompt_says_a_handoff_is_not_doing_the_work() {
     ] {
         assert!(template.contains("not a coder"));
     }
+}
+
+/// Why: #12981 — asked for live train times, an assistant without a train
+/// tool answered from a web search and never said it had no train tool.
+/// What: the composed prompt of a home without skills carries the rule; in a
+/// home holding the Metro-North skill the rule comes before the skill's own
+/// instructions, so the skill is not overruled.
+/// Test: itself.
+#[test]
+fn the_system_prompt_says_when_it_has_no_tool() {
+    const RULE: &str = "When the user asks for something that needs a dedicated tool you do \
+         not have (for example live train times), say plainly 'I have no tool for that' before \
+         offering alternatives. A web search is not a substitute for live data.\n";
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let prompt = crate::ask::system_prompt(&home, "be brief");
+    assert!(prompt.contains(RULE), "{prompt}");
+
+    let unit = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../content/agents/trusty-agents/agents/izzie/skills/metro-north");
+    let dir = home.path().join("skills").join("metro-north");
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in ["skill.toml", "instructions.md"] {
+        std::fs::copy(unit.join(file), dir.join(file)).unwrap();
+    }
+    let prompt = crate::ask::system_prompt(&home, "be brief");
+    let rule = prompt.find(RULE).expect("rule");
+    let skill = prompt.find("Skill `metro-north`").expect("skill section");
+    assert!(rule < skill, "{prompt}");
 }
 
 #[tokio::test]

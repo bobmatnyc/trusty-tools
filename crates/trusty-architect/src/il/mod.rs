@@ -21,7 +21,9 @@ pub mod cli_verbs;
 pub mod digest;
 pub mod error;
 pub mod evidence;
+pub mod fit; // #12294: datg fits over-long free text (2b2096bf06)
 pub mod freshness;
+pub mod guards; // #12298: `datg_guards.py`, unwired
 pub mod ids;
 pub mod ilio;
 pub mod json;
@@ -32,6 +34,7 @@ pub mod notify;
 pub mod ops;
 pub mod ops_remind;
 pub mod ops_update;
+pub mod owner_item; // #12294: owner_item_check.py, the part datg runs
 pub mod park; // #12294: park-archive, park-restore
 pub mod prune;
 pub mod ready; // #12298: `datg_ready.op_ready` in Python's words

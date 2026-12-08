@@ -867,6 +867,11 @@ recorded on 2026-11-28 with `--clock 1795784400` and replayed in
 `tests/replay_dashboard_db.rs` against `examples/replay_port.rs
 dashboard-db`, which runs the port's command line (`dashboard::pydb::run`).
 Every store, queue, ledger and config is synthetic (sample names only).
+`footer-reminders.json` and `footer-reminders-json.json` were re-recorded
+from the freeze `2b2096bf06` scripts (#12294): `il_remind.footer_line` now
+cuts a note with `msg_limits.short` at 120 characters, so the 82-character
+sample note shows whole; only `stdout` changed. Recorded the same way as
+below, with `P/scripts` taken from the `2b2096bf06` scripts directory.
 
 `dashboard-db/driver.py` is copied beside `dashboard-db.py` and the modules
 it imports as `ddb_driver.py`. It points the script's checkout at the
@@ -1200,7 +1205,7 @@ $R replay $D/*.json -- <target>/debug/trusty-architect-statusline-tee
 
 ## task_pulse, task_tag, task_steer, task_reconcile, factory_tasks, work_driver and goal_reconcile (#12471 item e)
 
-The #12293 AC1 replay clause: eighty-five runs of the W3d2 and W3d3 task
+The #12293 AC1 replay clause: eighty-six runs of the W3d2 and W3d3 task
 scripts, replayed in `tests/replay_tasks_w3d.rs` against
 `examples/replay_port/tasks_w3d.rs`, which runs each script's
 `trusty-architect-tasks` verb. `gen_tasks_w3d.py` holds every case and
@@ -1232,6 +1237,13 @@ the port and recorded: `add-long-text` (1300 characters of steering text),
 session), `usage-no-cmd` (the usage wraps as argparse does), and
 `seed-dry-run-no-log` and `signals-dry-run-no-log` (a dry run creates no
 trial log).
+
+#12294 re-recorded `task_steer` against the freeze 2b2096bf06 export: the
+script sends the patch on stdin (`--json -`), so its driver reads it there,
+and a refused update prints `task_steer: steering line not written for
+<ref>: ...`. The driver refuses a trial-log write it cannot make as
+dashboard-db refuses (exit 2, one line); `add-write-refused` records it. The
+other eleven recordings did not change.
 
 Not recorded:
 

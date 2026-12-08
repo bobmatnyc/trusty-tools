@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use trusty_architect::SystemClock;
-use trusty_architect::mcp::{Deps, cli, live_status, random_nonce};
+use trusty_architect::mcp::{Deps, cli, default_verifier, live_status, random_nonce};
 use trusty_architect::writers::find_checkout;
 
 fn main() -> ExitCode {
@@ -53,6 +53,8 @@ fn main() -> ExitCode {
         status,
         clock: &clock,
         nonce: &random_nonce,
+        // #13006: `~/.cargo/bin/ta`, by absolute path.
+        verifier: default_verifier(),
     };
     let mut input = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();

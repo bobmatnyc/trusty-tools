@@ -57,4 +57,9 @@ fn stamp_freshness_reads_the_at_field() {
         check(&check_job("jsonl_event", "x").jobs[0], &l, T0),
         Freshness::Unsupported
     );
+    // #12294: `ids_headroom` needs the unported `id_headroom.verdict`; never fresh here.
+    assert_eq!(
+        check(&check_job("ids_headroom", "").jobs[0], &l, T0),
+        Freshness::Unsupported
+    );
 }

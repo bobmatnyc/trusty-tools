@@ -14,6 +14,9 @@
 //!   appends the call and its result to the transcript after the question.
 //!   A named tool that is not registered, or a read that fails, ends the ask
 //!   with [`unavailable_reply`] or [`failed_reply`] and no model request.
+//!   #12850: a natural live-state task question that names no tool
+//!   ([`super::live_question`], whose doc holds the trigger table) reads
+//!   [`TASK_READ`] the same way when it is registered.
 //! - [`guard_answer`] settles the answer on a turn that read a
 //!   [`LIVE_TOOLS`] connector: after an engine read, an answer holding no
 //!   value the read returned is replaced by [`render_read`]; otherwise each
@@ -21,10 +24,10 @@
 //!   instructions do not contain is replaced at its own span by
 //!   [`UNVERIFIED`], outside fenced code ([`claims`]).
 //!
-//! A question that does not name `list_tasks` (for example "what is my
-//! first open task?") triggers no engine read and no reply swap: the model
-//! answers as it chooses, and its ids and titles are checked only when it
-//! called a connector itself in that turn.
+//! A question that neither names `list_tasks` nor is a live task question
+//! (a recap, a draft, a write, advice) triggers no engine read and no reply
+//! swap: the model answers as it chooses, and its ids and titles are checked
+//! only when it called a connector itself in that turn.
 //!
 //! Evidence is only the live connectors' successful results, the question and
 //! the instructions. Replayed turns, the recall block and `okg_search` results
@@ -63,6 +66,9 @@ pub const LIVE_TOOLS: &[(&str, &str)] = &[
 /// Connector tools (server, tool) the engine reads itself when the question
 /// names one; each must take no required argument. Explicit and narrow.
 pub const ENGINE_READS: &[(&str, &str)] = &[("gworkspace", "list_tasks")];
+
+/// The task connector a natural live-state question reads (#12850).
+pub const TASK_READ: (&str, &str) = ("gworkspace", "list_tasks");
 
 /// The most characters of an engine read [`render_read`] quotes.
 pub const READ_RENDER_CAP: usize = 1500;
@@ -218,10 +224,23 @@ pub fn named_read(question: &str) -> Option<String> {
         .map(|(server, tool)| composed_name(server, tool))
 }
 
+/// The tool `question` makes the engine read, and whether the question
+/// named it: a named [`ENGINE_READS`] tool first, else [`TASK_READ`] for a
+/// natural live task question (#12850).
+/// Test: `super::tests::live_state_unit_tests::natural_task_questions_follow_the_trigger_table`.
+pub fn engine_read_for(question: &str) -> Option<(String, bool)> {
+    if let Some(tool) = named_read(question) {
+        return Some((tool, true));
+    }
+    super::live_question::is_live_task_question(question)
+        .then(|| (composed_name(TASK_READ.0, TASK_READ.1), false))
+}
+
 /// What [`read_named`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Read {
-    /// The question names no engine-read tool; the ask runs as before.
+    /// The question asks for no engine read, or asks naturally for a
+    /// connector that is not usable; the ask runs as before.
     NotNamed,
     /// The named tool is not registered, or takes a required argument.
     Unavailable,
@@ -242,9 +261,12 @@ fn has_required_args(schema: &Value) -> bool {
 ///
 /// Why: #12830 — after replayed turns a model ignored both the tool and a
 /// corrective turn naming it; a read the engine makes needs no compliance.
-/// What: [`named_read`] picks the tool. Not registered, or with a required
-/// argument: [`Read::Unavailable`]. Otherwise it is dispatched with `{}`
-/// through `registry` (the [`logged`] one, so the call is logged and
+/// What: [`engine_read_for`] picks the tool. Named, but not registered or
+/// with a required argument: [`Read::Unavailable`]. #12850: picked by a
+/// natural question and not usable: [`Read::NotNamed`], so an instance
+/// without the task connector answers as before. Otherwise it is
+/// dispatched with `{}` through `registry` (the [`logged`] one, so the call
+/// is logged and
 /// recorded), `ask: engine read tool=<name> result=ok|error|timeout` is
 /// logged, and on success an assistant tool call plus its result are
 /// appended to `transcript` after the question. #12830 review: the read runs
@@ -253,19 +275,24 @@ fn has_required_args(schema: &Value) -> bool {
 /// Test: `super::tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
 /// `super::tests::live_state_tests::a_hung_engine_read_is_bounded_by_the_ask_timeout`,
 /// `super::tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`,
-/// `super::tests::live_state_tests::a_question_that_does_not_name_the_tool_reads_nothing`.
+/// `super::tests::live_state_tests::a_natural_live_state_question_triggers_one_engine_read`,
+/// `super::tests::live_state_tests::recap_and_draft_questions_read_no_task_connector`.
 pub async fn read_named(
     question: &str,
     registry: &ToolRegistry,
     transcript: &mut Transcript,
     bound: std::time::Duration,
 ) -> Read {
-    let Some(tool) = named_read(question) else {
+    let Some((tool, named)) = engine_read_for(question) else {
         return Read::NotNamed;
     };
     let usable = registry
         .schema_for(&tool)
         .is_some_and(|s| !has_required_args(&s));
+    // #12850: a natural question never ends the ask for a missing connector.
+    if !usable && !named {
+        return Read::NotNamed;
+    }
     if !usable {
         tracing::info!(tool = %tool, "ask: engine read tool not available");
         return Read::Unavailable;

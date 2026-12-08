@@ -28,12 +28,18 @@ use super::config::{
     AskKind, AskLimits, DEFAULT_MAX_REPLAY_CHARS, DEFAULT_MAX_REPLAY_TURNS, DEFAULT_MAX_TURNS,
     DEFAULT_TIMEOUT_SECS,
 };
+use super::conflicts::CONFLICTS_TOOL_NAME;
 use super::gw_scope::SharedBinding;
+use super::invite::COPY_TOOL_NAME;
 use super::mail::SEND_EMAIL_TOOL_NAME;
+use super::okg_search::OKG_SEARCH_TOOL_NAME;
 use super::owner_turns::{AskOrigin, AskTurn};
 use super::propose_handoff::PROPOSE_HANDOFF_TOOL_NAME;
+use super::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
+use super::skills::catalog::NATIVE_TOOLS;
 use super::tasks::TASKS_TOOL_NAME;
-use super::tools::{AskTools, build_registry_bound};
+use super::threads::Origin;
+use super::tools::{AskTools, build_registry_bound, is_read_only};
 use crate::agents::FALLBACK_MODEL;
 use crate::assistants::AssistantHome;
 use crate::build_info;
@@ -96,7 +102,8 @@ impl ClientSurface {
 /// What the engine knows of one ask, handed to the registry builder.
 ///
 /// What: the resolved [`AskLimits`] (model included), the [`AskKind`], the
-/// request's [`AskOrigin`] and its [`ClientSurface`]. [`Default`] is a plain
+/// request's [`AskOrigin`], its [`ClientSurface`] and the [`Origin`] of the
+/// thread it runs in (#12453 F3). [`Default`] is a plain
 /// ask with the crate defaults and no origin or surface, for callers outside
 /// an ask.
 /// Test: `super::tests::about_me_tests::about_me_is_registered_and_lists_the_registry`.
@@ -110,6 +117,9 @@ pub struct AboutTurn {
     pub origin: Option<AskOrigin>,
     /// The client-reported surface; display only.
     pub client_surface: Option<ClientSurface>,
+    /// The origin of the thread the ask runs in; `None` for a plain ask.
+    // #12453 F3: an `event` thread cuts the registry whatever `origin` says.
+    pub thread_origin: Option<Origin>,
 }
 
 impl Default for AboutTurn {
@@ -126,6 +136,7 @@ impl Default for AboutTurn {
             kind: AskKind::Ask,
             origin: None,
             client_surface: None,
+            thread_origin: None,
         }
     }
 }
@@ -435,14 +446,51 @@ fn over_cap_body() -> String {
     .to_string()
 }
 
-/// A tool's class: what a call can change.
-fn class_of(name: &str) -> &'static str {
+/// The class table: what a call to `name` can change; `None` when the table
+/// does not name the tool.
+///
+/// Why: #12453 M24 F1 — the read-only cut must fail closed, so a read is a
+/// tool this table names, never a tool it forgets.
+/// What: the native non-reads, then the reads by name: the native reads, the
+/// allowlisted MCP reads ([`is_read_only`]) and the skill catalog's native
+/// tools ([`NATIVE_TOOLS`]). `web_search` is deliberately not named: its query
+/// text leaves the machine (#12453 F2, ruling (a)).
+/// Test: `super::tests::event_turn_tools_tests::an_unlisted_tool_is_cut_from_an_event_turn`,
+/// `super::tests::event_turn_tools_tests::listed_mcp_and_skill_reads_survive_an_event_turn`.
+fn listed_class(name: &str) -> Option<&'static str> {
     match name {
-        PROPOSE_HANDOFF_TOOL_NAME => "proposes",
-        SEND_EMAIL_TOOL_NAME => "sends_after_approval",
-        CALENDAR_TOOL_NAME | TASKS_TOOL_NAME | SAVE_MARKDOWN_TOOL_NAME => "write",
-        _ => "read",
+        PROPOSE_HANDOFF_TOOL_NAME => Some("proposes"),
+        SEND_EMAIL_TOOL_NAME => Some("sends_after_approval"),
+        // #12974: the private invite copy writes only after the owner's yes.
+        COPY_TOOL_NAME => Some("writes_after_approval"),
+        CALENDAR_TOOL_NAME | TASKS_TOOL_NAME | SAVE_MARKDOWN_TOOL_NAME => Some("write"),
+        // #12453 F1: every read is named; the default below is deny.
+        ABOUT_ME_TOOL_NAME
+        | SERVICE_DIRECTORY_TOOL_NAME
+        | OKG_SEARCH_TOOL_NAME
+        | CONFLICTS_TOOL_NAME => Some("read"),
+        _ if is_read_only(name) || NATIVE_TOOLS.contains(&name) => Some("read"),
+        _ => None,
     }
+}
+
+/// A tool's class as `about_me` prints it: an unlisted tool still prints as
+/// `read`, as before #12453 F1; only [`is_read_class`] denies by default.
+fn class_of(name: &str) -> &'static str {
+    // #12453 F1: display unchanged; the deny default lives in `is_read_class`.
+    listed_class(name).unwrap_or("read")
+}
+
+/// Whether the class table names `name` as a read.
+///
+/// Why: #12453 M24 — an event or unknown-origin turn keeps only these, so
+/// the read-only set has one source and a new non-read class drops out of it.
+/// F1: a tool the table does not name is not a read (deny by default).
+/// Test: `super::tests::event_turn_tools_tests::the_read_only_set_is_derived_from_the_tool_class`,
+/// `super::tests::event_turn_tools_tests::an_unlisted_tool_is_cut_from_an_event_turn`.
+pub(crate) fn is_read_class(name: &str) -> bool {
+    // #12453 F1: `None` (unlisted) is not a read.
+    listed_class(name) == Some("read")
 }
 
 /// The provider name for `model`: `local` by prefix, else trusty-code's.
@@ -466,6 +514,8 @@ fn origin_name(origin: Option<AskOrigin>) -> &'static str {
         Some(AskOrigin::Cli) => "cli",
         Some(AskOrigin::Mcp) => "mcp",
         Some(AskOrigin::Plan) => "plan",
+        // #12453: M24 event turns.
+        Some(AskOrigin::Event) => "event",
         Some(AskOrigin::Unknown) => "unknown",
     }
 }
@@ -495,6 +545,8 @@ impl super::AskEngine {
             kind: self.kind,
             origin: self.origin,
             client_surface: self.client_surface,
+            // #12453 F3: the thread's origin scopes the registry too.
+            thread_origin: self.thread.as_ref().map(|t| t.origin),
         };
         // #12832: `save_markdown` writes into this ask's own file store.
         build_registry_bound(&self.home, mcp, binding, turn, &self.file_session())

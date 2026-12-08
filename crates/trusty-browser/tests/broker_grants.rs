@@ -451,3 +451,67 @@ async fn an_unreadable_audit_log_restores_no_grant() {
     fs::set_permissions(&log, fs::Permissions::from_mode(0o600)).expect("chmod back");
     assert_eq!(count, 0, "an unreadable audit log must not restore grants");
 }
+
+/// #12761: an extension reload brings a new browser incarnation, which ends the grant. A session
+/// still attached to it must hear `GrantEnded` (reason `browser_gone`) and be closed, not answer
+/// `BrowserDisconnected` on every op; a new Connect then attaches again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_session_hears_grant_ended_after_a_new_browser_incarnation() {
+    let dir = state_dir();
+    let state = dir.path();
+    let clock = Manual(Arc::new(Mutex::new(1000.0)));
+    let broker = start(state, &clock);
+    let old = connected(state).await;
+    // The old worker's port closes as the extension reloads; the grant turns away.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut held = UnixStream::connect(state.join("agent.sock"))
+        .await
+        .expect("connect");
+    let attached = call(&mut held, r#"{"op":"attach"}"#).await;
+    assert_eq!(attached.get("ok"), Some(&Json::Bool(true)), "{attached:?}");
+
+    // The reloaded extension says hello with a new incarnation: the grant ends.
+    let worker = handshake(state, "inc-2").await;
+    assert_eq!(
+        listed(state).await,
+        0,
+        "a new incarnation must end the grant"
+    );
+
+    let reply = call(&mut held, r#"{"op":"tabs"}"#).await;
+    assert_eq!(
+        reply.get("error").and_then(Json::as_str),
+        Some("GrantEnded"),
+        "{reply:?}"
+    );
+    assert_eq!(
+        reply.get("reason").and_then(Json::as_str),
+        Some("browser_gone"),
+        "{reply:?}"
+    );
+    // The broker closes the session after GrantEnded.
+    let mut byte = [0u8; 1];
+    let read = tokio::time::timeout(Duration::from_secs(5), held.read(&mut byte))
+        .await
+        .expect("in time");
+    assert_eq!(read.expect("read"), 0, "the ended session must be closed");
+
+    // Connect again: a new grant, and a fresh attach reaches it.
+    let c = cred();
+    let again = once(
+        state,
+        "enrollment.sock",
+        &format!(r#"{{"op":"connect",{c}}}"#),
+    )
+    .await;
+    let new = again.get("grant").and_then(Json::as_str).expect("grant");
+    assert_ne!(new, old, "Connect after the reload makes a new grant");
+    let reattached = once(state, "agent.sock", r#"{"op":"attach"}"#).await;
+    assert_eq!(
+        reattached.get("grant").and_then(Json::as_str),
+        Some(new),
+        "{reattached:?}"
+    );
+    drop(worker);
+    broker.close().await;
+}

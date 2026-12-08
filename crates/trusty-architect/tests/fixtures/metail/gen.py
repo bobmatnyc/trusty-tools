@@ -63,10 +63,10 @@ json.dump(res, sys.stdout, ensure_ascii=False)
 '''
 
 
-def job(jid, title=None, owner="architect", cron="0 6 * * *", every=None, max_age=30):
+def job(jid, title=None, owner="architect", cron="0 6 * * *", every=None, max_age=30, kind="stamp"):
     sched = {"every": every} if every else {"cron": cron}
     return {"id": jid, "title": title or f"Job {jid}", "owner": owner, "schedule": sched, "enabled": True,
-            "check": {"artifact": {"type": "stamp", "max_age_h": max_age}, "runner": "skill x"}}
+            "check": {"artifact": {"type": kind, "max_age_h": max_age}, "runner": "skill x"}}
 
 
 NOW = "2026-10-17T06:00Z"
@@ -136,6 +136,11 @@ CASES = [
     ]),
     ("archive-reconcile", {STATE: json.dumps(EXISTING), ".trusty-mpm/datg/archive.jsonl": ARCHIVE}, [
         {"op": "ensure", "now": NOW, "entries": [job("M01")]},
+    ]),
+    # #12294: the freeze's fifth artifact type; meta_il carries it like any other (no path, no type check).
+    ("ids-headroom-artifact", {}, [
+        {"op": "ensure", "now": NOW, "entries": [job("M09", kind="ids_headroom", max_age=24)]},
+        {"op": "tasks"},
     ]),
 ]
 

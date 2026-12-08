@@ -34,9 +34,14 @@
 
 pub mod cli;
 pub mod docs;
+mod mirror; // #12294: run_mirror and --only, out of sync.rs
+mod owner_uncut; // #12294: owner_item_check.uncut and the PM-doc alerts (2b2096bf06)
 pub mod plan;
 pub mod pm;
+// #12294: pm_held and its two readers moved to `tasks::track::pm_event` (task_progress reads them too).
+pub use crate::tasks::track::pm_event::{iso_epoch, py_int};
 pub mod run;
+mod steering; // #12294: moved out of sync.rs, which sat at the line cap
 pub mod sync;
 
 use std::collections::HashMap;
@@ -89,6 +94,13 @@ pub fn ref_of(d: &Json) -> Option<&str> {
         return sv(d, "il");
     }
     sv(d, "task")
+}
+
+/// `d.get("il")` as a string: an item's own IL link, the only identity the
+/// mirror, the reminder copy and the progress plan read.
+// #12294: freeze 2b2096bf06 drops the parent `task` link as identity there.
+pub fn own_il(d: &Json) -> Option<&str> {
+    sv(d, "il")
 }
 
 /// `it["id"]` as text.
@@ -185,60 +197,9 @@ pub fn py_eq_opt(a: Option<&Json>, b: Option<&Json>) -> bool {
     py_eq(a.unwrap_or(&Json::Null), b.unwrap_or(&Json::Null))
 }
 
-/// `int(v)`.
-///
-/// # Errors
-/// `ValueError` / `TypeError` as `int()` raises.
-pub fn py_int(v: &Json) -> Result<i64, Crash> {
-    match v {
-        Json::Int(n) => Ok(*n),
-        Json::Bool(b) => Ok(i64::from(*b)),
-        Json::Float(f) if f.is_finite() => Ok(f.trunc() as i64),
-        Json::Float(_) => Err(Crash::new(
-            "OverflowError",
-            "cannot convert float infinity to integer",
-        )),
-        Json::Str(s) => {
-            let clean: String = crate::pystr::strip(s)
-                .chars()
-                .filter(|c| *c != '_')
-                .collect();
-            clean.parse::<i64>().map_err(|_| {
-                Crash::new(
-                    "ValueError",
-                    format!(
-                        "invalid literal for int() with base 10: {}",
-                        crate::pystr::py_repr(s)
-                    ),
-                )
-            })
-        }
-        other => Err(Crash::new(
-            "TypeError",
-            format!(
-                "int() argument must be a string, a bytes-like object or a real number, not '{}'",
-                crate::ilcron::type_name(other)
-            ),
-        )),
-    }
-}
-
 /// `s[:n]` in characters.
 pub fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
-}
-
-/// `iso_epoch(t)`: the three `strptime` forms the ledger writes, as UTC epoch seconds.
-pub fn iso_epoch(v: Option<&Json>) -> Option<f64> {
-    let s = v?.as_str()?;
-    [
-        "%Y-%m-%dT%H:%M:%S.%fZ",
-        "%Y-%m-%dT%H:%M:%SZ",
-        "%Y-%m-%dT%H:%MZ",
-    ]
-    .iter()
-    .find_map(|f| crate::pystrptime::strptime(s, f))
-    .map(|(us, _)| us as f64 / 1e6)
 }
 
 /// Why: a validation warning on a child's stderr is not a failure.

@@ -229,7 +229,8 @@ impl Assigned {
     /// The writes `write` also makes at each reading of its words.
     ///
     /// What: a redirect target is unquoted first ([`dequote`]). A copy's
-    /// destination is read, and each name it receives is read too. A `cd`
+    /// destination is read, and each name it receives is read too, as the
+    /// name it takes inside a directory ([`reading_name`], #13016). A `cd`
     /// and an edit tool's literal path take no reading.
     pub(crate) fn write_readings(
         &self,
@@ -248,12 +249,16 @@ impl Assigned {
                 dest,
                 names,
                 dest_too,
+                parents,
             } => {
                 let dests = self.readings(dest)?;
                 let mut all = names.clone();
                 for name in names {
-                    all.extend(self.readings(name)?);
+                    // #13016: a source reading is judged by the name it takes.
+                    let read = self.readings(name)?.into_iter();
+                    all.extend(read.map(|r| reading_name(r, *parents)));
                 }
+                // No dedup before this: `all` keeps one entry per reading.
                 let renamed = all.len() > names.len();
                 renamed
                     .then(|| dest.clone())
@@ -263,6 +268,7 @@ impl Assigned {
                         dest,
                         names: all.clone(),
                         dest_too: *dest_too,
+                        parents: *parents,
                     })
                     .collect()
             }
@@ -346,6 +352,25 @@ fn carries_a_variable(write: &AnchorWrite) -> bool {
     }
 }
 
+/// The name a copy source's `reading` takes inside a directory destination
+/// (#13016): the whole reading under `cp --parents`, else its basename
+/// ([`super::source_name`]). An empty basename (a reading of `/`) is `..`,
+/// which the unplaced name rule refuses, as it refuses `.`, `~user` and a glob.
+/// Test: `a_variable_source_into_a_mktemp_dest_takes_its_basename_13016`,
+/// `a_cp_source_reading_of_slash_is_refused_13016`,
+/// `cp_parents_keeps_the_full_reading_13016`.
+fn reading_name(reading: String, parents: bool) -> String {
+    if parents {
+        return reading;
+    }
+    let name = super::source_name(&reading, false);
+    if name.is_empty() {
+        "..".to_owned()
+    } else {
+        name
+    }
+}
+
 /// `readings` mapped into one [`AnchorWrite`] shape.
 fn map(readings: Vec<String>, shape: fn(String) -> AnchorWrite) -> Vec<AnchorWrite> {
     readings.into_iter().map(shape).collect()
@@ -390,3 +415,7 @@ fn is_shell_name(s: &str) -> bool {
 #[path = "assigned_sources.rs"]
 mod sources;
 pub(crate) use sources::{mktemp_value, opaque_dest};
+
+#[cfg(test)]
+#[path = "assigned_dest_tests.rs"]
+mod tests;

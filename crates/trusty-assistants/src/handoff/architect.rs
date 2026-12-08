@@ -36,7 +36,8 @@ pub const ASK_CHANNEL: &str = "ta-ask";
 
 /// The `architect_send` kind: a question wakes the Architect, `fyi` would wait
 /// for a digest.
-const SEND_KIND: &str = "question";
+// #13006: public, since the proof binds the same kind the call sends.
+pub const SEND_KIND: &str = "question";
 
 // #12453 M22: `advisory` is the only authority; `route` was removed.
 /// How the Architect treats a handed-off request.
@@ -173,8 +174,29 @@ pub fn sender(id: &AssistantInstanceId) -> String {
 /// The Architect operation a handoff needs.
 #[async_trait]
 pub trait ArchitectClient: Send + Sync {
-    /// Queue `text` from `sender`; returns the Architect's message id.
-    async fn send(&self, sender: &str, text: &str) -> Result<String, CallError>;
+    /// Queue `text` from `sender`, with the compact JSON `proof` when one was
+    /// sealed (#13006); returns the Architect's message id.
+    async fn send(
+        &self,
+        sender: &str,
+        text: &str,
+        proof: Option<&str>,
+    ) -> Result<String, CallError>;
+}
+
+/// The `architect_send` arguments for one send.
+///
+/// Why: #13006 — the proof rides in its own argument, never in `text`, and a
+/// send without one keeps the D1 arguments exactly.
+/// What: `kind` [`SEND_KIND`], `sender`, `text` as given; `proof` only when
+/// `Some`, as a JSON string. No `urgent`.
+/// Test: `super::tests::proof_v2_tests::the_send_arguments_carry_the_proof_as_a_string`.
+pub(crate) fn send_args(sender: &str, text: &str, proof: Option<&str>) -> Value {
+    let mut args = json!({ "kind": SEND_KIND, "sender": sender, "text": text });
+    if let (Some(proof), Some(map)) = (proof, args.as_object_mut()) {
+        map.insert("proof".to_string(), Value::String(proof.to_string()));
+    }
+    args
 }
 
 /// The Architect through `trusty-architect-mcp serve`, spawned per send.
@@ -197,9 +219,14 @@ impl StdioArchitect {
 
 #[async_trait]
 impl ArchitectClient for StdioArchitect {
-    async fn send(&self, sender: &str, text: &str) -> Result<String, CallError> {
+    async fn send(
+        &self,
+        sender: &str,
+        text: &str,
+        proof: Option<&str>,
+    ) -> Result<String, CallError> {
         let mut client = connect_stdio(&self.program, &["serve"], "architect").await?;
-        let args = json!({ "kind": SEND_KIND, "sender": sender, "text": text });
+        let args = send_args(sender, text, proof);
         match client.call_tool("architect_send", args).await {
             Ok(result) => decode_send(&result),
             // #12453 M22: the retry decision lives in one tested function.

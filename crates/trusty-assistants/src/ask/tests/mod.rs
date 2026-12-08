@@ -20,6 +20,8 @@ mod coverage_totals_tests;
 // #12453 M39: an instance-scoped connector (`trusty-things`).
 mod connector_scope_tests;
 mod engine_tests;
+// #12453 M24: event and unknown-origin turns get a read-only registry.
+mod event_turn_tools_tests;
 // #12453: every gworkspace tool runs as the bound account.
 mod gw_scope_tests;
 // #12453 M1.4: `lemonade/` models over a loopback Lemonade stub.
@@ -38,6 +40,8 @@ mod mcp_startup_tests;
 mod recall_tests;
 // #12518: the per-request usage log.
 mod request_usage_tests;
+// #12832 crit 7: `read_saved_markdown` and the reread of an edited article.
+mod read_saved_tests;
 // #12832: the one write tool, `save_markdown`.
 mod save_markdown_tests;
 // #12453: `service_directory`, its health states and what it never prints.
@@ -57,6 +61,9 @@ mod web_search_tests;
 // #12832: the writing flow: search by title, multi-word search, handoff replies.
 mod writing_tests;
 mod writing_unit_tests;
+// #12832 crit 10: the article and the teaser both saved in this thread.
+mod writing_flow_tests;
+mod writing_flow_unit_tests;
 // #12921: the own-write tools are opt-in per instance.
 mod write_grants_tests;
 

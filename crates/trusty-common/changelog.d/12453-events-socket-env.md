@@ -1,0 +1,3 @@
+Added
+
+- `TRUSTY_EVENTS_SOCKET` (constant `control_bus::TRUSTY_EVENTS_SOCKET_ENV`) names the event bus socket: when set, `events_socket_path()` and `events_dial_socket_path()` return that absolute path unchanged and create nothing, so a process with its own data directory still reaches the real bus. A bad value (empty or blank, surrounding whitespace, relative, ending in `/`, an existing directory, not valid Unicode) is an error naming the variable, never a fall-back to the default path. Unset, both helpers behave as before (Refs [#12453](https://github.com/bobmatnyc/trusty-tools/issues/12453))

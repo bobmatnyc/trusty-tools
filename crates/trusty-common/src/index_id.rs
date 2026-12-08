@@ -105,6 +105,65 @@ pub fn find_git_root(start: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Resolve a linked worktree's `.git` FILE to the main checkout that owns it.
+///
+/// Why (#5888, #12771): only a linked worktree may be redirected. A submodule
+/// and any `--separate-git-dir` checkout carry a `.git` file of the identical
+/// shape, and their own directory really is the project root — redirecting
+/// those would hand the caller `<outer>/.git/modules`, which is git internals,
+/// not a working tree (the failure #5819 fixed in `main_worktree_root`). Moved
+/// here from `palace_resolve` (feature-gated) so trusty-search's session pin
+/// can map a worktree to its main checkout's index with this one rule (#12771).
+/// What: reads the `gitdir:` pointer, then reads `commondir` from the admin
+/// directory it names. `commondir` exists ONLY in a linked worktree's admin
+/// directory, so its absence is what separates the two shapes without shelling
+/// out to git. The main checkout is the parent of the canonicalized common dir,
+/// and only when that common dir is itself named `.git` — any other name (a
+/// `--separate-git-dir` repository, or tm's `.base` layout) is declined. Any
+/// read, parse, or shape failure, or a main checkout that no longer exists,
+/// returns `None`, leaving the caller with its pre-existing answer.
+/// Test: `main_checkout_of_worktree_follows_commondir_and_declines_other_shapes`
+/// here; `a_worktree_resolves_to_its_main_checkout`,
+/// `a_separate_git_dir_checkout_is_its_own_root`,
+/// `a_malformed_dot_git_file_leaves_the_directory_as_the_root` through
+/// `palace_resolve::find_project_root`.
+pub fn main_checkout_of_worktree(dot_git_file: &Path) -> Option<PathBuf> {
+    let raw = std::fs::read_to_string(dot_git_file).ok()?;
+    let pointer = raw
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("gitdir:"))?
+        .trim();
+    if pointer.is_empty() {
+        return None;
+    }
+    let admin = resolve_against(dot_git_file.parent()?, Path::new(pointer));
+
+    let common = std::fs::read_to_string(admin.join("commondir")).ok()?;
+    let common = common.trim();
+    if common.is_empty() {
+        return None;
+    }
+    let common_dir = std::fs::canonicalize(resolve_against(&admin, Path::new(common))).ok()?;
+
+    if common_dir.file_name() != Some(std::ffi::OsStr::new(".git")) {
+        return None;
+    }
+    let root = common_dir.parent()?;
+    root.is_dir().then(|| root.to_path_buf())
+}
+
+/// Interpret `path` relative to `base` when it is not already absolute.
+///
+/// Why: both `gitdir:` and `commondir` are documented as absolute-or-relative,
+/// and git writes the relative form for a worktree inside its own checkout.
+fn resolve_against(base: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    }
+}
+
 /// Derive the trusty-search index id for a project root.
 ///
 /// LEGACY (#10530): this basename rule remains only to resolve ids that already
@@ -367,6 +426,64 @@ mod tests {
         let _ = fs::remove_dir_all(&wt);
         assert!(root, "a worktree root is BM25+KG-only");
         assert!(sub, "a subdirectory answers like its worktree root");
+    }
+
+    /// #12771: the helper now compiles without `palace-resolve`, where the
+    /// `find_project_root` tests do not run; this covers it on that path,
+    /// hermetically (hand-built admin directories, no `git` binary).
+    #[test]
+    fn main_checkout_of_worktree_follows_commondir_and_declines_other_shapes() {
+        let base = scratch_dir("12771-wt");
+        let main = base.join("main");
+        let admin = main.join(".git").join("worktrees").join("wt");
+        fs::create_dir_all(&admin).unwrap();
+        fs::write(admin.join("commondir"), "../..\n").unwrap();
+        let wt = base.join("wt");
+        fs::create_dir_all(&wt).unwrap();
+        fs::write(wt.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+
+        // Submodule shape: an admin directory with no `commondir`.
+        let sub_admin = main.join(".git").join("modules").join("sub");
+        fs::create_dir_all(&sub_admin).unwrap();
+        let sub = base.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(
+            sub.join(".git"),
+            format!("gitdir: {}\n", sub_admin.display()),
+        )
+        .unwrap();
+
+        // tm's `.base` layout: the common dir is not named `.git`.
+        let base_admin = base.join("other").join(".base").join("worktrees").join("b");
+        fs::create_dir_all(&base_admin).unwrap();
+        fs::write(base_admin.join("commondir"), "../..\n").unwrap();
+        let based = base.join("based");
+        fs::create_dir_all(&based).unwrap();
+        fs::write(
+            based.join(".git"),
+            format!("gitdir: {}\n", base_admin.display()),
+        )
+        .unwrap();
+
+        let found = main_checkout_of_worktree(&wt.join(".git"));
+        let expected = fs::canonicalize(&main).ok();
+        let (sub_found, based_found) = (
+            main_checkout_of_worktree(&sub.join(".git")),
+            main_checkout_of_worktree(&based.join(".git")),
+        );
+        let _ = fs::remove_dir_all(&base);
+        assert_eq!(
+            found, expected,
+            "a linked worktree maps to its main checkout"
+        );
+        assert_eq!(
+            sub_found, None,
+            "a submodule-shaped `.git` file is not followed"
+        );
+        assert_eq!(
+            based_found, None,
+            "a common dir not named `.git` is declined"
+        );
     }
 
     /// #12813: a clone (`.git` directory) and a non-git directory keep vectors.

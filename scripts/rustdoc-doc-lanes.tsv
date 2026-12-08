@@ -70,6 +70,10 @@ LANE	features	trusty-common/content-resolver,trusty-common/integrity
 # #9271: gates `log_buffer::capture_logs`, `atomic_file::test_support` and
 # `credentials::env_guard` (cfg sites, so not NO-CFG).
 LANE	features	trusty-common/test-support
+# #12975: gates the `presence_local` module in lib.rs (a cfg site, so not
+# NO-CFG). Its objc2/block2 deps are macOS-only, so off macOS the lane
+# documents the module's non-macOS arm.
+LANE	features	trusty-common/presence-local
 # #12302: the Architect dashboard mount (`architect_dashboard`) behind the
 # default-off `architect-dashboard` feature.
 LANE	features	trusty-console/architect-dashboard

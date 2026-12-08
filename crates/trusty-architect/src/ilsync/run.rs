@@ -19,12 +19,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use super::plan::{Over, plan_mirror};
+use super::plan::{Over, plan_mirror_with_pm};
 use super::{CONFLICT, Crash, cut, docs::dumps, id_of};
 use crate::Clock;
 use crate::il::Json;
 use crate::il::json::obj;
-use crate::process::{RunFailure, run_bounded};
+use crate::process::{RunFailure, run_bounded, run_bounded_input};
 use crate::pystr::strip;
 
 /// The bound on one child (#12294: the script has none).
@@ -63,6 +63,8 @@ pub struct Cx<'a> {
     pub mirror_log: PathBuf,
     /// `<checkout>/inbox/sweep-needs-proposal.json`.
     pub needs_path: PathBuf,
+    /// `<checkout>/local/il-schedule.json`, the PM sweep's session names (#12294).
+    pub il_schedule: PathBuf,
     /// The environment lookup (temp dir, tm sessions, ledger resolution).
     pub env: &'a dyn Fn(&str) -> Option<String>,
     /// How long a real run waits for the lock.
@@ -97,6 +99,7 @@ impl Cx<'_> {
         args: &[String],
         dash_env: bool,
         bound: Duration,
+        input: Option<&str>,
     ) -> Result<Proc, Crash> {
         let Some((prog, pre)) = head.split_first() else {
             return Err(Crash::new("FileNotFoundError", "no command configured"));
@@ -107,7 +110,12 @@ impl Cx<'_> {
         if dash_env && let Some(root) = &self.db_root {
             cmd.env("DASHBOARD_ROOT", root);
         }
-        match run_bounded(cmd, bound) {
+        // #12294: task_steer at 2b2096bf06 sends its patch on stdin (`input=`).
+        let ran = match input {
+            None => run_bounded(cmd, bound),
+            Some(text) => run_bounded_input(cmd, Some(text.as_bytes().to_vec()), bound),
+        };
+        match ran {
             Ok(f) => Ok(Proc {
                 code: f
                     .status
@@ -133,7 +141,7 @@ impl Cx<'_> {
     /// The command cannot be started.
     pub fn datg(&self, args: &[&str]) -> Result<Proc, Crash> {
         let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
-        self.call(&self.datg, &args, false, CHILD_TIMEOUT)
+        self.call(&self.datg, &args, false, CHILD_TIMEOUT, None)
     }
 
     /// `db(args, env)`: the environment with `--root` as `DASHBOARD_ROOT`.
@@ -142,17 +150,20 @@ impl Cx<'_> {
     /// The command cannot be started.
     pub fn db(&self, args: &[&str]) -> Result<Proc, Crash> {
         let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
-        self.call(&self.db, &args, true, CHILD_TIMEOUT)
+        self.call(&self.db, &args, true, CHILD_TIMEOUT, None)
     }
 
-    /// `task_steer._db(args, env)`: actor `task-steer`, 60 s.
+    /// Why: task_steer's dashboard calls, as `_db(args, env, stdin)` runs them.
+    /// What: actor `task-steer`, 60 s; `stdin` is written to the child's
+    /// standard input (#12294: the steering patch, sent as `--json -`).
+    /// Test: `ilsync_goldens_replay_against_the_port` (`full-sync`, `write-failures`).
     ///
     /// # Errors
     /// The command cannot be started.
-    pub fn steer_db(&self, args: &[&str]) -> Result<Proc, Crash> {
+    pub fn steer_db(&self, args: &[&str], stdin: Option<&str>) -> Result<Proc, Crash> {
         let mut all = vec!["--actor".to_owned(), "task-steer".to_owned()];
         all.extend(args.iter().map(|s| (*s).to_owned()));
-        self.call(&self.db, &all, true, STEER_TIMEOUT)
+        self.call(&self.db, &all, true, STEER_TIMEOUT, stdin)
     }
 
     /// `load_il(il_project)`: the IL as `datg show` prints it.
@@ -275,6 +286,25 @@ impl Cx<'_> {
         il: &Json,
         tries: usize,
     ) -> Result<Proc, Crash> {
+        self.mirror_write_with_pm(iid, ver, body, bumped, il, tries, false)
+    }
+
+    /// [`Self::mirror_write`] whose re-plan honours `--override-pm` as the
+    /// script's global `OVERRIDE_PM` does (#12294).
+    ///
+    /// # Errors
+    /// As [`Self::mirror_write`].
+    #[allow(clippy::too_many_arguments)] // #12294: the script's arguments plus its global flag.
+    pub fn mirror_write_with_pm(
+        &self,
+        iid: &str,
+        ver: i64,
+        body: &Json,
+        bumped: &mut HashMap<String, i64>,
+        il: &Json,
+        tries: usize,
+        override_pm: bool,
+    ) -> Result<Proc, Crash> {
         let mut p = self.upd(iid, ver, body, bumped)?;
         for _ in 1..tries {
             if p.code != CONFLICT {
@@ -282,7 +312,10 @@ impl Cx<'_> {
             }
             let fresh = self.dash_items()?.into_iter().find(|x| id_of(x) == iid);
             let plan = match &fresh {
-                Some(f) => plan_mirror(il, std::slice::from_ref(f), self.prefix)?,
+                // #12294: the retry re-plans with the run's --override-pm.
+                Some(f) => {
+                    plan_mirror_with_pm(il, std::slice::from_ref(f), self.prefix, override_pm)?
+                }
                 None => Vec::new(),
             };
             let Some((_, v, b, _)) = plan.first() else {

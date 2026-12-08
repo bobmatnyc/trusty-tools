@@ -5,17 +5,19 @@
 //! `new:` items, or none of it. The Architect ruled that Rust owns the ledger files
 //! only: the dashboard store, the steering log and `last-apply.json` stay in
 //! Python, which can call `datg batch` with the ops this builds.
-//! What: [`plan`] builds the ops from the block and a snapshot of the state;
+//! What: [`plan`] builds the ops from the block and a snapshot of the state, and
+//! collects each line it refuses as a [`Problem`] (#12294);
 //! [`apply_block`] runs them through [`crate::il::Ledger::write_ops`]. A `new:`
 //! D or A needs a dashboard item first, so it is refused unless `no_dashboard`
 //! says to write the ledger item alone.
 //! Test: `golden_steps_match_python_byte_for_byte` (apply, pct-unchanged and missing-done_when steps),
-//! `apply_new_decision_and_action_need_the_dashboard_flag`, `apply_blocks_write_the_same_ledger_as_python`.
+//! `apply_new_decision_and_action_need_the_dashboard_flag`, `apply_blocks_write_the_same_ledger_as_python`,
+//! `apply_matches_python_on_more_blocks`.
 
 use super::newline::{lists_lettered_choices, parse_d_opts, parse_new, parse_subs, sentence_count};
 use super::{parent_goal, parse_block, task_id};
 use crate::il::Ledger;
-use crate::il::error::{IlResult, invalid};
+use crate::il::error::{IlError, IlResult, invalid};
 use crate::il::json::{Json, obj};
 use crate::il::limits::TITLE_MAX;
 use crate::il::ops::Ctx;
@@ -91,9 +93,10 @@ fn new_op(
     rows: &[(String, String)],
     made: &[Json],
 ) -> IlResult<Option<Json>> {
+    // #12294: the form names the detail escapes and the fenced-command rule (2b2096bf06).
     let form = || {
         invalid(format!(
-            "new: not in the form K \"title\" [goal G] [session=S] [brief=P] [task=T] [multistep] [done_when=\"acceptance criteria, T requires it\"] [detail=\"plain context, D needs 120+ chars\"] [subs=\"k: question [:: detail] [rec=yes|no] || k2: ...\" (D only)] [opts \"Label :: sentences\"*|\"Label :: sentences\" (D; A may use `opts done*`)]: {}",
+            "new: not in the form K \"title\" [goal G] [session=S] [brief=P] [task=T] [multistep] [done_when=\"acceptance criteria, T requires it\"] [detail=\"plain context, D needs 120+ chars; a backslash-n is a newline, ~~~ a code fence; a command goes alone in a fence\"] [subs=\"k: question [:: detail] [rec=yes|no] || k2: ...\" (D only)] [opts \"Label :: sentences\"*|\"Label :: sentences\" (D; A may use `opts done*`)]: {}",
             cut(raw, 80)
         ))
     };
@@ -107,7 +110,12 @@ fn new_op(
             cut(&m.title, 60)
         ));
     }
-    let dtl = strip(m.detail.as_deref().unwrap_or("")).to_owned();
+    // #12294: in a one-line `new:`, a backslash-n in detail is a newline and ~~~ a code fence (2b2096bf06).
+    let detail = m
+        .detail
+        .as_deref()
+        .map(|d| d.replace("\\n", "\n").replace("~~~", "```"));
+    let dtl = strip(detail.as_deref().unwrap_or("")).to_owned();
     let head = cut(raw, 60);
     if m.kind == 'D' && (dtl.chars().count() < 120 || sentence_count(&dtl) < 3) {
         return invalid(format!(
@@ -136,8 +144,8 @@ fn new_op(
     if m.toks.iter().any(|t| t == "multistep") {
         op.set("multistep", true);
     }
-    if m.detail.is_some() {
-        op.set("detail", m.detail.as_deref().unwrap_or(""));
+    if let Some(d) = &detail {
+        op.set("detail", d.as_str());
     }
     if let Some(s) = &m.subs {
         if m.kind != 'D' {
@@ -192,20 +200,81 @@ fn plain_opts(s: &str) -> Json {
     )
 }
 
+/// One planning refusal: `(code, field label, detail)`, as `ilio.py` `_problem` returns it.
+pub type Problem = (String, String, String);
+
+/// Why: `ilio.py` names the code and the block line of a refused `new:`/`act:`
+/// line so the model can fix that line (#12294, freeze 2b2096bf06).
+/// What: `_problem` for the messages planning raises: a title over its cap is
+/// `LONG <label>: <got> > <cap>`, an `opts: ` message is `OPTS`, a command outside a
+/// copy block on a `new:` line gains the escape hint, anything else is `APPLY`.
+/// The `datg` field-cap and session-size forms come from the dry run, not ported.
+/// Test: `check_matches_python_on_more_blocks` (`new_title_too_long`, `act_unknown_part`).
+fn problem(lab: &str, msg: &str) -> Problem {
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    if let Some((got, tail)) = msg
+        .strip_prefix("new: title is ")
+        .and_then(|r| r.split_once(" chars, over "))
+    {
+        let cap: String = tail.chars().take_while(char::is_ascii_digit).collect();
+        if digits(got) && !cap.is_empty() {
+            return ("LONG".into(), lab.into(), format!("{got} > {cap}"));
+        }
+    }
+    let mut msg = msg.to_owned();
+    if msg.contains("outside a copy block") && lab.starts_with("new") {
+        msg.push_str("; in a new: line ~~~ is a fence, backslash-n a newline");
+    }
+    if let Some(rest) = msg.strip_prefix("opts: ") {
+        return ("OPTS".into(), lab.into(), rest.to_owned());
+    }
+    ("APPLY".into(), lab.into(), msg)
+}
+
+/// `f"IL-REJECT {c} {lab}: {d}"[:240]`: the reject line `check` and `apply` print for a problem.
+pub fn problem_line((code, lab, detail): &Problem) -> String {
+    cut(&format!("IL-REJECT {code} {lab}: {detail}"), 240)
+}
+
+/// `act`, or `act[n]` when the block has more than one line of kind `k`.
+fn label(k: &str, n: usize, count: usize) -> String {
+    if count > 1 {
+        format!("{k}[{n}]")
+    } else {
+        k.to_owned()
+    }
+}
+
+/// `str(t0.get("remaining") or "").strip()` is empty: no stored remaining.
+fn no_stored_remaining(t: &Json) -> bool {
+    match t.get("remaining") {
+        Some(v) if v.truthy() => matches!(v, Json::Str(s) if strip(s).is_empty()),
+        _ => true,
+    }
+}
+
 /// What `apply` decided to write.
 pub struct Plan {
     /// The ops, in `ilio.py`'s order.
     pub ops: Vec<Json>,
+    /// #12294: every line `apply` refuses, in `plan_block` order; none written when any.
+    pub problems: Vec<Problem>,
 }
 
-/// `apply_block` planning: the ops for `text` against a snapshot `st`.
+/// Why: `apply` writes all of a block or none of it, and `check` reports what
+/// `apply` would refuse, one line per bad block line (`plan_block`, 2b2096bf06).
+/// What: the ops for `text` against a snapshot `st`, plus each planning
+/// [`Problem`]: `PCT-STALE` for an unchanged `pct` with progress in `done:` and no
+/// `remaining` in the block or stored on the task, and one per bad `act:`/`new:`.
+/// Test: `apply_matches_python_on_more_blocks`, `check_matches_python_on_more_blocks`.
 ///
 /// # Errors
-/// `Invalid` for an unchanged `pct`, a bad `new:`/`act:` line, or a D/A without `no_dashboard`.
+/// `Invalid` for a D/A without `no_dashboard`; other `IlError`s from the line parsers.
 pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> IlResult<Plan> {
     let parsed = parse_block(text).unwrap_or_default();
     let rows = &parsed[..];
     let mut ops = Vec::new();
+    let mut problems: Vec<Problem> = Vec::new();
     if !get(rows, "next").is_empty() {
         ops.push(obj([
             ("op", "session".into()),
@@ -239,12 +308,18 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
     {
         let t0 = st.arr("tasks").iter().find(|t| t.s("id") == *tid);
         let done = strip(get(rows, "done")).to_lowercase();
+        // #12294: a stored remaining still holds, so PCT-STALE needs none there either (R17, 2b2096bf06).
         if t0.and_then(|t| t.i("pct")) == i64::try_from(n).ok()
             && !matches!(done.as_str(), "" | "none" | "nothing" | "-")
             && strip(get(rows, "remaining")).is_empty()
+            && t0.is_none_or(no_stored_remaining)
         {
-            return invalid(format!(
-                "pct {pct} is unchanged for {tid} but done: claims progress; move pct or give remaining:"
+            problems.push((
+                "PCT-STALE".into(),
+                "pct".into(),
+                format!(
+                    "pct {pct} is unchanged for {tid} but done: claims progress; move pct or give remaining:"
+                ),
             ));
         }
         ops.push(obj([
@@ -283,9 +358,18 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
         }
     }
     let goal = parent_goal(st, get(rows, "task"));
+    let count = |kind: &str| rows.iter().filter(|(k, _)| k == kind).count();
+    let (n_act, n_new) = (count("act"), count("new"));
+    // #12294: a bad act:/new: line is a problem on its own label; every line is still planned (2b2096bf06).
+    let mut seen = 0;
     for (k, v) in rows {
         if k == "act" {
-            ops.push(act_op(v, rows, &goal, who)?);
+            seen += 1;
+            match act_op(v, rows, &goal, who) {
+                Ok(op) => ops.push(op),
+                Err(IlError::Invalid(m)) => problems.push(problem(&label("act", seen, n_act), &m)),
+                Err(e) => return Err(e),
+            }
         }
     }
     for (k, v) in rows {
@@ -302,11 +386,17 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
         }
     }
     let mut items: Vec<Json> = Vec::new();
+    seen = 0;
     for (k, raw) in rows {
-        if k == "new"
-            && let Some(op) = new_op(raw, st, rows, &items)?
-        {
-            items.push(op);
+        if k != "new" {
+            continue;
+        }
+        seen += 1;
+        match new_op(raw, st, rows, &items) {
+            Ok(Some(op)) => items.push(op),
+            Ok(None) => {}
+            Err(IlError::Invalid(m)) => problems.push(problem(&label("new", seen, n_new), &m)),
+            Err(e) => return Err(e),
         }
     }
     if !no_dashboard && items.iter().any(|o| matches!(o.s("kind"), "D" | "A")) {
@@ -315,13 +405,13 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
         );
     }
     ops.extend(items);
-    Ok(Plan { ops })
+    Ok(Plan { ops, problems })
 }
 
 /// `apply_block`: plans and writes; returns the summary line and the notes for stderr.
 ///
 /// # Errors
-/// Planning refusals and every `write_ops` failure.
+/// Planning refusals (the problems' details joined by `; `, as `str(Rejected)`) and every `write_ops` failure.
 pub fn apply_block(
     ledger: &Ledger,
     ctx: &mut Ctx,
@@ -331,10 +421,21 @@ pub fn apply_block(
 ) -> IlResult<String> {
     let st = ledger.load_for_write()?;
     let plan = plan(text, &st, who, ctx.epoch(), no_dashboard)?;
+    if !plan.problems.is_empty() {
+        // #12294: `Rejected`; the CLI prints the lines from `plan` on the read snapshot first.
+        let details: Vec<&str> = plan.problems.iter().map(|(_, _, d)| d.as_str()).collect();
+        return invalid(details.join("; "));
+    }
     if plan.ops.is_empty() {
         return Ok("nothing to write".to_owned());
     }
     let n = plan.ops.len();
-    ledger.write_ops(ctx, &plan.ops)?;
+    // #12294: only a `new:` D/A reaches the owner-item check, so its refusal names the escapes (`_problem`, 2b2096bf06).
+    ledger.write_ops(ctx, &plan.ops).map_err(|e| match e {
+        IlError::Invalid(m) if m.contains("outside a copy block") => IlError::Invalid(format!(
+            "{m}; in a new: line ~~~ is a fence, backslash-n a newline"
+        )),
+        e => e,
+    })?;
     Ok(format!("wrote {n} op(s)"))
 }

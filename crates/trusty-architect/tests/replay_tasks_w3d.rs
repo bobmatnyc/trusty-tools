@@ -80,7 +80,8 @@ fn task_tag_recordings_replay_clean_against_the_port() {
 
 #[test]
 fn task_steer_recordings_replay_clean_against_the_port() {
-    // Failure paths: an unknown id, a closed task, a `--by` with no value.
+    // Failure paths: an unknown id, a closed task, a `--by` with no value,
+    // and (#12294, freeze 2b2096bf06) a refused update that names the task.
     assert_eq!(
         replay_all("task_steer"),
         [
@@ -93,6 +94,7 @@ fn task_steer_recordings_replay_clean_against_the_port() {
             "add-long-text.json",
             "add-repeat-newest.json",
             "add-unknown-id.json",
+            "add-write-refused.json",
             "by-without-value.json",
             "too-few-args.json",
         ]

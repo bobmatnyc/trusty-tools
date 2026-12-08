@@ -1,0 +1,6488 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a0c198320b5f20b01194ef8771a703a51ccd77e0",
+  "scripts_tree": "f59e06f1488ea296dfebb52bb934dae6f60a4e70",
+  "scripts": {
+   "fleet-poll-ledger.py": "cee7efdabf50051bfadad8c2c7468b63f2a39067",
+   "fleet-poll.py": "9e51089d7ad7b57ccbba6997c7781d5d8b2ffae2"
+  }
+ },
+ "recorded_with": {
+  "python": "3.14.8"
+ },
+ "stub": {
+  "copied": [
+   "HERE",
+   "ROOT",
+   "INBOX",
+   "STATE",
+   "LOG",
+   "DETAIL_MAX",
+   "SECRET",
+   "LONG_TOKEN",
+   "clean",
+   "iso",
+   "log"
+  ],
+  "signatures": {
+   "il_cron_alerts": "now, dry_run=False, step=None",
+   "share_request_alerts": "now, dry_run=False, inbox=None",
+   "reminder_alerts": "now, dry_run=False, step=None, project=None",
+   "ctx_watch_alerts": "now, dry_run=False, step=None",
+   "run_dashboard_updates": "root=None",
+   "morning_brief_alerts": "state, now, root=None",
+   "dream_alerts": "state, now, root=None",
+   "stale_task_alerts": "now, root=None",
+   "factory_overdue_alerts": "now, root=None, inbox=None, dry_run=False",
+   "exited_step": "state, panes, now, dry_run=False, root=None",
+   "list_panes": ""
+  }
+ },
+ "cases": [
+  {
+   "name": "all-ok",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": false,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "one-raises",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "log": [
+       "stale scan started"
+      ],
+      "raise": [
+       "ValueError",
+       "bad  age\tfield"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "x",
+        "detail": "never returned",
+        "display": "stale_tasks: never returned"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "fleet-poll-ledger: stale_tasks failed: stale_tasks ERROR ValueError: bad age field\n",
+   "exit": 1,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": false,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets",
+     "stale scan started",
+     "stale_tasks ERROR ValueError: bad  age\tfield",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "one-logs-error",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "log": [
+       "il-cron tick",
+       "il-cron ERROR OSError: token=s3cr3t-value  gone",
+       "il-cron ERROR second line"
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "fleet-poll-ledger: il_cron failed: il-cron ERROR OSError: token=<redacted> gone\n",
+   "exit": 1,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": false,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "il-cron tick",
+     "il-cron ERROR OSError: token=s3cr3t-value  gone",
+     "il-cron ERROR second line",
+     "dashboard updates: 2 snippets",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "several-fail",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "raise": [
+       "KeyError",
+       "'task' xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+     },
+     "ctx_watch": {
+      "log": [
+       "ctx-watch ERROR RuntimeError: abcdef0123456789abcdef0123456789abcd stuck"
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief ERROR TypeError: tz"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b"
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "raise": [
+       "ZeroDivisionError",
+       "division by zero"
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "raise": [
+      "TmuxError",
+      "list-panes: no server running on /tmp/tmux-0/default"
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\"}}\n",
+   "stderr": "fleet-poll-ledger: reminder failed: reminder ERROR KeyError=<redacted> xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nfleet-poll-ledger: ctx_watch failed: ctx-watch ERROR RuntimeError: <redacted> stuck\nfleet-poll-ledger: morning_brief failed: morning brief ERROR TypeError: tz\nfleet-poll-ledger: dream failed: dream ERROR ZeroDivisionError: division by zero\nfleet-poll-ledger: exited_step failed: exited_step ERROR TmuxError: list-panes: no server running on /tmp/tmux-0/default\n",
+   "exit": 1,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     }
+    ],
+    "inbox/poll.log": [
+     "reminder ERROR KeyError: 'task' xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "ctx-watch ERROR RuntimeError: abcdef0123456789abcdef0123456789abcd stuck",
+     "dashboard updates: 2 snippets",
+     "morning brief ERROR TypeError: tz",
+     "dream ERROR ZeroDivisionError: division by zero",
+     "exited_step ERROR TmuxError: list-panes: no server running on /tmp/tmux-0/default"
+    ]
+   }
+  },
+  {
+   "name": "shadow",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0",
+    "--shadow",
+    "{tmp}/shadow"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "raise": [
+       "OSError",
+       "queue unreadable"
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ],
+        [
+         "xx-T06",
+         "pm-é",
+         "2026-12-07T09:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "2 factory tasks overdue",
+        "display": "factory_overdue: 2 factory tasks overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"2 factory tasks overdue\", \"display\": \"factory_overdue: 2 factory tasks overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "fleet-poll-ledger: share_request failed: share_request ERROR OSError: queue unreadable\n",
+   "exit": 1,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": false
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": true,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "shadow/factory-check.json": "{\"ts\": 1765108800.0, \"overdue\": [\"pm-beta\", \"pm-\\u00e9\"], \"sends\": {}}",
+    "shadow/ledger-shim.log": [
+     "share_request ERROR OSError: queue unreadable",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "shadow-check-raises",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0",
+    "--shadow",
+    "{tmp}/shadow"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "raise": [
+        "FileNotFoundError",
+        "store gone"
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "never returned",
+        "display": "factory_overdue: never returned"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "fleet-poll-ledger: factory_overdue failed: factory tasks ERROR FileNotFoundError: store gone\n",
+   "exit": 1,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": false
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": true,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "shadow/ledger-shim.log": [
+     "factory tasks ERROR FileNotFoundError: store gone",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "shadow-check-empty",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0",
+    "--shadow",
+    "{tmp}/shadow"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": []
+      }
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": false
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": true,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "shadow/factory-check.json": "{\"ts\": 1765108800.0, \"overdue\": [], \"sends\": {}}",
+    "shadow/ledger-shim.log": [
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "shadow-no-check",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0",
+    "--shadow",
+    "{tmp}/shadow"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "no check ran",
+        "display": "factory_overdue: no check ran"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"no check ran\", \"display\": \"factory_overdue: no check ran\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": true,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "shadow/ledger-shim.log": [
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "shadow-stamp-unwritable",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0",
+    "--shadow",
+    "{tmp}/shadow"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox",
+    "shadow/factory-check.json"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "fleet-poll-ledger: factory_overdue failed: factory_overdue ERROR IsADirectoryError: [Errno 21] Is a directory: '{tmp}/shadow/factory-check.json'\n",
+   "exit": 1,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": false
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": true,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "shadow/ledger-shim.log": [
+     "factory_overdue ERROR IsADirectoryError: [Errno 21] Is a directory: '{tmp}/shadow/factory-check.json'",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "shadow-dir-created",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0",
+    "--shadow",
+    "{tmp}/new/shadow"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": false
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": true,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "new/shadow/factory-check.json": "{\"ts\": 1765108800.0, \"overdue\": [\"pm-beta\"], \"sends\": {}}",
+    "new/shadow/ledger-shim.log": [
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "shadow-empty-is-live",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0",
+    "--shadow",
+    ""
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": false,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "state-missing",
+   "args": [
+    "--state",
+    "{tmp}/absent.json",
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {},
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {}
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07"
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": false,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07"
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "state-not-object",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {
+    "poll-state.json": "[\"morning_brief\", \"dream\"]"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {}
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07"
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": false,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07"
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "state-bad-json",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {
+    "poll-state.json": "{\"dream\": \"2026-12-06\", "
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {}
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07"
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": false,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07"
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "state-not-utf8",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {},
+   "files_hex": {
+    "poll-state.json": "7b22647265616d223a2022ff227d"
+   },
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {}
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07"
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": false,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07"
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "state-is-a-directory",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {},
+   "files_hex": {},
+   "dirs": [
+    "inbox",
+    "poll-state.json"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {}
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07"
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": false,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07"
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "state-python-only-values",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": NaN, \"big\": 123456789012345678901234567890, \"dream\": \"a\", \"dream\": \"2026-12-06\"}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "dream": "2026-12-06"
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "dream": "2026-12-06",
+       "morning_brief": "2026-12-07"
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": false,
+      "state": {
+       "dream": "2026-12-07",
+       "morning_brief": "2026-12-07"
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "state-default-path",
+   "args": [
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {
+    "inbox/poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": false,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "state-unchanged-values",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {
+    "poll-state.json": "{\"morning_brief\": 1.0, \"dream\": {\"a\": 1, \"b\": [2]}, \"exited\": {\"pm-gone\": \"11:02Z\"}}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": 1
+      }
+     },
+     "dream": {
+      "set": {
+       "dream": {
+        "b": [
+         2.0
+        ],
+        "a": true
+       }
+      }
+     },
+     "exited_step": {
+      "drop": [
+       "exited"
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}], \"state\": {}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": 1.0,
+       "dream": {
+        "a": 1,
+        "b": [
+         2
+        ]
+       },
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": 1,
+       "dream": {
+        "a": 1,
+        "b": [
+         2
+        ]
+       },
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": false,
+      "state": {
+       "morning_brief": 1,
+       "dream": {
+        "b": [
+         2.0
+        ],
+        "a": true
+       },
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets"
+    ]
+   }
+  },
+  {
+   "name": "state-set-none-when-absent",
+   "args": [
+    "--state",
+    "{tmp}/absent.json",
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {},
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": null
+      }
+     },
+     "dream": {
+      "set": {
+       "dream": null
+      }
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {}
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": null
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": false,
+      "state": {
+       "morning_brief": null,
+       "dream": null
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets"
+    ]
+   }
+  },
+  {
+   "name": "now-given",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.25"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ],
+        [
+         "xx-T06",
+         "pm-é",
+         "2026-12-07T09:00Z"
+        ]
+       ]
+      }
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.25,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.25,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.25,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.25,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.25
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.25,
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.25,
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.25,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.25,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.25,
+      "dry_run": false,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "now-given-shadow",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    " 1_765_108_800 ",
+    "--shadow",
+    "{tmp}/shadow"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "stale_tasks",
+      "now": 1765108800.0
+     },
+     {
+      "step": "factory_overdue",
+      "now": 1765108800.0,
+      "dry_run": true
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": 1765108800.0,
+      "write": false
+     },
+     {
+      "step": "morning_brief",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": 1765108800.0,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": 1765108800.0,
+      "dry_run": true,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "shadow/factory-check.json": "{\"ts\": 1765108800.0, \"overdue\": [\"pm-beta\"], \"sends\": {}}",
+    "shadow/ledger-shim.log": [
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "now-default",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "now_wall": true,
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "{\"alerts\": [{\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"il_cron\", \"fingerprint\": \"a1\", \"detail\": \"xx-T01 cadence due\", \"display\": \"il_cron: xx-T01 cadence due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"share_request\", \"fingerprint\": \"rq-1\", \"detail\": \"doc xx-B02 Café notes\", \"display\": \"share_request: doc xx-B02 Café notes\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"reminder\", \"fingerprint\": \"b2\", \"detail\": \"xx-T03 #1: check in (due 2026-12-07T12:00Z)\", \"display\": \"reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-alpha\", \"pane\": \"\", \"kind\": \"ctxwatch\", \"fingerprint\": \"c3\", \"detail\": \"S2 clear: 81% used\", \"display\": \"[pm-alpha]: ctxwatch: S2 clear: 81% used\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"stale_tasks\", \"fingerprint\": \"bucket-9\", \"detail\": \"2 tasks >24h; oldest xx-T04 30h\", \"display\": \"stale_tasks: 2 tasks >24h; oldest xx-T04 30h\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"factory_overdue\", \"fingerprint\": \"d4\", \"detail\": \"1 factory task overdue\", \"display\": \"factory_overdue: 1 factory task overdue\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"morning_brief\", \"fingerprint\": \"morning_brief|2026-12-07\", \"detail\": \"start=a end=b\", \"display\": \"morning_brief: start=a end=b\", \"window\": {\"date\": \"2026-12-07\", \"span_h\": 14.5, \"tz\": \"Zürich\"}}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"\", \"pane\": \"\", \"kind\": \"dream\", \"fingerprint\": \"dream|2026-12-07\", \"detail\": \"dream pass due\", \"display\": \"dream: dream pass due\"}, {\"ts\": \"2026-12-07T12:00:00Z\", \"session\": \"pm-beta\", \"pane\": \"\", \"kind\": \"session_exited\", \"fingerprint\": \"pm-beta@12:00Z\", \"detail\": \"exited\", \"display\": \"[pm-beta]: session_exited: exited\"}], \"state\": {\"morning_brief\": \"2026-12-07\", \"dream\": \"2026-12-07\", \"exited\": {\"pm-gone\": \"11:02Z\", \"pm-beta\": \"12:00Z\"}}}\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": "wall",
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": "wall",
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": "wall",
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": "wall",
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     },
+     {
+      "step": "stale_tasks",
+      "now": "wall"
+     },
+     {
+      "step": "factory_overdue",
+      "now": "wall",
+      "dry_run": false
+     },
+     {
+      "step": "factory_tasks.check",
+      "now": "wall",
+      "write": true
+     },
+     {
+      "step": "morning_brief",
+      "now": "wall",
+      "state": {
+       "morning_brief": "2026-12-06",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "dream",
+      "now": "wall",
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-06",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      }
+     },
+     {
+      "step": "list_panes"
+     },
+     {
+      "step": "exited_step",
+      "now": "wall",
+      "dry_run": false,
+      "state": {
+       "morning_brief": "2026-12-07",
+       "dream": "2026-12-07",
+       "exited": {
+        "pm-gone": "11:02Z"
+       }
+      },
+      "panes": [
+       {
+        "session": "pm-beta",
+        "pane": "%3",
+        "cmd": "zsh",
+        "active": "11",
+        "path": "/w",
+        "dead": ""
+       }
+      ]
+     }
+    ],
+    "inbox/poll.log": [
+     "dashboard updates: 2 snippets",
+     "morning brief settings: tz unset"
+    ]
+   }
+  },
+  {
+   "name": "log-unwritable",
+   "args": [
+    "--state",
+    "{tmp}/poll-state.json",
+    "--now",
+    "1765108800.0"
+   ],
+   "files": {
+    "poll-state.json": "{\"band\": \"day\", \"morning_brief\": \"2026-12-06\", \"dream\": \"2026-12-06\", \"exited\": {\"pm-gone\": \"11:02Z\"}, \"alerts_seen\": [1, 2]}"
+   },
+   "files_hex": {},
+   "dirs": [],
+   "spec": {
+    "steps": {
+     "il_cron": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "il_cron",
+        "fingerprint": "a1",
+        "detail": "xx-T01 cadence due",
+        "display": "il_cron: xx-T01 cadence due"
+       }
+      ]
+     },
+     "share_request": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "share_request",
+        "fingerprint": "rq-1",
+        "detail": "doc xx-B02 Café notes",
+        "display": "share_request: doc xx-B02 Café notes"
+       }
+      ]
+     },
+     "reminder": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "reminder",
+        "fingerprint": "b2",
+        "detail": "xx-T03 #1: check in (due 2026-12-07T12:00Z)",
+        "display": "reminder: xx-T03 #1: check in (due 2026-12-07T12:00Z)"
+       }
+      ]
+     },
+     "ctx_watch": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-alpha",
+        "pane": "",
+        "kind": "ctxwatch",
+        "fingerprint": "c3",
+        "detail": "S2 clear: 81% used",
+        "display": "[pm-alpha]: ctxwatch: S2 clear: 81% used"
+       }
+      ]
+     },
+     "run_dashboard_updates": {
+      "log": [
+       "dashboard updates: 2 snippets"
+      ]
+     },
+     "stale_tasks": {
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "stale_tasks",
+        "fingerprint": "bucket-9",
+        "detail": "2 tasks >24h; oldest xx-T04 30h",
+        "display": "stale_tasks: 2 tasks >24h; oldest xx-T04 30h"
+       }
+      ]
+     },
+     "factory_overdue": {
+      "check": {
+       "rows": [
+        [
+         "xx-T05",
+         "pm-beta",
+         "2026-12-07T10:00Z"
+        ]
+       ]
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "factory_overdue",
+        "fingerprint": "d4",
+        "detail": "1 factory task overdue",
+        "display": "factory_overdue: 1 factory task overdue"
+       }
+      ]
+     },
+     "morning_brief": {
+      "set": {
+       "morning_brief": "2026-12-07"
+      },
+      "log": [
+       "morning brief settings: tz unset"
+      ],
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "morning_brief",
+        "fingerprint": "morning_brief|2026-12-07",
+        "detail": "start=a end=b",
+        "display": "morning_brief: start=a end=b",
+        "window": {
+         "date": "2026-12-07",
+         "span_h": 14.5,
+         "tz": "Zürich"
+        }
+       }
+      ]
+     },
+     "dream": {
+      "set": {
+       "dream": "2026-12-07"
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "",
+        "pane": "",
+        "kind": "dream",
+        "fingerprint": "dream|2026-12-07",
+        "detail": "dream pass due",
+        "display": "dream: dream pass due"
+       }
+      ]
+     },
+     "exited_step": {
+      "set": {
+       "exited": {
+        "pm-gone": "11:02Z",
+        "pm-beta": "12:00Z"
+       }
+      },
+      "alerts": [
+       {
+        "ts": "2026-12-07T12:00:00Z",
+        "session": "pm-beta",
+        "pane": "",
+        "kind": "session_exited",
+        "fingerprint": "pm-beta@12:00Z",
+        "detail": "exited",
+        "display": "[pm-beta]: session_exited: exited"
+       }
+      ]
+     }
+    },
+    "panes": {
+     "rows": [
+      {
+       "session": "pm-beta",
+       "pane": "%3",
+       "cmd": "zsh",
+       "active": "11",
+       "path": "/w",
+       "dead": ""
+      }
+     ]
+    },
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "",
+   "stderr": "FileNotFoundError: [Errno 2] No such file or directory: '{tmp}/inbox/poll.log'\n",
+   "exit": 1,
+   "outputs": {
+    "calls.jsonl": [
+     {
+      "step": "il_cron",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "share_request",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "reminder",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "ctx_watch",
+      "now": 1765108800.0,
+      "dry_run": false
+     },
+     {
+      "step": "run_dashboard_updates"
+     }
+    ]
+   }
+  },
+  {
+   "name": "bad-now",
+   "args": [
+    "--now",
+    "soon"
+   ],
+   "files": {},
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {},
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "",
+   "stderr": "usage: fleet-poll-ledger.py [-h] [--state STATE] [--shadow DIR] [--now NOW]\nfleet-poll-ledger.py: error: argument --now: invalid float value: 'soon'\n",
+   "exit": 2,
+   "outputs": {}
+  },
+  {
+   "name": "unknown-arg",
+   "args": [
+    "--verbose"
+   ],
+   "files": {},
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {},
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "",
+   "stderr": "usage: fleet-poll-ledger.py [-h] [--state STATE] [--shadow DIR] [--now NOW]\nfleet-poll-ledger.py: error: unrecognized arguments: --verbose\n",
+   "exit": 2,
+   "outputs": {}
+  },
+  {
+   "name": "help",
+   "args": [
+    "-h"
+   ],
+   "files": {},
+   "files_hex": {},
+   "dirs": [
+    "inbox"
+   ],
+   "spec": {
+    "steps": {},
+    "calls": "{tmp}/calls.jsonl"
+   },
+   "stdout": "usage: fleet-poll-ledger.py [-h] [--state STATE] [--shadow DIR] [--now NOW]\n\nThe ledger-bound fleet-poll steps, once.\n\noptions:\n  -h, --help     show this help message and exit\n  --state STATE  poll-state.json to read the step keys from (read only)\n  --shadow DIR   shadow run: write only under DIR, send nothing\n  --now NOW      cycle time (epoch seconds); default now\n",
+   "stderr": "",
+   "exit": 0,
+   "outputs": {}
+  }
+ ]
+}

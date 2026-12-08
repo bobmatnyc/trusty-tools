@@ -9311,10 +9311,11 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.150"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
  "indexmap 2.14.0",
  "itoa",
  "memchr",
@@ -11546,7 +11547,9 @@ dependencies = [
  "flate2",
  "fs4 1.1.0",
  "futures",
+ "hmac 0.12.1",
  "indexmap 2.14.0",
+ "keyring",
  "libc",
  "mime_guess",
  "ratatui",
@@ -11585,7 +11588,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-browser"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -11640,7 +11643,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-code"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11711,7 +11714,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-common"
-version = "0.71.2"
+version = "0.71.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11722,6 +11725,7 @@ dependencies = [
  "aws-types",
  "axum",
  "base64 0.22.1",
+ "block2",
  "bytes",
  "candle-core 0.8.4",
  "candle-nn 0.8.4",
@@ -11747,6 +11751,7 @@ dependencies = [
  "keyring",
  "libc",
  "lru 0.16.4",
+ "objc2",
  "object_store",
  "ort",
  "parking_lot",
@@ -11991,7 +11996,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-installer"
-version = "0.17.7"
+version = "0.17.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -12092,7 +12097,6 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
- "block2",
  "chrono",
  "clap",
  "colored 2.2.0",
@@ -12114,7 +12118,6 @@ dependencies = [
  "lru 0.16.4",
  "nix 0.29.0",
  "notify",
- "objc2",
  "parking_lot",
  "ratatui",
  "regex",

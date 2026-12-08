@@ -25,7 +25,7 @@
 
 pub mod cli;
 mod install;
-mod paths;
+pub(crate) mod paths; // #12298: `il::guards` reuses `expanduser`
 // #12277: the rig table (`local/rig.json`), one place for rig names.
 mod rig;
 // #12299: the rig table's `boards` key (board_feed.py).

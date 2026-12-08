@@ -12,12 +12,16 @@
 //!   source file: the registered doc store's file named by `source_path`
 //!   when it exists, else the OKG file itself ([`Sources`]).
 //! - [`closest_titles`], [`named_title`] and [`editor_link`].
+//! - [`requested_title`] and [`title_match`]: an explicit by-title request
+//!   and the document with exactly that title (#12832 item 11).
 //!
 //! It reads only; it never writes, spawns or connects.
 //! Test: `super::tests::writing_unit_tests`.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 
+use regex::Regex;
 use trusty_okf::build::registry::{Locator, SourceRegistry};
 
 /// Bytes read from the top of a file for its front matter and heading.
@@ -318,6 +322,61 @@ pub fn named_title<'a>(question: &str, docs: &'a [Document]) -> Option<(&'a Docu
             title.contains(' ') && question.contains(&format!(" {title} "))
         })
         .max_by_key(|(_, t)| normalize(t).len())
+}
+
+/// #12832 item 11: `by title:` and the title, up to a sentence or line end.
+static BY_TITLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\bby\s+title\s*:\s*([^\n]+?)\s*(?:[.!?](?:\s|$)|\n|$)").expect("static regex")
+});
+
+/// #12832 item 11: a document noun after `the|my|our`, then `titled`,
+/// `called` or `named`, then a title in double quotes.
+static TITLED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)\b(?:the|my|our)\s+(?:draft|document|doc|manuscript|article|file)\s+(?:titled|called|named)\s+["“]([^"”\n]+)["”]"#,
+    )
+    .expect("static regex")
+});
+
+/// The title an explicit by-title request names, or `None`.
+///
+/// Why: #12832 item 11 — a lookup naming a draft by title gets that draft
+/// or a not-found reply, never the model's generic no-access reply. A
+/// question this matches is a lookup only without a build or revise verb:
+/// `writing::lookup_title` decides that, not this function.
+/// What: two forms, case-insensitive, the first in this order:
+/// `by title:` then the title, which ends at the first `.`, `!` or `?`
+/// followed by a space or the text's end, or at a line end (so the second
+/// sentence of "by title: Noon Lantern. Give me the link." is not part of
+/// it, and a title holding such a mark is cut there); or `the|my|our`, one
+/// of `draft|document|doc|manuscript|article|file`, one of
+/// `titled|called|named`, and a title in straight or curly double quotes,
+/// which ends at the closing quote. Double quotes around a `by title:` title
+/// are trimmed. Any other question is `None`: `by title` with no colon,
+/// `titled` after another noun or without quotes, an empty title.
+/// Test: `super::tests::writing_tests::a_by_title_request_for_a_missing_title_says_not_found`,
+/// `super::tests::writing_tests::a_titled_request_for_a_missing_title_says_not_found`,
+/// `super::tests::writing_tests::a_title_in_another_sense_gets_no_by_title_reply`.
+pub fn requested_title(question: &str) -> Option<String> {
+    let found = BY_TITLE
+        .captures(question)
+        .or_else(|| TITLED.captures(question))?;
+    let title = found.get(1)?.as_str().trim();
+    let title = title
+        .trim_matches(|c: char| matches!(c, '"' | '“' | '”'))
+        .trim();
+    (!title.is_empty()).then(|| title.to_string())
+}
+
+/// The document with a title equal to `title` once both are [`normalize`]d,
+/// and that title; a one-word title counts (#12832 item 11, Architect
+/// ruling: only on the explicit by-title form, which is this caller).
+/// Test: `super::tests::writing_tests::a_one_word_title_is_looked_up_only_on_the_by_title_form`.
+pub fn title_match<'a>(title: &str, docs: &'a [Document]) -> Option<(&'a Document, &'a str)> {
+    let want = normalize(title);
+    docs.iter()
+        .flat_map(|d| d.titles.iter().map(move |t| (d, t.as_str())))
+        .find(|(_, t)| !want.is_empty() && normalize(t) == want)
 }
 
 /// The editor link that opens `file`: [`EDITOR_ROUTE`] and the path,

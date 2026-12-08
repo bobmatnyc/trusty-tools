@@ -74,6 +74,10 @@ const BROWSER_ROW: &str = "trusty-browser-mcp: ";
 /// What a [`BROWSER_ROW`] says when the build or the registration failed.
 const BROWSER_ROW_FAILED: [&str; 2] = ["skipped: ", "registration FAILED"];
 
+/// What a skipped [`BROWSER_ROW`] says when the host has no cargo
+/// (`auto_setup`'s `Install::Missing`). #12894: a skip, not a failure.
+const BROWSER_ROW_NO_CARGO: [&str; 2] = ["no `cargo` on PATH", "no cargo on PATH"];
+
 /// What a [`BROWSER_ROW`] says when this run built the browser
 /// (`Install::Installed`); tm signs only such a browser.
 const BROWSER_ROW_REBUILT: &str = "installed now";
@@ -165,8 +169,10 @@ fn command_line(program: &Path, args: &[&str]) -> String {
 /// trusty-browser part of either command is a `Failed` line naming its own
 /// retry, and is not `ok`, unless fleet init's own row shows it rebuilt the
 /// browser; fleet init's failure is named before `tm install`'s (#12443 ruling
-/// 05:00Z). Never panics.
-/// Test: `fleet_init_step_tests.rs`.
+/// 05:00Z). A browser part tm skipped for want of cargo is a `Skipped` info
+/// line and stays `ok` (#12894). Never panics.
+/// Test: `fleet_init_step_tests.rs`,
+/// `no_cargo_skips_the_browser_as_info_and_keeps_the_step_ok_12894`.
 pub fn run_if_mpm_placed(
     placed: &[(String, PathBuf)],
     content: Option<&ContentStepOutcome>,
@@ -239,26 +245,19 @@ pub(crate) fn run_step(
     let (init, init_browser) = run_fleet_init(&tm, runner, emit);
     // #12443 ruling 05:00Z: a browser failure from either run stands unless
     // fleet init rebuilt the browser itself; fleet init's own failure wins.
-    let failed = match (init_browser, install_browser) {
-        (Browser::Failed(why, again), _) => Some((why, again, &init.command)),
+    // #12894: a no-cargo skip ranks below every failure, so it never hides one.
+    let part = match (init_browser, install_browser) {
+        (Browser::Failed(why, again), _) => Some((why, Some(again), &init.command)),
         (Browser::Rebuilt, _) => None,
-        (_, Browser::Failed(why, again)) => Some((why, again, &install.command)),
+        (_, Browser::Failed(why, again)) => Some((why, Some(again), &install.command)),
+        (Browser::NoCargo(why), _) => Some((why, None, &init.command)),
+        (_, Browser::NoCargo(why)) => Some((why, None, &install.command)),
         _ => None,
     };
-    let browser = failed.map(|(why, again, from)| {
-        let line = SetupLine {
-            command: from.clone(),
-            status: SetupStatus::Failed,
-            line: format!(
-                "{LINE_PREFIX} the trusty-browser part did not finish: {why}; the Architect is \
-                 set up — retry the browser with `{again}`"
-            ),
-        };
-        (line, again)
-    });
+    let browser = part.map(|(why, again, from)| browser_line(why, again, from));
     let retry = match (&init.status, &browser) {
         (SetupStatus::Failed, _) => Some(RETRY_FROM_FLEET),
-        (_, Some((_, again))) => Some(*again),
+        (_, Some((_, again))) => *again,
         _ => None,
     };
     let mut lines = vec![install, init];
@@ -267,6 +266,41 @@ pub(crate) fn run_step(
         lines.push(line);
     }
     Some(finish(lines, retry))
+}
+
+/// The report line for the browser part, and its retry when it failed.
+///
+/// What: with a retry, a `Failed` line naming it; without one (#12894, no
+/// cargo on PATH), a `Skipped` line, which [`say`] prints as info and
+/// [`finish`] does not count against `ok`.
+fn browser_line(
+    why: String,
+    again: Option<&'static str>,
+    from: &str,
+) -> (SetupLine, Option<&'static str>) {
+    let (status, line) = match again {
+        Some(again) => (
+            SetupStatus::Failed,
+            format!(
+                "{LINE_PREFIX} the trusty-browser part did not finish: {why}; the Architect is \
+                 set up — retry the browser with `{again}`"
+            ),
+        ),
+        // #12894: no cargo is not an error; name what adds the browser later.
+        None => (
+            SetupStatus::Skipped,
+            format!(
+                "{LINE_PREFIX} trusty-browser skipped (optional: {why}); the Architect is set \
+                 up — install Rust, then run `{RETRY_BROWSER_BUILD}` to add the browser"
+            ),
+        ),
+    };
+    let line = SetupLine {
+        command: from.to_owned(),
+        status,
+        line,
+    };
+    (line, again)
 }
 
 /// Narrates `line` at the level of its status.
@@ -400,13 +434,17 @@ enum Browser {
     Rebuilt,
     /// The browser part failed: tm's own line, and the command that retries it.
     Failed(String, &'static str),
+    /// #12894: the host has no cargo, so tm skipped the optional build; tm's
+    /// own line.
+    NoCargo(String),
 }
 
 /// Reads the trusty-browser part out of one `tm` run (#12443 ruling 03:43Z).
 ///
 /// What: the sign error on stderr is `Failed` with [`RETRY_BROWSER_SIGN`]; a
 /// [`BROWSER_ROW`] on stdout naming a failed build or registration is `Failed`
-/// with [`RETRY_BROWSER_BUILD`]; a row saying [`BROWSER_ROW_REBUILT`] is
+/// with [`RETRY_BROWSER_BUILD`], unless it names [`BROWSER_ROW_NO_CARGO`],
+/// which is `NoCargo` (#12894); a row saying [`BROWSER_ROW_REBUILT`] is
 /// `Rebuilt`; other rows are `Present`; no row is `Silent`.
 /// Test: `a_browser_build_failure_fails_the_step_and_the_architect_is_still_set_up`,
 /// `a_browser_sign_failure_still_sets_up_the_architect`,
@@ -431,6 +469,10 @@ fn browser_part(out: &RunOutput) -> Browser {
         .iter()
         .find(|l| BROWSER_ROW_FAILED.iter().any(|m| l.contains(m)))
     {
+        // #12894: no cargo is an optional skip, like trusty-summarizer's.
+        Some(l) if BROWSER_ROW_NO_CARGO.iter().any(|m| l.contains(m)) => {
+            Browser::NoCargo((*l).to_owned())
+        }
         Some(l) => Browser::Failed((*l).to_owned(), RETRY_BROWSER_BUILD),
         None if rows.is_empty() => Browser::Silent,
         None if rows.iter().any(|l| l.contains(BROWSER_ROW_REBUILT)) => Browser::Rebuilt,

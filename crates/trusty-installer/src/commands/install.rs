@@ -602,7 +602,10 @@ async fn install_all(
         eprintln!("{}", super::macos_signing::signing_persistence_tip());
     }
     let runner = super::content_step::ProcessRunner::fetch();
-    let report = report_with_content(outcomes, &placed, &runner, json);
+    // #12893: tm's deployment check, and the repair it may run, act on the
+    // directory tctl runs in, the one a following `tm doctor` checks.
+    let cwd = std::env::current_dir().ok();
+    let report = report_with_content(outcomes, &placed, &runner, json, cwd.as_deref());
     // #12443: then `tm install` and `tm fleet init --no-launch`, never a launch.
     let setup_runner =
         super::content_step::ProcessRunner::with_deadline(super::fleet_init_step::SETUP_DEADLINE);

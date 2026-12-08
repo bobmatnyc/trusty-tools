@@ -610,9 +610,8 @@ async fn a_refused_frame_action_is_audited_with_the_frame_origin() {
 
 /// #12255: an `OutcomeUnknown` click reaches the agent with the worker's
 /// `reason`, `site` and `landed` (in `UNFINISHED_FIELDS` order, then `frame`);
-/// an unlisted field, or a value that is not a short token, is dropped. An
-/// `OutcomeUnknown` drops the lease (`KEEP_LEASE` omits it), so each case runs
-/// on its own broker and lease.
+/// an unlisted field, or a value that is not a short token, is dropped. Each
+/// case runs on its own broker and lease.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unknown_click_outcome_names_its_site_and_where_it_landed() {
     let frame = r#"{"id":7,"origin":"https://b.test:8443"}"#;
@@ -756,8 +755,7 @@ async fn a_script_click_is_audited_with_its_path_and_holder() {
 
 /// #12438: a stalled click's `stage` reaches the agent and the `operation`
 /// audit line, on an `OutcomeUnknown` and on a refusal; a stage that is not
-/// a known token stays out of the log. An `OutcomeUnknown` drops the lease, so
-/// each case runs on its own broker.
+/// a known token stays out of the log. Each case runs on its own broker.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stalled_click_is_audited_with_its_stage() {
     let cases = [
@@ -802,6 +800,91 @@ async fn a_stalled_click_is_audited_with_its_stage() {
         );
         broker.close().await;
     }
+}
+
+/// #12660: an `OutcomeUnknown` the worker answered with its `reason` (a click
+/// that outran its bound at stage `dispatch`) keeps the lease, so the next
+/// action reaches the worker; one with no `reason` still drops it (`StaleLease`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_click_naming_its_reason_keeps_the_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let click = |id: &str| {
+        format!(r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"{id}","ref":"e1"}}"#)
+    };
+    send_json(&mut a, &click("k1")).await;
+    let fields = r#","reason":"timed_out","site":"act.bound","stage":"dispatch""#;
+    refuse_next(&mut worker, "OutcomeUnknown", fields).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"OutcomeUnknown","reason":"timed_out","site":"act.bound","stage":"dispatch"}"#
+    );
+    // The next click goes to the worker; the broker does not answer StaleLease itself.
+    send_json(&mut a, &click("k2")).await;
+    let early = tokio::time::timeout(Duration::from_millis(500), recv_json(&mut a)).await;
+    assert!(
+        early.is_err(),
+        "answered without the worker: {:?}",
+        early.map(|r| wire(&r))
+    );
+    answer(&mut worker, r#"{"document":"d","path":"trusted"}"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":7,"document":"d","path":"trusted"}"#
+    );
+    // An OutcomeUnknown with no reason (the shape of a lost reply) still drops the lease.
+    send_json(&mut a, &click("k3")).await;
+    refuse_next(&mut worker, "OutcomeUnknown", "").await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"OutcomeUnknown"}"#
+    );
+    send_json(&mut a, &click("k4")).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"StaleLease"}"#
+    );
+    broker.close().await;
+}
+
+/// #12660: only a click keeps its lease on a worker-answered `OutcomeUnknown`.
+/// A navigate answered the same way may have changed the tab's document and
+/// origin, so its lease is dropped and the next navigate is `StaleLease`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_navigate_naming_its_reason_drops_the_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let navigate = |id: &str| {
+        format!(
+            r#"{{"op":"page_navigate","lease":"{A_LEASE}","request_id":"{id}","url":"https://next.example.test/p"}}"#
+        )
+    };
+    send_json(&mut a, &navigate("n1")).await;
+    let fields = r#","reason":"timed_out","site":"act.bound""#;
+    refuse_next(&mut worker, "OutcomeUnknown", fields).await;
+    let reply = recv_json(&mut a).await;
+    assert_eq!(
+        reply.get("error").and_then(Json::as_str),
+        Some("OutcomeUnknown"),
+        "{}",
+        wire(&reply)
+    );
+    // A kept lease would forward n2 to the worker and leave the agent unanswered.
+    send_json(&mut a, &navigate("n2")).await;
+    let next = tokio::time::timeout(Duration::from_secs(5), recv_json(&mut a)).await;
+    assert_eq!(
+        next.map(|r| wire(&r)).ok().as_deref(),
+        Some(r#"{"ok":false,"error":"StaleLease"}"#)
+    );
+    broker.close().await;
 }
 
 /// #11211 AC2: `page_screenshot` on a tab this session does not lease (another
@@ -1143,6 +1226,263 @@ async fn lease_expiry_with_the_session_alive_orphans_no_tab() {
         "orphaned while its session lives"
     );
     detach(a).await;
+    assert_eq!(
+        list_tabs(&mut b, &mut worker, &[TAB7, TAB12]).await,
+        tabs_reply(&[TAB7, &orphaned(TAB12)])
+    );
+    broker.close().await;
+}
+
+/// #12977: the worker's `page_tabs` entry for opened tab 13.
+const TAB13: &str = r#"{"tab":13,"window":1,"index":2,"active":false,"access":true,"origin":"https://example.test","title":"New"}"#;
+/// #12977: a `select` probe answer.
+const PROBED: &str =
+    r#"{"access":true,"document":"d","origin":"https://example.test","title":"t"}"#;
+
+/// #12977: attach a further session on the capture's profile grant.
+async fn attach(state: &Path) -> UnixStream {
+    let mut agent = UnixStream::connect(state.join("agent.sock"))
+        .await
+        .expect("connect");
+    send_json(&mut agent, r#"{"op":"attach"}"#).await;
+    let ack = recv_json(&mut agent).await;
+    assert_eq!(ack.get("ok"), Some(&Json::Bool(true)), "{}", wire(&ack));
+    agent
+}
+
+/// #12977: `agent` takes a lease on `tab`; the worker answers the probe.
+async fn select(agent: &mut UnixStream, worker: &mut UnixStream, tab: i64) -> Json {
+    send_json(agent, &format!(r#"{{"op":"select","tab":{tab}}}"#)).await;
+    let cmd = answer(worker, PROBED).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_tab")));
+    let reply = recv_json(agent).await;
+    assert_eq!(reply.get("ok"), Some(&Json::Bool(true)), "{}", wire(&reply));
+    reply
+}
+
+/// #12977: the next worker command is `page_close_tab` of `tab`; returns it.
+async fn close_cmd(worker: &mut UnixStream, tab: i64) -> Json {
+    let cmd = recv_json(worker).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_close_tab")));
+    assert_eq!(cmd.get("tab"), Some(&Json::Int(tab)), "{}", wire(&cmd));
+    cmd
+}
+
+/// #12977: confirm the already-received close command `cmd`.
+async fn confirm_close(worker: &mut UnixStream, cmd: &Json) {
+    let id = cmd.get("id").and_then(Json::as_str).expect("id");
+    let email = cmd.get("email").and_then(Json::as_str).expect("email");
+    let tab = cmd.get("tab").cloned().expect("tab");
+    let reply = format!(
+        r#"{{"id":"{id}","ok":true,"email":"{email}","result":{{"closed":true}},"tab":{}}}"#,
+        wire(&tab)
+    );
+    send_json(worker, &reply).await;
+}
+
+/// #12977: no command reaches the worker within 300 ms.
+async fn worker_quiet(worker: &mut UnixStream, why: &str) {
+    let quiet = tokio::time::timeout(Duration::from_millis(300), recv_json(worker)).await;
+    assert!(quiet.is_err(), "{why}: {:?}", quiet.ok().map(|c| wire(&c)));
+}
+
+/// #12977: session `a` opens tabs 12 and 13 and ends; returns `b`, `worker` and the broker.
+async fn two_orphans(state: &Path) -> (Broker, UnixStream, UnixStream) {
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let b = conns.remove("b").expect("b");
+    let mut worker = conns.remove("worker").expect("worker");
+    open_tab(&mut a, &mut worker, 12, "https://example.test/").await;
+    open_tab(&mut a, &mut worker, 13, "https://example.test/").await;
+    detach(a).await;
+    (broker, b, worker)
+}
+
+/// #12977 AC1: one call closes every orphan, the worker hears exactly one close
+/// per orphan, the reply names both, and `browser_tabs` marks neither again.
+/// A retry with the same `request_id` answers from the journal and closes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_orphans_closes_every_orphan_and_reports_them() {
+    let dir = state_dir();
+    let (broker, mut b, mut worker) = two_orphans(dir.path()).await;
+    let frame = r#"{"op":"close_orphans","request_id":"x1"}"#;
+    send_json(&mut b, frame).await;
+    for tab in [12, 13] {
+        let cmd = close_cmd(&mut worker, tab).await;
+        confirm_close(&mut worker, &cmd).await;
+    }
+    let want = r#"{"ok":true,"closed":[12,13],"skipped":[]}"#;
+    assert_eq!(wire(&recv_json(&mut b).await), want);
+    worker_quiet(&mut worker, "a third close reached the worker").await;
+    send_json(&mut b, frame).await;
+    assert_eq!(wire(&recv_json(&mut b).await), want, "retry");
+    worker_quiet(&mut worker, "a retry closed a tab again").await;
+    assert_eq!(
+        list_tabs(&mut b, &mut worker, &[TAB7, TAB12, TAB13]).await,
+        tabs_reply(&[TAB7, TAB12, TAB13])
+    );
+    broker.close().await;
+}
+
+/// #12977 AC2: an orphan another session leases is skipped `TabClaimed` and no
+/// close of it reaches the worker; the other orphan closes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_orphans_never_closes_a_tab_another_session_leases() {
+    let dir = state_dir();
+    let (broker, mut b, mut worker) = two_orphans(dir.path()).await;
+    select(&mut b, &mut worker, 12).await;
+    let mut c = attach(dir.path()).await;
+    send_json(&mut c, r#"{"op":"close_orphans","request_id":"x1"}"#).await;
+    let cmd = close_cmd(&mut worker, 13).await;
+    confirm_close(&mut worker, &cmd).await;
+    assert_eq!(
+        wire(&recv_json(&mut c).await),
+        r#"{"ok":true,"closed":[13],"skipped":[{"tab":12,"reason":"TabClaimed"}]}"#
+    );
+    worker_quiet(&mut worker, "the leased tab's close reached the worker").await;
+    assert_eq!(
+        list_tabs(&mut c, &mut worker, &[TAB7, TAB12]).await,
+        tabs_reply(&[TAB7, &orphaned(TAB12)])
+    );
+    broker.close().await;
+}
+
+/// #12977: a close the worker refuses (`TabNotFound`, which the extension also
+/// answers for a tab still open) is not reported closed and the tab stays orphaned.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_orphans_keeps_an_orphan_the_worker_refused() {
+    let dir = state_dir();
+    let broker = Broker::start(options(dir.path(), Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut b = conns.remove("b").expect("b");
+    let mut worker = conns.remove("worker").expect("worker");
+    open_tab(&mut a, &mut worker, 12, "https://example.test/").await;
+    detach(a).await;
+    send_json(&mut b, r#"{"op":"close_orphans","request_id":"x1"}"#).await;
+    let cmd = close_cmd(&mut worker, 12).await;
+    refuse_next_cmd(&mut worker, &cmd, "TabNotFound").await;
+    assert_eq!(
+        wire(&recv_json(&mut b).await),
+        r#"{"ok":true,"closed":[],"skipped":[{"tab":12,"reason":"TabNotFound"}]}"#
+    );
+    assert_eq!(
+        list_tabs(&mut b, &mut worker, &[TAB7, TAB12]).await,
+        tabs_reply(&[TAB7, &orphaned(TAB12)])
+    );
+    broker.close().await;
+}
+
+/// #12977: with `tabs`, only a listed orphan closes; a listed id that is not an
+/// orphan is skipped `NotOrphaned` with no close sent; an unlisted orphan stays.
+/// A malformed `tabs` is refused before anything reaches the worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_orphans_closes_only_listed_orphans() {
+    let dir = state_dir();
+    let (broker, mut b, mut worker) = two_orphans(dir.path()).await;
+    for tabs in [r#""12""#, "[-1]", "[1.5]"] {
+        let frame = format!(r#"{{"op":"close_orphans","request_id":"bad","tabs":{tabs}}}"#);
+        send_json(&mut b, &frame).await;
+        assert_eq!(
+            wire(&recv_json(&mut b).await),
+            r#"{"ok":false,"error":"InvalidRequest"}"#,
+            "{tabs}"
+        );
+    }
+    let frame = r#"{"op":"close_orphans","request_id":"x1","tabs":[12,7,12]}"#;
+    send_json(&mut b, frame).await;
+    let cmd = close_cmd(&mut worker, 12).await;
+    confirm_close(&mut worker, &cmd).await;
+    assert_eq!(
+        wire(&recv_json(&mut b).await),
+        r#"{"ok":true,"closed":[12],"skipped":[{"tab":7,"reason":"NotOrphaned"}]}"#
+    );
+    worker_quiet(
+        &mut worker,
+        "a close of an unlisted or non-orphan tab was sent",
+    )
+    .await;
+    assert_eq!(
+        list_tabs(&mut b, &mut worker, &[TAB7, TAB12, TAB13]).await,
+        tabs_reply(&[TAB7, TAB12, &orphaned(TAB13)])
+    );
+    broker.close().await;
+}
+
+/// #12977: the caller's claims end with the call, after a confirmed close and
+/// after a refused one: another session then leases either tab.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_orphans_leaves_no_claim_behind() {
+    let dir = state_dir();
+    let (broker, mut b, mut worker) = two_orphans(dir.path()).await;
+    send_json(&mut b, r#"{"op":"close_orphans","request_id":"x1"}"#).await;
+    let cmd = close_cmd(&mut worker, 12).await;
+    confirm_close(&mut worker, &cmd).await;
+    let cmd = close_cmd(&mut worker, 13).await;
+    refuse_next_cmd(&mut worker, &cmd, "TabNotFound").await;
+    assert_eq!(
+        wire(&recv_json(&mut b).await),
+        r#"{"ok":true,"closed":[12],"skipped":[{"tab":13,"reason":"TabNotFound"}]}"#
+    );
+    let mut c = attach(dir.path()).await;
+    for tab in [12, 13] {
+        select(&mut c, &mut worker, tab).await;
+    }
+    broker.close().await;
+}
+
+/// #12977: while the close of an orphan is in flight (its reply held back),
+/// another session's `select` of that tab is answered `TabClaimed` and sends
+/// the worker nothing; once the reply arrives the call reports the tab closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_orphans_refuses_a_lease_while_the_close_is_in_flight() {
+    let dir = state_dir();
+    let (broker, mut b, mut worker) = two_orphans(dir.path()).await;
+    let mut c = attach(dir.path()).await;
+    send_json(
+        &mut b,
+        r#"{"op":"close_orphans","request_id":"x1","tabs":[12]}"#,
+    )
+    .await;
+    // The close reached the worker; its reply is held until `confirm_close`.
+    let held = close_cmd(&mut worker, 12).await;
+    send_json(&mut c, r#"{"op":"select","tab":12}"#).await;
+    // The select is answered before the worker is checked, so the check is not a race.
+    let reply = recv_json(&mut c).await;
+    worker_quiet(&mut worker, "the select reached the worker mid-close").await;
+    assert_eq!(
+        reply.get("error"),
+        Some(&Json::from("TabClaimed")),
+        "{}",
+        wire(&reply)
+    );
+    confirm_close(&mut worker, &held).await;
+    assert_eq!(
+        wire(&recv_json(&mut b).await),
+        r#"{"ok":true,"closed":[12],"skipped":[]}"#
+    );
+    broker.close().await;
+}
+
+/// #12977: a close answered `{"closed":false}` is skipped `BrowserRefused`,
+/// not reported closed, and the tab stays orphaned.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_orphans_treats_closed_false_as_not_closed() {
+    let dir = state_dir();
+    let (broker, mut b, mut worker) = two_orphans(dir.path()).await;
+    send_json(
+        &mut b,
+        r#"{"op":"close_orphans","request_id":"x1","tabs":[12]}"#,
+    )
+    .await;
+    let cmd = answer(&mut worker, r#"{"closed":false}"#).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_close_tab")));
+    assert_eq!(cmd.get("tab"), Some(&Json::Int(12)), "{}", wire(&cmd));
+    assert_eq!(
+        wire(&recv_json(&mut b).await),
+        r#"{"ok":true,"closed":[],"skipped":[{"tab":12,"reason":"BrowserRefused"}]}"#
+    );
     assert_eq!(
         list_tabs(&mut b, &mut worker, &[TAB7, TAB12]).await,
         tabs_reply(&[TAB7, &orphaned(TAB12)])

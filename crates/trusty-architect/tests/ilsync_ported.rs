@@ -674,6 +674,7 @@ fn mirror_with(stub: &Stub, body: &Json) -> i32 {
         parked: Vec::new(),
         mirror_log: stub.dir.path().join("ow.jsonl"),
         needs_path: stub.dir.path().join("needs.json"),
+        il_schedule: stub.dir.path().join("il-schedule.json"),
         env: &env,
         lock_wait: Duration::from_secs(1),
         prefix: PREFIX,

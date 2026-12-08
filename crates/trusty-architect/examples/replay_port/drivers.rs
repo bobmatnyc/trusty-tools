@@ -336,6 +336,8 @@ pub(crate) fn architect_mcp(args: &[String], clock: &dyn trusty_architect::Clock
         ],
         clock,
         nonce: &nonce,
+        // #13006: no recording carries a proof, so no verifier runs.
+        verifier: None,
     };
     let (mut o, mut e) = (Vec::new(), Vec::new());
     let code = cli::run(args, &mut std::io::stdin().lock(), &mut o, &mut e, &deps);

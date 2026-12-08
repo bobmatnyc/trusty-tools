@@ -23,7 +23,8 @@
 //! the command sets `TMPDIR`, its value is `$TMPDIR/<file>`, judged the same
 //! way. A `mktemp` the command defines as a function or alias is unreadable.
 //! A destination with a literal directory before the expansion keeps the
-//! #12419 judgment.
+//! #12419 judgment. #13016: a bare `$NAME` resolves only when its whole name
+//! does and every assigned shorter name does; `$C_` is not lifted by `C`.
 //! Test: `pm_guard_assigned_dest_tests.rs`
 //! (`an_unreadable_command_substitution_destination_is_refused_12322`,
 //! `an_unreadable_parameter_expansion_destination_is_refused_12322`,
@@ -35,9 +36,12 @@
 //! `an_unparseable_mktemp_or_destination_is_refused_12322`,
 //! `a_mktemp_function_or_alias_destination_is_refused_12322`,
 //! `a_mktemp_in_a_command_set_tmpdir_is_judged_there_12322`,
-//! `a_wrapped_or_composite_mktemp_destination_records_its_verdict_12322`).
+//! `a_wrapped_or_composite_mktemp_destination_records_its_verdict_12322`,
+//! `a_recorded_prefix_does_not_lift_a_longer_name_13016`).
 
 use super::{AnchorWrite, Assigned, MAX_DEPTH, is_shell_name, literal_value};
+use crate::commands::pm_guard_bash::continuation::joins_at;
+use crate::commands::pm_guard_bash::shell_lex::{QuoteScan, has_live_ansi_c_quoting};
 use crate::commands::pm_guard_trust_anchor_paths::dequote;
 
 /// The sources one variable is assigned from anywhere in a command.
@@ -64,6 +68,8 @@ enum Unresolved {
     MixedTemp,
     TooDeep,
     Shadowed,
+    /// #13016: unassigned, though a shorter name it starts with is assigned.
+    Unbraced,
 }
 
 impl Unresolved {
@@ -80,6 +86,10 @@ impl Unresolved {
             Self::Shadowed => {
                 "is assigned from `mktemp`, which the command redefines (a function, an alias \
                  or a `PATH` change)"
+            }
+            Self::Unbraced => {
+                "is not assigned in this command; to end a shorter name before more letters, \
+                 brace it (`\"${S}_bak\"`, not `\"$S\"_bak`)"
             }
         }
     }
@@ -154,8 +164,25 @@ impl Assigned {
 
     /// Record each `NAME=$(…)` or ``NAME=`…` `` in the raw `text`: `mktemp`
     /// the guard parses, or an unreadable value.
+    ///
+    /// What: the name must start the text or follow a blank, `;`, `&`, `|`,
+    /// `(`, `{` or a quote. #13016: a newline counts only when the text's
+    /// quotes balance, it holds no live `$'..'`, and the newline is unquoted
+    /// and ends no `\` continuation; otherwise the name is not recorded and
+    /// the write through it stays refused.
+    /// Test: `a_line_start_mktemp_after_a_cd_is_allowed_13016`,
+    /// `a_decoy_in_a_nested_quote_multiline_string_is_refused_13016`.
     pub(super) fn add_substitutions(&mut self, text: &str) {
         let bytes = text.as_bytes();
+        // #13016: a newline starts a command only where the quote scan vouches.
+        let scan = text.contains('\n').then(|| QuoteScan::new(text));
+        let ansi = scan.is_some() && has_live_ansi_c_quoting(text);
+        let line_start = |nl: usize| {
+            bytes[nl] == b'\n'
+                && scan.as_ref().is_some_and(|s| {
+                    s.balanced && !ansi && s.is_unquoted(nl) && !joins_at(text, s, nl)
+                })
+        };
         for (at, _) in text.match_indices('=') {
             let head = &text[..at];
             let head = head.strip_suffix('+').unwrap_or(head);
@@ -169,7 +196,8 @@ impl Assigned {
                 || matches!(
                     bytes[start - 1],
                     b' ' | b'\t' | b';' | b'&' | b'|' | b'(' | b'{' | b'\'' | b'"'
-                );
+                )
+                || line_start(start - 1);
             if !bounded || !is_shell_name(name) {
                 continue;
             }
@@ -253,8 +281,12 @@ impl Assigned {
             .map(|len| &after[..len])
             .filter(|name| self.kinds.contains_key(*name))
             .collect();
-        if known.is_empty() {
-            return self.unresolved_name(&after[..run], &format!("${}", &after[..run]), depth);
+        // #13016: the whole name must resolve too; a recorded prefix no longer
+        // lifts it. Every prefix is then checked as before.
+        let full = &after[..run];
+        if let Some((token, why)) = self.unresolved_name(full, &format!("${full}"), depth) {
+            let unbraced = why == Unresolved::Unassigned && !known.is_empty();
+            return Some((token, if unbraced { Unresolved::Unbraced } else { why }));
         }
         known
             .iter()

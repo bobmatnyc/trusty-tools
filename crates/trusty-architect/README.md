@@ -489,6 +489,9 @@ Departures from the Python:
 - `DATG_CMD` and `DASHBOARD_DB_CMD` default to the Rust ports.
 - An exception prints `<Class>: <message>`, exit 1, where the script prints
   a traceback.
+- The `--only` help ends `(ilio apply)`, where the script's help text adds an
+  internal task id after `apply`. The port omits it, and `ilsync/gen.py`
+  strips it from the help it records, so the `--help` golden has no id.
 
 ## System-maintenance ledger (`metail`)
 
@@ -666,7 +669,7 @@ The ports of `task_progress.py`, `task_tokens.py`, `track_gh.py` and
 `task_ingest.py` (#12292), one verb each, with the scripts' arguments:
 
 ```
-trusty-architect-tasks task-progress [--since ISO|today] [--dry-run] [--no-sync]
+trusty-architect-tasks task-progress [--dry-run] [--no-sync] [--task TASK] [--override-pm]
 trusty-architect-tasks task-tokens {scan | report [--days N] [--top N]}
 trusty-architect-tasks track-gh [--repo owner/name ...] [--db PATH] [--dry-run]
 trusty-architect-tasks task-ingest [--hook | --path P [P ..] | --sweep [--days N] | --backfill [DAYS] | --backfill-usage [DAYS]] [--reattribute DAYS] [--stats] [--db PATH] [--projects DIR]
@@ -676,8 +679,24 @@ Until the poller flip every verb writes only under
 `<checkout>/local/cache/shadow/`: the trial `tasks.db`, `task-progress.json`,
 `task-tokens-state.json`, `track-gh.json` and the trial IL ledger `il/`
 (seeded once from the live `state.json`). A `--db` naming any other file is
-refused with exit 2. Live files are read only. `task-progress` never starts
-`il_dashboard_sync`. Watched repos and gh config directories come from the rig
+refused with exit 2. Live files are read only. In the shadow phase
+`task-progress` never starts `il_dashboard_sync.py` (#12292 item 3).
+It computes the arguments the script would start it with, and the tests pin
+them: `--only TASK` after a `--task` run, `--pm-sweep` after a full run that
+moved a task, nothing with `--dry-run` or `--no-sync`. Stated deviation from `task_progress.py`
+(#12294): when `local/cache/tasks.db` cannot be read (missing, corrupt,
+locked past the timeout, no `events` table) `task-progress` fails closed: it
+writes no figure and no cursor, prints one `task_progress: tasks.db
+unreadable: <cause>` line on stderr, exits 1 and starts no sync, `--task`
+included. The script read such a database as "no events" and saved a 0
+cursor. A database that reads and has no events is not an error.
+When the live ledger `state.json` is malformed, `task-progress` prints the
+port's own JSON parser's detail inside the parentheses of `state.json
+malformed (...)`, where the script prints its json decoder's message; the
+golden replay compares that detail as a cut.
+`task-progress --help` ends its description at `points.`, where the script's
+help text adds an internal task id tag; `gen_progress_cli.py` strips the tag
+from the help it records, so the golden has no id. Watched repos and gh config directories come from the rig
 table; the checkouts root from `local/architect.json` `projects_root`.
 `task-ingest --sweep` and `--backfill` print progress to stderr only: the
 fresh file count at the start, then `task_ingest: sweep N/M files, K rows,

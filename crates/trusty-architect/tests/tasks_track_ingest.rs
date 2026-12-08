@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use trusty_architect::tasks::timeline::{Timeline, repo_datg_dirs};
 use trusty_architect::tasks::track::dash_ctx::{Ctx, DashDocs, enc, tm_workspaces};
 use trusty_architect::tasks::track::ingest::Ingest;
-use trusty_architect::tasks::track::ingest_db::{Db, Lock};
+use trusty_architect::tasks::track::ingest_db::Db;
 use trusty_architect::tasks::track::ingest_scan::{
     Sticky, agent_head, bound_stamp, last_return, scan_bytes, task_b, tool_use_id, ts_of,
 };
@@ -403,19 +403,6 @@ fn ingest_schema_and_migration_match_python() {
     );
 }
 
-#[test]
-fn ingest_lock_is_exclusive() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let p = tmp.path().join("tasks.db.lock");
-    let held = Lock::acquire(&p, std::time::Duration::ZERO)
-        .expect("lock")
-        .expect("free");
-    let second = Lock::acquire(&p, std::time::Duration::from_millis(120)).expect("lock");
-    assert!(second.is_none(), "a second ingest waits, then gives up");
-    drop(held);
-    assert!(
-        Lock::acquire(&p, std::time::Duration::ZERO)
-            .expect("lock")
-            .is_some()
-    );
-}
+// #12520: `ingest_lock_is_exclusive` lives in `tasks_track_ingest_lock.rs`.
+// The tests here spawn `sqlite3`, and a spawned child holds a copy of a held
+// `flock` fd until its `exec`.
