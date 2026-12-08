@@ -9,7 +9,8 @@
 //! against a `last-apply.json` newer than the session record, and a dry run.
 //! Test: `check_matches_python_on_more_blocks`, `apply_new_decision_and_action_need_the_dashboard_flag`,
 //! `collapse_refuses_a_stale_session_record`, `collapse_dry_run_writes_no_epoch`,
-//! `ilio_needs_a_project`, `ilio_check_warns_on_a_long_line_and_refuses_over_400`.
+//! `ilio_needs_a_project`, `ilio_check_warns_on_a_long_line_and_refuses_over_400`,
+//! `apply_new_detail_escapes_and_the_fenced_command_hint`.
 
 mod il_support;
 
@@ -223,5 +224,46 @@ fn ilio_check_warns_on_a_long_line_and_refuses_over_400() {
             refused.code
         ),
         ("IL-REJECT LONG next: 401 > 400\n", "", 1)
+    );
+}
+
+/// Why: a one-line `new:` carries a multi-line D detail, and a command in an owner item is refused (#12294).
+/// What: at the Architect freeze `2b2096bf06`, `ilio.py` turns a backslash-n in `detail=` into a newline
+/// and `~~~` into a code fence before the D rules run (so the three sentences count), and a
+/// `new:` line refused by the owner-item check gets `; in a new: line ~~~ is a fence, backslash-n
+/// a newline` after the message (`_problem`). The stored detail and the message are the Python's own.
+/// Test: this test.
+#[test]
+fn apply_new_detail_escapes_and_the_fenced_command_hint() {
+    let r = rig();
+    let dir = datg_dir(&r.project);
+    let detail = "First sentence of the context is here.\\nSecond sentence carries more of the detail.\\n~~~\\nsample output line\\n~~~\\nThird sentence closes the paragraph for the rule.";
+    let block = format!(
+        "```il\ntask: fx-T01\ndone: asked\npct: 20\nnew: D \"Which output format?\" detail=\"{detail}\" opts \"Plain :: keep it short\"*|\"Rich :: add colour\"\nnext: wait\n```\n"
+    );
+    let ok = run_at(&["ilio", "apply", "--no-dashboard"], &block, &r.env, NOW);
+    assert_eq!(ok.code, 0, "{}", ok.stderr);
+    let st = Json::parse(&read(&dir, "state.json")).unwrap();
+    let d = st
+        .arr("items")
+        .iter()
+        .find(|i| i.s("title") == "Which output format?")
+        .unwrap();
+    assert_eq!(
+        d.s("detail"),
+        "First sentence of the context is here.\nSecond sentence carries more of the detail.\n```\nsample output line\n```\nThird sentence closes the paragraph for the rule."
+    );
+    let before = fs::read(dir.join("state.json")).unwrap();
+    let cmd = "```il\ntask: fx-T01\ndone: asked again\npct: 25\nnew: A \"Run: cargo test -p widget first\" opts yes*|no\nnext: wait\n```\n";
+    let refused = run_at(&["ilio", "apply", "--no-dashboard"], cmd, &r.env, NOW + 60);
+    assert_eq!(refused.code, 2, "{}", refused.stdout);
+    assert_eq!(
+        refused.stderr,
+        "ilio: title holds a command outside a copy block: \"Run: cargo test -p widget first\" (put it alone in a ``` fenced block); in a new: line ~~~ is a fence, backslash-n a newline\n"
+    );
+    assert_eq!(
+        fs::read(dir.join("state.json")).unwrap(),
+        before,
+        "nothing written"
     );
 }

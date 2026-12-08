@@ -1,6 +1,7 @@
 """Regenerates check_cases.json: `ilio.py check` on blocks a golden step does not cover.
 
 Usage: generate_checks.py <architect scripts dir>. Test: `tests/il_ilio.rs` (`check_matches_python_on_more_blocks`).
+Recorded from the Architect freeze 2b2096bf06 scripts (`git archive 2b2096bf06 scripts`), #12294.
 """
 import json
 import os
@@ -38,6 +39,12 @@ cases = {
     "remind_every": blk("task: fx-T01\ndone: x\npct: 1\nremind: fx-T01 at=2026-12-01 every=0d \"n\"\nnext: y"),
     "remind_ok": blk("task: fx-T01\ndone: x\npct: 1\nremind: fx-T01 at=2026-12-01 every=2w \"n\"\nnext: y"),
     "remind_long_note": blk("task: fx-T01\ndone: x\npct: 1\nremind: fx-T01 at=2026-12-01 \"" + "n" * 170 + "\"\nnext: y"),
+    # #12294 (2b2096bf06): the loose remind form, rewritten to the strict one before the checks run.
+    "remind_loose_block_task": blk("task: fx-T01@1118\ndone: x\npct: 1\nremind: 2026-12-10 check the build\nnext: y"),
+    "remind_loose_task_every": blk("task: fx-T01\ndone: x\npct: 1\nremind: fx-T01 at=2026-12-10T09:30Z every=7d say \"hi\" there\nnext: y"),
+    "remind_loose_stale_task": blk("task: fx-T01\ndone: x\npct: 1\nremind: fx-T77 2026-12-10 ping\nnext: y"),
+    "remind_loose_bad_at": blk("task: fx-T01\ndone: x\npct: 1\nremind: 2026-12-10T09:30 ping\nnext: y"),
+    "remind_loose_long_note": blk("task: fx-T01\ndone: x\npct: 1\nremind: 2026-12-10 " + "word " * 40 + "\nnext: y"),
     "arabic_pct": blk("task: fx-T01\ndone: x\npct: ٣\nnext: y"),
     "r_ref_ok": blk("task: fx-T01\ndone: R01-a\npct: 5\nnext: y"),
     "secret_password": blk("task: fx-T01\ndone: x\npct: 5\nnext: password = abcdefgh1"),

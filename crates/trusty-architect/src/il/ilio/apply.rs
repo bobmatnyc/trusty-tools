@@ -15,7 +15,7 @@
 use super::newline::{lists_lettered_choices, parse_d_opts, parse_new, parse_subs, sentence_count};
 use super::{parent_goal, parse_block, task_id};
 use crate::il::Ledger;
-use crate::il::error::{IlResult, invalid};
+use crate::il::error::{IlError, IlResult, invalid};
 use crate::il::json::{Json, obj};
 use crate::il::limits::TITLE_MAX;
 use crate::il::ops::Ctx;
@@ -91,9 +91,10 @@ fn new_op(
     rows: &[(String, String)],
     made: &[Json],
 ) -> IlResult<Option<Json>> {
+    // #12294: the form names the detail escapes and the fenced-command rule (2b2096bf06).
     let form = || {
         invalid(format!(
-            "new: not in the form K \"title\" [goal G] [session=S] [brief=P] [task=T] [multistep] [done_when=\"acceptance criteria, T requires it\"] [detail=\"plain context, D needs 120+ chars\"] [subs=\"k: question [:: detail] [rec=yes|no] || k2: ...\" (D only)] [opts \"Label :: sentences\"*|\"Label :: sentences\" (D; A may use `opts done*`)]: {}",
+            "new: not in the form K \"title\" [goal G] [session=S] [brief=P] [task=T] [multistep] [done_when=\"acceptance criteria, T requires it\"] [detail=\"plain context, D needs 120+ chars; a backslash-n is a newline, ~~~ a code fence; a command goes alone in a fence\"] [subs=\"k: question [:: detail] [rec=yes|no] || k2: ...\" (D only)] [opts \"Label :: sentences\"*|\"Label :: sentences\" (D; A may use `opts done*`)]: {}",
             cut(raw, 80)
         ))
     };
@@ -107,7 +108,12 @@ fn new_op(
             cut(&m.title, 60)
         ));
     }
-    let dtl = strip(m.detail.as_deref().unwrap_or("")).to_owned();
+    // #12294: in a one-line `new:`, a backslash-n in detail is a newline and ~~~ a code fence (2b2096bf06).
+    let detail = m
+        .detail
+        .as_deref()
+        .map(|d| d.replace("\\n", "\n").replace("~~~", "```"));
+    let dtl = strip(detail.as_deref().unwrap_or("")).to_owned();
     let head = cut(raw, 60);
     if m.kind == 'D' && (dtl.chars().count() < 120 || sentence_count(&dtl) < 3) {
         return invalid(format!(
@@ -136,8 +142,8 @@ fn new_op(
     if m.toks.iter().any(|t| t == "multistep") {
         op.set("multistep", true);
     }
-    if m.detail.is_some() {
-        op.set("detail", m.detail.as_deref().unwrap_or(""));
+    if let Some(d) = &detail {
+        op.set("detail", d.as_str());
     }
     if let Some(s) = &m.subs {
         if m.kind != 'D' {
@@ -335,6 +341,12 @@ pub fn apply_block(
         return Ok("nothing to write".to_owned());
     }
     let n = plan.ops.len();
-    ledger.write_ops(ctx, &plan.ops)?;
+    // #12294: only a `new:` D/A reaches the owner-item check, so its refusal names the escapes (`_problem`, 2b2096bf06).
+    ledger.write_ops(ctx, &plan.ops).map_err(|e| match e {
+        IlError::Invalid(m) if m.contains("outside a copy block") => IlError::Invalid(format!(
+            "{m}; in a new: line ~~~ is a fence, backslash-n a newline"
+        )),
+        e => e,
+    })?;
     Ok(format!("wrote {n} op(s)"))
 }
