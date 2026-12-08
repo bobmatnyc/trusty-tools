@@ -9,7 +9,8 @@
 //! [`MANIFEST_FILE`] (TOML: `name`, `description`, `native_tools`, `[config]`)
 //! and [`INSTRUCTIONS_FILE`]. Fail closed: a manifest that does not parse,
 //! carries an unknown key, names a tool outside [`catalog::NATIVE_TOOLS`], or
-//! has a bad config, and a skill directory or file that is a symlink, disables
+//! has a bad config, a skill directory or file that is a symlink, and a skill
+//! file that is not a regular file or is over its size cap, disables
 //! that whole skill (no tool, no instructions) and is logged; the other
 //! skills and the rest of the assistant are unaffected.
 //! [`register_skills`] adds the loaded skills' tools to the ask registry and
@@ -36,6 +37,10 @@ pub const MANIFEST_FILE: &str = "skill.toml";
 pub const INSTRUCTIONS_FILE: &str = "instructions.md";
 /// The largest instructions file a skill may carry, in bytes.
 pub const MAX_INSTRUCTIONS_BYTES: u64 = 64 * 1024;
+/// The largest manifest a skill may carry, in bytes; a real one is under 2 KiB.
+pub const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+/// The read-failure reason for a skill file that is not a regular file.
+const NOT_REGULAR_FILE: &str = "it is not a regular file";
 
 /// A skill manifest. Unknown keys are refused.
 #[derive(Debug, Deserialize)]
@@ -173,7 +178,11 @@ impl Skills {
 
 /// Load one skill directory, or the reason it is disabled.
 fn load_one(dir: &Path, dir_name: &str) -> Result<Skill, SkillError> {
-    let text = read(dir, MANIFEST_FILE, None)?;
+    let too_large = SkillError::Read {
+        file: MANIFEST_FILE.to_string(),
+        reason: format!("it exceeds {MAX_MANIFEST_BYTES} bytes"),
+    };
+    let text = read(dir, MANIFEST_FILE, MAX_MANIFEST_BYTES, too_large)?;
     let manifest: Manifest =
         toml::from_str(&text).map_err(|e| SkillError::Manifest(e.message().to_string()))?;
     if manifest.name != dir_name {
@@ -188,7 +197,12 @@ fn load_one(dir: &Path, dir_name: &str) -> Result<Skill, SkillError> {
         }
     }
     let tools = catalog::build(&manifest.native_tools, &manifest.config)?;
-    let instructions = read(dir, INSTRUCTIONS_FILE, Some(MAX_INSTRUCTIONS_BYTES))?;
+    let instructions = read(
+        dir,
+        INSTRUCTIONS_FILE,
+        MAX_INSTRUCTIONS_BYTES,
+        SkillError::InstructionsTooLarge,
+    )?;
     if instructions.trim().is_empty() {
         return Err(SkillError::EmptyInstructions);
     }
@@ -200,23 +214,34 @@ fn load_one(dir: &Path, dir_name: &str) -> Result<Skill, SkillError> {
     })
 }
 
-/// `dir/file` as text; with `max_bytes`, a larger file is
-/// [`SkillError::InstructionsTooLarge`].
+/// `dir/file` as UTF-8 text of at most `max_bytes`; a larger file is
+/// `too_large`.
 ///
 /// Why: a symlinked manifest or instructions file would put any file the
-/// daemon can read into the manifest parser or the system prompt.
+/// daemon can read into the manifest parser or the system prompt; a FIFO
+/// would block the open, and so every ask; a file that grows while it is read
+/// would pass a size check made before the read.
 /// What: `lstat` refuses a symlink as [`SkillError::SymlinkFile`] and fails
 /// closed on a metadata error; on Unix the open uses `O_NOFOLLOW`, so a
-/// symlink swapped in after the check fails the open. The size comes from the
-/// open handle.
+/// symlink swapped in after the check fails the open, and `O_NONBLOCK`, so a
+/// FIFO does not wait for a writer. The open handle must be a regular file,
+/// else [`SkillError::Read`]. The read stops at `max_bytes + 1`, so no more
+/// than `max_bytes` is ever returned; non-UTF-8 text is [`SkillError::Read`].
 /// Test: `tests::a_symlinked_manifest_disables_only_that_skill`,
-/// `tests::a_symlinked_instructions_file_disables_only_that_skill`.
-fn read(dir: &Path, file: &str, max_bytes: Option<u64>) -> Result<String, SkillError> {
+/// `tests::a_symlinked_instructions_file_disables_only_that_skill`,
+/// `tests::a_fifo_skill_file_disables_only_that_skill`.
+fn read(
+    dir: &Path,
+    file: &str,
+    max_bytes: u64,
+    too_large: SkillError,
+) -> Result<String, SkillError> {
     let path = dir.join(file);
-    let read_error = |e: std::io::Error| SkillError::Read {
+    let refused = |reason: &str| SkillError::Read {
         file: file.to_string(),
-        reason: e.to_string(),
+        reason: reason.to_string(),
     };
+    let read_error = |e: std::io::Error| refused(&e.to_string());
     // #12981: refuse a symlinked file the way a symlinked skill directory is.
     let checked = std::fs::symlink_metadata(&path).map_err(read_error)?;
     if checked.is_symlink() {
@@ -227,16 +252,27 @@ fn read(dir: &Path, file: &str, max_bytes: Option<u64>) -> Result<String, SkillE
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+        // #12981: a FIFO must not block the open; its type is judged below.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let mut handle = options.open(&path).map_err(read_error)?;
-    let size = handle.metadata().map_err(read_error)?.len();
-    if max_bytes.is_some_and(|max| size > max) {
-        return Err(SkillError::InstructionsTooLarge);
+    let handle = options.open(path).map_err(read_error)?;
+    // #12981: judge the type and size on the open handle, then read bounded.
+    let meta = handle.metadata().map_err(read_error)?;
+    if !meta.is_file() {
+        return Err(refused(NOT_REGULAR_FILE));
     }
-    let mut text = String::new();
-    handle.read_to_string(&mut text).map_err(read_error)?;
-    Ok(text)
+    if meta.len() > max_bytes {
+        return Err(too_large);
+    }
+    let mut bytes = Vec::new();
+    handle
+        .take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(read_error)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(too_large);
+    }
+    String::from_utf8(bytes).map_err(|_| refused("it is not valid UTF-8"))
 }
 
 /// Register the tools of every skill loaded from `home` into `registry`.

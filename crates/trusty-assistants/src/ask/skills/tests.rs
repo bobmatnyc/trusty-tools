@@ -400,7 +400,7 @@ async fn a_symlinked_manifest_disables_only_that_skill() {
     let dir = install_repo_skill(&home);
     let target = tmp.path().join("outside-skill.toml");
     std::fs::rename(dir.join(MANIFEST_FILE), &target).expect("move manifest");
-    std::os::unix::fs::symlink(&target, dir.join(MANIFEST_FILE)).expect("symlink");
+    std::os::unix::fs::symlink(target, dir.join(MANIFEST_FILE)).expect("symlink");
     std::fs::write(dir.join(INSTRUCTIONS_FILE), format!("{LINK_MARKER}\n")).expect("write");
     write_skill(&home, "notes", NOTES_MANIFEST);
     assert_link_refused(&home, MANIFEST_FILE, "symlinked manifest");
@@ -426,13 +426,56 @@ async fn a_symlinked_instructions_file_disables_only_that_skill() {
             "inside the home" => inside,
             _ => {
                 let hop = tmp.path().join("hop.md");
-                std::os::unix::fs::symlink(&outside, &hop).expect("hop");
+                std::os::unix::fs::symlink(outside, &hop).expect("hop");
                 hop
             }
         };
         let link = dir.join(INSTRUCTIONS_FILE);
         std::fs::remove_file(&link).expect("remove instructions");
-        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        std::os::unix::fs::symlink(target, &link).expect("symlink");
         assert_link_refused(&home, INSTRUCTIONS_FILE, case);
+    }
+}
+
+/// #12981: a FIFO named `instructions.md` or `skill.toml` disables the skill
+/// with a not-a-regular-file reason and does not block the load; no train
+/// tool is registered and `notes` beside it still loads.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_fifo_skill_file_disables_only_that_skill() {
+    for file in [INSTRUCTIONS_FILE, MANIFEST_FILE] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = home(&tmp);
+        let dir = install_repo_skill(&home);
+        write_skill(&home, "notes", NOTES_MANIFEST);
+        std::fs::remove_file(dir.join(file)).expect("remove file");
+        let path = dir.join(file).into_os_string().into_encoded_bytes();
+        let fifo = std::ffi::CString::new(path).expect("path");
+        // SAFETY: `fifo` is a valid NUL-terminated path for the call's duration.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "mkfifo");
+        // Nothing opens the FIFO for writing: a loader that blocks on it hangs here.
+        let skills = Skills::load(&home);
+        let loaded: Vec<&str> = skills.loaded.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(loaded, vec!["notes"], "{file}");
+        assert_eq!(
+            skills.disabled,
+            vec![(
+                "metro-north".to_string(),
+                SkillError::Read {
+                    file: file.to_string(),
+                    reason: NOT_REGULAR_FILE.to_string(),
+                }
+            )],
+            "{file}"
+        );
+        let names = names(&registry(&home));
+        assert!(
+            !names.iter().any(|n| n.starts_with("get_train")),
+            "{file}: {names:?}"
+        );
+        assert!(
+            names.iter().any(|n| n == OKG_SEARCH_TOOL_NAME),
+            "{file}: {names:?}"
+        );
     }
 }
