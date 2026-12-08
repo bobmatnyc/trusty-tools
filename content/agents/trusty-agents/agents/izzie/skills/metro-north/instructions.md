@@ -1,3 +1,7 @@
+---
+metadata:
+  version: "0.1.0"
+---
 # Metro-North trains
 
 For a question about Metro-North trains between two stations, call

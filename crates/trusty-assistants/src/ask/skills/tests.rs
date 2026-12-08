@@ -128,7 +128,11 @@ async fn a_home_with_the_skill_gets_the_train_tools() {
     assert!(listed.contains(TRAIN_ALERTS_TOOL), "{listed}");
     let prompt = system_prompt(&home, "be brief");
     let shipped = std::fs::read_to_string(repo_skill().join(INSTRUCTIONS_FILE)).expect("read");
-    assert!(prompt.contains(shipped.trim_end()), "{prompt}");
+    // #12981: the shipped file's frontmatter is stripped before the prompt.
+    assert!(
+        prompt.contains(strip_frontmatter(&shipped).trim_end()),
+        "{prompt}"
+    );
     assert!(prompt.contains("Skill `metro-north`"), "{prompt}");
 
     let refused = registry.dispatch(TRAIN_SCHEDULE_TOOL, json!({})).await;
@@ -269,6 +273,40 @@ fn the_repo_skill_unit_loads_with_the_real_loader() {
     let manifest: toml::Table = toml::from_str(&text).expect("toml");
     let config = manifest["config"].as_table().expect("[config]");
     assert_eq!(train_source(config).expect("config").url, DEFAULT_FEED_URL);
+}
+
+/// #12981: a leading frontmatter block in `instructions.md` never reaches the
+/// skill or the prompt; a file holding only frontmatter is empty.
+#[test]
+fn instructions_frontmatter_never_reaches_the_prompt() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = home(&tmp);
+    write_skill(
+        &home,
+        "notes",
+        "name = \"notes\"\ndescription = \"plain\"\n",
+    );
+    let dir = home.path().join(SKILLS_DIR).join("notes");
+    let file = dir.join(INSTRUCTIONS_FILE);
+    let front = "---\nmetadata:\n  version: \"0.1.0\"\n---\n";
+    let body = format!("{SKILL_TEXT} via notes.\n");
+    std::fs::write(&file, format!("{front}{body}")).expect("instructions");
+
+    let skills = Skills::load(&home);
+    assert!(skills.disabled.is_empty(), "{:?}", skills.disabled);
+    assert_eq!(skills.loaded.len(), 1);
+    assert_eq!(skills.loaded[0].instructions, body);
+    let prompt = skills_prompt(&home);
+    assert!(prompt.contains(body.trim_end()), "{prompt}");
+    assert!(!prompt.contains("version: \"0.1.0\""), "{prompt}");
+
+    std::fs::write(&file, front).expect("frontmatter only");
+    let skills = Skills::load(&home);
+    assert!(skills.loaded.is_empty());
+    assert_eq!(
+        skills.disabled,
+        vec![("notes".to_string(), SkillError::EmptyInstructions)]
+    );
 }
 
 /// The skill's `feed_url` and `api_key_env` NAME are what the tool requests

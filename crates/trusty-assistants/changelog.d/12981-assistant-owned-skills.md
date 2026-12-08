@@ -5,7 +5,8 @@ Added
   `instructions.md` ([#12981](https://github.com/bobmatnyc/trusty-tools/issues/12981)).
   On the ask path its tools join that assistant's registry and its
   instructions join that assistant's system prompt; a home with no such
-  directory gets neither. A manifest that does not parse, carries an unknown
+  directory gets neither. A leading `---` frontmatter block in
+  `instructions.md` is stripped and never reaches the prompt. A manifest that does not parse, carries an unknown
   key, or names a tool outside the compile-time catalog (today only
   `get_train_schedule` and `get_train_alerts`) disables that whole skill and
   is logged. The repo ships Izzie's `metro-north` unit under

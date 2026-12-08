@@ -25,6 +25,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use trusty_code::tools::{ToolExecutor, ToolRegistry};
 
+use crate::agents::persona::strip_frontmatter;
 use crate::assistants::AssistantHome;
 
 pub mod catalog;
@@ -176,7 +177,9 @@ impl Skills {
     }
 }
 
-/// Load one skill directory, or the reason it is disabled.
+/// Load one skill directory, or the reason it is disabled. A leading `---`
+/// frontmatter block in the instructions is stripped before the empty check.
+/// Test: `tests::instructions_frontmatter_never_reaches_the_prompt`.
 fn load_one(dir: &Path, dir_name: &str) -> Result<Skill, SkillError> {
     let too_large = SkillError::Read {
         file: MANIFEST_FILE.to_string(),
@@ -197,12 +200,15 @@ fn load_one(dir: &Path, dir_name: &str) -> Result<Skill, SkillError> {
         }
     }
     let tools = catalog::build(&manifest.native_tools, &manifest.config)?;
-    let instructions = read(
+    let raw = read(
         dir,
         INSTRUCTIONS_FILE,
         MAX_INSTRUCTIONS_BYTES,
         SkillError::InstructionsTooLarge,
     )?;
+    // #12981: the shipped file carries content-manifest frontmatter; the
+    // prompt gets only the body.
+    let instructions = strip_frontmatter(&raw).to_string();
     if instructions.trim().is_empty() {
         return Err(SkillError::EmptyInstructions);
     }
