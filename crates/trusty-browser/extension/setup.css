@@ -31,3 +31,7 @@ output:not(:empty) { margin-top: 8px; }
 #offline p, #online p { margin: 0 0 8px; overflow-wrap: anywhere; }
 #connected-email { margin-bottom: 2px; font-weight: 600; }
 #online .note { font-size: 12px; color: #68361d; }
+/* #12982: the build lines wrap inside the 284px popup, never scroll sideways. */
+.about { margin-top: 10px; padding-top: 6px; border-top: 1px solid #ead9c8; }
+.about p { margin: 0; font-size: 11px; color: #6f6157; overflow-wrap: anywhere; }
+.about #build { margin-top: 2px; }
