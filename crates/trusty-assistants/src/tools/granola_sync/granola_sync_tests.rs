@@ -397,6 +397,26 @@ fn a_log_with_no_attempt_degrades() {
     assert_cannot_verify(&fixture.report(), "log_dir", "no daily log");
 }
 
+/// #12986: a step line with no attempt before it in the newest log is
+/// "cannot verify"; the older log's successful attempt must not answer.
+#[test]
+fn an_orphan_step_line_degrades_and_hides_older_logs() {
+    let orphans = [
+        "[2026-01-09 00:00:05] ERROR: Example sync failed (exit 3)\n",
+        "[2026-01-09 00:00:05] OK: Example sync\n",
+        "[2026-01-09 00:00:05] PAUSED: Example sync\n",
+    ];
+    for orphan in orphans {
+        let fixture = Fixture::new();
+        write(&fixture.newest_log(), orphan);
+        let report = fixture.report();
+        assert_cannot_verify(&report, "sync_log", orphan);
+        assert_reason(&report, "sync_log: a step line has no attempt before it");
+        assert!(report.last_attempt.is_none(), "{orphan}");
+        assert_no_private_text(&report, &fixture);
+    }
+}
+
 #[test]
 fn a_non_utf8_log_degrades() {
     let fixture = Fixture::new();

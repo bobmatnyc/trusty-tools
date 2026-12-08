@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use crate::tools::traits::{ToolExecutor, ToolResult};
 use evidence::{EntryKind, Fault, list_dir, read_capped};
-use sync_log::{Attempt, Outcome};
+use sync_log::{Attempt, LogScan, Outcome};
 
 pub mod evidence;
 mod meetings;
@@ -311,7 +311,10 @@ pub fn is_utc_stamp(stamp: &str) -> bool {
         && b[5].is_ascii_digit()
 }
 
-/// The last attempt in the newest daily logs, newest first.
+/// The last attempt in the newest daily logs, newest first. The newest log
+/// naming the step decides; an orphan step line there is a reason, not a
+/// fall-through to an older log.
+/// Test: `tests::an_orphan_step_line_degrades_and_hides_older_logs`.
 fn find_attempt(config: &GranolaSyncConfig, reasons: &mut Reasons) -> Option<Attempt> {
     let entries = match list_dir(&config.log_dir, MAX_DIR_ENTRIES) {
         Ok(entries) => entries,
@@ -343,8 +346,15 @@ fn find_attempt(config: &GranolaSyncConfig, reasons: &mut Reasons) -> Option<Att
                 return None;
             }
         };
-        if let Some(attempt) = sync_log::last_attempt(&text, &config.log_step) {
-            return Some(attempt);
+        match sync_log::last_attempt(&text, &config.log_step) {
+            LogScan::Attempt(attempt) => return Some(attempt),
+            // #12986: the newest log naming the step shows a run with no
+            // start; an older log's attempt is not the last one.
+            LogScan::Orphan => {
+                reasons.note("sync_log", "a step line has no attempt before it");
+                return None;
+            }
+            LogScan::Silent => {}
         }
     }
     None

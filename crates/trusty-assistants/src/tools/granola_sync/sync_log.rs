@@ -7,9 +7,11 @@
 //! `[YYYY-MM-DD HH:MM:SS] <message>`, keeping the last `Starting:` attempt
 //! and the outcome recorded after it. Every other line is ignored unless it
 //! names the step in a form outside the set, which makes the outcome
-//! [`Outcome::Unknown`].
+//! [`Outcome::Unknown`]. A step line with no attempt before it marks the log
+//! [`LogScan::Orphan`].
 //! Test: `super::tests::an_attempt_with_no_outcome_degrades`,
-//! `super::tests::an_unrecognised_step_line_is_unknown_and_degrades`.
+//! `super::tests::an_unrecognised_step_line_is_unknown_and_degrades`,
+//! `super::tests::an_orphan_step_line_degrades_and_hides_older_logs`.
 
 use serde::Serialize;
 
@@ -37,19 +39,33 @@ pub struct Attempt {
     pub exit_code: Option<u32>,
 }
 
-/// The last attempt of `step` in `text`, or `None` when `text` holds none.
+/// What one daily log says about the step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogScan {
+    /// No shell line names the step.
+    Silent,
+    /// A shell line names the step, but no attempt opens in this log.
+    Orphan,
+    /// The last attempt in this log.
+    Attempt(Attempt),
+}
+
+/// What `text` says about `step`: its last attempt, an orphan, or nothing.
 ///
 /// What: `Starting: <step>` opens an attempt; `OK: <step>` and
 /// `ERROR:`/`WARNING: <step> failed (exit N)` record its outcome once;
 /// `ERROR: failed step: <step>` confirms a failure. A second outcome, a
 /// confirmation of no failure, or any other shell line naming the step after
-/// the attempt sets [`Outcome::Unknown`]. Lines before the first attempt are
-/// not attempts.
+/// the attempt sets [`Outcome::Unknown`]. A step line before the first
+/// attempt is not an attempt; with no attempt after it the log is
+/// [`LogScan::Orphan`], never [`LogScan::Silent`].
 /// Test: `super::tests::an_attempt_with_no_outcome_degrades`,
 /// `super::tests::a_failed_attempt_reports_its_exit_code`,
-/// `super::tests::an_unrecognised_step_line_is_unknown_and_degrades`.
-pub fn last_attempt(text: &str, step: &str) -> Option<Attempt> {
+/// `super::tests::an_unrecognised_step_line_is_unknown_and_degrades`,
+/// `super::tests::an_orphan_step_line_degrades_and_hides_older_logs`.
+pub fn last_attempt(text: &str, step: &str) -> LogScan {
     let mut last: Option<Attempt> = None;
+    let mut orphan = false;
     for line in text.lines() {
         let Some((stamp, message)) = shell_line(line) else {
             continue;
@@ -63,16 +79,19 @@ pub fn last_attempt(text: &str, step: &str) -> Option<Attempt> {
                     exit_code: None,
                 });
             }
-            // An outcome before any attempt in this file belongs to a run
-            // this file does not show; it is not an attempt.
-            role => {
-                if let Some(attempt) = last.as_mut() {
-                    record(attempt, role);
-                }
-            }
+            role => match last.as_mut() {
+                Some(attempt) => record(attempt, role),
+                // #12986: an outcome before any attempt belongs to a run this
+                // log does not show; it must not let an older log answer.
+                None => orphan = true,
+            },
         }
     }
-    last
+    match last {
+        Some(attempt) => LogScan::Attempt(attempt),
+        None if orphan => LogScan::Orphan,
+        None => LogScan::Silent,
+    }
 }
 
 /// Apply one outcome line to the open attempt.
