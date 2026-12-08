@@ -1,19 +1,17 @@
-//! A writing turn is complete only with its article and teaser in this
-//! thread (#12832 criterion 10).
+//! A writing turn is complete only with its article and teaser saved for it
+//! (#12832 criterion 10).
 //!
 //! Why: in the writing UAT the assistant proposed a handoff and the thread
 //! held zero files; a handoff, or one file of the two, read as a finished
 //! writing flow. Architect ruling: the flow is met only when the article and
-//! the teaser are both saved in the ask's own thread.
+//! the teaser are both saved in the ask's own thread, and only a file the
+//! assistant wrote in answer to this request counts (review G1).
 //! What: [`settled`] acts on a request for an article and a teaser
-//! ([`asks_for_both`]). A thread's own store ([`Store::Thread`]: a thread ask
-//! or a UI files session) counts every markdown file listed in it, earlier
-//! turns included. The plain ask's store is shared by every plain ask
-//! ([`Store::Ask`]), so there only this turn's saves count. With both
-//! artifacts covered ([`missing`]) the answer is returned byte for byte;
-//! otherwise [`INCOMPLETE`] and the missing artifacts are appended, whatever
-//! the answer or a handoff says. A store that cannot be listed is never
-//! read as complete.
+//! ([`asks_for_both`]). Only this turn's `save_markdown` saves into the ask's
+//! own store count: a user upload, or a file an earlier request saved, never
+//! does. With both artifacts covered ([`missing`]) the answer is returned
+//! byte for byte; otherwise [`INCOMPLETE`] and the missing artifacts are
+//! appended, whatever the answer or a handoff says.
 //! Test: `super::tests::writing_flow_tests`,
 //! `super::tests::writing_flow_unit_tests`.
 
@@ -26,23 +24,12 @@ use super::live_state::ToolCallRecord;
 use super::save_markdown::saved_files;
 use super::writing::append_note;
 use crate::assistants::AssistantHome;
-use crate::attachments::AttachmentStore;
 
 /// The head of the note an incomplete writing flow gets.
 pub const INCOMPLETE: &str = "The writing flow is not complete:";
 
 /// The artifacts the writing flow owes, in the order they are named.
 const ARTIFACTS: [&str; 2] = ["article", "teaser"];
-
-/// Where an ask's files are judged; each holds the attachments session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Store {
-    /// A thread's own store: every file in it belongs to this thread.
-    Thread(String),
-    /// The plain ask's store, shared by every plain ask: only this turn's
-    /// saves belong to this ask.
-    Ask(String),
-}
 
 /// The word `article`, singular or plural.
 static ARTICLE: LazyLock<Regex> =
@@ -143,25 +130,6 @@ pub fn missing(files: &[String]) -> Vec<&'static str> {
     open.into_iter().skip(spare).collect()
 }
 
-/// The markdown files listed in `session`'s store that sit directly in its
-/// folder and exist; `Err` when the store cannot be listed.
-fn listed(home: &AssistantHome, session: &str) -> Result<Vec<String>, String> {
-    let dir = home.attachments_dir().join(session);
-    let rows = AttachmentStore::for_home(home)
-        .list(session)
-        .map_err(|e| e.to_string())?;
-    Ok(rows
-        .into_iter()
-        .filter(|r| r.stored_path.parent() == Some(dir.as_path()) && r.stored_path.is_file())
-        .filter_map(|r| {
-            r.stored_path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-        })
-        .filter(|n| n.to_ascii_lowercase().ends_with(".md"))
-        .collect())
-}
-
 /// The file names this turn saved directly in `session`'s folder that exist.
 fn saved_here(calls: &[ToolCallRecord], home: &AssistantHome, session: &str) -> Vec<String> {
     let dir = home.attachments_dir().join(session);
@@ -176,56 +144,42 @@ fn saved_here(calls: &[ToolCallRecord], home: &AssistantHome, session: &str) -> 
 }
 
 /// `answer`, with [`INCOMPLETE`] appended when this turn was asked for an
-/// article and a teaser and `store` does not hold both for it.
+/// article and a teaser and did not save both into `session`'s store.
 ///
 /// Why: #12832 criterion 10 — a handoff without these artifacts does not
 /// satisfy the writing flow; nor does one of the two.
-/// What: see the module docs. Every note is true of `store` at reply time:
-/// "not saved in this thread" for a [`Store::Thread`] listing, "not saved by
-/// this ask" for a [`Store::Ask`], and "could not be read" when the listing
-/// fails. A turn left incomplete logs one warn line.
+/// What: see the module docs. The note speaks of this request only ("not
+/// saved for this request"), so it stays true when the thread already holds
+/// an earlier file. A turn left incomplete logs one warn line.
 /// Test: `super::tests::writing_flow_tests::a_handoff_without_the_article_and_teaser_does_not_complete_the_writing_flow`,
 /// `super::tests::writing_flow_tests::one_saved_artifact_of_two_is_reported_incomplete`,
 /// `super::tests::writing_flow_tests::another_plain_asks_file_never_completes_this_ask`,
-/// `super::tests::writing_flow_tests::a_follow_up_in_a_files_session_counts_the_earlier_turns_files`,
+/// `super::tests::writing_flow_tests::a_follow_up_note_speaks_of_this_request_never_of_the_thread`,
 /// `super::tests::writing_flow_unit_tests::a_save_outside_this_threads_store_does_not_count`,
-/// `super::tests::writing_flow_unit_tests::a_thread_store_counts_its_files_from_earlier_turns`,
-/// `super::tests::writing_flow_unit_tests::an_unreadable_thread_store_is_never_reported_complete`.
+/// `super::tests::writing_flow_unit_tests::a_user_upload_never_covers_an_artifact`,
+/// `super::tests::writing_flow_unit_tests::an_earlier_requests_files_never_cover_this_request`.
 pub fn settled(
     answer: &str,
     question: &str,
     calls: &[ToolCallRecord],
     home: &AssistantHome,
-    store: &Store,
+    session: &str,
 ) -> String {
     if !asks_for_both(question) {
         return answer.to_string();
     }
-    let (files, place) = match store {
-        Store::Thread(session) => (listed(home, session), "in this thread"),
-        Store::Ask(session) => (Ok(saved_here(calls, home, session)), "by this ask"),
-    };
-    let note = match files {
-        Err(e) => {
-            tracing::warn!(error = %e, "ask: the writing flow's thread files could not be read");
-            format!(
-                "{INCOMPLETE} this thread's files could not be read, so the article and the \
-                 teaser are not confirmed as saved."
-            )
-        }
-        Ok(files) => {
-            let open = missing(&files);
-            if open.is_empty() {
-                return answer.to_string();
-            }
-            let named: Vec<String> = open.iter().map(|a| format!("the {a}")).collect();
-            let verb = if named.len() == 1 { "was" } else { "were" };
-            format!(
-                "{INCOMPLETE} {} {verb} not saved {place}.",
-                named.join(" and ")
-            )
-        }
-    };
+    // #12832 G1: only this turn's own saves count; never an upload or an
+    // earlier request's file listed in the same store.
+    let open = missing(&saved_here(calls, home, session));
+    if open.is_empty() {
+        return answer.to_string();
+    }
+    let named: Vec<String> = open.iter().map(|a| format!("the {a}")).collect();
+    let verb = if named.len() == 1 { "was" } else { "were" };
+    let note = format!(
+        "{INCOMPLETE} {} {verb} not saved for this request.",
+        named.join(" and ")
+    );
     tracing::warn!("ask: the writing flow ended without its article and teaser");
     let mut out = answer.to_string();
     append_note(&mut out, &note);

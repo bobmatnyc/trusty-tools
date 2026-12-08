@@ -7,7 +7,7 @@ use serde_json::json;
 use super::instance;
 use crate::ask::SAVE_MARKDOWN_TOOL_NAME;
 use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
-use crate::ask::writing_flow::{INCOMPLETE, Store, artifact_of, asks_for_both, missing, settled};
+use crate::ask::writing_flow::{INCOMPLETE, artifact_of, asks_for_both, missing, settled};
 use crate::attachments::AttachmentStore;
 
 const SESSION: &str = "thr_00000000000000aa";
@@ -37,8 +37,8 @@ fn written(dir: &std::path::Path, file: &str) -> std::path::PathBuf {
     path
 }
 
-/// Why: #12832 criterion 10 — in the plain ask's shared store only this
-/// turn's saves count. A teaser saved in another store, one that is recorded
+/// Why: #12832 criterion 10 — only this turn's saves into the ask's own
+/// store count. A teaser saved in another store, one that is recorded
 /// but not on disk, one in a sub-folder, and a failed call each leave the
 /// teaser missing; both saved here complete the flow.
 #[test]
@@ -46,7 +46,6 @@ fn a_save_outside_this_threads_store_does_not_count() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let here = home.attachments_dir().join(SESSION);
-    let store = Store::Ask(SESSION.into());
     let article = saved(&written(&here, "article.md"));
     let teaser_here = saved(&written(&here, "teaser.md"));
     let elsewhere = saved(&written(&home.attachments_dir().join(OTHER), "teaser.md"));
@@ -54,73 +53,82 @@ fn a_save_outside_this_threads_store_does_not_count() {
     let nested = saved(&written(&here.join("sub"), "teaser.md"));
     let mut failed = teaser_here.clone();
     failed.ok = false;
-    let want = format!("Done.\n\n{INCOMPLETE} the teaser was not saved by this ask.");
+    let want = format!("Done.\n\n{INCOMPLETE} the teaser was not saved for this request.");
     for teaser in [elsewhere, not_on_disk, nested, failed] {
         let calls = [article.clone(), teaser.clone()];
-        let out = settled("Done.", QUESTION, &calls, &home, &store);
+        let out = settled("Done.", QUESTION, &calls, &home, SESSION);
         assert_eq!(out, want, "{teaser:?}");
     }
     let calls = [article, teaser_here];
-    assert_eq!(settled("Done.", QUESTION, &calls, &home, &store), "Done.");
-    // The same two files judged for another store are not in it.
-    let out = settled("Done.", QUESTION, &calls, &home, &Store::Ask(OTHER.into()));
+    assert_eq!(settled("Done.", QUESTION, &calls, &home, SESSION), "Done.");
+    // The same two saves judged for another store are not in it.
+    let out = settled("Done.", QUESTION, &calls, &home, OTHER);
     assert!(
-        out.contains("the article and the teaser were not saved by this ask"),
+        out.contains("the article and the teaser were not saved for this request"),
         "{out}"
     );
 }
 
-/// Why: #12832 criterion 10, review B1 — a thread's own store counts every
-/// file listed in it, earlier turns included, so a turn that saves nothing
-/// is not told an artifact the store holds was "not saved in this thread";
-/// a file in another thread's store never counts.
+/// Why: #12832 criterion 10, review G1 input 1 — a user upload lands in the
+/// same store and manifest as the assistant's saves, yet it is never an
+/// artifact of this request: the uploaded article does not cover the article
+/// when the turn saves only the teaser, nor anything when it saves nothing.
 #[test]
-fn a_thread_store_counts_its_files_from_earlier_turns() {
+fn a_user_upload_never_covers_an_artifact() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let files = AttachmentStore::for_home(&home);
-    files
-        .save_markdown(SESSION, Some("Blue Shelf article"), "# a\n")
+    let here = home.attachments_dir().join(SESSION);
+    AttachmentStore::for_home(&home)
+        .store(
+            SESSION,
+            "the-blue-shelf.md",
+            Some("text/markdown"),
+            b"# The Blue Shelf\n",
+        )
         .unwrap();
-    files
-        .save_markdown(OTHER, Some("Blue Shelf teaser"), "t\n")
-        .unwrap();
-    let here = Store::Thread(SESSION.into());
-    let want = format!("Done.\n\n{INCOMPLETE} the teaser was not saved in this thread.");
-    assert_eq!(settled("Done.", QUESTION, &[], &home, &here), want);
-    files
-        .save_markdown(SESSION, Some("Blue Shelf teaser"), "t\n")
-        .unwrap();
-    assert_eq!(settled("Done.", QUESTION, &[], &home, &here), "Done.");
-    let other = Store::Thread(OTHER.into());
-    let want = format!("Done.\n\n{INCOMPLETE} the article was not saved in this thread.");
-    assert_eq!(settled("Done.", QUESTION, &[], &home, &other), want);
+    let teaser = saved(&written(&here, "the-blue-shelf-teaser.md"));
+    let want = format!("Done.\n\n{INCOMPLETE} the article was not saved for this request.");
+    assert_eq!(settled("Done.", QUESTION, &[teaser], &home, SESSION), want);
+    let want = format!(
+        "Done.\n\n{INCOMPLETE} the article and the teaser were not saved for this request."
+    );
+    assert_eq!(settled("Done.", QUESTION, &[], &home, SESSION), want);
 }
 
-/// Why: #12832 criterion 10, the error arm — a thread store whose manifest
-/// cannot be read is never reported complete, and the note says it could not
-/// be read rather than that nothing was saved.
+/// Why: #12832 criterion 10, review G1 inputs 2 and 3 — files an earlier
+/// request saved in the same thread store never cover this request: a turn
+/// that saves nothing names both artifacts, a turn that saves only the
+/// teaser names the article, and a revision of an earlier article covers
+/// the article only, never the teaser.
 #[test]
-fn an_unreadable_thread_store_is_never_reported_complete() {
+fn an_earlier_requests_files_never_cover_this_request() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let dir = home.attachments_dir().join(SESSION);
-    written(&dir, "article.md");
-    written(&dir, "teaser.md");
-    std::fs::write(dir.join("manifest.json"), "not json").unwrap();
-    let out = settled(
-        "Done.",
-        QUESTION,
-        &[],
-        &home,
-        &Store::Thread(SESSION.into()),
+    let here = home.attachments_dir().join(SESSION);
+    let files = AttachmentStore::for_home(&home);
+    for title in [
+        "meeting notes",
+        "agenda",
+        "Blue Shelf article",
+        "blue shelf",
+    ] {
+        files.save_markdown(SESSION, Some(title), "x\n").unwrap();
+    }
+    let both = format!(
+        "Done.\n\n{INCOMPLETE} the article and the teaser were not saved for this request."
     );
+    assert_eq!(settled("Done.", QUESTION, &[], &home, SESSION), both);
+    let teaser = saved(&written(&here, "teaser.md"));
+    let article = format!("Done.\n\n{INCOMPLETE} the article was not saved for this request.");
+    assert_eq!(
+        settled("Done.", QUESTION, &[teaser], &home, SESSION),
+        article
+    );
+    let revised = saved(&written(&here, "blue-shelf-revised.md"));
+    let out = settled("Done.", QUESTION, &[revised], &home, SESSION);
     assert_eq!(
         out,
-        format!(
-            "Done.\n\n{INCOMPLETE} this thread's files could not be read, so the article \
-             and the teaser are not confirmed as saved."
-        )
+        format!("Done.\n\n{INCOMPLETE} the teaser was not saved for this request.")
     );
 }
 
@@ -140,13 +148,7 @@ fn each_request_for_both_runs_the_check() {
         "Save the current author-edited The Blue Shelf as an article and a teaser.",
     ] {
         assert!(asks_for_both(question), "{question}");
-        let out = settled(
-            "Handed off.",
-            question,
-            &[],
-            &home,
-            &Store::Ask(SESSION.into()),
-        );
+        let out = settled("Handed off.", question, &[], &home, SESSION);
         assert!(out.contains(INCOMPLETE), "{question}: {out}");
     }
 }
@@ -158,7 +160,7 @@ fn each_request_for_both_runs_the_check() {
 fn a_question_not_asking_for_both_is_unchanged() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let here = Store::Thread(SESSION.into());
+    let here = SESSION;
     for question in [
         "write a teaser",
         "What is the teaser of this article?",
@@ -166,20 +168,20 @@ fn a_question_not_asking_for_both_is_unchanged() {
     ] {
         assert!(!asks_for_both(question), "{question}");
         let answer = "I handed it off.\n\nthread-name: Shelf";
-        assert_eq!(settled(answer, question, &[], &home, &here), answer);
+        assert_eq!(settled(answer, question, &[], &home, here), answer);
     }
     let out = settled(
         "Proposed.\n\nthread-name: Shelf",
         QUESTION,
         &[],
         &home,
-        &here,
+        here,
     );
     assert_eq!(
         out,
         format!(
-            "Proposed.\n\n{INCOMPLETE} the article and the teaser were not saved in this \
-             thread.\n\nthread-name: Shelf"
+            "Proposed.\n\n{INCOMPLETE} the article and the teaser were not saved for this \
+             request.\n\nthread-name: Shelf"
         )
     );
 }

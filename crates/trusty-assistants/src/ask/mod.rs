@@ -515,8 +515,8 @@ impl AskEngine {
         // #12841: the final answer: no unbacked claim, no source file as artifact.
         let answer = turn_settle::settle_saves(&answer, &self.home, &turn.calls);
         // #12832 crit 10: a handoff without the article and teaser is not done.
-        let store = self.flow_store();
-        let answer = writing_flow::settled(&answer, question, &turn.calls, &self.home, &store);
+        let session = self.file_session();
+        let answer = writing_flow::settled(&answer, question, &turn.calls, &self.home, &session);
         let answer = self.with_pending_action(answer, pending_turn).await?;
         log.append(&TurnRecord::now(question, &answer).with_thread_key(self.thread_key.clone()))?;
         Ok((answer, save_markdown::saved_names(&turn.calls)))

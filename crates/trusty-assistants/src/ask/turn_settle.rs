@@ -11,7 +11,7 @@
 //! under [`save_markdown::NO_FILE_SAVED`], so a failed save shows one notice
 //! that never denies the tool; any other turn gets [`artifact_claims::checked`]
 //! alone, as on main. #12832 crit 10: a thread turn then gets
-//! [`writing_flow::settled`] in its [`AskEngine::flow_store`].
+//! [`writing_flow::settled`] over its own saves in [`AskEngine::file_session`].
 //! Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`,
 //! `super::tests::thread_tests::a_provider_error_ends_the_turn_failed_never_done`.
 
@@ -108,8 +108,9 @@ impl AskEngine {
                 // #12832, #12841: as in a plain ask.
                 let answer = settle_saves(&answer, &self.home, &turn.calls);
                 // #12832 crit 10: as in a plain ask.
-                let store = self.flow_store();
-                let answer = writing_flow::settled(&answer, &text, &turn.calls, &self.home, &store);
+                let session = self.file_session();
+                let answer =
+                    writing_flow::settled(&answer, &text, &turn.calls, &self.home, &session);
                 // See #12453: an unread pending action fails the turn.
                 let saved = save_markdown::saved_names(&turn.calls);
                 self.with_pending_action(answer, pending_turn)
@@ -144,20 +145,6 @@ impl AskEngine {
         match &self.thread {
             Some(thread) => threads::thread_id(thread.origin, &thread.key),
             None => crate::handoff::architect::ask_thread_id(self.home.id()),
-        }
-    }
-
-    /// The store the writing flow is judged in: [`Self::file_session`] as a
-    /// thread's own store when a UI files session or a thread names it, else
-    /// as the plain ask's shared store (#12832 crit 10).
-    /// Test: `tests::writing_flow_tests::a_follow_up_in_a_files_session_counts_the_earlier_turns_files`,
-    /// `tests::writing_flow_tests::another_plain_asks_file_never_completes_this_ask`.
-    pub(super) fn flow_store(&self) -> writing_flow::Store {
-        let session = self.file_session();
-        if self.files_session.is_some() || self.thread.is_some() {
-            writing_flow::Store::Thread(session)
-        } else {
-            writing_flow::Store::Ask(session)
         }
     }
 
