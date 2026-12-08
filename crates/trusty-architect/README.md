@@ -690,6 +690,10 @@ writes no figure and no cursor, prints one `task_progress: tasks.db
 unreadable: <cause>` line on stderr, exits 1 and starts no sync, `--task`
 included. The script read such a database as "no events" and saved a 0
 cursor. A database that reads and has no events is not an error.
+When the live ledger `state.json` is malformed, `task-progress` prints the
+port's own JSON parser's detail inside the parentheses of `state.json
+malformed (...)`, where the script prints its json decoder's message; the
+golden replay compares that detail as a cut.
 `task-progress --help` ends its description at `points.`, where the script's
 help text adds an internal task id tag; `gen_progress_cli.py` strips the tag
 from the help it records, so the golden has no id. Watched repos and gh config directories come from the rig

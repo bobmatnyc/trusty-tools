@@ -7,7 +7,9 @@
 //! with a recording [`Deps::sync`], so no sync is ever started. The live
 //! ledger sits at `<checkout>/local/il`, `tasks.db` at
 //! `<checkout>/local/cache/tasks.db`, the dashboard root at `DASHBOARD_ROOT`.
-//! `sqlite3` comes from the host.
+//! `sqlite3` comes from the host. The JSON decoder's detail in a malformed
+//! `state.json` message is cut on both sides before stderr is compared, as
+//! `metail_parity` does.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -68,10 +70,24 @@ fn world(root: &Path, g: &Value, case: &Value) -> (PathBuf, PathBuf) {
     (co, dash)
 }
 
+/// The text of a `state.json malformed (...)` message with the decoder's
+/// detail cut, as `metail_parity` cuts it; a `bad shape` detail is kept.
+fn decoder_cut(s: &str) -> String {
+    const HEAD: &str = "state.json malformed (";
+    const TAIL: &str = "); refusing to write";
+    match (s.find(HEAD), s.find(TAIL)) {
+        (Some(a), Some(b)) if b > a && !s[a + HEAD.len()..].starts_with("bad shape)") => {
+            format!("{}<decoder>{}", &s[..a + HEAD.len()], &s[b..])
+        }
+        _ => s.to_owned(),
+    }
+}
+
 /// Why: the verb must print, exit and start the dashboard sync as `main`
 /// does, for every argument the script's parser takes and refuses (#12294 C1b).
 /// What: replays every recorded run (stdout, stderr with the world dir as
-/// `<W>`, exit code, `start_sync` argument lists) through `cli::run`.
+/// `<W>` and the decoder detail cut, exit code, `start_sync` argument lists)
+/// through `cli::run`.
 /// Test: `progress_cli_goldens_replay_through_the_cli`.
 #[test]
 fn progress_cli_goldens_replay_through_the_cli() {
@@ -109,8 +125,8 @@ fn progress_cli_goldens_replay_through_the_cli() {
             assert_eq!(out.stdout, r["stdout"].as_str().expect("stdout"), "{at}");
             let root_s = root.to_string_lossy();
             assert_eq!(
-                out.stderr.replace(root_s.as_ref(), "<W>"),
-                r["stderr"].as_str().expect("stderr"),
+                decoder_cut(&out.stderr.replace(root_s.as_ref(), "<W>")),
+                decoder_cut(r["stderr"].as_str().expect("stderr")),
                 "{at}"
             );
             assert_eq!(i64::from(out.code), r["rc"].as_i64().expect("rc"), "{at}");
