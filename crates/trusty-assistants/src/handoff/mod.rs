@@ -22,15 +22,21 @@
 //! - `approvals` — pending proposals and `ta approve` (#12453).
 //! - `architect` — the Architect target, reached only through `ta approve`
 //!   (#12453 M22).
+//! - `approval_gate`, `proof` — the presence check and the sealed proof
+//!   `ta approve --yes` needs before it dispatches (#13004).
 //!
 //! Test: `tests` — `ledger_tests`, `flow_tests`, `client_tests`, `args_tests`.
 
+// #13004: the presence check and Keychain key in front of `ta approve --yes`.
+pub mod approval_gate;
 // #12453: the approval gate between the ask tool and a dispatch.
 pub mod approvals;
 // #12453 M22: the Architect as a proposal-only handoff target.
 pub mod architect;
 pub mod clients;
 pub mod ledger;
+// #13004: the sealed approval proof, platform-neutral.
+pub mod proof;
 
 #[cfg(test)]
 mod tests;
