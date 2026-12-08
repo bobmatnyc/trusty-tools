@@ -22,12 +22,12 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{
     Deps, Fault, MAX_STATUS_BYTES, MAX_TEXT, MAX_WAIT, NOT_OWNER, POLL_SECS, STATUS_TIMEOUT,
     has_ctrl, id_ok, sender_ok,
-    verify::{Claim, MALFORMED, verdict},
+    verify::{Cause, Claim, verdict},
 };
 use crate::classify::alerts::iso;
 use crate::inbox::cursor::{Inbox, text_lines};
@@ -158,20 +158,28 @@ pub fn send(
         Some(_) => return Err(refused("urgent must be a boolean")),
     };
     // #13006: one verify run per proof-carrying send; a failed verdict still queues.
-    let proof = match get(args, "proof") {
-        None => None,
-        Some(PyValue::Str(p)) => {
-            let claim = Claim {
-                proof: p,
-                text: body,
-                sender,
-                kind,
-                urgent,
-            };
-            Some(verdict(d.verifier.as_deref(), &claim))
-        }
-        Some(_) => Some(MALFORMED.to_owned()),
-    };
+    let proof = get(args, "proof").map(|p| {
+        let start = Instant::now();
+        let v = match p {
+            PyValue::Str(p) => {
+                let claim = Claim {
+                    proof: p,
+                    text: body,
+                    sender,
+                    kind,
+                    urgent,
+                };
+                verdict(d.verifier.as_deref(), &claim)
+            }
+            _ => Err(Cause::MalformedProof),
+        };
+        // #13006: the queue keeps one value; the cause goes to stderr, no claim content.
+        v.unwrap_or_else(|c| {
+            let line = c.log_line(d.verifier.as_deref(), start.elapsed());
+            let _ = writeln!(err, "{line}");
+            c.proof().to_owned()
+        })
+    });
     let ts = iso(d.clock.now_unix());
     let nonce = (d.nonce)().map_err(|e| ToolFail::Os(py_os_error(&e, None)))?;
     let mut msg = vec![

@@ -46,11 +46,35 @@ pub(crate) struct Finished {
 pub(crate) enum RunFailure {
     /// The child could not be started.
     Spawn(io::Error),
-    /// The deadline passed; the child was killed and reaped. Under
-    /// `Kill::GroupAlways`, also: the output was not read to EOF in time.
+    /// The deadline passed; the child was killed and reaped.
     Timeout,
     /// Waiting on the child failed.
     Wait(io::Error),
+}
+
+/// Why a [`run_bounded_group_input`] run produced no [`Finished`].
+#[derive(Debug)]
+pub(crate) enum GroupFailure {
+    /// The run failed as any bounded run can.
+    Run(RunFailure),
+    /// #13006: the child exited, but its output was not read to EOF within
+    /// [`DRAIN_GRACE`] after the group kill.
+    Undrained,
+}
+
+impl From<RunFailure> for GroupFailure {
+    fn from(f: RunFailure) -> Self {
+        Self::Run(f)
+    }
+}
+
+/// The [`RunFailure`] a run without [`Kill::GroupAlways`] reports; only that
+/// kill mode produces [`GroupFailure::Undrained`], read as a timeout here.
+fn plain(f: GroupFailure) -> RunFailure {
+    match f {
+        GroupFailure::Run(r) => r,
+        GroupFailure::Undrained => RunFailure::Timeout,
+    }
 }
 
 fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
@@ -90,7 +114,7 @@ fn kill_and_reap(child: &mut Child, kill: Kill) {
 /// Postcondition: when this returns, the child has been waited on (no zombie),
 /// whatever the result.
 pub(crate) fn run_bounded(cmd: Command, timeout: Duration) -> Result<Finished, RunFailure> {
-    run_inner(cmd, None, timeout, Kill::Child)
+    run_inner(cmd, None, timeout, Kill::Child).map_err(plain)
 }
 
 /// [`run_bounded`] with the child in its own process group, the whole group
@@ -102,7 +126,7 @@ pub(crate) fn run_bounded_group(
 ) -> Result<Finished, RunFailure> {
     use std::os::unix::process::CommandExt;
     cmd.process_group(0);
-    run_inner(cmd, None, timeout, Kill::Group)
+    run_inner(cmd, None, timeout, Kill::Group).map_err(plain)
 }
 
 /// [`run_bounded`] with `input` written to the child's stdin (#9779: the
@@ -112,7 +136,7 @@ pub(crate) fn run_bounded_input(
     input: Option<Vec<u8>>,
     timeout: Duration,
 ) -> Result<Finished, RunFailure> {
-    run_inner(cmd, input, timeout, Kill::Child)
+    run_inner(cmd, input, timeout, Kill::Child).map_err(plain)
 }
 
 /// [`run_bounded_group`] with `input` written to the child's stdin, and the
@@ -120,14 +144,14 @@ pub(crate) fn run_bounded_input(
 ///
 /// Postcondition: returns within `timeout` plus `DRAIN_GRACE` (plus poll
 /// slack), and no member of the child's group is left running. Output not
-/// read to EOF within that bound is [`RunFailure::Timeout`].
+/// read to EOF within that bound is [`GroupFailure::Undrained`].
 /// Test: `send_proof_timeout_fails_closed_and_kills_the_child`,
 /// `send_proof_descendant_holding_stdout_is_bounded_and_killed`.
 pub(crate) fn run_bounded_group_input(
     mut cmd: Command,
     input: Vec<u8>,
     timeout: Duration,
-) -> Result<Finished, RunFailure> {
+) -> Result<Finished, GroupFailure> {
     use std::os::unix::process::CommandExt;
     // #13006: the handoff verifier gets its claim on stdin and a group kill.
     cmd.process_group(0);
@@ -139,7 +163,7 @@ fn run_inner(
     input: Option<Vec<u8>>,
     timeout: Duration,
     kill: Kill,
-) -> Result<Finished, RunFailure> {
+) -> Result<Finished, GroupFailure> {
     let stdin = if input.is_some() {
         Stdio::piped()
     } else {
@@ -166,12 +190,12 @@ fn run_inner(
                 kill_and_reap(&mut child, kill);
                 // The pipes close with the child; a grandchild holding them
                 // open must not block the caller, so the readers are detached.
-                return Err(RunFailure::Timeout);
+                return Err(RunFailure::Timeout.into());
             }
             Ok(None) => thread::sleep(POLL),
             Err(e) => {
                 kill_and_reap(&mut child, kill);
-                return Err(RunFailure::Wait(e));
+                return Err(RunFailure::Wait(e).into());
             }
         }
     };
@@ -184,7 +208,7 @@ fn run_inner(
         while !(out.is_finished() && err.is_finished()) {
             if Instant::now() >= stop {
                 // The readers are detached, as on the deadline path.
-                return Err(RunFailure::Timeout);
+                return Err(GroupFailure::Undrained);
             }
             thread::sleep(POLL);
         }
