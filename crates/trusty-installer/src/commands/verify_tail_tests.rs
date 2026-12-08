@@ -266,7 +266,11 @@ fn verify_one_off_macos_excuses_a_refused_launchd_daemon_12875() {
         .collect();
     ts::clear_data_dir_override(&dir);
 
-    assert!(kicks.calls.borrow().is_empty(), "{:?}", kicks.calls.borrow());
+    assert!(
+        kicks.calls.borrow().is_empty(),
+        "{:?}",
+        kicks.calls.borrow()
+    );
     for row in &rows {
         assert_eq!(
             row.not_applicable.as_deref(),
@@ -311,7 +315,10 @@ fn verify_one_off_macos_still_fails_a_daemon_that_answers_badly_12875() {
 
     assert_eq!(row.not_applicable, None, "{row:?}");
     assert_eq!(row.health, health_str::DOWN);
-    assert!(kicks.calls.borrow().is_empty(), "an answer is never kickstarted");
+    assert!(
+        kicks.calls.borrow().is_empty(),
+        "an answer is never kickstarted"
+    );
     assert!(!VerifyTailReport::build(true, vec![row]).verified);
 }
 

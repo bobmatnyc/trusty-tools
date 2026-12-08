@@ -91,7 +91,11 @@ mod tests {
         let refused = ProbeOutcome::Refused;
         for manage in [ManageStrategy::Launchd, ManageStrategy::OwnVerb] {
             assert_eq!(launchd_only(manage, &refused, false), Some(NO_LAUNCHD));
-            assert_eq!(launchd_only(manage, &refused, true), None, "macOS unchanged");
+            assert_eq!(
+                launchd_only(manage, &refused, true),
+                None,
+                "macOS unchanged"
+            );
         }
         assert_eq!(launchd_only(ManageStrategy::None, &refused, false), None);
         for real in [
