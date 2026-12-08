@@ -223,6 +223,31 @@ fn route_sends_uncovered_blocks_to_ilio_and_runs_the_new_checks() -> R {
     Ok(())
 }
 
+/// #12294: the PCT reject names the value as ilio 2b2096bf06 prints it,
+/// `{v[:20]!r}`; expected lines printed by Python's `repr()`.
+#[test]
+fn il_pct_reject_names_the_value_as_python_repr() -> R {
+    let tmp = tempfile::tempdir()?;
+    let paths = seed(tmp.path())?;
+    let scan = no_secrets;
+    for (pct, want) in [
+        ("105", "IL-REJECT PCT pct: an integer 0-100, got '105'"),
+        ("forty", "IL-REJECT PCT pct: an integer 0-100, got 'forty'"),
+        (
+            "it's about half done now",
+            "IL-REJECT PCT pct: an integer 0-100, got \"it's about half done\"",
+        ),
+        ("50\\%", "IL-REJECT PCT pct: an integer 0-100, got '50\\\\%'"),
+    ] {
+        let text = block(&format!("task: xa-T01\ndone: d\npct: {pct}\nnext: n"));
+        match il::route(&paths, &text, &scan) {
+            Err(IlError::Reject(r)) => assert_eq!(r.to_string(), want, "{pct}"),
+            other => panic!("{pct}: {other:?}"),
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn il_secret_rules_match_ilio_on_the_rust_path() -> R {
     // ilio `SECRET`, beyond the injected scan (which only knows `ghp_`).
