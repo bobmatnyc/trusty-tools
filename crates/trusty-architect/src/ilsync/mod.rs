@@ -97,7 +97,7 @@ pub fn ref_of(d: &Json) -> Option<&str> {
 
 /// `d.get("il")` as a string: an item's own IL link, the only identity the
 /// mirror, the reminder copy and the progress plan read.
-// #12294: freeze 2b2096bf06 drops the parent `task` link as identity there (ar-Ta5@1122).
+// #12294: freeze 2b2096bf06 drops the parent `task` link as identity there.
 pub fn own_il(d: &Json) -> Option<&str> {
     sv(d, "il")
 }

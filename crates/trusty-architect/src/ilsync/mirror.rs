@@ -1,7 +1,7 @@
 //! `run_mirror` and the `--only IL_ID` mode of `il_dashboard_sync.py` (#12294, freeze 2b2096bf06).
 //!
 //! Why: `ilio apply` mirrors the one IL task it changed onto its own items
-//! without a whole sync (ar-Ta5@1122); the full sync runs the same mirror.
+//! without a whole sync; the full sync runs the same mirror.
 //! What: [`run_mirror`] applies the mirror plan, one line per write;
 //! [`only`] narrows the IL to the one task and the items to those whose `il`
 //! names it, mirrors, and prints `il_dashboard_sync --only <id>: items=N errors=M`.

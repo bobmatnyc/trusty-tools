@@ -2,7 +2,7 @@
 //!
 //! Why: a PM reports progress through a PM event (`progress.basis` starting
 //! `PM `); the IL estimate must not overwrite a figure that is newer, or
-//! higher, than it (ar-Ta5@1122).
+//! higher, than it.
 //! What: [`pm_held`]. The PM-event writer of `pm_event.py` is not ported.
 //! Test: `pm_held_matches_pm_event`, `ilsync_goldens_replay_against_the_port`
 //! (`pm-figure-holds`).

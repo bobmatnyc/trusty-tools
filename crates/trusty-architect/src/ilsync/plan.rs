@@ -279,7 +279,7 @@ pub type ProgressWrite = (String, i64, Json, Json);
 pub fn plan_progress(il: &Json, items: &[Json], prefix: &str) -> Result<Vec<ProgressWrite>, Crash> {
     let live = live_tasks(il, prefix);
     let mut out = Vec::new();
-    // #12294: own `il` only (ar-Ta5@1122).
+    // #12294: own `il` only.
     for (it, d, t) in task_pairs(&live, items, &OPEN, own_il) {
         let Some(pct) = t.opt("pct") else { continue };
         let (want, have) = (
@@ -469,7 +469,7 @@ pub fn plan_mirror(il: &Json, items: &[Json], prefix: &str) -> Result<Vec<Mirror
 }
 
 /// Why: a PM-event figure on the item is newer than, or above, the IL
-/// estimate; the estimate must not replace it (freeze 2b2096bf06, ar-Ta5@1122).
+/// estimate; the estimate must not replace it (freeze 2b2096bf06).
 /// What: [`plan_mirror`] where, unless `override_pm` (`--override-pm`), an
 /// item whose progress [`pm_held`] keeps its pct, basis, `estimated_at` and
 /// `progress_at`; remaining and token numbers still mirror.
@@ -485,7 +485,7 @@ pub fn plan_mirror_with_pm(
 ) -> Result<Vec<Mirror>, Crash> {
     let live = live_tasks(il, prefix);
     let mut out = Vec::new();
-    // #12294: own `il` only; a parent `task` link is never identity (ar-Ta5@1122).
+    // #12294: own `il` only; a parent `task` link is never identity.
     for (it, d, t) in task_pairs(&live, items, &OPEN, own_il) {
         let orig = match d.get("progress") {
             Some(p @ Json::Obj(_)) => p.clone(),
