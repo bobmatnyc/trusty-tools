@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolResult};
 
 use super::super::{InviteBackend, InviteCopyTool, KIND_INVITE_PRIVATE_COPY, copy_event_id};
-use super::{FakeWorkspace, JOIN, OWNER_CAL, UID, ics, rescheduled_mailbox};
+use super::{FakeWorkspace, JOIN, OWNER_CAL, UID, forged, ics, rescheduled_mailbox};
 use crate::ask::approval::store_path;
 use crate::ask::gw_backend::BackendError;
 use crate::ask::gw_backend::tests::{ALPHA_ACCOUNT, alpha_row, alpha_source};
@@ -360,4 +360,56 @@ async fn a_cancelled_invite_is_not_copied() {
     assert_eq!(answer["source_message_id"], "m-cancel");
     assert!(!store_path(&rig.home).exists());
     assert!(fake.creates().is_empty());
+}
+
+/// F1 (#12974 review): the reschedule (m-second) cannot be read, so the
+/// older time is never proposed, let alone written.
+#[tokio::test]
+async fn an_unread_newer_message_proposes_nothing() {
+    let fake = Arc::new(FakeWorkspace {
+        failing_message: Some("m-second".to_string()),
+        ..rescheduled_mailbox()
+    });
+    let rig = rig(fake.clone());
+    let text = error_text(&say(&rig.tool, Some(ASK), args()).await);
+    assert!(
+        text.contains("not added") && text.contains("could not be read"),
+        "{text}"
+    );
+    assert!(!store_path(&rig.home).exists());
+    assert!(fake.creates().is_empty());
+}
+
+/// F4 (#12974 review): a forged SEQUENCE 99 mail with the UID stops the copy;
+/// nothing is proposed from it or from the genuine version.
+#[tokio::test]
+async fn a_forged_version_proposes_nothing() {
+    let fake = Arc::new(rescheduled_mailbox());
+    fake.mail("m-forged", 1_765_600_000_000, &forged());
+    let rig = rig(fake.clone());
+    let text = error_text(&say(&rig.tool, Some(ASK), args()).await);
+    assert!(
+        text.contains("not added") && text.contains("another organizer"),
+        "{text}"
+    );
+    assert!(!store_path(&rig.home).exists());
+    assert!(fake.creates().is_empty());
+}
+
+/// The invite changes between the proposal and the owner's yes: the gate
+/// refuses the write because the payload differs from the one approved.
+#[tokio::test]
+async fn an_invite_changed_after_the_proposal_is_refused_at_the_yes() {
+    let fake = Arc::new(rescheduled_mailbox());
+    let rig = rig(fake.clone());
+    let id = draft(&rig).await;
+    let moved = ics("REQUEST", 2, "20261212T090000", "20261212T100000", "");
+    fake.mail("m-third", 1_765_500_000_000, &moved);
+    let text = error_text(&say(&rig.tool, Some("yes"), with_id(&id)).await);
+    assert!(
+        text.contains("permission refused") && text.contains("differs from the one proposed"),
+        "{text}"
+    );
+    assert!(fake.creates().is_empty(), "{:?}", fake.creates());
+    assert!(fake.stored(OWNER_CAL).is_empty());
 }

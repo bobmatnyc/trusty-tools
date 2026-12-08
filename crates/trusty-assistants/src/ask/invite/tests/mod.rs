@@ -129,6 +129,16 @@ impl FakeWorkspace {
             attachments.insert(attachment, data);
         }
     }
+
+    /// [`Self::mail`], with a `From` header of `from`.
+    pub(super) fn mail_from(&self, id: &str, ms: i64, ics: &str, from: &str) {
+        self.mail(id, ms, ics);
+        if let Ok(mut messages) = self.messages.lock()
+            && let Some((_, message)) = messages.iter_mut().find(|(m, _)| m == id)
+        {
+            message["payload"]["headers"] = json!([{"name": "From", "value": from}]);
+        }
+    }
 }
 
 #[async_trait]
@@ -275,6 +285,14 @@ pub(super) fn first_invite() -> String {
 /// The reschedule: SEQUENCE 1, 11 December 14:00-15:00 New York.
 pub(super) fn reschedule() -> String {
     ics("REQUEST", 1, "20261211T140000", "20261211T150000", "")
+}
+
+/// A forged version of [`UID`]: SEQUENCE 99, another organizer, another
+/// time and a zoom.us link.
+pub(super) fn forged() -> String {
+    ics("REQUEST", 99, "20261212T090000", "20261212T100000", "")
+        .replace("organizer@example.com", "intruder@example.com")
+        .replace(JOIN, "https://example.zoom.us/j/1")
 }
 
 /// A fake holding the first invite (m-first) and its reschedule (m-second).

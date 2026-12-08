@@ -20,14 +20,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::DateTime;
 use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolResult};
 
 use super::backend::InviteBackend;
 use super::find::{InviteGroup, query_of, read_invites, uid_of};
-use super::ics::Version;
-use super::{COPY_SEARCH_MAX, COPY_TOOL_NAME, KIND_INVITE_PRIVATE_COPY, copy_event_id, is_token};
+use super::private_copy::PrivateCopy;
+use super::{COPY_SEARCH_MAX, COPY_TOOL_NAME, KIND_INVITE_PRIVATE_COPY, is_token};
 use crate::ask::approval::{
     ApprovalCtx, ApprovalError, AskTurn, PendingAction, permission, propose,
 };
@@ -38,187 +37,6 @@ use crate::ask::workspace_edit::{GateScope, write_not_applied};
 
 /// The only argument keys the tool reads; any other key is refused.
 const ARG_KEYS: &[&str] = &["query", "uid", "approval_id"];
-
-/// One checked private copy: where it goes and what it holds.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PrivateCopy {
-    pub account: String,
-    pub calendar: String,
-    pub event_id: String,
-    pub uid: String,
-    pub sequence: i64,
-    pub source_message_id: String,
-    pub title: String,
-    /// Google's `start` / `end` objects.
-    pub start: Value,
-    pub end: Value,
-    pub time_zone: String,
-    pub join_link: Option<String>,
-    pub location: Option<String>,
-    pub organizer: Option<String>,
-}
-
-/// The `dateTime` or `date` of a Google time object, for display.
-fn when(time: &Value) -> String {
-    time.get("dateTime")
-        .or_else(|| time.get("date"))
-        .and_then(Value::as_str)
-        .unwrap_or("?")
-        .to_string()
-}
-
-impl PrivateCopy {
-    /// The copy of `version`, the latest of `group`, for `calendar`.
-    ///
-    /// What: refuses a series (`RRULE`), a version with no start or end, and a
-    /// time whose zone is not known; the caller handles a cancelled version.
-    /// Test: `the_private_copy_has_no_guests_is_private_and_notifies_nobody`.
-    pub fn from_version(
-        account: &str,
-        calendar: &str,
-        group: &InviteGroup,
-        version: &Version,
-    ) -> Result<Self, String> {
-        let event = &version.event;
-        if event.series {
-            return Err("the invite is a recurring series; this tool copies one meeting".into());
-        }
-        let (Some(start), Some(end)) = (&event.start, &event.end) else {
-            return Err("the invite gives no start and end time".into());
-        };
-        let (Some(start_at), Some(end_at)) = (start.google(), end.google()) else {
-            return Err("the invite's time zone is unknown; ask the owner for it".into());
-        };
-        let time_zone = start.zone_name().unwrap_or_else(|| "all-day".to_string());
-        Ok(Self {
-            account: account.to_string(),
-            calendar: calendar.to_string(),
-            event_id: copy_event_id(&group.uid, group.recurrence_id.as_deref()),
-            uid: group.uid.clone(),
-            sequence: event.sequence,
-            source_message_id: version.message_id.clone(),
-            title: event.summary.clone().unwrap_or_else(|| "(no title)".into()),
-            start: start_at,
-            end: end_at,
-            time_zone,
-            join_link: event.join_link.clone(),
-            location: event.location.clone(),
-            organizer: event.organizer.clone(),
-        })
-    }
-
-    /// The event body: no `attendees` key, `visibility: private`, the fixed id.
-    pub fn event(&self) -> Value {
-        let mut lines = vec![
-            "Private copy of a meeting invite, added by the assistant. It has no guests \
-             and nobody was notified."
-                .to_string(),
-        ];
-        if let Some(link) = &self.join_link {
-            lines.push(format!("Join: {link}"));
-        }
-        if let Some(organizer) = &self.organizer {
-            lines.push(format!("Organizer: {organizer}"));
-        }
-        lines.push(format!(
-            "Source: Gmail message {}, UID {}, SEQUENCE {}.",
-            self.source_message_id, self.uid, self.sequence
-        ));
-        let mut event = json!({
-            "id": self.event_id, "summary": self.title,
-            "start": self.start, "end": self.end,
-            "visibility": "private", "description": lines.join("\n"),
-        });
-        if let Some(place) = self.location.as_ref().or(self.join_link.as_ref()) {
-            event["location"] = json!(place);
-        }
-        event
-    }
-
-    /// The `create_event` fields: the body, and Google told to notify nobody.
-    pub fn fields(&self) -> Value {
-        json!({"event": self.event(), "send_updates": "none"})
-    }
-
-    /// The canonical payload the gate hashes.
-    pub fn payload(&self) -> Value {
-        json!({
-            "action": "add_private_copy", "account": self.account,
-            "calendar_id": self.calendar, "event_id": self.event_id,
-            "title": self.title, "start": when(&self.start), "end": when(&self.end),
-            "time_zone": self.time_zone, "join_link": self.join_link,
-            "location": self.location, "visibility": "private",
-            "attendees": "none", "notify": "nobody",
-            "source_message_id": self.source_message_id, "uid": self.uid,
-            "sequence": self.sequence,
-        })
-    }
-
-    /// The owner-facing proposal.
-    /// Test: `the_owners_yes_creates_one_copy_and_a_replay_writes_nothing`.
-    pub fn owner_display(&self) -> String {
-        format!(
-            "add a private copy of a meeting to the owner's calendar\naccount: {}\n\
-             calendar: {}\ntitle: {}\nstart: {}\nend: {}\ntime zone: {}\njoin link: {}\n\
-             guests: none; nobody is notified; visibility: private\n\
-             source: Gmail message {}, UID {}, SEQUENCE {}\n",
-            self.account,
-            self.calendar,
-            self.title,
-            when(&self.start),
-            when(&self.end),
-            self.time_zone,
-            self.join_link.as_deref().unwrap_or("none"),
-            self.source_message_id,
-            self.uid,
-            self.sequence,
-        )
-    }
-
-    /// Why `event`, as read back, is not this copy; empty when it is.
-    /// Test: `a_read_back_that_differs_is_never_reported_as_created`.
-    pub fn differences(&self, event: &Value) -> Vec<&'static str> {
-        let text = |key: &str| event.get(key).and_then(Value::as_str);
-        let mut out = Vec::new();
-        if text("id") != Some(self.event_id.as_str()) {
-            out.push("id");
-        }
-        if text("status") == Some("cancelled") {
-            out.push("cancelled");
-        }
-        if text("visibility") != Some("private") {
-            out.push("visibility");
-        }
-        match event.get("attendees") {
-            None | Some(Value::Null) => {}
-            Some(Value::Array(list)) if list.is_empty() => {}
-            Some(_) => out.push("attendees"),
-        }
-        if !same_time(&self.start, event.get("start")) {
-            out.push("start");
-        }
-        if !same_time(&self.end, event.get("end")) {
-            out.push("end");
-        }
-        out
-    }
-}
-
-/// Whether Google's stored time `got` is the instant (or date) `want`.
-fn same_time(want: &Value, got: Option<&Value>) -> bool {
-    let Some(got) = got else {
-        return false;
-    };
-    if let Some(date) = want.get("date") {
-        return got.get("date") == Some(date);
-    }
-    let instant = |v: &Value| {
-        v.get("dateTime")
-            .and_then(Value::as_str)
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-    };
-    matches!((instant(want), instant(got)), (Some(a), Some(b)) if a == b)
-}
 
 /// A refusal: nothing was proposed or written.
 fn refuse(cause: &str) -> ToolResult {
@@ -340,7 +158,11 @@ impl InviteCopyTool {
     }
 
     /// The checked copy, a `needs_owner_choice` / `cancelled` answer
-    /// (`Err(Ok(..))`), or a refusal (`Err(Err(..))`).
+    /// (`Err(Ok(..))`), or a refusal (`Err(Err(..))`). A search with any
+    /// unread message or part, or a UID with a version from another
+    /// organizer or sender, is refused: nothing is proposed.
+    /// Test: `an_unread_newer_message_proposes_nothing`,
+    /// `a_forged_version_proposes_nothing`.
     async fn checked(
         &self,
         args: &Value,
@@ -388,6 +210,14 @@ impl InviteCopyTool {
         )
         .await
         .map_err(|e| bad(format!("Gmail could not be searched: {e}")))?;
+        // #12974: an unread message may hold a newer version; a partial read proposes nothing.
+        if !reading.unreadable.is_empty() {
+            return Err(bad(format!(
+                "{} searched message(s) or calendar part(s) could not be read, and one may \
+                 hold a newer version of the invite; retry, or narrow the query",
+                reading.unreadable.len()
+            )));
+        }
         let groups: Vec<&InviteGroup> = reading.groups.iter().filter(|g| g.uid == uid).collect();
         let group = match groups.as_slice() {
             [] => {
@@ -402,6 +232,14 @@ impl InviteCopyTool {
                 )));
             }
         };
+        // #12974: a version naming another organizer or sender may be forged.
+        if !group.foreign().is_empty() {
+            return Err(bad(
+                "a message with this uid names another organizer or sender than the first \
+                 invite; ask the owner which version is real"
+                    .into(),
+            ));
+        }
         let latest = group
             .latest()
             .ok_or_else(|| bad("no organizer version of this invite was found".into()))?;

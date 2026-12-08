@@ -7,10 +7,9 @@ use serde_json::json;
 
 use super::super::backend::events_by_uid_url;
 use super::super::copy_event_id;
-use super::super::ics::{
-    CalendarPart, IcsTime, Version, calendar_parts, decode_base64url, latest, parse_ics, unfold,
-};
-use super::{JOIN, UID, first_invite, ics, reschedule};
+use super::super::ics::{CalendarPart, IcsTime, calendar_parts, decode_base64url, parse_ics, unfold};
+use super::super::versions::{Version, foreign, latest, sender_of};
+use super::{JOIN, UID, first_invite, forged, ics, reschedule};
 
 fn version(text: &str, message_id: &str, received_ms: i64) -> Version {
     let event = parse_ics(text).into_iter().next().expect("one VEVENT");
@@ -18,6 +17,15 @@ fn version(text: &str, message_id: &str, received_ms: i64) -> Version {
         event,
         message_id: message_id.to_string(),
         received_ms,
+        sender: None,
+    }
+}
+
+/// [`version`] with a sender address.
+fn sent_by(text: &str, message_id: &str, received_ms: i64, sender: &str) -> Version {
+    Version {
+        sender: Some(sender.to_string()),
+        ..version(text, message_id, received_ms)
     }
 }
 
@@ -161,6 +169,82 @@ fn equal_sequences_fall_back_to_dtstamp_then_receipt() {
     assert_eq!(latest(&versions).expect("latest").message_id, "m-b");
     let versions = [version(&early, "m-b", 5), version(&early, "m-a", 5)];
     assert_eq!(latest(&versions).expect("latest").message_id, "m-b");
+}
+
+/// Tie rule (#12974 review): SEQUENCE outranks DTSTAMP and receipt time.
+#[test]
+fn a_higher_sequence_wins_over_a_later_dtstamp() {
+    let high = ics("REQUEST", 2, "20261212T090000", "20261212T100000", "")
+        .replace("DTSTAMP:20261203T120000Z", "DTSTAMP:20261101T120000Z");
+    assert!(high.contains("DTSTAMP:20261101T120000Z"), "{high}");
+    let versions = [
+        version(&high, "m-high", 1),
+        version(&reschedule(), "m-low", 2),
+    ];
+    let best = latest(&versions).expect("latest");
+    assert_eq!(best.message_id, "m-high");
+    assert_eq!(best.event.sequence, 2);
+}
+
+/// F4 (#12974 review): a version naming another ORGANIZER, or sent from
+/// another address, is never the latest, whatever its SEQUENCE.
+#[test]
+fn a_version_from_another_organizer_or_sender_is_never_the_latest() {
+    let versions = [
+        version(&first_invite(), "m-first", 1),
+        version(&reschedule(), "m-second", 2),
+        version(&forged(), "m-forged", 3),
+    ];
+    assert_eq!(latest(&versions).expect("latest").message_id, "m-second");
+    let others: Vec<&str> = foreign(&versions)
+        .into_iter()
+        .map(|v| v.message_id.as_str())
+        .collect();
+    assert_eq!(others, ["m-forged"]);
+
+    let org = "organizer@example.com";
+    let versions = [
+        sent_by(&first_invite(), "m-first", 1, org),
+        sent_by(&reschedule(), "m-second", 2, org),
+        sent_by(
+            &ics("REQUEST", 9, "20261212T090000", "20261212T100000", ""),
+            "m-x",
+            3,
+            "x@example.com",
+        ),
+    ];
+    assert_eq!(latest(&versions).expect("latest").message_id, "m-second");
+    assert_eq!(foreign(&versions).len(), 1);
+
+    let message = json!({"payload": {"headers": [
+        {"name": "Subject", "value": "Invitation"},
+        {"name": "from", "value": "\"Org, Example\" <Organizer@Example.com>"},
+    ]}});
+    assert_eq!(sender_of(&message).as_deref(), Some(org));
+    assert_eq!(sender_of(&json!({"payload": {}})), None);
+}
+
+/// F3 (#12974 review): the host checked is the parsed host. A backslash,
+/// userinfo or a percent-escape in the authority is never a join link.
+#[test]
+fn a_join_link_host_is_the_parsed_host_not_the_text() {
+    let with = |description: &str| {
+        let text = reschedule().replace(
+            &format!("X-GOOGLE-CONFERENCE:{JOIN}\r\n"),
+            &format!("DESCRIPTION:{description}\r\n"),
+        );
+        parse_ics(&text)[0].join_link.clone()
+    };
+    let good = "https://example.zoom.us/j/1";
+    assert_eq!(with(good).as_deref(), Some(good));
+    for bad in [
+        r"https://evil.example\\.zoom.us/j/1",
+        "https://zoom.us@evil.example/j/1",
+        "https://zoom%2Eus/j/1",
+        "https://meet.google.com%40evil.example/x",
+    ] {
+        assert_eq!(with(bad), None, "{bad}");
+    }
 }
 
 #[test]

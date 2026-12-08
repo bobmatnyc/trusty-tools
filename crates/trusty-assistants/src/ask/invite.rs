@@ -7,7 +7,7 @@
 //! read, and, when asked, add a private copy that reaches nobody else.
 //! What: [`InviteFindTool`] (`meeting_invite_find`) reads only. It searches
 //! the bound account's Gmail, parses each calendar part ([`ics`]), picks the
-//! latest version per UID by [`ics::TIE_RULE`], and checks the own calendar
+//! latest version per UID by [`versions::TIE_RULE`], and checks the own calendar
 //! and the configured `owner_calendar` by UID; an unreadable calendar is
 //! reported as unchecked. [`InviteCopyTool`]
 //! (`meeting_invite_add_private_copy`) writes one event to `owner_calendar`
@@ -35,10 +35,17 @@ pub mod copy;
 pub mod find;
 #[path = "invite/ics.rs"]
 pub mod ics;
+// #12974: the copy's body and read-back check, split from copy.rs at the size cap.
+#[path = "invite/private_copy.rs"]
+pub mod private_copy;
+// #12974: the organizer pin and the tie rule, split from ics.rs at the size cap.
+#[path = "invite/versions.rs"]
+pub mod versions;
 
 pub use backend::{InviteBackend, LiveInvite};
-pub use copy::{InviteCopyTool, PrivateCopy};
+pub use copy::InviteCopyTool;
 pub use find::InviteFindTool;
+pub use private_copy::PrivateCopy;
 
 /// The read tool's registered name.
 pub const FIND_TOOL_NAME: &str = "meeting_invite_find";

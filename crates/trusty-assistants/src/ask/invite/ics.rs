@@ -6,10 +6,8 @@
 //! What: [`calendar_parts`] lists a message's calendar parts (inline
 //! base64url data, or an attachment id); [`decode_base64url`] decodes them;
 //! [`parse_ics`] unfolds the lines and reads each top-level VEVENT into an
-//! [`IcsEvent`]; [`latest`] picks the organizer's latest version.
+//! [`IcsEvent`]. `super::versions` picks the organizer's latest version.
 //! Test: `crate::ask::invite::tests::ics_tests` — the whole module.
-
-use std::cmp::Ordering;
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use chrono_tz::Tz;
@@ -388,23 +386,40 @@ fn duration_of(raw: &str) -> Option<Duration> {
 }
 
 /// The first https link in `text` whose host is a meeting host.
+/// Test: `a_join_link_host_is_the_parsed_host_not_the_text`.
 fn join_link_in(text: &str) -> Option<String> {
-    text.match_indices("https://").find_map(|(at, _)| {
-        let rest = &text[at..];
-        let end = rest
-            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
-            .unwrap_or(rest.len());
-        let link = rest[..end].trim_end_matches(['.', ',', ';', ')']);
-        let host = link["https://".len()..]
-            .split(['/', '?', '#'])
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        JOIN_HOSTS
-            .iter()
-            .any(|h| host == *h || host.ends_with(&format!(".{h}")))
-            .then(|| link.to_string())
-    })
+    text.match_indices("https://")
+        .find_map(|(at, _)| join_link_at(&text[at..]))
+}
+
+/// The https link at the start of `rest`, when its host is a meeting host.
+///
+/// Why: #12974 — the link is written into the copy, and a host read from the
+/// text is fooled by a backslash, userinfo or a percent-escape that a browser
+/// resolves to another host.
+/// What: a link holding a backslash, or `@` or `%` in its authority, is
+/// refused; the host compared with [`JOIN_HOSTS`] is the one `reqwest::Url`
+/// (a WHATWG URL parser) yields.
+/// Test: `a_join_link_host_is_the_parsed_host_not_the_text`.
+fn join_link_at(rest: &str) -> Option<String> {
+    let end = rest
+        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+        .unwrap_or(rest.len());
+    let link = rest[..end].trim_end_matches(['.', ',', ';', ')']);
+    let authority = link["https://".len()..]
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    if link.contains('\\') || authority.contains(['@', '%']) {
+        return None;
+    }
+    let url = reqwest::Url::parse(link).ok()?;
+    let host = url.host_str()?.to_ascii_lowercase();
+    let joins = |h: &&str| host == *h || host.ends_with(&format!(".{h}"));
+    if url.scheme() != "https" || !JOIN_HOSTS.iter().any(joins) {
+        return None;
+    }
+    Some(link.to_string())
 }
 
 /// Every top-level VEVENT of `text`, with the VCALENDAR method applied.
@@ -531,38 +546,4 @@ impl Open {
         });
         Some(event)
     }
-}
-
-/// One version of an invite: the event and the message it came in.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Version {
-    pub event: IcsEvent,
-    pub message_id: String,
-    /// Gmail's `internalDate`, milliseconds; 0 when absent.
-    pub received_ms: i64,
-}
-
-/// The tie rule, in words, as tool answers state it.
-pub const TIE_RULE: &str = "highest SEQUENCE wins; on equal SEQUENCE the later DTSTAMP wins; \
-                            then the later Gmail receipt time; then the greater message id";
-
-/// Order two versions of one invite by [`TIE_RULE`].
-fn rank(a: &Version, b: &Version) -> Ordering {
-    a.event
-        .sequence
-        .cmp(&b.event.sequence)
-        .then_with(|| a.event.dtstamp.cmp(&b.event.dtstamp))
-        .then_with(|| a.received_ms.cmp(&b.received_ms))
-        .then_with(|| a.message_id.cmp(&b.message_id))
-}
-
-/// The organizer's latest version among `versions` by [`TIE_RULE`]; replies
-/// and counter-proposals are not the organizer's and are skipped.
-/// Test: `two_versions_of_one_uid_yield_the_higher_sequence`,
-/// `equal_sequences_fall_back_to_dtstamp_then_receipt`.
-pub fn latest(versions: &[Version]) -> Option<&Version> {
-    versions
-        .iter()
-        .filter(|v| v.event.from_organizer())
-        .max_by(|a, b| rank(a, b))
 }

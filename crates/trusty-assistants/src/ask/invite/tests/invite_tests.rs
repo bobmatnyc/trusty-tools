@@ -9,7 +9,8 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::super::{INVITE_TOOLS, InviteFindTool, copy_event_id, register_invite_tools};
 use super::{
-    FakeWorkspace, JOIN, OWN_CAL, OWNER_CAL, UID, calendar_event, ics, rescheduled_mailbox,
+    FakeWorkspace, JOIN, OWN_CAL, OWNER_CAL, UID, calendar_event, forged, ics,
+    rescheduled_mailbox,
 };
 use crate::ask::gw_backend::tests::{ALPHA_ACCOUNT, alpha_row, alpha_source};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
@@ -89,7 +90,8 @@ async fn two_invites_with_one_uid_report_the_higher_sequence_time() {
 }
 
 /// Criterion 2: a folded METHOD:CANCEL at a higher SEQUENCE is reported as
-/// cancelled, and a cancelled event on a calendar as cancelled.
+/// cancelled. #12974 review F2: the cancellation rests on the invite; a
+/// cancelled calendar event is `removed`, and the calendars do not hold it.
 #[tokio::test]
 async fn a_folded_cancel_invite_is_reported_cancelled() {
     let fake = Arc::new(rescheduled_mailbox());
@@ -112,9 +114,97 @@ async fn a_folded_cancel_invite_is_reported_cancelled() {
     assert_eq!(invite["state"], "cancelled", "{answer}");
     assert_eq!(invite["source_message_id"], "m-cancel");
     assert_eq!(invite["summary"], "Synthetic design review");
-    assert_eq!(calendar(&answer, "owner")["state"], "cancelled");
-    assert_eq!(invite["on_calendar"], "cancelled");
+    assert_eq!(calendar(&answer, "owner")["state"], "removed");
+    assert_eq!(calendar(&answer, "own")["state"], "absent");
+    assert_eq!(invite["on_calendar"], "no");
     assert_eq!(invite["missing"], false);
+}
+
+/// F2 (i): the owner deleted the invite from the owner calendar and added
+/// the private copy. The copy is present; the invite is still scheduled.
+#[tokio::test]
+async fn a_private_copy_beside_a_deleted_invite_is_present() {
+    let fake = Arc::new(rescheduled_mailbox());
+    fake.hold(OWNER_CAL, calendar_event("evtorg001", "cancelled"));
+    let id = copy_event_id(UID, None);
+    let copy = json!({"id": id, "iCalUID": "x@google.example.com", "status": "confirmed",
+                      "start": {"dateTime": "2026-12-11T19:00:00Z"}});
+    fake.hold(OWNER_CAL, copy);
+    let (_dir, tool) = tool(fake);
+    let answer = find(&tool).await;
+    let invite = &answer["invites"][0];
+    let owner = calendar(&answer, "owner");
+    assert_eq!(owner["state"], "present_as_private_copy", "{answer}");
+    assert_eq!(owner["event_id"], id.as_str());
+    assert_eq!(invite["state"], "scheduled");
+    assert_eq!(invite["on_calendar"], "yes");
+    assert_eq!(invite["missing"], false);
+}
+
+/// F2 (ii): a cancelled event on the own calendar and an unreadable owner
+/// calendar answer `unknown`, never `cancelled`.
+#[tokio::test]
+async fn a_removed_event_beside_an_unread_calendar_is_unknown() {
+    let fake = Arc::new(FakeWorkspace {
+        failing_calendar: Some(OWNER_CAL.to_string()),
+        ..rescheduled_mailbox()
+    });
+    fake.hold(OWN_CAL, calendar_event("evtorg001", "cancelled"));
+    let (_dir, tool) = tool(fake);
+    let answer = find(&tool).await;
+    let invite = &answer["invites"][0];
+    assert_eq!(calendar(&answer, "own")["state"], "removed", "{answer}");
+    assert_eq!(calendar(&answer, "owner")["state"], "unchecked");
+    assert_eq!(invite["state"], "scheduled");
+    assert_eq!(invite["on_calendar"], "unknown");
+    assert_eq!(invite["missing"], false);
+}
+
+/// F1: the reschedule (m-second) cannot be read. The older time is never
+/// presented as the latest without the caveat that a newer one may exist.
+#[tokio::test]
+async fn an_unread_newer_message_is_never_hidden_behind_the_older_time() {
+    let fake = Arc::new(FakeWorkspace {
+        failing_message: Some("m-second".to_string()),
+        ..rescheduled_mailbox()
+    });
+    let (_dir, tool) = tool(fake);
+    let answer = find(&tool).await;
+    let invite = &answer["invites"][0];
+    assert_eq!(answer["unreadable"][0]["message_id"], "m-second", "{answer}");
+    assert_eq!(invite["source_message_id"], "m-first");
+    assert_eq!(invite["latest_is_certain"], false);
+    let caveat = invite["caveats"][0].as_str().expect("caveat");
+    assert!(caveat.contains("may not be the latest"), "{caveat}");
+    let note = answer["note"].as_str().expect("note");
+    assert!(note.contains("a newer version may be among them"), "{note}");
+}
+
+/// F4: a forged SEQUENCE 99 mail with the UID is reported, never used. A
+/// mail from another sender with the same ORGANIZER is handled the same way.
+#[tokio::test]
+async fn a_version_from_another_organizer_is_reported_and_not_used() {
+    let fake = Arc::new(rescheduled_mailbox());
+    fake.mail("m-forged", 1_765_600_000_000, &forged());
+    let (_dir, tool) = tool(fake);
+    let answer = find(&tool).await;
+    let invite = &answer["invites"][0];
+    assert_eq!(invite["source_message_id"], "m-second", "{answer}");
+    assert_eq!(invite["sequence"], 1);
+    assert_eq!(invite["join_link"], JOIN);
+    assert_eq!(invite["latest_is_certain"], false);
+    let other = &invite["other_source_versions"][0];
+    assert_eq!(other["message_id"], "m-forged");
+    assert_eq!(other["organizer"], "intruder@example.com");
+
+    let fake = Arc::new(rescheduled_mailbox());
+    let resent = ics("REQUEST", 7, "20261212T090000", "20261212T100000", "");
+    fake.mail_from("m-resent", 1_765_600_000_000, &resent, "x@example.com");
+    let (_dir, tool) = self::tool(fake);
+    let answer = find(&tool).await;
+    let invite = &answer["invites"][0];
+    assert_eq!(invite["source_message_id"], "m-second", "{answer}");
+    assert_eq!(invite["other_source_versions"][0]["sender"], "x@example.com");
 }
 
 /// Criterion 2: present on one calendar → not missing; on neither → missing,
