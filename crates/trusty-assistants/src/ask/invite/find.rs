@@ -267,7 +267,7 @@ async fn check_one(
     };
     let cancelled = |e: &Value| e.get("status").and_then(Value::as_str) == Some("cancelled");
     let matching: Vec<&Value> = items.iter().filter(same_uid).collect();
-    if let Some(event) = matching.iter().find(|e| !cancelled(**e)) {
+    if let Some(event) = matching.iter().find(|e| !cancelled(e)) {
         return with_event(base("present"), event);
     }
     // #12974: a cancelled UID event is often the owner's deletion; the copy is looked for first.
