@@ -21,7 +21,7 @@ use super::{ATTEMPT_TIMEOUT, BedrockAdapter, stream_attempt_override};
 // #12677: the harness is shared with the `chat::bedrock_impl` client's tests.
 use crate::bedrock_attempt::bedrock_attempt_tests::{
     GUARD, SIGNING_ATTEMPT, SIGV4_WINDOW, assert_resigned_default_attempts, endpoint, header,
-    stalled_endpoint,
+    proxy_env_guard, stalled_endpoint,
 };
 use crate::inference::error::{BedrockError, InferenceError};
 use crate::inference::streaming::{ChatStream, ChatStreamEvent};
@@ -98,7 +98,9 @@ async fn only_the_stream_operation_carries_the_attempt_bound() {
 /// would stack on the SDK's three.
 /// Test: this test.
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // current_thread runtime; nothing it drives takes ENV_LOCK
 async fn stalled_stream_is_retried_with_fresh_signatures_then_times_out() {
+    let _env = proxy_env_guard(); // #12965: no HTTP_PROXY export mid-dial
     let (url, heads) = stalled_endpoint().await;
     let adapter = adapter_for(&url, SIGNING_ATTEMPT).await;
 
@@ -133,7 +135,9 @@ async fn stalled_stream_is_retried_with_fresh_signatures_then_times_out() {
 /// text delta. The stream must yield the delta after exactly two requests.
 /// Test: this test.
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // current_thread runtime; nothing it drives takes ENV_LOCK
 async fn stalled_stream_attempt_is_retried_and_second_attempt_streams() {
+    let _env = proxy_env_guard(); // #12965: no HTTP_PROXY export mid-dial
     let connections = Arc::new(AtomicUsize::new(0));
     let (url, heads) = endpoint(move |mut sock| {
         let first = connections.fetch_add(1, Ordering::SeqCst) == 0;
@@ -192,7 +196,9 @@ fn ok_stream_with_delta(text: &str) -> Vec<u8> {
 /// three stream bounds and has made one attempt.
 /// Test: this test.
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // current_thread runtime; nothing it drives takes ENV_LOCK
 async fn stalled_unary_call_has_no_attempt_bound() {
+    let _env = proxy_env_guard(); // #12965: no HTTP_PROXY export mid-dial
     let (url, heads) = stalled_endpoint().await;
     let adapter = adapter_for(&url, TEST_ATTEMPT).await;
 
@@ -257,7 +263,9 @@ fn delta_frame(text: &str) -> Vec<u8> {
 /// sends one text delta; the stream must yield it after one request.
 /// Test: this test.
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // current_thread runtime; nothing it drives takes ENV_LOCK
 async fn open_stream_outlives_the_attempt_bound() {
+    let _env = proxy_env_guard(); // #12965: no HTTP_PROXY export mid-dial
     let (url, heads) = endpoint(|mut sock| async move {
         let head = "HTTP/1.1 200 OK\r\ncontent-type: application/vnd.amazon.eventstream\r\n\
                     transfer-encoding: chunked\r\n\r\n";
