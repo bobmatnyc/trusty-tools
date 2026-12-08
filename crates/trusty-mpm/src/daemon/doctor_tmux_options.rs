@@ -134,30 +134,37 @@ pub(super) fn build_tmux_options_check(
     )
 }
 
-/// Read the `mouse` server global.
+/// The trimmed stdout of one `show-options` on `server` (`None` is the default
+/// server, #10101), or `None` when tmux failed, exited non-zero or timed out.
 ///
-/// Why: `core::tmux` already owns the `history-limit` and `alternate-screen`
-/// readbacks (they gate every managed create), but nothing needed `mouse` until
-/// this check — tm sets it and never verified it.
-/// What: `show-options -g -v mouse`, mapping `on`/`off`. Anything else is
-/// `None`: a value tmux does not document must not be guessed at, because a
-/// wrong guess here reports agreement that was never observed.
-/// #10101: on `server` (`None` for the default one).
-/// Test: covered through `check_tmux_options`; the parse branches are the same
-/// two `core::tmux::probe_alternate_screen` pins.
-fn probe_mouse(bin: &str, server: Option<&str>) -> Option<bool> {
-    let output = crate::core::tmux::run_tmux_on(
-        bin,
-        server,
-        &crate::core::tmux::TmuxCommand::ShowGlobalOption {
-            name: crate::core::tmux::MOUSE_OPTION.to_string(),
-        },
-    )
-    .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    match String::from_utf8_lossy(&output.stdout).trim() {
+/// Why (#12689): the shared `core::tmux` probes spawn through
+/// `disclaimed_output`, which has no kill, so a hung `show-options` outlived
+/// the abandoned probe thread and `tm doctor` itself.
+/// What: `cmd`'s argv through [`crate::core::tmux::run_tmux_argv_bounded`],
+/// which kills the tmux client's process group at `budget`. The caller's
+/// [`crate::core::bounded_proc::with_deadline`] shortens `budget` further and
+/// refuses a spawn once it has passed.
+/// Test: `run_doctor_kills_a_hung_tmux_options_probe_12689`.
+fn show_option(
+    bin: &str,
+    server: Option<&str>,
+    cmd: &crate::core::tmux::TmuxCommand,
+    budget: std::time::Duration,
+) -> Option<String> {
+    let argv = crate::core::tmux_server::server_argv(server, crate::core::tmux::tmux_argv(cmd));
+    let output = crate::core::tmux::run_tmux_argv_bounded(bin, &argv, budget).ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// Map a tmux boolean the way tmux prints it. Anything else is `None`: a
+/// value tmux does not document must not be guessed at, because a wrong guess
+/// reports agreement that was never observed.
+/// Test: `show_option_values_parse_as_tmux_prints_them`.
+fn parse_on_off(raw: &str) -> Option<bool> {
+    match raw {
         "on" => Some(true),
         "off" => Some(false),
         _ => None,
@@ -166,12 +173,38 @@ fn probe_mouse(bin: &str, server: Option<&str>) -> Option<bool> {
 
 /// The three option probes against one server (#10101: `None` is the
 /// default server).
-fn observe_server(bin: &str, server: Option<&str>) -> ObservedTmuxOptions {
-    ObservedTmuxOptions {
-        history_limit: crate::core::tmux::probe_history_limit(bin, server).ok(),
-        mouse: probe_mouse(bin, server),
-        alternate_screen: crate::core::tmux::probe_alternate_screen(bin, server).ok(),
-    }
+///
+/// What: `history-limit` and `mouse` (`show-options -g`) and the
+/// window-scoped `alternate-screen` (`show-options -wg`, #5151), each through
+/// [`show_option`]. #12689: all three share one deadline at `budget`, so the
+/// probe thread kills its last tmux client by then and spawns none after it.
+/// Test: `run_doctor_kills_a_hung_tmux_options_probe_12689`,
+/// `show_option_values_parse_as_tmux_prints_them`.
+fn observe_server(
+    bin: &str,
+    server: Option<&str>,
+    budget: std::time::Duration,
+) -> ObservedTmuxOptions {
+    use crate::core::tmux::{
+        ALTERNATE_SCREEN_OPTION, HISTORY_LIMIT_OPTION, MOUSE_OPTION, TmuxCommand,
+    };
+    let global = |name: &str| TmuxCommand::ShowGlobalOption {
+        name: name.to_owned(),
+    };
+    let window = TmuxCommand::ShowWindowGlobalOption {
+        name: ALTERNATE_SCREEN_OPTION.to_owned(),
+    };
+    let deadline = std::time::Instant::now() + budget;
+    crate::core::bounded_proc::with_deadline(deadline, || ObservedTmuxOptions {
+        history_limit: show_option(bin, server, &global(HISTORY_LIMIT_OPTION), budget)
+            .and_then(|raw| raw.parse::<u32>().ok()),
+        mouse: show_option(bin, server, &global(MOUSE_OPTION), budget)
+            .as_deref()
+            .and_then(parse_on_off),
+        alternate_screen: show_option(bin, server, &window, budget)
+            .as_deref()
+            .and_then(parse_on_off),
+    })
 }
 
 /// Fold one check per tmux server into the one row the doctor shows (#10101).
@@ -277,7 +310,8 @@ fn bounded_server_check(
 ) -> DoctorCheck {
     let (probe_bin, probe_server) = (bin.to_owned(), server.map(str::to_owned));
     let observed = crate::core::tmux_server::bounded_probe(key, budget, move || {
-        observe_server(&probe_bin, probe_server.as_deref())
+        // #12689: the probe thread kills its own tmux client at `budget`.
+        observe_server(&probe_bin, probe_server.as_deref(), budget)
     });
     match observed {
         Some(observed) => build_tmux_options_check(observed, expected),
@@ -325,7 +359,8 @@ mod tests {
     /// `show-options` hangs. The row returns within the budget, reads
     /// `Unknown` naming the server, and a second run while the first probe
     /// still blocks spawns no second tmux client. Red on ed04279554, whose
-    /// unbounded probe waited out every hung call.
+    /// unbounded probe waited out every hung call. #12689: the hung client is
+    /// killed at the budget, so the server is free for the next probe.
     // #10748: the tmux spawn guard reads process-global `$HOME`, which a
     // concurrent `#[serial]` test redirects; the probe then reads refused.
     #[serial_test::serial]
@@ -358,11 +393,61 @@ mod tests {
             "{}",
             row.message
         );
+        // #12689: the hung client is killed at the budget, which frees the
+        // server for its next probe.
+        let key = crate::core::tmux_server::server_socket_path(dir.path(), server);
+        wait_until("the first probe to be killed", || {
+            !crate::core::tmux_server::probe_in_flight(&key)
+        });
+        // A probe with a longer budget blocks; a run during it spawns nothing.
+        let blocking = {
+            let (bin, dir) = (bin.clone(), dir.path().to_path_buf());
+            let long = std::time::Duration::from_secs(2);
+            std::thread::spawn(move || tmux_options_row(&bin, &dir, &spec(), long))
+        };
+        wait_until("the blocking probe to reach the server", || {
+            on_server_calls(&log) == 2 && crate::core::tmux_server::probe_in_flight(&key)
+        });
         let again = tmux_options_row(&bin, dir.path(), &spec(), budget);
         assert_eq!(again.status, CheckStatus::Unknown, "{}", again.message);
+        let blocked = blocking.join().expect("blocking probe thread");
+        assert_eq!(blocked.status, CheckStatus::Unknown, "{}", blocked.message);
         let calls = std::fs::read_to_string(&log).expect("log");
-        let on_server = calls.lines().filter(|l| l.starts_with("-L ")).count();
-        assert_eq!(on_server, 1, "the hung server was probed again: {calls}");
+        assert_eq!(
+            on_server_calls(&log),
+            2,
+            "the hung server was probed while a probe blocked: {calls}"
+        );
+    }
+
+    /// How many tmux calls in `log` named a workspace server (`-L`).
+    fn on_server_calls(log: &std::path::Path) -> usize {
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.starts_with("-L "))
+            .count()
+    }
+
+    /// Poll `done` every 10 ms; panic naming `what` after 5 s.
+    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+        let started = std::time::Instant::now();
+        while !done() {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(5),
+                "timed out waiting for {what}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// #12689: tmux prints `on`/`off` for a boolean; anything else is unread.
+    #[test]
+    fn show_option_values_parse_as_tmux_prints_them() {
+        assert_eq!(parse_on_off("on"), Some(true));
+        assert_eq!(parse_on_off("off"), Some(false));
+        assert_eq!(parse_on_off("yes"), None);
+        assert_eq!(parse_on_off(""), None);
     }
 
     /// #12689 regression (Fail-Open Check): a DEFAULT server whose
