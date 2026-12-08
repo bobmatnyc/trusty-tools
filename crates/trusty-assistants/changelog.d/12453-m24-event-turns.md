@@ -17,3 +17,10 @@ Added
   length-bounded; it never includes the message body. An ask daemon older
   than this build refuses a thread with the `event` origin. Nothing posts an
   event turn yet.
+- An ask turn with the `event` origin, or an origin this build does not know,
+  runs with read tools only, whatever the instance's `[grants]` say
+  ([#12453](https://github.com/bobmatnyc/trusty-tools/issues/12453)).
+  `own_calendar`, `own_tasks`, `save_markdown`, `send_email` and
+  `propose_handoff` are not registered for such a turn, and `about_me` does
+  not list them. `cli`, `mcp` and `plan` turns, and a turn that names no
+  origin, keep their tools.

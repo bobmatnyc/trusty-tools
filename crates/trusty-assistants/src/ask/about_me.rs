@@ -445,6 +445,15 @@ fn class_of(name: &str) -> &'static str {
     }
 }
 
+/// Whether [`class_of`] classes `name` as a read.
+///
+/// Why: #12453 M24 — an event or unknown-origin turn keeps only these, so
+/// the read-only set has one source and a new non-read class drops out of it.
+/// Test: `super::tests::event_turn_tools_tests::the_read_only_set_is_derived_from_the_tool_class`.
+pub(crate) fn is_read_class(name: &str) -> bool {
+    class_of(name) == "read"
+}
+
 /// The provider name for `model`: `local` by prefix, else trusty-code's.
 fn provider_name(model: &str) -> String {
     if model.starts_with("local/") || model.starts_with("ollama/") {

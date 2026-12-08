@@ -25,6 +25,8 @@
 //! #12921: `own_calendar` and `own_tasks` are registered only when the home's
 //! `[grants]` table grants them ([`WriteGrants`]); the default is neither.
 //! #12945: the read-only [`AboutMe`] is registered last, inside the gate.
+//! #12453 M24: an event or unknown-origin turn keeps only the reads
+//! ([`scope_for`], [`reads_only`]).
 //! Test: `super::tests::tools_tests` — the whole module.
 
 use std::sync::Arc;
@@ -32,7 +34,7 @@ use std::sync::Arc;
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
 
-use super::about_me::{AboutMe, AboutTurn};
+use super::about_me::{AboutMe, AboutTurn, is_read_class};
 use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
 use super::conflicts::register_conflicts;
 use super::gw_scope::{self, SharedBinding};
@@ -40,6 +42,7 @@ use super::live_state::ToolCalls;
 use super::mail::{GworkspaceSender, SendEmailTool};
 use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
 use super::okg_search::OkgSearchTool;
+use super::owner_turns::AskOrigin;
 use super::propose_handoff::ProposeHandoffTool;
 use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 use super::service_directory::ServiceDirectory;
@@ -328,7 +331,10 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> 
 /// [`AboutMe`] is built from `turn` and the finished registry, then
 /// registered last; no tool is registered after this returns. #12453:
 /// `service_directory` is registered just before it, over the same registry.
+/// #12453 M24: before both, [`scope_for`] `turn.origin` may cut the registry
+/// to [`reads_only`].
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
+/// `super::tests::event_turn_tools_tests::an_unknown_origin_gets_the_read_only_set`,
 /// `super::tests::service_directory_tests::the_tool_is_registered_through_the_gate`,
 /// `super::tests::about_me_tests::about_me_is_registered_and_lists_the_registry`,
 /// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`,
@@ -379,6 +385,11 @@ pub fn build_registry_bound(
         sender,
     )));
     super::skills::register_skills(&mut registry, home); // #12981: this home's own skills.
+    // #12453 M24: before the two listings, so each lists only what stays.
+    let mut registry = match scope_for(turn.origin) {
+        ToolScope::Full => registry,
+        ToolScope::ReadOnly => reads_only(&registry),
+    };
     // #12453: reads service health; `may_do` lists this registry's tools.
     let directory = ServiceDirectory::live(&registry);
     registry.register(Arc::new(directory));
@@ -393,6 +404,53 @@ pub fn build_registry_bound(
         diagnostics,
         calls,
     }
+}
+
+/// The tool set one ask's origin runs with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToolScope {
+    /// Every tool the builder registers, grants applied.
+    Full,
+    /// Only the tools [`is_read_class`] classes as a read.
+    ReadOnly,
+}
+
+/// The [`ToolScope`] for a turn from `origin`.
+///
+/// Why: #12453 M24 — an event turn carries untrusted input (arriving mail),
+/// and an unknown origin is not trusted either, so neither may reach a write,
+/// a send or a proposal, whatever `[grants]` say.
+/// What: one named arm per [`AskOrigin`] variant and for `None`, no
+/// wildcard, so a new variant fails to compile until someone picks its scope.
+/// `None` keeps the full set: a known limit, closed by #12975 PR 2.
+/// Test: `super::tests::event_turn_tools_tests::an_event_turn_registers_no_write_tool_even_when_granted`,
+/// `super::tests::event_turn_tools_tests::a_turn_with_no_origin_keeps_todays_registry`.
+pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
+    match origin {
+        // #12975 PR 2 closes this: no origin keeps today's tools for now.
+        None => ToolScope::Full,
+        Some(AskOrigin::Cli) => ToolScope::Full,
+        Some(AskOrigin::Mcp) => ToolScope::Full,
+        Some(AskOrigin::Plan) => ToolScope::Full,
+        Some(AskOrigin::Event) => ToolScope::ReadOnly,
+        Some(AskOrigin::Unknown) => ToolScope::ReadOnly,
+    }
+}
+
+/// The tools of `registry` that [`is_read_class`] classes as a read.
+///
+/// What: a fresh registry sharing the same executors; every other tool is
+/// absent, so a call to it gets the registry's unknown-tool answer.
+/// Test: `super::tests::event_turn_tools_tests::the_read_only_set_is_derived_from_the_tool_class`.
+pub(crate) fn reads_only(registry: &ToolRegistry) -> ToolRegistry {
+    let reads: Vec<String> = registry
+        .schemas()
+        .iter()
+        .filter_map(|s| s["function"]["name"].as_str())
+        .filter(|name| is_read_class(name))
+        .map(str::to_string)
+        .collect();
+    registry.gated(&reads)
 }
 
 /// The allowlisted subset of `scratch`, given the names loaded into it.
