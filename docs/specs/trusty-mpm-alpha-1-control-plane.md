@@ -678,9 +678,11 @@ session is awaiting a decision from the operator, the actor:
    extract a suggested answer (e.g. the `[Y/n]` default from a tool-use confirmation
    prompt).
 3. Emits `SessionEvent::PendingDecision` once the pane has been quiet for 5 s
-   (#11065). Each new pane while the decision is pending restarts the quiet
-   period; a pane that clears the decision cancels the post. The event carries
-   `pane_tail`, the last 40 pane lines masked by the Architect pane masker.
+   (#11065). Each new pane that still shows the decision restarts the quiet
+   period, up to 30 s after the decision first appeared; any other pane, or an
+   auth prompt, cancels the post. The event's `ts` is when the decision first
+   appeared, and it carries `pane_tail`, the last 40 pane lines masked by the
+   Architect pane masker.
 
 These fields are surfaced in `tm list` output (§4.5) and in the TUI (DOC-16) for both
 automated and human resolution.

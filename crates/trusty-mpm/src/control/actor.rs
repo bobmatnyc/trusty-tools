@@ -365,7 +365,7 @@ pub(crate) async fn run_actor<B: SessionBackend>(
         tokio::select! {
             // #11065: the quiet period passed with no new pane lines.
             () = push_timer, if push_deadline.is_some() => {
-                if let Some(event) = pane_push.fire(&session_id, Utc::now()) {
+                if let Some(event) = pane_push.fire(&session_id) {
                     let _ = event_tx.send(event);
                 }
             }
@@ -600,6 +600,8 @@ pub(crate) async fn run_actor<B: SessionBackend>(
                         }
 
                         // §8.2 Regex/NLP parse layer.
+                        // #11065: this pane's own decision, if any, drives the push.
+                        let mut decision = None;
                         if !raw_text.is_empty()
                             && let Some(parsed) = ActivityParser::parse_output(&raw_text)
                         {
@@ -609,6 +611,8 @@ pub(crate) async fn run_actor<B: SessionBackend>(
                             // the decision surface is wrong and the state
                             // write must be coherent (fixes review bug #3).
                             if parsed.kind == ActivityKind::AuthPrompt {
+                                pane_push.disarm(); // #11065: no decision during auth
+
                                 let _ = event_tx.send(SessionEvent::ActivityParsed {
                                     session_id: session_id.clone(),
                                     kind: parsed.kind.clone(),
@@ -644,9 +648,13 @@ pub(crate) async fn run_actor<B: SessionBackend>(
                             }
 
                             // Non-auth path: update metadata, emit ActivityParsed,
-                            // optionally emit PendingDecision, clear stale decision
-                            // when this output is not itself a decision prompt
-                            // (fixes review bug #6).
+                            // hand a decision to the debounced push (#11065), clear
+                            // stale decision when this output is not itself a
+                            // decision prompt (fixes review bug #6).
+                            decision = parsed
+                                .pending_decision
+                                .clone()
+                                .map(|p| (p, parsed.proposed_default.clone()));
                             {
                                 let mut m = metadata.write().await;
                                 m.last_summary = Some(parsed.summary.clone());
@@ -688,10 +696,10 @@ pub(crate) async fn run_actor<B: SessionBackend>(
                             )
                             .await;
                         }
-                        // #11065: a new pane re-arms (decision pending) or
-                        // disarms (cleared) the debounced push.
+                        // #11065: a pane showing a decision re-arms the
+                        // debounced push; any other pane disarms it.
                         if !raw_text.is_empty() {
-                            pane_push.on_output(&metadata, &raw_text).await;
+                            pane_push.on_output(decision, &raw_text);
                         }
                     }
                 }
