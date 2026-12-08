@@ -119,8 +119,11 @@ impl Setup {
 
     /// Run the command over `input`: exit code, stdout, stderr.
     fn run(&self, input: &[u8]) -> (i32, String, String) {
-        let owner = || self.owner.clone();
-        let key = || self.key.clone();
+        // `OwnerLookup` and `KeyRead` are `'static` trait objects: the
+        // closures own clones instead of borrowing `self`.
+        let (owned_owner, owned_key) = (self.owner.clone(), self.key.clone());
+        let owner = move || owned_owner.clone();
+        let key = move || owned_key.clone();
         let clock = || self.now;
         let env = VerifyEnv {
             owner: &owner,
