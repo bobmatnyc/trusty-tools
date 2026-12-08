@@ -11,7 +11,11 @@
 //! `apply_new_decision_and_action_need_the_dashboard_flag`,
 //! `collapse_refuses_a_stale_session_record`, `collapse_dry_run_writes_no_epoch`,
 //! `ilio_needs_a_project`, `ilio_check_warns_on_a_long_line_and_refuses_over_400`,
-//! `apply_new_detail_escapes_and_the_fenced_command_hint`.
+//! `apply_new_detail_escapes_and_the_fenced_command_hint`, and the #13005 reject cases
+//! (`check_prints_every_grammar_reject_and_the_planning_lines`, `dry_run_refusals_report_through_the_reject_path`,
+//! `rejects_are_logged_to_metrics`, `a_repeated_field_is_labelled`,
+//! `a_block_option_with_a_semicolon_or_alone_is_refused`, `a_length_refusal_is_classed_long`;
+//! `tests/fixtures/il/generate_13005.py`).
 
 mod il_support;
 
@@ -384,8 +388,8 @@ fn ilio_check_warns_on_a_long_line_and_refuses_over_400() {
 /// into a newline and `~~~` into a code fence before the D rules run; the planned op's detail is
 /// the Python's own (`plan_block`). The sentences of this detail count only after the conversion,
 /// so the apply passes only with it. The ledger item keeps no detail, as the Python's does (the
-/// detail goes to the dashboard item only). The refusal of a command in an A title is the port's
-/// write-time one (#13005).
+/// detail goes to the dashboard item only). A command in an A title is refused by the dry run,
+/// exit 1 with an `IL-REJECT` line, as the Python refuses it (#13005).
 /// Test: this test; `check_matches_python_on_more_blocks` (case new_d_detail_escapes).
 #[test]
 fn apply_new_detail_escapes_and_the_fenced_command_hint() {
@@ -420,11 +424,11 @@ fn apply_new_detail_escapes_and_the_fenced_command_hint() {
     let before = fs::read(dir.join("state.json")).unwrap();
     let cmd = "```il\ntask: fx-T01\ndone: asked again\npct: 25\nnew: A \"Run: cargo test -p widget first\" opts yes*|no\nnext: wait\n```\n";
     let refused = run_at(&["ilio", "apply", "--no-dashboard"], cmd, &r.env, NOW + 60);
-    // See #13005: the Python refuses at planning time (rc 1, IL-REJECT on stdout)
-    assert_eq!(refused.code, 2, "{}", refused.stdout);
+    // #13005: the dry run refuses it as the Python does (rc 1, IL-REJECT on stdout; case new_a_command_in_title_apply).
+    assert_eq!(refused.code, 1, "{}", refused.stderr);
     assert_eq!(
-        refused.stderr,
-        "ilio: title holds a command outside a copy block: \"Run: cargo test -p widget first\" (put it alone in a ``` fenced block); in a new: line ~~~ is a fence, backslash-n a newline\n"
+        refused.stdout,
+        "IL-REJECT APPLY new: title holds a command outside a copy block: \"Run: cargo test -p widget first\" (put it alone in a ``` fenced block); in a new: line ~~~ is a fence, backslash-n a newline\n"
     );
     assert_eq!(
         fs::read(dir.join("state.json")).unwrap(),

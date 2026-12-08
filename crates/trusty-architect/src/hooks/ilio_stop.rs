@@ -4,7 +4,7 @@
 //! Why: a turn that is not owner-facing must end with a valid ```` ```il ````
 //! block, or the turn retries; every text turn records one metrics row.
 //! What: [`run`] reads the hook JSON and the last assistant text. It loads the
-//! ledger, checks the block ([`crate::il::ilio::check::check`]), records one
+//! ledger, checks the block ([`crate::il::ilio::dry::check_all`], first line), records one
 //! row in `metrics.jsonl` (#12502: plus one `warn` row per 241-400 character
 //! line of an accepted block), hands a passing block (or one failing only on
 //! ORDER) to [`Context::apply`], and in enforce mode (`ILIO_MODE`, default
@@ -21,10 +21,12 @@
 //!   when live, a no-op in the shadow), and its failure line goes to
 //!   [`Outcome::warning`] (the script's stderr);
 //! - a numeric `transcript_path` is refused, as in `dash_footer_stop`;
-//! - the check is the Rust `ilio check`, which carries no `plan_block` dry
-//!   run (the script's `check_all` adds its problems after the grammar pass).
+//! - #13005: the check is `check_all`'s first line, as the script's
+//!   `ilio.check` is: the grammar pass, then `plan_block` with its dry run
+//!   (the dry run's commit runs on a copy of the resolved ledger directory).
 //!
-//! Test: `ilio_stop_matches_python_goldens` (tests/hooks_w3c2_parity.rs),
+//! Test: `ilio_stop_matches_python_goldens`, `ilio_stop_first_reject_is_check_all_at_the_freeze`
+//! (tests/hooks_w3c2_parity.rs),
 //! `ilio_stop_error_arms_fail_open` (tests/hooks_fail_open.rs).
 
 use std::io::Write as _;
@@ -33,7 +35,7 @@ use std::path::{Path, PathBuf};
 use crate::hooks::py::{non_owner, py_int_text};
 use crate::hooks::transcript::{join_text, lines, record_err};
 use crate::hooks::{HookError, Outcome, hook_object, ilio_start, stdin_text};
-use crate::il::ilio::check::check;
+use crate::il::ilio::dry::check_all;
 use crate::il::ilio::warn::{log_warnings, warn_all};
 use crate::il::ilio::{Lib, parse_block};
 use crate::il::store::{Where, load_state, resolve_with};
@@ -328,15 +330,26 @@ fn decide(
         tmux_pane: ctx.var("TMUX_PANE"),
         ..Where::default()
     };
-    let st = resolve_with(&w, ctx.pane_session)
-        .and_then(|p| load_state(&p))
-        .map_err(|e| HookError::Ledger(e.to_string()))?;
+    let paths = resolve_with(&w, ctx.pane_session).map_err(|e| HookError::Ledger(e.to_string()))?;
+    let st = load_state(&paths).map_err(|e| HookError::Ledger(e.to_string()))?;
     let lib = Lib::load(Some(
         &ctx.var_or("ILIO_DIR", ctx.checkout.join("local").join("ilio")),
     ));
     let rows = parse_block(&text);
     // `record` checks every text turn; `decide` keeps the reject for a block or a machine prompt.
-    let full = check(&text, &st, &lib);
+    // #13005: `ilio.check` is `check_all(...)[0]`, planning and the dry run included.
+    let clock = crate::FakeClock::new(ctx.now);
+    let mut octx = crate::il::ops::Ctx {
+        clock: &clock,
+        env_session: ctx.var("DATG_SESSION").unwrap_or_default(),
+        warnings: Vec::new(),
+    };
+    let who = ctx.var("ILIO_WHO").unwrap_or_else(|| "tm-architect".into());
+    let ledger = crate::il::Ledger::new(paths);
+    let full = check_all(&text, &st, &lib, &who, &mut octx, Some(&ledger))
+        .map_err(|e| HookError::Ledger(e.to_string()))?
+        .into_iter()
+        .next();
     let (pidx, prompt) = last_prompt_raw(&path)?;
     // #12502 (baseline 57cb71a473): a reply ending in the dashboard footer is owner-facing,
     // even when a poll line landed mid-turn as the last prompt.

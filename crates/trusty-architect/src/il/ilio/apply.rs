@@ -203,15 +203,76 @@ fn plain_opts(s: &str) -> Json {
 /// One planning refusal: `(code, field label, detail)`, as `ilio.py` `_problem` returns it.
 pub type Problem = (String, String, String);
 
-/// Why: `ilio.py` names the code and the block line of a refused `new:`/`act:`
-/// line so the model can fix that line (#12294, freeze 2b2096bf06).
-/// What: `_problem` for the messages planning raises: a title over its cap is
-/// `LONG <label>: <got> > <cap>`, an `opts: ` message is `OPTS`, a command outside a
-/// copy block on a `new:` line gains the escape hint, anything else is `APPLY`.
-/// The `datg` field-cap and session-size forms come from the dry run, not ported.
-/// Test: `check_matches_python_on_more_blocks` (`new_title_too_long`, `act_unknown_part`).
-fn problem(lab: &str, msg: &str) -> Problem {
+/// datg field name -> the block field it came from (`NAME_FIELD`).
+fn name_field(name: &str) -> Option<&'static str> {
+    match name {
+        "remaining" => Some("remaining"),
+        "est" => Some("est"),
+        "progress_note" => Some("done"),
+        "pulse" => Some("decided"),
+        _ => None,
+    }
+}
+
+/// `LIM_MSG`: `<name> must be .*<= <cap> chars.*(got <got>)` as `(name, cap, got)`.
+fn lim_msg(msg: &str) -> Option<(&str, &str, &str)> {
+    let (name, rest) = msg.split_once(" must be ")?;
+    let ok_name = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c == '.' || c == ' ' || c == '_' || c.is_alphanumeric());
     let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    // `\(got (\d+)\)`: the last one, as the greedy `.*` before it finds.
+    let (at, got) = rest.rmatch_indices("(got ").find_map(|(i, _)| {
+        let (n, _) = rest[i + 5..].split_once(')')?;
+        digits(n).then_some((i, n))
+    })?;
+    // `<= (\d+) chars`: the last one before it, as the greedy `.*` finds.
+    let cap = rest[..at].rmatch_indices("<= ").find_map(|(i, _)| {
+        let tail = &rest[i + 3..at];
+        let n = tail
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(tail.len());
+        (n > 0 && tail[n..].starts_with(" chars")).then(|| &tail[..n])
+    })?;
+    ok_name.then_some((name, cap, got))
+}
+
+/// Why: `ilio.py` names the code and the block line of a refused line so the
+/// model can fix that line (#12294, freeze 2b2096bf06).
+/// What: `_problem`: a datg length refusal (`LIM_MSG`) is `LONG <field>: <got> > <cap>`,
+/// the field being the `act`/`new` label or the block field the datg name came from,
+/// plus ` (<name>)` when they differ (#13005); `session record would be N B (> M B limit)`
+/// is `SESSION <label>: N > M bytes`; a title over its cap is `LONG`; an `opts: `
+/// message is `OPTS`; a command outside a copy block on a `new:` line gains the escape
+/// hint; anything else is `APPLY`.
+/// Test: `a_length_refusal_is_classed_long`, `check_matches_python_on_more_blocks`
+/// (`new_title_too_long`, `act_unknown_part`), `problem_classes_session_and_length_refusals`.
+pub(super) fn problem(lab: &str, msg: &str) -> Problem {
+    if let Some((name, cap, got)) = lim_msg(msg) {
+        let lab = if lab.starts_with("act") || lab.starts_with("new") {
+            lab.to_owned()
+        } else {
+            name_field(name).map_or_else(|| lab.to_owned(), str::to_owned)
+        };
+        let base = lab.split('[').next().unwrap_or("");
+        let extra = if name.starts_with(base) || name_field(name) == Some(base) {
+            String::new()
+        } else {
+            format!(" ({name})")
+        };
+        return ("LONG".into(), lab, format!("{got} > {cap}{extra}"));
+    }
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    if let Some((got, tail)) = msg
+        .strip_prefix("session record would be ")
+        .and_then(|r| r.split_once(" B (> "))
+        && let Some((cap, _)) = tail.split_once(" B limit)")
+        && digits(got)
+        && digits(cap)
+    {
+        return ("SESSION".into(), lab.into(), format!("{got} > {cap} bytes"));
+    }
     if let Some((got, tail)) = msg
         .strip_prefix("new: title is ")
         .and_then(|r| r.split_once(" chars, over "))
@@ -257,6 +318,8 @@ fn no_stored_remaining(t: &Json) -> bool {
 pub struct Plan {
     /// The ops, in `ilio.py`'s order.
     pub ops: Vec<Json>,
+    /// #13005: the block line each op came from (`plan_block`'s `(label, op)`), one per op.
+    pub labels: Vec<String>,
     /// #12294: every line `apply` refuses, in `plan_block` order; none written when any.
     pub problems: Vec<Problem>,
 }
@@ -274,13 +337,23 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
     let parsed = parse_block(text).unwrap_or_default();
     let rows = &parsed[..];
     let mut ops = Vec::new();
+    let mut labels: Vec<String> = Vec::new();
     let mut problems: Vec<Problem> = Vec::new();
+    // #13005: each op keeps the label of its block line, for the dry run's problems.
+    let mut push = |ops: &mut Vec<Json>, lab: &str, op: Json| {
+        labels.push(lab.to_owned());
+        ops.push(op);
+    };
     if !get(rows, "next").is_empty() {
-        ops.push(obj([
-            ("op", "session".into()),
-            // #12502: stored whole; datg bounds `next` at 400.
-            ("next", get(rows, "next").into()),
-        ]));
+        push(
+            &mut ops,
+            "next",
+            obj([
+                ("op", "session".into()),
+                // #12502: stored whole; datg bounds `next` at 400.
+                ("next", get(rows, "next").into()),
+            ]),
+        );
     }
     let tid = task_id(st, get(rows, "task"));
     // #12502: the note is stored whole; datg bounds the pulse at PULSE_MAX (820).
@@ -293,11 +366,15 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
     if let Some(tid) = &tid
         && !note.is_empty()
     {
-        ops.push(obj([
-            ("op", "pulse".into()),
-            ("id", tid.as_str().into()),
-            ("note", note.into()),
-        ]));
+        push(
+            &mut ops,
+            "decided",
+            obj([
+                ("op", "pulse".into()),
+                ("id", tid.as_str().into()),
+                ("note", note.into()),
+            ]),
+        );
     }
     let pct = get(rows, "pct");
     let pct_chars: Vec<char> = pct.chars().collect();
@@ -322,16 +399,29 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
                 ),
             ));
         }
-        ops.push(obj([
-            ("op", "pulse".into()),
-            ("id", tid.as_str().into()),
-            ("pct", pct.into()),
-            // #12502: stored whole; datg bounds `progress_note` at 400.
-            ("progress_note", get(rows, "done").into()),
-            ("est", or_null(get(rows, "est"))),
-            ("remaining", or_null(get(rows, "remaining"))),
-            ("progress_at", fmt_sec(now).into()),
-        ]));
+        push(
+            &mut ops,
+            "pct",
+            obj([
+                ("op", "pulse".into()),
+                ("id", tid.as_str().into()),
+                // #13005: over 100 is None here (check_all's PCT line reports it); the value is
+                // `int(pct)`'s digits, so a non-ASCII digit passes datg's pulse as in Python.
+                (
+                    "pct",
+                    if n <= 100 {
+                        n.to_string().into()
+                    } else {
+                        Json::Null
+                    },
+                ),
+                // #12502: stored whole; datg bounds `progress_note` at 400.
+                ("progress_note", get(rows, "done").into()),
+                ("est", or_null(get(rows, "est"))),
+                ("remaining", or_null(get(rows, "remaining"))),
+                ("progress_at", fmt_sec(now).into()),
+            ]),
+        );
     }
     let live_ids: Vec<String> = crate::il::ilio::ledger_ids(st)
         .into_iter()
@@ -349,12 +439,16 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
                 .into_iter()
                 .find(|s| !s.is_empty())
                 .unwrap_or("closed");
-            ops.push(obj([
-                ("op", "close".into()),
-                ("id", full.into()),
-                // #12502: stored whole; datg bounds `outcome` at 400.
-                ("outcome", outcome.into()),
-            ]));
+            push(
+                &mut ops,
+                "close",
+                obj([
+                    ("op", "close".into()),
+                    ("id", full.into()),
+                    // #12502: stored whole; datg bounds `outcome` at 400.
+                    ("outcome", outcome.into()),
+                ]),
+            );
         }
     }
     let goal = parent_goal(st, get(rows, "task"));
@@ -365,37 +459,49 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
     for (k, v) in rows {
         if k == "act" {
             seen += 1;
+            let lab = label("act", seen, n_act);
             match act_op(v, rows, &goal, who) {
-                Ok(op) => ops.push(op),
-                Err(IlError::Invalid(m)) => problems.push(problem(&label("act", seen, n_act), &m)),
+                Ok(op) => push(&mut ops, &lab, op),
+                Err(IlError::Invalid(m)) => problems.push(problem(&lab, &m)),
                 Err(e) => return Err(e),
             }
         }
     }
     for (k, v) in rows {
+        // #13005: a bad reminder is check_all's REMIND line, never an op (`not remind_problem(v, st)`).
         if k == "remind"
             && let Some(m) = super::check::parse_remind(v)
+            && super::check::remind_problem(v, st).is_none()
         {
-            ops.push(obj([
-                ("op", "remind".into()),
-                ("id", task_id(st, &m.task).map_or(Json::Null, Json::from)),
-                ("at", m.at.as_str().into()),
-                ("every", m.every.as_deref().map_or(Json::Null, Json::from)),
-                ("note", m.note.as_str().into()),
-            ]));
+            push(
+                &mut ops,
+                "remind",
+                obj([
+                    ("op", "remind".into()),
+                    ("id", task_id(st, &m.task).map_or(Json::Null, Json::from)),
+                    ("at", m.at.as_str().into()),
+                    ("every", m.every.as_deref().map_or(Json::Null, Json::from)),
+                    ("note", m.note.as_str().into()),
+                ]),
+            );
         }
     }
     let mut items: Vec<Json> = Vec::new();
+    let mut item_labels: Vec<String> = Vec::new();
     seen = 0;
     for (k, raw) in rows {
         if k != "new" {
             continue;
         }
         seen += 1;
+        let lab = label("new", seen, n_new);
         match new_op(raw, st, rows, &items) {
-            Ok(Some(op)) => items.push(op),
+            Ok(Some(op)) => {
+                items.push(op);
+                item_labels.push(lab);
+            }
             Ok(None) => {}
-            Err(IlError::Invalid(m)) => problems.push(problem(&label("new", seen, n_new), &m)),
+            Err(IlError::Invalid(m)) => problems.push(problem(&lab, &m)),
             Err(e) => return Err(e),
         }
     }
@@ -405,7 +511,12 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
         );
     }
     ops.extend(items);
-    Ok(Plan { ops, problems })
+    labels.extend(item_labels);
+    Ok(Plan {
+        ops,
+        labels,
+        problems,
+    })
 }
 
 /// `apply_block`: plans and writes; returns the summary line and the notes for stderr.

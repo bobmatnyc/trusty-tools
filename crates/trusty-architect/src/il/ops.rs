@@ -170,8 +170,9 @@ const OPT_LABEL_MAX: usize = 160;
 /// Why: a D or A item's options reach the owner as buttons; too many or too long ones are refused.
 /// What: `_check_opts`: more than 4 options refuses `opts: N options > 4 allowed`,
 /// then the first label over [`OPT_LABEL_MAX`] refuses
-/// `opts: label '<first 30 chars>' is N chars > 160 allowed`.
-/// Test: `golden_steps_match_python_byte_for_byte`.
+/// `opts: label '<first 30 chars>' is N chars > 160 allowed`, then a label holding
+/// `;` and then exactly one option are refused (none is an open question).
+/// Test: `golden_steps_match_python_byte_for_byte`, `a_block_option_with_a_semicolon_or_alone_is_refused`.
 fn check_opts(opts: Option<&Json>) -> IlResult<Json> {
     let opts = opts
         .filter(|j| j.truthy())
@@ -192,6 +193,17 @@ fn check_opts(opts: Option<&Json>) -> IlResult<Json> {
                 py_repr(&head)
             ));
         }
+    }
+    // #13005: freeze 2b2096bf06 `_check_opts`: a `;` is a lost comma separator, and so is a lone option.
+    if list.iter().any(|o| o.s("l").contains(';')) {
+        return invalid(
+            "opts: a label contains ';': options are comma-separated (--opts \"A*,B,C\"), not semicolon-separated",
+        );
+    }
+    if list.len() == 1 {
+        return invalid(
+            "opts: a D or A item needs at least 2 options, comma-separated (--opts \"A*,B,C\"); got 1",
+        );
     }
     Ok(opts)
 }
