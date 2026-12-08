@@ -252,6 +252,9 @@ lanes = [
         # #8261: memory-pressure joins the machine-reading lane beside
         # load-average — both are builder-admission inputs.
         "memory-pressure",
+        # #12975: the presence check reads the host's LocalAuthentication; it
+        # sits with the other modules that read this machine.
+        "presence-local",
         # #8378: the content resolver (ADR-0064) and the sha256 check it
         # shares with trusty-installer's pinned downloads.
         "integrity",
@@ -530,6 +533,13 @@ version = "=2.0.0-rc.12"
 default-features = false
 features = ["std", "api-24"]
 optional = true
+
+# #12975: the `presence-local` feature asks LocalAuthentication (Touch ID or the
+# login password) through the Objective-C runtime. macOS only, optional, and
+# pulled in by that feature alone; moved here from trusty-mpm.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+block2 = { version = "0.6", optional = true }
 
 # macOS-specific: add the `coreml` feature so the runtime can build a
 # CoreML EP on Apple Silicon. Only takes effect when the `embedder`
@@ -970,6 +980,11 @@ load-average = []
 # the Linux path is plain file reads; a feature only because `thiserror` is
 # optional here.
 memory-pressure = []
+# #12975: the `presence_local` module — the Touch ID / password presence check,
+# moved from trusty-mpm. `objc2` and `block2` are macOS-only optional deps, so
+# on Linux this feature adds no crate and the check answers `Unavailable`.
+# Both crates are already in the lockfile.
+presence-local = ["dep:objc2", "dep:block2"]
 # #6820: machine-tier detection + proportional memory budget, hoisted out of
 # trusty-search so trusty-memory reads the same numbers. Zero new dependencies —
 # the RAM read is `sysctl`/`/proc` + the cgroup files, deliberately NOT sysinfo
