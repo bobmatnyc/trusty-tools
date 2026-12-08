@@ -9,6 +9,7 @@
 //! `crate::chat::bedrock_impl::attempt_timeout_tests`;
 //! `dialling_tests_reach_loopback_with_a_dead_proxy_exported` below.
 
+use std::ffi::OsString;
 use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -80,15 +81,49 @@ pub(crate) async fn stalled_endpoint() -> (String, Heads) {
     .await
 }
 
-/// Take the crate-wide env lock for a test's whole network section.
+/// A test's network section: `ENV_LOCK` held and no proxy variable set.
 ///
-/// The SDK's default client reads the proxy variables at every dial, and
-/// `http_client`'s tests export `HTTP_PROXY` while holding this lock.
-pub(crate) fn proxy_env_guard() -> MutexGuard<'static, ()> {
-    // #12965: excludes the in-process HTTP_PROXY setter for every dial, retries included.
-    crate::data_dir::ENV_LOCK
+/// Why (#12965): the SDK's default client reads the proxy variables at every
+/// dial and has no loopback bypass, so a proxy exported before the test
+/// binary started diverted the loopback dial; the lock alone excludes only
+/// in-process setters such as `http_client`'s tests.
+/// What: [`proxy_env_guard`] removes each set variable in [`PROXY_VARS`]
+/// under the lock; drop restores them, then releases the lock, on unwind
+/// too. Production clients still read the environment.
+/// Test: `dialling_tests_reach_loopback_with_a_dead_proxy_exported`.
+pub(crate) struct ProxyFreeEnv {
+    removed: Vec<(&'static str, OsString)>,
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl Drop for ProxyFreeEnv {
+    fn drop(&mut self) {
+        for (key, value) in self.removed.drain(..) {
+            // SAFETY: `_lock` (`ENV_LOCK`) is still held; it drops after this body.
+            unsafe { std::env::set_var(key, value) };
+        }
+    }
+}
+
+/// Take the crate-wide env lock and clear the proxy variables for a test's
+/// whole network section, retries included; see [`ProxyFreeEnv`].
+pub(crate) fn proxy_env_guard() -> ProxyFreeEnv {
+    let lock = crate::data_dir::ENV_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(|e| e.into_inner());
+    let mut removed = Vec::new();
+    for key in PROXY_VARS {
+        if let Some(value) = std::env::var_os(key) {
+            // #12965: an ambient proxy would receive the loopback dial.
+            // SAFETY: `ENV_LOCK` is held, the crate's env-mutation lock (#6575).
+            unsafe { std::env::remove_var(key) };
+            removed.push((key, value));
+        }
+    }
+    ProxyFreeEnv {
+        removed,
+        _lock: lock,
+    }
 }
 
 /// The value of header `name` in a lowercased request head.
