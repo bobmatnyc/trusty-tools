@@ -88,7 +88,7 @@ fn lit(s: &'static str) -> P {
     P::Lit(s)
 }
 fn lits(ss: &[&'static str]) -> P {
-    P::Alt(ss.iter().map(|s| P::Lit(*s)).collect())
+    P::Alt(ss.iter().copied().map(P::Lit).collect())
 }
 fn opt(p: P) -> P {
     P::Opt(Box::new(p))
