@@ -50,8 +50,32 @@ function askReach() {
   try { return chrome.permissions.request(reach()).catch(() => false); } catch { return Promise.resolve(false); }
 }
 const connectButton = $("connect");
+// Why: an owner cannot otherwise tell which extension build the profile loaded, or whether it is stale (#12982).
+// What: names the running manifest's version_name (its version when there is none). While connected, compares
+//   its `+stamp` with the stamp the worker's last handshake received; either one unknown or malformed makes no
+//   claim. Text only, never markup.
+// Test: tests/js/popup.test.mjs `the popup shows the loaded version_name from the running manifest, connected or not`,
+//   `an unknown expected or loaded build makes no claim of current or of a mismatch`.
+const STAMP = /^[0-9a-f]{16}$/;
+function showBuild(state) {
+  const manifest = chrome.runtime.getManifest?.() ?? {};
+  const name = typeof manifest.version_name === "string" && manifest.version_name ? manifest.version_name
+    : String(manifest.version ?? "");
+  $("version").textContent = name ? "Extension " + name : "";
+  const loaded = typeof manifest.version_name === "string" && manifest.version_name.includes("+")
+    ? manifest.version_name.split("+").pop() : null;
+  const expected = state?.expected_assets;
+  const known = !!state?.connected && STAMP.test(loaded ?? "") && typeof expected === "string" && STAMP.test(expected);
+  const build = $("build");
+  build.hidden = !known;
+  build.textContent = !known ? ""
+    : loaded === expected ? "This is the build the Trusty Browser service expects."
+    : "Out of date: this profile runs build " + loaded + ", but the Trusty Browser service expects build "
+      + expected + ". Reload the extension at chrome://extensions.";
+}
 // #12838: the header badge is the popup's one connection indicator, so the status line carries errors only.
 function render(state) {
+  showBuild(state); // #12982
   $("retry").hidden = true;
   $("offline").hidden = !!state.connected;
   $("online").hidden = !state.connected;
@@ -70,6 +94,7 @@ async function load() {
   } catch (error) {
     $("offline").hidden = $("online").hidden = badge.hidden = true;
     $("retry").hidden = false;
+    showBuild(null); // #12982: the loaded version shows even when the worker did not answer.
     statusLine.textContent = errorMessage(error);
     return null;
   }
