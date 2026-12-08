@@ -13,7 +13,8 @@
 //! verb stays refused from the CLI (Architect ruling (c)). No `python3` is needed.
 //! Test: `stamp_golden_replays_against_the_port`, `stamp_golden_records_its_source`,
 //! `stamp_write_failure_keeps_the_old_stamp_and_leaves_no_temp`,
-//! `hook_warning_on_an_unwritable_log_is_silent`, `stamp_is_still_refused_from_the_cli`.
+//! `hook_warning_on_an_unwritable_log_is_silent`, `read_json_and_to_epoch_fail_soft_and_loud`,
+//! `fresh_since_reads_the_time_as_to_epoch_does`, `stamp_is_still_refused_from_the_cli`.
 
 mod golden_source;
 mod il_support;
@@ -31,7 +32,7 @@ use trusty_architect::il::stamp::{
     StampError, log_hook_warning, read_json, stamp_path, stamp_turn, to_epoch, turn_tools,
 };
 use trusty_architect::il::store::{Paths, Where, resolve};
-use trusty_architect::il::{Ctx, Env, IlError, Json, Ledger};
+use trusty_architect::il::{Ctx, Env, IlError, Json, Ledger, fresh};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -351,6 +352,31 @@ fn read_json_and_to_epoch_fail_soft_and_loud() -> R {
         e.to_string(),
         "bad time '2026-13-01T00:00Z'; use ISO YYYY-MM-DDTHH:MMZ or epoch seconds"
     );
+    Ok(())
+}
+
+/// #12298: `fresh --since` reads its time through `_to_epoch`, so a lower-case
+/// `t`/`z` or Unicode digits parse as they do in the Python (the old reader refused them).
+#[test]
+fn fresh_since_reads_the_time_as_to_epoch_does() -> R {
+    let t = tempfile::tempdir()?;
+    let paths = Paths::at(t.path().to_path_buf());
+    fs::write(
+        &paths.state,
+        r#"{"code":"zq","v":4,"next":{},"goals":[],"items":[],"tasks":[],"session":{"written_at":"2026-11-20T10:00Z","written_epoch":1000}}"#,
+    )?;
+    for since in ["2026-11-20t10:00z", "１０００"] {
+        assert_eq!(
+            fresh(&paths, Some(since), None, 0.0),
+            (
+                1,
+                "stale: state changed after the last write; written_at=2026-11-20T10:00Z"
+                    .to_owned()
+            ),
+            "{since}"
+        );
+    }
+    assert_eq!(fresh(&paths, Some("９９９"), None, 0.0).0, 0);
     Ok(())
 }
 
