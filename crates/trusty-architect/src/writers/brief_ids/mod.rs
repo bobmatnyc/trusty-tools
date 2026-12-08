@@ -17,6 +17,8 @@ pub mod cli;
 // #12294: the 2b2096bf06 id grammar (base 34, MR requests) and the request/brief link.
 pub mod grammar;
 mod link;
+// #12294: `append` and `link` serialize on one lock beside the registry.
+mod lock;
 mod text;
 
 use std::collections::{HashMap, HashSet};
@@ -236,7 +238,8 @@ fn now_text(clock: &dyn Clock) -> String {
     )
 }
 
-/// `_append(registry, row)`: one `json.dumps` line appended, directory made first.
+/// `_append(registry, row)`: one `json.dumps` line appended, directory made first, under the
+/// registry lock (`an_append_racing_link_keeps_its_row`).
 fn append(registry: &Path, row: &[(&str, &str)]) -> Result<(), String> {
     if let Some(dir) = registry.parent() {
         std::fs::create_dir_all(dir).map_err(|e| os_error(&e, &s(dir)))?;
@@ -247,6 +250,9 @@ fn append(registry: &Path, row: &[(&str, &str)]) -> Result<(), String> {
             .collect(),
     );
     let line = format!("{}\n", dumps(&v, None, false));
+    // #12294: open and write under the registry lock, so a `link` rename cannot orphan the row.
+    let _lock = lock::RegistryLock::acquire(registry)
+        .map_err(|e| os_error(&e, &s(&lock::path(registry))))?;
     let mut f = std::fs::OpenOptions::new()
         .append(true)
         .create(true)

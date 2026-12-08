@@ -251,3 +251,46 @@ fn a_failed_registry_write_leaves_the_registry_whole() {
     assert!(r.expect_err("err").last_line().contains(".tmp-"));
     assert_eq!(w.read(REG), Value::String(rows.to_owned()));
 }
+
+/// Why: a row appended while `link` rewrites the registry must survive, or `allocate` can issue
+/// its id again (#12294 C2 review).
+/// What: the test plays an appender mid-append: it holds `local/briefs/.lock` and has the
+/// registry open for append. `link` runs on another thread; the appender writes one row after
+/// giving `link` time to finish (an unserialized `link` renames a new file over the registry
+/// first, so the row lands on the replaced inode). Then the lock is released. The registry must
+/// hold the row and the link.
+/// Test: this test.
+#[test]
+fn an_append_racing_link_keeps_its_row() {
+    use std::io::Write;
+    let rows =
+        "{\"id\": \"MR0000\", \"path\": \"a.md\"}\n{\"id\": \"MB000g\", \"path\": \"b.md\"}\n";
+    let w = World::new(rows, &[], &[]);
+    let reg = w.root.join(REG);
+    let held = std::fs::File::create(w.root.join("local/briefs/.lock")).expect("lock file");
+    held.lock().expect("lock");
+    let mut appender = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&reg)
+        .expect("open");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let r2 = reg.clone();
+    let linker = std::thread::spawn(move || {
+        let r = link("MR0000", "MB000g", &r2);
+        let _ = tx.send(());
+        r
+    });
+    // A serialized `link` blocks on the lock; an unserialized one finishes here.
+    let _ = rx.recv_timeout(std::time::Duration::from_millis(500));
+    let row = "{\"id\": \"MB000h\", \"path\": \"c.md\"}\n";
+    appender.write_all(row.as_bytes()).expect("append");
+    drop(appender);
+    held.unlock().expect("unlock");
+    linker.join().expect("join").expect("link");
+    let after = std::fs::read_to_string(&reg).expect("read");
+    assert!(after.contains("\"MB000h\""), "appended row lost:\n{after}");
+    assert!(
+        after.contains("\"brief\": \"MB000g\"") && after.contains("\"request\": \"MR0000\""),
+        "link not recorded:\n{after}"
+    );
+}
