@@ -25,6 +25,16 @@ fn scratch(fx: &Fixture) -> String {
     root.join("scratch").display().to_string()
 }
 
+// #13016: a `cd` target must not sit above the fixture, wherever TMPDIR is.
+/// A plain directory under the fixture's tempdir, beside the test home, that
+/// exists: a `cd` target no anchor sits under.
+fn plain_dir(fx: &Fixture) -> String {
+    let root = fx.home.parent().expect("fixture home has a parent");
+    let dir = root.join("plain");
+    std::fs::create_dir_all(&dir).expect("mkdir plain");
+    dir.display().to_string()
+}
+
 /// A variable destination that resolves to a protected path is refused, in
 /// each spelling: `"$S"`, `${S}`, `"$S"/x`, a copy, a here-document, a
 /// reassignment and `export`.
@@ -459,31 +469,44 @@ fn allowed(fx: &Fixture, command: &str) {
 #[test]
 fn a_line_start_mktemp_after_a_cd_is_allowed_13016() {
     let fx = fixture();
-    allowed(&fx, "cd /var/tmp\nd=$(mktemp -d)\necho x > $d/out.txt");
+    let c = plain_dir(&fx);
+    allowed(&fx, &format!("cd {c}\nd=$(mktemp -d)\necho x > $d/out.txt"));
 }
 
 /// #13016 (a): the here-document form of the same command.
 #[test]
 fn a_line_start_mktemp_heredoc_form_is_allowed_13016() {
     let fx = fixture();
+    let c = plain_dir(&fx);
     allowed(
         &fx,
-        "cd /var/tmp\nD=$(mktemp -d)\ncat > $D/f.py <<'EOF'\nprint(1)\nEOF",
+        &format!("cd {c}\nD=$(mktemp -d)\ncat > $D/f.py <<'EOF'\nprint(1)\nEOF"),
     );
 }
 
 /// #13016 (a): the name rule still refuses a protected name, and a path the
-/// guard cannot place, after a line-start `mktemp`.
+/// guard cannot place, after a line-start `mktemp`; an unevaluated file name
+/// keeps its #12322 refusal.
 #[test]
 fn a_line_start_mktemp_keeps_the_name_rule_13016() {
     let fx = fixture();
+    let c = plain_dir(&fx);
     for command in [
-        "cd /var/tmp\nD=$(mktemp -d)\ncat > $D/config.toml <<'EOF'\nx\nEOF",
+        format!("cd {c}\nD=$(mktemp -d)\ncat > $D/config.toml <<'EOF'\nx\nEOF"),
+        "S=$(mktemp -d)\necho x > $S/../a.txt".to_owned(),
+    ] {
+        let reason = pm_bash(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("matches a protected name in a directory the guard cannot place"),
+            "{command}: {reason}"
+        );
+    }
+    for command in [
         "S=$(mktemp -d)\necho x > $S/$n.json",
-        "S=$(mktemp -d)\necho x > $S/../a.txt",
         "S=$(mktemp -d)\necho x > $S/$(basename $f)",
     ] {
-        assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
+        let reason = unresolved(&fx, command);
+        assert!(reason.contains("does not evaluate"), "{command}: {reason}");
     }
 }
 
@@ -715,12 +738,17 @@ fn a_cp_source_reading_with_a_trailing_slash_is_judged_by_name_13016() {
 fn cp_parents_keeps_the_full_reading_13016() {
     let fx = fixture();
     let config = fx.anchor.display().to_string();
-    for command in [
-        format!("P={config}; cp --parents $P /var/tmp/"),
-        format!("P={config}; cp --parents $P /"),
-    ] {
-        assert!(pm_bash(&fx, &command).is_some(), "allowed: {command}");
-    }
+    let c = plain_dir(&fx);
+    // #13016: a fixture-made directory, so the full reading decides, not a
+    // destination that sits above the fixture.
+    let command = format!("P={config}; cp --parents $P {c}/");
+    let reason = pm_bash(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
+    assert!(
+        reason.contains(&format!("`{c}/{config}`")),
+        "{command}: {reason}"
+    );
+    let command = format!("P={config}; cp --parents $P /");
+    assert!(pm_bash(&fx, &command).is_some(), "allowed: {command}");
 }
 
 /// #13016 A2: a destination variable's whole name must resolve; a recorded
@@ -787,9 +815,10 @@ fn a_recorded_prefix_does_not_lift_a_longer_name_in_a_value_13016() {
 #[test]
 fn a_line_start_mktemp_prefix_does_not_lift_a_longer_name_13016() {
     let fx = fixture();
+    let c = plain_dir(&fx);
     unresolved(
         &fx,
-        "cd /var/tmp\nC=$(mktemp)\necho x > $CLAUDE_CONFIG_DIR/x",
+        &format!("cd {c}\nC=$(mktemp)\necho x > $CLAUDE_CONFIG_DIR/x"),
     );
 }
 
