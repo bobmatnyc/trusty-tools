@@ -390,3 +390,7 @@ fn is_shell_name(s: &str) -> bool {
 #[path = "assigned_sources.rs"]
 mod sources;
 pub(crate) use sources::{mktemp_value, opaque_dest};
+
+#[cfg(test)]
+#[path = "assigned_dest_tests.rs"]
+mod tests;

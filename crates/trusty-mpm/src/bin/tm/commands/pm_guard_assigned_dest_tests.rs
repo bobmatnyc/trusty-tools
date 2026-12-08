@@ -448,3 +448,310 @@ fn a_path_change_ends_the_mktemp_exception_12322() {
     let command = "F=$(mktemp); echo x > \"$F\"";
     assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
 }
+
+/// #13016: a PM write the guard allows.
+fn allowed(fx: &Fixture, command: &str) {
+    assert_eq!(pm_bash(fx, command), None, "denied: {command}");
+}
+
+/// #13016 (a): a `mktemp` assignment at the start of a line is recorded, so
+/// a later write through it is no longer refused as unassigned.
+#[test]
+fn a_line_start_mktemp_after_a_cd_is_allowed_13016() {
+    let fx = fixture();
+    allowed(&fx, "cd /var/tmp\nd=$(mktemp -d)\necho x > $d/out.txt");
+}
+
+/// #13016 (a): the here-document form of the same command.
+#[test]
+fn a_line_start_mktemp_heredoc_form_is_allowed_13016() {
+    let fx = fixture();
+    allowed(
+        &fx,
+        "cd /var/tmp\nD=$(mktemp -d)\ncat > $D/f.py <<'EOF'\nprint(1)\nEOF",
+    );
+}
+
+/// #13016 (a): the name rule still refuses a protected name, and a path the
+/// guard cannot place, after a line-start `mktemp`.
+#[test]
+fn a_line_start_mktemp_keeps_the_name_rule_13016() {
+    let fx = fixture();
+    for command in [
+        "cd /var/tmp\nD=$(mktemp -d)\ncat > $D/config.toml <<'EOF'\nx\nEOF",
+        "S=$(mktemp -d)\necho x > $S/$n.json",
+        "S=$(mktemp -d)\necho x > $S/../a.txt",
+        "S=$(mktemp -d)\necho x > $S/$(basename $f)",
+    ] {
+        assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
+    }
+}
+
+/// #13016 (a) fail-open check: a line-start assignment the shell does not run
+/// as a command records no name, so the write stays refused as unassigned.
+/// Each row is a decoy the quote guard must skip.
+#[test]
+fn a_decoy_in_a_nested_quote_multiline_string_is_refused_13016() {
+    let fx = fixture();
+    unresolved(&fx, "echo \"a'b\" 'c\nd=$(mktemp)\ne'\necho x > $d/y");
+}
+
+/// #13016 (a): a `\"` inside a multi-line `".."` does not end it.
+#[test]
+fn a_decoy_after_an_escaped_quote_is_refused_13016() {
+    let fx = fixture();
+    unresolved(&fx, "echo \"a\\\"\nd=$(mktemp)\nb\"\necho x > $d/y");
+}
+
+/// #13016 (a): a `$'..'` string the quote scan misreads records no boundary.
+#[test]
+fn a_decoy_in_an_ansi_c_string_is_refused_13016() {
+    let fx = fixture();
+    let command = "echo $'a\\'\nd=$(mktemp)\nb' \\'\necho x > $d/y";
+    assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
+}
+
+/// #13016 (a): a `\` continuation makes the next line an argument.
+#[test]
+fn a_decoy_on_a_continued_line_is_refused_13016() {
+    let fx = fixture();
+    unresolved(&fx, "echo x \\\nd=$(mktemp)\necho x > $d/y");
+}
+
+/// #13016 (a): unbalanced quotes record no newline boundary; an apostrophe in
+/// a comment is the flip this costs.
+#[test]
+fn an_unbalanced_text_records_no_newline_boundary_13016() {
+    let fx = fixture();
+    unresolved(&fx, "# it's\nd=$(mktemp)\necho x > $d/y");
+}
+
+/// #13016 (a): a data here-document body is blanked before the scan.
+#[test]
+fn a_decoy_in_a_data_heredoc_body_is_refused_13016() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    unresolved(
+        &fx,
+        &format!("cat > {t}/b.txt <<'EOF'\nd=$(mktemp)\nEOF\necho x > $d/y"),
+    );
+}
+
+/// #13016 residuals R1 to R3 (accepted, see the PR body): a decoy the guard
+/// cannot tell from a real line-start assignment. Pinned so a fix updates it.
+#[test]
+fn the_newline_decoy_shapes_are_a_documented_residual_13016() {
+    let fx = fixture();
+    for command in [
+        "echo x > $d/y; cat <<EOF\nd=$(mktemp)",
+        "echo \"x $(echo \"\nd=$(mktemp)\n\" )\"\necho x > $d/y",
+        "bash <<EOF\nd=$(mktemp)\nEOF\necho x > $d/y",
+    ] {
+        allowed(&fx, command);
+    }
+}
+
+/// #13016 (e): a variable copy source is judged by its basename, so the
+/// directories of its path no longer refuse the copy.
+#[test]
+fn a_variable_source_into_a_mktemp_dest_takes_its_basename_13016() {
+    let fx = fixture();
+    let home = fx.home.display().to_string();
+    for command in [
+        format!("P={home}/Library/x.plist; D=$(mktemp -d); cp -p $P $D/x.before"),
+        format!("P={home}/Library/x.plist\nD=$(mktemp -d)\ncp -p $P $D/x.before"),
+    ] {
+        allowed(&fx, &command);
+    }
+}
+
+/// #13016 (e): a plain variable source into a `mktemp` destination.
+#[test]
+fn a_plain_variable_source_into_a_mktemp_dest_is_allowed_13016() {
+    let fx = fixture();
+    let home = fx.home.display().to_string();
+    allowed(
+        &fx,
+        &format!("Q={home}/notes/q.txt; D=$(mktemp -d); cp $Q $D/before"),
+    );
+}
+
+/// #13016 (e): a variable source into a literal destination on its own line.
+#[test]
+fn a_variable_source_into_a_literal_dest_is_allowed_13016() {
+    let fx = fixture();
+    let home = fx.home.display().to_string();
+    let t = scratch(&fx);
+    allowed(
+        &fx,
+        &format!("Q={home}/notes/q.txt\nD={t}/d\ncp $Q $D/before"),
+    );
+}
+
+/// #13016 (e): a protected basename still refuses the copy, in each verb, and
+/// so does one protected name among several sources.
+#[test]
+fn a_protected_basename_is_refused_through_t_install_and_mv_13016() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    for command in [
+        format!("P={t}/x/config.toml; D=$(mktemp -d); cp $P $D/x"),
+        format!("P={t}/x/config.toml; D=$(mktemp -d); cp -t $D $P"),
+        format!("P={t}/x/config.toml; D=$(mktemp -d); install $P $D/"),
+        format!("P={t}/x/config.toml; D=$(mktemp -d); mv $P $D/"),
+        format!("P={t}/proj/.claude; D=$(mktemp -d); cp -r $P $D/"),
+        format!("P={t}/proj/.claude/settings.json; D=$(mktemp -d); cp $P $D/"),
+    ] {
+        assert!(pm_bash(&fx, &command).is_some(), "allowed: {command}");
+    }
+}
+
+/// #13016 (e): one protected name among several sources refuses the copy.
+#[test]
+fn one_protected_name_among_many_sources_is_refused_13016() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    let command = format!("Q={t}/q.txt; P={t}/x/config.toml; D=$(mktemp -d); cp $Q $P $D/");
+    assert!(pm_bash(&fx, &command).is_some(), "allowed: {command}");
+}
+
+/// #13016 (e): a copy into an anchor directory is refused, the source a
+/// variable or not.
+#[test]
+fn a_copy_into_an_anchor_dir_through_a_variable_is_refused_13016() {
+    let fx = fixture();
+    let home = fx.home.display().to_string();
+    let command = format!("A={home}/.trusty-mpm; cp a.txt $A/config.toml"); // path-literal: allow (guard input)
+    let reason = pm_bash(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
+    assert!(reason.contains("trust anchor"), "{command}: {reason}");
+}
+
+/// #13016 (e), O4: a source reading of `/` has an empty basename, judged as
+/// `..`, which an unplaced destination refuses.
+#[test]
+fn a_cp_source_reading_of_slash_is_refused_13016() {
+    let fx = fixture();
+    let command = "P=/; D=$(mktemp -d); cp -r $P $D/";
+    assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
+}
+
+/// #13016 (e): a source reading ending in `..` or `.` is refused.
+#[test]
+fn a_cp_source_reading_of_dotdot_or_dot_is_refused_13016() {
+    let fx = fixture();
+    for command in [
+        "P=/x/..; D=$(mktemp -d); cp -r $P $D/",
+        "P=/x/.; D=$(mktemp -d); cp -r $P $D/",
+        "P=~root; D=$(mktemp -d); cp -r $P $D/",
+        "P=/x/~root; D=$(mktemp -d); cp -r $P $D/",
+    ] {
+        assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
+    }
+}
+
+/// #13016 (e): a source reading ending in a glob is refused.
+#[test]
+fn a_cp_source_reading_with_a_glob_is_refused_13016() {
+    let fx = fixture();
+    let command = "P=/x/*; D=$(mktemp -d); cp $P $D/";
+    assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
+}
+
+/// #13016 (e): a trailing `/` is trimmed, so the name before it is judged.
+#[test]
+fn a_cp_source_reading_with_a_trailing_slash_is_judged_by_name_13016() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    let command = format!("P={t}/proj/.claude/; D=$(mktemp -d); cp -r $P $D/");
+    assert!(pm_bash(&fx, &command).is_some(), "allowed: {command}");
+}
+
+/// #13016 (e): `cp --parents` keeps the whole reading, so a source under an
+/// anchor is judged at its full path inside the destination.
+#[test]
+fn cp_parents_keeps_the_full_reading_13016() {
+    let fx = fixture();
+    let config = fx.anchor.display().to_string();
+    for command in [
+        format!("P={config}; cp --parents $P /var/tmp/"),
+        format!("P={config}; cp --parents $P /"),
+    ] {
+        assert!(pm_bash(&fx, &command).is_some(), "allowed: {command}");
+    }
+}
+
+/// #13016 A2: a destination variable's whole name must resolve; a recorded
+/// shorter name no longer lifts it.
+#[test]
+fn a_recorded_prefix_does_not_lift_a_longer_name_13016() {
+    let fx = fixture();
+    for command in [
+        "C=$(mktemp); echo x > $CLAUDE_CONFIG_DIR/x",
+        "C=/tmp/x; echo x > $CLAUDE_CONFIG_DIR/x",
+        "T=1; echo x > $TMPDIR/x",
+    ] {
+        unresolved(&fx, command);
+    }
+}
+
+/// #13016 A2: `$C_` is not `$C`; the refusal names the braced spelling.
+#[test]
+fn a_longer_name_after_a_recorded_one_is_refused_with_the_braced_hint_13016() {
+    let fx = fixture();
+    for command in [
+        "C=$(mktemp -d); echo x > $C_/x",
+        "S=$(mktemp -d); echo x > \"$S\"_bak",
+    ] {
+        let reason = unresolved(&fx, command);
+        assert!(reason.contains("\"${S}_bak\""), "{command}: {reason}");
+    }
+}
+
+/// #13016 A2: `${C}` is read exactly, so a braced name stays allowed.
+#[test]
+fn a_braced_recorded_name_stays_allowed_13016() {
+    let fx = fixture();
+    allowed(&fx, "C=$(mktemp -d); echo x > ${C}ONFIG/x");
+}
+
+/// #13016 A2: `$HOME` stays exempt when a shorter name is recorded.
+#[test]
+fn home_stays_allowed_with_a_recorded_prefix_13016() {
+    let fx = fixture();
+    allowed(&fx, "H=/tmp/h; echo x > $HOME/scratch/out.txt");
+}
+
+/// #13016 A2: the prefix check stays: an unreadable shorter name refuses
+/// even when the longer one is recorded.
+#[test]
+fn an_unreadable_prefix_still_refuses_a_recorded_longer_name_13016() {
+    let fx = fixture();
+    unresolved(&fx, "S=$(cat f); Sv=/tmp/ok; echo x > \"$S\"v");
+}
+
+/// #13016 A2: a value that spells a longer name is checked the same way.
+#[test]
+fn a_recorded_prefix_does_not_lift_a_longer_name_in_a_value_13016() {
+    let fx = fixture();
+    unresolved(&fx, "C=$(mktemp); S=$CLAUDE_CONFIG_DIR/x; echo x > $S/y");
+}
+
+/// #13016 (a)+A2: a line-start `mktemp` does not lift a longer name.
+#[test]
+fn a_line_start_mktemp_prefix_does_not_lift_a_longer_name_13016() {
+    let fx = fixture();
+    unresolved(
+        &fx,
+        "cd /var/tmp\nC=$(mktemp)\necho x > $CLAUDE_CONFIG_DIR/x",
+    );
+}
+
+/// #13016 (b2) ruling pin: `$TMPDIR` is not seeded, so a write under it the
+/// command never assigns stays refused.
+#[test]
+fn an_unassigned_tmpdir_destination_stays_refused_13016() {
+    let fx = fixture();
+    unresolved(&fx, "mkdir -p $TMPDIR/fb && echo x > $TMPDIR/fb/scan.py");
+    let command = "echo x > $TMPDIR/config.toml";
+    assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
+}
