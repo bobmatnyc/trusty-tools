@@ -1,6 +1,6 @@
 //! #12294 PR B: the park-verb goldens replay against the port.
 //!
-//! `fixtures/il/park/gen.py` ran the frozen `datg.py` (freeze `57cb71a473`)
+//! `fixtures/il/park/gen.py` ran the frozen `datg.py` (freeze `2b2096bf06`, #12294 T20)
 //! with its clock pinned: per case a sequence of CLI calls on a synthetic
 //! ledger at `<W>/p`, one process per call. Each case here rebuilds the world
 //! and makes the same calls through `trusty-architect-il datg`; stdout, stderr,
@@ -13,7 +13,8 @@
 //! decoder's text.
 //! Test: `il_park_golden_records_its_source`, `il_park_goldens_replay_against_the_port`,
 //! `crash_archive_then_update_leaves_the_task_in_both_files_as_python_does`,
-//! `park_verbs_wait_on_the_python_lock_file`, `park_verbs_refuse_an_off_schema_state`.
+//! `park_verbs_wait_on_the_python_lock_file`, `park_verbs_refuse_an_off_schema_state`,
+//! `park_archive_reminder_write_failure_keeps_state`.
 
 mod golden_source;
 mod il_support;
@@ -99,6 +100,10 @@ fn crash(w: &Path, call: &[String], at: &str, clock: &FakeClock) -> Result<Strin
 fn world(case: &Value) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
     let w = dir.path().canonicalize().expect("canonical");
+    // #12294: a case's `dirs` are empty directories (an `archive.jsonl` directory fails the archive write).
+    for rel in case["dirs"].as_array().into_iter().flatten() {
+        std::fs::create_dir_all(w.join(rel.as_str().expect("dir"))).expect("mkdir");
+    }
     for (rel, text) in case["files"].as_object().expect("files") {
         let p = w.join(rel);
         std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
@@ -179,7 +184,13 @@ fn epoch(g: &Value) -> i64 {
 fn il_park_golden_records_its_source() {
     let g = golden();
     assert_eq!(source_problems(&g), Vec::<String>::new());
-    for s in ["datg.py", "datg_store.py", "ids36.py", "il_remind.py"] {
+    for s in [
+        "datg.py",
+        "datg_store.py",
+        "ids36.py",
+        "il_remind.py",
+        "owner_item_check.py",
+    ] {
         assert!(g["source"]["scripts"].get(s).is_some(), "{s} has no source");
     }
 }
@@ -194,6 +205,41 @@ fn il_park_goldens_replay_against_the_port() {
     assert!(cases.len() >= 20, "the golden holds every case");
     let problems: Vec<String> = cases.iter().flat_map(|c| replay(c, epoch(&g)).0).collect();
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Why: a reminder must not leave `state.json` when its `archive.jsonl` row was not written (#12294, fail-open check).
+/// What: replays `reminders-archive-fail` (`archive.jsonl` is a directory): park-archive exits 2 with
+/// datg's message, `state.json` is byte-for-byte the starting one (both done reminders and `zq-T02`
+/// still in it), and the dry run after it still names the two reminders.
+/// Test: this test.
+#[test]
+fn park_archive_reminder_write_failure_keeps_state() {
+    let g = golden();
+    let case = g["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .find(|c| c["name"] == "reminders-archive-fail")
+        .expect("case");
+    let (problems, files) = replay(case, epoch(&g));
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    let state = "p/.trusty-mpm/datg/state.json";
+    assert_eq!(files[state], case["files"][state].as_str().expect("state"));
+    let first = &case["runs"][0];
+    assert_eq!(first["code"], 2);
+    assert!(
+        first["stderr"]
+            .as_str()
+            .expect("stderr")
+            .contains("cannot write archive.jsonl ([Errno 21] Is a directory"),
+        "{first}"
+    );
+    assert!(
+        case["runs"][1]["stdout"]
+            .as_str()
+            .expect("stdout")
+            .ends_with("; 2 done reminders to archive.jsonl\n")
+    );
 }
 
 fn task_ids(text: &str, key: &str) -> Vec<String> {

@@ -5,13 +5,14 @@
 //! swaps the program name only.
 //! What: [`run_ilio`] runs `table`, `parse`, `check`, `expand`, `relay`, `apply`
 //! and `collapse` against `$ILIO_PROJECT` (the ledger project directory) and
-//! `$ILIO_DIR` (R library, `epoch.json`). `check` exits 1 with
-//! `IL-REJECT ...` on stdout; a refused write exits 2 as `ilio: <msg>`. `record`
+//! `$ILIO_DIR` (R library, `epoch.json`). `check` and `apply` exit 1 with
+//! `IL-REJECT ...` on stdout for a grammar or planning refusal (#12294); a write
+//! the ledger refuses exits 2 as `ilio: <msg>`. `record`
 //! is not ported. `apply` writes the ledger only (see `apply.rs`). #12502: an
 //! accepted `check` or `apply` prints its `IL-WARN LONG` lines on stderr.
 //! Test: `tests/il_ilio.rs`.
 
-use super::apply::apply_block;
+use super::apply::{apply_block, plan, problem_line};
 use super::check::check;
 use super::collapse::collapse;
 use super::warn::{log_warnings, warn_all};
@@ -142,7 +143,7 @@ fn stdin_verb(
             Ok(0)
         }
         "check" => {
-            let err = check(text, st, lib);
+            let err = refusal(cx, text, st, lib)?;
             if err.is_none() {
                 warn(cx, "check", text);
             }
@@ -154,7 +155,7 @@ fn stdin_verb(
             Ok(0)
         }
         _ => {
-            if let Some(err) = check(text, st, lib) {
+            if let Some(err) = refusal(cx, text, st, lib)? {
                 cx.out.println(&err);
                 return Ok(1);
             }
@@ -167,6 +168,21 @@ fn stdin_verb(
             Ok(0)
         }
     }
+}
+
+/// Why: `check` and `apply` print every line `apply` would refuse as
+/// `IL-REJECT <code> <field>: <detail>` on stdout and exit 1 (`check_all`, #12294).
+/// What: the first grammar reject ([`check`]); else each planning problem
+/// ([`plan`] on the read snapshot, the dashboard arm off), one line each; else `None`.
+/// Test: `check_matches_python_on_more_blocks`, `apply_matches_python_on_more_blocks`.
+fn refusal(cx: &Cx, text: &str, st: &Json, lib: &Lib) -> IlResult<Option<String>> {
+    if let Some(err) = check(text, st, lib) {
+        return Ok(Some(err));
+    }
+    let who = cx.env.get("ILIO_WHO").unwrap_or("tm-architect");
+    let p = plan(text, st, who, cx.ctx().epoch(), true)?;
+    let lines: Vec<String> = p.problems.iter().map(problem_line).collect();
+    Ok((!lines.is_empty()).then(|| lines.join("\n")))
 }
 
 /// Why: an accepted 241-400 character line warns, never refuses (#12502).

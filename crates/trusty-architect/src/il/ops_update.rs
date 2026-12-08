@@ -11,9 +11,11 @@
 
 use super::error::{IlResult, invalid};
 use super::evidence::has_evidence;
+use super::fit::{lim_fit, title_fit};
 use super::json::Json;
-use super::limits::{lim, py_or, title};
+use super::limits::{lim, py_or};
 use super::ops::{Ctx, Ev, bucket, ev, find, slot};
+use super::owner_item::check_owner_text;
 use super::wip::{promote_overflow, rebalance, wip_cap, wip_count};
 use crate::pystr::strip;
 
@@ -76,7 +78,9 @@ pub fn apply_update(st: &mut Json, a: &Json, ctx: &mut Ctx) -> IlResult<Vec<Ev>>
         evs.push("update");
     }
     if let Some(t) = a.opt("title") {
-        let v = title(Some(t))?;
+        // #12294: a D/A title is checked for the owner; any other is fitted (2b2096bf06).
+        check_owner_text(pre, a)?;
+        let v = title_fit(Some(t))?;
         slot(st, pre, i).set("title", v);
     }
     if let Some(r) = a.opt("rank") {
@@ -127,7 +131,8 @@ pub fn apply_update(st: &mut Json, a: &Json, ctx: &mut Ctx) -> IlResult<Vec<Ev>>
         if !matches!(pre, 'D' | 'A') {
             return invalid("answer applies to D/A");
         }
-        let v = lim(Some(ans), "answer", 300, false, true)?;
+        // #12294: answer, done_when, outcome and the pulse text fields are fitted, not refused.
+        let v = lim_fit(Some(ans), "answer", 300, false, true)?;
         let o = slot(st, pre, i);
         o.set("answer", v);
         o.set("status", "answered");
@@ -144,7 +149,7 @@ pub fn apply_update(st: &mut Json, a: &Json, ctx: &mut Ctx) -> IlResult<Vec<Ev>>
         if pre != 'T' || t.is_empty() {
             return invalid("done_when applies to tasks and cannot be empty");
         }
-        let v = lim(Some(&Json::from(t)), "done_when", 300, false, false)?;
+        let v = lim_fit(Some(&Json::from(t)), "done_when", 300, false, false)?;
         slot(st, pre, i).set("done_when", v);
     }
     if let Some(out) = a.opt("outcome") {
@@ -152,7 +157,7 @@ pub fn apply_update(st: &mut Json, a: &Json, ctx: &mut Ctx) -> IlResult<Vec<Ev>>
             return invalid("outcome does not apply to goals");
         }
         // #12502: outcome stores up to 400 characters (was 300).
-        let v = lim(Some(out), "outcome", 400, false, true)?;
+        let v = lim_fit(Some(out), "outcome", 400, false, true)?;
         slot(st, pre, i).set("outcome", v);
     }
     if let Some(s) = a.opt("status") {
@@ -247,7 +252,7 @@ pub fn apply_pulse(st: &mut Json, a: &Json) -> IlResult<Ev> {
     }
     if let Some(n) = a.opt("note") {
         // #12502: decided and delta lines of up to 400 characters each, joined.
-        let v = lim(Some(n), "pulse", PULSE_MAX, false, false)?;
+        let v = lim_fit(Some(n), "pulse", PULSE_MAX, false, false)?;
         slot(st, pre, i).set("pulse", v);
     }
     for k in ["last_msg_at", "last_signal_at", "progress_at"] {
@@ -264,13 +269,13 @@ pub fn apply_pulse(st: &mut Json, a: &Json) -> IlResult<Ev> {
     }
     for (k, mx) in [("est", 80), ("remaining", 80)] {
         if let Some(v) = a.opt(k) {
-            let s = lim(Some(v), k, mx, false, false)?;
+            let s = lim_fit(Some(v), k, mx, false, false)?;
             slot(st, pre, i).set(k, s);
         }
     }
     if let Some(v) = a.opt("progress_note") {
         // #12502: msg_limits PROGRESS_NOTE_MAX, 400 (was 200).
-        let s = lim(Some(v), "progress_note", 400, false, false)?;
+        let s = lim_fit(Some(v), "progress_note", 400, false, false)?;
         slot(st, pre, i).set("progress_note", s);
     }
     for k in ["est_in", "est_out", "act_in", "act_out"] {
@@ -284,7 +289,7 @@ pub fn apply_pulse(st: &mut Json, a: &Json) -> IlResult<Ev> {
         }
     }
     if let Some(v) = a.opt("act_models") {
-        let s = lim(Some(v), "act_models", 120, false, false)?;
+        let s = lim_fit(Some(v), "act_models", 120, false, false)?;
         slot(st, pre, i).set("act_models", s);
     }
     Ok(ev(st.arr("tasks")[i].s("id"), "update", "pulse"))
