@@ -1,0 +1,86 @@
+# Linux public-install smoke job (#12875 AC4).
+#
+# WHY: #12875 was a public `install.sh` run that exited 2 on a clean Linux
+#   host and went unseen, because no CI job ran the public install there.
+#
+# WHAT: runs the repo-root `install.sh` (the file served at the public
+#   raw.githubusercontent.com URL) with TRUSTY_YES=1 inside a clean
+#   `debian:stable` container, and asserts exit status 0.
+#
+# RELEASE LAG: install.sh downloads RELEASED binaries, not the checkout's
+#   crates. Until a trusty-installer release carries the #12875 fix, this job
+#   tests the last release and is expected to fail with exit 2. That is a real
+#   red, not a flake. It is NOT `continue-on-error` and exit 2 is NOT accepted.
+#   This job is deliberately NOT a required check: do not add it to branch
+#   protection until the first release that carries the #12875 fix has shipped
+#   and this job has gone green on main. Why not build trusty-installer from
+#   the checkout: install.sh has no supported hook for that, and a local build
+#   newer than the fetched release trips the installer's self-install guard
+#   ("refusing to install trusty-installer X ... Y is newer"), which is a
+#   different exit 2.
+#
+# KNOWN GAP #13045: `tm fleet init` needs python3, which a clean Debian image
+#   lacks. The job installs python3 up front so that gap does not mask other
+#   failures. Remove python3 from the install list once #13045 is fixed.
+#
+# Packages: curl, tar and ca-certificates are install.sh's own prerequisites;
+#   git lets actions/checkout clone instead of using its tarball fallback.
+#   Missing claude, rtk and cargo are expected warnings, not failures.
+#
+# No secrets are used. GITHUB_TOKEN is not passed into the install step, so
+#   install.sh uses the unauthenticated release API (60/hr per runner IP).
+name: Install smoke (Linux)
+
+on:
+  pull_request:
+    paths:
+      - install.sh
+      - crates/trusty-installer/**
+      - .github/workflows/install-smoke-linux.yml
+  push:
+    branches: [main]
+    paths:
+      - install.sh
+      - crates/trusty-installer/**
+      - .github/workflows/install-smoke-linux.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-smoke-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  public-install-debian:
+    name: Public install.sh on clean debian:stable
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      # Unpinned, matching the repo's other container job (al2023-build.yml).
+      image: debian:stable
+
+    steps:
+      - name: Install prerequisites (apt)
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git tar gzip python3
+
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Run public install.sh and assert exit 0
+        env:
+          TRUSTY_YES: "1"
+        run: |
+          set +e
+          sh ./install.sh
+          status=$?
+          set -e
+          echo "install.sh exit status: ${status}"
+          if [ "${status}" -ne 0 ]; then
+            echo "::error::install.sh exited ${status}, expected 0 (#12875)"
+            exit "${status}"
+          fi
