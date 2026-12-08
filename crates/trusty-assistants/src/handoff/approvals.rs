@@ -23,6 +23,8 @@
 //! #13004: [`approve`] runs the [`PresenceGate`] before any dispatch; a
 //! result other than Granted records and sends nothing, and the sealed
 //! [`ApprovalProof`] rides on the `decided` line.
+//! #13006: the proof is sent with the Architect message; the `decided` line
+//! keeps an audit copy only.
 //! Test: `super::tests::approval_tests` — the whole module.
 
 use std::collections::HashMap;
@@ -33,11 +35,12 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use super::approval_gate::{GateError, PresenceGate};
-use super::architect::{ArchitectEnvelope, HandoffOrigin};
+use super::architect::{self, ArchitectEnvelope, HandoffOrigin};
 use super::ledger::{JsonlRecord, LockedJsonl, now};
-use super::proof::ApprovalProof;
+use super::proof::{ApprovalProof, Binding};
 use super::{
-    Clients, HandoffArgs, HandoffError, HandoffReport, Target, handoff, project_dir, validate_key,
+    Clients, HandoffArgs, HandoffError, HandoffReport, Target, handoff_with_proof, project_dir,
+    validate_key,
 };
 use crate::assistants::AssistantHome;
 use crate::assistants::project::read_home_config;
@@ -371,11 +374,14 @@ pub async fn propose(
 /// proposal's key, target and task, and append the decision. A failed
 /// dispatch may be approved again; the handoff ledger replays a key it
 /// already dispatched instead of sending it twice.
-/// #13004: just before the dispatch, `gate` must seal a proof over the
-/// proposal's task; any [`GateError`] is [`ApprovalError::NotApproved`] with
-/// nothing sent or recorded. The proof is written on the `decided` line.
-/// One approval asks for presence once; a replay or a decided proposal
-/// returns before the gate and asks none.
+/// #13004: just before the dispatch, `gate` must seal a proof; any
+/// [`GateError`] is [`ApprovalError::NotApproved`] with nothing sent or
+/// recorded. One approval asks for presence once; a replay or a decided
+/// proposal returns before the gate and asks none.
+/// #13006: the proof binds the target as `aud` and the exact text handed to
+/// the client (the envelope message for the Architect), and is sealed fresh
+/// for each attempt. An Architect send carries it as the `proof` argument;
+/// the `decided` line keeps a copy for audit, and nothing reads it back.
 /// Test: `super::tests::approval_tests::approve_dispatches_the_proposal_once`,
 /// `super::tests::proof_tests::approve_records_a_verifiable_proof_on_the_decision`,
 /// `super::tests::proof_tests::one_approval_checks_presence_exactly_once`,
@@ -387,7 +393,10 @@ pub async fn propose(
 /// `super::tests::approval_tests::a_lost_decision_replays_without_a_second_dispatch`,
 /// `super::tests::approval_tests::approving_twice_replays_the_first_result_without_a_second_dispatch`,
 /// `super::tests::approval_tests::an_unset_project_dir_is_refused_by_propose_and_approve`,
-/// `super::tests::architect_tests::a_failed_architect_send_stays_pending_and_a_retry_sends_it`.
+/// `super::tests::architect_tests::a_failed_architect_send_stays_pending_and_a_retry_sends_it`,
+/// `super::tests::proof_v2_tests::the_seal_covers_the_envelope_handed_to_the_client`,
+/// `super::tests::proof_v2_tests::a_retry_carries_a_fresh_proof_and_no_key_conflict`,
+/// `super::tests::proof_v2_tests::every_refusal_sends_nothing_and_records_nothing`.
 pub async fn approve(
     home: &AssistantHome,
     key: &str,
@@ -440,19 +449,42 @@ pub async fn approve(
         _ => {}
     }
     // #13004: no proof, no dispatch and no `decided` line.
+    // #13006: sealed fresh for this attempt over the exact text dispatched,
+    // for this target; only the Architect's call carries it.
+    let sender = architect::sender(home.id());
+    let kind = match proposal.target {
+        Target::Architect => architect::SEND_KIND,
+        Target::Tm | Target::Tc => "",
+    };
+    let binding = Binding {
+        aud: proposal.target.as_str(),
+        sender: &sender,
+        kind,
+        urgent: false,
+        text: &task,
+    };
+    let not_approved = |source| ApprovalError::NotApproved {
+        key: key.clone(),
+        source,
+    };
     let proof = gate
-        .seal(home.id().as_str(), &key, &request)
-        .map_err(|source| ApprovalError::NotApproved {
-            key: key.clone(),
-            source,
-        })?;
+        .seal(home.id().as_str(), &key, &request, binding)
+        .map_err(not_approved)?;
+    let wire = match proposal.target {
+        Target::Architect => Some(
+            proof
+                .to_wire()
+                .map_err(|e| not_approved(GateError::Seal(e)))?,
+        ),
+        Target::Tm | Target::Tc => None,
+    };
     let args = HandoffArgs {
         instance: home.id().to_string(),
         target: proposal.target,
         key: Some(key.clone()),
         task,
     };
-    let result = handoff(home, &args, clients).await;
+    let result = handoff_with_proof(home, &args, wire.as_deref(), clients).await;
     let decision = match &result {
         Ok(report) => Decision::Dispatched {
             handle: report.handle.clone(),

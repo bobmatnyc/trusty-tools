@@ -20,7 +20,7 @@ use std::ffi::OsString;
 use thiserror::Error;
 use trusty_common::presence_local::{Authenticator, PresenceOutcome, headless_reason};
 
-use super::proof::{self, ApprovalProof, Claims, NonceSource, ProofError, ProofKey};
+use super::proof::{self, ApprovalProof, Binding, Claims, NonceSource, ProofError, ProofKey};
 
 /// The Keychain service of the approval key.
 pub const KEYCHAIN_SERVICE: &str = "trusty-assistants.architect-proxy";
@@ -104,26 +104,31 @@ pub struct PresenceGate<'a> {
 }
 
 impl PresenceGate<'_> {
-    /// Ask the owner to approve `request` under `key`, then seal its proof.
+    /// Ask the owner to approve `request` under `key`, then seal the proof
+    /// of the call `binding` describes.
     ///
     /// Why: criteria 1 and 2 of #13004 — a proof exists only after Granted;
-    /// SSH and every other presence result seal nothing.
+    /// SSH and every other presence result seal nothing. #13006: the proof
+    /// covers the exact text dispatched (`binding.text`), not the request.
     /// What, in order, stopping at the first failure: an SSH session is
     /// [`GateError::Ssh`]; an owner that does not resolve, or resolves empty,
-    /// is [`GateError::NoOwner`]; shows [`prompt_text`] and asks the
-    /// authenticator with the same text (`Declined` and `Unavailable` map to
-    /// their variants); reads the key; draws a nonce; seals with `iat` from
-    /// the clock. The body hashed is `request` verbatim, not the shown text.
+    /// is [`GateError::NoOwner`]; a key or text [`proof::check_sealable`]
+    /// refuses is [`GateError::Seal`], before any prompt; shows
+    /// [`prompt_text`] for `request` and asks the authenticator with the same
+    /// text (`Declined` and `Unavailable` map to their variants); reads the
+    /// key; draws a nonce; seals with `iat` from the clock.
     /// Test: `super::tests::proof_tests::a_granted_gate_shows_the_request_and_seals_a_verifiable_proof`,
     /// `super::tests::proof_tests::ssh_and_every_non_granted_result_seal_nothing`,
     /// `super::tests::proof_tests::a_key_or_nonce_failure_seals_nothing`,
     /// `super::tests::proof_tests::the_approver_is_the_process_account_not_user`,
-    /// `super::tests::proof_tests::two_seals_of_one_request_differ`.
+    /// `super::tests::proof_tests::two_seals_of_one_request_differ`,
+    /// `super::tests::proof_v2_tests::a_key_outside_printable_ascii_is_never_sealed`.
     pub fn seal(
         &self,
         assistant: &str,
         key: &str,
         request: &str,
+        binding: Binding<'_>,
     ) -> Result<ApprovalProof, GateError> {
         if let Some(why) = headless_reason(self.env) {
             return Err(GateError::Ssh(why.to_string()));
@@ -133,6 +138,8 @@ impl PresenceGate<'_> {
         if sub.is_empty() {
             return Err(GateError::NoOwner("the account name is empty".into()));
         }
+        // #13006: never ask the owner to approve what cannot be sealed.
+        proof::check_sealable(key, &binding)?;
         let reason = prompt_text(key, request);
         (self.show)(&reason);
         match self.presence.authenticate(&reason) {
@@ -149,7 +156,7 @@ impl PresenceGate<'_> {
             iat: (self.clock)(),
             nonce: &nonce,
         };
-        Ok(proof::seal(&secret, claims, request)?)
+        Ok(proof::seal(&secret, claims, binding)?)
     }
 }
 

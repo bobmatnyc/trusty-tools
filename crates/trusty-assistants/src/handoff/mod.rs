@@ -280,6 +280,23 @@ pub async fn handoff(
     args: &HandoffArgs,
     clients: Clients<'_>,
 ) -> Result<HandoffReport, HandoffError> {
+    handoff_with_proof(home, args, None, clients).await
+}
+
+/// [`handoff`], with the sealed approval proof `ta approve` hands the
+/// Architect (#13006).
+///
+/// What: as [`handoff`]; an Architect dispatch passes `proof` (compact JSON)
+/// to [`ArchitectClient::send`] as its own argument. `proof` is never part of
+/// `args.task`, so the ledger's key-conflict check compares the text alone
+/// and a retry with a fresh proof is no conflict. tm and tc take no proof.
+/// Test: `tests::proof_v2_tests::a_retry_carries_a_fresh_proof_and_no_key_conflict`.
+pub async fn handoff_with_proof(
+    home: &AssistantHome,
+    args: &HandoffArgs,
+    proof: Option<&str>,
+    clients: Clients<'_>,
+) -> Result<HandoffReport, HandoffError> {
     if args.task.trim().is_empty() {
         return Err(HandoffError::EmptyTask);
     }
@@ -334,9 +351,10 @@ pub async fn handoff(
             }
         }
         // #12453 M22: `args.task` is the full message `approve` composed.
+        // #13006: the proof sealed over exactly that text rides beside it.
         Target::Architect => clients
             .architect
-            .send(&architect::sender(home.id()), &args.task)
+            .send(&architect::sender(home.id()), &args.task, proof)
             .await
             .map(|handle| (handle, None)),
     };

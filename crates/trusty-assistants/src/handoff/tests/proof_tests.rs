@@ -9,8 +9,9 @@ use trusty_common::presence_local::PresenceOutcome;
 use super::super::approval_gate::{GateError, PasswdAnswer, account_name, prompt_text};
 use super::super::approvals::{ApprovalError, ApprovalRecord, Approvals, approve, propose};
 use super::super::proof::{
-    AUDIENCE, ApprovalProof, Claims, MAX_CLOCK_SKEW_SECS, METHOD_LOCAL, Nonce, NonceSource,
-    PROOF_LIFETIME_SECS, ProofError, ProofKey, TIER_0, UrandomNonces, VerifyError, seal, verify,
+    AUDIENCE, ApprovalProof, Binding, Claims, MAX_CLOCK_SKEW_SECS, METHOD_LOCAL, Nonce,
+    NonceSource, PROOF_LIFETIME_SECS, ProofError, ProofKey, TIER_0, UrandomNonces, VerifyError,
+    seal, verify,
 };
 use super::super::{CallError, Clients, HandoffReport, Ledger, Target};
 use super::{FakeArchitect, FakeTc, FakeTm, NOW, TEST_KEY, TestGate, home};
@@ -18,11 +19,28 @@ use crate::assistants::AssistantHome;
 
 const BODY: &str = "add a retry to the fetcher\nand log each attempt";
 
+// #13006: a v2 proof covers the text sent, so the D1 tests seal an
+// Architect-shaped message carrying BODY under key `k`.
+/// The text an Architect send of [`BODY`] under key `k` carries.
+pub(super) const MESSAGE: &str =
+    "assistant: izzie\nkey: k\nrequest:\nadd a retry to the fetcher\nand log each attempt";
+
 fn key() -> ProofKey {
     ProofKey::from_bytes(TEST_KEY)
 }
 
-/// A proof sealed over [`BODY`] at `iat`.
+/// The Architect binding of `text`, sent by `izzie` as a question.
+pub(super) fn arch(text: &str) -> Binding<'_> {
+    Binding {
+        aud: AUDIENCE,
+        sender: "izzie",
+        kind: "question",
+        urgent: false,
+        text,
+    }
+}
+
+/// A proof sealed over [`MESSAGE`] at `iat`.
 fn sealed(iat: i64) -> ApprovalProof {
     let nonce = Nonce::from_bytes([9; 32]);
     let claims = Claims {
@@ -32,12 +50,13 @@ fn sealed(iat: i64) -> ApprovalProof {
         iat,
         nonce: &nonce,
     };
-    seal(&key(), claims, BODY).expect("seal")
+    seal(&key(), claims, arch(MESSAGE)).expect("seal")
 }
 
-/// Seal [`BODY`] under key `k` for `izzie` through `gate`.
+/// Ask for [`BODY`] under key `k` for `izzie` through `gate`, sealing
+/// [`MESSAGE`].
 fn try_seal(gate: &TestGate) -> Result<ApprovalProof, GateError> {
-    gate.gate().seal("izzie", "k", BODY)
+    gate.gate().seal("izzie", "k", BODY, arch(MESSAGE))
 }
 
 // #13004: a named type (clippy::type_complexity).
@@ -55,13 +74,15 @@ impl NonceSource for NoEntropy {
 
 /// Why: criterion 1 — the sealed proof verifies under its key, and changing
 /// any one field (or the seal) makes it fail, for every field in turn.
+/// #13006: `v` is checked before the seal, so its edit is
+/// `UnsupportedVersion`; `sender`, `kind` and `urgent` are sealed too.
 /// Test: itself.
 #[test]
 fn a_sealed_proof_verifies_and_each_changed_field_fails() {
     let proof = sealed(NOW);
-    assert_eq!(verify(&key(), &proof, BODY, NOW), Ok(()));
+    assert_eq!(verify(&key(), &proof, arch(MESSAGE), NOW), Ok(()));
     assert_eq!(
-        verify(&ProofKey::from_bytes([8; 32]), &proof, BODY, NOW),
+        verify(&ProofKey::from_bytes([8; 32]), &proof, arch(MESSAGE), NOW),
         Err(VerifyError::BadSeal)
     );
     let flip = |s: &mut String| {
@@ -69,8 +90,16 @@ fn a_sealed_proof_verifies_and_each_changed_field_fails() {
         s.pop();
         s.push_str(last);
     };
-    let edits: [(&str, ProofEdit); 13] = [
-        ("v", |p| p.v += 1),
+    let mut newer = proof.clone();
+    newer.v += 1;
+    assert_eq!(
+        verify(&key(), &newer, arch(MESSAGE), NOW),
+        Err(VerifyError::UnsupportedVersion)
+    );
+    let edits: [(&str, ProofEdit); 15] = [
+        ("sender", |p| p.sender.push('x')),
+        ("kind", |p| p.kind = "fyi".into()),
+        ("urgent", |p| p.urgent = 1),
         ("aud", |p| p.aud.push('x')),
         ("sub", |p| p.sub.push('x')),
         ("assistant", |p| p.assistant.push('x')),
@@ -89,7 +118,7 @@ fn a_sealed_proof_verifies_and_each_changed_field_fails() {
         edit(&mut changed);
         assert_ne!(changed, proof, "{field}: the edit changed nothing");
         assert_eq!(
-            verify(&key(), &changed, BODY, NOW),
+            verify(&key(), &changed, arch(MESSAGE), NOW),
             Err(VerifyError::BadSeal),
             "{field}"
         );
@@ -97,12 +126,13 @@ fn a_sealed_proof_verifies_and_each_changed_field_fails() {
     let mut last_digit = proof.clone();
     flip(&mut last_digit.seal);
     assert_eq!(
-        verify(&key(), &last_digit, BODY, NOW),
+        verify(&key(), &last_digit, arch(MESSAGE), NOW),
         Err(VerifyError::BadSeal)
     );
 }
 
-/// Why: criterion 1 — the sealed fields are exactly the D1 set, at tier 0.
+/// Why: criterion 1 — the sealed fields are exactly the v2 set (#13006: the
+/// D1 set plus `sender`, `kind` and `urgent`), at tier 0, and no other.
 /// Test: itself.
 #[test]
 fn a_proof_carries_the_d1_fields_at_tier_0() {
@@ -114,10 +144,14 @@ fn a_proof_carries_the_d1_fields_at_tier_0() {
     assert_eq!(proof.sub, "owner");
     assert_eq!(proof.assistant, "izzie");
     assert_eq!(proof.key, "k");
+    assert_eq!(
+        (proof.sender.as_str(), proof.kind.as_str(), proof.urgent),
+        ("izzie", "question", 0)
+    );
     assert_eq!(proof.nonce.len(), 64, "256 bits of nonce, hex");
     assert_eq!(proof.body_sha256.len(), 64);
     let json = serde_json::to_value(&proof).expect("json");
-    for field in [
+    let fields = [
         "v",
         "aud",
         "sub",
@@ -128,11 +162,17 @@ fn a_proof_carries_the_d1_fields_at_tier_0() {
         "nonce",
         "tier",
         "method",
+        "sender",
+        "kind",
+        "urgent",
         "body_sha256",
         "seal",
-    ] {
+    ];
+    for field in fields {
         assert!(json.get(field).is_some(), "missing {field}");
     }
+    let object = json.as_object().expect("an object");
+    assert_eq!(object.len(), fields.len(), "{object:?}");
 }
 
 /// Why: criterion 4 — a proof moved to a different request, or a request
@@ -142,21 +182,22 @@ fn a_proof_carries_the_d1_fields_at_tier_0() {
 fn a_proof_moved_to_another_request_fails() {
     let proof = sealed(NOW);
     assert_eq!(
-        verify(&key(), &proof, "delete the fetcher", NOW),
+        verify(&key(), &proof, arch("delete the fetcher"), NOW),
         Err(VerifyError::BodyMismatch)
     );
-    let one_more = format!("{BODY}.");
+    let one_more = format!("{MESSAGE}.");
     assert_eq!(
-        verify(&key(), &proof, &one_more, NOW),
+        verify(&key(), &proof, arch(&one_more), NOW),
         Err(VerifyError::BodyMismatch)
     );
 }
 
-/// Why: criterion 3 — `exp` is `iat` plus one fixed lifetime, 10 minutes.
+/// Why: criterion 3 — `exp` is `iat` plus one fixed lifetime, 2 minutes
+/// (#13006: was 10).
 /// Test: itself.
 #[test]
 fn every_proof_expires_one_fixed_lifetime_after_issue() {
-    assert_eq!(PROOF_LIFETIME_SECS, 600);
+    assert_eq!(PROOF_LIFETIME_SECS, 120);
     for iat in [0, NOW, NOW + 12_345] {
         let proof = sealed(iat);
         assert_eq!(proof.exp - proof.iat, PROOF_LIFETIME_SECS, "iat {iat}");
@@ -170,13 +211,13 @@ fn every_proof_expires_one_fixed_lifetime_after_issue() {
 #[test]
 fn a_proof_at_exp_is_rejected() {
     let proof = sealed(NOW);
-    assert_eq!(verify(&key(), &proof, BODY, proof.exp - 1), Ok(()));
+    assert_eq!(verify(&key(), &proof, arch(MESSAGE), proof.exp - 1), Ok(()));
     assert_eq!(
-        verify(&key(), &proof, BODY, proof.exp),
+        verify(&key(), &proof, arch(MESSAGE), proof.exp),
         Err(VerifyError::Expired)
     );
     assert_eq!(
-        verify(&key(), &proof, BODY, proof.exp + 1),
+        verify(&key(), &proof, arch(MESSAGE), proof.exp + 1),
         Err(VerifyError::Expired)
     );
 }
@@ -188,11 +229,11 @@ fn a_proof_at_exp_is_rejected() {
 fn a_proof_issued_beyond_the_skew_is_rejected() {
     let proof = sealed(NOW);
     assert_eq!(
-        verify(&key(), &proof, BODY, NOW - MAX_CLOCK_SKEW_SECS),
+        verify(&key(), &proof, arch(MESSAGE), NOW - MAX_CLOCK_SKEW_SECS),
         Ok(())
     );
     assert_eq!(
-        verify(&key(), &proof, BODY, NOW - MAX_CLOCK_SKEW_SECS - 1),
+        verify(&key(), &proof, arch(MESSAGE), NOW - MAX_CLOCK_SKEW_SECS - 1),
         Err(VerifyError::IssuedInFuture)
     );
 }
@@ -232,7 +273,7 @@ fn a_granted_gate_shows_the_request_and_seals_a_verifiable_proof() {
         (proof.sub.as_str(), proof.iat, proof.tier),
         ("owner", NOW, TIER_0)
     );
-    assert_eq!(verify(&key(), &proof, BODY, NOW), Ok(()));
+    assert_eq!(verify(&key(), &proof, arch(MESSAGE), NOW), Ok(()));
 }
 
 /// Why: criterion 2 — over SSH, and on every presence result other than
@@ -318,7 +359,7 @@ fn two_seals_of_one_request_differ() {
         UrandomNonces.fresh().expect("b")
     );
     for proof in [&first, &second] {
-        assert_eq!(verify(&key(), proof, BODY, NOW), Ok(()));
+        assert_eq!(verify(&key(), proof, arch(MESSAGE), NOW), Ok(()));
     }
 }
 
@@ -346,7 +387,9 @@ fn the_system_gate_refuses_off_macos() {
         clock: &clock,
         show: &show,
     };
-    let err = gate.seal("izzie", "k", BODY).expect_err("off macOS");
+    let err = gate
+        .seal("izzie", "k", BODY, arch(MESSAGE))
+        .expect_err("off macOS");
     assert!(matches!(err, GateError::Unavailable(_)), "{err:?}");
     assert!(err.to_string().starts_with("presence unavailable"));
     let key_err = KeychainKeys.load_or_create().expect_err("no Keychain");
@@ -378,8 +421,9 @@ async fn approve_with(
     approve(home, "k", clients, &gate.gate()).await
 }
 
-/// Why: the proof travels with the approval — it rides on the `decided`
-/// line and verifies against the proposal's task.
+/// Why: the proof rides on the `decided` line as an audit copy and verifies
+/// against the text sent (#13006: the envelope message, no longer the
+/// proposal's task).
 /// Test: itself.
 #[tokio::test]
 async fn approve_records_a_verifiable_proof_on_the_decision() {
@@ -391,7 +435,9 @@ async fn approve_records_a_verifiable_proof_on_the_decision() {
     approve_with(&home, &architect, &gate)
         .await
         .expect("approve");
-    assert_eq!(architect.seen().len(), 1);
+    let seen = architect.seen();
+    assert_eq!(seen.len(), 1);
+    let sent = seen[0].1.as_str();
     let records = decided(&home);
     let [
         ApprovalRecord::Decided {
@@ -405,7 +451,11 @@ async fn approve_records_a_verifiable_proof_on_the_decision() {
         (proof.key.as_str(), proof.assistant.as_str()),
         ("k", "izzie")
     );
-    assert_eq!(verify(&key(), proof, BODY, NOW), Ok(()));
+    assert_eq!(verify(&key(), proof, arch(sent), NOW), Ok(()));
+    assert_eq!(
+        verify(&key(), proof, arch(BODY), NOW),
+        Err(VerifyError::BodyMismatch)
+    );
 }
 
 /// Why: criterion 2 — a refused gate (SSH, each non-Granted result, a key
@@ -549,15 +599,29 @@ fn the_prompt_escapes_every_control_and_bidi_character() {
         "approve request `k`: safe\\rEVIL"
     );
 
+    // #13006: a tc binding, which applies no Architect text check, so the raw
+    // request is what gets sealed.
     let request = "ok\u{1b}]0;x\u{7}\u{202E}evil";
+    fn tc(text: &str) -> Binding<'_> {
+        Binding {
+            aud: "tc",
+            sender: "izzie",
+            kind: "",
+            urgent: false,
+            text,
+        }
+    }
     let gate = TestGate::granted();
-    let proof = gate.gate().seal("izzie", "k", request).expect("seal");
+    let proof = gate
+        .gate()
+        .seal("izzie", "k", request, tc(request))
+        .expect("seal");
     let text = prompt_text("k", request);
     assert_eq!(gate.shown(), vec![text.clone()]);
     assert_eq!(gate.asked(), vec![text.clone()]);
-    assert_eq!(verify(&key(), &proof, request, NOW), Ok(()));
+    assert_eq!(verify(&key(), &proof, tc(request), NOW), Ok(()));
     assert_eq!(
-        verify(&key(), &proof, &text, NOW),
+        verify(&key(), &proof, tc(&text), NOW),
         Err(VerifyError::BodyMismatch)
     );
 }
