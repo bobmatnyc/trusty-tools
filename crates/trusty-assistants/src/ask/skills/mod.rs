@@ -9,12 +9,15 @@
 //! [`MANIFEST_FILE`] (TOML: `name`, `description`, `native_tools`, `[config]`)
 //! and [`INSTRUCTIONS_FILE`]. Fail closed: a manifest that does not parse,
 //! carries an unknown key, names a tool outside [`catalog::NATIVE_TOOLS`], or
-//! has a bad config disables that whole skill (no tool, no instructions) and
-//! is logged; the other skills and the rest of the assistant are unaffected.
+//! has a bad config, and a skill directory or file that is a symlink, disables
+//! that whole skill (no tool, no instructions) and is logged; the other
+//! skills and the rest of the assistant are unaffected.
 //! [`register_skills`] adds the loaded skills' tools to the ask registry and
 //! [`skills_prompt`] gives their instructions for the system prompt.
 //! Test: `tests` — the whole module.
 
+use std::fs::OpenOptions;
+use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -67,6 +70,8 @@ pub enum SkillError {
     InstructionsTooLarge,
     #[error("a skill directory may not be a symlink")]
     Symlink,
+    #[error("`{0}` may not be a symlink")]
+    SymlinkFile(String),
 }
 
 /// One loaded skill.
@@ -168,7 +173,7 @@ impl Skills {
 
 /// Load one skill directory, or the reason it is disabled.
 fn load_one(dir: &Path, dir_name: &str) -> Result<Skill, SkillError> {
-    let text = read(dir, MANIFEST_FILE)?;
+    let text = read(dir, MANIFEST_FILE, None)?;
     let manifest: Manifest =
         toml::from_str(&text).map_err(|e| SkillError::Manifest(e.message().to_string()))?;
     if manifest.name != dir_name {
@@ -183,13 +188,7 @@ fn load_one(dir: &Path, dir_name: &str) -> Result<Skill, SkillError> {
         }
     }
     let tools = catalog::build(&manifest.native_tools, &manifest.config)?;
-    let size = std::fs::metadata(dir.join(INSTRUCTIONS_FILE))
-        .map(|m| m.len())
-        .unwrap_or(0);
-    if size > MAX_INSTRUCTIONS_BYTES {
-        return Err(SkillError::InstructionsTooLarge);
-    }
-    let instructions = read(dir, INSTRUCTIONS_FILE)?;
+    let instructions = read(dir, INSTRUCTIONS_FILE, Some(MAX_INSTRUCTIONS_BYTES))?;
     if instructions.trim().is_empty() {
         return Err(SkillError::EmptyInstructions);
     }
@@ -201,12 +200,43 @@ fn load_one(dir: &Path, dir_name: &str) -> Result<Skill, SkillError> {
     })
 }
 
-/// `dir/file` as text.
-fn read(dir: &Path, file: &str) -> Result<String, SkillError> {
-    std::fs::read_to_string(dir.join(file)).map_err(|e| SkillError::Read {
+/// `dir/file` as text; with `max_bytes`, a larger file is
+/// [`SkillError::InstructionsTooLarge`].
+///
+/// Why: a symlinked manifest or instructions file would put any file the
+/// daemon can read into the manifest parser or the system prompt.
+/// What: `lstat` refuses a symlink as [`SkillError::SymlinkFile`] and fails
+/// closed on a metadata error; on Unix the open uses `O_NOFOLLOW`, so a
+/// symlink swapped in after the check fails the open. The size comes from the
+/// open handle.
+/// Test: `tests::a_symlinked_manifest_disables_only_that_skill`,
+/// `tests::a_symlinked_instructions_file_disables_only_that_skill`.
+fn read(dir: &Path, file: &str, max_bytes: Option<u64>) -> Result<String, SkillError> {
+    let path = dir.join(file);
+    let read_error = |e: std::io::Error| SkillError::Read {
         file: file.to_string(),
         reason: e.to_string(),
-    })
+    };
+    // #12981: refuse a symlinked file the way a symlinked skill directory is.
+    let checked = std::fs::symlink_metadata(&path).map_err(read_error)?;
+    if checked.is_symlink() {
+        return Err(SkillError::SymlinkFile(file.to_string()));
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut handle = options.open(&path).map_err(read_error)?;
+    let size = handle.metadata().map_err(read_error)?.len();
+    if max_bytes.is_some_and(|max| size > max) {
+        return Err(SkillError::InstructionsTooLarge);
+    }
+    let mut text = String::new();
+    handle.read_to_string(&mut text).map_err(read_error)?;
+    Ok(text)
 }
 
 /// Register the tools of every skill loaded from `home` into `registry`.

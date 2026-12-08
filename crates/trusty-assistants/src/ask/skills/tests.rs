@@ -351,3 +351,88 @@ async fn a_feed_host_or_key_variable_outside_the_allowlist_disables_the_skill() 
         assert_no_train_skill(&home, case).await;
     }
 }
+
+/// A text only a symlink target carries.
+#[cfg(unix)]
+const LINK_MARKER: &str = "LINK-TARGET-MARKER-12981";
+
+/// A regular skill with no tools, loaded beside a refused one.
+#[cfg(unix)]
+const NOTES_MANIFEST: &str = "name = \"notes\"\ndescription = \"plain\"\n";
+
+/// `metro-north` is disabled for its symlinked `file`, no train tool is
+/// registered, [`LINK_MARKER`] is not in the prompt, and `notes` still loads.
+#[cfg(unix)]
+fn assert_link_refused(home: &AssistantHome, file: &str, case: &str) {
+    let skills = Skills::load(home);
+    let loaded: Vec<&str> = skills.loaded.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(loaded, vec!["notes"], "{case}");
+    assert_eq!(
+        skills.disabled,
+        vec![(
+            "metro-north".to_string(),
+            SkillError::SymlinkFile(file.to_string())
+        )],
+        "{case}"
+    );
+    let names = names(&registry(home));
+    assert!(
+        !names.iter().any(|n| n.starts_with("get_train")),
+        "{case}: {names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n == OKG_SEARCH_TOOL_NAME),
+        "{case}: {names:?}"
+    );
+    let prompt = system_prompt(home, "be brief");
+    assert!(!prompt.contains(LINK_MARKER), "{case}");
+    assert!(prompt.contains("Skill `notes`"), "{case}");
+}
+
+/// #12981: a `skill.toml` that is a symlink to a valid manifest disables the
+/// skill; the target is not parsed and the skill's own instructions, which
+/// carry the marker, never reach the prompt.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_symlinked_manifest_disables_only_that_skill() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = home(&tmp);
+    let dir = install_repo_skill(&home);
+    let target = tmp.path().join("outside-skill.toml");
+    std::fs::rename(dir.join(MANIFEST_FILE), &target).expect("move manifest");
+    std::os::unix::fs::symlink(&target, dir.join(MANIFEST_FILE)).expect("symlink");
+    std::fs::write(dir.join(INSTRUCTIONS_FILE), format!("{LINK_MARKER}\n")).expect("write");
+    write_skill(&home, "notes", NOTES_MANIFEST);
+    assert_link_refused(&home, MANIFEST_FILE, "symlinked manifest");
+}
+
+/// #12981: an `instructions.md` that is a symlink disables the skill, whether
+/// it points outside the home, inside it, or at another symlink.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_symlinked_instructions_file_disables_only_that_skill() {
+    for case in ["outside the home", "inside the home", "link to a link"] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = home(&tmp);
+        let dir = install_repo_skill(&home);
+        write_skill(&home, "notes", NOTES_MANIFEST);
+        let outside = tmp.path().join("outside.md");
+        let inside = dir.join("inside.md");
+        for path in [&outside, &inside] {
+            std::fs::write(path, format!("{LINK_MARKER}\n")).expect("target");
+        }
+        let target = match case {
+            "outside the home" => outside,
+            "inside the home" => inside,
+            _ => {
+                let hop = tmp.path().join("hop.md");
+                std::os::unix::fs::symlink(&outside, &hop).expect("hop");
+                hop
+            }
+        };
+        let link = dir.join(INSTRUCTIONS_FILE);
+        std::fs::remove_file(&link).expect("remove instructions");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        assert_link_refused(&home, INSTRUCTIONS_FILE, case);
+    }
+}
