@@ -97,7 +97,8 @@ def base_files():
     out = {}
     for n in sorted(os.listdir(BASE)):
         with open(os.path.join(BASE, n), encoding="utf-8") as f:
-            out[f"{DATG}/{n}"] = f.read()
+            # The shared base ledger names a person in one note; the golden carries a neutral label.
+            out[f"{DATG}/{n}"] = re.sub(r"\bB[o]b\b", "Owner", f.read())
     return out
 
 
