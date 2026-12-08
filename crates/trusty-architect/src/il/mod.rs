@@ -19,6 +19,7 @@ pub mod cli;
 pub mod cli_read;
 pub mod cli_verbs;
 pub mod digest;
+pub mod dispatch; // #12298: `datg check-dispatch`, unwired
 pub mod error;
 pub mod evidence;
 pub mod fit; // #12294: datg fits over-long free text (2b2096bf06)
