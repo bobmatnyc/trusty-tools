@@ -15,9 +15,13 @@
 //! active alerts, optionally filtered to one line. Both emit structured JSON.
 //! #12981: both read a [`FeedSource`] (an assistant skill's config, or the
 //! env); each departure and arrival time is marked `live` or `scheduled`
-//! from the feed's own fields, and a failed fetch names its cause.
+//! from the feed's own fields, and a failed fetch names its cause. The client
+//! follows a redirect only to the same https origin, so `x-api-key` never
+//! leaves the feed's origin.
 //! Test: The HTTP-free feed->output mappers are unit-tested against decoded
-//! `Feed` fixtures; the live fetch path is an `#[ignore]` integration test.
+//! `Feed` fixtures; the fetch path runs against loopback stubs
+//! (`a_redirect_to_another_origin_is_not_followed_with_the_key`); the live
+//! feed is an `#[ignore]` integration test.
 
 use std::time::Duration;
 
@@ -39,7 +43,10 @@ use crate::tools::traits::{ToolExecutor, ToolResult};
 pub(crate) const DEFAULT_FEED_URL: &str =
     "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/mnr%2Fgtfs-mnr";
 const FEED_URL_ENV: &str = "IZZIE_MNR_GTFS_RT_URL";
-const API_KEY_ENV: &str = "MTA_API_KEY";
+/// The gateway-key variable; #12981: also the only one a skill may name.
+pub(crate) const API_KEY_ENV: &str = "MTA_API_KEY";
+/// Redirect hops a feed fetch follows, all on the same https origin.
+const MAX_REDIRECTS: usize = 10;
 
 /// Resolve the feed URL from env, falling back to the keyless default.
 fn feed_url() -> String {
@@ -341,15 +348,20 @@ pub fn build_alerts(feed: &Feed, line: Option<&str>) -> Value {
     })
 }
 
+/// Read an environment variable by name; the production key lookup.
+fn env_lookup(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
 /// Fetch the raw GTFS-RT feed bytes from `source`; a non-2xx status is
-/// [`FeedError::Status`] (#12981).
+/// [`FeedError::Status`] (#12981). `lookup` reads the key variable by name
+/// (#12981: a parameter so a test can supply a key without the process env).
 async fn fetch_feed_bytes(
     client: &reqwest::Client,
     source: &FeedSource,
+    lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<Vec<u8>, FeedError> {
-    let resp = feed_request(client, source, |name| std::env::var(name).ok())
-        .send()
-        .await?;
+    let resp = feed_request(client, source, lookup).send().await?;
     let status = resp.status();
     if !status.is_success() {
         return Err(FeedError::Status(status));
@@ -357,9 +369,39 @@ async fn fetch_feed_bytes(
     Ok(resp.bytes().await?.to_vec())
 }
 
+/// True when `to` is `https` on the same host and port as `from` (#12981).
+/// Test: `only_a_same_origin_https_redirect_is_followed`.
+fn same_https_origin(from: &reqwest::Url, to: &reqwest::Url) -> bool {
+    to.scheme() == "https"
+        && to.host_str() == from.host_str()
+        && to.port_or_known_default() == from.port_or_known_default()
+}
+
+/// The feed client: a 12 s timeout and a same-origin redirect policy.
+///
+/// Why: #12981 — reqwest keeps `x-api-key` across a redirect, so a hop to
+/// another host or to `http` would carry the key there.
+/// What: follows at most [`MAX_REDIRECTS`] hops, each to the same https
+/// origin; any other redirect is not followed, and its 3xx status becomes
+/// [`FeedError::Status`].
+/// Test: `a_redirect_to_another_origin_is_not_followed_with_the_key`,
+/// `only_a_same_origin_https_redirect_is_followed`.
 fn build_http_client() -> reqwest::Client {
+    let redirects = reqwest::redirect::Policy::custom(|attempt| {
+        let follow = attempt.previous().len() <= MAX_REDIRECTS
+            && attempt
+                .previous()
+                .last()
+                .is_some_and(|from| same_https_origin(from, attempt.url()));
+        if follow {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    });
     reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
+        .redirect(redirects)
         .build()
         .unwrap_or_default()
 }
@@ -466,7 +508,7 @@ impl ToolExecutor for GetTrainScheduleTool {
             Ok(q) => q,
             Err(e) => return ToolResult::err(e),
         };
-        let bytes = match fetch_feed_bytes(&self.client, &self.source).await {
+        let bytes = match fetch_feed_bytes(&self.client, &self.source, env_lookup).await {
             Ok(b) => b,
             Err(e) => return feed_failure(&e),
         };
@@ -551,7 +593,7 @@ impl ToolExecutor for GetTrainAlertsTool {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        let bytes = match fetch_feed_bytes(&self.client, &self.source).await {
+        let bytes = match fetch_feed_bytes(&self.client, &self.source, env_lookup).await {
             Ok(b) => b,
             Err(e) => return feed_failure(&e),
         };

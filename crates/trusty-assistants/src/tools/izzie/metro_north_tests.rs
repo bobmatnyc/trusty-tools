@@ -9,6 +9,8 @@
 //! smoke test.
 //! Test: This file IS the test module for `metro_north`.
 
+use std::sync::{Arc, Mutex};
+
 use super::super::gtfs_rt::{Alert, StopRelationship, StopTimeUpdate, TripUpdate};
 use super::super::stations::match_station;
 use super::*;
@@ -344,6 +346,78 @@ fn a_forbidden_feed_is_reported_as_a_feed_failure() {
     assert!(text.contains("403 Forbidden"), "{text}");
     assert!(text.contains("not an empty timetable"), "{text}");
     assert!(!text.contains("\"departures\""), "{text}");
+}
+
+/// Serve `app` on a loopback port; returns `http://127.0.0.1:<port>`.
+async fn serve(app: axum::Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    format!("http://{addr}")
+}
+
+/// #12981: only an https redirect to the same host and port is followed.
+#[test]
+fn only_a_same_origin_https_redirect_is_followed() {
+    let url = |s: &str| reqwest::Url::parse(s).expect("url");
+    let from = url("https://api-endpoint.mta.info/feed");
+    assert!(same_https_origin(&from, &url("https://api-endpoint.mta.info/moved")));
+    for to in [
+        "http://api-endpoint.mta.info/moved",
+        "https://feeds.example.com/moved",
+        "https://api-endpoint.mta.info:8443/moved",
+        "https://127.0.0.1/moved",
+    ] {
+        assert!(!same_https_origin(&from, &url(to)), "{to}");
+    }
+}
+
+/// #12981: the first hop answers 302 to a second listener on another origin.
+/// The fetch stops at the 302 and names it, and the second listener never
+/// receives the key.
+#[tokio::test]
+async fn a_redirect_to_another_origin_is_not_followed_with_the_key() {
+    use axum::Router;
+    use axum::http::header::LOCATION;
+    use axum::http::{HeaderMap, StatusCode};
+    let keys: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+    let log = Arc::clone(&keys);
+    let second_app = Router::new().fallback(move |headers: HeaderMap| {
+        let log = Arc::clone(&log);
+        async move {
+            let key = headers
+                .get("x-api-key")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            log.lock().expect("log").push(key);
+            StatusCode::OK
+        }
+    });
+    let second = serve(second_app).await;
+    let target = format!("{second}/feed");
+    let first_app = Router::new().fallback(move || {
+        let target = target.clone();
+        async move { (StatusCode::FOUND, [(LOCATION, target)]) }
+    });
+    let first = serve(first_app).await;
+    let source = FeedSource {
+        url: format!("{first}/feed"),
+        api_key_env: Some("TA_TEST_MNR_KEY".to_string()),
+    };
+    let lookup = |_: &str| Some("secret-key".to_string());
+
+    let result = fetch_feed_bytes(&build_http_client(), &source, lookup).await;
+
+    assert!(
+        matches!(result, Err(FeedError::Status(s)) if s == reqwest::StatusCode::FOUND),
+        "{result:?}"
+    );
+    let failure = feed_failure(&result.expect_err("302"));
+    assert!(failure.content().contains("HTTP 302"), "{}", failure.content());
+    let seen = keys.lock().expect("log");
+    assert!(seen.iter().all(Option::is_none), "{seen:?}");
 }
 
 /// Live smoke test against the MTA feed — gated `#[ignore]` (network).

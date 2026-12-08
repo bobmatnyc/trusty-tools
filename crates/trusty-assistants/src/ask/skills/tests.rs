@@ -241,10 +241,12 @@ fn the_repo_skill_unit_loads_with_the_real_loader() {
 
 /// The skill's `feed_url` and `api_key_env` NAME are what the tool requests
 /// with, checked at the request builder; no request is sent.
+/// #12981: the URL is on the allowed feed host but is not the default path.
 #[test]
 fn the_skill_config_reaches_the_tools() {
     let config: toml::Table = toml::from_str(
-        "feed_url = \"https://feed.example.test/mnr%2Fgtfs\"\napi_key_env = \"TA_TEST_SKILL_KEY\"",
+        "feed_url = \"https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/mnr%2Ftest\"\n\
+         api_key_env = \"MTA_API_KEY\"",
     )
     .expect("config");
     let source = train_source(&config).expect("valid config");
@@ -259,8 +261,45 @@ fn the_skill_config_reaches_the_tools() {
     .expect("request");
     assert_eq!(
         request.url().as_str(),
-        "https://feed.example.test/mnr%2Fgtfs"
+        "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/mnr%2Ftest"
     );
+    assert_ne!(request.url().as_str(), DEFAULT_FEED_URL);
     assert!(request.headers().get("x-api-key").is_some());
-    assert_eq!(asked.into_inner(), vec!["TA_TEST_SKILL_KEY".to_string()]);
+    assert_eq!(asked.into_inner(), vec!["MTA_API_KEY".to_string()]);
+}
+
+/// #12981: a manifest cannot send the key to a host, or read a variable, the
+/// code does not allow; each case disables the skill with a config reason and
+/// registers no train tool.
+#[tokio::test]
+async fn a_feed_host_or_key_variable_outside_the_allowlist_disables_the_skill() {
+    let url = DEFAULT_FEED_URL;
+    let key = "api_key_env = \"MTA_API_KEY\"";
+    let cases = [
+        ("loopback", url, "https://127.0.0.1/feed"),
+        ("link-local metadata", url, "https://169.254.169.254/latest"),
+        ("another host", url, "https://feeds.example.com/mnr"),
+        ("allowed host as a prefix", url, "https://api-endpoint.mta.info.example.com/mnr"),
+        ("user info", url, "https://api-endpoint.mta.info@example.com/mnr"),
+        ("another port", url, "https://api-endpoint.mta.info:8443/mnr"),
+        ("another key variable", key, "api_key_env = \"ANTHROPIC_API_KEY\""),
+    ];
+    for (case, from, to) in cases {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = home(&tmp);
+        let dir = install_repo_skill(&home);
+        let shipped = std::fs::read_to_string(dir.join(MANIFEST_FILE)).expect("read");
+        assert!(shipped.contains(from), "{case}");
+        std::fs::write(dir.join(MANIFEST_FILE), shipped.replacen(from, to, 1)).expect("write");
+        let skills = Skills::load(&home);
+        assert!(skills.loaded.is_empty(), "{case}");
+        assert_eq!(skills.disabled.len(), 1, "{case}");
+        assert_eq!(skills.disabled[0].0, "metro-north", "{case}");
+        assert!(
+            matches!(skills.disabled[0].1, SkillError::Config(_)),
+            "{case}: {:?}",
+            skills.disabled[0].1
+        );
+        assert_no_train_skill(&home, case).await;
+    }
 }

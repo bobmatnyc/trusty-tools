@@ -18,7 +18,9 @@ use serde_json::Value;
 use trusty_code::tools::{ToolExecutor, ToolResult};
 
 use super::SkillError;
-use crate::tools::izzie::metro_north::{FeedSource, GetTrainAlertsTool, GetTrainScheduleTool};
+use crate::tools::izzie::metro_north::{
+    API_KEY_ENV, FeedSource, GetTrainAlertsTool, GetTrainScheduleTool,
+};
 
 /// The schedule tool's name.
 pub const TRAIN_SCHEDULE_TOOL: &str = "get_train_schedule";
@@ -28,40 +30,61 @@ pub const TRAIN_ALERTS_TOOL: &str = "get_train_alerts";
 /// Every native tool name a skill manifest may name; nothing else binds.
 pub const NATIVE_TOOLS: &[&str] = &[TRAIN_SCHEDULE_TOOL, TRAIN_ALERTS_TOOL];
 
+/// #12981: the only hosts a train skill's `feed_url` may name (port 443).
+const FEED_HOSTS: &[&str] = &["api-endpoint.mta.info"];
+/// #12981: the only variables a train skill's `api_key_env` may name.
+const FEED_KEY_VARS: &[&str] = &[API_KEY_ENV];
+
 /// A train skill's `[config]` table. Unknown keys are refused.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TrainFeedConfig {
-    /// The GTFS-Realtime feed URL; `https` only.
+    /// The GTFS-Realtime feed URL; `https` on a [`FEED_HOSTS`] host only.
     feed_url: String,
-    /// The NAME of the environment variable that may hold a gateway key.
+    /// The NAME of the variable that may hold a gateway key; one of
+    /// [`FEED_KEY_VARS`].
     #[serde(default)]
     api_key_env: Option<String>,
 }
 
 impl TrainFeedConfig {
-    /// The checked [`FeedSource`]; a bad URL or variable name is an error.
+    /// The checked [`FeedSource`]; a URL or variable outside the allowlists
+    /// is an error.
+    ///
+    /// Why: #12981 — the manifest is untrusted data; with a free host and a
+    /// free variable name it could send any process secret to any host.
+    /// What: `feed_url` must parse as `https`, with no user info, port 443,
+    /// and a host in [`FEED_HOSTS`]; `api_key_env`, when set, must be in
+    /// [`FEED_KEY_VARS`].
+    /// Test: `super::tests::a_feed_host_or_key_variable_outside_the_allowlist_disables_the_skill`.
     fn source(self) -> Result<FeedSource, SkillError> {
-        if !self.feed_url.starts_with("https://") {
-            return Err(SkillError::Config("`feed_url` must be an https URL".into()));
+        let url = reqwest::Url::parse(&self.feed_url)
+            .map_err(|e| SkillError::Config(format!("`feed_url` is not a URL: {e}")))?;
+        let allowed_host = url.host_str().is_some_and(|h| FEED_HOSTS.contains(&h));
+        if url.scheme() != "https"
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.port_or_known_default() != Some(443)
+            || !allowed_host
+        {
+            return Err(SkillError::Config(format!(
+                "`feed_url` must be an https URL on {}",
+                FEED_HOSTS.join(", ")
+            )));
         }
-        if let Some(name) = &self.api_key_env {
-            if name.is_empty() || !name.chars().all(env_name_char) {
-                return Err(SkillError::Config(
-                    "`api_key_env` must name an environment variable (A-Z, 0-9, _)".into(),
-                ));
-            }
+        if let Some(name) = &self.api_key_env
+            && !FEED_KEY_VARS.contains(&name.as_str())
+        {
+            return Err(SkillError::Config(format!(
+                "`api_key_env` may only name {}",
+                FEED_KEY_VARS.join(", ")
+            )));
         }
         Ok(FeedSource {
             url: self.feed_url,
             api_key_env: self.api_key_env,
         })
     }
-}
-
-/// True for a character allowed in an environment variable name here.
-fn env_name_char(c: char) -> bool {
-    c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'
 }
 
 /// The ask-registry tools for `names`, configured from `config`.

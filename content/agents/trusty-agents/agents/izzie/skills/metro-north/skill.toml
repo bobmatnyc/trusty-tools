@@ -7,8 +7,10 @@ description = "MTA Metro-North departures between two stations, and service aler
 native_tools = ["get_train_schedule", "get_train_alerts"]
 
 [config]
-# The MTA Metro-North GTFS-Realtime feed. `%2F` is part of the path.
+# The MTA Metro-North GTFS-Realtime feed. `%2F` is part of the path. Only an
+# https URL on api-endpoint.mta.info is accepted.
 feed_url = "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/mnr%2Fgtfs-mnr"
-# Optional: the NAME of an environment variable holding a gateway key. The MTA
-# feed needs no key; when the variable is unset or blank, no key is sent.
+# Optional: the NAME of an environment variable holding a gateway key; only
+# MTA_API_KEY is accepted. The MTA feed needs no key; when the variable is
+# unset or blank, no key is sent.
 api_key_env = "MTA_API_KEY"
