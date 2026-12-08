@@ -27,8 +27,9 @@ pub const MOCK_LLM_SEND_EMAIL: &str = "send-email";
 /// The write tool the script calls.
 pub const SEND_EMAIL_TOOL: &str = "send_email";
 
-/// The draft's one recipient: a reserved `.invalid` domain, never deliverable.
-pub const SEND_EMAIL_TO: &str = "mock-recipient@example.invalid";
+/// The draft's one recipient: the RFC 2606 reserved `example.com` domain,
+/// never deliverable and the form the public-content leak guard admits.
+pub const SEND_EMAIL_TO: &str = "mock-recipient@example.com";
 
 /// The draft's subject.
 pub const SEND_EMAIL_SUBJECT: &str = "Mock send_email check";
