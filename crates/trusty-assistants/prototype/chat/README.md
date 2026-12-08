@@ -117,8 +117,10 @@ Four actions sit inside the same chat screen:
   page's stream, posts `<prefix>/chat/cancel/<turn id>` and then shows the
   turn as its thread saved it: `interrupted` keeps the text it stored and
   adds an "Interrupted" note (also after a reload), `done` shows the reply
-  with no error. While the route answers `cancelling`, the page reads the
-  thread each second, for at most 240 s.
+  with no error, `failed` its error; any other saved state is shown as not
+  confirmed. While the route answers `cancelling`, the page reads the
+  thread each second, for at most 240 s, in one re-read loop per turn
+  however often Stop is pressed.
 - **Reload mid-turn (#12985).** A thread read that holds a turn still
   `open` shows it running (Send disabled, Stop shown), never as a blank
   reply. The page opens the turn's stream: a turn the server never streamed

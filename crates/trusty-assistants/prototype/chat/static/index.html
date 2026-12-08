@@ -1695,7 +1695,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const es = new EventSource(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
     const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
     const actState = () => owner().activity && owner().activity.state;
-    let settled = false, stopping = false;
+    let settled = false, stopping = false, following = false;
     owner().running.set(turnId, { ev, stop }); refreshHeader(); // #12984: Stop shows while this turn runs
     es.onopen = () => { opened = true; if (actState() === "waiting") act("working"); }; // #12453: the server claimed the turn before this
     const chunks = [], segment = []; // segment: this turn's text since its last tool step
@@ -1734,6 +1734,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       scrollEnd(owner().thread);
     });
     const finish = (msg) => {
+      if (settled) return; // #12984: one settle per turn, whichever paths reach it
       es.close(); ev.classList.remove("streaming"); answerTurns.delete(turnId); // #12453
       settleFold(turnView, Date.now() - started); // #12615
       const o = owner();
@@ -1809,6 +1810,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
         if (d && d.state === "done") { act("finished"); finish("stream closed early for " + turnId + "; the turn completed"); return; }
         if (!d || (d.state !== "interrupted" && d.state !== "failed")) lost = "its turn is still stopping";
       } catch (e) { lost = "stopping its turn failed (" + e.message + ")"; }
+      if (settled) return; // #12984: Stop settled the turn while the cancel ran
       if (!lost) { lostTurns.delete(bubble); reopenRequest(rq); } // #12453: the reopen is saved; shown before the failure note
       act("failed", "failed · stream closed early");
       failNote(owner().thread, "failed: stream closed early"); noted = true;
@@ -1827,6 +1829,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     }
     // #12984: the turn's saved state, read again until it is not open (the route's `cancelling`), within FOLLOW_MS.
     async function follow() {
+      if (following) return; // #12984: one re-read loop per turn, whether the stream error or Stop starts it
+      following = true;
       const until = Date.now() + FOLLOW_MS;
       let misses = 0;
       while (!settled) {
@@ -1843,9 +1847,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
         await new Promise((r) => setTimeout(r, FOLLOW_EVERY));
       }
     }
-    // #12984: done shows the stored reply as a finished one, failed its error, interrupted its stored text and a note.
+    // #12984: done shows the stored reply as a finished one, failed its error, interrupted its stored text and a note;
+    // a state the page does not know is not confirmed.
     function settleSaved(x) {
       if (settled) return;
+      const known = x.state === "done" || x.state === "failed" || x.state === "interrupted";
+      if (!known) { unsettled("its saved state is " + JSON.stringify(String(x.state))); return; } // #12984: never shown as interrupted
       addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId, "reply"); // #12616: as the done event does
       if (!turnView.steps.children.length) addWork(turnView, x);
       renderReply(bubble, savedText(x));
@@ -1859,6 +1866,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       finish("turn " + turnId + " stopped");
     }
     function unsettled(why) {
+      if (settled) return; // #12984
       act("failed", "not confirmed · " + why);
       failNote(owner().thread, "Not confirmed: " + why + ". Open the thread again to see where the turn stands.");
       finish("turn " + turnId + " not confirmed");

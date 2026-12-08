@@ -10,7 +10,8 @@ Chrome runs headless until the record arrives. ``HeldConsole`` is a console
 whose ask answers only on release and records when the chat server hangs up.
 ``LiveStopTests`` stops a running live ask; ``MockStopTests`` stops a mock
 turn mid-text and reloads; ``FinishedStopTests`` (the page script under Node)
-covers a Stop that reaches a turn the server already finished.
+covers a Stop that reaches a turn the server already finished; ``ResumedStopTests``
+(also under Node) a Stop after a resumed turn's stream error, and an unknown saved state.
 Limits: one width; skipped without Chrome (or Node for the page-script test).
 Run: ``python3 -m unittest -v test_stop_browser`` from this directory.
 """
@@ -345,6 +346,86 @@ class FinishedStopTests(unittest.TestCase):
         self.assertIn("the finished answer", after["text"])
         self.assertNotIn("nterrupted", after["text"])
         self.assertNotIn("failed", after["text"])
+
+
+# #12984/#12985: a reload found T1 open; its stream answers 410 (onerror), then Stop is pressed twice. The
+# thread read answers `open` for the load and two re-reads, then LATER. Each thread read is timed; a read
+# after the settle (the request sync) is not a re-read.
+RESUMED = BASE_HARNESS[: BASE_HARNESS.index("const calls = [];")] + r"""
+const LATER = __LATER__;
+const TID = "thr_" + "3".repeat(16);
+const THREAD = { id: TID, assistant: "uat", name: "q", name_source: "first-message", project: "Unsorted",
+  project_source: "unsorted", parent: null, updated: 2, created: 1, turn_count: 1 };
+const calls = [], reads = [];
+global.fetch = async (url, opts) => {
+  calls.push(url);
+  let body = { mode: "console", backend: "fixture", default: "uat", assistants: [{ id: "uat", name: "uat", instructions: "", answering: 0 }] };
+  if (/chat\/turn$/.test(url)) body = { turn_id: "T2", attachments: [], thread: THREAD };
+  else if (/chat\/cancel\/T1$/.test(url)) body = { turn_id: "T1", state: "cancelling" };
+  else if (url.endsWith("/threads/" + TID)) {
+    reads.push(Date.now());
+    const state = reads.length <= 3 ? "open" : LATER;
+    body = { ...THREAD, turns: [{ turn_id: "T1", text: "q", attachments: [], state, reply: "partial text", result: "partial text" }] };
+  } else if (url.startsWith("/api/threads")) body = { threads: [THREAD], assistants: ["uat"], projects: [] };
+  else if (url === "/api/docs/roots") body = { roots: [] };
+  return { ok: true, status: 200, json: async () => body };
+};
+const tick = () => new Promise((r) => setTimeout(r, 30));
+const $ = (id) => document.getElementById(id);
+const out = {};
+(async () => {
+  new Function(code)();
+  for (let i = 0; i < 20 && !sources.some((s) => /stream\/T1$/.test(s.url)); i++) await tick();
+  out.resumed = { stop_hidden: $("stop-btn").hidden, send: $("send").disabled };
+  sources.find((s) => /stream\/T1$/.test(s.url)).onerror();
+  await tick();
+  $("stop-btn").onclick(); $("stop-btn").onclick(); await tick();
+  out.first_tick_reads = reads.length - 1;
+  const end = Date.now() + 8000;
+  while (!$("stop-btn").hidden && Date.now() < end) await tick();
+  const evs = $("events").children.flatMap((t) => t.children);
+  const gaps = [reads[2] - reads[1], reads[3] - reads[2]]; // the re-reads up to the settling one
+  out.after = { stop_hidden: $("stop-btn").hidden, send: $("send").disabled, conn: $("conn").textContent,
+    text: evs.map((e) => e.textContent).join("|"), min_gap: Math.min(...gaps),
+    cancel: calls.filter((u) => /chat\/cancel\/T1$/.test(u)).length };
+  $("text").value = "next"; $("compose").onsubmit({ preventDefault() {} }); await tick();
+  out.posted = calls.filter((u) => /chat\/turn$/.test(u)).length;
+  console.log(JSON.stringify(out));
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def run_resumed(later: str) -> dict[str, Any]:
+    """Run ``RESUMED`` under Node with the thread read's final state ``later``; answer the harness record."""
+    with tempfile.TemporaryDirectory() as d:
+        script = Path(d) / "harness.js"
+        script.write_text(RESUMED.replace("__LATER__", json.dumps(later)), encoding="utf-8")
+        run = subprocess.run(["node", str(script), str(PAGE)], capture_output=True, text=True, timeout=60, check=False)
+    assert run.returncode == 0, run.stderr
+    got: dict[str, Any] = json.loads(run.stdout.strip().splitlines()[-1])
+    return got
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class ResumedStopTests(unittest.TestCase):
+    def test_stop_after_a_resumed_stream_error_runs_one_re_read_loop_and_settles_once(self) -> None:
+        got = run_resumed("interrupted")
+        self.assertEqual(got["resumed"], {"stop_hidden": False, "send": True})
+        after = got["after"]
+        self.assertEqual(got["first_tick_reads"], 1, "two re-read loops ran for one turn")
+        self.assertGreaterEqual(after["min_gap"], 900, "two thread reads within one tick")
+        self.assertEqual((after["stop_hidden"], after["send"], after["conn"], after["cancel"]), (True, False, "idle", 1))
+        self.assertIn("Interrupted:", after["text"])
+        self.assertEqual(got["posted"], 1, "the composer did not post a new turn after the settle")
+
+    def test_an_unknown_saved_state_is_not_confirmed_and_never_shown_interrupted(self) -> None:
+        got = run_resumed("paused")
+        after = got["after"]
+        self.assertNotIn("Interrupted", after["text"])
+        self.assertIn("Not confirmed: its saved state is \"paused\"", after["text"])
+        self.assertEqual((after["stop_hidden"], after["send"], after["conn"]), (True, False, "idle"))
+        self.assertEqual(got["posted"], 1)
 
 
 if __name__ == "__main__":
