@@ -10,7 +10,11 @@ Added
   inside a saved-file fence that keeps the markdown byte for byte and escapes
   only its own tag. It reads without following a symlink or blocking on a
   FIFO, refuses anything but a regular file, and reads at most its cap. Only
-  names `save_markdown` can produce are listed or read; uploads are not. A
+  files whose stored name is one `save_markdown` can produce (lowercase
+  letters, digits, `.` and `-`) are listed or read; an upload under such a
+  name is listed too, one under any other name is not. A file `content` that
+  already starts with the assistant-written line is saved with that line
+  once. A
   failed read gives the model a fixed message. On a thread turn, when the
   newest saved article differs from what was saved (the author edited it),
   the engine reads it with that tool before the model runs, so the next

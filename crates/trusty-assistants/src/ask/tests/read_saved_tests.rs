@@ -11,6 +11,7 @@ use trusty_code::agent_loop::Transcript;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
+use crate::ask::artifact_claims::CANNOT_SAVE;
 use crate::ask::read_saved::{
     MAX_READ_BYTES, READ_SAVED_MARKDOWN_TOOL_NAME, REREAD_FAILED_NOTE, ReadSavedMarkdownTool,
     reread_edited_article,
@@ -100,11 +101,7 @@ async fn an_edited_saved_article_is_reread_before_the_next_turn() {
     assert_eq!(tools.len(), 1, "{tools:?}");
     let inside = fenced(&tools[0]).expect("fenced");
     assert!(inside.contains(EDIT), "{}", tools[0]);
-    assert!(
-        tools[0].contains("changed since it was saved: yes"),
-        "{}",
-        tools[0]
-    );
+    assert!(tools[0].contains("bytes on disk now."), "{}", tools[0]);
 }
 
 /// Why: #12832 crit 7 (Architect ruling) — an unedited article adds nothing:
@@ -394,8 +391,8 @@ async fn an_unthreaded_ask_and_an_event_turn_get_no_pre_read() {
     }
 }
 
-/// Why: #12832 (F1) — the engine's reread is not a save: "Saved the
-/// revision." with no `save_markdown` call is settled as without the reread.
+/// Why: #12832 (F1) — the engine's reread is not a save: "I saved the
+/// revised file." with no `save_markdown` call is settled as without the reread.
 #[tokio::test]
 async fn a_reread_does_not_back_a_save_claim() {
     let mut answers = Vec::new();
@@ -406,12 +403,18 @@ async fn a_reread_does_not_back_a_save_claim() {
         if edited {
             std::fs::write(&path, format!("{ARTICLE}\n{EDIT}\n")).unwrap();
         }
-        let llm = Arc::new(Scripted::new(vec![text("Saved the revision.")]));
+        let llm = Arc::new(Scripted::new(vec![text("I saved the revised file.")]));
         answers.push(revise(&tmp, &home, llm.clone()).await);
         assert_eq!(first_request_tools(&llm).len(), usize::from(edited));
     }
+    // #12832: both arms are replaced by the read-only notice, as on main.
     assert_eq!(answers[0], answers[1]);
-    assert_ne!(answers[0], "Saved the revision.");
+    assert!(answers[0].contains(CANNOT_SAVE), "{}", answers[0]);
+    assert!(
+        !answers[0].contains("I saved the revised file"),
+        "{}",
+        answers[0]
+    );
 }
 
 const MARKDOWN: &str = "# River article\n\n## Part one  \nA hard break above.  \n\
@@ -495,4 +498,31 @@ async fn an_uploaded_row_with_a_hostile_name_is_never_listed_or_reread() {
         out.content(),
         "read_saved_markdown: the saved files could not be read."
     );
+}
+
+/// Why: #12832 (Architect ruling) — the turn-1 file keeps its provenance
+/// line; saving the reread text back byte for byte must not stack a second.
+#[tokio::test]
+async fn a_reread_article_saved_back_keeps_one_provenance_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let path = save_article(&tmp, &home).await;
+    let edited = format!("{}\n{EDIT}\n", std::fs::read_to_string(&path).unwrap());
+    assert!(edited.starts_with(ASSISTANT_WRITTEN));
+    std::fs::write(&path, &edited).unwrap();
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(
+            SAVE_MARKDOWN_TOOL_NAME,
+            json!({ "content": edited, "title": "article" }),
+        ),
+        text("Saved the revision."),
+    ]));
+    revise(&tmp, &home, llm.clone()).await;
+
+    assert!(fenced(&first_request_tools(&llm)[0]).is_some_and(|t| t.contains(&edited)));
+    let session = thread_id(Origin::Owner, "river-1");
+    let rows = AttachmentStore::for_home(&home).list(&session).unwrap();
+    let saved = std::fs::read_to_string(&rows[1].stored_path).unwrap();
+    assert_eq!(saved, edited);
+    assert_eq!(saved.matches(ASSISTANT_WRITTEN).count(), 1);
 }
