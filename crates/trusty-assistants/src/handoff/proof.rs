@@ -196,7 +196,8 @@ pub enum ProofError {
     /// The HMAC could not be keyed.
     #[error("the HMAC could not be keyed: {0}")]
     Seal(String),
-    /// #13006: the key is not 1 to 128 bytes of printable ASCII without space.
+    /// #13006: an Architect proof's key is not 1 to 128 bytes of printable
+    /// ASCII without space.
     #[error("the proposal key cannot be sealed: {0}")]
     BadKey(String),
     /// #13006: the text breaks the key-line rule ([`check_key_line`]).
@@ -295,25 +296,30 @@ pub struct Binding<'a> {
 ///
 /// Why: #13006 — the receiver reads the key from the text and caps the proof
 /// size, so a proof it can never accept must not be sealed or sent.
-/// What: the key is 1 to [`MAX_PROOF_KEY_BYTES`] bytes of 0x21 to 0x7E. For
-/// the [`AUDIENCE`] target, the text then passes the Architect's own limits
-/// ([`ArchitectEnvelope::refusal`]) and [`check_key_line`].
+/// What: only for the [`AUDIENCE`] target: the key is 1 to
+/// [`MAX_PROOF_KEY_BYTES`] bytes of 0x21 to 0x7E, and the text passes the
+/// Architect's own limits ([`ArchitectEnvelope::refusal`]) and
+/// [`check_key_line`]. tm and tc have no verifier, so any key
+/// `validate_key` accepts is sealable for them.
 /// Test: `super::tests::proof_v2_tests::a_key_outside_printable_ascii_is_never_sealed`,
-/// `super::tests::proof_v2_tests::a_text_breaking_the_key_line_rule_is_never_sealed`.
+/// `super::tests::proof_v2_tests::a_text_breaking_the_key_line_rule_is_never_sealed`,
+/// `super::tests::approval_tests::a_key_with_a_space_is_approved_and_dispatched_for_tm`.
 pub fn check_sealable(key: &str, binding: &Binding<'_>) -> Result<(), ProofError> {
+    // #13006: the key rule is the Architect verifier's; tm and tc keep the
+    // keys `validate_key` accepted at 5b701e81e4.
+    if binding.aud != AUDIENCE {
+        return Ok(());
+    }
     let printable = key.bytes().all(|b| (0x21..=0x7e).contains(&b));
     if key.is_empty() || key.len() > MAX_PROOF_KEY_BYTES || !printable {
         return Err(ProofError::BadKey(format!(
             "it must be 1 to {MAX_PROOF_KEY_BYTES} bytes of printable ASCII without space"
         )));
     }
-    if binding.aud == AUDIENCE {
-        if let Some(reason) = ArchitectEnvelope::refusal(binding.text) {
-            return Err(ProofError::Text(reason));
-        }
-        check_key_line(binding.text, key)?;
+    if let Some(reason) = ArchitectEnvelope::refusal(binding.text) {
+        return Err(ProofError::Text(reason));
     }
-    Ok(())
+    check_key_line(binding.text, key)
 }
 
 /// The key-line rule the receiver checks (#13006).

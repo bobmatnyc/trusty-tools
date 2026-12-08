@@ -19,6 +19,8 @@ mod ledger_tests;
 mod proof_tests;
 // #13006: proof v2 — the binding, the transport and the published vectors.
 mod proof_v2_tests;
+// #13006: `ta handoff verify` and its nonce store.
+mod verify_cmd_tests;
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;

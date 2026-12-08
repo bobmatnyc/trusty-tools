@@ -81,6 +81,12 @@ const USAGE: &str = concat!(
 /// `failed_and_unreadable_items_are_named_and_the_run_exits_3`,
 /// `an_invalid_rule_exits_2_with_a_message`.
 pub fn run_to_completion() -> Result<()> {
+    // #13006: `ta handoff verify` needs no runtime; its exit code and one
+    // stdout line are its whole answer, so nothing else may print first.
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if is_handoff_verify(&argv) {
+        std::process::exit(crate::handoff::verify_cmd::run_stdio());
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -111,6 +117,13 @@ pub fn run_to_completion() -> Result<()> {
         std::process::exit(i32::from(crate::plan::EXIT_REFUSED));
     }
     result
+}
+
+/// Whether `argv` is exactly `<bin> handoff verify` (#13006); any further
+/// word leaves it to `ta handoff`, so an instance named `verify` still works.
+/// Test: `cli::tests::only_bare_handoff_verify_is_the_verify_command`.
+fn is_handoff_verify(argv: &[std::ffi::OsString]) -> bool {
+    matches!(argv, [_, verb, sub] if verb == "handoff" && sub == "verify")
 }
 
 /// What the binary does for one argv.
@@ -559,6 +572,19 @@ mod tests {
 
     /// Why: each kept verb reaches its own handler.
     /// Test: itself.
+    #[test]
+    fn only_bare_handoff_verify_is_the_verify_command() {
+        let os = |words: &[&str]| -> Vec<std::ffi::OsString> {
+            words.iter().map(std::ffi::OsString::from).collect()
+        };
+        assert!(super::is_handoff_verify(&os(&["ta", "handoff", "verify"])));
+        assert!(!super::is_handoff_verify(&os(&[
+            "ta", "handoff", "verify", "--to", "tm", "x"
+        ])));
+        assert!(!super::is_handoff_verify(&os(&["ta", "handoff", "izzie"])));
+        assert!(!super::is_handoff_verify(&os(&["ta", "approve", "verify"])));
+    }
+
     #[test]
     fn verbs_route() {
         assert_eq!(classify(&argv(&[])), Command::Help);

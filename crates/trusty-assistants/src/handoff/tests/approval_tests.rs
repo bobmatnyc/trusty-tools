@@ -77,6 +77,31 @@ async fn approve_dispatches_the_proposal_once() {
 
 /// Why: the target decision — a `tm` proposal reaches tm on approve.
 /// Test: itself.
+/// Why: #13006 scope repair — the printable-ASCII key rule is the
+/// Architect verifier's; a tm key `validate_key` accepts (here with a space)
+/// is approved and dispatched as at 5b701e81e4. The Architect direction is
+/// `every_refusal_sends_nothing_and_records_nothing` (`bad key`).
+/// Test: itself.
+#[tokio::test]
+async fn a_key_with_a_space_is_approved_and_dispatched_for_tm() {
+    let (_root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    set_project(&home, Some(project.path()));
+    propose(&home, Target::Tm, Some("a b"), "triage it")
+        .await
+        .expect("propose");
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+    let report = run(&home, &tm, &tc, "a b").await.expect("approve");
+    assert_eq!(report.key, "a b");
+    assert_eq!(
+        tm.seen(),
+        vec![Seen::New {
+            repo: project.path().to_path_buf(),
+            task: "triage it".into(),
+        }]
+    );
+}
+
 #[tokio::test]
 async fn a_tm_proposal_dispatches_to_tm_on_approve() {
     let (_root, home) = home();

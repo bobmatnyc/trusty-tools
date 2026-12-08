@@ -439,9 +439,10 @@ fn a_lifetime_other_than_120_is_rejected() {
     }
 }
 
-/// Why: #13006 — a proof names only a key of 1 to 128 bytes of printable
-/// ASCII without space; any other key is never sealed, and the gate refuses
-/// it before it asks the owner.
+/// Why: #13006 — an Architect proof names only a key of 1 to 128 bytes of
+/// printable ASCII without space; any other key is never sealed for the
+/// Architect, and the gate refuses it before it asks the owner. The rule is
+/// the Architect's only (tm and tc: `a_key_with_a_space_is_approved_and_dispatched_for_tm`).
 /// Test: itself.
 #[test]
 fn a_key_outside_printable_ascii_is_never_sealed() {
@@ -454,7 +455,8 @@ fn a_key_outside_printable_ascii_is_never_sealed() {
         "k\u{2028}",
         long.as_str(),
     ] {
-        let binding = other("tc", BODY);
+        // #13006: the key rule binds the Architect only.
+        let binding = arch(MESSAGE);
         let nonce = Nonce::from_bytes([9; 32]);
         let claims = Claims {
             sub: "owner",
@@ -485,7 +487,8 @@ fn a_key_outside_printable_ascii_is_never_sealed() {
         iat: NOW,
         nonce: &nonce,
     };
-    seal(&key(), claims, other("tc", BODY)).expect("128 bytes of `~` is a key");
+    let text = format!("key: {edge}\nrequest:\n{BODY}");
+    seal(&key(), claims, arch(&text)).expect("128 bytes of `~` is a key");
 }
 
 /// Why: #13006 — the receiver reads the key from the first `key: ` line,

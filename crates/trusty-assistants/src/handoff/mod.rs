@@ -35,8 +35,12 @@ pub mod approvals;
 pub mod architect;
 pub mod clients;
 pub mod ledger;
+// #13006: the nonces `ta handoff verify` has accepted.
+pub mod nonce_store;
 // #13004: the sealed approval proof, platform-neutral.
 pub mod proof;
+// #13006: `ta handoff verify`, the Architect's proof check.
+pub mod verify_cmd;
 
 #[cfg(test)]
 mod tests;

@@ -80,6 +80,22 @@ impl KeySource for KeychainKeys {
     }
 }
 
+impl KeychainKeys {
+    /// The stored key, read without a dialog and never created (#13006).
+    ///
+    /// Why: `ta handoff verify` runs unattended for the Architect; it must
+    /// not wait for a person, and a missing key means nothing was sealed.
+    /// What: turns Keychain user interaction off for this process, then reads
+    /// the item. No item is `Ok(None)`; a read that would need a dialog fails
+    /// as `GateError::Key`. Off macOS it is always `GateError::Key`.
+    /// Test: the command's key seam,
+    /// `super::tests::verify_cmd_tests::a_missing_key_is_key_unavailable_and_creates_nothing`;
+    /// the live read is a macOS manual check (#13006).
+    pub fn read_without_prompt(&self) -> Result<Option<ProofKey>, GateError> {
+        keychain::get_without_prompt()
+    }
+}
+
 // #13004: named seam types (clippy::type_complexity at the test fakes).
 /// The approver's account name, or why it is unknown ([`process_owner`]).
 pub type OwnerLookup = dyn Fn() -> Result<String, String> + Sync;
@@ -378,6 +394,26 @@ mod keychain {
             .set_secret(bytes)
             .map_err(|e| GateError::Key(e.to_string()))
     }
+
+    // #13006: Security.framework is already linked through keyring's
+    // apple-native backend; this declares the one call it does not expose.
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        fn SecKeychainSetUserInteractionAllowed(state: u8) -> i32;
+    }
+
+    /// [`get`] with Keychain user interaction off for this process, so a
+    /// read that needs a dialog fails (`errSecInteractionNotAllowed`).
+    pub(super) fn get_without_prompt() -> Result<Option<ProofKey>, GateError> {
+        // SAFETY: takes one `Boolean` by value and touches no caller memory.
+        let rc = unsafe { SecKeychainSetUserInteractionAllowed(0) };
+        if rc != 0 {
+            return Err(GateError::Key(format!(
+                "Keychain interaction could not be turned off (OSStatus {rc})"
+            )));
+        }
+        get()
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -392,5 +428,9 @@ mod keychain {
 
     pub(super) fn set(_: &[u8]) -> Result<(), GateError> {
         Err(GateError::Key(NONE.into()))
+    }
+
+    pub(super) fn get_without_prompt() -> Result<Option<ProofKey>, GateError> {
+        get()
     }
 }
