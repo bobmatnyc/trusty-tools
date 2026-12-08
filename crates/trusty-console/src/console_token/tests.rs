@@ -59,8 +59,20 @@ fn gate() -> Arc<TokenGate> {
     Arc::new(TokenGate::new(load_token()))
 }
 
-fn console() -> Router {
-    crate::server::build_router(crate::server::AppState::new(Vec::new()))
+/// The console router with every MCP handle held `Degraded`, so no route can
+/// spawn a service binary from `PATH` or reach the host's live daemon.
+// #12637: `AppState::new` registers a `trusty-mpm serve --stdio` handle, and
+// `/api/console/sessions*` spawned it against the live daemon, so a pair of
+// calls answered 502 then 503 (backoff) depending on the host.
+async fn console() -> Router {
+    let state = crate::server::AppState::new(Vec::new());
+    for handle in state.mcp_handles().values() {
+        // A day-long window: the handle never self-heals into a spawn mid-test.
+        handle
+            .prime_degraded_with_backoff_for_test(Duration::from_secs(24 * 60 * 60))
+            .await;
+    }
+    crate::server::build_router(state)
 }
 
 fn request(method: &str, path: &str) -> axum::http::request::Builder {
@@ -112,7 +124,7 @@ async fn login(router: &Router) -> (String, String) {
 /// refused on every route. Before the fix the console served all of them.
 #[tokio::test]
 async fn unauthenticated_request_is_401_with_token_file_set_11074() {
-    let router = guard(console(), Some(gate()));
+    let router = guard(console().await, Some(gate()));
     for &(method, path) in PROBES {
         let resp = send(
             &router,
@@ -126,7 +138,7 @@ async fn unauthenticated_request_is_401_with_token_file_set_11074() {
 
 #[tokio::test]
 async fn right_bearer_is_served_on_every_probe_11074() {
-    let router = guard(console(), Some(gate()));
+    let router = guard(console().await, Some(gate()));
     for &(method, path) in PROBES {
         for scheme in ["Bearer", "bearer"] {
             let resp = send(
@@ -156,7 +168,7 @@ async fn right_bearer_is_served_on_every_probe_11074() {
 /// identically, so the response does not say which check failed.
 #[tokio::test]
 async fn missing_and_wrong_token_get_the_same_401_11074() {
-    let router = guard(console(), Some(gate()));
+    let router = guard(console().await, Some(gate()));
     let wrong = format!("Bearer {}", TOKEN.replace('f', "e"));
     let short = format!("Bearer {}", &TOKEN[..TOKEN.len() - 1]);
     let basic = format!("Basic {TOKEN}");
@@ -186,7 +198,7 @@ async fn missing_and_wrong_token_get_the_same_401_11074() {
 
 #[tokio::test]
 async fn browser_navigation_redirects_to_login_11074() {
-    let router = guard(console(), Some(gate()));
+    let router = guard(console().await, Some(gate()));
     for path in ["/", "/ui/", "/tools/search/"] {
         let resp = send(
             &router,
@@ -203,7 +215,7 @@ async fn browser_navigation_redirects_to_login_11074() {
 
 #[tokio::test]
 async fn login_form_is_served_unauthenticated_11074() {
-    let router = guard(console(), Some(gate()));
+    let router = guard(console().await, Some(gate()));
     let resp = send(
         &router,
         request("GET", LOGIN_PATH).body(Body::empty()).expect("req"),
@@ -222,7 +234,7 @@ async fn login_form_is_served_unauthenticated_11074() {
 /// cookie then opens the console.
 #[tokio::test]
 async fn login_cookie_opens_the_console_and_holds_no_token_11074() {
-    let router = guard(console(), Some(gate()));
+    let router = guard(console().await, Some(gate()));
     let (cookie, id) = login(&router).await;
     let attrs: Vec<&str> = cookie.split(';').map(str::trim).collect();
     for want in [
@@ -253,7 +265,7 @@ async fn login_cookie_opens_the_console_and_holds_no_token_11074() {
 
 #[tokio::test]
 async fn wrong_login_sets_no_cookie_11074() {
-    let router = guard(console(), Some(gate()));
+    let router = guard(console().await, Some(gate()));
     for body in ["token=not-the-token", "token=", ""] {
         let resp = send(
             &router,
@@ -271,7 +283,7 @@ async fn wrong_login_sets_no_cookie_11074() {
 /// A body the form extractor rejects is a refusal, never an extractor error.
 #[tokio::test]
 async fn malformed_login_sets_no_cookie_11074() {
-    let router = guard(console(), Some(gate()));
+    let router = guard(console().await, Some(gate()));
     let resp = send(
         &router,
         request("POST", LOGIN_PATH)
@@ -287,7 +299,7 @@ async fn malformed_login_sets_no_cookie_11074() {
 #[tokio::test]
 async fn expired_session_is_refused_11074() {
     let gate = Arc::new(TokenGate::with_session_ttl(load_token(), Duration::ZERO));
-    let router = guard(console(), Some(Arc::clone(&gate)));
+    let router = guard(console().await, Some(Arc::clone(&gate)));
     let (_, id) = login(&router).await;
     let resp = send(
         &router,
@@ -404,7 +416,7 @@ async fn token_and_session_id_never_reach_the_log_11074() {
 /// bytes, and `/login` is not mounted.
 #[tokio::test]
 async fn unset_token_leaves_the_router_unchanged_11074() {
-    let plain = console();
+    let plain = console().await;
     let guarded = guard(plain.clone(), None);
     for &(method, path) in &[
         ("GET", "/no-such-route"),
@@ -424,6 +436,10 @@ async fn unset_token_leaves_the_router_unchanged_11074() {
         .await;
         assert_eq!(a.status(), b.status(), "{method} {path}");
         assert_eq!(a.headers(), b.headers(), "{method} {path}");
+        if path == "/api/console/sessions" {
+            // #12637: the held-Degraded handle answers, never a live daemon.
+            assert_eq!(a.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        }
         assert_eq!(body_bytes(a).await, body_bytes(b).await, "{method} {path}");
     }
     let resp = send(
@@ -439,7 +455,7 @@ async fn unset_token_leaves_the_router_unchanged_11074() {
 async fn loopback_listener_checks_host_then_token_11074() {
     let listen: SocketAddr = "127.0.0.1:7788".parse().expect("addr");
     let router = guard_loopback(
-        guard(console(), Some(gate())),
+        guard(console().await, Some(gate())),
         listen,
         OwnMagicDns::default(),
     );
@@ -526,7 +542,7 @@ async fn tailnet_listener_checks_peer_then_token_11074() {
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         tokio::spawn(serve_tailnet(
             listener,
-            guard(console(), Some(gate())),
+            guard(console().await, Some(gate())),
             peer_gate,
             async move {
                 let _ = stopped.await;

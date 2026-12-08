@@ -411,10 +411,18 @@ impl Core {
     }
 
     /// Before an op: the worker and the pairing behind the grant must still stand.
+    ///
+    /// Test: `a_held_session_hears_grant_ended_after_a_new_browser_incarnation`
+    /// in `tests/broker_grants.rs`.
     pub fn check_live(&self, inner: &mut Inner, ident: &str) -> Result<(), Fault> {
         let Some(grant) = inner.grant(ident).cloned() else {
             return Ok(());
         };
+        // #12761: an ended grant keeps the old worker's generation, so the check below
+        // answered BrowserDisconnected forever; `dispatch` answers GrantEnded with its reason.
+        if !grant.active {
+            return Ok(());
+        }
         let route = pairing::profile_row(&inner.db, &grant.route.profile)?;
         let peer = inner.peer(&grant.route.profile);
         if peer

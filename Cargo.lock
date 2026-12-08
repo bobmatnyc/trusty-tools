@@ -11585,7 +11585,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-browser"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -11991,7 +11991,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-installer"
-version = "0.17.7"
+version = "0.17.8"
 dependencies = [
  "anyhow",
  "async-trait",
