@@ -139,7 +139,8 @@ impl Drop for Held<'_> {
 /// otherwise a busy claim owned by `session` is pushed, so `select` answers
 /// `TabClaimed` until the returned [`Held`] drops.
 /// Test: `close_orphans_never_closes_a_tab_another_session_leases`,
-/// `close_orphans_closes_only_listed_orphans`.
+/// `close_orphans_closes_only_listed_orphans`,
+/// `close_orphans_refuses_a_lease_while_the_close_is_in_flight`.
 fn hold<'a>(
     core: &'a Core,
     session: &Session,
@@ -168,7 +169,8 @@ fn hold<'a>(
 
 /// `Ok` only for a worker reply that confirms the close; else the skip reason.
 ///
-/// Test: `close_orphans_keeps_an_orphan_the_worker_refused`.
+/// Test: `close_orphans_keeps_an_orphan_the_worker_refused`,
+/// `close_orphans_treats_closed_false_as_not_closed`.
 fn confirmed(sent: Result<Json, Refusal>) -> Result<(), String> {
     let raw = sent.map_err(|r| r.code)?;
     match pages::shaped(&raw, pages::CLOSED) {

@@ -1349,6 +1349,64 @@ async fn close_orphans_leaves_no_claim_behind() {
     broker.close().await;
 }
 
+/// #12977: while the close of an orphan is in flight (its reply held back),
+/// another session's `select` of that tab is answered `TabClaimed` and sends
+/// the worker nothing; once the reply arrives the call reports the tab closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_orphans_refuses_a_lease_while_the_close_is_in_flight() {
+    let dir = state_dir();
+    let (broker, mut b, mut worker) = two_orphans(dir.path()).await;
+    let mut c = attach(dir.path()).await;
+    send_json(
+        &mut b,
+        r#"{"op":"close_orphans","request_id":"x1","tabs":[12]}"#,
+    )
+    .await;
+    // The close reached the worker; its reply is held until `confirm_close`.
+    let held = close_cmd(&mut worker, 12).await;
+    send_json(&mut c, r#"{"op":"select","tab":12}"#).await;
+    // The select is answered before the worker is checked, so the check is not a race.
+    let reply = recv_json(&mut c).await;
+    worker_quiet(&mut worker, "the select reached the worker mid-close").await;
+    assert_eq!(
+        reply.get("error"),
+        Some(&Json::from("TabClaimed")),
+        "{}",
+        wire(&reply)
+    );
+    confirm_close(&mut worker, &held).await;
+    assert_eq!(
+        wire(&recv_json(&mut b).await),
+        r#"{"ok":true,"closed":[12],"skipped":[]}"#
+    );
+    broker.close().await;
+}
+
+/// #12977: a close answered `{"closed":false}` is skipped `BrowserRefused`,
+/// not reported closed, and the tab stays orphaned.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_orphans_treats_closed_false_as_not_closed() {
+    let dir = state_dir();
+    let (broker, mut b, mut worker) = two_orphans(dir.path()).await;
+    send_json(
+        &mut b,
+        r#"{"op":"close_orphans","request_id":"x1","tabs":[12]}"#,
+    )
+    .await;
+    let cmd = answer(&mut worker, r#"{"closed":false}"#).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_close_tab")));
+    assert_eq!(cmd.get("tab"), Some(&Json::Int(12)), "{}", wire(&cmd));
+    assert_eq!(
+        wire(&recv_json(&mut b).await),
+        r#"{"ok":true,"closed":[],"skipped":[{"tab":12,"reason":"BrowserRefused"}]}"#
+    );
+    assert_eq!(
+        list_tabs(&mut b, &mut worker, &[TAB7, TAB12]).await,
+        tabs_reply(&[TAB7, &orphaned(TAB12)])
+    );
+    broker.close().await;
+}
+
 /// #12639: a tab opened without access names the reload and Connect, never a bare `access: false`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_opened_tab_without_access_names_the_remedy() {
