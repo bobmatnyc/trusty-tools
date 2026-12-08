@@ -156,6 +156,10 @@ def steps_list():
     d(["add", "T", "--title", "No done when", "--goal", "fx-G01"], S + 820)
     d(["add", "T", "--title", "Relay the answer", "--goal", "fx-G01", "--done-when", "z"], S + 830)
     d(["add", "D", "--title", "x", "--goal", "nope"], S + 840)
+    # #12294: the freeze's measured refusals: `_lim` ends with ` (got N)`; `_check_opts` names the count and label length.
+    d(["act", "--who", "w" * 61, "--what", "x"], S + 841)
+    d(["add", "D", "--title", "Five options", "--goal", "fx-G01", "--opts", "a,b,c,d,e"], S + 842)
+    d(["add", "D", "--title", "Long option label", "--goal", "fx-G01", "--opts", "y" * 161 + "*,n"], S + 843)
     d(["close", "fx-T04", "--outcome", ""], S + 850)
     d(["session", "set", "--wait", "bad:thing"], S + 860)
     d(["session", "set", "--owe", "x=latest@r"], S + 870)

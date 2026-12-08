@@ -164,18 +164,34 @@ fn check_goal(st: &Json, goal: Option<&Json>) -> IlResult<()> {
     Ok(())
 }
 
+/// `OPT_LABEL_MAX`: the longest option label, in characters.
+const OPT_LABEL_MAX: usize = 160;
+
+/// Why: a D or A item's options reach the owner as buttons; too many or too long ones are refused.
+/// What: `_check_opts`: more than 4 options refuses `opts: N options > 4 allowed`,
+/// then the first label over [`OPT_LABEL_MAX`] refuses
+/// `opts: label '<first 30 chars>' is N chars > 160 allowed`.
+/// Test: `golden_steps_match_python_byte_for_byte`.
 fn check_opts(opts: Option<&Json>) -> IlResult<Json> {
     let opts = opts
         .filter(|j| j.truthy())
         .cloned()
         .unwrap_or_else(|| Json::Arr(Vec::new()));
-    let long = opts
-        .as_arr()
-        .unwrap_or(&[])
-        .iter()
-        .any(|o| o.s("l").chars().count() > 160);
-    if opts.as_arr().map_or(0, <[Json]>::len) > 4 || long {
-        return invalid("opts: at most 4 options, each label <= 160 chars");
+    let list = opts.as_arr().unwrap_or(&[]);
+    // #12294: freeze 2b2096bf06 names the measured count and label length, as datg-freeze.py `_check_opts` does.
+    if list.len() > 4 {
+        return invalid(format!("opts: {} options > 4 allowed", list.len()));
+    }
+    for o in list {
+        let l = o.s("l");
+        let n = l.chars().count();
+        if n > OPT_LABEL_MAX {
+            let head: String = l.chars().take(30).collect();
+            return invalid(format!(
+                "opts: label {} is {n} chars > {OPT_LABEL_MAX} allowed",
+                py_repr(&head)
+            ));
+        }
     }
     Ok(opts)
 }

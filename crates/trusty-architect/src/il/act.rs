@@ -201,7 +201,7 @@ mod tests {
         let bad = obj([("who", "me".into())]);
         assert_eq!(
             act_record(&bad, 0, "").unwrap_err().to_string(),
-            "act what must be one line, <= 400 chars, non-empty"
+            "act what must be one line, <= 400 chars, non-empty (got 0)"
         );
         // #12294: an over-long `what` is fitted (hard cut, no space to cut at), never refused; `who` still refuses.
         let long = obj([("who", "m".into()), ("what", "x".repeat(401).into())]);

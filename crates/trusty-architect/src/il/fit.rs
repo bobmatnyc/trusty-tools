@@ -161,7 +161,7 @@ mod tests {
         let e = lim_fit(Some(&Json::from("abcdef")), "answer", 5, false, true);
         assert_eq!(
             e.expect_err("refused").to_string(),
-            "answer must be <= 5 chars"
+            "answer must be <= 5 chars (got 6)"
         );
         assert!(title_fit(Some(&Json::from("x".repeat(121)))).is_err());
         set_fit(was);
