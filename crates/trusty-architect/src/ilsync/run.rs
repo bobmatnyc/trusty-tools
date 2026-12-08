@@ -63,6 +63,8 @@ pub struct Cx<'a> {
     pub mirror_log: PathBuf,
     /// `<checkout>/inbox/sweep-needs-proposal.json`.
     pub needs_path: PathBuf,
+    /// `<checkout>/local/il-schedule.json`, the PM sweep's session names (#12294).
+    pub il_schedule: PathBuf,
     /// The environment lookup (temp dir, tm sessions, ledger resolution).
     pub env: &'a dyn Fn(&str) -> Option<String>,
     /// How long a real run waits for the lock.

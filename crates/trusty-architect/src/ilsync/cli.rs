@@ -162,6 +162,7 @@ pub fn run(args: &[String], d: &Deps<'_>) -> Outcome {
                 Into::into,
             ),
         needs_path: root.join("inbox/sweep-needs-proposal.json"),
+        il_schedule: root.join("local/il-schedule.json"),
         env: d.env,
         lock_wait: d.lock_wait,
         prefix: d.prefix,
