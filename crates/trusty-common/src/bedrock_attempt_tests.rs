@@ -201,7 +201,10 @@ fn dialling_tests_reach_loopback_with_a_dead_proxy_exported() {
         .iter()
         .filter_map(|&(built, name)| built.then_some(name))
         .collect();
-    assert!(!names.is_empty(), "no dialling test is compiled in this build");
+    assert!(
+        !names.is_empty(),
+        "no dialling test is compiled in this build"
+    );
     let dead = std::net::TcpListener::bind("127.0.0.1:0").expect("bind to free a port");
     let proxy = format!("http://{}", dead.local_addr().expect("dead addr"));
     drop(dead);
@@ -212,7 +215,12 @@ fn dialling_tests_reach_loopback_with_a_dead_proxy_exported() {
     for var in PROXY_VARS {
         child.env(var, &proxy);
     }
-    for var in ["NO_PROXY", "no_proxy", "REQUEST_METHOD", "RUST_TEST_NOCAPTURE"] {
+    for var in [
+        "NO_PROXY",
+        "no_proxy",
+        "REQUEST_METHOD",
+        "RUST_TEST_NOCAPTURE",
+    ] {
         child.env_remove(var);
     }
     let out = child.output().expect("run the dialling tests in a child");
@@ -229,5 +237,9 @@ fn dialling_tests_reach_loopback_with_a_dead_proxy_exported() {
         "with {proxy} exported, these never reached their loopback endpoint: {failed:?}\n\
          {stdout}\n{stderr}"
     );
-    assert!(out.status.success(), "child exit {:?}\n{stdout}\n{stderr}", out.status);
+    assert!(
+        out.status.success(),
+        "child exit {:?}\n{stdout}\n{stderr}",
+        out.status
+    );
 }
