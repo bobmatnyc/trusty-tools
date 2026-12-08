@@ -29,20 +29,14 @@
 #
 # No secrets are used. GITHUB_TOKEN is not passed into the install step, so
 #   install.sh uses the unauthenticated release API (60/hr per runner IP).
+#
+# TRIGGER: workflow_dispatch only, until a trusty-installer release carrying
+#   the #12875 fix is green under a manual dispatch. A follow-up then adds
+#   pull_request and push-to-main triggers on paths install.sh,
+#   crates/trusty-installer/** and this file. Architect ruling 2026-12-08.
 name: Install smoke (Linux)
 
 on:
-  pull_request:
-    paths:
-      - install.sh
-      - crates/trusty-installer/**
-      - .github/workflows/install-smoke-linux.yml
-  push:
-    branches: [main]
-    paths:
-      - install.sh
-      - crates/trusty-installer/**
-      - .github/workflows/install-smoke-linux.yml
   workflow_dispatch:
 
 permissions:
