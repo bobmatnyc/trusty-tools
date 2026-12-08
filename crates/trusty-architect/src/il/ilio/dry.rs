@@ -39,8 +39,9 @@ use crate::il::store::Paths;
 /// `ilio_stop_first_reject_is_check_all_at_the_freeze`.
 ///
 /// # Errors
-/// None from planning (it is reported as a line); the signature keeps `IlResult`
-/// for the I/O of the commit dry run's directory copy.
+/// A planning error that is not a datg refusal (`Invalid` is reported as an
+/// `APPLY il:` line). The commit dry run returns no error: a failed directory
+/// copy, lock or schema check there is dropped and left to the real write.
 pub fn check_all(
     text: &str,
     st: &Json,
@@ -204,6 +205,43 @@ fn copy_ledger(src: &Path, dst: &Path) -> IlResult<()> {
 #[cfg(test)]
 mod tests {
     use super::problem;
+    use crate::FakeClock;
+    use crate::il::ilio::apply::plan;
+    use crate::il::json::Json;
+    use crate::il::ops::{Ctx, apply_op};
+
+    /// Why: `plan_block` sends `int(pct)` to datg's pulse: a non-ASCII digit passes and
+    /// stores its value, and over 100 is None (check_all's PCT line reports it).
+    /// What: the planned pulse op for `pct: ٥٠` carries `"50"` and stores 50, as the freeze
+    /// `ilio.py apply` stores 50 on `base_datg`; `pct: 101` carries null.
+    /// Test: this test.
+    #[test]
+    fn plan_sends_int_pct_and_null_over_100() {
+        let st = Json::parse(
+            r#"{"code":"fx","v":1,"next":{"G":"02","D":"01","A":"01","T":"02"},"goals":[{"id":"fx-G01","rank":1,"title":"g","finish":"","status":"active","maps":""}],"items":[],"tasks":[{"id":"fx-T01","goal":"fx-G01","title":"t","status":"running","to":"","outcome":"","pct":40}],"session":{}}"#,
+        )
+        .expect("state");
+        let pulse = |pct: &str| {
+            let text = format!("```il\ntask: fx-T01\ndone: x\npct: {pct}\nnext: y\n```\n");
+            let p = plan(&text, &st, "tm-architect", 0, true).expect("plan");
+            p.ops
+                .into_iter()
+                .find(|o| o.s("op") == "pulse" && o.get("pct").is_some())
+                .expect("pulse op")
+        };
+        let op = pulse("\u{665}\u{660}");
+        assert_eq!(op.get("pct"), Some(&Json::from("50")));
+        let clock = FakeClock::new(0.0);
+        let mut ctx = Ctx {
+            clock: &clock,
+            env_session: String::new(),
+            warnings: Vec::new(),
+        };
+        let mut sim = st.clone();
+        apply_op(&mut sim, &op, &mut ctx).expect("pulse applies");
+        assert_eq!(sim.arr("tasks")[0].i("pct"), Some(50));
+        assert_eq!(pulse("101").get("pct"), Some(&Json::Null));
+    }
 
     /// `_problem` on the datg messages the dry run meets (`LIM_MSG`, `SES_MSG`), from the
     /// freeze `ilio.py`. The session form has no recorded case: the port's session cap

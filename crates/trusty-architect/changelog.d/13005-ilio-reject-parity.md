@@ -4,3 +4,4 @@ Fixed
 - `ilio check` and `ilio apply` append one `reject` row per reject line to `$ILIO_DIR/metrics.jsonl`.
 - The IL Stop hook blocks on the first `check_all` line, so a planning or dry-run problem rejects the turn as the Python hook does.
 - `datg add` and a `new:` D or A line refuse an option label holding `;` and a single option, with the freeze's `opts:` messages.
+- The ledger session record cap is 8192 bytes, the freeze value (D9v), up from 2048; the IL dry run and the Stop hook no longer refuse a session record of 2049-8192 bytes.
