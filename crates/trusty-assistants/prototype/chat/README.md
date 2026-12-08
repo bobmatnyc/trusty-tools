@@ -119,6 +119,12 @@ Four actions sit inside the same chat screen:
   adds an "Interrupted" note (also after a reload), `done` shows the reply
   with no error. While the route answers `cancelling`, the page reads the
   thread each second, for at most 240 s.
+- **Reload mid-turn (#12985).** A thread read that holds a turn still
+  `open` shows it running (Send disabled, Stop shown), never as a blank
+  reply. The page opens the turn's stream: a turn the server never streamed
+  streams now; one it already streamed (`410`) is read from its thread each
+  second until it is saved, then shown as saved, with no second reload. In
+  mock mode a reload closes the stream, which saves the turn `interrupted`.
 
 **All custom prototype code will be ported to Tauri and Rust.** This Python
 is for testing the screen only. It is not a product listener, it is not part
@@ -1034,5 +1040,6 @@ the files are written only. No route serves it.
 - `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_pending_action.py`, `test_pending_action_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_requests.py`, `test_request_form.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
 - `test_stop_browser.py`: the Stop control in headless Chrome (live and mock), plus a Stop that reaches a finished turn (Node).
+- `test_turn_recovery_browser.py`: a reload while a live turn runs, and a reload over a turn never streamed, in headless Chrome.
 - `test_assistant_bar.py`: the assistant bar, tab switch, looks and full-width column (Node; Chrome parts skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.

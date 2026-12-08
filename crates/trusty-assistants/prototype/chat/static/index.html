@@ -1080,6 +1080,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const v = view(aid);
     addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || []); // #12453: no row under it
     if (turn.state === "unanswered") return; // #12616: a branch cut at the owner's message has no reply yet
+    if (turn.state === "open") { resumeTurn(aid, tid, turn); return; } // #12985: still running, never a blank reply
     // #12615: the saved work and files; a turn saved before them shows its whole reply as the result.
     const a = foldTurn(addEvent(v.thread, "assistant", v.info ? v.info.name : aid, "", turn.at));
     addWork(a, turn);
@@ -1093,6 +1094,15 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (turn.viz && drawViz(a.ev, turn.viz) && typeof turn.viz.text === "string") renderReply(a.bubble, turn.viz.text);
     if (turn.reply) { addCopyButton(aid, a.ev, a.bubble); addClipButton(aid, a.ev, a.bubble, turn.turn_id); }
     addBranchButton(aid, tid, a.ev, turn.turn_id, "reply"); // #12616: every assistant turn, failed ones too
+  }
+  // #12985: a turn still open when its thread is shown (a reload mid-turn). A turn this page streams keeps
+  // its live entry; any other is streamed if the server never streamed it, else followed through its saved state.
+  function resumeTurn(aid, tid, turn) {
+    const v = view(aid), held = v.running.get(turn.turn_id);
+    if (held) { v.thread.append(held.ev); return; }
+    v.inflight += 1; refreshHeader(); renderSelector();
+    setActivity(aid, "working", "working · turn still running on the server");
+    streamTurn(aid, turn.turn_id, tid, Date.now(), true);
   }
   async function openThread(aid, tid) {
     showThreads(false);
@@ -1669,7 +1679,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     streamTurn(aid, turnId, turnThread, started);
   }
   // #12453: the one stream path for an owner turn, typed or a request's answer; the caller counted it in flight.
-  function streamTurn(aid, turnId, turnThread, started) {
+  // #12985: `resume` is a turn found open on a thread read; a stream the server refuses (410: streamed before
+  // the reload) or drops is followed through its saved state instead of being called failed.
+  function streamTurn(aid, turnId, turnThread, started, resume) {
     const v = view(aid);
     turnOwner.set(turnId, aid);
     // Every write below resolves the thread through turnOwner, so a reply that arrives
@@ -1751,6 +1763,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       finish("turn " + turnId + " complete");
     });
     es.onerror = () => {
+      if (resume && !failed) { es.close(); follow(); return; } // #12985
       addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId, "reply"); // #12616
       const answer = answerTurns.get(turnId);
       if (answer && !failed) { // #12453: an opened stream's ask is live, so it is never cancelled; its saved state is read
@@ -1833,6 +1846,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     // #12984: done shows the stored reply as a finished one, failed its error, interrupted its stored text and a note.
     function settleSaved(x) {
       if (settled) return;
+      addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId, "reply"); // #12616: as the done event does
       if (!turnView.steps.children.length) addWork(turnView, x);
       renderReply(bubble, savedText(x));
       if (x.state === "failed") {

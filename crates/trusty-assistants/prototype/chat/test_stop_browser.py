@@ -66,10 +66,10 @@ const snap = () => {
     failures: thread().querySelectorAll(".failure, .ev.fail").length };
 };
 const ready = () => until("the page to load", () => $("send") && !$("send").disabled && thread());
-async function reload() {
+async function reload(wait = ready) {
   const f = document.getElementById("f");
   await new Promise((r) => { f.addEventListener("load", r, { once: true }); W().location.reload(); });
-  await ready();
+  await wait();
 }
 async function sendText(s) { $("text").value = s; $("send").click(); }
 const out = {};
