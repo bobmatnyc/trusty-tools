@@ -10,9 +10,13 @@ Security
   HMAC-SHA256 under the login Keychain item `trusty-assistants.architect-proxy`
   / `request-hmac-v1`, made on first use. The proof is written on the
   approval's `decided` line in `approvals.jsonl`.
-- The shown line escapes control characters, Unicode bidirectional controls
-  and zero-width characters (`\u{1b}`, `\r`), so a request cannot redraw the
-  terminal or the dialog. It shows at most 120 characters and ends
+- The shown line escapes control characters, Unicode bidirectional controls,
+  zero-width characters and every other character that renders as nothing
+  (Unicode Default_Ignorable_Code_Point, such as tag characters, variation
+  selectors and Hangul fillers, plus U+FFF9 to U+FFFB), as `\u{1b}`, `\r` or
+  `\u{e0041}`. A request cannot redraw the terminal or the dialog, or hide
+  text behind characters the owner cannot see; a first line made only of
+  such characters shows as its escapes. It shows at most 120 characters and ends
   `[NOT ALL SHOWN: ...]` with a count when the request has more characters or
   more lines. The proof still covers the full, unmodified request.
 - The proof's `sub` is the account of the process's user id, read from the

@@ -9,7 +9,8 @@
 //! [`Authenticator`], then reads the key, draws a nonce and seals a
 //! [`ApprovalProof`]. Each step's failure is a [`GateError`] and nothing is
 //! sealed. Presence, owner, key, nonce, environment and clock are all seams,
-//! so no test prompts, reads the account database or touches the Keychain.
+//! and [`account_name`] takes its passwd lookup as a seam, so no test
+//! prompts, reads the account database or touches the Keychain.
 //! [`KeychainKeys`] reads (making on first use) the login Keychain item
 //! [`KEYCHAIN_SERVICE`] / [`KEYCHAIN_ACCOUNT`]; off macOS it refuses.
 //! Test: `super::tests::proof_tests` — the gate tests.
@@ -79,16 +80,23 @@ impl KeySource for KeychainKeys {
     }
 }
 
+// #13004: named seam types (clippy::type_complexity at the test fakes).
+/// The approver's account name, or why it is unknown ([`process_owner`]).
+pub type OwnerLookup = dyn Fn() -> Result<String, String> + Sync;
+
+/// Reads one environment variable.
+pub type EnvLookup = dyn Fn(&str) -> Option<OsString> + Sync;
+
 /// The presence check, owner, key, nonce, environment and clock one
 /// approval uses.
 pub struct PresenceGate<'a> {
     pub presence: &'a (dyn Authenticator + Sync),
     /// The approver's account name, or why it is unknown ([`process_owner`]).
-    pub owner: &'a (dyn Fn() -> Result<String, String> + Sync),
+    pub owner: &'a OwnerLookup,
     pub keys: &'a (dyn KeySource + Sync),
     pub nonces: &'a (dyn NonceSource + Sync),
     /// Reads one environment variable (`SSH_*`).
-    pub env: &'a (dyn Fn(&str) -> Option<OsString> + Sync),
+    pub env: &'a EnvLookup,
     /// Unix seconds now.
     pub clock: &'a (dyn Fn() -> i64 + Sync),
     /// Shows one line to the owner before the prompt.
@@ -156,8 +164,13 @@ impl PresenceGate<'_> {
 /// cut on a character boundary at `SHOWN_LINE_CHARS`. When the line was
 /// cut, or other non-blank lines follow, a `[NOT ALL SHOWN: ...]` suffix
 /// counts the characters and lines left out. A blank request shows
-/// `(the request is blank)`. The key is escaped the same way.
+/// `(the request is blank)`. The key is escaped the same way. A line made
+/// only of characters that render as nothing still counts as the first line
+/// with content: it shows as its escapes, and later lines are counted.
 /// Test: `super::tests::proof_tests::the_prompt_escapes_every_control_and_bidi_character`,
+/// `super::tests::proof_tests::the_prompt_escapes_every_default_ignorable_class`,
+/// `super::tests::proof_tests::hidden_tag_characters_never_show_as_the_visible_text_alone`,
+/// `super::tests::proof_tests::an_invisible_first_line_shows_as_escapes_and_counts_the_rest`,
 /// `super::tests::proof_tests::a_blank_first_line_shows_the_first_line_with_content`,
 /// `super::tests::proof_tests::a_long_or_multi_line_request_says_what_is_not_shown`.
 pub fn prompt_text(key: &str, request: &str) -> String {
@@ -205,18 +218,40 @@ fn visible(c: char) -> String {
     }
 }
 
-/// C0 and C1 controls and DEL, the Unicode bidirectional controls, the line
-/// and paragraph separators, and the zero-width characters.
+/// C0 and C1 controls and DEL, the line and paragraph separators, the
+/// interlinear annotation controls, and every [`is_default_ignorable`]
+/// character (bidirectional controls, zero-width characters, tags and the
+/// rest that render as nothing).
 fn needs_escape(c: char) -> bool {
+    // #13004: anything that renders as nothing would hide text from the owner.
     c.is_control()
-        || matches!(
-            c,
-            '\u{061C}'
-                | '\u{200B}'..='\u{200F}'
-                | '\u{2028}'..='\u{202E}'
-                | '\u{2060}'..='\u{2069}'
-                | '\u{FEFF}'
-        )
+        || matches!(c, '\u{2028}'..='\u{2029}' | '\u{FFF9}'..='\u{FFFB}')
+        || is_default_ignorable(c)
+}
+
+/// The Unicode property Default_Ignorable_Code_Point.
+fn is_default_ignorable(c: char) -> bool {
+    // Unicode 15.1 DerivedCoreProperties.txt, Default_Ignorable_Code_Point.
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFF8}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
+    )
 }
 
 /// `"s"` unless `n` is 1.
@@ -228,57 +263,85 @@ fn plural(n: usize) -> &'static str {
 ///
 /// Why: #13004 — `USER` is whatever the caller set, so a proof naming it
 /// names whoever the caller chose; the uid is what the kernel says runs `ta`.
-/// What: `geteuid`, then [`account_name`].
-/// Test: `super::tests::proof_tests::uid_0_resolves_to_root_and_an_unassigned_uid_fails`.
+/// What: `geteuid`, then [`account_name`] over the system's `getpwuid_r`.
+/// Test: `super::tests::proof_tests::account_name_fails_closed_on_every_lookup_failure`
+/// covers the lookup arms; no test calls the system lookup, so none depends
+/// on the host's account database (#13004).
 pub fn process_owner() -> Result<String, String> {
     // SAFETY: geteuid(2) takes no arguments, touches no memory and cannot fail.
     let uid = unsafe { libc::geteuid() };
-    account_name(uid)
+    account_name(uid, &system_passwd)
 }
 
-/// The passwd database's account name for `uid`.
+/// One passwd lookup's answer, owned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasswdAnswer {
+    /// The lookup returned this nonzero error code (`ERANGE`: buffer too small).
+    Code(i32),
+    /// The lookup succeeded and found no entry for the uid.
+    NoEntry,
+    /// The entry's account name bytes, without the NUL.
+    Name(Vec<u8>),
+}
+
+/// The account name for `uid`, from `lookup(uid, buffer_len)`.
 ///
-/// What: `getpwuid_r`, doubling the buffer on `ERANGE` up to
-/// `MAX_PASSWD_BUF`. An error code, no entry, or a name that is not UTF-8
-/// is an `Err` naming the uid.
-/// Test: `super::tests::proof_tests::uid_0_resolves_to_root_and_an_unassigned_uid_fails`.
-pub fn account_name(uid: libc::uid_t) -> Result<String, String> {
-    let mut buf: Vec<libc::c_char> = vec![0; 1024];
+/// Why: #13004 — every failure must name no owner, and each failure arm must
+/// be testable without the host's account database.
+/// What: asks with a 1024-byte buffer, doubling it on `ERANGE` up to
+/// `MAX_PASSWD_BUF`. Any other error code, `ERANGE` at the cap, no entry, or
+/// a name that is not UTF-8 is an `Err` naming the uid.
+/// Test: `super::tests::proof_tests::account_name_fails_closed_on_every_lookup_failure`.
+pub fn account_name(
+    uid: libc::uid_t,
+    lookup: &dyn Fn(libc::uid_t, usize) -> PasswdAnswer,
+) -> Result<String, String> {
+    let mut len = 1024;
     loop {
-        let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
-        let mut found: *mut libc::passwd = std::ptr::null_mut();
-        // SAFETY: `entry` is writable storage for one `passwd`, `buf` is
-        // `buf.len()` writable bytes, and `found` is a writable pointer slot;
-        // all three outlive the call.
-        let rc = unsafe {
-            libc::getpwuid_r(
-                uid,
-                entry.as_mut_ptr(),
-                buf.as_mut_ptr(),
-                buf.len(),
-                &mut found,
-            )
-        };
-        if rc == libc::ERANGE && buf.len() < MAX_PASSWD_BUF {
-            buf.resize(buf.len() * 2, 0);
-            continue;
+        match lookup(uid, len) {
+            PasswdAnswer::Code(libc::ERANGE) if len < MAX_PASSWD_BUF => len *= 2,
+            PasswdAnswer::Code(rc) => {
+                let why = std::io::Error::from_raw_os_error(rc);
+                return Err(format!("uid {uid}: {why}"));
+            }
+            PasswdAnswer::NoEntry => return Err(format!("uid {uid} has no account")),
+            PasswdAnswer::Name(bytes) => {
+                return String::from_utf8(bytes)
+                    .map_err(|_| format!("uid {uid}: the account name is not UTF-8"));
+            }
         }
-        if rc != 0 {
-            let why = std::io::Error::from_raw_os_error(rc);
-            return Err(format!("uid {uid}: {why}"));
-        }
-        if found.is_null() {
-            return Err(format!("uid {uid} has no account"));
-        }
-        // SAFETY: a zero return with a non-null `found` means `found` points
-        // at the filled-in `entry`, whose `pw_name` is a NUL-terminated string
-        // inside `buf`; both are alive and unmodified for this borrow.
-        let name = unsafe { std::ffi::CStr::from_ptr((*found).pw_name) };
-        return name
-            .to_str()
-            .map(str::to_owned)
-            .map_err(|_| format!("uid {uid}: the account name is not UTF-8"));
     }
+}
+
+/// The system passwd database's answer for `uid`, through `getpwuid_r` with
+/// a `len`-byte buffer.
+fn system_passwd(uid: libc::uid_t, len: usize) -> PasswdAnswer {
+    let mut buf: Vec<libc::c_char> = vec![0; len];
+    let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: `entry` is writable storage for one `passwd`, `buf` is
+    // `buf.len()` writable bytes, and `found` is a writable pointer slot;
+    // all three outlive the call.
+    let rc = unsafe {
+        libc::getpwuid_r(
+            uid,
+            entry.as_mut_ptr(),
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut found,
+        )
+    };
+    if rc != 0 {
+        return PasswdAnswer::Code(rc);
+    }
+    if found.is_null() {
+        return PasswdAnswer::NoEntry;
+    }
+    // SAFETY: a zero return with a non-null `found` means `found` points at
+    // the filled-in `entry`, whose `pw_name` is a NUL-terminated string
+    // inside `buf`; both are alive and unmodified for this borrow.
+    let name = unsafe { std::ffi::CStr::from_ptr((*found).pw_name) };
+    PasswdAnswer::Name(name.to_bytes().to_vec())
 }
 
 // #13004: the only macOS-only code of the proof path.

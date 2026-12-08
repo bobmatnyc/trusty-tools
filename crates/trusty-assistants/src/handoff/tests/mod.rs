@@ -27,7 +27,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use trusty_common::presence_local::{Authenticator, PresenceOutcome};
 
-use super::approval_gate::{GateError, KeySource, PresenceGate};
+use super::approval_gate::{EnvLookup, GateError, KeySource, OwnerLookup, PresenceGate};
 use super::proof::{NonceSource, ProofKey, UrandomNonces};
 use super::{ArchitectClient, CallError, TcClient, TmClient, TmSessionState};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
@@ -70,11 +70,12 @@ impl KeySource for FakeKeys {
 pub(super) struct TestGate {
     pub presence: FakePresence,
     /// #13004: the approver's account, in place of the passwd lookup.
-    pub owner: Box<dyn Fn() -> Result<String, String> + Sync>,
+    pub owner: Box<OwnerLookup>,
     pub keys: FakeKeys,
     pub nonces: Box<dyn NonceSource + Sync>,
     vars: Arc<Mutex<HashMap<String, String>>>,
-    env: Box<dyn Fn(&str) -> Option<OsString> + Sync>,
+    // #13004: a named type (clippy::type_complexity).
+    env: Box<EnvLookup>,
     clock: Box<dyn Fn() -> i64 + Sync>,
     show: Box<dyn Fn(&str) + Sync>,
     shown: Arc<Mutex<Vec<String>>>,

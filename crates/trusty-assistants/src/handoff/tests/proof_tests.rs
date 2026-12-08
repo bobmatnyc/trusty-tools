@@ -1,9 +1,12 @@
 //! The approval proof and the presence gate (#13004, Df0 slice D1). No test
-//! prompts, reads the login Keychain or depends on the session's SSH state.
+//! prompts, reads the login Keychain or the account database, or depends on
+//! the session's SSH state.
+
+use std::cell::RefCell;
 
 use trusty_common::presence_local::PresenceOutcome;
 
-use super::super::approval_gate::{GateError, account_name, prompt_text};
+use super::super::approval_gate::{GateError, PasswdAnswer, account_name, prompt_text};
 use super::super::approvals::{ApprovalError, ApprovalRecord, Approvals, approve, propose};
 use super::super::proof::{
     AUDIENCE, ApprovalProof, Claims, MAX_CLOCK_SKEW_SECS, METHOD_LOCAL, Nonce, NonceSource,
@@ -37,6 +40,10 @@ fn try_seal(gate: &TestGate) -> Result<ApprovalProof, GateError> {
     gate.gate().seal("izzie", "k", BODY)
 }
 
+// #13004: a named type (clippy::type_complexity).
+/// One edit to a sealed proof.
+type ProofEdit = fn(&mut ApprovalProof);
+
 /// A nonce source that fails like an unreadable `/dev/urandom`.
 struct NoEntropy;
 
@@ -62,7 +69,7 @@ fn a_sealed_proof_verifies_and_each_changed_field_fails() {
         s.pop();
         s.push_str(last);
     };
-    let edits: [(&str, fn(&mut ApprovalProof)); 13] = [
+    let edits: [(&str, ProofEdit); 13] = [
         ("v", |p| p.v += 1),
         ("aud", |p| p.aud.push('x')),
         ("sub", |p| p.sub.push('x')),
@@ -261,22 +268,25 @@ fn ssh_and_every_non_granted_result_seal_nothing() {
 }
 
 /// Why: no fail-open — an unknown owner, a key-read failure and a nonce
-/// failure each seal nothing.
+/// failure each seal nothing. #13004: an owner failure also shows nothing,
+/// so this fails if the gate shows the request before the owner resolves.
 /// Test: itself.
 #[test]
 fn a_key_or_nonce_failure_seals_nothing() {
     // #13004: the owner comes from the account lookup; its failure, or an
-    // empty name, seals nothing and asks nothing.
+    // empty name, seals nothing, shows nothing and asks nothing.
     let mut no_owner = TestGate::granted();
     no_owner.owner = Box::new(|| Err("uid 501 has no account".to_string()));
     let err = try_seal(&no_owner).expect_err("no owner");
     assert_eq!(err, GateError::NoOwner("uid 501 has no account".into()));
     assert!(err.to_string().ends_with("nothing was approved"), "{err}");
+    assert!(no_owner.shown().is_empty(), "{:?}", no_owner.shown());
     assert!(no_owner.asked().is_empty());
     let mut blank = TestGate::granted();
     blank.owner = Box::new(|| Ok(String::new()));
     let err = try_seal(&blank).expect_err("blank owner");
     assert!(matches!(err, GateError::NoOwner(_)), "{err:?}");
+    assert!(blank.shown().is_empty(), "{:?}", blank.shown());
     assert!(blank.asked().is_empty());
 
     let mut locked = TestGate::granted();
@@ -399,7 +409,8 @@ async fn approve_records_a_verifiable_proof_on_the_decision() {
 }
 
 /// Why: criterion 2 — a refused gate (SSH, each non-Granted result, a key
-/// failure) records no decision, sends nothing, and names the reason.
+/// failure, a failed owner lookup) records no decision, sends nothing, and
+/// names the reason.
 /// Test: itself.
 #[tokio::test]
 async fn a_refused_gate_records_and_sends_nothing() {
@@ -407,12 +418,16 @@ async fn a_refused_gate_records_and_sends_nothing() {
     ssh.set_var("SSH_TTY", Some("/dev/ttys001"));
     let mut locked = TestGate::granted();
     locked.keys.fail = true;
+    // #13004: an account lookup that fails approves nothing.
+    let mut no_owner = TestGate::granted();
+    no_owner.owner = Box::new(|| Err("uid 501 has no account".to_string()));
     let gates = [
         ssh,
         TestGate::new(PresenceOutcome::Declined("cancelled".into())),
         TestGate::new(PresenceOutcome::Declined("denied".into())),
         TestGate::new(PresenceOutcome::Unavailable("no GUI session".into())),
         locked,
+        no_owner,
     ];
     for gate in gates {
         let (_root, home) = home();
@@ -449,14 +464,56 @@ fn the_approver_is_the_process_account_not_user() {
     assert_eq!(try_seal(&alice).expect("seal").sub, "alice");
 }
 
-/// Why: #13004 — the account lookup resolves a uid every system has and
-/// refuses a uid with no account, without reading the runner's own account.
+/// [`account_name`] for uid 501 over a lookup that answers `answers` in
+/// order, repeating the last; the result and every buffer size asked.
+fn account_over(answers: &[PasswdAnswer]) -> (Result<String, String>, Vec<usize>) {
+    let asked = RefCell::new(Vec::new());
+    let lookup = |uid: libc::uid_t, len: usize| {
+        assert_eq!(uid, 501, "the lookup is asked for another uid");
+        let mut asked = asked.borrow_mut();
+        asked.push(len);
+        answers[(asked.len() - 1).min(answers.len() - 1)].clone()
+    };
+    let result = account_name(501, &lookup);
+    (result, asked.into_inner())
+}
+
+/// Why: #13004 (Architect order) — every failure of the account lookup names
+/// no owner, and no test reads the host's account database: the lookup is
+/// injected. Fails if any arm returns a name, or the `ERANGE` growth never
+/// stops or stops before the cap.
 /// Test: itself.
 #[test]
-fn uid_0_resolves_to_root_and_an_unassigned_uid_fails() {
-    assert_eq!(account_name(0), Ok("root".to_string()));
-    let err = account_name(4_123_456_789).expect_err("unassigned uid");
-    assert!(err.contains("4123456789"), "{err}");
+fn account_name_fails_closed_on_every_lookup_failure() {
+    let named = account_over(&[PasswdAnswer::Name(b"alice".to_vec())]);
+    assert_eq!(named, (Ok("alice".to_string()), vec![1024]));
+
+    let (err, asked) = account_over(&[PasswdAnswer::Code(libc::EIO)]);
+    let err = err.expect_err("an error code");
+    assert!(err.starts_with("uid 501: "), "{err}");
+    assert_eq!(asked, vec![1024]);
+
+    let (err, _) = account_over(&[PasswdAnswer::NoEntry]);
+    assert_eq!(err, Err("uid 501 has no account".to_string()));
+
+    let (err, _) = account_over(&[PasswdAnswer::Name(vec![b'a', 0xff, 0xfe])]);
+    assert_eq!(
+        err,
+        Err("uid 501: the account name is not UTF-8".to_string())
+    );
+
+    // ERANGE at every size: the buffer doubles to the 1 MiB cap, then fails.
+    let (err, asked) = account_over(&[PasswdAnswer::Code(libc::ERANGE)]);
+    assert!(err.expect_err("ERANGE at the cap").starts_with("uid 501: "));
+    let doubling: Vec<usize> = (10..=20).map(|shift| 1usize << shift).collect();
+    assert_eq!(asked, doubling);
+
+    // One ERANGE, then a name: the larger buffer is used.
+    let grown = account_over(&[
+        PasswdAnswer::Code(libc::ERANGE),
+        PasswdAnswer::Name(b"owner".to_vec()),
+    ]);
+    assert_eq!(grown, (Ok("owner".to_string()), vec![1024, 2048]));
 }
 
 /// Why: #13004 — no C0 or C1 control, bidirectional control or zero-width
@@ -502,6 +559,109 @@ fn the_prompt_escapes_every_control_and_bidi_character() {
     assert_eq!(
         verify(&key(), &proof, &text, NOW),
         Err(VerifyError::BodyMismatch)
+    );
+}
+
+/// Why: #13004 (delta-critic F1) — every Default_Ignorable_Code_Point, and
+/// U+FFF9 to U+FFFB, renders as nothing, so each is shown as its escape in
+/// the request and the key. One row per class; every code point in it.
+/// Fails if any class is dropped from the escape set.
+/// Test: itself.
+#[test]
+fn the_prompt_escapes_every_default_ignorable_class() {
+    let classes = [
+        ("soft hyphen", vec![(0x00AD, 0x00AD)]),
+        ("combining grapheme joiner", vec![(0x034F, 0x034F)]),
+        (
+            "Hangul fillers",
+            vec![(0x115F, 0x1160), (0x3164, 0x3164), (0xFFA0, 0xFFA0)],
+        ),
+        ("Khmer inherent vowels", vec![(0x17B4, 0x17B5)]),
+        ("Mongolian variation selectors", vec![(0x180B, 0x180F)]),
+        (
+            "zero-width and bidi",
+            vec![(0x061C, 0x061C), (0x200B, 0x200F), (0x202A, 0x202E)],
+        ),
+        (
+            "word joiner to nominal digit shapes",
+            vec![(0x2060, 0x206F)],
+        ),
+        ("zero-width no-break space", vec![(0xFEFF, 0xFEFF)]),
+        (
+            "variation selectors",
+            vec![(0xFE00, 0xFE0F), (0xE0100, 0xE01EF)],
+        ),
+        ("tag characters", vec![(0xE0000, 0xE007F)]),
+        (
+            "the rest of U+E0000 to U+E0FFF",
+            vec![(0xE0080, 0xE00FF), (0xE01F0, 0xE0FFF)],
+        ),
+        ("shorthand format controls", vec![(0x1BCA0, 0x1BCA3)]),
+        ("musical formatting", vec![(0x1D173, 0x1D17A)]),
+        ("reserved U+FFF0 to U+FFF8", vec![(0xFFF0, 0xFFF8)]),
+        ("interlinear annotation", vec![(0xFFF9, 0xFFFB)]),
+    ];
+    for (class, ranges) in classes {
+        for (lo, hi) in ranges {
+            for c in (lo..=hi).filter_map(char::from_u32) {
+                let escape = c.escape_unicode().to_string();
+                let text = prompt_text(&format!("k{c}"), &format!("ok{c}rm -rf"));
+                assert!(!text.contains(c), "{class}: {c:?} passed through: {text:?}");
+                assert_eq!(
+                    text,
+                    format!("approve request `k{escape}`: ok{escape}rm -rf"),
+                    "{class}"
+                );
+            }
+        }
+    }
+}
+
+/// Why: #13004 (delta-critic F1) — "fix test" followed by 110 tag characters
+/// must not show as "fix test" alone while the receiver gets the hidden
+/// text. Fails if tag characters pass unescaped.
+/// Test: itself.
+#[test]
+fn hidden_tag_characters_never_show_as_the_visible_text_alone() {
+    let hidden: String = "and delete the production database. "
+        .chars()
+        .cycle()
+        .take(110)
+        .map(|c| char::from_u32(0xE0000 + u32::from(c)).expect("a tag character"))
+        .collect();
+    let text = prompt_text("k", &format!("fix test{hidden}"));
+    assert_ne!(text, "approve request `k`: fix test");
+    assert!(
+        !text
+            .chars()
+            .any(|c| ('\u{E0000}'..='\u{E007F}').contains(&c)),
+        "{text:?}"
+    );
+    assert!(
+        text.starts_with("approve request `k`: fix test\\u{e00"),
+        "{text:?}"
+    );
+    // 8 visible characters and 12 nine-character escapes fit in 120.
+    assert!(
+        text.ends_with(" [NOT ALL SHOWN: 98 more characters on this line]"),
+        "{text:?}"
+    );
+}
+
+/// Why: #13004 — a first line made only of characters that render as nothing
+/// is not a blank the owner skips past: it shows as its escapes, and the
+/// lines after it are counted. Fails if such a line shows blank, or hides the
+/// later lines without the count.
+/// Test: itself.
+#[test]
+fn an_invisible_first_line_shows_as_escapes_and_counts_the_rest() {
+    assert_eq!(
+        prompt_text("k", "\u{3164}\u{200B}\nrm -rf ~"),
+        "approve request `k`: \\u{3164}\\u{200b} [NOT ALL SHOWN: 1 more line]"
+    );
+    assert_eq!(
+        prompt_text("k", "\u{115F}\u{FFA0}"),
+        "approve request `k`: \\u{115f}\\u{ffa0}"
     );
 }
 
