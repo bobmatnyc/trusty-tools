@@ -1,0 +1,4 @@
+Fixed
+- pm-guard GP-006: a `name=$(mktemp …)` assignment at the start of a line is now recorded, so a later write to `$name/…` is no longer refused as "not assigned"; the newline counts only when the command's quotes balance, it is unquoted, no `$'…'` string is live and it ends no `\` continuation (#13016).
+- pm-guard GP-006: a `cp`, `install` or `mv` source given through a variable is judged by its basename inside the destination, so the directories of its path (`Users`, the user name) no longer refuse the copy; `cp --parents` keeps the whole path, and an empty basename is refused (#13016).
+- pm-guard GP-006: a destination `$NAME` must resolve under its whole name, so a recorded shorter name (`C`) no longer lifts `$CLAUDE_CONFIG_DIR` or `$C_`; the refusal names the braced spelling `"${S}_bak"` (#13016).
