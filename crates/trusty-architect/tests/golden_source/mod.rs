@@ -12,7 +12,7 @@ use serde_json::Value;
 /// then the W3c hook baseline); #12302: the W5b server freeze (after the
 /// eea72b4702 harness change and the de6a0707f5 Briefs views); #12502: the W3c
 /// hook baseline after the 400-character IL line change.
-pub const FREEZES: [&str; 6] = [
+pub const FREEZES: [&str; 7] = [
     "60d8a977506d64d4039c20dd184573f2d0916568",
     "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
     "2088d57a4b5813d1f21ba4d7ca4a02ddf2dd9fef",
@@ -21,12 +21,18 @@ pub const FREEZES: [&str; 6] = [
     "de6a0707f52c236f80bdcddd8d4a92794d5754be",
     // #12502: the W3c hook goldens (golden.json, golden_w3c2.json) after the 241-400 character IL warn rule.
     "57cb71a473231f47a03d972ca6591353691d12b3",
+    // #12301: the stable-script port goldens (Architect HEAD on 2026-12-07; later slices reuse it).
+    "a0c198320b5f20b01194ef8771a703a51ccd77e0",
 ];
 
 /// #12433: the trusty-tools commits a golden may record the bundled
 /// `python/trusty-architect/scripts` from (the bundled copy is the truth).
 #[allow(dead_code)] // #12433: read by `bundled_source_problems` only.
-pub const BUNDLED: [&str; 1] = ["6ef3c3d5ada7955f6fab54f114d2a09b26fa525d"];
+pub const BUNDLED: [&str; 2] = [
+    "6ef3c3d5ada7955f6fab54f114d2a09b26fa525d",
+    // #12298: the `datg_ready` golden (datg_read.py and datg_store.py changed since the first).
+    "30bd7c3ca7b8e81c6be7c7c86585f66e15fd05f8",
+];
 
 /// Why: a golden recorded from the bundled copy must name it, as a freeze golden names its freeze (#12433).
 /// What: [`record_problems`] over `golden["bundled_source"]`, with [`BUNDLED`] as the allowed commits.

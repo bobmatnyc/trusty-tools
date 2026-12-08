@@ -106,7 +106,7 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         # #12617: the naming request rides on the question; no second model call.
         # #12453: the window's thread id rides as thread_key, so the console keeps one ask thread per window.
         reply = backend.ask(thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
-                            thread_key=assistant.thread_of(turn_id))
+                            thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id))
     except Cancelled:  # #12453 I7: the console connection was closed by the turn's cancel
         # #12453 I7: a failed `interrupted` save is sent as a failure event, never dropped.
         _settle(handler, *_try_store(assistant, turn_id, "", None, state="interrupted", **work.record()))
@@ -119,6 +119,8 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         text, found, name = pending_action.process(reply)
         assistant.set_reply(turn_id, text, found)
         work.segment.append(text)
+        # #12832 Dc4: the files the ask saved for this thread join the turn.
+        work.files.extend(turn_files.ask_saved(handler.server.assistants_dir, assistant, assistant.thread_of(turn_id), reply.files))
         # #12453 Part F: a closing ta-request fence is recorded on the turn; the text is stored as is.
         renamed, lost = _try_store(assistant, turn_id, text, name, viz=found, **owner_requests.finished(text),
                                    **work.record())  # before any byte

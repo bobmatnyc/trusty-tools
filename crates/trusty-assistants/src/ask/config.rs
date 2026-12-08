@@ -7,6 +7,7 @@
 //! [`crate::agents::FALLBACK_MODEL`]; it is never sent as an empty string.
 //! A brief ([`AskKind::Brief`]) uses `brief_model` first, e.g.
 //! `brief_model = "bedrock/us.anthropic.claude-opus-5-5"` (#12453).
+//! A `lemonade/<id>` model needs `base_url`, checked here (#12453 M1.4).
 //! Test: `super::tests::config_tests` — the whole module.
 
 use std::path::Path;
@@ -14,6 +15,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::error::AskError;
+use super::lemonade::{check_base_url, is_lemonade};
 use crate::agents::FALLBACK_MODEL;
 
 /// Turn cap when `[ask] max_turns` is absent.
@@ -86,6 +88,10 @@ pub struct AskSettings {
     /// Most characters of replayed turns; 0 replays none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_replay_chars: Option<usize>,
+    /// API root of the Lemonade server a `lemonade/` model answers through.
+    // #12453 M1.4: per assistant; never read from a process-wide variable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
 }
 
 /// The resolved settings one ask runs with.
@@ -102,6 +108,9 @@ pub struct AskLimits {
     pub max_replay_turns: usize,
     /// Most characters of question plus answer text replayed into one ask.
     pub max_replay_chars: usize,
+    /// The validated `[ask] base_url`, without a trailing slash; `Some` only
+    /// when `model` is a `lemonade/` model (#12453 M1.4).
+    pub base_url: Option<String>,
 }
 
 impl AskSettings {
@@ -123,8 +132,11 @@ impl AskSettings {
     ///
     /// What: a brief takes `brief_model`, then `model`, then
     /// [`FALLBACK_MODEL`]; a plain ask never reads `brief_model`.
+    /// `base_url` is checked by [`super::lemonade::check_base_url`] against
+    /// both model keys, and carried only for a `lemonade/` model.
     /// Test: `super::tests::config_tests::a_brief_uses_brief_model_and_falls_back_to_model`,
-    /// `super::tests::config_tests::a_plain_ask_ignores_brief_model`.
+    /// `super::tests::config_tests::a_plain_ask_ignores_brief_model`,
+    /// `super::tests::lemonade_tests::base_url_is_carried_only_for_a_lemonade_model`.
     pub fn resolve_for(&self, config_path: &Path, kind: AskKind) -> Result<AskLimits, AskError> {
         let set = |m: &Option<String>| {
             m.as_deref()
@@ -153,12 +165,16 @@ impl AskSettings {
         if timeout_secs == 0 {
             return Err(zero("timeout_secs"));
         }
+        // #12453 M1.4: refused here, before any request is built.
+        let base_url = check_base_url(self, config_path)?;
+        let base_url = base_url.filter(|_| is_lemonade(&model));
         Ok(AskLimits {
             model,
             max_turns,
             timeout_secs,
             max_replay_turns: self.max_replay_turns.unwrap_or(DEFAULT_MAX_REPLAY_TURNS),
             max_replay_chars: self.max_replay_chars.unwrap_or(DEFAULT_MAX_REPLAY_CHARS),
+            base_url,
         })
     }
 }

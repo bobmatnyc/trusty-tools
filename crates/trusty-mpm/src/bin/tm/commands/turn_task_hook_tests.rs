@@ -101,6 +101,19 @@ fn each_fail_open_arm_prints_nothing() {
     assert_eq!(call(&pd_bare, &[], ups()), None, "no state file");
 }
 
+/// #12897: an unstamped PM prompt is still a turn; a sub-agent prompt is not.
+#[test]
+fn an_unstamped_pm_prompt_is_still_a_turn() {
+    let bare = tempfile::tempdir().unwrap();
+    let dir = bare.path().as_os_str().to_owned();
+    let env = |name: &str| (name == "CLAUDE_PROJECT_DIR").then(|| dir.clone());
+    let ups = payload("UserPromptSubmit", None);
+    let (p, stamp) = pm_turn(env, ups, MpmConfig::default, || None).expect("a PM turn");
+    assert_eq!((p["session_id"].as_str(), stamp), (Some("s"), None));
+    let agent = payload("UserPromptSubmit", Some("a-1"));
+    assert!(pm_turn(env, agent, MpmConfig::default, || None).is_none());
+}
+
 // #12715: the stale-MCP check runs on a main-agent prompt only.
 #[test]
 fn a_sub_agent_prompt_gets_no_drift_check() {

@@ -33,6 +33,10 @@ use crate::commands::pm_guard_secret_read::evaluate_secret_file_read_command;
 #[path = "unplaced_segment_tests.rs"]
 mod unplaced_segment_tests;
 
+// #12361 C1: the quoted-body verdict across every destination spelling.
+#[path = "quoted_heredoc_dest_class_tests.rs"]
+mod quoted_heredoc_dest_class_tests;
+
 /// A cwd outside any repository, so the deletion rule's repo-root arm is not
 /// what any row below is measuring.
 fn cwd() -> &'static Path {
@@ -592,10 +596,15 @@ fn guard_12361_an_assigned_variable_dest_quoted_body_is_data() {
     ] {
         assert!(refusal(command).is_some(), "expected DENY: {command}");
     }
+    // #12361: quoted literal value resolves as the unquoted value
+    let quoted = "S=\"/tmp/x\"\ncat > \"$S/x.py\" <<'EOF'\nx\nEOF";
+    assert!(
+        body_written_to_a_file_or_variable_path(quoted),
+        "grant: {quoted}"
+    );
     // Fail-closed: a prefix outside the grant keeps today's body scan.
     for prefix in [
         "S=$(pwd)\n",
-        "S=\"/tmp/x\"\n",
         "S=/tmp/*\n",
         "S=/tmp/x & ",
         "S=/tmp/x cat .env; ",

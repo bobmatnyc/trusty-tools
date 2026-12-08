@@ -1,43 +1,33 @@
-//! `task_tag.py`'s relay side: `mode`, `log_miss`, `relay_check` and the
+//! `task_tag.py`'s relay side: `log_miss`, `relay_check` and the
 //! `relay-check` / `has-tag` command line.
 //!
-//! Why: a task-assign relay carries a `Task: <id>` token; in refuse mode one
-//! without it is refused, in warn mode it is logged and sent.
-//! What: [`mode`], [`log_miss`] (one line to `<shadow>/task-compliance.jsonl`,
-//! #12293: the trial store only), [`relay_check`] and [`main`]. The voice
-//! relay marker is `[<owner> via Codex`, the owner being the config's
-//! `owner_name` (#12471: the frozen script names one person; an unset name
-//! marks no relay as voice).
+//! Why: a task-assign relay carries a `Task: <id>` token with an Intent
+//! Ledger id; in refuse mode one without it is refused, in warn mode it is
+//! logged and sent (#12897).
+//! What: [`log_miss`] (one line to `<shadow>/task-compliance.jsonl`, #12293:
+//! the trial store only), [`relay_check`] and [`main`]. The mode comes from
+//! `[pm] task_ref_mode` in tm's config.toml (`tag_mode`). Exemption is by flag
+//! only: `--urgent`, `--no-task` (a framework cue) and `--owner` (an
+//! owner-origin relay). The text is never read for an exemption (#12897
+//! removed the voice-marker and `URGENT` text scans).
 //! Departure: a compliance line that cannot be written is reported in
 //! [`Check::log_error`] (the script dropped it); the relay verdict is the
 //! same either way.
 //! Test: `tag_relay_matches_python`, `tag_relay_log_failure_is_reported`,
-//! `cli_task_tag_voice_marker_is_the_configured_owner`.
+//! `tag_relay_cli_mode_comes_from_the_config_only`.
 // #12293: W3d2, the task_tag remainder.
 
 use std::path::Path;
 
 use super::drive_io::{append_lines, gm_iso};
 use super::shadow::ShadowRoot;
+use super::tag::{TaskAnchor, task_ref};
+use super::tag_mode::read_mode;
 use super::tag_pulse::has_task;
 use crate::il::json::obj;
-use crate::pystr::lstrip;
 
 /// `relay-check`'s exit for an explicit refusal.
 pub const REFUSE_EXIT: i32 = 3;
-
-/// `mode(override)`: the override, `$TASK_TAG_MODE`, then the one word in
-/// `<checkout>/local/task-mode`; `warn` otherwise.
-pub fn mode(over: Option<&str>, env: Option<&str>, checkout: &Path) -> &'static str {
-    let pick = |w: &str| ["warn", "refuse"].into_iter().find(|m| *m == w);
-    if let Some(m) = over.and_then(pick).or_else(|| env.and_then(pick)) {
-        return m;
-    }
-    std::fs::read_to_string(checkout.join("local").join("task-mode"))
-        .ok()
-        .and_then(|w| pick(w.trim()))
-        .unwrap_or("warn")
-}
 
 /// `log_miss(kind, reason, who)` at `now`, into the trial store.
 ///
@@ -59,11 +49,6 @@ pub fn log_miss(
     append_lines(&shadow.task_compliance(), &[rec.dump_spaced()])
 }
 
-/// `VOICE_RE`: `[<owner> via Codex` anywhere in `text`; never with no owner.
-pub fn is_voice(text: &str, owner: &str) -> bool {
-    !owner.is_empty() && text.contains(&format!("[{owner} via Codex"))
-}
-
 /// One relay's inputs.
 #[derive(Debug, Clone, Default)]
 pub struct Relay<'a> {
@@ -73,12 +58,12 @@ pub struct Relay<'a> {
     pub kind: &'a str,
     /// `--urgent`.
     pub urgent: bool,
-    /// `--no-task`.
+    /// `--no-task`: a framework cue.
     pub no_task: bool,
     /// `--session`.
     pub session: &'a str,
-    /// The owner's name in the voice-relay marker (`owner_name`).
-    pub owner: &'a str,
+    /// `--owner`: the owner's own words, relayed (#12897).
+    pub from_owner: bool,
 }
 
 /// [`relay_check`]'s verdict.
@@ -92,9 +77,12 @@ pub struct Check {
     pub log_error: Option<String>,
 }
 
-/// Why: only a task-assign relay with no task token is a miss.
-/// What: `relay_check(text, kind, urgent, no_task, session)` with the mode
-/// resolved by the caller; urgent, voice and other kinds pass silently.
+/// Why: only a task-assign relay with no ledger task token is a miss.
+/// What: `relay_check(text, kind, urgent, no_task, session, owner)` with the
+/// mode resolved by the caller. `--urgent`, `--no-task`, `--owner` and every
+/// kind but `task-assign` pass silently; otherwise the text passes when
+/// `task_ref` finds a `Task: <id>` token (`TaskAnchor::Token`), so a
+/// dashboard id (`T93`) or a goal id is a miss (#12897).
 /// Test: `tag_relay_matches_python`, `tag_relay_log_failure_is_reported`.
 pub fn relay_check(r: &Relay<'_>, mode: &str, shadow: &ShadowRoot, now: f64) -> Check {
     let pass = Check {
@@ -102,14 +90,11 @@ pub fn relay_check(r: &Relay<'_>, mode: &str, shadow: &ShadowRoot, now: f64) -> 
         msg: String::new(),
         log_error: None,
     };
-    if r.urgent
-        || is_voice(r.text, r.owner)
-        || lstrip(r.text).starts_with("URGENT")
-        || r.kind != "task-assign"
-    {
+    // #12897: exempt by flag only, never by the text.
+    if r.urgent || r.no_task || r.from_owner || r.kind != "task-assign" {
         return pass;
     }
-    if r.no_task || has_task(r.text) {
+    if task_ref(r.text, TaskAnchor::Token).is_some() {
         return pass;
     }
     let log_error = log_miss(
@@ -134,16 +119,39 @@ pub fn relay_check(r: &Relay<'_>, mode: &str, shadow: &ShadowRoot, now: f64) -> 
     }
 }
 
-const USAGE: &str = "usage: task_tag.py [-h] {relay-check,has-tag} ...";
+const USAGE: &str = "usage: task_tag.py [-h] {relay-check,has-tag,mode} ...";
+
+/// Why: `task_tag.py mode`, which `relay.sh` asks when `relay-check` itself
+/// fails, so warn sends and refuse types nothing (#12897).
+/// What: `None` unless `args` starts with `mode`; then `(stdout, stderr,
+/// exit)`: the mode and a newline, the mode's notes, 0. An extra argument is
+/// the usage error, exit 2.
+/// Test: `tag_relay_cli_mode_comes_from_the_config_only`.
+pub fn mode_verb(
+    args: &[String],
+    env: crate::architect_config::Env<'_>,
+    checkout: &Path,
+) -> Option<(String, String, i32)> {
+    if args.first().map(String::as_str) != Some("mode") {
+        return None;
+    }
+    if let Some(extra) = args.get(1) {
+        let err = format!("{USAGE}\ntask_tag.py: error: unrecognized arguments: {extra}\n");
+        return Some((String::new(), err, 2));
+    }
+    let read = read_mode(env, checkout);
+    let err: String = read.notes.iter().map(|n| format!("{n}\n")).collect();
+    Some((format!("{}\n", read.mode), err, 0))
+}
 
 /// Why: `task_tag.py relay-check|has-tag`, as `trusty-architect-tasks task-tag`.
 /// What: `has-tag TEXT` exits 0 or 1; `relay-check [--kind K] [--urgent]
-/// [--no-task] [--session S] TEXT` prints its message to stderr and exits
-/// [`REFUSE_EXIT`] on a refusal, else 0. Returns `(stderr, exit)`. The mode
-/// reads `TASK_TAG_MODE` from `env`; the voice marker's owner is the config's
-/// `owner_name`, and a config that does not load exits 1 (a relay sends on
-/// any exit but 3).
-/// Test: `tag_relay_matches_python`, `cli_task_tag_voice_marker_is_the_configured_owner`.
+/// [--no-task] [--owner] [--session S] TEXT` prints the mode's notes (a
+/// removed setting, a broken config; `tag_mode::read_mode`) and then its
+/// message to stderr, and exits [`REFUSE_EXIT`] on a refusal, else 0.
+/// Returns `(stderr, exit)`. `relay.sh` types nothing on exit 3, and on any
+/// other non-zero exit types nothing in refuse mode.
+/// Test: `tag_relay_matches_python`, `tag_relay_cli_mode_comes_from_the_config_only`.
 pub fn main(
     args: &[String],
     env: crate::architect_config::Env<'_>,
@@ -166,6 +174,7 @@ pub fn main(
                 match a {
                     "--urgent" => r.urgent = true,
                     "--no-task" => r.no_task = true,
+                    "--owner" => r.from_owner = true,
                     "--kind" | "--session" => {
                         i += 1;
                         let Some(v) = args.get(i) else {
@@ -186,15 +195,14 @@ pub fn main(
                 return usage("the following arguments are required: text");
             };
             r.text = t;
-            // #12471: the owner's name comes from the config, never a constant.
-            let owner = match crate::architect_config::load(checkout, env) {
-                Ok(c) => c.owner_name,
-                Err(e) => return (format!("task_tag: architect_config: {e}\n"), 1),
-            };
-            r.owner = &owner;
-            let env_mode = env("TASK_TAG_MODE");
-            let c = relay_check(&r, mode(None, env_mode.as_deref(), checkout), shadow, now);
+            // #12897: the one setting, `[pm] task_ref_mode`; removed ones are named.
+            let read = read_mode(env, checkout);
+            let c = relay_check(&r, read.mode, shadow, now);
             let mut err = String::new();
+            for note in &read.notes {
+                err.push_str(note);
+                err.push('\n');
+            }
             if let Some(e) = &c.log_error {
                 err.push_str(&format!("task_tag: compliance log not written: {e}\n"));
             }

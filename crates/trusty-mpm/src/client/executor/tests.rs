@@ -1062,6 +1062,7 @@ async fn execute_managed_verbs_error_when_daemon_unreachable() {
         TrustyCommand::ManagedSend {
             target: "x".into(),
             text: "hi".into(),
+            origin: crate::client::SendAs::Relay,
         },
     ];
     for cmd in cmds {

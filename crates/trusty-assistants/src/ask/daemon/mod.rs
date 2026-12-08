@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trusty_common::uds::UdsSecurityError;
 
-use crate::ask::{AskKind, AskOrigin, ThreadRef};
+use crate::ask::{AskKind, AskOrigin, ClientSurface, FilesSession, ThreadRef};
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
 pub use client::{DaemonLauncher, START_BUDGET, ask_at, ask_instance, post_to_thread};
@@ -57,14 +57,23 @@ pub use server::{Bound, BoundDaemon, EngineFactory, ServeExit, ServeOptions, Ser
 /// Test: `tests::a_brief_is_refused_by_a_version_1_daemon`.
 pub const PROTOCOL_VERSION: u32 = 2;
 
-/// The newest wire protocol version this build speaks: a request carrying
-/// [`AskRequest::thread`] is sent at it (#12453 M23).
+/// The version a request carrying [`AskRequest::thread`] is sent at
+/// (#12453 M23).
 ///
 /// Why: a daemon of an older build accepts at most version 2 and drops
 /// unknown fields, so it would answer a thread request as a plain ask and log
 /// it to ask-turns.jsonl. At version 3 it refuses instead.
 /// Test: `tests::a_thread_request_goes_at_version_3_and_writes_only_its_thread`.
 pub const THREAD_PROTOCOL_VERSION: u32 = 3;
+
+/// The newest wire protocol version this build speaks: a request carrying
+/// [`AskRequest::files_session`] is sent at it (#12832 Dc4).
+///
+/// Why: a daemon of an older build accepts at most version 3 and drops
+/// unknown fields, so it would save the turn's files into `ta-ask:<id>`, not
+/// the UI thread's store. At version 4 it refuses instead.
+/// Test: `tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
+pub const FILES_PROTOCOL_VERSION: u32 = 4;
 
 /// The oldest version this daemon accepts. A request without a kind is sent
 /// at this version, so a running daemon of an older build still answers it.
@@ -124,6 +133,15 @@ pub struct AskRequest {
     /// `tests::a_request_without_a_thread_behaves_as_before`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<ThreadRef>,
+    /// #12832 Dc4: the UI thread whose file store this ask's `save_markdown`
+    /// writes to, `thr_` and 16 hex digits ([`FilesSession`]); any other
+    /// value fails the parse, so the request is refused, never saved into the
+    /// default store. Absent is omitted from the wire. Needs protocol 4
+    /// ([`FILES_PROTOCOL_VERSION`]).
+    /// Test: `tests::a_files_session_request_saves_into_that_store_and_returns_its_files`,
+    /// `tests::an_invalid_files_session_is_refused_and_saves_nothing`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_session: Option<FilesSession>,
     /// #12453: the window-thread key of a plain ask; absent is the
     /// instance's one plain-ask thread, and is omitted from the wire. Any
     /// protocol version carries it; an older daemon ignores it.
@@ -139,19 +157,31 @@ pub struct AskRequest {
     /// `tests::origin_tests::the_origin_travels_on_the_wire_and_an_unknown_one_still_parses`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<AskOrigin>,
+    /// #12945: the UI family the client reports; display only, printed by
+    /// `about_me` and read by no gate. Absent is omitted from the wire; a
+    /// value this build does not know parses as [`ClientSurface::Unknown`].
+    /// Test: `tests::a_request_without_a_client_surface_parses_and_an_unknown_one_is_unknown`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_surface: Option<ClientSurface>,
 }
 
 /// The daemon's one reply on a connection.
 /// Test: `tests::an_ask_round_trips_and_the_daemon_exits_idle`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskReply {
-    /// The request's version, echoed; [`THREAD_PROTOCOL_VERSION`] on a refusal.
+    /// The request's version, echoed; [`FILES_PROTOCOL_VERSION`] on a refusal.
     pub protocol: u32,
     /// The daemon's process id, so a client can tell daemons apart.
     pub daemon_pid: u32,
     /// The answer or the failure.
     #[serde(flatten)]
     pub outcome: ReplyOutcome,
+    /// #12832 Dc4: the names of the files this ask saved, in its store, in
+    /// call order. Empty is omitted from the wire, so a reply without files
+    /// keeps its bytes.
+    /// Test: `tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 /// What one ask produced.

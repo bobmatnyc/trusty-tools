@@ -77,7 +77,7 @@ pub fn render_result(result: &CommandResult) -> Vec<Line<'static>> {
             detail_line(format!("id {id} · runtime {runtime}")),
             detail_line(format!("attach: {attach_cmd}")),
         ],
-        CommandResult::ManagedSent { id, tmux_name } => {
+        CommandResult::ManagedSent { id, tmux_name, .. } => {
             vec![ok_line(format!("sent → {tmux_name} ({})", short(id)))]
         }
         CommandResult::ManagedAnswered {

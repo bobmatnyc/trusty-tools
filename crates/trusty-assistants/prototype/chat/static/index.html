@@ -156,6 +156,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 #update-note { flex-basis: 100%; color: var(--trusty-danger); }
 #update-note:empty { display: none; }
 #update-chip { display: block; margin: 0 0 var(--trusty-space-2) auto; }
+/* issue 12984: Stop sits above the composer while a turn of the assistant on screen runs; hidden otherwise. */
+#stop-btn { display: block; margin: 0 0 var(--trusty-space-2) auto; }
+#stop-btn[hidden] { display: none; }
 #compose-box { display: flex; align-items: flex-end; gap: var(--trusty-space-1); width: 100%; box-sizing: border-box; min-height: 48px; padding: 5px; border: 1px solid var(--trusty-border); border-radius: 28px; background: var(--trusty-surface-raised); transition: border-color 0.15s ease, box-shadow 0.15s ease; }
 #compose-box:focus-within { border-color: var(--trusty-accent); box-shadow: 0 0 0 3px var(--trusty-accent-soft); }
 #compose-box.drop { border-style: dashed; border-color: var(--trusty-accent); background: var(--trusty-accent-soft); }
@@ -185,6 +188,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .ev.clip label { display: flex; gap: var(--trusty-space-2); align-items: flex-start; }
 .ev.brief .bubble { border-style: solid; border-left: 3px solid var(--trusty-success); }
 .failure { display: block; color: var(--trusty-danger); font-size: 14px; white-space: pre-wrap; }
+.interrupted { display: block; color: var(--trusty-text-muted); font-size: 14px; font-style: italic; } /* issue 12984 */
 .brief h3 { margin: 0 0 var(--trusty-space-1); font-size: 15px; }
 .targets { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
 .preview { margin-top: var(--trusty-space-2); padding: var(--trusty-space-2); border: 1.5px dashed var(--trusty-border-strong); border-radius: var(--trusty-radius-lg); background: var(--trusty-surface-raised); }
@@ -327,6 +331,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   <button type="button" class="btn btn-sm" id="update-chip" title="A new version of this page is ready" hidden>New version: reload</button>
   <input type="file" id="file" hidden>
   <div id="pending" class="chips" aria-label="Attachments to send"></div>
+  <button type="button" class="btn btn-sm" id="stop-btn" aria-label="Stop the answer" title="Stop the answer" hidden>Stop</button><!-- #12984 -->
   <div id="compose-box">
     <button type="button" class="btn btn-ghost" id="attach-btn" aria-label="Attach file" title="Attach a file, or drop or paste one (kept on this machine, 5 MB max)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button>
     <button type="button" class="btn btn-ghost" id="docs-btn" aria-label="Attach from documents" title="Attach from your document folders (read-only, 5 MB max)" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
@@ -400,7 +405,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       $("events").append(thread);
       v = { thread, pending: [], inflight: 0, loaded: false, unread: false, info: null, status: "", activity: null,
         threadId: null, threadInfo: null, // #12617: the open thread and its summary (name, project, source)
-        bubbles: new Map() }; // #12453: the open thread's reply bubbles by turn id, for its requests
+        bubbles: new Map(), // #12453: the open thread's reply bubbles by turn id, for its requests
+        running: new Map() }; // #12984: turn id -> { ev, stop } for each of this assistant's turns still running
       views.set(aid, v);
     }
     return v;
@@ -790,6 +796,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     f.className = "failure"; f.textContent = text;
     bubble.append(f);
   }
+  // #12984: a stopped turn keeps the text it stored and says it was interrupted; not a failure.
+  function interruptedIn(bubble) {
+    const f = document.createElement("span");
+    f.className = "interrupted"; f.textContent = "Interrupted: this answer was stopped before it finished.";
+    bubble.append(f);
+  }
 
   // #12615: an assistant turn is the work fold ("Worked for <duration>", closed), the files it
   // produced, then the result prose. The fold lists the steps in order: the text said before each
@@ -894,6 +906,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const v = current && views.get(current);
     const busy = !v || v.inflight > 0;
     $("send").disabled = busy; $("attach-btn").disabled = busy; $("docs-btn").disabled = busy;
+    $("stop-btn").hidden = !v || !v.running.size; // #12984: only while a known turn of this assistant runs
     const answering = !!v && (v.inflight > 0 || (v.info && v.info.answering > 0));
     $("state").textContent = answering ? "answering" : "idle";
     $("state").className = "badge " + (answering ? "badge-warning" : "badge-muted");
@@ -1056,25 +1069,40 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     (t.turns || []).forEach((turn) => renderTurn(aid, t.id, turn));
     if (aid === current) { paintThread(); scrollEnd(v.thread); }
   }
+  // #12615: a saved turn's work steps and produced files into its fold.
+  function addWork(a, turn) {
+    let n = 0;
+    (Array.isArray(turn.work) ? turn.work : []).forEach((st) => { if (st.kind === "tool") { n += 1; addStep(a, "Tool step " + n + " · done" + (typeof st.ms === "number" ? " · " + took(st.ms) : "")); } else addStep(a, String(st.text || "")); });
+    (Array.isArray(turn.files) ? turn.files : []).forEach((f) => addFile(a, f));
+  }
+  const savedText = (turn) => (typeof turn.result === "string" ? turn.result : (turn.reply || ""));
   function renderTurn(aid, tid, turn) {
     const v = view(aid);
     addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || []); // #12453: no row under it
     if (turn.state === "unanswered") return; // #12616: a branch cut at the owner's message has no reply yet
+    if (turn.state === "open") { resumeTurn(aid, tid, turn); return; } // #12985: still running, never a blank reply
     // #12615: the saved work and files; a turn saved before them shows its whole reply as the result.
     const a = foldTurn(addEvent(v.thread, "assistant", v.info ? v.info.name : aid, "", turn.at));
-    const work = Array.isArray(turn.work) ? turn.work : [];
-    let n = 0;
-    work.forEach((st) => { if (st.kind === "tool") { n += 1; addStep(a, "Tool step " + n + " \u00b7 done" + (typeof st.ms === "number" ? " \u00b7 " + took(st.ms) : "")); } else addStep(a, String(st.text || "")); });
-    (Array.isArray(turn.files) ? turn.files : []).forEach((f) => addFile(a, f));
+    addWork(a, turn);
     v.bubbles.set(turn.turn_id, a.bubble);
     const req = storedRequest(turn.request); // #12453: the stored request only, never the reply's fence
     if (req) reqOf.set(a.bubble, requestBlock(aid, tid, turn.turn_id, req));
-    renderReply(a.bubble, typeof turn.result === "string" ? turn.result : (turn.reply || ""));
+    renderReply(a.bubble, savedText(turn));
     settleFold(a, turn.worked_ms);
     if (turn.state === "failed") failureIn(a.bubble, "failed: " + (turn.error || "backend failure"));
+    if (turn.state === "interrupted") interruptedIn(a.bubble); // #12984
     if (turn.viz && drawViz(a.ev, turn.viz) && typeof turn.viz.text === "string") renderReply(a.bubble, turn.viz.text);
     if (turn.reply) { addCopyButton(aid, a.ev, a.bubble); addClipButton(aid, a.ev, a.bubble, turn.turn_id); }
     addBranchButton(aid, tid, a.ev, turn.turn_id, "reply"); // #12616: every assistant turn, failed ones too
+  }
+  // #12985: a turn still open when its thread is shown (a reload mid-turn). A turn this page streams keeps
+  // its live entry; any other is streamed if the server never streamed it, else followed through its saved state.
+  function resumeTurn(aid, tid, turn) {
+    const v = view(aid), held = v.running.get(turn.turn_id);
+    if (held) { v.thread.append(held.ev); return; }
+    v.inflight += 1; refreshHeader(); renderSelector();
+    setActivity(aid, "working", "working · turn still running on the server");
+    streamTurn(aid, turn.turn_id, tid, Date.now(), true);
   }
   async function openThread(aid, tid) {
     showThreads(false);
@@ -1495,7 +1523,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // tool marker (working, content hidden), done (finished) or a failure or early close (failed).
   // No timer and no scripted text writes it. Kept per assistant; the one on screen is painted.
   const ACTIVITY = { idle: "", waiting: "waiting · request sent, no reply bytes yet", working: "working · stream open, no reply text yet",
-    replying: "replying · text arriving", finished: "finished", failed: "failed" };
+    replying: "replying · text arriving", finished: "finished", failed: "failed", stopped: "stopped · turn interrupted" }; // #12984
+  // #12984: a stopped or recovered turn's saved state is read every FOLLOW_EVERY ms; the console's ask timeout
+  // is 180 s, so past FOLLOW_MS (or FOLLOW_MISSES failed reads in a row) the turn is shown as not confirmed.
+  const FOLLOW_EVERY = 1000, FOLLOW_MS = 240000, FOLLOW_MISSES = 5;
   function setActivity(aid, state, detail) {
     view(aid).activity = { state, detail: detail || ACTIVITY[state] };
     if (aid === current) paintActivity();
@@ -1648,7 +1679,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     streamTurn(aid, turnId, turnThread, started);
   }
   // #12453: the one stream path for an owner turn, typed or a request's answer; the caller counted it in flight.
-  function streamTurn(aid, turnId, turnThread, started) {
+  // #12985: `resume` is a turn found open on a thread read; a stream the server refuses (410: streamed before
+  // the reload) or drops is followed through its saved state instead of being called failed.
+  function streamTurn(aid, turnId, turnThread, started, resume) {
     const v = view(aid);
     turnOwner.set(turnId, aid);
     // Every write below resolves the thread through turnOwner, so a reply that arrives
@@ -1662,6 +1695,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const es = new EventSource(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
     const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
     const actState = () => owner().activity && owner().activity.state;
+    let settled = false, stopping = false, following = false;
+    owner().running.set(turnId, { ev, stop }); refreshHeader(); // #12984: Stop shows while this turn runs
     es.onopen = () => { opened = true; if (actState() === "waiting") act("working"); }; // #12453: the server claimed the turn before this
     const chunks = [], segment = []; // segment: this turn's text since its last tool step
     let prose = null; // #12453: streamed text goes in .stream, which carries the 120-character line cap
@@ -1699,10 +1734,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       scrollEnd(owner().thread);
     });
     const finish = (msg) => {
+      if (settled) return; // #12984: one settle per turn, whichever paths reach it
       es.close(); ev.classList.remove("streaming"); answerTurns.delete(turnId); // #12453
       settleFold(turnView, Date.now() - started); // #12615
       const o = owner();
       o.inflight -= 1;
+      settled = true; o.running.delete(turnId); // #12984
       if (turnOwner.get(turnId) !== current) { o.unread = true; say("reply landed in this thread", turnOwner.get(turnId)); }
       else { say(msg, turnOwner.get(turnId)); $("text").focus(); }
       refreshHeader(); renderSelector();
@@ -1727,6 +1764,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       finish("turn " + turnId + " complete");
     });
     es.onerror = () => {
+      if (resume && !failed) { es.close(); follow(); return; } // #12985
       addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId, "reply"); // #12616
       const answer = answerTurns.get(turnId);
       if (answer && !failed) { // #12453: an opened stream's ask is live, so it is never cancelled; its saved state is read
@@ -1772,13 +1810,70 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
         if (d && d.state === "done") { act("finished"); finish("stream closed early for " + turnId + "; the turn completed"); return; }
         if (!d || (d.state !== "interrupted" && d.state !== "failed")) lost = "its turn is still stopping";
       } catch (e) { lost = "stopping its turn failed (" + e.message + ")"; }
+      if (settled) return; // #12984: Stop settled the turn while the cancel ran
       if (!lost) { lostTurns.delete(bubble); reopenRequest(rq); } // #12453: the reopen is saved; shown before the failure note
       act("failed", "failed · stream closed early");
       failNote(owner().thread, "failed: stream closed early"); noted = true;
       if (lost) { rq.lost = "Not confirmed: the answer's stream closed early and " + lost + ". Check again to see where it stands."; paintRequest(rq); }
       finish("stream closed early for " + turnId);
     }
+    // #12984: Stop. The page closes its own stream first (a mock turn ends when its stream closes), then
+    // the cancel route stops a live ask; the turn is shown as its thread saved it.
+    async function stop() {
+      if (settled || stopping) return;
+      stopping = true; es.close();
+      act("working", "stopping · asking the server to stop this turn");
+      try { await api(turnOwner.get(turnId), "/api/chat/cancel/" + encodeURIComponent(turnId), {}); }
+      catch (e) { say("stop failed: " + e.message + "; reading where the turn stands", turnOwner.get(turnId)); }
+      follow();
+    }
+    // #12984: the turn's saved state, read again until it is not open (the route's `cancelling`), within FOLLOW_MS.
+    async function follow() {
+      if (following) return; // #12984: one re-read loop per turn, whether the stream error or Stop starts it
+      following = true;
+      const until = Date.now() + FOLLOW_MS;
+      let misses = 0;
+      while (!settled) {
+        let x = null;
+        try {
+          const t = await getJson(route(turnOwner.get(turnId), "/api/threads/" + encodeURIComponent(turnThread || "")));
+          x = (Array.isArray(t.turns) ? t.turns : []).find((y) => y.turn_id === turnId) || null;
+        } catch (e) { x = null; }
+        misses = x ? 0 : misses + 1;
+        if (x && x.state !== "open") { settleSaved(x); return; }
+        if (misses >= FOLLOW_MISSES || Date.now() > until) {
+          unsettled(misses ? "its saved state could not be read" : "it is still running on the server"); return;
+        }
+        await new Promise((r) => setTimeout(r, FOLLOW_EVERY));
+      }
+    }
+    // #12984: done shows the stored reply as a finished one, failed its error, interrupted its stored text and a note;
+    // a state the page does not know is not confirmed.
+    function settleSaved(x) {
+      if (settled) return;
+      const known = x.state === "done" || x.state === "failed" || x.state === "interrupted";
+      if (!known) { unsettled("its saved state is " + JSON.stringify(String(x.state))); return; } // #12984: never shown as interrupted
+      addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId, "reply"); // #12616: as the done event does
+      if (!turnView.steps.children.length) addWork(turnView, x);
+      renderReply(bubble, savedText(x));
+      if (x.state === "failed") {
+        failureIn(bubble, "failed: " + (x.error || "backend failure")); act("failed", "failed · backend failure");
+        finish("turn " + turnId + " failed"); return;
+      }
+      if (x.reply) { addCopyButton(turnOwner.get(turnId), ev, bubble); addClipButton(turnOwner.get(turnId), ev, bubble, turnId); }
+      if (x.state === "done") { act("finished"); finish("turn " + turnId + " complete"); return; }
+      interruptedIn(bubble); act("stopped");
+      finish("turn " + turnId + " stopped");
+    }
+    function unsettled(why) {
+      if (settled) return; // #12984
+      act("failed", "not confirmed · " + why);
+      failNote(owner().thread, "Not confirmed: " + why + ". Open the thread again to see where the turn stands.");
+      finish("turn " + turnId + " not confirmed");
+    }
   }
+  // #12984: Stop ends the running turns of the assistant on screen; each settles from its saved state.
+  $("stop-btn").onclick = () => { const v = current && views.get(current); if (v) [...v.running.values()].forEach((r) => r.stop()); };
 
   $("compose").onsubmit = (ev) => {
     ev.preventDefault();

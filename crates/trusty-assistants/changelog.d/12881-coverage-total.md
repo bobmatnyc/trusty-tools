@@ -1,0 +1,3 @@
+Fixed
+
+- `ta ask` no longer states a coverage total that no source read in the ask states (#12881). Asked how complete its catch-up coverage was, a model answered "3 of 3 calendar sources" and "1 of 1 Architect queues", citing a log that gives no total. The engine now replaces a clause holding an "N of M sources" total (source, calendar, queue, inbox, file, document and similar nouns) with "[coverage total removed: no source read in this ask states it; see the note below]" unless a successful tool result of the ask states the same total, and appends one line naming the sources the ask read and any call that failed. Fenced code, inline code and quotes are not changed, and an answer that states no such total is returned unchanged.

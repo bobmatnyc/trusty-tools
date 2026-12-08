@@ -17,7 +17,7 @@
 //! target-less-verb focus borrowing, the missing-arg/no-focus hint branches, and
 //! the free-text send-vs-echo decision.
 
-use crate::client::TrustyCommand;
+use crate::client::{SendAs, TrustyCommand};
 
 use super::events::{SlashCommand, parse_slash};
 
@@ -67,9 +67,11 @@ pub fn route(line: &str, focused: Option<&str>) -> Dispatch {
         // A non-slash line drives the focused session as a `send`; with no focus
         // it falls through to plain chat (the historical echo behaviour).
         None => match focused {
+            // #12897: the owner typing in the TUI; never task-checked.
             Some(target) => Dispatch::Command(TrustyCommand::ManagedSend {
                 target: target.to_string(),
                 text: trimmed.to_string(),
+                origin: SendAs::Owner,
             }),
             None => Dispatch::Echo,
         },
@@ -119,7 +121,11 @@ fn route_slash(cmd: SlashCommand, line: &str, focused: Option<&str>) -> Dispatch
             target_only(args, focused, |t| TrustyCommand::ManagedGet { target: t })
         }
         SlashCommand::Send => route_target_and_text(args, focused, "send", |target, text| {
-            TrustyCommand::ManagedSend { target, text }
+            TrustyCommand::ManagedSend {
+                target,
+                text,
+                origin: SendAs::Owner,
+            }
         }),
         SlashCommand::Answer => route_target_and_text(args, focused, "answer", |target, answer| {
             TrustyCommand::ManagedAnswer { target, answer }

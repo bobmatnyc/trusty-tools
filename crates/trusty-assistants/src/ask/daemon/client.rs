@@ -350,8 +350,11 @@ pub(super) fn thread_request_line(
         usage_log,
         kind,
         thread: thread.cloned(),
+        files_session: None,
         thread_key: None,
         origin,
+        // #12945: `ta ask` reports no surface.
+        client_surface: None,
     };
     let mut line =
         serde_json::to_string(&request).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;

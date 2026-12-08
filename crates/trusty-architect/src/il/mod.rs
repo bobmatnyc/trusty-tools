@@ -22,6 +22,7 @@ pub mod digest;
 pub mod error;
 pub mod evidence;
 pub mod freshness;
+pub mod guards; // #12298: `datg_guards.py`, unwired
 pub mod ids;
 pub mod ilio;
 pub mod json;
@@ -34,6 +35,7 @@ pub mod ops_remind;
 pub mod ops_update;
 pub mod park; // #12294: park-archive, park-restore
 pub mod prune;
+pub mod ready; // #12298: `datg_ready.op_ready` in Python's words
 pub mod remind;
 pub mod schema;
 pub mod session;

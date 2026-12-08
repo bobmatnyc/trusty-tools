@@ -24,8 +24,8 @@ SHADOW = "local/cache/shadow"
 PRIOR_LOG = {f"{SHADOW}/dashboard-writes.jsonl": '{"op":"update","coll":"items","id":"T0a","if_version":1,"data":{}}\n'}
 STORE = "local/owner-queue"
 LEDGER = "local/il/.trusty-mpm/datg/state.json"
-# The Architect config: a synthetic owner name for the voice-relay marker (task_tag).
-CONFIG = {"local/architect.json": json.dumps({"owner_name": "Owner"}) + "\n"}
+# #12897: tm's config.toml under the sandbox HOME, refuse mode for the relay check (task_tag).
+REFUSE = {".trusty-mpm/config.toml": '[pm]\ntask_ref_mode = "refuse"\n'}
 
 
 def dump(v):
@@ -57,23 +57,27 @@ def task_tag():
     relay = ["relay-check", "--kind", "task-assign", "--session", "pm-alpha"]
     old = {f"{SHADOW}/task-compliance.jsonl": jsonl([{"ts": "2026-11-26T09:00:00Z", "kind": "relay", "who": "pm-beta",
                                                        "reason": "task-assign relay without a Task token"}])}
-    return [{**c, "files": {**CONFIG, **c["files"]}} for c in [
+    # #12897: the mode is `[pm] task_ref_mode` only; TASK_TAG_MODE and local/task-mode are named and ignored.
+    return [
         case("has-tag-il", ["has-tag", "please run it\nTask: aq-T0b@1127"]),
         case("has-tag-dash", ["has-tag", "Task: T1a"]),
         case("has-tag-none", ["has-tag", "no task token here; Task:aq-T0bx is glued"]),
         case("relay-warn", relay + ["build the parser"]),
         case("relay-warn-appends", relay + ["build the parser"], files=old),
-        case("relay-refuse-env", relay + ["build the parser"], env={"TASK_TAG_MODE": "refuse"}),
-        case("relay-refuse-file", relay + ["build the parser"], files={"local/task-mode": "refuse\n"}),
-        case("relay-bad-mode-file", relay + ["build the parser"], files={"local/task-mode": "strict\n"}),
-        case("relay-tagged", relay + ["Task: aq-T0b build the parser"], env={"TASK_TAG_MODE": "refuse"}),
-        case("relay-no-task", relay + ["--no-task", "build the parser"], env={"TASK_TAG_MODE": "refuse"}),
-        case("relay-urgent", relay + ["--urgent", "build the parser"], env={"TASK_TAG_MODE": "refuse"}),
-        case("relay-urgent-text", relay + ["  URGENT: build the parser"], env={"TASK_TAG_MODE": "refuse"}),
-        case("relay-other-kind", ["relay-check", "--kind", "status", "build the parser"], env={"TASK_TAG_MODE": "refuse"}),
-        case("relay-voice", relay + ["[Owner via Codex] build the parser"], env={"TASK_TAG_MODE": "refuse"}),
-        case("relay-voice-other-name", relay + ["[Pat via Codex] build the parser"], env={"TASK_TAG_MODE": "refuse"}),
-    ]]
+        case("relay-refuse-config", relay + ["build the parser"], files=REFUSE),
+        case("relay-bad-config", relay + ["build the parser"],
+             files={".trusty-mpm/config.toml": '[pm]\ntask_ref_mode = "strict"\n'}),
+        case("relay-removed-env", relay + ["build the parser"], env={"TASK_TAG_MODE": "refuse"}),
+        case("relay-removed-file", relay + ["build the parser"], files={"local/task-mode": "refuse\n"}),
+        case("relay-tagged", relay + ["Task: aq-T0b build the parser"], files=REFUSE),
+        case("relay-dash-id", relay + ["Task: T1a build the parser"], files=REFUSE),
+        case("relay-no-task", relay + ["--no-task", "build the parser"], files=REFUSE),
+        case("relay-owner", relay + ["--owner", "build the parser"], files=REFUSE),
+        case("relay-urgent", relay + ["--urgent", "build the parser"], files=REFUSE),
+        case("relay-urgent-text", relay + ["  URGENT: build the parser"], files=REFUSE),
+        case("relay-other-kind", ["relay-check", "--kind", "status", "build the parser"], files=REFUSE),
+        case("relay-voice", relay + ["[Owner via Codex] build the parser"], files=REFUSE),
+    ]
 
 
 # ---- task_steer -------------------------------------------------------------------------------------------------

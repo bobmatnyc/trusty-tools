@@ -134,6 +134,24 @@ pub const UNFINISHED: &[&str] = &["OutcomeUnknown", "BrowserDisconnected"];
 // #12438: `stage` names the click step reached when the outcome was lost.
 pub const UNFINISHED_FIELDS: &[&str] = &["reason", "site", "landed", "stage"];
 
+/// Whether `exc`, a refusal of page op `op`, keeps the op's lease although
+/// `KEEP_LEASE` omits its code.
+///
+/// Why: a click the worker stopped and answered `OutcomeUnknown` itself (it
+/// names a `reason`) ended before the reply, so its lease can still read what
+/// the click did (#12660). After any other op the tab's document and origin
+/// may have changed, so the lease is dropped as before.
+/// What: true only for `page_click` and `page_click_at` with code
+/// `OutcomeUnknown` and a `reason` detail; a lost reply carries no `reason`.
+/// Test: `an_unknown_click_naming_its_reason_keeps_the_lease`,
+/// `an_unknown_navigate_naming_its_reason_drops_the_lease` in `tests/parity_pages.rs`.
+pub(crate) fn unknown_click_keeps_lease(op: &str, exc: &Refusal) -> bool {
+    // #12660: clicks only; a navigate or close_tab keeps its old drop.
+    matches!(op, "page_click" | "page_click_at")
+        && exc.code == "OutcomeUnknown"
+        && exc.details.iter().any(|(k, _)| k == "reason")
+}
+
 /// True for a short lowercase token (`[a-z0-9_.]`, 1 to 64 characters), the
 /// only shape a worker diagnostic takes, so no page text or URL is relayed.
 ///

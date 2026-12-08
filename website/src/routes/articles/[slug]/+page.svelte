@@ -12,6 +12,12 @@
 
 	let { data } = $props();
 	const article = $derived(data.article);
+	// A tutorial is listed on `/tutorials`, not on the home page.
+	const back = $derived(
+		article.kind === 'tutorial'
+			? { href: '/tutorials', label: 'All tutorials' }
+			: { href: '/#articles', label: 'All articles' }
+	);
 </script>
 
 <svelte:head>
@@ -24,8 +30,8 @@
 
 <article class="mx-auto max-w-3xl px-4 py-14 sm:px-6 sm:py-20">
 	<p>
-		<a href="/#articles" class="font-mono text-xs uppercase tracking-wider text-foundry-primary">
-			← All articles
+		<a href={back.href} class="font-mono text-xs uppercase tracking-wider text-foundry-primary">
+			← {back.label}
 		</a>
 	</p>
 	<h1
@@ -49,8 +55,8 @@
 	<div class="doc-prose article-prose mt-10">{@html article.html}</div>
 
 	<p class="mt-16 border-t border-foundry-border pt-6">
-		<a href="/#articles" class="font-mono text-xs uppercase tracking-wider text-foundry-primary">
-			← All articles
+		<a href={back.href} class="font-mono text-xs uppercase tracking-wider text-foundry-primary">
+			← {back.label}
 		</a>
 	</p>
 </article>

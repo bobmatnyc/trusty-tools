@@ -1,0 +1,19 @@
+crate   trusty-code
+version 0.8.4
+reason  Auto-recorded by preflight-publish.sh CHECK 5 under the internal numbering policy: a public-API break never forces a major version. See docs/reference/semver-gate.md.
+accept  auto_trait_impl_removed type SessionRegistry is no longer RefUnwindSafe
+accept  auto_trait_impl_removed type SessionRegistry is no longer UnwindSafe
+accept  auto_trait_impl_removed type SessionTodoStore is no longer RefUnwindSafe
+accept  auto_trait_impl_removed type SessionTodoStore is no longer UnwindSafe
+accept  auto_trait_impl_removed type SessionToolEventSink is no longer RefUnwindSafe
+accept  auto_trait_impl_removed type SessionToolEventSink is no longer UnwindSafe
+accept  constructible_struct_adds_field field AgentInfo.provider
+accept  constructible_struct_adds_field field ResolvedMcp.mcp_json
+accept  constructible_struct_adds_field field RunReport.context_warnings
+accept  constructible_struct_adds_field field RunTaskParams.engineer_provider
+accept  constructible_struct_adds_field field SessionEventEnvelope.turn
+accept  constructible_struct_adds_field field TaskRunParams.engineer_provider
+accept  enum_variant_added variant McpTier:McpJson
+accept  function_parameter_count_changed trusty_code::provider::resolve_max_tokens now takes 2 parameters instead of 1
+accept  pub_module_level_const_missing LOCAL_TM_AGENT_FORKS
+accept  pub_module_level_const_missing SHARED_TM_AGENT_FILES

@@ -1,2 +1,0 @@
-Fixed
-- `ensure_venv` and `ensure_venv_eager` now make the materialized sidecar `project/` equal the Python sources embedded in the running binary before they return ready. Before, `project/` was written only when the venv was first built, so a source change under an unchanged `uv.lock` (such as the #12387 batch clamp) never reached an install with a ready venv. The refresh swaps in a complete new tree under the bootstrap lock, does not rebuild the venv, and fails the call when it cannot write ([#12923](https://github.com/bobmatnyc/trusty-tools/issues/12923)).

@@ -137,12 +137,16 @@ pub(super) fn fixture_with(dir: &Path, result: Option<&str>) -> (PathBuf, PathBu
 pub(super) async fn ready(home: &AssistantHome, llm: &Arc<Scripted>, toml: &Path) -> AskEngine {
     let shared = SharedMcp::default();
     for _ in 0..2 {
+        // See #12453: the fixture's reads run only for a bound account.
         let engine = AskEngine::new(home.clone(), llm.clone())
             .with_mcp_config(toml)
-            .with_shared_mcp(shared.clone());
+            .with_shared_mcp(shared.clone())
+            .with_account_binding(super::bound_to("personal-test"));
         let root = engine.project_root().expect("project root");
         let set = engine.mcp_tools(&root).await.expect("MCP scope");
-        if tool_names(&build_registry(home, &set).registry).contains(&LIST_TASKS.to_string()) {
+        if tool_names(&build_registry(home, &set, "ta-ask:test").registry)
+            .contains(&LIST_TASKS.to_string())
+        {
             return engine;
         }
         shared.reset();

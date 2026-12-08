@@ -8,6 +8,17 @@ Unreleased changes live as fragments in `changelog.d/`.
 
 ---
 
+## [0.11.1] — 2026-12-08
+
+### Added
+
+- The extension popup shows the build the Chrome profile has loaded (the manifest `version_name`, or `version` when there is none). While connected it also says whether that build is the one the Trusty Browser service expects, naming both builds when they differ; an unknown expected build makes no claim. The worker returns the stamp from its latest handshake in the popup's `status` reply ([#12982](https://github.com/bobmatnyc/trusty-tools/issues/12982))
+
+### Fixed
+
+- A click that answers `OutcomeUnknown` with a `reason` (for example `timed_out` at `act.bound`) no longer ends its lease, so the next `page_read` or action on that lease can check what the click did instead of answering `StaleLease`. The extension sends such an answer only after it has stopped the action. An `OutcomeUnknown` with no `reason` (a reply that never came) still ends the lease. The click timeout itself is not fixed here ([#12660](https://github.com/bobmatnyc/trusty-tools/issues/12660)).
+- After an extension reload, a session that was attached reconnects with `browser_connect` instead of answering `AlreadyConnected` and then `BrowserDisconnected` on every call. The reload brings a new browser incarnation, which ends the grant. A call on the ended grant now answers `GrantEnded` with reason `browser_gone`, and `browser_connect` attaches again once the broker no longer lists the held grant. A session whose grant is still live is still refused with `AlreadyConnected` ([#12761](https://github.com/bobmatnyc/trusty-tools/issues/12761)).
+
 ## [0.11.0] — 2026-12-07
 
 ### Breaking

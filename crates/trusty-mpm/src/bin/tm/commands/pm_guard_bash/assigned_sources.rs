@@ -420,6 +420,34 @@ fn mktemp_location(body: &str) -> Option<Location> {
     })
 }
 
+/// The path a `NAME=` value that is one `mktemp` substitution creates, its
+/// random part as `XXXXXX`; `None` for any other value (#12361).
+///
+/// Why: the GP-016 here-document grant resolves a destination through the
+/// values a command assigns, and `S=$(mktemp -d)` gave it none to read.
+/// What: the value is `$(mktemp …)` or `` `mktemp …` ``, optionally inside one
+/// pair of double quotes, with nothing after it, and [`mktemp_location`]
+/// parses the call. A `$TMPDIR` location joins [`std::env::temp_dir`], which
+/// reads the `TMPDIR` the shell's `mktemp` reads; the caller refuses a command
+/// that sets `TMPDIR` or `PATH`.
+/// Test: `guard_12361_a_quoted_body_never_changes_the_verdict_class`,
+/// `guard_12361_an_unparsed_heredoc_or_unresolved_dest_keeps_the_scan`.
+pub(crate) fn mktemp_value(value: &str) -> Option<String> {
+    let inner = match value.strip_prefix('"') {
+        Some(rest) => rest.strip_suffix('"')?,
+        None => value,
+    };
+    let (body, after) = substitution_body(inner)?;
+    if !after.is_empty() {
+        return None;
+    }
+    let path = match mktemp_location(body)? {
+        Location::At(path) => path,
+        Location::TmpDir(file) => std::env::temp_dir().join(file).to_str()?.to_owned(),
+    };
+    Some(path.replace('*', "XXXXXX"))
+}
+
 /// The refusal for a write whose destination starts with a variable or
 /// substitution the guard cannot resolve to a literal path, or `None`.
 ///

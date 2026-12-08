@@ -180,17 +180,22 @@ impl DaemonClient {
     /// What: POSTs `{ text }` and returns the [`ManagedSendInputResponse`].
     /// #11796: a refusal (409 `sent: false`) keeps the daemon's reason, so
     /// `tm sessions send` exits non-zero and prints why nothing was sent.
-    /// Test: `rest_send_refuses_a_typed_draft` (the route half).
+    /// #12897: `origin` is mandatory; the daemon checks a relay for a
+    /// `Task: <id>` and answers a refusal as a 409 naming the form.
+    /// Test: `rest_send_refuses_a_typed_draft` (the route half),
+    /// `owner_origin_is_exempt_and_unknown_origin_is_400`.
     pub async fn send_to_managed_session(
         &self,
         id: &str,
         text: &str,
+        origin: crate::client::command::SendAs,
     ) -> anyhow::Result<ManagedSendInputResponse> {
         let url = format!("/api/v1/sessions/managed/{id}/send");
         let resp = self
             .post(&url)
             .json(&ManagedSendInputRequest {
                 text: text.to_string(),
+                origin,
             })
             .send()
             .await?;

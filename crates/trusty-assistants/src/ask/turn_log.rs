@@ -333,3 +333,26 @@ pub fn replay_window(turns: &[TurnRecord], max_turns: usize, max_chars: usize) -
     }
     &turns[turns.len() - kept..]
 }
+
+/// A transcript holding `turns` (the replay window), then `question` as the
+/// new user turn. #12881: moved here from `ask/mod.rs` to keep that file
+/// under the SLOC cap.
+/// Test: `super::tests::engine_tests::a_second_ask_sees_the_first_turn`.
+pub(crate) fn replay(
+    system: &str,
+    turns: &[TurnRecord],
+    question: &str,
+) -> trusty_code::agent_loop::Transcript {
+    use trusty_code::agent_loop::Transcript;
+    let Some((first, rest)) = turns.split_first() else {
+        return Transcript::seed(system, question);
+    };
+    let mut transcript = Transcript::seed(system, &first.question);
+    transcript.push_assistant(Some(first.answer.clone()), &[]);
+    for turn in rest {
+        transcript.push_user(&turn.question);
+        transcript.push_assistant(Some(turn.answer.clone()), &[]);
+    }
+    transcript.push_user(question);
+    transcript
+}

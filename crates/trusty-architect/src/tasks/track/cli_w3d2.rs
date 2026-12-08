@@ -1,6 +1,6 @@
 //! The W3d2 command lines on `trusty-architect-tasks`: `factory-tasks`
 //! (`factory_tasks.py seed|check`), `task-tag` (`task_tag.py
-//! relay-check|has-tag`) and `task-pulse` (`task_pulse.py`, in
+//! relay-check|has-tag|mode`) and `task-pulse` (`task_pulse.py`, in
 //! [`super::cli_pulse`] since #12471).
 //!
 //! Why: the poller and relay call these scripts; each verb takes the
@@ -94,6 +94,10 @@ pub fn run(
     match verb {
         "factory-tasks" => factory_tasks(args, checkout, shadow, deps, now),
         "task-tag" => {
+            // #12897: `mode` prints to stdout; every other verb only to stderr.
+            if let Some((out, err, code)) = tag_relay::mode_verb(args, deps.env, checkout) {
+                return outcome(out, err, code);
+            }
             let (err, code) = tag_relay::main(args, deps.env, checkout, shadow, now);
             outcome(String::new(), err, code)
         }

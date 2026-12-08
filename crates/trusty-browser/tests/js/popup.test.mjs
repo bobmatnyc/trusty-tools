@@ -201,3 +201,85 @@ test("the page puts the badge and account above the buttons and carries no Forge
   // `button { display: block }` outranks the browser's own `[hidden]` rule; without this one Retry always shows.
   assert.match(css, /\[hidden\] \{ display: none !important; \}/);
 });
+
+// #12982: the popup names the extension build the profile runs, from the running manifest's version_name, and,
+//   while connected, whether it is the build the Trusty Browser service expects (the handshake's asset stamp).
+const LOADED = "9.9.9+deadbeefdeadbeef";
+const CURRENT = /is the build the Trusty Browser service expects/;
+const MISMATCH = /service expects build/;
+// A popup whose manifest carries `versionName` (omitted when undefined) and whose worker answers `status`.
+async function buildPopup(versionName, status) {
+  const shown = {...structuredClone(manifest), version:"9.9.9"};
+  if (versionName !== undefined) shown.version_name = versionName;
+  const ctx = popup({runtime:{getManifest:() => structuredClone(shown), sendMessage:async () => ({ok:true, ...status})},
+    permissions:{contains:async () => true}});
+  await settle();
+  return ctx;
+}
+const buildText = ctx => ctx.el("build").hidden ? "" : ctx.el("build").textContent;
+
+test("the popup shows the loaded version_name from the running manifest, connected or not", async () => {
+  for (const connected of [null, "g-000000000001"]) {
+    const ctx = await buildPopup(LOADED, {connected, email:"qa@example.org"});
+    assert.equal(ctx.el("version").textContent, "Extension " + LOADED, String(connected));
+    assert.equal(ctx.el("version").hidden, false);
+    // The version line is not the error line.
+    assert.equal(ctx.el("status").textContent, "");
+  }
+});
+
+test("a connected popup whose loaded build is the expected one says it is current", async () => {
+  const ctx = await buildPopup(LOADED, {connected:"g-1", email:"qa@example.org", expected_assets:"deadbeefdeadbeef"});
+  assert.match(buildText(ctx), CURRENT);
+  assert.doesNotMatch(buildText(ctx), MISMATCH);
+});
+
+test("a connected popup whose loaded build differs names the loaded and the expected build", async () => {
+  const ctx = await buildPopup(LOADED, {connected:"g-1", email:"qa@example.org", expected_assets:"0123456789abcdef"});
+  const text = buildText(ctx);
+  assert.match(text, /this profile runs build deadbeefdeadbeef/);
+  assert.match(text, /service expects build 0123456789abcdef/);
+  assert.doesNotMatch(text, CURRENT);
+});
+
+test("an unknown expected or loaded build makes no claim of current or of a mismatch", async () => {
+  const cases = {
+    "not connected": [LOADED, {connected:null, expected_assets:"deadbeefdeadbeef"}],
+    "an older worker without the field": [LOADED, {connected:"g-1"}],
+    "an acknowledgement without assets": [LOADED, {connected:"g-1", expected_assets:null}],
+    "a version_name without a stamp": ["9.9.9", {connected:"g-1", expected_assets:"deadbeefdeadbeef"}],
+    "no version_name": [undefined, {connected:"g-1", expected_assets:"deadbeefdeadbeef"}],
+    "an expected value of the wrong shape": [LOADED, {connected:"g-1", expected_assets:"DEADBEEFDEADBEEF"}],
+    "markup as the expected value": [LOADED, {connected:"g-1", expected_assets:"<b>deadbeef</b>"}],
+    "an empty loaded stamp equals nothing": ["9.9.9+", {connected:"g-1", expected_assets:""}],
+  };
+  for (const [name, [versionName, status]] of Object.entries(cases)) {
+    const ctx = await buildPopup(versionName, {email:"qa@example.org", ...status});
+    assert.equal(buildText(ctx), "", name);
+  }
+});
+
+test("without a version_name the popup shows the manifest version and nothing about the build", async () => {
+  const ctx = await buildPopup(undefined, {connected:"g-1", email:"qa@example.org", expected_assets:"deadbeefdeadbeef"});
+  assert.equal(ctx.el("version").textContent, "Extension 9.9.9");
+  assert.equal(buildText(ctx), "");
+});
+
+test("a failed status read still shows the loaded version and no build claim", async () => {
+  const ctx = popup({runtime:{getManifest:() => ({...structuredClone(manifest), version_name:LOADED}),
+    sendMessage:async () => ({ok:false, error:"AuditUnavailable"})}, permissions:{contains:async () => true}});
+  await settle();
+  assert.equal(ctx.el("version").textContent, "Extension " + LOADED);
+  assert.equal(buildText(ctx), "");
+});
+
+test("the version lines are plain text after the controls, wrap inside the popup, and are not #status", () => {
+  // Manifest and daemon values reach the page through textContent only.
+  assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+  const at = id => html.indexOf(`id="${id}"`);
+  assert.ok(at("retry") < at("version") && at("version") < at("build"), "version lines follow the controls");
+  assert.match(html, /<p id="version"><\/p>/);
+  assert.match(html, /<p id="build" hidden><\/p>/);
+  assert.doesNotMatch(html.slice(at("version") - 80, at("build") + 40), /aria-hidden/);
+  assert.match(css, /\.about p \{[^}]*overflow-wrap: anywhere;/);
+});

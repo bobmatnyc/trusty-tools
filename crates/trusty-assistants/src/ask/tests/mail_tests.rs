@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::{empty_servers, instance, tool_names};
+use super::{empty_servers, instance, tool_names, unbound};
 use crate::ask::SEND_EMAIL_TOOL_NAME;
 use crate::ask::approval::{ApprovalCtx, permission, propose};
 use crate::ask::bound_account::{AccountBinding, AccountError};
@@ -510,7 +510,13 @@ async fn the_gworkspace_sender_calls_compose_email_send_on_the_account() {
     let mut loaded = ToolRegistry::new();
     loaded.register(stub.clone());
     let name = composed_name(GWORKSPACE_SERVER, COMPOSE_EMAIL_TOOL);
-    let (view, _) = read_only_view(&loaded, std::slice::from_ref(&name));
+    let (view, _) = read_only_view(
+        &loaded,
+        std::slice::from_ref(&name),
+        &unbound(),
+        "izzie",
+        Ok("izzie".into()),
+    );
     assert!(tool_names(&view).is_empty());
 
     let draft = Draft {
@@ -757,8 +763,9 @@ async fn an_in_band_tool_error_is_not_sent_and_a_transport_error_may_be() {
     }
 }
 
-/// Production construction (`build_registry`, no binding) fails closed even
-/// for a draft the owner already approved, and leaves that approval unused.
+/// Production construction (`build_registry`) for a home with no
+/// `[gworkspace] account` fails closed even for a draft the owner already
+/// approved, and leaves that approval unused. See #12453: no fallback account.
 #[tokio::test]
 async fn the_production_registry_fails_closed_on_a_pre_approved_draft() {
     let tmp = tempfile::tempdir().unwrap();
@@ -777,13 +784,16 @@ async fn the_production_registry_fails_closed_on_a_pre_approved_draft() {
 
     let servers = empty_servers(&tmp);
     let set = trusty_code::mcp::McpToolSet::load_at(&servers, home.path()).await;
-    let tools = build_registry(&home, &set);
+    let tools = build_registry(&home, &set, "ta-ask:test");
     let mut args = with_id(draft_args(), &id);
     args["account"] = json!(BOUND);
     let yes = engine_turn(&thread, Some("yes"));
     match in_turn(yes, tools.registry.dispatch(SEND_EMAIL_TOOL_NAME, args)).await {
         ToolResult::Error { message, .. } => {
-            assert!(message.contains(NO_BINDING), "{message}");
+            assert!(
+                message.contains("has no gworkspace account bound"),
+                "{message}"
+            );
             assert!(message.contains("nothing was sent"), "{message}");
         }
         ToolResult::Success { text, .. } => panic!("sent without a binding: {text}"),

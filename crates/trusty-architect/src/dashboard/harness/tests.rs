@@ -199,6 +199,105 @@ fn harness_build_matches_python() {
     );
 }
 
+/// #12718: one timed build over the golden fixture on a clock that moves
+/// 3 ms per read, its snapshot checked equal to the untimed build's.
+fn timed_build(fast: bool) -> super::timing::Timing {
+    let g = Golden::load();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let tree = dir.path().join("tree");
+    copy_tree(&serve_fixture().join("tree"), &tree);
+    let (inbox, claude) = (tree.join("inbox"), tree.join("claude"));
+    let arch = |_: &Path, _: Option<&str>| loads(r#"{"ctx_k": 1}"#).map_err(|e| e.py_str());
+    let (cwds, roots) = (pairs(g.input("project_cwds")), pairs(g.input("roots")));
+    let null = PyValue::Null;
+    let inp = Input {
+        inbox: &inbox,
+        projects_dir: &claude,
+        sessions: list(g.input("sessions")),
+        items: list(g.input("items")),
+        goals: list(g.input("goals")),
+        project_cwds: &cwds,
+        roots: &roots,
+        user_state: &null,
+        tmux: None,
+        fast,
+        now: g.now,
+        architect_ctx: &arch,
+    };
+    let clock = super::timing::stepping(3);
+    let mut t = super::timing::StageTimer::new(&clock);
+    let got = super::build::build_timed(&HarnessState::default(), &inp, &mut t).expect("timed");
+    let want = build(&HarnessState::default(), &inp).expect("untimed");
+    assert_eq!(dumps(&got, None, true), dumps(&want, None, true));
+    t.finish(if fast { "harness_fast" } else { "harness" })
+}
+
+/// The line's `key=value` pairs, after the `harness rebuild` prefix.
+fn fields(line: &str) -> Vec<(String, String)> {
+    let rest = line.strip_prefix("harness rebuild ").expect("prefix");
+    rest.split(' ')
+        .map(|kv| {
+            let (k, v) = kv.split_once('=').expect("key=value");
+            (k.to_owned(), v.to_owned())
+        })
+        .collect()
+}
+
+const TIMING_KEYS: [&str; 11] = [
+    "kind",
+    "total_ms",
+    "store_ms",
+    "tmux_ms",
+    "inbox_ms",
+    "name_dirs_ms",
+    "agents_ms",
+    "docs_ms",
+    "archctx_ms",
+    "il_ms",
+    "rest_ms",
+];
+
+/// #12718: every key once, in order; the parts sum to the total; each stage
+/// `build_timed` times was measured.
+#[test]
+fn harness_timing_names_every_stage_once() {
+    let line = timed_build(false).line();
+    let f = fields(&line);
+    let keys: Vec<&str> = f.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(keys, TIMING_KEYS, "{line}");
+    let val = |k: &str| f.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str());
+    assert_eq!(val("kind"), Some("harness"));
+    let ms = |k: &str| val(k).and_then(|v| v.parse::<u128>().ok());
+    for k in [
+        "inbox_ms",
+        "name_dirs_ms",
+        "agents_ms",
+        "docs_ms",
+        "archctx_ms",
+    ] {
+        assert!(ms(k).is_some_and(|n| n > 0), "{k} not measured: {line}");
+    }
+    // `snapshot` times store and tmux and the fleet build times il; none
+    // runs inside `build_timed`.
+    for k in ["store_ms", "tmux_ms", "il_ms"] {
+        assert_eq!(val(k), Some("skip"), "{line}");
+    }
+    let parts: u128 = TIMING_KEYS[2..].iter().filter_map(|k| ms(k)).sum();
+    assert_eq!(Some(parts), ms("total_ms"), "{line}");
+}
+
+/// #12718: the fast build marks the docs scan `skip`, with the same keys.
+#[test]
+fn harness_timing_fast_build_skips_docs() {
+    let line = timed_build(true).line();
+    let f = fields(&line);
+    let keys: Vec<&str> = f.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(keys, TIMING_KEYS, "{line}");
+    assert!(line.contains(" kind=harness_fast "), "{line}");
+    assert!(line.contains(" docs_ms=skip "), "{line}");
+    assert!(!line.contains(" agents_ms=skip "), "{line}");
+}
+
 /// `session_status`, `map_state`, `architect_state`, `resolve_target` and
 /// `tmux_sessions` over the recorded input tables.
 #[test]

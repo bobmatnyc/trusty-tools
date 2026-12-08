@@ -59,6 +59,15 @@
 //!    `repair_watch`; its caller keeps waiting past the timeout (up to
 //!    `REPAIR_WAIT_CAP`), and other openers are refused until it returns. A
 //!    caller still queued behind that repair is released at its own timeout.
+//!  - **Time before the repair callback counts against the timeout (#12884).**
+//!    redb flushes the header before it reports a repair, and a hung volume
+//!    hangs in the same stretch, so the caller is not kept waiting there. If
+//!    the timeout fires while the file's header says it was not closed
+//!    cleanly and no repair has been reported yet, the caller gets
+//!    `CorpusOpenTimeout` with `repair_pending` set, whose message names the
+//!    pending repair; the attempt runs on and the path is refused until it
+//!    returns. The longest a caller waits is the open timeout, or
+//!    `REPAIR_WAIT_CAP` once its own attempt reports a repair.
 //!  - **Syscall-isolated, stable gate key.** The gate key is derived by
 //!    canonicalizing the file's PARENT directory (never the file itself,
 //!    which may not exist yet) inside `spawn_blocking` — never on the calling
@@ -100,15 +109,30 @@ use crate::core::corpus::repair_watch::RepairFlags;
 /// `anyhow` context wrapping and cannot be broken by rewording.
 /// What: carries the path and the deadline that elapsed; `Display` reproduces
 /// the pre-#4333 message verbatim so log/output consumers are unaffected.
-/// Test: `open_failure::tests::classify_timeout_marker_is_transient`.
+/// #12884: `repair_pending` marks a timeout whose own attempt was about to
+/// repair the file; its message says so instead of the ordinary wording.
+/// Test: `open_failure::tests::classify_timeout_marker_is_transient`,
+/// `a_slow_pre_repair_flush_times_out_as_repair_pending`.
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "corpus open timed out after {timeout:?} for {path} — an opener is still running; \
-     retry shortly (issue #3659)"
+    "corpus open timed out after {timeout:?} for {path} — {}",
+    timeout_detail(.repair_pending)
 )]
 pub(crate) struct CorpusOpenTimeout {
     pub(crate) path: String,
     pub(crate) timeout: std::time::Duration,
+    pub(crate) repair_pending: bool,
+}
+
+/// The tail of a [`CorpusOpenTimeout`] message (#12884).
+fn timeout_detail(repair_pending: &bool) -> &'static str {
+    if *repair_pending {
+        "the file was not closed cleanly, so the open may be about to repair it (redb \
+         reports a repair only after its header flush); the open continues in the \
+         background and this path is refused until it returns; retry shortly (issue #12884)"
+    } else {
+        "an opener is still running; retry shortly (issue #3659)"
+    }
 }
 
 /// Typed marker: the per-path wedge latch is set, so this caller was refused
@@ -353,7 +377,8 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 /// `tests::wedge_clears_once_the_slow_opener_finishes_err`,
 /// `unclean_stop_corpus_reopens_through_its_repair_without_timing_out`,
 /// `slow_open_of_a_clean_corpus_still_times_out`,
-/// `an_opener_queued_before_a_repair_is_released_at_its_own_timeout`.
+/// `an_opener_queued_before_a_repair_is_released_at_its_own_timeout`,
+/// `a_slow_pre_repair_flush_times_out_as_repair_pending`.
 pub(crate) async fn open_serialized<F, T>(path: &Path, open_fn: F) -> Result<T>
 where
     F: FnOnce() -> Result<T> + Send + 'static,
@@ -379,8 +404,10 @@ where
     let flags = RepairFlags {
         attempt: Arc::new(AtomicBool::new(false)),
         gate: Arc::clone(&gate.repairing),
+        pending: Arc::new(AtomicBool::new(false)),
     };
     let own_repair = Arc::clone(&flags.attempt);
+    let repair_pending = Arc::clone(&flags.pending);
     let attempt = Attempt::begin(Arc::clone(&gate));
 
     // Issue #3659 review finding #1: the gate-acquire + blocking open run as
@@ -435,18 +462,27 @@ where
                 // The spawned attempt is NOT aborted. Latch the path so later
                 // callers fail fast; the attempt clears the latch when it ends.
                 gate.mark_wedged();
+                // #12884: a timeout before this attempt's repair callback fired
+                // must not read as a hung open when the header says a repair is next.
+                let pending = repair_pending.load(Ordering::Acquire);
                 tracing::error!(
                     path = %path_display,
                     timeout = ?timeout_dur,
+                    repair_pending = pending,
                     "corpus open wedged past the timeout — a blocking redb open has not yet \
-                     returned (likely a TCC-denied/blocked volume, issue #718, or a slow \
-                     disk); this path is refused for new callers until the in-flight \
-                     attempt finishes (issue #3659)"
+                     returned (likely a TCC-denied/blocked volume, issue #718, a slow disk, \
+                     or the header flush before a repair when repair_pending, issue #12884); \
+                     this path is refused for new callers until the in-flight attempt \
+                     finishes (issue #3659)"
                 );
                 // #4333: the TYPED timeout marker is classified transient, never
                 // as the corrupted format that invites a destructive rebuild.
                 return Err(anyhow::Error::new(
-                    crate::core::corpus::open_failure::timeout_marker(path_display, timeout_dur),
+                    crate::core::corpus::open_failure::timeout_marker(
+                        path_display,
+                        timeout_dur,
+                        pending,
+                    ),
                 ));
             }
         }

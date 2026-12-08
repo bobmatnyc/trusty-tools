@@ -636,12 +636,22 @@ pub(crate) fn relink_spool_files(dir: &Path) {
         if path.extension().is_none_or(|x| x != "ndjson") {
             continue;
         }
-        let bytes = std::fs::read(&path).expect("read spool file");
-        let mode = std::fs::metadata(&path).expect("spool meta").permissions();
-        std::fs::remove_file(&path).expect("unlink spool file");
-        std::fs::write(&path, bytes).expect("rewrite spool file");
-        std::fs::set_permissions(&path, mode).expect("spool mode");
+        relink_spool_file(&path);
     }
+}
+
+/// Move one spool file onto a fresh inode, same name, bytes and mode.
+///
+/// #12521: a start's replay locks a deferred file to read it, then releases
+/// it; a child forked in that window keeps the lock until its exec. Relinking
+/// just that file leaves a file the publisher still claims untouched.
+/// Test: `a_retaken_file_survives_the_bus_going_down_again_and_an_unwritable_stop_10517`.
+pub(crate) fn relink_spool_file(path: &Path) {
+    let bytes = std::fs::read(path).expect("read spool file");
+    let mode = std::fs::metadata(path).expect("spool meta").permissions();
+    std::fs::remove_file(path).expect("unlink spool file");
+    std::fs::write(path, bytes).expect("rewrite spool file");
+    std::fs::set_permissions(path, mode).expect("spool mode");
 }
 
 /// Replay the settings backups a pre-#12077-part-4c launch left in `ws`.

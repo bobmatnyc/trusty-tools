@@ -653,6 +653,10 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
     }
     // See G0b IL auto-apply: an IL block in this turn updates this session's ledger.
     super::il_auto_apply::on_hook(&event, stdin_payload.as_ref(), &session_id);
+    // #12897: one PM turn row per main-agent Stop; fail-open, no stdout.
+    if event == "Stop" {
+        super::turn_ledger_hook::on_pm_stop(stdin_payload.as_ref(), &session_id);
+    }
 
     // #2610: on turn-end events (main agent Stop / delegated SubagentStop),
     // flag a final message that "parks" the agent — one that ends the turn to

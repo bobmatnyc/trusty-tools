@@ -290,6 +290,8 @@ pub(crate) mod pm_guard_enter_worktree;
 // #11353: the Fable cap on the live dispatch path.
 pub(crate) mod pm_guard_fable;
 pub(crate) mod pm_guard_fanout;
+// #12897: GP-057, the PM dispatch's `Task: <id>` line.
+pub(crate) mod pm_guard_task_ref;
 // #8878: the hard floor (D8) and the Architect exemption (D4 remainder, D5).
 pub(crate) mod pm_guard_floor;
 // #8625: no tool call reads a kuzu-memory store, the import venv or its temp export.
@@ -420,6 +422,9 @@ pub(crate) mod completion_evidence_hook;
 pub(crate) mod pm_guard_stale_copy;
 // #11398: `tm hook --turn-task`, the PM's per-turn task stamp.
 pub(crate) mod turn_task_hook;
+// #12897: the per-turn ledger's hook writers and the `tm turns` reader.
+pub(crate) mod turn_ledger_hook;
+pub(crate) mod turns_cli;
 // #12715: stale trusty-* MCP server record, prompt notice and doctor rows.
 pub(crate) mod mcp_drift_hook;
 // #9389: `tm hook --capture-prompt`.
