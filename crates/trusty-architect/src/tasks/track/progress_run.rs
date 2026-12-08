@@ -47,6 +47,9 @@ pub enum ProgressRunError {
     /// A `TypeError` the script raises.
     #[error("TypeError: {0}")]
     Type(String),
+    /// A `ValueError` the script raises: an epoch `_iso` cannot format.
+    #[error("ValueError: {0}")]
+    Value(String),
     /// A live task with no `id`.
     #[error("KeyError: 'id'")]
     NoId,
@@ -157,7 +160,8 @@ fn done_when(t: &Json) -> Result<&str, ProgressRunError> {
 ///
 /// # Errors
 /// [`ProgressRunError`] where the script raises: the ledger, a malformed
-/// ticks item or state file, the state write. Also
+/// ticks item or state file, an event time `_iso` cannot format, the state
+/// write. Also
 /// [`ProgressRunError::TasksDbUnreadable`], before any write, where the
 /// script read an unreadable `tasks.db` as no events (#12294).
 pub fn run(
@@ -232,7 +236,8 @@ pub fn run(
         let changed = differs(&old, info.pct);
         let moved = changed || info.last_activity > have_at;
         if moved {
-            let at = iso(if changed { now } else { info.last_activity });
+            // #12294: an epoch the script cannot format fails the run before any write.
+            let at = iso(if changed { now } else { info.last_activity })?;
             ops.push(obj([
                 ("op", "pulse".into()),
                 ("id", id.as_str().into()),

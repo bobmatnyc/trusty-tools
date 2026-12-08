@@ -55,14 +55,36 @@ pub fn iso_epoch(v: Option<&Json>) -> Option<f64> {
     strptime_utc(&head, "%Y-%m-%dT%H:%M:%S")
 }
 
-/// `_iso(epoch)`: `datetime.fromtimestamp(epoch, utc)` (rounded to the
+/// `0001-01-01T00:00:00Z`, the first second `datetime` can hold.
+const MIN_EPOCH: f64 = -62_135_596_800.0;
+/// `9999-12-31T23:59:59Z`, the last second `datetime` can hold.
+const MAX_EPOCH: f64 = 253_402_300_799.0;
+
+/// Why: a pulse's `progress_at` must be a time the script could write; where
+/// `datetime.fromtimestamp` raises, the run writes nothing (#12294).
+/// What: `_iso(epoch)`: `datetime.fromtimestamp(epoch, utc)` (rounded to the
 /// microsecond) as `%Y-%m-%dT%H:%M:%SZ`.
-pub fn iso(epoch: f64) -> String {
-    let micros = (epoch * 1e6).round_ties_even();
-    let secs = (micros / 1e6).floor() as i64;
-    chrono::DateTime::from_timestamp(secs, 0)
+/// Test: `progress_run_goldens_replay_against_the_port`,
+/// `progress_run_fails_closed_on_an_out_of_range_event_ts`.
+///
+/// # Errors
+/// [`ProgressRunError::Value`] naming `epoch` when it is not finite or falls
+/// outside the years 1 to 9999.
+pub fn iso(epoch: f64) -> Result<String, ProgressRunError> {
+    // #12294: the script raises here; a default string wrote a pulse and saved the cursor.
+    let secs = ((epoch * 1e6).round_ties_even() / 1e6).floor();
+    if !(MIN_EPOCH..=MAX_EPOCH).contains(&secs) {
+        return Err(out_of_range(epoch));
+    }
+    chrono::DateTime::from_timestamp(secs as i64, 0)
         .map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string())
-        .unwrap_or_default()
+        .ok_or_else(|| out_of_range(epoch))
+}
+
+/// [`ProgressRunError::Value`] for an epoch [`iso`] cannot format.
+fn out_of_range(epoch: f64) -> ProgressRunError {
+    let shown = py_float_repr(epoch);
+    ProgressRunError::Value(format!("timestamp out of range: {shown}"))
 }
 
 /// `json.load(open(path, encoding="utf-8"))`, `None` on `OSError` or `ValueError`.

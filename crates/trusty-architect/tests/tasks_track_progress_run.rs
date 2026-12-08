@@ -103,6 +103,20 @@ fn files(dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
 /// `tasks.db unreadable` error on one line and leaves the trial ledger and
 /// the state file exactly as they were.
 fn assert_fails_closed(shadow: &ShadowRoot, inputs: &Inputs, args: &RunArgs, now: f64, at: &str) {
+    assert_refused(shadow, inputs, args, now, at, "tasks.db unreadable: ");
+}
+
+/// #12294: `run` returns an error that starts with `prefix`, on one line,
+/// and leaves the trial ledger and the state file exactly as they were.
+/// Returns the error text.
+fn assert_refused(
+    shadow: &ShadowRoot,
+    inputs: &Inputs,
+    args: &RunArgs,
+    now: f64,
+    at: &str,
+    prefix: &str,
+) -> String {
     let mut before = Vec::new();
     files(&shadow.progress_il(), &mut before);
     let state = std::fs::read(shadow.progress_state()).ok();
@@ -111,10 +125,7 @@ fn assert_fails_closed(shadow: &ShadowRoot, inputs: &Inputs, args: &RunArgs, now
         panic!("{at}: the run must fail closed, got {got:?}");
     };
     let line = format!("task_progress: {e}\n");
-    assert!(
-        e.to_string().starts_with("tasks.db unreadable: "),
-        "{at}: {line}"
-    );
+    assert!(e.to_string().starts_with(prefix), "{at}: {line}");
     assert_eq!(line.lines().count(), 1, "{at}: one line: {line}");
     let mut after = Vec::new();
     files(&shadow.progress_il(), &mut after);
@@ -124,6 +135,7 @@ fn assert_fails_closed(shadow: &ShadowRoot, inputs: &Inputs, args: &RunArgs, now
         state,
         "{at}: no state saved"
     );
+    e.to_string()
 }
 
 fn args_of(want: &Value) -> RunArgs {
@@ -302,4 +314,38 @@ fn progress_run_fails_closed_on_a_bad_source() {
     assert!(!res.skipped);
     let state = std::fs::read_to_string(shadow.progress_state()).expect("state saved");
     assert!(state.starts_with("{\"cursor\": \"0|"), "{state}");
+}
+
+/// Inserts one `events` row of `aq-T0b` (eid 8, kind `ci`) at `ts`.
+fn add_event(db: &Path, ts: &str) {
+    let q = format!(
+        "INSERT INTO events (eid, ts, ingested, kind, real, task, msg_id, ref, src) VALUES (8, {ts}, 1.0, 'ci', 1, 'aq-T0b', '', 'run 1', 'test');"
+    );
+    sql(db, &q);
+}
+
+/// Why: #12294 C1 fix round: the script's `_iso` raises on an epoch outside
+/// `datetime`'s years, so it writes no pulse and saves no cursor.
+/// What: after a full run, an `aq-T0b` event at a millisecond `ts` (1.7e12)
+/// or past chrono's range (9e12) leaves the figure at 95, so `progress_at`
+/// would be that time: the run returns `ValueError` naming the value, writes
+/// no ledger op and keeps the first run's cursor. The frozen script raises
+/// `ValueError: year must be in 1..9999, not 55840` on the same input.
+/// Test: `progress_run_fails_closed_on_an_out_of_range_event_ts`.
+#[test]
+fn progress_run_fails_closed_on_an_out_of_range_event_ts() {
+    let g = golden();
+    let now = g["now"].as_f64().expect("now");
+    let case = json!({"broken_db": false, "state_file": null});
+    let full = RunArgs::default();
+    for (ts, shown) in [("1.7e12", "1700000000000.0"), ("9e12", "9000000000000.0")] {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let (shadow, inputs) = world(tmp.path(), &g, &case);
+        let first = run(&shadow, &inputs, &full, &FakeClock::new(now), "");
+        assert!(first.is_ok(), "ts {ts}: first run: {first:?}");
+        add_event(&inputs.tasks_db, ts);
+        let at = format!("ts {ts}");
+        let e = assert_refused(&shadow, &inputs, &full, now, &at, "ValueError: ");
+        assert!(e.contains(shown), "{at}: names the value: {e}");
+    }
 }
