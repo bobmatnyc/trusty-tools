@@ -11588,7 +11588,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-browser"
-version = "0.11.2"
+version = "0.12.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
