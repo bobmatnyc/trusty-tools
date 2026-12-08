@@ -507,8 +507,7 @@ fn a_decoy_after_an_escaped_quote_is_refused_13016() {
 #[test]
 fn a_decoy_in_an_ansi_c_string_is_refused_13016() {
     let fx = fixture();
-    let command = "echo $'a\\'\nd=$(mktemp)\nb' \\'\necho x > $d/y";
-    assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
+    unresolved(&fx, "echo $'a\\'\nd=$(mktemp)\nb' \\'\necho x > $d/y");
 }
 
 /// #13016 (a): a `\` continuation makes the next line an argument.
@@ -519,11 +518,14 @@ fn a_decoy_on_a_continued_line_is_refused_13016() {
 }
 
 /// #13016 (a): unbalanced quotes record no newline boundary; an apostrophe in
-/// a comment is the flip this costs.
+/// a comment is the flip this costs. The second row is stopped by the
+/// balance term alone: the comment's `'` shifts the scan, so the decoy's
+/// newline reads as unquoted.
 #[test]
 fn an_unbalanced_text_records_no_newline_boundary_13016() {
     let fx = fixture();
     unresolved(&fx, "# it's\nd=$(mktemp)\necho x > $d/y");
+    unresolved(&fx, "# it's\necho 'q\nd=$(mktemp)\n'\necho x > $d/y");
 }
 
 /// #13016 (a): a data here-document body is blanked before the scan.
@@ -623,6 +625,48 @@ fn a_copy_into_an_anchor_dir_through_a_variable_is_refused_13016() {
     let home = fx.home.display().to_string();
     let command = format!("A={home}/.trusty-mpm; cp a.txt $A/config.toml"); // path-literal: allow (guard input)
     assert!(pm_bash(&fx, &command).is_some(), "allowed: {command}");
+}
+
+/// #13016 (e): an unprotected name under an anchor directory is refused by
+/// the anchor reading of `$A`, not by the name rule.
+#[test]
+fn a_plain_name_into_an_anchor_dir_through_a_variable_is_refused_13016() {
+    let fx = fixture();
+    let home = fx.home.display().to_string();
+    let command = format!("A={home}/.trusty-mpm/architect-launch; cp a.txt $A/rec.json"); // path-literal: allow (guard input)
+    let reason = pm_bash(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
+    assert!(
+        reason.contains("resolves to a trust anchor"),
+        "{command}: {reason}"
+    );
+}
+
+/// #13016 (e): `cp --parents` of an anchor path into a `mktemp` directory
+/// keeps the whole reading, which carries the protected name.
+#[test]
+fn cp_parents_of_an_anchor_into_a_mktemp_dest_is_refused_13016() {
+    let fx = fixture();
+    let config = fx.anchor.display().to_string();
+    let command = format!("P={config}; D=$(mktemp -d); cp --parents $P $D/");
+    let reason = pm_bash(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
+    assert!(
+        reason.contains("matches a protected name in a directory the guard cannot place"),
+        "{command}: {reason}"
+    );
+}
+
+/// #13016 (e): a variable source named `.claude` copied into a placed plain
+/// directory is refused by the project-settings rule.
+#[test]
+fn a_dot_claude_source_into_a_placed_dir_is_refused_13016() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    let command = format!("P={t}/proj/.claude; D={t}/d; cp -r $P $D/");
+    let reason = pm_bash(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
+    assert!(
+        reason.contains("Project settings write denied (#8454)"),
+        "{command}: {reason}"
+    );
 }
 
 /// #13016 (e), O4: a source reading of `/` has an empty basename, judged as
