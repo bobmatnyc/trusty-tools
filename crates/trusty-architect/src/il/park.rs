@@ -23,6 +23,7 @@ use super::error::{IlError, IlResult, invalid};
 use super::json::{Json, obj};
 use super::ledger::{Fault, Ledger};
 use super::ops::{Ctx, ev};
+use super::prune::prune_reminders;
 use super::remind;
 use super::store::{Paths, atomic_write, size_of};
 use crate::pystr::py_repr;
@@ -38,7 +39,7 @@ pub fn parked_path(paths: &Paths) -> PathBuf {
 }
 
 /// Python's text for an `OSError` from `open()`: `[Errno N] <strerror>: '<path>'`.
-fn os_error(e: &std::io::Error, path: &Path) -> String {
+pub(super) fn os_error(e: &std::io::Error, path: &Path) -> String {
     let text = e.to_string();
     let msg = text.split(" (os error").next().unwrap_or(&text);
     match e.raw_os_error() {
@@ -210,8 +211,12 @@ impl Ledger {
     /// named id, deduplicated in order; an unknown, unparked or reminded one
     /// refuses and nothing moves) is appended to `parked.json` after the side
     /// file's other tasks, then removed from `state.json` in one commit with the
-    /// log line `<code>-park update "parked N to parked.json"`.
-    /// Test: `il_park_goldens_replay_against_the_port` (`archive-*`, `crash-*`).
+    /// log line `<code>-park update "parked N to parked.json, M done reminders
+    /// archived"`. Done reminders over 24 h old go to `archive.jsonl` in that
+    /// same commit (#12294, 2b2096bf06); "nothing to archive" only when neither
+    /// a task nor a reminder moves.
+    /// Test: `il_park_goldens_replay_against_the_port` (`archive-*`, `crash-*`, `reminders-*`),
+    /// `park_archive_reminder_write_failure_keeps_state`.
     ///
     /// # Errors
     /// `Invalid` for a refused id; `Corrupt` for a malformed state or side
@@ -226,6 +231,20 @@ impl Ledger {
         } else {
             (named(&st, ids)?, Vec::new())
         };
+        // #12294: done reminders over 24 h leave state.json in the same commit. Python prunes the
+        // same task objects it moves, so a moved task carries its pruned reminders and `remind_n`.
+        let rem = prune_reminders(&mut st, ctx.clock.now_unix());
+        let names: Vec<String> = chosen.iter().map(|t| t.s("id").to_owned()).collect();
+        let chosen: Vec<Json> = names
+            .iter()
+            .filter_map(|n| {
+                st.arr("tasks")
+                    .iter()
+                    .rev()
+                    .find(|t| t.s("id") == n.as_str())
+                    .cloned()
+            })
+            .collect();
         let note = if skipped.is_empty() {
             String::new()
         } else {
@@ -235,37 +254,47 @@ impl Ledger {
                 skipped.join(", ")
             )
         };
-        if chosen.is_empty() {
+        if chosen.is_empty() && rem.is_empty() {
             return Ok(format!("nothing to archive{note}"));
         }
-        let names: Vec<String> = chosen.iter().map(|t| t.s("id").to_owned()).collect();
+        let rnote = if rem.is_empty() {
+            String::new()
+        } else {
+            format!("; {} done reminders to archive.jsonl", rem.len())
+        };
         if dry_run {
             return Ok(format!(
-                "dry-run: would archive {}: {}{note}",
+                "dry-run: would archive {}: {}{note}{rnote}",
                 names.len(),
                 names.join(", ")
             ));
         }
         let before = size_of(&self.paths.state);
         let gone: HashSet<&str> = names.iter().map(String::as_str).collect();
-        let mut kept: Vec<Json> = side
-            .into_iter()
-            .filter(|t| !gone.contains(t.s("id")))
-            .collect();
-        kept.extend(chosen);
-        self.write_parked(kept)?;
-        if let Some(tasks) = st.arr_mut("tasks") {
-            tasks.retain(|t| !gone.contains(t.s("id")));
+        if !names.is_empty() {
+            let mut kept: Vec<Json> = side
+                .into_iter()
+                .filter(|t| !gone.contains(t.s("id")))
+                .collect();
+            kept.extend(chosen);
+            self.write_parked(kept)?;
+            if let Some(tasks) = st.arr_mut("tasks") {
+                tasks.retain(|t| !gone.contains(t.s("id")));
+            }
         }
         let code = st.s("code").to_owned();
         let e = ev(
             &format!("{code}-park"),
             "update",
-            format!("parked {} to {PARKED_FILE}", names.len()),
+            format!(
+                "parked {} to {PARKED_FILE}, {} done reminders archived",
+                names.len(),
+                rem.len()
+            ),
         );
-        self.commit(ctx, &mut st, &[e], Vec::new(), "")?;
+        self.commit(ctx, &mut st, &[e], rem, "")?;
         Ok(format!(
-            "archived {} parked tasks to {}; state.json {before} -> {} B{note}",
+            "archived {} parked tasks to {}; state.json {before} -> {} B{note}{rnote}",
             names.len(),
             parked_path(&self.paths).display(),
             size_of(&self.paths.state)

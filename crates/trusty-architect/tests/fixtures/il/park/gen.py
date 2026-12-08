@@ -1,9 +1,11 @@
-"""Records the park-verb goldens for tests/il_park_parity.rs (#12294, PR B "il park").
+"""Records the park-verb goldens for tests/il_park_parity.rs (#12294, PR B "il park"; T20 re-sync at 2b2096bf06).
 
 Run: python3 -I gen.py <architect checkout> <freeze sha> > golden.json
 Exports scripts/ at the freeze commit (freeze_source.py). Per case it writes a synthetic ledger under <W>/p and
 runs a sequence of `datg.py --project <W>/p <verb> ...` calls, each in a fresh interpreter (one process per call,
-as the CLI runs). The runner pins the clock: `time.time()` reads EPOCH and `datg.now_iso()` formats it. A call
+as the CLI runs). The runner pins the clock: `time.time()` reads EPOCH, `datg.now_iso()` formats it, and
+`datetime.now()` in datg and il_remind returns it (park-archive prunes done reminders by it). A case's `dirs`
+are made as empty directories (an `archive.jsonl` directory makes the archive write fail). A call
 marked `crash` replaces that datg function with one that raises, the way a killed process stops there; the
 golden records only the files it left. Every call records stdout, stderr and the exit code with <W> for the
 world, and every file under <W> afterwards. The environment is empty but PATH, so no DATG_SESSION or TMUX_PANE
@@ -22,7 +24,7 @@ import freeze_source  # noqa: E402
 
 CHECKOUT, FREEZE = sys.argv[1], sys.argv[2]
 SRC = freeze_source.extract(CHECKOUT, FREEZE)
-RAN = ["datg.py", "datg_store.py", "ids36.py", "il_remind.py", "msg_limits.py", "task_tag.py"]
+RAN = ["datg.py", "datg_store.py", "ids36.py", "il_remind.py", "msg_limits.py", "owner_item_check.py", "task_tag.py"]
 
 EPOCH = 1_792_216_830   # 2026-10-17T06:00:30Z
 
@@ -32,8 +34,17 @@ src, epoch, argv, crash = sys.argv[1], float(sys.argv[2]), json.loads(sys.argv[3
 sys.path.insert(0, src)
 time.time = lambda: epoch
 import datg
+import il_remind
+import datetime as _dt
 from datetime import datetime, timezone
 datg.now_iso = lambda: datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+class Frozen(_dt.datetime):
+    @classmethod
+    def now(cls, tz=None):
+        d = _dt.datetime.fromtimestamp(epoch, _dt.timezone.utc)
+        return d if tz else d.replace(tzinfo=None)
+datg.datetime = Frozen
+il_remind.datetime = Frozen
 class Crash(BaseException):
     pass
 if crash:
@@ -58,8 +69,8 @@ def dump(o):
     return json.dumps(o, separators=(",", ":"), ensure_ascii=False) + "\n"
 
 
-def rem(n, state):
-    return {"n": n, "at": "2026-10-20T09:00Z", "every": None, "note": f"synthetic ping {n}", "state": state}
+def rem(n, state, at="2026-10-20T09:00Z"):
+    return {"n": n, "at": at, "every": None, "note": f"synthetic ping {n}", "state": state}
 
 
 def task(n, status, **kw):
@@ -112,6 +123,26 @@ OPEN_09 = task("09", "open")
 NOT_A_TASK = {"id": "zq-G01", "title": "Not the goal", "status": "parked"}
 
 
+# #12294 (2b2096bf06): EPOCH is 2026-10-17T06:00:30Z, so a done reminder at 06:00Z the day before is 24 h 30 s old
+# (archived) and one at 06:01Z is 23 h 59 min 30 s old (kept).
+OUT, IN = "2026-10-16T06:00Z", "2026-10-16T06:01Z"
+REM_01 = task("01", "open", reminders=[rem(1, "done", OUT), rem(2, "done", IN), rem(3, "pending")])
+REM_05 = task("05", "running", priority=2, remind_n=4, reminders=[rem(3, "done", "2026-10-10T09:00Z")])
+REM_04 = task("04", "parked", reminders=[rem(1, "done", OUT)])
+REMIND = ["remind", "zq-T05", "--at", "2026-10-20T09:00Z", "--note", "synthetic next ping"]
+REMIND_01 = ["remind", "zq-T01", "--at", "2026-10-21T09:00Z", "--note", "synthetic later ping"]
+LONG = "Synthetic words fill this line so that it runs well past the cap. " * 8
+OWNER = [["add", "D", "--title", "x" * 121, "--goal", "zq-G01"],
+         ["add", "A", "--title", "Sign the synthetic form...", "--goal", "zq-G01"],
+         ["add", "D", "--title", "Run: cargo test -p widget first", "--goal", "zq-G01"],
+         ["update", "zq-D01", "--title", "Which colour\u2026"],
+         ["add", "T", "--title", LONG[:130], "--goal", "zq-G01", "--done-when", LONG[:320]],
+         ["add", "G", "--title", "Second synthetic goal", "--finish", LONG[:170]],
+         ["update", "zq-D01", "--answer", LONG[:310]],
+         ["update", "zq-T01", "--outcome", LONG],
+         ["act", "--who", "tm-architect", "--what", LONG[:420]]]
+
+
 def corrupt(name, text, decoder=False):
     return (name, world(side=text), [["park-archive"], ["park-restore", "zq-T08"], ADD], decoder)
 
@@ -155,6 +186,12 @@ CASES = [
      [["park-restore", "zq-T02", "crash:_write_parked"], ["park-restore", "zq-T02"], ["park-restore", "zq-T02"]], False),
     ("crash-restore-archive", world(["01", "03", "05"], side=parked(["02", "04"])),
      [["park-restore", "zq-T02", "crash:_write_parked"], ["park-archive"]], False),
+    ("reminders-archive", world([REM_01, "02", REM_04, REM_05]),
+     [["park-archive", "--dry-run"], ["park-archive"], ["park-archive"], REMIND, REMIND_01], False),
+    ("reminders-only", world([REM_01, "03", REM_05]), [["park-archive"], ["park-archive"], REMIND], False),
+    ("reminders-archive-fail", world([REM_01, "02", REM_05]), [["park-archive"], ["park-archive", "--dry-run"]], False,
+     ["p/.trusty-mpm/datg/archive.jsonl"]),
+    ("owner-text", world(), OWNER, False),
     ("crash-archive-diverged", world(), [["park-archive", "--id", "zq-T02", "crash:commit"],
                                          ["update", "zq-T02", "--status", "open"], ["park-archive"],
                                          ["park-restore", "zq-T02"]], False),
@@ -173,8 +210,11 @@ def walk(w):
 
 def main():
     cases = []
-    for name, files, calls, decoder in CASES:
+    for name, files, calls, decoder, *dirs in CASES:
+        dirs = dirs[0] if dirs else []
         w = os.path.realpath(tempfile.mkdtemp())
+        for rel in dirs:
+            os.makedirs(os.path.join(w, rel))
         for rel, text in files.items():
             p = os.path.join(w, rel)
             os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -196,7 +236,8 @@ def main():
                 r = {k: (v.replace(w, "<W>") if isinstance(v, str) else v) for k, v in r.items()}
             r["files"] = {k: v.replace(w, "<W>") for k, v in walk(w).items()}
             runs.append(r)
-        cases.append({"name": name, "decoder": decoder, "files": start,
+        extra = {"dirs": dirs} if dirs else {}
+        cases.append({"name": name, "decoder": decoder, "files": start, **extra,
                       "calls": [[c for c in call if not c.startswith("crash:")] for call in calls], "runs": runs})
         shutil.rmtree(w)
     source = freeze_source.source(CHECKOUT, FREEZE, RAN, SRC)
