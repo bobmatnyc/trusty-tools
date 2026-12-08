@@ -40,6 +40,8 @@ mod mcp_startup_tests;
 mod recall_tests;
 // #12518: the per-request usage log.
 mod request_usage_tests;
+// #12832 crit 7: `read_saved_markdown` and the reread of an edited article.
+mod read_saved_tests;
 // #12832: the one write tool, `save_markdown`.
 mod save_markdown_tests;
 // #12453: `service_directory`, its health states and what it never prints.
