@@ -133,5 +133,45 @@
   "```il\ntask: fx-T01\ndone: x\npct: 1\nnext: y\nstray words\n```\n",
   "IL-REJECT FIELD ?: unknown field; allowed goal,task,done,pct,est,remaining,open,new,remind,close,next,delta,need,decided,act,evidence,refs,error,feedback,merge\n",
   1
+ ],
+ "pct_over_names_value": [
+  "```il\ntask: fx-T01\ndone: x\npct: 101\nnext: y\n```\n",
+  "IL-REJECT PCT pct: an integer 0-100, got '101'\n",
+  1
+ ],
+ "pct_words_cut_at_20": [
+  "```il\ntask: fx-T01\ndone: x\npct: it's about half done now\nnext: y\n```\n",
+  "IL-REJECT PCT pct: an integer 0-100, got \"it's about half done\"\n",
+  1
+ ],
+ "pct_unchanged_stored_remaining": [
+  "```il\ntask: fx-T01\ndone: x\npct: 40\nnext: y\n```\n",
+  "OK\n",
+  0
+ ],
+ "new_t_no_done_when": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: T \"No acceptance here\"\nnext: y\n```\n",
+  "IL-REJECT APPLY new: new: T needs done_when=\"acceptance criteria\" (one line, `;`-separated): T \"No acceptance here\"\n",
+  1
+ ],
+ "two_bad_new_lines": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: T \"First\"\nnew: Q \"Second\"\nnext: y\n```\n",
+  "IL-REJECT APPLY new[1]: new: T needs done_when=\"acceptance criteria\" (one line, `;`-separated): T \"First\"\nIL-REJECT APPLY new[2]: new: not in the form K \"title\" [goal G] [session=S] [brief=P] [task=T] [multistep] [done_when=\"acceptance criteria, T requires it\"] [detail=\"plain context, D needs 120+ chars; a backslash-n is a newline, ~~~ a code f\n",
+  1
+ ],
+ "act_unknown_part": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnext: y\nact: pushed | colour: blue\n```\n",
+  "IL-REJECT APPLY act: act: unknown part 'colour: blue'; use | owner: | ev: | goal: | refs:\n",
+  1
+ ],
+ "new_title_too_long": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: T \"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\" done_when=\"d\"\nnext: y\n```\n",
+  "IL-REJECT LONG new: 130 > 120\n",
+  1
+ ],
+ "new_subs_on_t": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: T \"Sub task\" done_when=\"d\" subs=\"k: why\"\nnext: y\n```\n",
+  "IL-REJECT APPLY new: new: subs= is for D only: T \"Sub task\" done_when=\"d\" subs=\"k: why\"\n",
+  1
  ]
 }

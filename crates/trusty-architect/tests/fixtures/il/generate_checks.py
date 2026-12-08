@@ -1,6 +1,7 @@
-"""Regenerates check_cases.json: `ilio.py check` on blocks a golden step does not cover.
+"""Regenerates check_cases.json (`ilio.py check`) and apply_cases.json (`ilio.py apply` sequences) on blocks a golden step does not cover.
 
-Usage: generate_checks.py <architect scripts dir>. Test: `tests/il_ilio.rs` (`check_matches_python_on_more_blocks`).
+Usage: generate_checks.py <architect scripts dir>. Test: `tests/il_ilio.rs` (`check_matches_python_on_more_blocks`,
+`apply_matches_python_on_more_blocks`).
 Recorded from the Architect freeze 2b2096bf06 scripts (`git archive 2b2096bf06 scripts`), #12294.
 """
 import json
@@ -57,6 +58,17 @@ cases = {
     "tabbed_fence": "```il \t\ntask: fx-T01\n" + base + "\n```\n",
     "two_blocks_last_wins": blk("task: fx-T77\n" + base) + "\n" + blk("task: fx-T01\n" + base),
     "colonless_line": blk("task: fx-T01\n" + base + "\nstray words"),
+    # #12294: the PCT reject names the bad value (repr of its first 20 characters).
+    "pct_over_names_value": blk("task: fx-T01\ndone: x\npct: 101\nnext: y"),
+    "pct_words_cut_at_20": blk("task: fx-T01\ndone: x\npct: it's about half done now\nnext: y"),
+    # #12294: a stored `remaining` still holds, so an unchanged pct with done: is accepted (fx-T01 is 40, 1h left).
+    "pct_unchanged_stored_remaining": blk("task: fx-T01\ndone: x\npct: 40\nnext: y"),
+    # #12294: a planning refusal is an `IL-REJECT <code> <field>` line in check too, one per bad line.
+    "new_t_no_done_when": blk("task: fx-T01\ndone: x\npct: 1\nnew: T \"No acceptance here\"\nnext: y"),
+    "two_bad_new_lines": blk("task: fx-T01\ndone: x\npct: 1\nnew: T \"First\"\nnew: Q \"Second\"\nnext: y"),
+    "act_unknown_part": blk("task: fx-T01\ndone: x\npct: 1\nnext: y\nact: pushed | colour: blue"),
+    "new_title_too_long": blk("task: fx-T01\ndone: x\npct: 1\nnew: T \"" + "t" * 130 + "\" done_when=\"d\"\nnext: y"),
+    "new_subs_on_t": blk("task: fx-T01\ndone: x\npct: 1\nnew: T \"Sub task\" done_when=\"d\" subs=\"k: why\"\nnext: y"),
 }
 out = {}
 for name, text in cases.items():
@@ -66,3 +78,33 @@ json.dump(out, open(HERE + "/check_cases.json", "w"), ensure_ascii=False, indent
 for k, v in out.items():
     print(k, v[2], repr(v[1]))
 shutil.rmtree(work)
+
+# #12294: `ilio apply` sequences, each on a fresh copy of base_datg: [[block, stdout, exit code], ...] per case.
+# Test: `apply_matches_python_on_more_blocks`.
+applies = {
+    "pct_unchanged_no_stored_remaining": [blk("task: fx-T04\ndone: started\npct: 10\nnext: y"),
+                                          blk("task: fx-T04\ndone: more\npct: 10\nnext: y")],
+    "pct_unchanged_after_stored_remaining": [blk("task: fx-T04\ndone: started\npct: 10\nremaining: 2h\nnext: y"),
+                                             blk("task: fx-T04\ndone: more\npct: 10\nnext: y")],
+    "pct_unchanged_stored_on_base": [blk("task: fx-T01\ndone: more\npct: 40\nnext: y")],
+    "act_unknown_part": [blk("task: fx-T01\ndone: x\npct: 41\nnext: y\nact: pushed | colour: blue")],
+    "two_bad_new_lines": [blk("task: fx-T01\ndone: x\npct: 42\nnew: T \"First\"\nnew: T \"Second\" subs=\"k: why\"\nnext: y")],
+}
+out = {}
+for name, seq in applies.items():
+    work = tempfile.mkdtemp(prefix="il-x-")
+    proj = work + "/p"
+    shutil.copytree(HERE + "/base_datg", proj + "/.trusty-mpm/datg")
+    os.makedirs(work + "/ilio")
+    shutil.copy(HERE + "/ilio/r-library.json", work + "/ilio/")
+    env = dict(os.environ, FROZEN_EPOCH="1795200000", ILIO_PROJECT=proj, ILIO_DIR=work + "/ilio",
+               DASHBOARD_ROOT=work + "/dash", ARCHITECT_INBOX_DIR=work + "/inbox", ILIO_WHO="tm-architect")
+    rows = []
+    for text in seq:
+        r = subprocess.run(["python3", "-I", FROZEN, S, "ilio", "apply"], input=text, capture_output=True, text=True, env=env)
+        rows.append([text, r.stdout, r.returncode])
+    out[name] = rows
+    shutil.rmtree(work)
+json.dump(out, open(HERE + "/apply_cases.json", "w"), ensure_ascii=False, indent=1)
+for k, v in out.items():
+    print(k, [(x[2], x[1]) for x in v])

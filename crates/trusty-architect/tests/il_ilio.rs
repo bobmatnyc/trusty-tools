@@ -7,7 +7,8 @@
 //! collapse invariant.
 //! What: table-driven `check`, `apply` with and without `--no-dashboard`, collapse
 //! against a `last-apply.json` newer than the session record, and a dry run.
-//! Test: `check_matches_python_on_more_blocks`, `apply_new_decision_and_action_need_the_dashboard_flag`,
+//! Test: `check_matches_python_on_more_blocks`, `apply_matches_python_on_more_blocks`,
+//! `apply_new_decision_and_action_need_the_dashboard_flag`,
 //! `collapse_refuses_a_stale_session_record`, `collapse_dry_run_writes_no_epoch`,
 //! `ilio_needs_a_project`, `ilio_check_warns_on_a_long_line_and_refuses_over_400`,
 //! `apply_new_detail_escapes_and_the_fenced_command_hint`.
@@ -64,6 +65,36 @@ fn check_matches_python_on_more_blocks() {
             (stdout, code),
             "{name}"
         );
+    }
+}
+
+/// Why: `apply` refuses a block line with `IL-REJECT <code> <field>` on stdout and exit 1,
+/// and an unchanged `pct` passes while the task keeps a stored `remaining` (#12294).
+/// What: each case of `apply_cases.json` replays its `ilio apply` blocks in order on a
+/// fresh copy of `base_datg`; stdout and the exit code are what `ilio.py` printed at the
+/// Architect freeze `2b2096bf06` (`tests/fixtures/il/generate_checks.py`).
+/// Test: this test.
+#[test]
+fn apply_matches_python_on_more_blocks() {
+    let cases: serde_json::Value =
+        serde_json::from_str(&read(&fixture("."), "apply_cases.json")).unwrap();
+    for (name, seq) in cases.as_object().unwrap() {
+        let r = rig();
+        for (n, v) in seq.as_array().unwrap().iter().enumerate() {
+            let (text, stdout, code) = (
+                v[0].as_str().unwrap(),
+                v[1].as_str().unwrap(),
+                v[2].as_i64().unwrap(),
+            );
+            let at = NOW + 60 * i64::try_from(n).unwrap();
+            let out = run_at(&["ilio", "apply"], text, &r.env, at);
+            assert_eq!(
+                (out.stdout.as_str(), i64::from(out.code)),
+                (stdout, code),
+                "{name} block {n}: {}",
+                out.stderr
+            );
+        }
     }
 }
 
