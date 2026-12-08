@@ -16,6 +16,7 @@ use super::content_step::{
     last_line, CommandRunner, ProcessRunner, CONTENT_CHECKS, MPM_CRATE, UNKNOWN_VERB,
 };
 use super::deployment_record::{DriftKind, RecordedBinary, RunningVersion};
+use super::not_applicable::{dependency_down, probe_dependency};
 use super::probe::probe_member_health;
 use super::probe_http::{accept_only_member, presence_only, ProbeOutcome};
 use super::stable_set::{daemon_members, StableMember};
@@ -135,11 +136,35 @@ pub fn running_of(member: &StableMember, outcome: &ProbeOutcome) -> RunningVersi
 
 /// The running version of a recorded member, probed now.
 pub(super) fn probe_running(crate_name: &str) -> RunningVersion {
+    probe_running_with(crate_name, &probe_dependency, &|m: &StableMember| {
+        probe_member_health(&m.binary, m.manage)
+    })
+}
+
+/// [`probe_running`] with its two probes named (#12875).
+///
+/// Why: probing trusty-analyze starts it, and with trusty-search down the start
+/// fails; the audit read that as a daemon it could not probe and blocked the
+/// install.
+/// What: a daemon member whose start dependency is not serving is
+/// [`RunningVersion::Skipped`] with the reason, and `probe` never runs for it;
+/// otherwise [`running_of`] over `probe`. A non-daemon is not applicable.
+/// Test: `deployment_probe_tests::analyze_is_not_checked_while_search_is_down_12875`,
+/// `deployment_probe_tests::analyze_failing_while_search_is_up_still_blocks_12875`.
+pub(super) fn probe_running_with(
+    crate_name: &str,
+    dependency: &dyn Fn(&str) -> ProbeOutcome,
+    probe: &dyn Fn(&StableMember) -> ProbeOutcome,
+) -> RunningVersion {
     daemon_members()
         .iter()
         .find(|m| m.crate_name == crate_name)
         .map_or(RunningVersion::NotApplicable, |m| {
-            running_of(m, &probe_member_health(&m.binary, m.manage))
+            // #12875: skip a probe that cannot start the member, and say why.
+            match dependency_down(&m.binary, dependency) {
+                Some(why) => RunningVersion::Skipped(why),
+                None => running_of(m, &probe(m)),
+            }
         })
 }
 

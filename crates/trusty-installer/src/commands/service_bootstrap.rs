@@ -592,7 +592,8 @@ pub fn bootstrap_member_service(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (binary, exe_path);
-        BootstrapAction::Skipped("launchd is macOS-only".to_string())
+        // #12875: reported as not applicable; `Skipped` never fails the install.
+        BootstrapAction::Skipped(super::not_applicable::NO_LAUNCHD.to_string())
     }
 }
 

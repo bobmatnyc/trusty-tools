@@ -162,6 +162,11 @@ pub struct VerifyRow {
     /// diagnosis, independent of `service_bootstrap`'s install-time
     /// postcondition).
     pub verify_bootstrapped: bool,
+    /// #12875: why this row's verdict does not count on this host — a
+    /// launchd-only start path off macOS, or a probe skipped while a member it
+    /// needs to start is down. `None` for every row whose verdict counts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_applicable: Option<String>,
 }
 
 /// The aggregate verify-tail report (#2560).
@@ -253,7 +258,11 @@ impl VerifyTailReport {
     /// genuinely no health to gate on. A non-daemon's install verdict is
     /// `InstallReport::all_ok`'s job, and that one does treat empty as failure.
     ///
+    /// #12875: a row carrying `not_applicable` passes; only `verify_one_with`
+    /// sets it, and only for the cases `super::not_applicable` names.
+    ///
     /// Test: `tests::verified_requires_ensure_and_health`,
+    /// `tests::verify_one_off_macos_excuses_a_refused_launchd_daemon_12875`,
     /// `tests::verified_tolerates_stale_and_unknown`,
     /// `tests::verified_ignores_optional_down_member`,
     /// `tests::required_mpm_reporting_down_fails_verification`,
@@ -265,7 +274,11 @@ impl VerifyTailReport {
             &members,
             |m| m.required,
             |m| m.soft,
-            |m| m.health != health_str::DOWN && m.health != health_str::NOT_INSTALLED,
+            // #12875: a row this host cannot check does not count.
+            |m| {
+                m.not_applicable.is_some()
+                    || (m.health != health_str::DOWN && m.health != health_str::NOT_INSTALLED)
+            },
         );
         Self {
             command: "install.verify",
@@ -710,20 +723,48 @@ fn apply_not_loaded_fallback_real(
 /// have caught this bug. [`verify_one`] is the real-wiring shell; this mirrors
 /// the `apply_not_loaded_fallback` / `apply_not_loaded_fallback_real` split
 /// immediately above.
+/// #12875: `launchd` says whether this host runs launchd. Before any of the
+/// above, a member whose probe would start it is skipped while a member it needs
+/// to start is down, and off macOS a refused member started only by launchd is
+/// returned at once with no kickstart or poll; both rows carry
+/// `not_applicable`, see `super::not_applicable`.
 /// Test: `tests::verify_one_does_not_kickstart_a_healthy_launchd_daemon`,
-/// `tests::verify_one_kickstarts_a_genuinely_down_launchd_daemon`; the remaining
-/// decision halves are `needs_kickstart`, `poll_until_not_down`,
+/// `tests::verify_one_kickstarts_a_genuinely_down_launchd_daemon`,
+/// `tests::verify_one_off_macos_excuses_a_refused_launchd_daemon_12875`,
+/// `tests::verify_one_off_macos_still_fails_a_daemon_that_answers_badly_12875`;
+/// the remaining decision halves are `needs_kickstart`, `poll_until_not_down`,
 /// `bounded_attempts`, `classify_down_state_from_entry`,
 /// `apply_not_loaded_fallback`.
 fn verify_one_with(
     m: &StableMember,
     remaining_budget: Duration,
     kickstarter: &dyn Kickstarter,
+    launchd: bool,
 ) -> VerifyRow {
+    use super::not_applicable::{dependency_down, launchd_only, probe_dependency};
     let start = Instant::now();
+    let row = |health: &str, why: String| VerifyRow {
+        member: m.crate_name.clone(),
+        health: health.to_owned(),
+        kickstarted: false,
+        required: m.required,
+        soft: m.soft,
+        budget_exhausted: false,
+        down_state: None,
+        verify_bootstrapped: false,
+        not_applicable: Some(why),
+    };
+    // #12875: probing trusty-analyze starts it; with trusty-search down it fails.
+    if let Some(why) = dependency_down(&m.binary, &probe_dependency) {
+        return row(health_str::UNKNOWN, why);
+    }
     // #4246: keep the TYPED outcome — `health` is for display, `outcome` is what
     // may authorise a restart. Collapsing them is the bug.
     let outcome = probe_member_health(&m.binary, m.manage);
+    // #12875: off macOS nothing started this member, so its refusal is expected.
+    if let Some(why) = launchd_only(m.manage, &outcome, launchd) {
+        return row(outcome.health_string(), why.to_owned());
+    }
     let mut health = outcome.health_string().to_owned();
     let mut kickstarted = false;
     let mut budget_exhausted = false;
@@ -777,6 +818,7 @@ fn verify_one_with(
         budget_exhausted,
         down_state,
         verify_bootstrapped,
+        not_applicable: None,
     }
 }
 
@@ -790,7 +832,9 @@ fn verify_one_with(
 /// Test: side-effecting (real `launchctl` + sleep); the decision it wraps is
 /// `verify_one_with`'s own test suite.
 fn verify_one(m: &StableMember, remaining_budget: Duration) -> VerifyRow {
-    verify_one_with(m, remaining_budget, &RealKickstarter)
+    // #12875: the host's own launchd answer, never a guess.
+    let launchd = super::not_applicable::host_has_launchd();
+    verify_one_with(m, remaining_budget, &RealKickstarter, launchd)
 }
 
 /// Run the install tail's project stages unless `euid` is root (#10320).
@@ -943,6 +987,10 @@ fn colour(label: &str, ansi: &str) -> String {
 /// `tests::optional_annotation_reports_down_state`,
 /// `tests::optional_annotation_reports_verify_bootstrapped`.
 fn optional_annotation(m: &VerifyRow) -> String {
+    // #12875: the reason a row does not count is the whole annotation.
+    if let Some(why) = &m.not_applicable {
+        return format!(" ({why})");
+    }
     if let Some(reason) = &m.down_state {
         let phrase = reason.phrase();
         let phrase = if m.verify_bootstrapped {

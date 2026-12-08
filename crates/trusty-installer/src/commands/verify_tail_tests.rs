@@ -24,6 +24,7 @@ fn row(member: &str, health: &str) -> VerifyRow {
         budget_exhausted: false,
         down_state: None,
         verify_bootstrapped: false,
+        not_applicable: None,
     }
 }
 
@@ -176,6 +177,7 @@ fn verify_one_does_not_kickstart_a_healthy_launchd_daemon() {
         &launchd_member(ts::PROBEABLE_BINARY),
         AGGREGATE_POLL_BUDGET,
         &kicks,
+        true,
     );
     ts::clear_data_dir_override(&dir);
 
@@ -217,6 +219,7 @@ fn verify_one_kickstarts_a_genuinely_down_launchd_daemon() {
         &launchd_member(ts::PROBEABLE_BINARY),
         Duration::from_secs(1),
         &kicks,
+        true,
     );
     ts::clear_data_dir_override(&dir);
 
@@ -236,6 +239,80 @@ fn verify_one_kickstarts_a_genuinely_down_launchd_daemon() {
         !row.verify_bootstrapped,
         "with no plist on disk the #3841 fallback must not run"
     );
+}
+
+/// Why: #12875 — on Linux nothing starts a launchd member or the trusty-mpm
+/// supervisor, so every such daemon read `down` and `tctl install` exited 2
+/// with nothing broken.
+/// What: with `launchd: false`, a refused `Launchd` member and a refused
+/// `OwnVerb` member each get a "not applicable on Linux" row, no kickstart and no
+/// poll, and a report of only those rows verifies.
+/// Test: This is the test.
+#[test]
+fn verify_one_off_macos_excuses_a_refused_launchd_daemon_12875() {
+    use crate::commands::test_support as ts;
+    let _guard = ts::ENV_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = ts::stub_data_dir(ts::PROBEABLE_BINARY, &ts::dead_addr());
+
+    let kicks = FakeKickstarter::default();
+    let launchd = launchd_member(ts::PROBEABLE_BINARY);
+    let own_verb = StableMember {
+        manage: ManageStrategy::OwnVerb,
+        ..launchd_member(ts::PROBEABLE_BINARY)
+    };
+    let rows: Vec<VerifyRow> = [launchd, own_verb]
+        .iter()
+        .map(|m| verify_one_with(m, AGGREGATE_POLL_BUDGET, &kicks, false))
+        .collect();
+    ts::clear_data_dir_override(&dir);
+
+    assert!(kicks.calls.borrow().is_empty(), "{:?}", kicks.calls.borrow());
+    for row in &rows {
+        assert_eq!(
+            row.not_applicable.as_deref(),
+            Some(crate::commands::not_applicable::NO_LAUNCHD),
+            "{row:?}"
+        );
+        assert_eq!(row.health, health_str::DOWN);
+        assert!(!row.kickstarted && row.down_state.is_none(), "{row:?}");
+        assert!(
+            optional_annotation(row).contains("not applicable on Linux"),
+            "{}",
+            optional_annotation(row)
+        );
+    }
+    assert!(VerifyTailReport::build(true, rows).verified);
+}
+
+/// Why: #12875 Fail-Open Check — the Linux excuse covers "nothing listening"
+/// only. A required daemon that answers with an error is a real failure on
+/// every host.
+/// What: with `launchd: false`, a member whose stub answers HTTP 500 gets no
+/// `not_applicable` reason, and its report does not verify.
+/// Test: This is the test.
+#[test]
+fn verify_one_off_macos_still_fails_a_daemon_that_answers_badly_12875() {
+    use crate::commands::test_support as ts;
+    let _guard = ts::ENV_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let addr = ts::stub_seq_blocking(vec![(
+        "HTTP/1.1 500 Internal Server Error",
+        r#"{"error":"boom"}"#,
+    )]);
+    let dir = ts::stub_data_dir(ts::PROBEABLE_BINARY, &addr);
+
+    let kicks = FakeKickstarter::default();
+    let row = verify_one_with(
+        &launchd_member(ts::PROBEABLE_BINARY),
+        AGGREGATE_POLL_BUDGET,
+        &kicks,
+        false,
+    );
+    ts::clear_data_dir_override(&dir);
+
+    assert_eq!(row.not_applicable, None, "{row:?}");
+    assert_eq!(row.health, health_str::DOWN);
+    assert!(kicks.calls.borrow().is_empty(), "an answer is never kickstarted");
+    assert!(!VerifyTailReport::build(true, vec![row]).verified);
 }
 
 /// Why: the JSON envelope is a contract; pin its shape.
