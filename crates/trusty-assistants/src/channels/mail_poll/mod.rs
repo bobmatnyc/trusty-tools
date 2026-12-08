@@ -5,8 +5,13 @@
 //! ruled which mail counts as direct; that decision is pure and is kept apart
 //! from the network, cursor and dispatch code that later slices add here.
 //! What: [`classify`] decides, for one Gmail message resource, whether it
-//! starts a turn. Nothing calls it yet.
-//! Test: `a_plain_message_is_direct`, `each_of_the_four_tabs_is_bulk`.
+//! starts a turn; [`turn_text`] builds the turn text a direct message posts,
+//! with every sender-written field marked as untrusted data. Nothing calls
+//! either yet.
+//! Test: `a_plain_message_is_direct`, `each_of_the_four_tabs_is_bulk`,
+//! `event_text_marks_mail_fields_as_untrusted_data`.
 
 // #12453: M24.A1 the direct-message classifier, slice S1 of the mail poller.
 pub(crate) mod classify;
+// #12453: M24.A2 the untrusted-data turn text, slice S2 of the mail poller.
+pub(crate) mod turn_text;

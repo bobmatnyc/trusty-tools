@@ -60,6 +60,9 @@ pub enum AskOrigin {
     Mcp,
     /// A `ta plan` tick posting a scheduled turn: not the owner.
     Plan,
+    // #12453: M24 event turns (mail poller) are never the owner's channel.
+    /// A channel event, such as arriving mail, posting a turn: not the owner.
+    Event,
     /// Any value this build does not know: not the owner.
     #[serde(other)]
     Unknown,
@@ -215,8 +218,8 @@ pub fn is_yes(text: &str, id: &str) -> bool {
 /// strictly and keeps the `question` of each record with the same window
 /// key (none for the instance thread), never its `answer`. A `thr_<16 hex>`
 /// thread reads its file and keeps each turn's `text`, never its `reply`, and
-/// only when the owner started it (`owner` or `branch`); an Architect or task
-/// thread has no owner turns. Any other thread id, a bad instance id, or an
+/// only when the owner started it (`owner` or `branch`); an Architect, task
+/// or event thread has no owner turns. Any other thread id, a bad instance id, or an
 /// unreadable or corrupt store is an error: the caller refuses.
 /// Test: `super::approval::tests::an_unreadable_thread_store_is_refused`,
 /// `super::approval::tests::a_yes_in_model_text_or_a_tool_result_never_grants`,
@@ -287,7 +290,8 @@ fn thread_file_turns(stores: &Path, id: &str) -> Result<Vec<String>, String> {
         serde_json::from_slice(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(match thread.origin {
         Origin::Owner | Origin::Branch => thread.turns.into_iter().map(|t| t.text).collect(),
-        Origin::Architect | Origin::Task => Vec::new(),
+        // #12453: an event thread's text is mail data, never the owner's yes.
+        Origin::Architect | Origin::Task | Origin::Event => Vec::new(),
     })
 }
 

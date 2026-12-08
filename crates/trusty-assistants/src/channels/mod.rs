@@ -43,7 +43,7 @@ pub(crate) mod dispatch;
 // live `PUT /api/channels` deleted an unrelated comment block with the legacy
 // `[[listeners]]` table it sat above.
 pub(crate) mod document;
-// #12453 M24: mail event turns; S1 is the direct-message classifier only.
+// #12453 M24: mail event turns; S1 the direct-message classifier, S2 the turn text.
 pub(crate) mod mail_poll;
 pub mod migrate;
 pub mod model;

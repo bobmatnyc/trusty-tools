@@ -466,6 +466,8 @@ fn origin_name(origin: Option<AskOrigin>) -> &'static str {
         Some(AskOrigin::Cli) => "cli",
         Some(AskOrigin::Mcp) => "mcp",
         Some(AskOrigin::Plan) => "plan",
+        // #12453: M24 event turns.
+        Some(AskOrigin::Event) => "event",
         Some(AskOrigin::Unknown) => "unknown",
     }
 }

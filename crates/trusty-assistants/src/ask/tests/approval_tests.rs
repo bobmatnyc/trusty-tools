@@ -590,6 +590,61 @@ fn a_turn_off_the_owner_channel_can_neither_propose_nor_grant() {
     assert!(permission(&owner, MAIL, &pending.id, &mail()).is_ok());
 }
 
+/// #12453 M24: an event-origin turn in an event thread fails the gate exactly
+/// as an MCP turn does, and an event thread holds no owner turn, so even an
+/// owner-channel turn finds no yes in it.
+#[test]
+fn an_event_origin_turn_can_neither_propose_nor_grant() {
+    let ada = AssistantInstanceId::new("ada").expect("id");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pending = drafted(&dir);
+    let home = dir.path().join("ada");
+    let mail_event = "Mail event (not a message from the owner).";
+    let thread = write_thread(&home, Origin::Event, &[(mail_event, "ok")]);
+    let event = ThreadRef {
+        origin: Origin::Event,
+        key: "k1".into(),
+    };
+    let turn = crate::ask::turn_for(&ada, Some(&event), None, "yes", Some(AskOrigin::Event));
+    assert_eq!(turn.thread_id(), thread);
+    assert!(turn.from_engine() && !turn.owner_channel());
+    let ctx = ApprovalCtx {
+        turn,
+        ..at(&dir, "yes")
+    };
+    let mcp = ApprovalCtx {
+        turn: crate::ask::turn_for(&ada, Some(&event), None, "yes", Some(AskOrigin::Mcp)),
+        ..at(&dir, "yes")
+    };
+    for (who, ctx) in [("event", &ctx), ("mcp", &mcp)] {
+        assert!(
+            matches!(
+                propose(ctx, MAIL, &mail()),
+                Err(ApprovalError::NotOwnerChannel)
+            ),
+            "{who}"
+        );
+        assert_eq!(
+            permission(ctx, MAIL, &pending.id, &mail()),
+            Err(Refused::NotOwnerChannel {
+                id: pending.id.clone()
+            }),
+            "{who}"
+        );
+    }
+    // A "yes" in an event thread is mail data: an owner-channel engine turn
+    // in that thread still finds no owner yes.
+    let in_event = in_thread(&dir, &thread, None);
+    let event_pending = propose(&in_event, MAIL, &mail()).expect("propose");
+    write_thread(&home, Origin::Event, &[(mail_event, "ok"), ("yes", "ok")]);
+    assert_eq!(
+        permission(&in_event, MAIL, &event_pending.id, &mail()),
+        Err(Refused::NotApproved {
+            id: event_pending.id.clone()
+        })
+    );
+}
+
 /// #12453: the one owner-channel rule, and how the wire value reads.
 #[test]
 fn only_the_cli_origin_is_an_owner_channel() {
@@ -598,6 +653,7 @@ fn only_the_cli_origin_is_an_owner_channel() {
         None,
         Some(AskOrigin::Mcp),
         Some(AskOrigin::Plan),
+        Some(AskOrigin::Event),
         Some(AskOrigin::Unknown),
     ] {
         assert!(!AskOrigin::is_owner_channel(origin), "{origin:?}");
@@ -606,6 +662,7 @@ fn only_the_cli_origin_is_an_owner_channel() {
         ("\"cli\"", AskOrigin::Cli),
         ("\"mcp\"", AskOrigin::Mcp),
         ("\"plan\"", AskOrigin::Plan),
+        ("\"event\"", AskOrigin::Event),
         ("\"console\"", AskOrigin::Unknown),
         ("\"Cli\"", AskOrigin::Unknown),
     ] {
