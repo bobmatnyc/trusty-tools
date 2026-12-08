@@ -13,6 +13,9 @@
 //! and returns the next upcoming departures — with assigned track and, when a
 //! destination is given, the downstream arrival. `GetTrainAlertsTool` returns
 //! active alerts, optionally filtered to one line. Both emit structured JSON.
+//! #12981: both read a [`FeedSource`] (an assistant skill's config, or the
+//! env); each departure and arrival time is marked `live` or `scheduled`
+//! from the feed's own fields, and a failed fetch names its cause.
 //! Test: The HTTP-free feed->output mappers are unit-tested against decoded
 //! `Feed` fixtures; the live fetch path is an `#[ignore]` integration test.
 
@@ -23,7 +26,7 @@ use chrono::TimeZone;
 use chrono_tz::America::New_York;
 use serde_json::{Value, json};
 
-use super::gtfs_rt::{Feed, decode_feed};
+use super::gtfs_rt::{Feed, StopRelationship, StopTimeUpdate, decode_feed};
 use super::stations::{Station, match_station, route_matches_line, route_name};
 use crate::tools::traits::{ToolExecutor, ToolResult};
 
@@ -39,6 +42,102 @@ fn feed_url() -> String {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| DEFAULT_FEED_URL.to_string())
+}
+
+/// Where a train tool reads the feed: the URL, and the NAME of the
+/// environment variable that may hold a gateway key (never the key itself).
+///
+/// Why: #12981 — an assistant-owned skill carries this in its own config, so
+/// two assistants can point at different feeds without a process-wide env.
+/// What: [`FeedSource::from_env`] is the pre-#12981 env-driven source.
+/// Test: `feed_request_uses_the_configured_url_and_key_variable`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeedSource {
+    pub url: String,
+    pub api_key_env: Option<String>,
+}
+
+impl FeedSource {
+    /// `IZZIE_MNR_GTFS_RT_URL` (or the default URL) and `MTA_API_KEY`.
+    pub fn from_env() -> Self {
+        Self {
+            url: feed_url(),
+            api_key_env: Some(API_KEY_ENV.to_string()),
+        }
+    }
+}
+
+/// A feed fetch that produced no feed bytes.
+///
+/// Why: #12981 — an HTTP 403 must read as a feed failure naming the status,
+/// never as "no trains" or as an unreachable service.
+/// Test: `a_forbidden_feed_is_reported_as_a_feed_failure`.
+#[derive(Debug, thiserror::Error)]
+pub enum FeedError {
+    #[error("the feed answered HTTP {0}")]
+    Status(reqwest::StatusCode),
+    #[error("the feed could not be reached: {0}")]
+    Transport(#[from] reqwest::Error),
+}
+
+/// The tool result for a failed feed fetch: an error naming the cause.
+/// Test: `a_forbidden_feed_is_reported_as_a_feed_failure`.
+pub fn feed_failure(error: &FeedError) -> ToolResult {
+    ToolResult::err(format!(
+        "Metro-North feed failed: {error}. No departures or alerts could be read; \
+         this is a feed failure, not an empty timetable."
+    ))
+}
+
+/// The GET for `source`; `lookup` reads an environment variable by name.
+///
+/// Why: #12981 — proves the configured URL and key-variable name reach the
+/// request without a network call.
+/// What: sends `x-api-key` only when `source.api_key_env` names a variable
+/// that `lookup` resolves to a non-blank value.
+/// Test: `feed_request_uses_the_configured_url_and_key_variable`.
+pub fn feed_request(
+    client: &reqwest::Client,
+    source: &FeedSource,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> reqwest::RequestBuilder {
+    let mut req = client.get(&source.url);
+    if let Some(name) = source.api_key_env.as_deref()
+        && let Some(key) = lookup(name)
+        && !key.trim().is_empty()
+    {
+        req = req.header("x-api-key", key);
+    }
+    req
+}
+
+/// What the feed says about one stop time: `live` or `scheduled`.
+///
+/// Why: #12981 — each quoted time carries a marker true to the feed. The only
+/// evidence of a non-realtime time is the feed's own `NO_DATA` for that stop;
+/// a time with a delay, or a bare realtime time, is `live`.
+/// Test: `each_time_carries_a_marker_true_to_the_feed`.
+pub fn time_data(relationship: Option<StopRelationship>) -> &'static str {
+    match relationship {
+        Some(StopRelationship::NoData) => "scheduled",
+        _ => "live",
+    }
+}
+
+/// The stop's time and that event's delay, departure first or arrival first.
+fn stop_time(stu: &StopTimeUpdate, departure_first: bool) -> Option<(i64, Option<i32>)> {
+    let departure = stu.departure.map(|t| (t, stu.departure_delay));
+    let arrival = stu.arrival.map(|t| (t, stu.arrival_delay));
+    if departure_first {
+        departure.or(arrival)
+    } else {
+        arrival.or(departure)
+    }
+}
+
+/// True unless the feed says the train skips this stop (#12981).
+fn served(stu: &StopTimeUpdate) -> bool {
+    stu.relationship != Some(StopRelationship::Skipped)
 }
 
 /// Format a Unix epoch (seconds) as Eastern-time `HH:MM`.
@@ -68,9 +167,17 @@ struct Departure {
     trip_id: Option<String>,
     route_id: Option<String>,
     depart_epoch: i64,
+    depart_delay: Option<i32>,
+    depart_data: &'static str,
     track: Option<String>,
     arrive_epoch: Option<i64>,
+    arrive_delay: Option<i32>,
+    arrive_data: Option<&'static str>,
 }
+
+/// #12981: the meaning of `depart_data` / `arrive_data`, sent with each schedule.
+const TIME_DATA_LEGEND: &str = "live = a realtime time from the MTA feed; \
+     scheduled = the feed says it has no realtime data for that stop";
 
 /// Build the schedule result from a decoded feed (pure — no I/O).
 ///
@@ -81,8 +188,11 @@ struct Departure {
 /// (`>= now_epoch`); when a destination is set, keeps only trips that also
 /// serve it later in the sequence and records that arrival; applies the
 /// optional line filter; sorts by departure time; truncates to `limit`.
+/// #12981: each time carries [`time_data`]'s marker and its feed delay; a
+/// stop the feed marks SKIPPED is never an origin or a destination.
 /// Test: `build_schedule_orders_filters_and_limits`,
-/// `build_schedule_requires_downstream_destination`.
+/// `build_schedule_requires_downstream_destination`,
+/// `each_time_carries_a_marker_true_to_the_feed`.
 pub fn build_schedule(
     feed: &Feed,
     from: &Station,
@@ -102,27 +212,30 @@ pub fn build_schedule(
         }
 
         // Find the origin stop with a usable future time + its sequence.
+        // #12981: a stop the feed marks SKIPPED is not served.
         let origin = tu.stops.iter().find(|s| {
             s.stop_id.as_deref() == Some(from.stop_id)
+                && served(s)
                 && s.departure
                     .or(s.arrival)
                     .map(|t| t >= now_epoch)
                     .unwrap_or(false)
         });
         let Some(origin) = origin else { continue };
-        let Some(depart_epoch) = origin.departure.or(origin.arrival) else {
+        let Some((depart_epoch, depart_delay)) = stop_time(origin, true) else {
             continue;
         };
 
         // Optional downstream destination arrival (must come after origin).
-        let arrive_epoch = match to {
+        let arrive = match to {
             Some(dest) => {
                 let dest_stop = tu.stops.iter().find(|s| {
                     s.stop_id.as_deref() == Some(dest.stop_id)
+                        && served(s)
                         && seq_after(origin.stop_sequence, s.stop_sequence)
                 });
                 match dest_stop {
-                    Some(d) => d.arrival.or(d.departure),
+                    Some(d) => stop_time(d, false).map(|t| (t, d.relationship)),
                     // Destination requested but this trip does not serve it.
                     None => continue,
                 }
@@ -134,8 +247,12 @@ pub fn build_schedule(
             trip_id: tu.trip_id.clone(),
             route_id: tu.route_id.clone(),
             depart_epoch,
+            depart_delay,
+            depart_data: time_data(origin.relationship),
             track: origin.assigned_track.clone(),
-            arrive_epoch,
+            arrive_epoch: arrive.map(|((t, _), _)| t),
+            arrive_delay: arrive.and_then(|((_, d), _)| d),
+            arrive_data: arrive.map(|(_, rel)| time_data(rel)),
         });
     }
 
@@ -150,9 +267,13 @@ pub fn build_schedule(
                 "line": d.route_id.as_deref().map(route_name),
                 "depart": format_eastern_hhmm(d.depart_epoch),
                 "depart_epoch": d.depart_epoch,
+                "depart_data": d.depart_data,
+                "depart_delay_secs": d.depart_delay,
                 "track": d.track,
                 "arrive": d.arrive_epoch.and_then(format_eastern_hhmm),
                 "arrive_epoch": d.arrive_epoch,
+                "arrive_data": d.arrive_data,
+                "arrive_delay_secs": d.arrive_delay,
             })
         })
         .collect();
@@ -165,6 +286,8 @@ pub fn build_schedule(
         "departures": items,
         "timezone": "America/New_York",
         "source": "MTA Metro-North GTFS-Realtime",
+        // #12981: what the per-time markers mean.
+        "time_data": TIME_DATA_LEGEND,
     })
 }
 
@@ -213,15 +336,19 @@ pub fn build_alerts(feed: &Feed, line: Option<&str>) -> Value {
     })
 }
 
-/// Fetch the raw GTFS-RT feed bytes, attaching `MTA_API_KEY` only if present.
-async fn fetch_feed_bytes(client: &reqwest::Client) -> anyhow::Result<Vec<u8>> {
-    let mut req = client.get(feed_url());
-    if let Ok(key) = std::env::var(API_KEY_ENV)
-        && !key.trim().is_empty()
-    {
-        req = req.header("x-api-key", key);
+/// Fetch the raw GTFS-RT feed bytes from `source`; a non-2xx status is
+/// [`FeedError::Status`] (#12981).
+async fn fetch_feed_bytes(
+    client: &reqwest::Client,
+    source: &FeedSource,
+) -> Result<Vec<u8>, FeedError> {
+    let resp = feed_request(client, source, |name| std::env::var(name).ok())
+        .send()
+        .await?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(FeedError::Status(status));
     }
-    let resp = req.send().await?.error_for_status()?;
     Ok(resp.bytes().await?.to_vec())
 }
 
@@ -235,6 +362,7 @@ fn build_http_client() -> reqwest::Client {
 /// The `get_train_schedule` tool.
 pub struct GetTrainScheduleTool {
     client: reqwest::Client,
+    source: FeedSource,
 }
 
 impl Default for GetTrainScheduleTool {
@@ -245,9 +373,20 @@ impl Default for GetTrainScheduleTool {
 
 impl GetTrainScheduleTool {
     pub fn new() -> Self {
+        Self::with_source(FeedSource::from_env())
+    }
+
+    /// #12981: a tool reading `source`, as a skill's config names it.
+    pub fn with_source(source: FeedSource) -> Self {
         Self {
             client: build_http_client(),
+            source,
         }
+    }
+
+    /// The feed this tool reads.
+    pub fn source(&self) -> &FeedSource {
+        &self.source
     }
 
     /// Resolve raw args into a validated query (station names -> stations).
@@ -301,7 +440,7 @@ impl ToolExecutor for GetTrainScheduleTool {
             "type": "function",
             "function": {
                 "name": "get_train_schedule",
-                "description": "Get upcoming real-time MTA Metro-North departures from a station, optionally toward a destination and/or on a specific line. Returns the next departures in Eastern time with assigned track (when posted) and downstream arrival time when a destination is given. Keyless GTFS-Realtime data.",
+                "description": "Get upcoming real-time MTA Metro-North departures from a station, optionally toward a destination and/or on a specific line. Returns the next departures in Eastern time with assigned track (when posted) and downstream arrival time when a destination is given. Each time has a marker (depart_data / arrive_data): 'live' is a realtime time from the feed, 'scheduled' means the feed says it has no realtime data for that stop. A feed failure is an error, never an empty timetable. GTFS-Realtime data.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -322,13 +461,9 @@ impl ToolExecutor for GetTrainScheduleTool {
             Ok(q) => q,
             Err(e) => return ToolResult::err(e),
         };
-        let bytes = match fetch_feed_bytes(&self.client).await {
+        let bytes = match fetch_feed_bytes(&self.client, &self.source).await {
             Ok(b) => b,
-            Err(e) => {
-                return ToolResult::err(format!(
-                    "Metro-North feed request failed (service unreachable): {e}"
-                ));
-            }
+            Err(e) => return feed_failure(&e),
         };
         let feed = match decode_feed(&bytes) {
             Ok(f) => f,
@@ -353,6 +488,7 @@ impl ToolExecutor for GetTrainScheduleTool {
 /// The `get_train_alerts` tool.
 pub struct GetTrainAlertsTool {
     client: reqwest::Client,
+    source: FeedSource,
 }
 
 impl Default for GetTrainAlertsTool {
@@ -363,9 +499,20 @@ impl Default for GetTrainAlertsTool {
 
 impl GetTrainAlertsTool {
     pub fn new() -> Self {
+        Self::with_source(FeedSource::from_env())
+    }
+
+    /// #12981: a tool reading `source`, as a skill's config names it.
+    pub fn with_source(source: FeedSource) -> Self {
         Self {
             client: build_http_client(),
+            source,
         }
+    }
+
+    /// The feed this tool reads.
+    pub fn source(&self) -> &FeedSource {
+        &self.source
     }
 }
 
@@ -399,13 +546,9 @@ impl ToolExecutor for GetTrainAlertsTool {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        let bytes = match fetch_feed_bytes(&self.client).await {
+        let bytes = match fetch_feed_bytes(&self.client, &self.source).await {
             Ok(b) => b,
-            Err(e) => {
-                return ToolResult::err(format!(
-                    "Metro-North feed request failed (service unreachable): {e}"
-                ));
-            }
+            Err(e) => return feed_failure(&e),
         };
         let feed = match decode_feed(&bytes) {
             Ok(f) => f,

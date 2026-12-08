@@ -378,6 +378,7 @@ pub fn build_registry_bound(
         Some(binding),
         sender,
     )));
+    super::skills::register_skills(&mut registry, home); // #12981: this home's own skills.
     // #12453: reads service health; `may_do` lists this registry's tools.
     let directory = ServiceDirectory::live(&registry);
     registry.register(Arc::new(directory));

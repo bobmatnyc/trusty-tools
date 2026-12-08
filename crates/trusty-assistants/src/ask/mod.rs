@@ -115,6 +115,8 @@ mod service_directory;
 pub mod slack_read;
 // #12921: split out of this file to keep it under the SLOC cap.
 mod shared_mcp;
+// #12981: assistant-owned skills, `<home>/skills/<name>/`.
+pub mod skills;
 // #12841: a request built on a named document searches the OKG first.
 pub mod source_lookup;
 // #12860: a source label naming no document is credited to the conversation.
@@ -847,7 +849,9 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          link a file under the OKG's `sources/` as the result: those are read-only ingested copies.\n\
          Name as a source only a document, file or URL a tool returned in this turn. A fact the \
          user stated or corrected in this conversation is credited to that message, never to a \
-         document.\n",
+         document.\n{skills}",
+        // #12981: the instructions of this home's own skills; empty when none.
+        skills = skills::skills_prompt(home),
         instructions = instructions.trim_end(),
         // #12832 (Dc4 UAT at 553b75d7e3): two short saves, a save before a claim.
         two_saves = save_markdown::TWO_SAVES,

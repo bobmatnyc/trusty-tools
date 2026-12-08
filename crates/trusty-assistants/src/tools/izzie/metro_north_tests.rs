@@ -9,7 +9,7 @@
 //! smoke test.
 //! Test: This file IS the test module for `metro_north`.
 
-use super::super::gtfs_rt::{Alert, StopTimeUpdate, TripUpdate};
+use super::super::gtfs_rt::{Alert, StopRelationship, StopTimeUpdate, TripUpdate};
 use super::super::stations::match_station;
 use super::*;
 
@@ -26,6 +26,7 @@ fn stop(
         arrival: arrive,
         departure: depart,
         assigned_track: track.map(str::to_string),
+        ..StopTimeUpdate::default()
     }
 }
 
@@ -198,6 +199,134 @@ fn parse_query_validates_stations() {
 fn tools_report_their_names() {
     assert_eq!(GetTrainScheduleTool::new().name(), "get_train_schedule");
     assert_eq!(GetTrainAlertsTool::new().name(), "get_train_alerts");
+}
+
+/// #12981: each departure and arrival time carries a marker derived from the
+/// feed: (a) a time with a delay is `live`, (b) a stop the feed flags
+/// `NO_DATA` is `scheduled`, (c) a bare time is `live`. No case without a
+/// `NO_DATA` flag reads `scheduled`. A SKIPPED stop is not served.
+#[test]
+fn each_time_carries_a_marker_true_to_the_feed() {
+    let gct = match_station("Grand Central").unwrap(); // "1"
+    let stamford = match_station("Stamford").unwrap(); // "124"
+    let now = 1_000_000_000;
+    let delayed = StopTimeUpdate {
+        departure_delay: Some(180),
+        ..stop("1", 1, Some(now + 100), None, None)
+    };
+    let no_data_arrival = StopTimeUpdate {
+        relationship: Some(StopRelationship::NoData),
+        ..stop("124", 8, None, Some(now + 3000), None)
+    };
+    let bare_arrival = stop("124", 8, None, Some(now + 3200), None);
+    let no_data_origin = StopTimeUpdate {
+        relationship: Some(StopRelationship::NoData),
+        ..stop("1", 1, Some(now + 300), None, None)
+    };
+    let skipped_origin = StopTimeUpdate {
+        relationship: Some(StopRelationship::Skipped),
+        ..stop("1", 1, Some(now + 50), None, None)
+    };
+    let feed = Feed {
+        trip_updates: vec![
+            trip("a-delay", "3", vec![delayed, no_data_arrival]),
+            trip(
+                "c-bare",
+                "3",
+                vec![stop("1", 1, Some(now + 200), None, None), bare_arrival],
+            ),
+            trip(
+                "b-no-data",
+                "3",
+                vec![no_data_origin, stop("124", 8, None, Some(now + 3400), None)],
+            ),
+            trip(
+                "skipped",
+                "3",
+                vec![skipped_origin, stop("124", 8, None, Some(now + 2000), None)],
+            ),
+        ],
+        alerts: vec![],
+    };
+
+    let out = build_schedule(&feed, gct, Some(stamford), None, 10, now);
+    let deps = out["departures"].as_array().unwrap();
+    let ids: Vec<&str> = deps
+        .iter()
+        .map(|d| d["trip_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        vec!["a-delay", "c-bare", "b-no-data"],
+        "skipped stop not served"
+    );
+    // (a) delay present -> live, with the delay.
+    assert_eq!(deps[0]["depart_data"], "live");
+    assert_eq!(deps[0]["depart_delay_secs"], 180);
+    assert_eq!(deps[0]["arrive_data"], "scheduled", "NO_DATA arrival");
+    // (c) a time and nothing else -> live, no delay.
+    assert_eq!(deps[1]["depart_data"], "live");
+    assert!(deps[1]["depart_delay_secs"].is_null());
+    assert_eq!(deps[1]["arrive_data"], "live");
+    // (b) NO_DATA origin -> scheduled.
+    assert_eq!(deps[2]["depart_data"], "scheduled");
+    assert_eq!(deps[2]["arrive_data"], "live");
+    assert!(out["time_data"].as_str().unwrap().contains("no realtime data"));
+
+    assert_eq!(time_data(None), "live");
+    assert_eq!(time_data(Some(StopRelationship::Scheduled)), "live");
+    assert_eq!(time_data(Some(StopRelationship::Unscheduled)), "live");
+    assert_eq!(time_data(Some(StopRelationship::Other(9))), "live");
+    assert_eq!(time_data(Some(StopRelationship::NoData)), "scheduled");
+}
+
+/// #12981: the configured URL and the configured key-variable NAME reach the
+/// request; the key is read by that name only, and a blank key sends no header.
+#[test]
+fn feed_request_uses_the_configured_url_and_key_variable() {
+    let source = FeedSource {
+        url: "https://feed.example.test/mnr.pb".to_string(),
+        api_key_env: Some("TA_TEST_MNR_KEY".to_string()),
+    };
+    let client = reqwest::Client::new();
+    let asked = std::sync::Mutex::new(Vec::new());
+    let req = feed_request(&client, &source, |name| {
+        asked.lock().unwrap().push(name.to_string());
+        Some("k-123".to_string())
+    })
+    .build()
+    .unwrap();
+    assert_eq!(req.url().as_str(), "https://feed.example.test/mnr.pb");
+    assert_eq!(
+        req.headers().get("x-api-key").unwrap().to_str().unwrap(),
+        "k-123"
+    );
+    assert_eq!(*asked.lock().unwrap(), vec!["TA_TEST_MNR_KEY".to_string()]);
+
+    let blank = feed_request(&client, &source, |_| Some("  ".to_string()))
+        .build()
+        .unwrap();
+    assert!(blank.headers().get("x-api-key").is_none());
+    let unnamed = FeedSource {
+        api_key_env: None,
+        ..source
+    };
+    let none = feed_request(&client, &unnamed, |_| Some("k".to_string()))
+        .build()
+        .unwrap();
+    assert!(none.headers().get("x-api-key").is_none());
+}
+
+/// #12981: an HTTP 403 is a feed failure naming the status, not "no trains".
+#[test]
+fn a_forbidden_feed_is_reported_as_a_feed_failure() {
+    let result = feed_failure(&FeedError::Status(reqwest::StatusCode::FORBIDDEN));
+    assert!(result.is_error());
+    let text = result.content();
+    assert!(text.contains("feed failed"), "{text}");
+    assert!(text.contains("403 Forbidden"), "{text}");
+    assert!(text.contains("not an empty timetable"), "{text}");
+    assert!(!text.contains("\"departures\""), "{text}");
 }
 
 /// Live smoke test against the MTA feed — gated `#[ignore]` (network).
