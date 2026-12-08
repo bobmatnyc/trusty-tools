@@ -9,11 +9,15 @@
 //!   more words ([`okg_docs::named_title`]), the engine runs `okg_search`
 //!   for that title before the model, through the logged registry, and puts
 //!   the call and its result in the transcript after the question.
+//!   An explicit by-title request ([`okg_docs::requested_title`], #12832
+//!   item 11) is read only for the document with exactly that title.
 //! - [`settle`]: an editor link the model put under a host
 //!   (`http://localhost:8080/docs?file=…`) loses the host, so only the
 //!   relative `/docs?file=…` link shows. A question naming a title gets that
 //!   document's source file and editor link appended when the answer lacks
-//!   them; the link is never added twice. When no
+//!   them; the link is never added twice. An explicit by-title request gets
+//!   `titled_reply` in place of the answer: the document, or that the
+//!   title was not found. When no
 //!   `okg_search` of the turn found a file holding every term (each found
 //!   nothing, or only retried with fewer terms), an answer naming a `.md`,
 //!   `.markdown` or `.txt` path that no successful tool result or the
@@ -89,7 +93,12 @@ pub async fn read_titled(
     bound: Duration,
 ) -> Option<String> {
     let docs = documents(home).await;
-    let (_, title) = okg_docs::named_title(question, &docs)?;
+    // #12832 item 11: an explicit by-title request is read by its whole title.
+    let asked = okg_docs::requested_title(question);
+    let (_, title) = match &asked {
+        Some(asked) => okg_docs::title_match(asked, &docs),
+        None => okg_docs::named_title(question, &docs),
+    }?;
     let args = json!({ "query": title });
     let dispatch = registry.dispatch(OKG_SEARCH_TOOL_NAME, args.clone());
     let result = match tokio::time::timeout(bound, dispatch).await {
@@ -184,7 +193,10 @@ pub async fn settle(
 ) -> String {
     let mut out = relative_links(answer);
     let docs = documents(home).await;
-    if let Some((doc, title)) = okg_docs::named_title(question, &docs) {
+    // #12832 item 11: a by-title request gets the engine's reply, found or not.
+    if let Some(asked) = okg_docs::requested_title(question) {
+        out = titled_reply(&asked, &docs, &out);
+    } else if let Some((doc, title)) = okg_docs::named_title(question, &docs) {
         let link = okg_docs::editor_link(&doc.source);
         let linked = has_link(&out, &link);
         if !names(&out, &doc.source) {
@@ -200,6 +212,54 @@ pub async fn settle(
         out = reply;
     }
     handoff_claims::guard(&out, calls, home)
+}
+
+/// The reply to an explicit by-title request for `asked`
+/// ([`okg_docs::requested_title`]), in place of the model's answer.
+///
+/// Why: #12832 item 11 — the model's generic no-access reply never stands
+/// for a request naming a draft by title.
+/// What: the document titled `asked` ([`okg_docs::title_match`]) gets its
+/// source file and editor link; else the title was not found, with up to
+/// three closest titles ([`okg_docs::closest_titles`]) and no path or link.
+/// A closing `thread-name:` line of `answer` is kept.
+/// Test: `super::tests::writing_tests::a_by_title_request_returns_the_editor_link`,
+/// `super::tests::writing_tests::a_titled_request_for_a_missing_title_says_not_found`,
+/// `super::tests::writing_tests::a_one_word_title_is_looked_up_only_on_the_by_title_form`.
+fn titled_reply(asked: &str, docs: &[Document], answer: &str) -> String {
+    let mut reply = match okg_docs::title_match(asked, docs) {
+        Some((doc, title)) => format!(
+            "The document \"{title}\" is at `{}`. Open it in the editor: {}",
+            doc.source.display(),
+            okg_docs::editor_link(&doc.source)
+        ),
+        None => {
+            tracing::warn!("ask: no document has the requested title; answer replaced");
+            let closest: Vec<String> = okg_docs::closest_titles(asked, docs)
+                .iter()
+                .map(|t| format!("\"{t}\""))
+                .collect();
+            let mut reply = format!(
+                "The title \"{asked}\" was not found in my OKG, so I have no editor link for it."
+            );
+            if closest.is_empty() {
+                reply.push_str(" No document title is close to it.");
+            } else {
+                reply.push_str(&format!(
+                    " The closest document titles are: {}.",
+                    closest.join(", ")
+                ));
+            }
+            reply
+        }
+    };
+    for line in answer
+        .lines()
+        .filter(|l| l.trim_start().to_lowercase().starts_with(THREAD_NAME_TAG))
+    {
+        reply.push_str(&format!("\n\n{line}"));
+    }
+    reply
 }
 
 /// `answer` with every editor link under a host made relative: only the
