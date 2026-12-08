@@ -42,12 +42,15 @@ use super::SearchMode;
 /// `data` mode results. The two sets are independent: `is_allowed_for_mode`
 /// dispatches on mode and checks only the relevant list.
 /// What: a flat constant slice; no allocations at runtime.
-/// Test: `test_code_mode_allows_source_extensions`, `test_sql_allowed_in_code_and_data`.
+/// Test: `test_code_mode_allows_source_extensions`, `test_sql_allowed_in_code_and_data`,
+/// `test_pascal_sources_rank_as_source`.
 const CODE_EXTENSIONS: &[&str] = &[
     ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".java", ".c", ".cpp",
     ".cc", ".cxx", ".h", ".hpp", ".cs", ".rb", ".swift", ".kt", ".kts", ".scala", ".ex", ".exs",
     ".hs", ".ml", ".elm", ".zig", ".nim", ".v", ".sol", ".sh", ".bash", ".zsh", ".fish", ".ps1",
     ".lua", ".r", ".jl", ".dart", ".cr", ".clj", ".cljs", ".erl", ".fs", ".fsx", ".sql",
+    // Delphi / Object Pascal. `.dfm` forms are not source.
+    ".pas", ".dpr", ".dpk", ".inc",
 ];
 
 /// Prose / documentation file extensions for `SearchMode::Text`.

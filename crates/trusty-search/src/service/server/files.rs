@@ -437,7 +437,8 @@ async fn grep_one_index(
             continue;
         }
         let abs = handle.roots().resolve_absolute(&rel);
-        match tokio::fs::read_to_string(&abs).await {
+        // Pascal sources decode from Windows-1252, as at index time.
+        match crate::core::extract::read_text(&abs).await {
             Ok(content) => {
                 crate::service::grep::grep_file_content(&rel, &content, compiled, out, max_results);
             }

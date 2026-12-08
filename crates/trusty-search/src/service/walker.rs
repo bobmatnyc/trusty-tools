@@ -26,6 +26,9 @@ pub const SOURCE_EXTS: &[&str] = &[
     "rs", "py", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "java",
     "c", "cpp", "h", "hpp", "cs", "rb", "php", "swift", "kt", "kts",
     "scala", "groovy", "gradle", "sh",
+    // Delphi / Object Pascal: read through crate::core::extract::pascal,
+    // which decodes Windows-1252 and drops binary `.dfm` forms.
+    "pas", "dpr", "dpk", "inc", "dfm",
     // Documentation
     "md", "mdx",
     // Structured config / data
@@ -2376,6 +2379,36 @@ mod tests {
             assert!(
                 names.contains(&expected.to_string()),
                 "{expected} must be walked: {names:?}"
+            );
+        }
+    }
+
+    /// Delphi / Object Pascal sources and forms enter the walk whatever the
+    /// extension's case (`INET.DPR` occurs in real trees).
+    #[test]
+    fn test_walker_includes_pascal_sources_any_case() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        let expected = [
+            "Unit1.pas",
+            "INET.DPR",
+            "Pkg.dpk",
+            "defs.INC",
+            "Main.dfm",
+            "OLD.DFM",
+        ];
+        for name in expected {
+            fs::write(root.join(name), "unit X;\n").unwrap();
+        }
+        let names: Vec<String> = walk_source_files(root)
+            .files
+            .iter()
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .collect();
+        for name in expected {
+            assert!(
+                names.iter().any(|n| n == name),
+                "{name} must be walked: {names:?}"
             );
         }
     }

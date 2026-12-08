@@ -101,7 +101,7 @@ pub(crate) const FILENAME_CONTENT_HIT_CAP: usize = 8;
 /// Test: `extract_exact_literal_reads_the_query_shapes`.
 const FILENAME_EXTENSIONS: &[&str] = &[
     "rs", "md", "toml", "ts", "tsx", "js", "jsx", "py", "go", "java", "c", "h", "cpp", "hpp",
-    "yaml", "yml", "json", "sh", "sql", "svelte", "txt",
+    "yaml", "yml", "json", "sh", "sql", "svelte", "txt", "pas", "dpr", "dpk", "inc",
 ];
 
 /// Which query shape earned the floor.
