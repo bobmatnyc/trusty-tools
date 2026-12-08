@@ -5,7 +5,7 @@ import test from "node:test";
 
 import {codeFixture, settle} from "./fixture.mjs";
 
-const STAMP = "177caef27a033774";
+const STAMP = "aaaaaaaaaaaaaaaa";
 const expected = async f => (await f.popup({type:"status"})).expected_assets;
 
 test("status carries the stamp of the acknowledgement and none after the port closes", async () => {
@@ -16,6 +16,19 @@ test("status carries the stamp of the acknowledgement and none after the port cl
   f.native.onDisconnect.fire();
   await settle();
   assert.equal(await expected(f), null, "a closed port keeps no stamp");
+});
+
+test("a link the worker drops itself keeps no stamp", async () => {
+  const f = await codeFixture({stamp:STAMP, ack:false, live:[{grant:"g-000000000001", scope:"profile", state:"active", idle_s:0}]});
+  await f.handshake(undefined, {assets:STAMP});
+  assert.equal(await expected(f), STAMP);
+  // A message with no id raises Unexpected message; the worker closes the port, and Chrome fires no onDisconnect.
+  await f.native.onMessage.fire({op:"page_tabs"});
+  await settle();
+  assert.equal(f.native.closed, true);
+  assert.equal(f.sent.filter(m => m.type === "hello").length, 1, "no new hello yet");
+  const status = await f.popup({type:"status"});
+  assert.deepEqual([status.connected, status.expected_assets], ["g-000000000001", null]);
 });
 
 test("a new handshake drops the earlier stamp before its own acknowledgement", async () => {

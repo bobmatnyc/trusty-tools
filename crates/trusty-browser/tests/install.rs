@@ -44,8 +44,8 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #12838: the popup (setup.html, setup.css, setup.js) drops the mascot and Forget link, and its header badge
 /// is the one connection indicator;
 /// #12982: the popup shows the loaded version_name and whether it is the build the service expects, which
-/// worker.js returns in `status`.
-const EMBEDDED_SIGNATURE: &str = "ea70f2b56c7f67c01882e3c4ccedffe314dbdb70dd34b1ed8f85b93d5deda375";
+/// worker.js returns in `status` and clears whenever a link ends, a refusal's stamp kept until the next hello.
+const EMBEDDED_SIGNATURE: &str = "af693dfeaf3d53025f5c30967448e671998071395c484bb8a16731b3b1dc4478";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

@@ -74,9 +74,11 @@ function loadedAssets() {
   return typeof name === "string" && name.includes("+") ? name.split("+").pop() : null;
 }
 // #12982: the stamp the broker sent in this link's acknowledgement or refusal, for the popup's `status`. A new
-//   hello and a closed port clear it, so the popup never sees an earlier link's stamp; a malformed one is null.
+//   hello, the broker closing the port, reconnect() and the worker's own drop() clear it, except that a refusal's
+//   stamp stays until the next hello; a malformed one is null.
 // Test: tests/js/assets_status.test.mjs `status carries the stamp of the acknowledgement and none after the port closes`,
-//   `a new handshake drops the earlier stamp before its own acknowledgement`.
+//   `a link the worker drops itself keeps no stamp`, `a new handshake drops the earlier stamp before its own
+//   acknowledgement`, `a refused handshake's stamp is kept until the next hello`.
 let expectedAssets = null;
 const keepAssets = stamp => { expectedAssets = typeof stamp === "string" && /^[0-9a-f]{16}$/.test(stamp) ? stamp : null; };
 // Why: Chrome keeps running the code it loaded, so republished assets need a reload (#11363).
@@ -134,6 +136,8 @@ async function connect() {
     function drop() {
       if (connection !== port) return;
       connection = null;
+      // #12982: Chrome fires no onDisconnect for a port the worker closes; only a refusal keeps its stamp.
+      if (phase !== "refused") keepAssets(null);
       void TrustyControlIndicator.clearAll();
       void TrustyEmulation.resetAll(); // #11371: no emulation outlives the broker link.
       lost();
@@ -163,6 +167,7 @@ async function connect() {
         // acknowledgement still reloads when it runs other assets.
         if (msg?.ok === false && phase !== "active") {
           keepAssets(msg.assets); // #12982
+          phase = "refused"; // #12982: drop() keeps this refusal's stamp until the next hello.
           await checkAssets(msg.assets);
           throw new Error("Pairing refused");
         }
