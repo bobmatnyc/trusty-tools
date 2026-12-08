@@ -669,7 +669,7 @@ The ports of `task_progress.py`, `task_tokens.py`, `track_gh.py` and
 `task_ingest.py` (#12292), one verb each, with the scripts' arguments:
 
 ```
-trusty-architect-tasks task-progress [--since ISO|today] [--dry-run] [--no-sync]
+trusty-architect-tasks task-progress [--dry-run] [--no-sync] [--task TASK] [--override-pm]
 trusty-architect-tasks task-tokens {scan | report [--days N] [--top N]}
 trusty-architect-tasks track-gh [--repo owner/name ...] [--db PATH] [--dry-run]
 trusty-architect-tasks task-ingest [--hook | --path P [P ..] | --sweep [--days N] | --backfill [DAYS] | --backfill-usage [DAYS]] [--reattribute DAYS] [--stats] [--db PATH] [--projects DIR]
@@ -679,8 +679,10 @@ Until the poller flip every verb writes only under
 `<checkout>/local/cache/shadow/`: the trial `tasks.db`, `task-progress.json`,
 `task-tokens-state.json`, `track-gh.json` and the trial IL ledger `il/`
 (seeded once from the live `state.json`). A `--db` naming any other file is
-refused with exit 2. Live files are read only. `task-progress` never starts
-`il_dashboard_sync`. Watched repos and gh config directories come from the rig
+refused with exit 2. Live files are read only. `task-progress` starts the
+checkout's `scripts/il_dashboard_sync.py` as the script does: `--only TASK`
+after a `--task` run, `--pm-sweep` after a full run that moved a task, nothing
+with `--dry-run` or `--no-sync`. Watched repos and gh config directories come from the rig
 table; the checkouts root from `local/architect.json` `projects_root`.
 `task-ingest --sweep` and `--backfill` print progress to stderr only: the
 fresh file count at the start, then `task_ingest: sweep N/M files, K rows,

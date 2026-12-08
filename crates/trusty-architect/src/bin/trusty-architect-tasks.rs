@@ -10,14 +10,15 @@
 //! runs `trusty_architect::tasks::track::cli::run` on the system clock with
 //! this process's environment and stdin. Every verb writes only under
 //! `<checkout>/local/cache/shadow/` until the poller flip; it is wired into
-//! no poller, hook or schedule, and never starts `il_dashboard_sync`.
+//! no poller, hook or schedule. `task-progress` starts the checkout's
+//! `scripts/il_dashboard_sync.py` as the script does (#12294 C1b).
 //! Test: `the_binary_refuses_outside_a_checkout`, `cli_writes_only_under_the_shadow_dir`.
 
 use std::io::Write;
 use std::process::ExitCode;
 
 use trusty_architect::SystemClock;
-use trusty_architect::tasks::track::cli::{Deps, run};
+use trusty_architect::tasks::track::cli::{Deps, run, start_sync};
 use trusty_architect::writers::find_checkout;
 
 fn main() -> ExitCode {
@@ -29,6 +30,15 @@ fn main() -> ExitCode {
     let checkout = cwd.as_deref().and_then(find_checkout);
     let env = |k: &str| std::env::var(k).ok();
     let mut stdin = std::io::stdin();
+    // #12294: C1b, `task_progress.start_sync`; the interpreter as the poller's (`ARCHITECT_PYTHON`).
+    let python = env("ARCHITECT_PYTHON")
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "python3".to_owned());
+    let mut sync = |args: &[String]| {
+        if let Some(co) = checkout.as_deref() {
+            start_sync(co, &python, args);
+        }
+    };
     let mut deps = Deps {
         clock: &SystemClock,
         env: &env,
@@ -36,6 +46,7 @@ fn main() -> ExitCode {
         home: std::env::var_os("HOME").map(Into::into),
         exe: std::env::current_exe().ok(),
         stdin: &mut stdin,
+        sync: &mut sync,
     };
     let out = run(&argv, &mut deps);
     // A closed pipe on the reader's side is not this program's failure.

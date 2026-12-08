@@ -241,6 +241,7 @@ fn cli_w3d2_task_pulse_stdin_reads_the_injected_reader() {
     let clock = trusty_architect::FakeClock::new(1_795_176_000.0);
     let env = |_: &str| -> Option<String> { None };
     let mut stdin = BrokenStdin;
+    let mut sync = |_: &[String]| {};
     let mut deps = trusty_architect::tasks::track::cli::Deps {
         clock: &clock,
         env: &env,
@@ -248,6 +249,7 @@ fn cli_w3d2_task_pulse_stdin_reads_the_injected_reader() {
         home: Some(root.join("home")),
         exe: None,
         stdin: &mut stdin,
+        sync: &mut sync,
     };
     let argv: Vec<String> = ["task-pulse", "run", "--stdin", "--dry-run"]
         .map(str::to_owned)

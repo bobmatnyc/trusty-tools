@@ -2,7 +2,7 @@
 //!
 //! The progress stdout is the `missing-state` case of
 //! `tests/fixtures/tasks_track/progress_run.json`, printed by the frozen
-//! `task_progress.py` `main` (#12294; `--since` is ignored until C1b). The other tests hold
+//! `task_progress.py` `main` (#12294; `--no-sync`: no sync is started). The other tests hold
 //! the guard of #12292 item 3: no verb writes outside the trial store.
 //! `sqlite3` comes from the host; `gh` is a stub on `PATH`.
 
@@ -125,7 +125,7 @@ fn cli_writes_only_under_the_shadow_dir() {
     tree(&root, &shadow, &mut before);
     let transcript = root.join("home/.claude/projects/p1/s1.jsonl");
     let runs: [&[&str]; 6] = [
-        &["task-progress", "--since", "2026-11-20T11:00:00"],
+        &["task-progress", "--no-sync"],
         &["task-tokens", "scan"],
         &["task-tokens", "report", "--days", "30"],
         &["track-gh"],
@@ -168,11 +168,7 @@ fn cli_task_progress_prints_the_script_lines() {
     let tmp = tempfile::tempdir().expect("tmp");
     let root = std::fs::canonicalize(tmp.path()).expect("realpath");
     let co = world(&root);
-    let out = tasks(
-        &root,
-        &co,
-        &["task-progress", "--since", "2026-11-20T11:00:00"],
-    );
+    let out = tasks(&root, &co, &["task-progress", "--no-sync"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let f = fixture("progress_run.json");
     let case = f["cases"]
@@ -269,6 +265,8 @@ fn cli_usage_errors_exit_2() {
     for args in [
         &["bogus"][..],
         &["task-progress", "--bogus"],
+        &["task-progress", "--since", "2026-11-20T11:00:00"],
+        &["task-progress", "--task"],
         &["task-tokens"],
         &["task-tokens", "report", "--top", "x"],
         &["track-gh", "--repo"],

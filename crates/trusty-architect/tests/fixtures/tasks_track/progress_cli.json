@@ -1,0 +1,414 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc",
+   "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "9eb23d192a4f1244fc739edad8d406907883145d",
+   "dashboard_tasks.py": "0889953e67efdf02e47aae0cdff75db5fb67e9cd",
+   "datg.py": "e43212e509d767af466e7585fd2d827bf264a67d",
+   "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
+   "factory_tasks.py": "3583014b8c732656ddcbae2071eb1f261a18acfe",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",
+   "il_timeline.py": "541007f3c44b12c998cf5f7ee9393196cd6dd67d",
+   "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
+   "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce",
+   "pm_event.py": "b9eb808127804df1b8374a6f56696a010931a76a",
+   "task_progress.py": "c60a1973b729954df4cc5237684613d0c6b26727",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e",
+   "track_events.py": "efa7be3ed24744d3e4ad50d4446eca7afb265bd3"
+  }
+ },
+ "world": "progress_run.json",
+ "cases": [
+  {
+   "name": "plain",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [],
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\naq-T1c: - -> 75 (met 1/2, moving)\naq-T5g: 0 -> 50 (met 1/2)\n",
+     "stderr": "",
+     "syncs": [
+      [
+       "--pm-sweep"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "task",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [
+      "--task",
+      "aq-T0b"
+     ],
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\n",
+     "stderr": "",
+     "syncs": [
+      [
+       "--only",
+       "aq-T0b"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "task-equals",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [
+      "--task=aq-T1c"
+     ],
+     "rc": 0,
+     "stdout": "aq-T1c: - -> 75 (met 1/2, moving)\n",
+     "stderr": "",
+     "syncs": [
+      [
+       "--only",
+       "aq-T1c"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "override-pm",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [
+      "--override-pm"
+     ],
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\naq-T1c: - -> 75 (met 1/2, moving)\naq-T4f: 50 -> 25 (met 0/2, moving)\naq-T5g: 0 -> 50 (met 1/2)\n",
+     "stderr": "",
+     "syncs": [
+      [
+       "--pm-sweep"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "override-pm-prefix",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [
+      "--overr"
+     ],
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\naq-T1c: - -> 75 (met 1/2, moving)\naq-T4f: 50 -> 25 (met 0/2, moving)\naq-T5g: 0 -> 50 (met 1/2)\n",
+     "stderr": "",
+     "syncs": [
+      [
+       "--pm-sweep"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "dry-run",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [
+      "--dry-run"
+     ],
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\naq-T1c: - -> 75 (met 1/2, moving)\naq-T5g: 0 -> 50 (met 1/2)\ntask_progress (dry-run): tasks=3 would_change=3\n",
+     "stderr": "",
+     "syncs": []
+    }
+   ]
+  },
+  {
+   "name": "dry-run-task",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [
+      "--dry-run",
+      "--task",
+      "aq-T0b"
+     ],
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\ntask_progress (dry-run): tasks=1 would_change=1\n",
+     "stderr": "",
+     "syncs": []
+    }
+   ]
+  },
+  {
+   "name": "no-sync",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [
+      "--no-sync"
+     ],
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\naq-T1c: - -> 75 (met 1/2, moving)\naq-T5g: 0 -> 50 (met 1/2)\n",
+     "stderr": "",
+     "syncs": []
+    }
+   ]
+  },
+  {
+   "name": "task-no-sync",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [
+      "--task",
+      "aq-T0b",
+      "--no-sync"
+     ],
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\n",
+     "stderr": "",
+     "syncs": []
+    }
+   ]
+  },
+  {
+   "name": "cursor-unchanged-skips",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [],
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\naq-T1c: - -> 75 (met 1/2, moving)\naq-T5g: 0 -> 50 (met 1/2)\n",
+     "stderr": "",
+     "syncs": [
+      [
+       "--pm-sweep"
+      ]
+     ]
+    },
+    {
+     "argv": [],
+     "rc": 0,
+     "stdout": "",
+     "stderr": "",
+     "syncs": []
+    }
+   ]
+  },
+  {
+   "name": "nothing-moved",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"T\": \"06\"}, \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"aq-T2d\", \"status\": \"done\", \"title\": \"aq-T2d\", \"goal\": \"aq-G01\", \"pct\": 5, \"done_when\": \"x; y\"}, {\"id\": \"aq-T3e\", \"status\": \"open\", \"title\": \"aq-T3e\", \"goal\": \"aq-G01\", \"pct\": 40}]}",
+   "runs": [
+    {
+     "argv": [],
+     "rc": 0,
+     "stdout": "",
+     "stderr": "",
+     "syncs": []
+    }
+   ]
+  },
+  {
+   "name": "nothing-moved-task",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [
+      "--task",
+      "aq-T3e"
+     ],
+     "rc": 0,
+     "stdout": "",
+     "stderr": "",
+     "syncs": [
+      [
+       "--only",
+       "aq-T3e"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "since-refused",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [
+      "--since",
+      "2026-11-20T11:00:00"
+     ],
+     "rc": 2,
+     "stdout": "",
+     "stderr": "usage: task_progress.py [-h] [--dry-run] [--no-sync] [--task TASK]\n                        [--override-pm]\ntask_progress.py: error: unrecognized arguments: --since 2026-11-20T11:00:00\n",
+     "syncs": []
+    }
+   ]
+  },
+  {
+   "name": "unknown-flag",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [
+      "--bogus"
+     ],
+     "rc": 2,
+     "stdout": "",
+     "stderr": "usage: task_progress.py [-h] [--dry-run] [--no-sync] [--task TASK]\n                        [--override-pm]\ntask_progress.py: error: unrecognized arguments: --bogus\n",
+     "syncs": []
+    }
+   ]
+  },
+  {
+   "name": "task-no-value",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [
+      "--task"
+     ],
+     "rc": 2,
+     "stdout": "",
+     "stderr": "usage: task_progress.py [-h] [--dry-run] [--no-sync] [--task TASK]\n                        [--override-pm]\ntask_progress.py: error: argument --task: expected one argument\n",
+     "syncs": []
+    }
+   ]
+  },
+  {
+   "name": "help",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [
+      "-h"
+     ],
+     "rc": 0,
+     "stdout": "usage: task_progress.py [-h] [--dry-run] [--no-sync] [--task TASK]\n                        [--override-pm]\n\ntask_progress.py: deterministic task progress from a task's own recorded\nevents and its done-when points (ar-T79, rewritten ar-Ta5@1122).\n\noptions:\n  -h, --help     show this help message and exit\n  --dry-run      print every live task's old -> new figure and a summary;\n                 write nothing\n  --no-sync      do not start il_dashboard_sync after a change\n  --task TASK    compute this one task (no cursor) and start the sync for it\n                 alone\n  --override-pm  also move a task whose dashboard figure came from a newer PM\n                 event\n",
+     "stderr": "",
+     "syncs": []
+    }
+   ]
+  },
+  {
+   "name": "error-full",
+   "state_file": "[1]",
+   "broken_db": false,
+   "ledger": null,
+   "runs": [
+    {
+     "argv": [],
+     "rc": 0,
+     "stdout": "",
+     "stderr": "task_progress: AttributeError: 'list' object has no attribute 'get'\n",
+     "syncs": []
+    }
+   ]
+  },
+  {
+   "name": "error-ledger-full",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": "{not json",
+   "runs": [
+    {
+     "argv": [],
+     "rc": 0,
+     "stdout": "",
+     "stderr": "task_progress: DatgError: state.json malformed (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); refusing to write\n",
+     "syncs": []
+    }
+   ]
+  },
+  {
+   "name": "error-ledger-task",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": "{not json",
+   "runs": [
+    {
+     "argv": [
+      "--task",
+      "aq-T0b"
+     ],
+     "rc": 0,
+     "stdout": "",
+     "stderr": "task_progress: DatgError: state.json malformed (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); refusing to write\n",
+     "syncs": [
+      [
+       "--only",
+       "aq-T0b"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "error-ledger-task-no-sync",
+   "state_file": null,
+   "broken_db": false,
+   "ledger": "{not json",
+   "runs": [
+    {
+     "argv": [
+      "--task",
+      "aq-T0b",
+      "--no-sync"
+     ],
+     "rc": 0,
+     "stdout": "",
+     "stderr": "task_progress: DatgError: state.json malformed (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); refusing to write\n",
+     "syncs": []
+    }
+   ]
+  }
+ ]
+}

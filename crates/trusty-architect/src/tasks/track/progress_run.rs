@@ -7,8 +7,8 @@
 //! script's `main` prints (lines 254-260). The ledger is the trial ledger
 //! `<shadow>/il` and the state `<shadow>/task-progress.json`, so nothing
 //! reaches the live ledger before the poller flip (#12292 item 3); the
-//! events database and the dashboard root are read only. `main`'s
-//! `il_dashboard_sync` spawn is not ported (#12292).
+//! events database and the dashboard root are read only. `main` and its
+//! `il_dashboard_sync` start are the `task-progress` verb (#12294 C1b).
 //! Test: `progress_run_goldens_replay_against_the_port`,
 //! `progress_run_report_matches_main` (tests/tasks_track_progress_run.rs).
 // #12294: C1, the step rule (`seen` ids, git/inbox/ilio/tx sources) is retired.

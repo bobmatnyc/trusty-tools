@@ -1,0 +1,120 @@
+//! `trusty-architect-tasks task-progress` against the frozen script's `main`
+//! (#12294 C1b).
+//!
+//! `tests/fixtures/tasks_track/progress_cli.json` is recorded by
+//! `gen_progress_cli.py` from `task_progress.py` at freeze 2b2096bf06 over the
+//! world of `progress_run.json`. Every case runs through `cli::run` in process
+//! with a recording [`Deps::sync`], so no sync is ever started. The live
+//! ledger sits at `<checkout>/local/il`, `tasks.db` at
+//! `<checkout>/local/cache/tasks.db`, the dashboard root at `DASHBOARD_ROOT`.
+//! `sqlite3` comes from the host.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+use trusty_architect::FakeClock;
+use trusty_architect::tasks::track::cli::{Deps, run, shadow_of};
+
+fn fixture(name: &str) -> Value {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/tasks_track")
+        .join(name);
+    serde_json::from_slice(&std::fs::read(p).expect("golden")).expect("golden json")
+}
+
+fn w(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    std::fs::write(path, text).expect("write");
+}
+
+/// One case's checkout under `root` (returned) and its dashboard root.
+fn world(root: &Path, g: &Value, case: &Value) -> (PathBuf, PathBuf) {
+    let co = root.join("co");
+    let ledger = case["ledger"].as_str().or(g["ledger"].as_str());
+    w(
+        &co.join("local/il/.trusty-mpm/datg/state.json"),
+        ledger.expect("ledger"),
+    );
+    let dash = root.join("dash");
+    for (rel, text) in g["dash"].as_object().expect("dash") {
+        w(&dash.join(rel), text.as_str().expect("text"));
+    }
+    let mt = UNIX_EPOCH + Duration::from_secs(g["mt"].as_u64().expect("mt"));
+    std::fs::File::open(dash.join("step_progress"))
+        .and_then(|d| d.set_modified(mt))
+        .expect("pin the step_progress mtime");
+    let db = co.join("local/cache/tasks.db");
+    if case["broken_db"] == json!(true) {
+        w(
+            &db,
+            "not a database at all, padded past the header size......",
+        );
+    } else {
+        for q in g["sql"].as_array().expect("sql") {
+            let ok = Command::new("sqlite3")
+                .arg(&db)
+                .arg(q.as_str().expect("q"))
+                .status()
+                .expect("the host sqlite3 is required");
+            assert!(ok.success());
+        }
+    }
+    if let Some(text) = case["state_file"].as_str() {
+        w(&shadow_of(&co).progress_state(), text);
+    }
+    (co, dash)
+}
+
+/// Why: the verb must print, exit and start the dashboard sync as `main`
+/// does, for every argument the script's parser takes and refuses (#12294 C1b).
+/// What: replays every recorded run (stdout, stderr with the world dir as
+/// `<W>`, exit code, `start_sync` argument lists) through `cli::run`.
+/// Test: `progress_cli_goldens_replay_through_the_cli`.
+#[test]
+fn progress_cli_goldens_replay_through_the_cli() {
+    let g = fixture("progress_cli.json");
+    let world_g = fixture(g["world"].as_str().expect("world"));
+    let clock = FakeClock::new(world_g["now"].as_f64().expect("now"));
+    let cases = g["cases"].as_array().expect("cases");
+    assert!(cases.len() >= 20, "every recorded case");
+    for case in cases {
+        let name = case["name"].as_str().expect("name");
+        let tmp = tempfile::tempdir().expect("tmp");
+        let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+        let (co, dash) = world(&root, &world_g, case);
+        let dash_s = dash.to_string_lossy().into_owned();
+        let env = move |k: &str| (k == "DASHBOARD_ROOT").then(|| dash_s.clone());
+        for (i, r) in case["runs"].as_array().expect("runs").iter().enumerate() {
+            let mut syncs: Vec<Vec<String>> = Vec::new();
+            let mut record = |a: &[String]| syncs.push(a.to_vec());
+            let mut stdin = std::io::empty();
+            let mut deps = Deps {
+                clock: &clock,
+                env: &env,
+                checkout: Some(co.as_path()),
+                home: Some(root.join("home")),
+                exe: None,
+                stdin: &mut stdin,
+                sync: &mut record,
+            };
+            let mut argv = vec!["task-progress".to_owned()];
+            for a in r["argv"].as_array().expect("argv") {
+                argv.push(a.as_str().expect("arg").to_owned());
+            }
+            let out = run(&argv, &mut deps);
+            let at = format!("{name} run {i}");
+            assert_eq!(out.stdout, r["stdout"].as_str().expect("stdout"), "{at}");
+            let root_s = root.to_string_lossy();
+            assert_eq!(
+                out.stderr.replace(root_s.as_ref(), "<W>"),
+                r["stderr"].as_str().expect("stderr"),
+                "{at}"
+            );
+            assert_eq!(i64::from(out.code), r["rc"].as_i64().expect("rc"), "{at}");
+            let want: Vec<Vec<String>> = serde_json::from_value(r["syncs"].clone()).expect("syncs");
+            assert_eq!(syncs, want, "{at}");
+        }
+    }
+}

@@ -12,8 +12,9 @@
 //! (#12292 item 3); a `--db` outside it is refused with exit 2. Live files
 //! (the IL log, the inbox, `tasks.db`, the dashboard store, transcripts) are
 //! read only. `task-progress` pulses a trial ledger (`shadow/il`, copied
-//! from the live `state.json` on every run) and never starts
-//! `il_dashboard_sync`. `track-gh` stops with exit 1 before any write when
+//! from the live `state.json` on every run) and starts `il_dashboard_sync`
+//! through [`Deps::sync`] as the script does (#12294 C1b,
+//! `cli_progress`). `track-gh` stops with exit 1 before any write when
 //! the live `tasks.db` cannot be read.
 //! Watched repos, gh config dirs and the checkouts root come from the rig
 //! table and `local/architect.json`, never constants.
@@ -24,7 +25,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::progress_run::{self, Inputs, RunArgs};
+pub use super::cli_progress::start_sync;
 use super::shadow::ShadowRoot;
 use super::token_ledger::TokenLedger;
 use super::track_gh::{Status, sweep, write_status};
@@ -46,6 +47,10 @@ pub struct Deps<'a> {
     pub exe: Option<PathBuf>,
     /// Standard input (the hook payload).
     pub stdin: &'a mut dyn std::io::Read,
+    /// Starts `il_dashboard_sync` with these arguments after a
+    /// `task-progress` pass ([`start_sync`] in the binary, a recorder in tests).
+    // #12294: C1b, `task_progress.start_sync`.
+    pub sync: &'a mut dyn FnMut(&[String]),
 }
 
 const USAGE: &str = "usage: trusty-architect-tasks {task-progress,task-tokens,track-gh,task-ingest,factory-tasks,task-tag,task-pulse,task-steer,task-reconcile,goal-reconcile,work-driver,dashboard-feed,board-feed} ...\n";
@@ -132,7 +137,7 @@ pub fn run(argv: &[String], deps: &mut Deps<'_>) -> Outcome {
     let shadow = shadow_of(checkout);
     let args = &argv[1..];
     match verb {
-        "task-progress" => task_progress(args, checkout, &shadow, deps),
+        "task-progress" => super::cli_progress::run(args, checkout, &shadow, deps),
         "task-tokens" => task_tokens(args, &shadow, deps),
         "track-gh" => track_gh(args, checkout, &shadow, deps),
         "factory-tasks" | "task-tag" | "task-pulse" => {
@@ -169,67 +174,6 @@ pub(crate) fn value(args: &[String], i: &mut usize, opt: &str) -> Option<Result<
             .cloned()
             .ok_or_else(|| format!("argument {opt}: expected one argument")),
     )
-}
-
-const PROGRESS_USAGE: &str = "usage: task_progress.py [-h] [--since SINCE] [--dry-run] [--no-sync]";
-
-fn task_progress(
-    args: &[String],
-    checkout: &Path,
-    shadow: &ShadowRoot,
-    deps: &Deps<'_>,
-) -> Outcome {
-    let mut dry = false;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "-h" | "--help" => return outcome(format!("{PROGRESS_USAGE}\n"), String::new(), 0),
-            "--dry-run" => dry = true,
-            "--no-sync" => {} // #12292: no il_dashboard_sync is ever started.
-            _ => match value(args, &mut i, "--since") {
-                Some(Ok(_)) => {} // #12294: removed in slice C1b
-                Some(Err(e)) => return usage_error(PROGRESS_USAGE, "task_progress.py", &e),
-                None => {
-                    let msg = format!("unrecognized arguments: {}", args[i..].join(" "));
-                    return usage_error(PROGRESS_USAGE, "task_progress.py", &msg);
-                }
-            },
-        }
-        i += 1;
-    }
-    let env = |k: &str| (deps.env)(k);
-    let live = crate::il::resolve(&crate::il::Where {
-        project: checkout.join("local").join("il"),
-        session: None,
-        state_dir: env("DATG_STATE_DIR").map(Into::into),
-        env_session: env("DATG_SESSION"),
-        tmux_pane: env("TMUX_PANE"),
-    });
-    let res = live
-        .map_err(|e| format!("DatgError: {e}"))
-        .and_then(|live| {
-            seed_ledger(shadow, &live.state)?;
-            // #12294: the points rule reads tasks.db events and the dashboard root.
-            let inputs = Inputs {
-                tasks_db: checkout.join("local").join("cache").join("tasks.db"),
-                dashboard_root: env("DASHBOARD_ROOT")
-                    .filter(|r| !r.is_empty())
-                    .map_or_else(|| checkout.join("local").join("owner-queue"), Into::into),
-            };
-            let args = RunArgs {
-                dry,
-                only: None,
-                override_pm: false,
-            };
-            let session = env("DATG_SESSION").unwrap_or_default();
-            progress_run::run(shadow, &inputs, &args, deps.clock, &session)
-                .map_err(|e| e.to_string())
-        });
-    match res {
-        Ok(res) => outcome(progress_run::report(&res, dry), String::new(), 0),
-        // The script never breaks the poller or a commit: exit 0.
-        Err(e) => outcome(String::new(), format!("task_progress: {e}\n"), 0),
-    }
 }
 
 /// Why: every run pulses a fresh copy of the live ledger (Architect ruling
