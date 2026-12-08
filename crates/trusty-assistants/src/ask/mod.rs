@@ -18,6 +18,8 @@
 //! - `config` — the `[ask]` table ([`AskSettings`]).
 //! - `coverage_totals` — no coverage total a source read in the ask does not
 //!   state (#12881).
+//! - `relayed_status` — a relayed task's status comes only from the source
+//!   (#12881).
 //! - `tools` — the read-only registry ([`build_registry`]).
 //! - `okg_search` — [`OkgSearchTool`].
 //! - `mcp_scope` — the instance's `[mcp]` table over the global MCP servers
@@ -109,6 +111,8 @@ pub mod recall;
 pub mod recall_concepts;
 // #12453 M42: trusty-memory reads held to the own palace.
 pub mod memory_read;
+// #12881: a relayed task's status comes only from the source.
+pub mod relayed_status;
 // #12518: per-request provider usage as JSON Lines.
 pub mod request_usage;
 // #12453 M24: the system prompt names only the turn's registered tools.
@@ -541,11 +545,12 @@ impl AskEngine {
     /// gets [`writing::read_titled`] too. #12841: a request naming a document
     /// gets [`source_lookup::read`], and its answer [`source_lookup::settle`].
     /// #12860: its answer gets [`source_labels::checked`] after the path check.
-    /// #12881: then [`coverage_totals::checked`]. A loop timeout logs
-    /// [`timeout_log_line`] (#12832).
+    /// #12881: then [`coverage_totals::checked`] and [`relayed_status::checked`].
+    /// A loop timeout logs [`timeout_log_line`] (#12832).
     /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,
     /// `tests::engine_tests::a_timed_out_ask_logs_one_line_with_rounds_and_calls`,
     /// `tests::coverage_totals_tests::an_invented_coverage_total_is_dropped_and_the_sources_named`,
+    /// `tests::relayed_status_tests::h1_a_not_started_status_for_a_relayed_task_is_dropped_whole`,
     /// `tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
     /// `tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`,
     /// `tests::artifact_claims_tests::a_thread_ask_gets_the_same_check` (#12841).
@@ -666,6 +671,8 @@ impl AskEngine {
         let answer = source_labels::checked(&answer, &self.home, question, window, &calls).await;
         // #12881: a coverage total no source read states is dropped.
         let answer = coverage_totals::checked(&answer, &calls);
+        // #12881: a relayed task's status is the source's, never the model's words.
+        let answer = relayed_status::checked(&answer, &calls);
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }
