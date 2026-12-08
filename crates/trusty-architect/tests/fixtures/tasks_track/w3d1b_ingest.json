@@ -714,7 +714,7 @@
     ]
    ]
   },
-  "stats": "{\"msgs\": 8, \"files\": 5, \"tokens\": 61, \"unverified\": {\"msgs\": 1, \"tokens\": 8}, \"missing\": {\"msgs\": 1, \"tokens\": 9}, \"mismatch\": {\"msgs\": 2, \"tokens\": 18}}\n"
+  "stats": "{\"msgs\": 8, \"files\": 5, \"tokens\": 61, \"pm_events\": {}, \"unverified\": {\"msgs\": 1, \"tokens\": 8}, \"missing\": {\"msgs\": 1, \"tokens\": 9}, \"mismatch\": {\"msgs\": 2, \"tokens\": 18}}\n"
  },
  "files": {
   "il/.trusty-mpm/datg/log.jsonl": "{\"ev\": \"open\", \"id\": \"aq-T0b\", \"t\": \"2026-11-19T12:00:00Z\"}\n{\"ev\": \"open\", \"id\": \"aq-T1c\", \"t\": \"2026-11-18T12:00:00Z\"}\n{\"ev\": \"open\", \"id\": \"aq-T2d\", \"t\": \"2026-11-17T12:00:00Z\"}\n{\"ev\": \"done\", \"id\": \"aq-T2d\", \"t\": \"2026-11-17T13:00:00Z\"}\n{\"kind\": \"subagent_task\", \"tool_use_id\": \"tu1\", \"outcome\": \"ok\", \"bound\": \"aq-T0b@1119\"}\n{\"kind\": \"subagent_task\", \"tool_use_id\": \"tu3\", \"outcome\": \"missing\"}\n",
