@@ -1,0 +1,2 @@
+Added
+- `ledger_spec`, a port of the Architect's `ledger_spec_check.py` checks: the invariant ids read from the spec, the test names taken from Python's unittest loader, `NO TEST` and `STALE` reports, the per-invariant `ok` and `FAIL` lines with the 160-character detail cut, the `N/M invariants ok` summary and exit 0 or 1. The guards themselves still run in a child `python3`. It replays a golden recorded from the frozen script on synthetic specs and test modules, and is not wired to any entry point yet (#12298).

@@ -85,6 +85,8 @@ pub mod ilsync; // See #12294 W3e-3
 pub mod inbox; // See #12288
 pub mod instructions; // See #12283
 pub mod ledger;
+// #12298: the ledger_spec_check.py port (unwired; the guards it runs stay Python).
+pub mod ledger_spec;
 pub mod level_lint;
 pub mod lifecycle; // See #12287
 pub mod mcp; // See #12300
@@ -102,6 +104,8 @@ mod pyval; // See #12028
 pub mod questions; // See #12029 P2f
 pub mod quiet;
 pub mod rc; // See #12281
+// #12298: the relay_provenance.py port (unwired; relay.sh still runs the Python).
+pub mod relay;
 // #12026: record-then-replay parity tool for the script ports.
 pub mod replay;
 pub mod ruling_pack; // See #12028 P1i

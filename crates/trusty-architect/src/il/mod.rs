@@ -22,6 +22,7 @@ pub mod digest;
 pub mod error;
 pub mod evidence;
 pub mod freshness;
+pub mod guards; // #12298: `datg_guards.py`, unwired
 pub mod ids;
 pub mod ilio;
 pub mod json;
