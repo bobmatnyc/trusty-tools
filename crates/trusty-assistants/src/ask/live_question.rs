@@ -14,9 +14,9 @@
 //! | Task noun | one of [`TASK_NOUNS`] (`task`, `tasks`, `todo`, `to-do`, …) |
 //! | Read opener | a first word in [`OPENERS`] (`what`, `is`, `show`, …), or `how many` |
 //! | Live cue | one of [`OWNER_WORDS`] (`my`, `our`) or [`STATE_WORDS`] (`open`, `still`, `now`, …) |
-//! | Not recap, draft or write | none of [`NOT_LIVE`] (`draft`, `email`, `above`, `earlier`, `add`, …) |
+//! | Not recap, draft, write or advice | none of [`NOT_LIVE`] (`draft`, `email`, `above`, `earlier`, `add`, `advice`, `tips`, …) |
 //!
-//! Example questions, the same rows as the unit table that tests the rule:
+//! Example questions, the same rows as the two unit tables that test the rule:
 //!
 //! | Question | Engine read | Deciding row |
 //! |---|---|---|
@@ -34,14 +34,25 @@
 //! | What tasks should a project manager do? | no | no live cue |
 //! | How do I split my big task? | no | no read opener |
 //! | Is "Draft my open task list" done? | no | no task noun outside quotes |
+//! | How should I prioritise my tasks? | no | no read opener |
+//! | What is the best way to prioritise my tasks? | no | advice |
+//! | Any tips for organising my open tasks? | no | advice |
+//! | Can you help me plan my tasks for the week? | no | advice |
+//! | What is a good strategy for my open tasks? | no | advice |
+//! | Which of my open tasks should I do first? | yes | all four hold |
 //!
 //! A question naming `list_tasks` is read whatever this rule says
 //! ([`super::live_state::named_read`]). A natural question is read only when
 //! the task connector is registered and takes no required argument;
 //! otherwise the model answers as before ([`super::live_state::read_named`]).
 //! Test: `super::tests::live_state_unit_tests::natural_task_questions_follow_the_trigger_table`,
+//! `super::tests::live_state_unit_tests::advice_questions_about_tasks_are_no_live_read`,
 //! `super::tests::live_state_tests::a_natural_live_state_question_triggers_one_engine_read`,
-//! `super::tests::live_state_tests::recap_and_draft_questions_read_no_task_connector`.
+//! `super::tests::live_state_tests::recap_and_draft_questions_read_no_task_connector`,
+//! `super::tests::live_state_tests::an_advice_question_about_tasks_keeps_the_models_answer`,
+//! `super::tests::live_state_tests::an_event_turn_keeps_the_answer_to_an_advice_question`,
+//! `super::tests::live_state_tests::an_event_turn_reads_once_for_a_live_task_question`,
+//! `super::tests::live_state_tests::a_which_task_question_keeps_the_forced_read`.
 
 /// Words that name the task list.
 pub const TASK_NOUNS: &[&str] = &["task", "tasks", "todo", "todos", "to-do", "to-dos"];
@@ -77,7 +88,8 @@ pub const STATE_WORDS: &[&str] = &[
     "unfinished",
 ];
 
-/// Words that make a question a recap, a draft or a write, never a live read.
+/// Words that make a question a recap, a draft, a write or advice, never a
+/// live read.
 pub const NOT_LIVE: &[&str] = &[
     // Drafting.
     "draft",
@@ -116,6 +128,27 @@ pub const NOT_LIVE: &[&str] = &[
     "edit",
     "move",
     "assign",
+    // #13031: advice or planning about tasks; a read would swap the answer.
+    // A word that also fits a which-task question (`should`, `best`) is not
+    // one: "which of my open tasks should I do first?" keeps the read.
+    "tip",
+    "tips",
+    "advice",
+    "strategy",
+    "strategies",
+    "approach",
+    "prioritise",
+    "prioritize",
+    "prioritising",
+    "prioritizing",
+    "prioritisation",
+    "prioritization",
+    "organise",
+    "organize",
+    "organising",
+    "organizing",
+    "plan",
+    "planning",
 ];
 
 /// `question` with every quoted span removed: a quoted span runs from an
@@ -145,13 +178,14 @@ fn unquoted(question: &str) -> String {
 /// doc table.
 ///
 /// Why: a natural live-state question must get the engine read; a recap, a
-/// draft or a write must not, or the answer check would swap the model's
-/// answer for the task list.
+/// draft, a write or advice (#13031) must not, or the answer check would
+/// swap the model's answer for the task list.
 /// What: lower-cases `question` without its quoted spans, splits it into
 /// words and requires a [`TASK_NOUNS`] word, a first word in [`OPENERS`]
 /// (or `how many`), an [`OWNER_WORDS`] or [`STATE_WORDS`] word, and no
 /// [`NOT_LIVE`] word.
-/// Test: `super::tests::live_state_unit_tests::natural_task_questions_follow_the_trigger_table`.
+/// Test: `super::tests::live_state_unit_tests::natural_task_questions_follow_the_trigger_table`,
+/// `super::tests::live_state_unit_tests::advice_questions_about_tasks_are_no_live_read`.
 pub fn is_live_task_question(question: &str) -> bool {
     let lower = unquoted(question).to_lowercase();
     let words: Vec<&str> = lower

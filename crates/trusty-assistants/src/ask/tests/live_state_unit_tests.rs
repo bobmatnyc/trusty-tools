@@ -68,6 +68,32 @@ fn natural_task_questions_follow_the_trigger_table() {
     );
 }
 
+/// #13031: the advice rows of the `live_question` module doc table, and the
+/// which-task row the ruling keeps as a read. An advice or planning question
+/// about tasks is no live read; naming `list_tasks` still reads it.
+#[test]
+fn advice_questions_about_tasks_are_no_live_read() {
+    let table: &[(&str, bool)] = &[
+        ("How should I prioritise my tasks?", false),
+        ("What is the best way to prioritise my tasks?", false),
+        ("Any tips for organising my open tasks?", false),
+        ("Can you help me plan my tasks for the week?", false),
+        ("What is a good strategy for my open tasks?", false),
+        // #13031 ruling: a which-task question keeps the forced read.
+        ("Which of my open tasks should I do first?", true),
+    ];
+    for (question, live) in table {
+        assert_eq!(is_live_task_question(question), *live, "{question:?}");
+        let read = engine_read_for(question);
+        let want = live.then(|| (LIST_TASKS.to_string(), false));
+        assert_eq!(read, want, "{question:?}");
+    }
+    assert_eq!(
+        engine_read_for("Run list_tasks; what is the best order for them?"),
+        Some((LIST_TASKS.to_string(), true))
+    );
+}
+
 /// A rendered engine read names the tool and quotes at most
 /// [`READ_RENDER_CAP`] characters of the result.
 #[test]
