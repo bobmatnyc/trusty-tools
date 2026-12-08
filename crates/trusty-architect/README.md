@@ -489,6 +489,9 @@ Departures from the Python:
 - `DATG_CMD` and `DASHBOARD_DB_CMD` default to the Rust ports.
 - An exception prints `<Class>: <message>`, exit 1, where the script prints
   a traceback.
+- The `--only` help ends `(ilio apply)`, where the script's help text adds an
+  internal task id after `apply`. The port omits it, and `ilsync/gen.py`
+  strips it from the help it records, so the `--help` golden has no id.
 
 ## System-maintenance ledger (`metail`)
 

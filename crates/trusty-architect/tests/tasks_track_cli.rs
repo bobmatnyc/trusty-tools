@@ -189,7 +189,29 @@ fn cli_task_progress_prints_the_script_lines() {
     let ing = tasks(&root, &co, &["task-ingest", "--stats"]);
     assert_eq!(
         text(&ing.stdout),
-        "{\"msgs\": 0, \"files\": 0, \"tokens\": 0, \"unverified\": {\"msgs\": 0, \"tokens\": 0}, \"missing\": {\"msgs\": 0, \"tokens\": 0}, \"mismatch\": {\"msgs\": 0, \"tokens\": 0}}\n"
+        "{\"msgs\": 0, \"files\": 0, \"tokens\": 0, \"pm_events\": {}, \"unverified\": {\"msgs\": 0, \"tokens\": 0}, \"missing\": {\"msgs\": 0, \"tokens\": 0}, \"mismatch\": {\"msgs\": 0, \"tokens\": 0}}\n"
+    );
+}
+
+/// `task_ingest.py --stats` at freeze `2b2096bf06`, `PM_EVENTS` unset,
+/// printed these lines on the same rows (#12294).
+#[test]
+fn cli_ingest_stats_count_pm_events_as_python() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    let first = tasks(&root, &co, &["task-ingest", "--stats"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let db = co.join("local/cache/shadow/tasks.db");
+    rows(
+        &db,
+        "INSERT INTO pm_events VALUES('m2','aq-T1c',NULL,40,'stale',1.0),('m1','aq-T1c','T5a',40,'applied',1.0),('m3','aq-T2d','T5b',50,'applied',2.0);",
+    );
+    let st = tasks(&root, &co, &["task-ingest", "--stats"]);
+    assert_eq!(st.status.code(), Some(0), "{}", text(&st.stderr));
+    assert_eq!(
+        text(&st.stdout),
+        "{\"msgs\": 0, \"files\": 0, \"tokens\": 0, \"pm_events\": {\"applied\": 2, \"stale\": 1}, \"unverified\": {\"msgs\": 0, \"tokens\": 0}, \"missing\": {\"msgs\": 0, \"tokens\": 0}, \"mismatch\": {\"msgs\": 0, \"tokens\": 0}}\n"
     );
 }
 

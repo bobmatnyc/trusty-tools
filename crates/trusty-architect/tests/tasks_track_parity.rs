@@ -796,3 +796,83 @@ fn track_events_reads_match_python() {
         Err("tasks.db missing".to_owned())
     );
 }
+
+/// Every expected value was printed by `track_events.py` at freeze
+/// `2b2096bf06` on the same rows (#12294).
+#[test]
+fn track_events_task_progress_readers_match_python() {
+    let d = tmp("events-progress");
+    let db = d.join("tasks.db");
+    let ins = |ts: &str, kind: &str, task: &str, src: &str, rf: &str, msg: &str| {
+        format!(
+            "INSERT OR IGNORE INTO events (ts, ingested, kind, real, task, ref, msg_id, src) VALUES ({ts}, 1.0, '{kind}', 1, {task}, '{rf}', '{msg}', '{src}');"
+        )
+    };
+    let sql = [
+        SCHEMA.to_owned(),
+        ins("1000.5", "commit", "'aq-T0b@1120'", "stamp", "r", ""),
+        ins("2000.25", "commit", "'aq-T0b@1121'", "stamp", "r", ""),
+        ins("1500.0", "pr", "'aq-T1c'", "inferred", "r", ""),
+        ins("90000.0", "ci", "'T93@1120'", "stamp", "r", ""),
+        "INSERT INTO events (ts, ingested, kind, real, task, ref, src) VALUES (95000.0, 1.0, 'ci', 0, 'T93@1120', 'r', 'stamp');".to_owned(),
+        ins("96000.0", "ci", "NULL", "stamp", "r", ""),
+        ins("1500.0", "ledger", "'aq-T0b'", "ilio", "1500|ab12", ""),
+        ins("1700.75", "owner", "'aq-T0b'", "owner", "D4k", ""),
+        ins("1600.0", "pr", "'aq-T0b@1121'", "inferred", "#41", "MERGED"),
+        ins("1800.0", "owner", "'aq-T0bx'", "owner", "D5k", ""),
+    ]
+    .join("\n");
+    let ok = Command::new("sqlite3")
+        .arg(&db)
+        .arg(sql)
+        .status()
+        .expect("sqlite3")
+        .success();
+    assert!(ok, "fixture database");
+    // The ledger and owner kinds are not src='stamp': the stamp readers do not move.
+    let stamps: Vec<(String, f64)> = track_events::last_real_stamps(&db).into_iter().collect();
+    assert_eq!(
+        stamps,
+        [("T93".to_owned(), 90_000.0), ("aq-T0b".to_owned(), 2000.25)]
+    );
+    assert_eq!(track_events::recent_real(&db, 176_400.0), Ok(2));
+    assert_eq!(track_events::max_eid(&db), 10);
+    assert_eq!(track_events::max_eid(&d.join("nope.db")), 0);
+    let ev = |eid: i64, ts: f64, kind: &str, rf: &str, msg: &str| {
+        (eid, ts, kind.to_owned(), rf.to_owned(), msg.to_owned())
+    };
+    let tasks = ["aq-T0b", "T93", "aq-T9z"].map(str::to_owned);
+    let got = track_events::task_events(&db, &tasks);
+    let want: BTreeMap<String, Vec<track_events::TaskEvent>> = BTreeMap::from([
+        (
+            "aq-T0b".to_owned(),
+            vec![
+                ev(1, 1000.5, "commit", "r", ""),
+                ev(7, 1500.0, track_events::LEDGER, "1500|ab12", ""),
+                ev(9, 1600.0, "pr", "#41", "MERGED"),
+                ev(8, 1700.75, track_events::OWNER, "D4k", ""),
+                ev(2, 2000.25, "commit", "r", ""),
+            ],
+        ),
+        (
+            "T93".to_owned(),
+            vec![
+                ev(4, 90_000.0, "ci", "r", ""),
+                ev(5, 95_000.0, "ci", "r", ""),
+            ],
+        ),
+        ("aq-T9z".to_owned(), vec![]),
+    ]);
+    assert_eq!(got, want);
+    let none = track_events::task_events(&d.join("nope.db"), &tasks[..1]);
+    assert_eq!(none, BTreeMap::from([("aq-T0b".to_owned(), vec![])]));
+    let empty = d.join("empty.db");
+    std::fs::write(&empty, b"").expect("empty db");
+    assert_eq!(track_events::max_eid(&empty), 0);
+    assert_eq!(
+        track_events::task_events(&empty, &tasks[..1]),
+        BTreeMap::from([("aq-T0b".to_owned(), vec![])])
+    );
+    assert_eq!(track_events::bare("aq-T0b@1121"), "aq-T0b");
+    assert_eq!(track_events::bare(""), "");
+}

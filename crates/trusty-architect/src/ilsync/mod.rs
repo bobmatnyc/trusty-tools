@@ -34,9 +34,13 @@
 
 pub mod cli;
 pub mod docs;
+mod mirror; // #12294: run_mirror and --only, out of sync.rs
+mod owner_uncut; // #12294: owner_item_check.uncut and the PM-doc alerts (2b2096bf06)
 pub mod plan;
 pub mod pm;
+mod pm_event; // #12294: pm_event.pm_held only
 pub mod run;
+mod steering; // #12294: moved out of sync.rs, which sat at the line cap
 pub mod sync;
 
 use std::collections::HashMap;
@@ -89,6 +93,13 @@ pub fn ref_of(d: &Json) -> Option<&str> {
         return sv(d, "il");
     }
     sv(d, "task")
+}
+
+/// `d.get("il")` as a string: an item's own IL link, the only identity the
+/// mirror, the reminder copy and the progress plan read.
+// #12294: freeze 2b2096bf06 drops the parent `task` link as identity there.
+pub fn own_il(d: &Json) -> Option<&str> {
+    sv(d, "il")
 }
 
 /// `it["id"]` as text.

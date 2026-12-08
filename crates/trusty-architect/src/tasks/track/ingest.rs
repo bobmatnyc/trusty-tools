@@ -477,8 +477,10 @@ impl Ingest {
         Ok(n)
     }
 
-    /// `--stats`: `{"msgs", "files", "tokens", <bucket>: {"msgs", "tokens"}}`
-    /// in the script's key order and spacing.
+    /// `--stats`: `{"msgs", "files", "tokens", "pm_events", <bucket>:
+    /// {"msgs", "tokens"}}` in the script's key order and spacing. The
+    /// PM-event writer behind `PM_EVENTS=on` is not ported: the port reads
+    /// no `PM_EVENTS` and ingests as the script does with it unset.
     ///
     /// # Errors
     /// A store read failed.
@@ -498,6 +500,8 @@ impl Ingest {
                 "\"tokens\": {}",
                 one("SELECT coalesce(sum(out_tokens),0) AS v FROM msgs")?
             ),
+            // #12294: printed whether or not PM_EVENTS is on.
+            format!("\"pm_events\": {}", db.pm_event_stats()?),
         ];
         for b in BUCKETS {
             let r = db.query(&format!(

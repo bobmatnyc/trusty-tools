@@ -6,13 +6,14 @@
 //! What: [`pm_stores`] finds `<root>/*/.trusty-mpm/datg` and
 //! `<root>/*/*/.trusty-mpm/datg` (and each `datg/<session>/`), skipping the
 //! Architect's own repo; [`open_times`] reads each store's `open` events;
-//! [`tm_sessions`] maps a workspace to its tmux session; [`pm_candidates`],
+//! [`schedule_sessions`] (`local/il-schedule.json`, read first) and
+//! [`tm_sessions`] map a ledger or workspace to its tmux session; [`pm_candidates`],
 //! [`pm_answered`] plan; [`pm_sweep`] in `run` writes.
 //! Test: `test_candidates_by_esc_or_age_and_skips`, `test_cited_id_match_is_exact`,
 //! `test_string_opts_and_per_session_stores`, `test_dedupe_is_per_project`,
 //! `test_answered_mirror_is_reported_not_written`, `an_unreadable_pm_log_is_an_error_not_old`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::{CLOSED_DASH, data, iso_epoch, sv, truthy};
@@ -152,7 +153,8 @@ pub fn open_times(dir: &Path) -> Result<HashMap<String, f64>, String> {
 /// Why: a mirrored item's title names the PM's tmux session, not just its repo.
 /// What: `tm_sessions()`: `{realpath(workspace): tmux name}` from
 /// `<TRUSTY_MPM_ROOT or ~/.trusty-mpm>/session-manager/sessions.json`, the
-/// most recently active record last (it wins); empty when unreadable.
+/// most recently active record last (it wins); a workspace more than one
+/// session uses is left out (#12294); empty when unreadable.
 /// Test: `ilsync_goldens_replay_against_the_port` (`pm-sweep*`).
 pub fn tm_sessions(env: &dyn Fn(&str) -> Option<String>) -> HashMap<String, String> {
     let base = env("TRUSTY_MPM_ROOT")
@@ -186,6 +188,8 @@ pub fn tm_sessions(env: &dyn Fn(&str) -> Option<String>) -> HashMap<String, Stri
             .unwrap_or("")
             .cmp(sv(b, "last_activity_at").unwrap_or(""))
     });
+    // #12294: a workspace used by more than one session names none of them (freeze 2b2096bf06).
+    let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
     for r in recs {
         let ws = if truthy(r, "workspace_path") {
             r.get("workspace_path")
@@ -193,8 +197,42 @@ pub fn tm_sessions(env: &dyn Fn(&str) -> Option<String>) -> HashMap<String, Stri
             r.get("cwd")
         };
         if let (Some(Json::Str(ws)), Some(Json::Str(name))) = (ws, r.get("tmux_name")) {
-            out.insert(crate::lifecycle::pyos::realpath(ws), name.clone());
+            let real = crate::lifecycle::pyos::realpath(ws);
+            seen.entry(real.clone()).or_default().insert(name.clone());
+            out.insert(real, name.clone());
         }
+    }
+    out.retain(|w, _| seen.get(w).is_some_and(|s| s.len() == 1));
+    out
+}
+
+/// Why: several tm sessions can share one repo and so one PM ledger; only
+/// the schedule file records which session owns a ledger (freeze 2b2096bf06).
+/// What: `schedule_sessions(path)`: `{realpath(dirname(state_path)): name}`
+/// for each object in the file's `sessions` list with a non-empty `name`
+/// and `state_path`; empty when the file is missing or not a JSON object.
+/// #12294: a `state_path` that is not text is skipped (the script raises).
+/// Test: `ilsync_goldens_replay_against_the_port` (`pm-sweep-schedule`).
+pub fn schedule_sessions(path: &Path) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Some(doc) = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| Json::parse(&t).ok())
+    else {
+        return out;
+    };
+    let Some(Json::Arr(recs)) = doc.get("sessions").filter(|v| v.truthy()) else {
+        return out;
+    };
+    for e in recs {
+        if !matches!(e, Json::Obj(_)) || !truthy(e, "name") || !truthy(e, "state_path") {
+            continue;
+        }
+        let (Some(Json::Str(state)), Some(name)) = (e.get("state_path"), e.get("name")) else {
+            continue;
+        };
+        let dir = crate::lifecycle::pyos::dirname(state);
+        out.insert(crate::lifecycle::pyos::realpath(&dir), name.py_str());
     }
     out
 }
@@ -321,9 +359,11 @@ pub fn pm_sweep(
     dry_run: bool,
     out: &mut String,
 ) -> Result<Swept, super::Crash> {
-    use super::docs::{dumps, new_pm_decision};
+    use super::docs::{dumps, new_pm_decision_with_alerts};
     let now = cx.clock.now_unix();
     let sessions = tm_sessions(cx.env);
+    // #12294: the schedule file names a ledger's session first.
+    let sched = schedule_sessions(&cx.il_schedule);
     let (mut created, mut errs, mut needs) = (0, 0, Vec::new());
     for s in pm_stores(root) {
         if cx.parked.contains(&s.rel) {
@@ -361,9 +401,11 @@ pub fn pm_sweep(
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let dir = s.dir.to_string_lossy();
         let session = s
             .sess
             .clone()
+            .or_else(|| sched.get(&crate::lifecycle::pyos::realpath(&dir)).cloned())
             .or_else(|| {
                 sessions
                     .get(&crate::lifecycle::pyos::realpath(&repo))
@@ -388,7 +430,13 @@ pub fn pm_sweep(
         };
         for (i, why) in pm_candidates(&pm, items, now, &times, Some(&s.rel)) {
             let id = i.get("id").map_or_else(String::new, Json::py_str);
-            let Some(body) = new_pm_decision(&i, &session, &s.rel)? else {
+            let mut alerts = Vec::new();
+            let body = new_pm_decision_with_alerts(&i, &session, &s.rel, &mut alerts)?;
+            // #12294: a cut title or a refused field is reported, as at 2b2096bf06.
+            for a in &alerts {
+                out.push_str(&format!("pm-sweep ALERT {} {a}\n", s.rel));
+            }
+            let Some(body) = body else {
                 needs.push(id);
                 continue;
             };
