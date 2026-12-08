@@ -27,6 +27,8 @@
 //! #12945: the read-only [`AboutMe`] is registered last, inside the gate.
 //! #12453 M24: an event or unknown-origin turn, and any turn in an `event`
 //! thread, keeps only the reads ([`scope_for_turn`], [`reads_only`]).
+//! #12974: the invite read and its private copy are registered for every
+//! instance; the copy writes only after the owner's yes, not by `[grants]`.
 //! Test: `super::tests::tools_tests` — the whole module.
 
 use std::sync::Arc;
@@ -38,6 +40,7 @@ use super::about_me::{AboutMe, AboutTurn, is_read_class};
 use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
 use super::conflicts::register_conflicts;
 use super::gw_scope::{self, SharedBinding};
+use super::invite::register_invite_tools;
 use super::live_state::ToolCalls;
 use super::mail::{GworkspaceSender, SendEmailTool};
 use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
@@ -374,6 +377,8 @@ pub fn build_registry_bound(
     registry.register(Arc::new(WebSearchTool::live()));
     // See #12453: the conflict read; `workspace_edit` stays held.
     register_conflicts(&mut registry, home);
+    // #12974: `meeting_invite_find` and the approval-gated private copy.
+    register_invite_tools(&mut registry, home);
     // #12921: the own-write tools only where this instance's `[grants]` opts in.
     let grants = WriteGrants::for_home(home);
     if grants.allows(CALENDAR_TOOL_NAME) {

@@ -23,6 +23,7 @@ use super::{Scripted, empty_servers, instance, text, tool_names, unbound};
 use crate::ask::about_me::{AboutTurn, is_read_class};
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
+use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
 use crate::ask::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
 use crate::ask::skills::catalog::{TRAIN_ALERTS_TOOL, TRAIN_SCHEDULE_TOOL};
 use crate::ask::skills::{INSTRUCTIONS_FILE, MANIFEST_FILE, SKILLS_DIR};
@@ -39,6 +40,9 @@ use crate::assistants::AssistantHome;
 const UNGRANTED: &[&str] = &[
     ABOUT_ME_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
+    // #12974: the invite read and its approval-gated private copy.
+    COPY_TOOL_NAME,
+    FIND_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
     // #12832 crit 7: the saved-file read, offered beside `save_markdown`.
