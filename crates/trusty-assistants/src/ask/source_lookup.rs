@@ -28,6 +28,8 @@
 //!   create, draft, summarise … as the imperative) with no other successful
 //!   tool call this turn gets [`not_found_reply`] in place of its answer;
 //!   any other ask keeps its answer with [`not_found_note`] appended.
+//! - [`builds_or_revises`]: [`BUILD`] or a revise verb; the writing flow's
+//!   by-title reply skips such a request (#12832 item 11).
 //!
 //! Test: `super::tests::source_lookup_tests` — the whole module.
 
@@ -110,6 +112,28 @@ static BUILD: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("static regex")
 });
+
+/// #12832 item 11: a revise verb in the same imperative position as
+/// [`BUILD`]. Kept apart from [`BUILD`] so [`settle`] is unchanged.
+static REVISE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(?:^|[.!?;:\n]\s*|\b(?:please|you|and|then)\s+)(?:revise|rewrite|redraft|rework|edit|shorten|lengthen|expand|tighten|trim|cut|condense|simplify|polish|proofread|rephrase|reword|improve|update|fix|change|continue|finish)\b",
+    )
+    .expect("static regex")
+});
+
+/// Whether `question` asks to build something ([`BUILD`]) or to revise
+/// something ([`REVISE`]); either makes it no lookup request.
+///
+/// Why: #12832 item 11 (Architect ruling) — the by-title reply answers a
+/// lookup only; a revise or writing request keeps the model's answer.
+/// What: [`BUILD`] or [`REVISE`] matches `question`. [`settle`] still tests
+/// [`BUILD`] alone.
+/// Test: `super::tests::writing_tests::a_revise_request_by_title_keeps_the_model_revision`,
+/// `super::tests::writing_tests::a_rewrite_request_for_a_missing_title_keeps_the_model_text`.
+pub fn builds_or_revises(question: &str) -> bool {
+    BUILD.is_match(question) || REVISE.is_match(question)
+}
 
 /// One `okg_search` hit line: `path:line: text`; group 1 is the text.
 static HIT: LazyLock<Regex> =
