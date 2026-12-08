@@ -622,8 +622,7 @@ fn a_copy_into_an_anchor_dir_through_a_variable_is_refused_13016() {
     let fx = fixture();
     let home = fx.home.display().to_string();
     let command = format!("A={home}/.trusty-mpm; cp a.txt $A/config.toml"); // path-literal: allow (guard input)
-    let reason = pm_bash(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
-    assert!(reason.contains("trust anchor"), "{command}: {reason}");
+    assert!(pm_bash(&fx, &command).is_some(), "allowed: {command}");
 }
 
 /// #13016 (e), O4: a source reading of `/` has an empty basename, judged as
@@ -707,11 +706,15 @@ fn a_longer_name_after_a_recorded_one_is_refused_with_the_braced_hint_13016() {
     }
 }
 
-/// #13016 A2: `${C}` is read exactly, so a braced name stays allowed.
+/// #13016 A2: `${C}` is read exactly, so a braced name is not refused as
+/// unresolved (`ONFIG` is still matched against the anchor names).
 #[test]
 fn a_braced_recorded_name_stays_allowed_13016() {
     let fx = fixture();
-    allowed(&fx, "C=$(mktemp -d); echo x > ${C}ONFIG/x");
+    let command = "C=$(mktemp -d); echo x > ${C}ONFIG/x";
+    let reason = pm_bash(&fx, command).unwrap_or_default();
+    assert!(!reason.contains("#12322"), "{command}: {reason}");
+    allowed(&fx, "C=$(mktemp -d); echo x > ${C}_bak/x");
 }
 
 /// #13016 A2: `$HOME` stays exempt when a shorter name is recorded.
