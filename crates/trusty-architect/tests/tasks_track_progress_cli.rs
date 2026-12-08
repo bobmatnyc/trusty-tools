@@ -52,6 +52,7 @@ fn world(root: &Path, g: &Value, case: &Value) -> (PathBuf, PathBuf) {
             "not a database at all, padded past the header size......",
         );
     } else {
+        std::fs::create_dir_all(db.parent().expect("db parent")).expect("mkdir db dir");
         for q in g["sql"].as_array().expect("sql") {
             let ok = Command::new("sqlite3")
                 .arg(&db)

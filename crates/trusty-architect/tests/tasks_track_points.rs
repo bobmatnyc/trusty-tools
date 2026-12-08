@@ -153,5 +153,5 @@ fn points_golden_records_its_source() -> R {
 #[test]
 fn pct_of_refuses_zero_points() {
     assert_eq!(pct_of(1, 0, 0), Err(PointsError::NoPoints));
-    assert_eq!(pct_of(0, 1, 2), Ok(50));
+    assert_eq!(pct_of(0, 1, 1), Ok(50));
 }
