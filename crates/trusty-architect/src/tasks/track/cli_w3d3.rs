@@ -101,7 +101,10 @@ fn task_steer(
             let why: String = crate::pystr::strip(&e).chars().take(200).collect();
             outcome(
                 "skipped\n".into(),
-                format!("task_steer: steering line not written for {}: {why}\n", args[1]),
+                format!(
+                    "task_steer: steering line not written for {}: {why}\n",
+                    args[1]
+                ),
                 0,
             )
         }
