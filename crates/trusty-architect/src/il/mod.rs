@@ -43,6 +43,7 @@ pub mod remind;
 pub mod schema;
 pub mod session;
 pub mod size;
+pub mod stamp; // #12298: `datg stamp` and the hook-warning log, unwired
 pub mod store;
 pub mod time;
 pub mod wip;
