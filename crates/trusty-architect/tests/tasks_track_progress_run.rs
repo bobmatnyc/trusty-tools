@@ -349,3 +349,84 @@ fn progress_run_fails_closed_on_an_out_of_range_event_ts() {
         assert!(e.contains(shown), "{at}: names the value: {e}");
     }
 }
+
+/// Why: #12294 C1 fix round: a value holding a newline split its row in the
+/// `sqlite3` output and the port dropped the row, so it wrote a lower figure.
+/// What: both `commit` refs of `aq-T0b` end in a newline. The full run prints
+/// the lines, writes the ledger and saves the state the frozen script
+/// recorded for the unchanged world (`missing-state`); the script gives the
+/// same figures with the newline (met 3/3, 95 for `aq-T0b`).
+/// Test: `progress_run_counts_an_event_value_with_a_newline`.
+#[test]
+fn progress_run_counts_an_event_value_with_a_newline() {
+    let g = golden();
+    let now = g["now"].as_f64().expect("now");
+    let case = json!({"broken_db": false, "state_file": null});
+    let want = &g["cases"][0]["runs"][0];
+    assert_eq!(g["cases"][0]["name"], json!("missing-state"));
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (shadow, inputs) = world(tmp.path(), &g, &case);
+    sql(
+        &inputs.tasks_db,
+        "UPDATE events SET ref = ref || char(10) WHERE kind = 'commit';",
+    );
+    let full = RunArgs::default();
+    let got = run(&shadow, &inputs, &full, &FakeClock::new(now), "");
+    let Ok(res) = got else {
+        panic!("the run must succeed, got {got:?}");
+    };
+    let i = &res.results["aq-T0b"];
+    assert_eq!((i.info.met, i.info.n, i.new), (3, 3, 95));
+    let stdout = want["stdout"].as_str().expect("stdout");
+    assert_eq!(report(&res, false), stdout, "stdout");
+    assert_eq!(ledger_tasks(&shadow), want["ledger"], "ledger");
+    let state = std::fs::read_to_string(shadow.progress_state()).ok();
+    assert_eq!(json!(state), want["state"], "state file bytes");
+}
+
+/// Why: #12294 C1 fix round: an events `ts` that is not a number made the
+/// port drop the row and write a figure; the script raises `TypeError` when
+/// it compares that `ts`.
+/// What: `aq-T0b`'s commit row 3 gets a text `ts` (one also holding a
+/// newline, which splits its output line). Per mode (full, dry, `only`) the
+/// run fails with `tasks.db unreadable: events row 3 ...`, writes no ledger
+/// op and leaves the saved cursor as it was.
+/// Test: `progress_run_fails_closed_on_a_non_numeric_event_ts`.
+#[test]
+fn progress_run_fails_closed_on_a_non_numeric_event_ts() {
+    let g = golden();
+    let now = g["now"].as_f64().expect("now");
+    let case = json!({"broken_db": false, "state_file": STALE_STATE});
+    let modes = [
+        ("full", RunArgs::default()),
+        (
+            "dry",
+            RunArgs {
+                dry: true,
+                ..RunArgs::default()
+            },
+        ),
+        (
+            "only",
+            RunArgs {
+                only: Some("aq-T0b".to_owned()),
+                ..RunArgs::default()
+            },
+        ),
+    ];
+    for ts in ["'later'", "'la' || char(10) || 'ter'"] {
+        for (mode, args) in &modes {
+            let tmp = tempfile::tempdir().expect("tmp");
+            let (shadow, inputs) = world(tmp.path(), &g, &case);
+            let q = format!("UPDATE events SET ts = {ts} WHERE eid = 3;");
+            sql(&inputs.tasks_db, &q);
+            let at = format!("ts {ts} {mode}");
+            let want = "tasks.db unreadable: events row 3";
+            assert_refused(&shadow, &inputs, args, now, &at, want);
+        }
+    }
+}
+
+/// A saved state whose cursor no run computes: a full run goes on, and an
+/// unchanged file shows the cursor was not saved.
+const STALE_STATE: &str = r#"{"cursor": "0|0|stale", "last_run": 1.0}"#;

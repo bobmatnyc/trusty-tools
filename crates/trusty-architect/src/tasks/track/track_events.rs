@@ -136,30 +136,67 @@ pub fn try_max_eid(db: &Path) -> Result<i64, String> {
 
 /// One task's rows, oldest first, or the read failure text.
 fn events_of(db: &Path, t: &str) -> Result<Vec<TaskEvent>, String> {
+    // #12294: text columns travel as hex, so a newline in a value cannot split its row.
     let sql = format!(
-        "SELECT eid, quote(ts), kind, ref, msg_id FROM events WHERE task = {} OR task LIKE {} ORDER BY ts, eid;",
+        "SELECT eid, quote(ts), hex(kind), hex(ref), hex(msg_id) FROM events WHERE task = {} OR task LIKE {} ORDER BY ts, eid;",
         crate::commit_hooks::tasks_db::lit(t),
         crate::commit_hooks::tasks_db::lit(&format!("{t}@%"))
     );
-    let rows = query(db, &sql)?;
-    let mut list = Vec::with_capacity(rows.len());
-    for row in rows {
-        let [eid, ts, kind, rf, msg_id] = row.as_slice() else {
-            continue;
-        };
-        let (Ok(eid), Ok(ts)) = (eid.parse::<i64>(), ts.parse::<f64>()) else {
-            continue;
-        };
-        list.push((eid, ts, kind.clone(), rf.clone(), msg_id.clone()));
+    query(db, &sql)?
+        .iter()
+        .map(Vec::as_slice)
+        .map(event_row)
+        .collect()
+}
+
+/// Why: a row the port cannot read must stop the run, never drop out of the
+/// figure (#12294); the script counts every row and raises on a bad `ts`.
+/// What: one `eid | quote(ts) | hex(kind) | hex(ref) | hex(msg_id)` line as
+/// a [`TaskEvent`]. An error names the row when the column count is wrong,
+/// `ts` is not a number (text or NULL: the script's comparison raises
+/// `TypeError`) or a text column is not UTF-8.
+/// Test: `progress_run_counts_an_event_value_with_a_newline`,
+/// `progress_run_fails_closed_on_a_non_numeric_event_ts`.
+fn event_row(row: &[String]) -> Result<TaskEvent, String> {
+    let [eid, ts, kind, rf, msg_id] = row else {
+        return Err(format!("events row {}: wrong column count", row.join("|")));
+    };
+    let Ok(eid) = eid.parse::<i64>() else {
+        return Err(format!("events row eid {eid} is not an integer"));
+    };
+    let Ok(ts) = ts.parse::<f64>() else {
+        return Err(format!("events row {eid}: ts {ts} is not a number"));
+    };
+    let kind = text_col(eid, kind)?;
+    let rf = text_col(eid, rf)?;
+    let msg_id = text_col(eid, msg_id)?;
+    Ok((eid, ts, kind, rf, msg_id))
+}
+
+/// A `hex(...)` column of row `eid` as text, or an error naming it.
+fn text_col(eid: i64, h: &str) -> Result<String, String> {
+    match unhex(h) {
+        Some(s) => Ok(s),
+        None => Err(format!("events row {eid}: {h} is not UTF-8 hex")),
     }
-    Ok(list)
+}
+
+/// `hex(x)` text back to the value, read as UTF-8 as the script's `sqlite3`
+/// module reads text; `None` for anything else.
+fn unhex(h: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(h.len() / 2);
+    for i in (0..h.len()).step_by(2) {
+        bytes.push(u8::from_str_radix(h.get(i..i + 2)?, 16).ok()?);
+    }
+    String::from_utf8(bytes).ok()
 }
 
 /// Why: progress counts a task's own recorded events, never a parent's.
 /// What: `task_events(db, tasks)`, `{bare id: rows oldest first}` for rows
 /// whose task is the id or the id stamped `@MMDD`; every asked id has an
-/// entry. A missing database leaves every list empty; a failed read keeps
-/// the ids read before it, as the script's `except sqlite3.Error: pass`.
+/// entry. A missing database leaves every list empty; a failed read, or a
+/// row that will not read, keeps the ids read before it, as the script's
+/// `except sqlite3.Error: pass`.
 /// Test: `track_events_task_progress_readers_match_python`.
 pub fn task_events(db: &Path, tasks: &[String]) -> BTreeMap<String, Vec<TaskEvent>> {
     let mut out: BTreeMap<String, Vec<TaskEvent>> =
@@ -179,7 +216,8 @@ pub fn task_events(db: &Path, tasks: &[String]) -> BTreeMap<String, Vec<TaskEven
 /// Why: the task-progress run must not compute figures from an events
 /// table it could not read (#12294, a stated deviation from the script).
 /// What: [`task_events`] that fails instead: a missing file, or the first
-/// `sqlite3` failure, is an error even when `tasks` is empty. A database
+/// `sqlite3` failure or row that will not read (#12294), is an error even
+/// when `tasks` is empty. A database
 /// that reads and has no rows for a task gives that task an empty list.
 /// Test: `progress_run_fails_closed_on_a_bad_source`.
 ///
