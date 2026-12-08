@@ -46,6 +46,8 @@
 //!   under [`owner_turns::in_turn`] with [`turn_for`] (#12453).
 //! - `live_state` — tool-call logging, the engine read of a named task
 //!   connector, and the answer check (#12830).
+//! - `live_question` — which natural questions ask for the live task list;
+//!   its doc holds the trigger table (#12850).
 //! - `okg_docs`, `writing`, `handoff_claims` — document titles, the engine's
 //!   title read, and the writing answer check: source path, no invented
 //!   path, no "handed off" without a done record (#12832).
@@ -85,6 +87,8 @@ pub mod lemonade;
 pub mod handoff_claims;
 // #12830: tool-call logging and the live-state answer check.
 pub mod live_state;
+// #12850: natural live-state task questions get the engine read too.
+pub mod live_question;
 // #12453: the approval-gated `send_email` tool.
 pub mod mail;
 // #12974: rescheduled-invite reads and the approval-gated private copy.
@@ -530,7 +534,8 @@ impl AskEngine {
     /// non-empty answer and what the turn read, or the error. Writes no log.
     /// #12830: every tool is wrapped by [`live_state::logged`], so each call is
     /// logged and one line gives the turn's call count. A question naming an
-    /// engine-read tool gets [`live_state::read_named`] before the model runs;
+    /// engine-read tool, or a natural live task question (#12850), gets
+    /// [`live_state::read_named`] before the model runs;
     /// a named tool that is unavailable or fails ends the ask with a plain
     /// reply and no model request. #12832: a question naming a document title
     /// gets [`writing::read_titled`] too. #12841: a request naming a document

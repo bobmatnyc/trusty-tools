@@ -2,15 +2,16 @@
 //!
 //! Test: this module IS the test surface.
 
+use crate::ask::live_question::is_live_task_question;
 use crate::ask::live_state::{
-    READ_RENDER_CAP, ToolCallRecord, Turn, UNVERIFIED, backed, claims, guard_answer, named_read,
-    render_read,
+    READ_RENDER_CAP, ToolCallRecord, Turn, UNVERIFIED, backed, claims, engine_read_for,
+    guard_answer, named_read, render_read,
 };
 
 const LIST_TASKS: &str = "mcp__gworkspace__list_tasks";
 
-/// Only a question that names `list_tasks` is an engine read (#12830);
-/// natural task questions, recaps and drafts are not.
+/// Only a question that names `list_tasks` is a named read (#12830);
+/// natural task questions go through `is_live_task_question` (#12850).
 #[test]
 fn only_a_question_naming_the_tool_is_an_engine_read() {
     let cases: &[(&str, bool)] = &[
@@ -31,6 +32,40 @@ fn only_a_question_naming_the_tool_is_an_engine_read() {
         assert_eq!(named.is_some(), *read, "{question:?}: {named:?}");
     }
     assert_eq!(named_read("Run list_tasks.").as_deref(), Some(LIST_TASKS));
+}
+
+/// #12850: the trigger table in the `live_question` module doc, row for row.
+/// A natural question reads the task connector unnamed; a named one first.
+#[test]
+fn natural_task_questions_follow_the_trigger_table() {
+    let table: &[(&str, bool)] = &[
+        ("What is my first open task?", true),
+        ("What is on my task list now?", true),
+        ("Is the task \"Collect saffron tickets\" still open?", true),
+        ("Do I have any overdue to-dos?", true),
+        ("How many tasks are still pending?", true),
+        ("Show my tasks", true),
+        ("Summarise my emails above.", false),
+        ("Draft an email to my boss about my open tasks.", false),
+        ("What did I say about my tasks earlier?", false),
+        ("Add a task to refill the amber spool tomorrow.", false),
+        ("Can you create a task in my list for Friday?", false),
+        ("What tasks should a project manager do?", false),
+        ("How do I split my big task?", false),
+        ("Is \"Draft my open task list\" done?", false),
+    ];
+    for (question, live) in table {
+        assert_eq!(is_live_task_question(question), *live, "{question:?}");
+        let read = engine_read_for(question);
+        assert_eq!(read.is_some(), *live, "{question:?}: {read:?}");
+        if *live {
+            assert_eq!(read, Some((LIST_TASKS.to_string(), false)), "{question:?}");
+        }
+    }
+    assert_eq!(
+        engine_read_for("Run list_tasks."),
+        Some((LIST_TASKS.to_string(), true))
+    );
 }
 
 /// A rendered engine read names the tool and quotes at most
