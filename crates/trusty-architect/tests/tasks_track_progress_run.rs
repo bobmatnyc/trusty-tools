@@ -222,6 +222,9 @@ fn progress_run_report_matches_main() {
     replay(false);
 }
 
+/// Breaks the trial `tasks.db` at the given path.
+type Break = fn(&Path);
+
 /// Runs `sqlite3 <db> <sql>`; the host `sqlite3` is required.
 fn sql(db: &Path, q: &str) {
     let ok = Command::new("sqlite3")
@@ -245,7 +248,7 @@ fn progress_run_fails_closed_on_a_bad_source() {
     let g = golden();
     let now = g["now"].as_f64().expect("now");
     let case = json!({"broken_db": false, "state_file": null});
-    let breaks: [(&str, fn(&Path)); 4] = [
+    let breaks: [(&str, Break); 4] = [
         ("corrupt", |db| {
             w(
                 db,
