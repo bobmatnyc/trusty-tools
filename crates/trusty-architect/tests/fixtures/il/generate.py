@@ -50,7 +50,8 @@ def base(scripts, work):
         (T0 + 120, ["add", "G", "--title", "Handle ad-hoc tasks (standing)"], None),
         (T0 + 180, ["add", "G", "--title", "Later: tidy the docs", "--rank", "8"], None),
         (T0 + 240, ["add", "D", "--title", "Which path? café ✓", "--goal", "fx-G01", "--opts", "Fast*,Slow"], None),
-        (T0 + 300, ["add", "A", "--title", "Bob: sign the form", "--goal", "fx-G01", "--opts", "done*"], None),
+        # #12294: at the freeze 2b2096bf06 an A needs two options.
+        (T0 + 300, ["add", "A", "--title", "Bob: sign the form", "--goal", "fx-G01", "--opts", "done*,later"], None),
         (T0 + 360, ["add", "D", "--title", "drift: scope creeping", "--goal", "fx-G01"], None),
         (T0 + 420, ["add", "T", "--title", "Write the spec", "--goal", "fx-G01", "--done-when",
                     "spec merged; see local/briefs/2026-11-01-spec.md"], None),
