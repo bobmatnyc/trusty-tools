@@ -39,7 +39,11 @@ pub fn uncut(text: &str) -> (String, bool) {
     } else {
         t
     };
-    (t.trim_end_matches([' ', ',', ';', ':', '(', '-']).to_owned(), true)
+    (
+        t.trim_end_matches([' ', ',', ';', ':', '(', '-'])
+            .to_owned(),
+        true,
+    )
 }
 
 /// Why: the owner runs no command written inline, and the ask is never dropped.
@@ -79,8 +83,14 @@ mod tests {
         // Expected values: owner_item_check.uncut at 2b2096bf06.
         let cases = [
             ("  Pick a parser  ", ("Pick a parser", false)),
-            ("Pick the parser for the wid…", ("Pick the parser for the", true)),
-            ("Pick the parser, then the lex...", ("Pick the parser, then the", true)),
+            (
+                "Pick the parser for the wid…",
+                ("Pick the parser for the", true),
+            ),
+            (
+                "Pick the parser, then the lex...",
+                ("Pick the parser, then the", true),
+            ),
             ("Rotate the key (soon -…", ("Rotate the key (soon", true)),
             ("single…", ("single", true)),
             ("a\nb…", ("a\nb", true)),
@@ -100,9 +110,18 @@ mod tests {
         ]);
         let mut alerts = Vec::new();
         guard_fields(&mut doc, "al-D01", "pm-a", &mut alerts);
-        assert_eq!(doc.get("title").and_then(Json::as_str), Some("pm-a: Rotate the key"));
-        let summary = doc.get("summary").and_then(Json::as_str).unwrap_or_default();
-        assert!(summary.starts_with("PM item al-D01 (pm-a): its text holds a command"), "{summary}");
+        assert_eq!(
+            doc.get("title").and_then(Json::as_str),
+            Some("pm-a: Rotate the key")
+        );
+        let summary = doc
+            .get("summary")
+            .and_then(Json::as_str)
+            .unwrap_or_default();
+        assert!(
+            summary.starts_with("PM item al-D01 (pm-a): its text holds a command"),
+            "{summary}"
+        );
         assert_eq!(alerts.len(), 1, "{alerts:?}");
         assert!(alerts[0].starts_with("al-D01: summary holds a command outside a copy block"));
     }
