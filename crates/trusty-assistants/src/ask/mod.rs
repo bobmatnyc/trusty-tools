@@ -105,6 +105,8 @@ pub mod recall_concepts;
 pub mod memory_read;
 // #12518: per-request provider usage as JSON Lines.
 pub mod request_usage;
+// #12453 M24: the system prompt names only the turn's registered tools.
+mod prompt;
 // #12832 crit 9: save claims naming an artifact rather than a file.
 mod save_claims;
 // #12832: the ask path's one write tool.
@@ -151,7 +153,6 @@ use trusty_code::mcp::McpToolSet;
 use trusty_code::provider::resolve_context_window;
 
 use crate::assistants::AssistantHome;
-use crate::assistants::own_index_id;
 use crate::assistants::project::read_home_config;
 use crate::assistants::read_overrides;
 
@@ -164,6 +165,7 @@ pub use error::AskError;
 pub use mail::{SEND_EMAIL_TOOL_NAME, SendEmailTool};
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
 pub use owner_turns::AskOrigin;
+pub use prompt::{system_prompt, turn_prompt};
 pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
 pub use save_markdown::{FilesSession, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
@@ -476,7 +478,8 @@ impl AskEngine {
         // refusing every later ask; mid-file corruption is still an error.
         let turns = log.load()?.turns;
 
-        let mut system = system_prompt(&self.home, &instructions);
+        // #12453 M24: the prompt offers only what this origin's registry holds.
+        let mut system = turn_prompt(&self.home, &instructions, self.origin);
         // #11650: replay only the newest turns that fit the limits.
         let window = replay_window(&turns, limits.max_replay_turns, limits.max_replay_chars);
         // #12453: recall matching turns from before the window into the system
@@ -784,78 +787,4 @@ pub fn ask_log_line(
     model: &str,
 ) -> String {
     format!("ask: instance={instance} kind={kind} model={model}")
-}
-
-/// The system prompt: the instance's instructions, then a note naming its
-/// primary OKG and the read-only tool scope. #12453 M22: it steers coding
-/// requests to the Architect. #12832: the reply says the request is proposed
-/// and awaiting approval, with the approve command, never "handed off".
-/// #12830: it says replayed turns are not live state and a live-state answer
-/// needs a tool call in this turn. #12832: it names `save_markdown`, the one
-/// write, and when to use it; criterion 7: a document is exported by
-/// `source`, never retyped; Dc4: two short saves ([`save_markdown::TWO_SAVES`]).
-/// #12841, #12832: what `save_markdown` cannot save (a canvas, an image, a
-/// non-Markdown file, an edit) is given inline, with a plain statement that it
-/// cannot be saved. #12453: email
-/// drafts are shown first and sent only after the owner's typed yes. #12860:
-/// a fact the user stated or corrected is credited to the conversation.
-/// #12945: it points at `about_me` for the assistant's own setup.
-/// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
-/// `tests::save_markdown_tests::the_system_prompt_says_when_to_save_markdown`,
-/// `tests::save_markdown_tests::the_prompt_and_tool_steer_to_two_short_saves`,
-/// `tests::source_labels_tests::the_system_prompt_credits_a_correction_to_the_conversation`,
-/// `tests::about_me_tests::the_system_prompt_points_at_about_me`,
-/// `tests::service_directory_tests::the_system_prompt_points_at_the_tool_and_names_no_service`,
-/// `tests::artifact_claims_tests::the_system_prompt_asks_for_the_outline_inline`,
-/// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`,
-/// `tests::mail_tests::the_system_prompt_says_drafts_wait_for_a_typed_yes`.
-pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
-    let id = home.id();
-    format!(
-        "{instructions}\n\n---\n\
-         Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
-         (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
-         Apart from `{SEND_EMAIL_TOOL_NAME}` and `{SAVE_MARKDOWN_TOOL_NAME}`, your tools are \
-         read-only: you cannot run commands, change files or send messages.\n\
-         The one way to save a file is `{SAVE_MARKDOWN_TOOL_NAME}`: when the user asks you to write, \
-         draft or save a document, save it with that tool (markdown text only, never a \
-         filesystem path) and name the saved file in your reply. {two_saves} To export or save an existing \
-         document, pass its title or OKG path as `source`: the tool copies the document's own \
-         text. Never retype or paraphrase a document into `content`; `content` is only for \
-         text you wrote.\n\
-         For your model, tools, limits or palace, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n\
-         For a local Trusty service or its health, call `service_directory`; do not guess.\n\
-         For a simple lookup of public facts, you may call `{WEB_SEARCH_TOOL_NAME}` and cite the \
-         URLs it returns.\n\
-         Email drafts are shown first and sent only after the owner replies `yes` to them in this \
-         chat: `{SEND_EMAIL_TOOL_NAME}` without an approval id only records the draft; show it to \
-         the user exactly, with its approval id and the reply step it returns. When the owner's \
-         next message is that yes, call `{SEND_EMAIL_TOOL_NAME}` again with the same draft and the \
-         approval id. Never say it was sent until a call with the approval id returns status \
-         `sent`.\n\
-         To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
-         Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
-         reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
-         the call, tell the user the request is proposed and awaiting their approval, give the \
-         `approve_command` it returned, and say you did not do the work yourself. Never say it \
-         was handed off.\n\
-         Earlier turns are a record of what was said then, not current state. To report anything \
-         a tool reads (tasks, messages, files, calendars), call that tool in this turn and quote \
-         only what it returns; if you cannot call it, say you cannot read live state.\n\
-         Apart from that Markdown save, you cannot create or save a canvas, an image or any \
-         file that is not Markdown, and you cannot edit an existing file. Asked for one of \
-         those, give what you can of it (for example a canvas's text) inline in your reply and \
-         say you cannot save it. Never \
-         link a file under the OKG's `sources/` as the result: those are read-only ingested copies.\n\
-         Name as a source only a document, file or URL a tool returned in this turn. A fact the \
-         user stated or corrected in this conversation is credited to that message, never to a \
-         document.\n{skills}",
-        // #12981: the instructions of this home's own skills; empty when none.
-        skills = skills::skills_prompt(home),
-        instructions = instructions.trim_end(),
-        // #12832 (Dc4 UAT at 553b75d7e3): two short saves, a save before a claim.
-        two_saves = save_markdown::TWO_SAVES,
-        okg = home.okg_dir().display(),
-        index = own_index_id(id),
-    )
 }

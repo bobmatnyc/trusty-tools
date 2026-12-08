@@ -24,3 +24,8 @@ Added
   `propose_handoff` are not registered for such a turn, and `about_me` does
   not list them. `cli`, `mcp` and `plan` turns, and a turn that names no
   origin, keep their tools.
+- The system prompt of such a read-only turn names only the tools the turn
+  can call ([#12453](https://github.com/bobmatnyc/trusty-tools/issues/12453)).
+  It no longer offers `save_markdown`, `send_email` or `propose_handoff`, and
+  says the assistant cannot save any file. The prompt of a `cli`, `mcp` or
+  `plan` turn, or a turn that names no origin, is unchanged.

@@ -23,8 +23,8 @@ use trusty_code::agent_loop::Transcript;
 use super::live_state::ToolCallRecord;
 use super::{
     AskEngine, AskError, AskLimits, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, ThreadStore,
-    approval, artifact_claims, live_state, owner_turns, replay_window, save_markdown,
-    system_prompt, threads, turn_for, writing,
+    approval, artifact_claims, live_state, owner_turns, replay_window, save_markdown, threads,
+    turn_for, turn_prompt, writing,
 };
 use crate::assistants::AssistantHome;
 
@@ -89,7 +89,8 @@ impl AskEngine {
         };
         let history = open.history();
         let window = replay_window(&history, limits.max_replay_turns, limits.max_replay_chars);
-        let mut system = system_prompt(&self.home, instructions);
+        // #12453 M24: the prompt offers only what this origin's registry holds.
+        let mut system = turn_prompt(&self.home, instructions, self.origin);
         system.push_str(&threads::instruction_block(thread.origin));
         let text = open.text().to_string();
         // #12453: the open turn is already in the thread file.
