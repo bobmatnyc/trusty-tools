@@ -504,6 +504,7 @@ impl Anchors {
                 dest,
                 names,
                 dest_too,
+                ..
             } => self.judge_into(dest, names, *dest_too, base, home),
             AnchorWrite::IntoUnnamed(dir) => self.judge_unnamed(dir, base, home),
             AnchorWrite::Delete(word) => self.judge_delete(word, base, home),

@@ -279,6 +279,7 @@ pub(super) fn project_settings_verdict(
                 dest,
                 names,
                 dest_too,
+                ..
             } => {
                 targets.push((dest.clone(), true));
                 let dir = dest.trim_end_matches('/');
