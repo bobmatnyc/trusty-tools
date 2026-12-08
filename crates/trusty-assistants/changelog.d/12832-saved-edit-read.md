@@ -7,8 +7,13 @@ Added
   on disk now; it takes no path and reads no other conversation's files. With
   no name or an unknown one it lists the saved names. It returns at most
   64 KiB, cut at a character boundary with a note naming the bytes left out,
-  inside the untrusted-content fence. On each turn, when the newest saved
-  article's bytes differ from what was saved (the author edited it), the
-  engine reads it with that tool before the model runs, so the next revision
-  keeps the edit. A store or read error there is logged as a warning and the
-  turn runs without the reread.
+  inside a saved-file fence that keeps the markdown byte for byte and escapes
+  only its own tag. It reads without following a symlink or blocking on a
+  FIFO, refuses anything but a regular file, and reads at most its cap. Only
+  names `save_markdown` can produce are listed or read; uploads are not. A
+  failed read gives the model a fixed message. On a thread turn, when the
+  newest saved article differs from what was saved (the author edited it),
+  the engine reads it with that tool before the model runs, so the next
+  revision keeps the edit. If that reread fails, a warning is logged and the
+  model is told the article could not be reread. The reread is not counted
+  as a save behind a "saved" claim, nor as the model's own work.

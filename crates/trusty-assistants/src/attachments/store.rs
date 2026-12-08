@@ -344,6 +344,53 @@ impl AttachmentStore {
         Ok((row, bytes))
     }
 
+    /// One attachment's row, its file's length now, and at most `cap` bytes.
+    ///
+    /// Why: #12832 — a saved file the owner can edit may be replaced by a
+    /// FIFO, a symlink or a very large file; a turn must not hang on it or
+    /// read it whole.
+    /// What: opens the manifest's path without following a symlink and, on
+    /// unix, with `O_NONBLOCK`; refuses anything the opened handle's metadata
+    /// does not call a regular file; reads at most `cap` bytes from that
+    /// handle. [`Self::read`] is unchanged.
+    /// Test: `crate::ask::tests::read_saved_tests::a_fifo_in_place_of_the_article_does_not_hang_the_turn`,
+    /// `crate::ask::tests::read_saved_tests::a_symlink_in_place_of_the_article_is_not_followed`,
+    /// `crate::ask::tests::read_saved_tests::a_long_saved_file_is_cut_at_a_character_boundary_with_a_marker`.
+    pub fn read_bounded(
+        &self,
+        session_id: &str,
+        id: &str,
+        cap: u64,
+    ) -> Result<(Attachment, u64, Vec<u8>), AttachmentError> {
+        use std::io::Read;
+        let row = self.get(session_id, id)?;
+        let path = row.stored_path.clone();
+        let io = |source: std::io::Error| AttachmentError::Io {
+            path: path.clone(),
+            source,
+        };
+        let file = match open_no_follow(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(AttachmentError::MissingFile {
+                    id: row.id,
+                    path: row.stored_path,
+                });
+            }
+            Err(e) => return Err(io(e)),
+        };
+        let meta = file.metadata().map_err(io)?;
+        if !meta.is_file() {
+            return Err(io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "not a regular file",
+            )));
+        }
+        let mut bytes = Vec::new();
+        file.take(cap).read_to_end(&mut bytes).map_err(io)?;
+        Ok((row, meta.len(), bytes))
+    }
+
     /// Pick the name the bytes will live under.
     ///
     /// Why: two uploads can name the same file. Overwriting the first would
@@ -387,6 +434,29 @@ impl AttachmentStore {
             _ => format!("{name}.{short}"),
         })
     }
+}
+
+/// #12832: open `path` read-only, never through a symlink, never blocking on
+/// a FIFO.
+#[cfg(unix)]
+fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+}
+
+/// #12832: off unix, refuse a symlink before opening (a check, then an open).
+#[cfg(not(unix))]
+fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "a symlink",
+        ));
+    }
+    std::fs::File::open(path)
 }
 
 /// Lowercase hex SHA-256 of `bytes`.

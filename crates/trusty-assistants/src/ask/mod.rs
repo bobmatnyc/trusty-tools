@@ -601,9 +601,18 @@ impl AskEngine {
                 }
             };
         // #12832 crit 7: an article the author edited is reread before the model.
-        let session = self.file_session();
-        read_saved::reread_edited_article(&self.home, &session, &registry, &mut transcript, bound)
+        // #12832 (F6): on a thread turn only; an unthreaded ask shares one session.
+        if self.thread.is_some() || self.files_session.is_some() {
+            let session = self.file_session();
+            read_saved::reread_edited_article(
+                &self.home,
+                &session,
+                &registry,
+                &mut transcript,
+                bound,
+            )
             .await;
+        }
         // #12832: a question naming a document title gets the engine's search.
         let titled =
             writing::read_titled(question, &self.home, &registry, &mut transcript, bound).await;
