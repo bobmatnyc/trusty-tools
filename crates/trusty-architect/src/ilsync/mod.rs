@@ -37,6 +37,7 @@ pub mod docs;
 pub mod plan;
 pub mod pm;
 pub mod run;
+mod steering; // #12294: moved out of sync.rs, which sat at the line cap
 pub mod sync;
 
 use std::collections::HashMap;
