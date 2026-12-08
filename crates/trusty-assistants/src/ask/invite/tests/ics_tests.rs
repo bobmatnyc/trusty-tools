@@ -7,7 +7,9 @@ use serde_json::json;
 
 use super::super::backend::events_by_uid_url;
 use super::super::copy_event_id;
-use super::super::ics::{CalendarPart, IcsTime, calendar_parts, decode_base64url, parse_ics, unfold};
+use super::super::ics::{
+    CalendarPart, IcsTime, calendar_parts, decode_base64url, parse_ics, unfold,
+};
 use super::super::versions::{Version, foreign, latest, sender_of};
 use super::{JOIN, UID, first_invite, forged, ics, reschedule};
 

@@ -9,8 +9,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::super::{INVITE_TOOLS, InviteFindTool, copy_event_id, register_invite_tools};
 use super::{
-    FakeWorkspace, JOIN, OWN_CAL, OWNER_CAL, UID, calendar_event, forged, ics,
-    rescheduled_mailbox,
+    FakeWorkspace, JOIN, OWN_CAL, OWNER_CAL, UID, calendar_event, forged, ics, rescheduled_mailbox,
 };
 use crate::ask::gw_backend::tests::{ALPHA_ACCOUNT, alpha_row, alpha_source};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
@@ -171,7 +170,10 @@ async fn an_unread_newer_message_is_never_hidden_behind_the_older_time() {
     let (_dir, tool) = tool(fake);
     let answer = find(&tool).await;
     let invite = &answer["invites"][0];
-    assert_eq!(answer["unreadable"][0]["message_id"], "m-second", "{answer}");
+    assert_eq!(
+        answer["unreadable"][0]["message_id"], "m-second",
+        "{answer}"
+    );
     assert_eq!(invite["source_message_id"], "m-first");
     assert_eq!(invite["latest_is_certain"], false);
     let caveat = invite["caveats"][0].as_str().expect("caveat");
@@ -204,7 +206,10 @@ async fn a_version_from_another_organizer_is_reported_and_not_used() {
     let answer = find(&tool).await;
     let invite = &answer["invites"][0];
     assert_eq!(invite["source_message_id"], "m-second", "{answer}");
-    assert_eq!(invite["other_source_versions"][0]["sender"], "x@example.com");
+    assert_eq!(
+        invite["other_source_versions"][0]["sender"],
+        "x@example.com"
+    );
 }
 
 /// Criterion 2: present on one calendar → not missing; on neither → missing,
