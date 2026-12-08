@@ -6,8 +6,10 @@
 //! socket to a caller-supplied handler, plus the constants and the header
 //! reader the tests share. No AWS call is made; credentials are fake.
 //! Test: used by `crate::inference::bedrock::attempt_timeout_tests` and
-//! `crate::chat::bedrock_impl::attempt_timeout_tests`.
+//! `crate::chat::bedrock_impl::attempt_timeout_tests`;
+//! `dialling_tests_reach_loopback_with_a_dead_proxy_exported` below.
 
+use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -23,6 +25,15 @@ pub(crate) const SIGNING_ATTEMPT: Duration = Duration::from_millis(1100);
 pub(crate) const GUARD: Duration = Duration::from_secs(20);
 /// The SDK's default attempt count, which #12677 leaves unchanged.
 pub(crate) const SDK_DEFAULT_ATTEMPTS: usize = 3;
+/// The proxy variables the SDK's default client reads at every dial.
+const PROXY_VARS: [&str; 6] = [
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+];
 
 /// Request heads the local endpoint received, one per attempt.
 pub(crate) type Heads = Arc<Mutex<Vec<String>>>;
@@ -110,4 +121,78 @@ pub(crate) fn assert_resigned_default_attempts(heads: &Heads) {
         );
         auths.push(auth);
     }
+}
+
+/// Full paths of the attempt-timeout tests that dial their loopback endpoint,
+/// each paired with whether this build compiles it.
+const DIALLING_TESTS: [(bool, &str); 5] = [
+    (
+        cfg!(feature = "bedrock"),
+        "chat::bedrock_impl::attempt_timeout_tests::stalled_provider_stream_is_retried_with_fresh_signatures_then_times_out",
+    ),
+    (
+        cfg!(feature = "bedrock-client"),
+        "inference::bedrock::attempt_timeout_tests::stalled_stream_is_retried_with_fresh_signatures_then_times_out",
+    ),
+    (
+        cfg!(feature = "bedrock-client"),
+        "inference::bedrock::attempt_timeout_tests::stalled_stream_attempt_is_retried_and_second_attempt_streams",
+    ),
+    (
+        cfg!(feature = "bedrock-client"),
+        "inference::bedrock::attempt_timeout_tests::stalled_unary_call_has_no_attempt_bound",
+    ),
+    (
+        cfg!(feature = "bedrock-client"),
+        "inference::bedrock::attempt_timeout_tests::open_stream_outlives_the_attempt_bound",
+    ),
+];
+
+/// The dialling tests pass with a dead proxy exported before they start.
+///
+/// Why (#12965): the SDK's default client reads the proxy variables at every
+/// dial, so an ambient dead proxy turned each loopback dial into "connection
+/// refused"; `ENV_LOCK` alone excludes only in-process setters.
+/// What: re-runs this test binary on exactly [`DIALLING_TESTS`], with every
+/// variable in [`PROXY_VARS`] pointing at a released loopback port and no
+/// `NO_PROXY` bypass, and asserts each one passed. Each of them asserts how
+/// many request heads its own endpoint received, so a pass proves the dial
+/// reached the endpoint. The child carries the proxy from its start, as an
+/// export does; this process's environment is never written.
+/// Test: this is the test.
+#[test]
+fn dialling_tests_reach_loopback_with_a_dead_proxy_exported() {
+    let names: Vec<&str> = DIALLING_TESTS
+        .iter()
+        .filter_map(|&(built, name)| built.then_some(name))
+        .collect();
+    assert!(!names.is_empty(), "no dialling test is compiled in this build");
+    let dead = std::net::TcpListener::bind("127.0.0.1:0").expect("bind to free a port");
+    let proxy = format!("http://{}", dead.local_addr().expect("dead addr"));
+    drop(dead);
+
+    let exe = std::env::current_exe().expect("the test binary's own path");
+    let mut child = Command::new(exe);
+    child.arg("--exact").args(&names);
+    for var in PROXY_VARS {
+        child.env(var, &proxy);
+    }
+    for var in ["NO_PROXY", "no_proxy", "REQUEST_METHOD", "RUST_TEST_NOCAPTURE"] {
+        child.env_remove(var);
+    }
+    let out = child.output().expect("run the dialling tests in a child");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+
+    let failed: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|name| !stdout.contains(&format!("{name} ... ok")))
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "with {proxy} exported, these never reached their loopback endpoint: {failed:?}\n\
+         {stdout}\n{stderr}"
+    );
+    assert!(out.status.success(), "child exit {:?}\n{stdout}\n{stderr}", out.status);
 }
