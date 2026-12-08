@@ -248,6 +248,6 @@ fn a_failed_registry_write_leaves_the_registry_whole() {
     std::fs::create_dir(&tmp).expect("mkdir");
     let r = link("MR0000", "MB000g", &w.root.join(REG));
     assert!(matches!(r, Err(LinkError::Write { .. })), "{r:?}");
-    assert!(r.err().expect("err").last_line().contains(".tmp-"));
+    assert!(r.expect_err("err").last_line().contains(".tmp-"));
     assert_eq!(w.read(REG), Value::String(rows.to_owned()));
 }

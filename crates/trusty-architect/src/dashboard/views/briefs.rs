@@ -25,7 +25,7 @@ use super::{ViewsError, dict, dumps, get_attr, int, text};
 use crate::lifecycle::pyos::{basename, isdir, join, join_all};
 use crate::pyjson_load::PyValue;
 use crate::pyval::{truthy, type_name};
-use crate::writers::brief_ids::{drop_id, marker_id, split_front};
+use crate::writers::brief_ids::{drop_id, grammar, is_any_id, marker_id, split_front, try_number};
 
 /// The header comments sit in the first lines after the front matter.
 const HEAD_LINES: usize = 8;
@@ -143,10 +143,40 @@ pub(crate) fn last_line(line: &str) -> ViewsError {
     ViewsError::new(class.rsplit('.').next().unwrap_or(class), msg)
 }
 
-/// `brief_ids.number(v)`: `int(v[-4:], 16)`.
+/// `brief_ids.number(v)` at the 2b2096bf06 freeze.
+///
+/// Why: a base-34 `MB` id (one past `MBffff`) is not hex, and reading it as
+/// hex either fails or collides with an old id's number.
+/// What: an id string reads through [`try_number`]; any other string (only a
+/// synthetic row carries one) reads as the freeze's unguarded `number` does:
+/// `MR` then base 34, a `B` lead or all-hex tail as `int(v[-4:], 16)`, else
+/// `SPACE` + base 34. A non-string is the `TypeError` the slice raises.
+/// Test: `briefs_matches_python_goldens` (`mark-base34`, `mark-id-not-hex`, `mark-id-loose-hex`).
+// #12294: was `int(v[-4:], 16)` only, which misread base-34 ids.
 fn number(v: &PyValue) -> Result<i64, ViewsError> {
+    let b34 = |d: &str| {
+        grammar::b34(d)
+            .map(i64::from)
+            .map_err(|e| ViewsError::new("ValueError", e.to_string()))
+    };
     match v {
-        PyValue::Str(s) => int16_tail(s).map_err(|m| ViewsError::new("ValueError", m)),
+        PyValue::Str(s) if is_any_id(s) => try_number(s)
+            .map(i64::from)
+            .map_err(|e| ViewsError::new("ValueError", e.to_string())),
+        PyValue::Str(s) => {
+            let c: Vec<char> = s.chars().collect();
+            let d: String = c[c.len().saturating_sub(4)..].iter().collect();
+            if s.starts_with("MR") {
+                b34(&d)
+            } else if s.starts_with('B')
+                || d.chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            {
+                int16_tail(s).map_err(|m| ViewsError::new("ValueError", m))
+            } else {
+                Ok(i64::from(grammar::SPACE) + b34(&d)?)
+            }
+        }
         PyValue::List(_) => Err(ViewsError::new(
             "TypeError",
             "int() can't convert non-string with explicit base",
@@ -349,7 +379,12 @@ fn item_refs(datas: &[PyValue]) -> (HashSet<i64>, HashSet<String>) {
     let (mut nums, mut tails) = (HashSet::new(), HashSet::new());
     for d in datas {
         let s = crate::pyval::dumps(d, None, false);
-        nums.extend(ids(&s).iter().filter_map(|m| int16_tail(m).ok()));
+        // #12294: every `ID_RE` token is an id, so `try_number` always reads it.
+        nums.extend(
+            ids(&s)
+                .iter()
+                .filter_map(|m| try_number(m).ok().map(i64::from)),
+        );
         tails.extend(
             brief_paths(&s)
                 .into_iter()

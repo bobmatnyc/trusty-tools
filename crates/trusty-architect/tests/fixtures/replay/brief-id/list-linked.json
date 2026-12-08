@@ -1,0 +1,21 @@
+{
+  "version": 3,
+  "argv": [
+    "list"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/briefs/registry.jsonl": "{\"id\": \"MR0000\", \"path\": \"local/briefs/ask.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"brief\": \"MB000g\"}\n{\"id\": \"MB000g\", \"path\": \"local/briefs/b.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"request\": \"MR0000\"}\n{\"id\": \"MB000h\", \"path\": \"local/briefs/c.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"request\": \"\", \"brief\": 7}\n{\"id\": \"MB000j\", \"path\": \"local/briefs/d.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"request\": null}\n"
+  },
+  "reads": [
+    "local/briefs/registry.jsonl"
+  ],
+  "stdout": "MR0000\tarchitect\tlocal/briefs/ask.md\tT\t-> MB000g\nMB000g\tarchitect\tlocal/briefs/b.md\tT\t-> MR0000\nMB000h\tarchitect\tlocal/briefs/c.md\tT\t-> 7\nMB000j\tarchitect\tlocal/briefs/d.md\tT\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

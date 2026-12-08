@@ -1,33 +1,16 @@
 {
  "source": {
   "repo": "architect",
-  "commit": "a2e093f551036500d7933966097d25c001eccd39",
-  "scripts_tree": "fc0fade3ef3b9f709d8b0a21373fd9816cc2ae61",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
   "scripts": {
-   "brief_ids.py": "7c6c44b92136f1aa12be7e84fb17c5d00aa11422",
-   "brief_views.py": "a54263b8ef926228f2997598ce015c6705fb1284",
+   "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc",
+   "brief_views.py": "4019663bc403d08f50d4f12bb49a97fdc6ccd5b2",
    "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
    "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
-   "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
-   "dashboard_harness.py": "8849d857e3e8a46258b746a3bf893bc3badf1758",
-   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
    "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
-   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
-   "dashboard_mask.py": "30df0800e2b57662c2f1b03b3a87f7475644df6b",
-   "dashboard_pane.py": "29ad9fa818974f80e5115b66bf322dfb8974a468",
-   "dashboard_pane_tail.py": "041c7a6597e77b6b6084878f4c8286acea7c20f9",
-   "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
-   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
-   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
-   "dashboard_tasks.py": "8b93cd1eeb0ce922bc489d2c6ee433ff417d007d",
-   "dashboard_viz.py": "3216d143d8f036a90b046a5388b1d05d6ab5665a",
-   "datg.py": "39f3a8344880f1f54cfb65ced7e915358f15de00",
-   "factory_tasks.py": "74c77b9af8ca80ecac2bd67eacf49a721a4ad2f5",
-   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
-   "il_remind.py": "d75ab701b60e7f8f1d0709e477c7d5afec719fc0",
-   "il_timeline.py": "541007f3c44b12c998cf5f7ee9393196cd6dd67d",
-   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06",
-   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+   "dashboard_projects.py": "21a72fde09be884702ba70025eb2fe5b5a8e5ac8",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06"
   }
  },
  "view": "briefs",
@@ -50,6 +33,8 @@
     "b/open-front.md": "---\nno close\n# Title after an open front\n",
     "b/replaces-mixed.md": "<!-- replaces: xB0001 MB00ff -->\n<!--replaces:-->\n<!-- replaces: MB0002 --> trailing\n<!-- for-owner --> x\n<!--  REPLACES: MB0004 -->\n",
     "b/marker-only.md": "<!-- brief-id: B1234 -->\nno heading\n",
+    "b/base34.md": "<!-- brief-id: MB000g -->\n<!-- replaces: MB00ff, MB000h MR0001 xMB000j MBzzzz MB00lo -->\n# MB000g: Base 34 title\nwords\n",
+    "b/request.md": "# MR000z: A request\nwords\n",
     "b/empty.md": "",
     "b/dir.md": {
      "dir": true
@@ -79,10 +64,12 @@
      "$ROOT/b/empty.md",
      "$ROOT/b/missing.md",
      "$ROOT/b/dir.md",
-     "$ROOT/b/locked.md"
+     "$ROOT/b/locked.md",
+     "$ROOT/b/base34.md",
+     "$ROOT/b/request.md"
     ]
    },
-   "expect": "[{\"ok\": {\"title\": \"Plain title\", \"brief_id\": null, \"words\": 6, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Fronted title\", \"brief_id\": \"MB0a1f\", \"words\": 21, \"for_owner\": true, \"replaces\": [\"MB0001\", \"B0002\", \"MB0003\"]}}, {\"ok\": {\"title\": \"Id in heading\", \"brief_id\": \"B00ff\", \"words\": 6, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Next line title\", \"brief_id\": null, \"words\": 5, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": null, \"brief_id\": null, \"words\": 6, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"CRLF title\", \"brief_id\": null, \"words\": 10, \"for_owner\": true, \"replaces\": []}}, {\"ok\": {\"title\": null, \"brief_id\": null, \"words\": 23, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Caf\\ufffd\", \"brief_id\": null, \"words\": 5, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Em space title\", \"brief_id\": null, \"words\": 7, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \" \", \"brief_id\": null, \"words\": 1, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Title after an open front\", \"brief_id\": null, \"words\": 9, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": null, \"brief_id\": null, \"words\": 19, \"for_owner\": false, \"replaces\": [\"MB00ff\"]}}, {\"ok\": {\"title\": null, \"brief_id\": \"B1234\", \"words\": 6, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": null, \"brief_id\": null, \"words\": 0, \"for_owner\": false, \"replaces\": []}}, {\"raised\": \"FileNotFoundError: [Errno 2] No such file or directory: '$ROOT/b/missing.md'\"}, {\"raised\": \"IsADirectoryError: [Errno 21] Is a directory: '$ROOT/b/dir.md'\"}, {\"raised\": \"PermissionError: [Errno 13] Permission denied: '$ROOT/b/locked.md'\"}]"
+   "expect": "[{\"ok\": {\"title\": \"Plain title\", \"brief_id\": null, \"words\": 6, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Fronted title\", \"brief_id\": \"MB0a1f\", \"words\": 21, \"for_owner\": true, \"replaces\": [\"MB0001\", \"B0002\", \"MB0003\"]}}, {\"ok\": {\"title\": \"Id in heading\", \"brief_id\": \"B00ff\", \"words\": 6, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Next line title\", \"brief_id\": null, \"words\": 5, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": null, \"brief_id\": null, \"words\": 6, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"CRLF title\", \"brief_id\": null, \"words\": 10, \"for_owner\": true, \"replaces\": []}}, {\"ok\": {\"title\": null, \"brief_id\": null, \"words\": 23, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Caf\\ufffd\", \"brief_id\": null, \"words\": 5, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Em space title\", \"brief_id\": null, \"words\": 7, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \" \", \"brief_id\": null, \"words\": 1, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Title after an open front\", \"brief_id\": null, \"words\": 9, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": null, \"brief_id\": null, \"words\": 19, \"for_owner\": false, \"replaces\": [\"MB00ff\"]}}, {\"ok\": {\"title\": null, \"brief_id\": \"B1234\", \"words\": 6, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": null, \"brief_id\": null, \"words\": 0, \"for_owner\": false, \"replaces\": []}}, {\"raised\": \"FileNotFoundError: [Errno 2] No such file or directory: '$ROOT/b/missing.md'\"}, {\"raised\": \"IsADirectoryError: [Errno 21] Is a directory: '$ROOT/b/dir.md'\"}, {\"raised\": \"PermissionError: [Errno 13] Permission denied: '$ROOT/b/locked.md'\"}, {\"ok\": {\"title\": \"Base 34 title\", \"brief_id\": \"MB000g\", \"words\": 19, \"for_owner\": false, \"replaces\": [\"MB00ff\", \"MB000h\", \"MR0001\", \"MBzzzz\"]}}, {\"ok\": {\"title\": \"A request\", \"brief_id\": \"MR000z\", \"words\": 5, \"for_owner\": false, \"replaces\": []}}]"
   },
   {
    "name": "mark-replaced",
@@ -1381,7 +1368,7 @@
     "registry": "$ROOT/reg.jsonl"
    },
    "expect": {
-    "raised": "ValueError: invalid literal for int() with base 16: 'm-id'"
+    "raised": "ValueError: substring not found"
    }
   },
   {
@@ -1445,6 +1432,90 @@
     "registry": "$ROOT/reg.jsonl"
    },
    "expect": "[{\"project\": \"architect\", \"path\": \"notes/briefs/x.md\", \"title\": \"T\", \"brief_id\": \"id-0x1f\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 2, \"for_owner\": false, \"replaces\": [\"MB001f\"]}, {\"project\": \"architect\", \"path\": \"notes/briefs/y.md\", \"title\": \"T\", \"brief_id\": \"MB001f\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 1, \"for_owner\": false, \"replaces\": [], \"replaced_by\": {\"id\": \"id-0x1f\", \"project\": \"architect\", \"path\": \"notes/briefs/x.md\", \"title\": \"T\"}}]"
+  },
+  {
+   "name": "mark-base34",
+   "files": {
+    "reg.jsonl": "{\"id\": \"MB000g\", \"for_owner\": true, \"replaces\": \"MB0010 MR0010\"}\n{\"id\": \"MR0010\", \"for_owner\": true}\n{\"id\": \"MBffff\"}\n"
+   },
+   "call": {
+    "kind": "mark",
+    "rows": [
+     {
+      "project": "architect",
+      "path": "notes/briefs/next.md",
+      "title": "Next",
+      "brief_id": "MB000h",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 50,
+      "for_owner": false,
+      "replaces": [
+       "MB000g"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/first.md",
+      "title": "First base 34",
+      "brief_id": "MB000g",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 40,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/hex.md",
+      "title": "Hex sixteen",
+      "brief_id": "MB0010",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 30,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/ask.md",
+      "title": "Request",
+      "brief_id": "MR0010",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 20,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/old.md",
+      "title": "Legacy",
+      "brief_id": "B0011",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 10,
+      "for_owner": false,
+      "replaces": []
+     }
+    ],
+    "registry": "$ROOT/reg.jsonl",
+    "items": [
+     {
+      "title": "see MB000h and MR0010"
+     },
+     {
+      "title": "xMB0011 B0011"
+     }
+    ],
+    "pinned": []
+   },
+   "expect": "[{\"project\": \"architect\", \"path\": \"notes/briefs/next.md\", \"title\": \"Next\", \"brief_id\": \"MB000h\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 50, \"for_owner\": false, \"replaces\": [\"MB000g\"], \"for_you\": true, \"for_you_why\": \"item\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/first.md\", \"title\": \"First base 34\", \"brief_id\": \"MB000g\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 40, \"for_owner\": true, \"replaces\": [\"MB0010\", \"MR0010\"], \"replaced_by\": {\"id\": \"MB000h\", \"project\": \"architect\", \"path\": \"notes/briefs/next.md\", \"title\": \"Next\"}, \"for_you\": false, \"for_you_why\": \"owner\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/hex.md\", \"title\": \"Hex sixteen\", \"brief_id\": \"MB0010\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 30, \"for_owner\": false, \"replaces\": [], \"replaced_by\": {\"id\": \"MB000g\", \"project\": \"architect\", \"path\": \"notes/briefs/first.md\", \"title\": \"First base 34\"}, \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/ask.md\", \"title\": \"Request\", \"brief_id\": \"MR0010\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 20, \"for_owner\": false, \"replaces\": [], \"replaced_by\": {\"id\": \"MB000g\", \"project\": \"architect\", \"path\": \"notes/briefs/first.md\", \"title\": \"First base 34\"}, \"for_you\": false, \"for_you_why\": \"item\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/old.md\", \"title\": \"Legacy\", \"brief_id\": \"B0011\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 10, \"for_owner\": false, \"replaces\": [], \"for_you\": true, \"for_you_why\": \"item\"}]"
   },
   {
    "name": "mark-missing-mtime",

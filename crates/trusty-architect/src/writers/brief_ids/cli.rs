@@ -3,22 +3,27 @@
 //! Why: four skills call `brief-id.py next | assign | find | list | check`;
 //! the port is their drop-in once the replay gate passes.
 //! What: [`run`] parses argv as the script's argparse does (a required
-//! subcommand) and prints what `main()` prints: the next id, `ID\tassigned`
-//! or `ID\tkept` and the path, the registry path of an id (`B` and `MB`
-//! forms of one number match), the registry rows, or the problems and their
-//! count (exit 1 when any). An exception ends the run with its traceback's
-//! last line on stderr and exit 1.
+//! subcommand) and prints what `main()` prints: the next brief or request
+//! id, `ID\tassigned` or `ID\tkept` and the path (a `ValueError` from
+//! `assign` is its message alone, exit 1), the registry path of an id (`B`
+//! and `MB` forms of one number match) and its `request:` / `brief:` link,
+//! the registry rows (`\t-> ID` for a linked row), or the problems and their
+//! count (exit 1 when any). Any other exception ends the run with its
+//! traceback's last line on stderr and exit 1.
 //! Test: the `brief-id` recordings in `tests/replay_writers.rs`,
-//! `shipped_brief_id_assigns_in_the_working_directory`.
+//! `shipped_brief_id_assigns_in_the_working_directory`,
+//! `assign_value_errors_print_the_message_alone`.
 
 use std::path::Path;
 
-use super::{Paths, allocate, assign, check, field, id_like, number, read_registry};
+use super::{
+    Paths, allocate, allocate_request, assign_kind, check, field, id_like, number, read_registry,
+};
 use crate::Clock;
 use crate::argparse::{HELP, Nargs, Opt, Pos};
 use crate::argparse_sub::{self, Cli, Cmd, Sub};
 use crate::pyjson_load::PyValue;
-use crate::pyval::{py_str, type_name};
+use crate::pyval::{get, py_str, truthy, type_name};
 use crate::writers::{Outcome, outcome};
 
 const fn plain(name: &'static str, usage: &'static str, help: &'static str) -> Sub {
@@ -31,21 +36,44 @@ const fn plain(name: &'static str, usage: &'static str, help: &'static str) -> S
     }
 }
 
-const ASSIGN_OPTS: [Opt; 2] = [
+/// `--request`, a `store_true` flag of `next` and `assign`.
+const REQUEST: Opt = Opt {
+    long: "--request",
+    short: None,
+    value: false,
+};
+
+// #12294: the 2b2096bf06 freeze adds `next --request` and `assign --request --link ID`.
+const NEXT_OPTS: [Opt; 2] = [HELP, REQUEST];
+
+const ASSIGN_OPTS: [Opt; 4] = [
     HELP,
     Opt {
         long: "--project",
         short: None,
         value: true,
     },
+    REQUEST,
+    Opt {
+        long: "--link",
+        short: None,
+        value: true,
+    },
 ];
 
+const ASSIGN_USAGE: &str =
+    "usage: brief-id.py assign [-h] [--project PROJECT] [--request] [--link LINK]
+                          path
+";
+
 const SUBS: [Sub; 5] = [
-    plain(
-        "next",
-        "usage: brief-id.py next [-h]\n",
-        "usage: brief-id.py next [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
-    ),
+    Sub {
+        name: "next",
+        opts: &NEXT_OPTS,
+        pos: &[],
+        usage: "usage: brief-id.py next [-h] [--request]\n",
+        help: "usage: brief-id.py next [-h] [--request]\n\noptions:\n  -h, --help  show this help message and exit\n  --request\n",
+    },
     Sub {
         name: "assign",
         opts: &ASSIGN_OPTS,
@@ -55,8 +83,20 @@ const SUBS: [Sub; 5] = [
             choices: &[],
             required: true,
         }],
-        usage: "usage: brief-id.py assign [-h] [--project PROJECT] path\n",
-        help: "usage: brief-id.py assign [-h] [--project PROJECT] path\n\npositional arguments:\n  path\n\noptions:\n  -h, --help         show this help message and exit\n  --project PROJECT\n",
+        usage: ASSIGN_USAGE,
+        help: "usage: brief-id.py assign [-h] [--project PROJECT] [--request] [--link LINK]
+                          path
+
+positional arguments:
+  path
+
+options:
+  -h, --help         show this help message and exit
+  --project PROJECT
+  --request          issue an MR request id instead of an MB brief id
+  --link LINK        id of the other side (brief for a request, request for a
+                     brief)
+",
     },
     Sub {
         name: "find",
@@ -89,8 +129,9 @@ const CLI: Cli = Cli {
     usage: TOP_USAGE,
     help: "usage: brief-id.py [-h] {next,assign,find,list,check} ...
 
-brief-id.py: durable brief ids (MB + 4 hex digits, never reused; legacy B ids
-still read). Library: scripts/brief_ids.py.
+brief-id.py: durable brief ids (brief MB + 4 base-34 digits, request MR + 4
+base-34, never reused; old MB-hex and legacy B ids still read). Library:
+scripts/brief_ids.py.
 
 positional arguments:
   {next,assign,find,list,check}
@@ -125,14 +166,20 @@ pub fn run(args: &[String], paths: &Paths, cwd: &Path, clock: &dyn Clock) -> Out
             .unwrap_or_default()
     };
     let result = match a.0 {
+        0 if a.1.flags[1] => allocate_request(paths).map(|id| (format!("{id}\n"), 0)),
         0 => allocate(paths).map(|id| (format!("{id}\n"), 0)),
         1 => {
             let path = one(&a.1);
             let project = a.1.values[1].clone().unwrap_or_else(|| "architect".into());
-            assign(&path, &project, paths, cwd, clock).map(|(id, created)| {
-                let verb = if created { "assigned" } else { "kept" };
-                (format!("{id}\t{verb}\t{path}\n"), 0)
-            })
+            let (request, link_to) = (a.1.flags[2], a.1.values[3].as_deref());
+            match assign_kind(&path, &project, request, link_to, paths, cwd, clock) {
+                Ok((id, created)) => {
+                    let verb = if created { "assigned" } else { "kept" };
+                    Ok((format!("{id}\t{verb}\t{path}\n"), 0))
+                }
+                // #12294: `brief-id.py:33-37` prints a caught ValueError as `str(e)`.
+                Err(e) => return outcome(String::new(), format!("{}\n", value_error(&e)), 1),
+            }
         }
         2 => return find(&one(&a.1), paths),
         3 => list(paths).map(|o| (o, 0)),
@@ -148,8 +195,40 @@ pub fn run(args: &[String], paths: &Paths, cwd: &Path, clock: &dyn Clock) -> Out
     }
 }
 
+/// The `ValueError` classes `except ValueError` catches, as the traceback names them.
+const VALUE_ERRORS: [&str; 3] = [
+    "ValueError",
+    "json.decoder.JSONDecodeError",
+    "UnicodeDecodeError",
+];
+
+/// What `print(e, file=sys.stderr)` prints for an `assign` error.
+///
+/// Why: the script catches `ValueError` (and its subclasses) from `assign`
+/// and prints `str(e)`; any other exception still ends in a traceback.
+/// What: `Class: message` with a `ValueError` class becomes `message`; any
+/// other line is returned unchanged.
+/// Test: `assign_value_errors_print_the_message_alone`.
+// #12294: `assign_kind` and `LinkError::last_line` carry the `ValueError: ` prefix.
+pub(crate) fn value_error(line: &str) -> &str {
+    match line.split_once(": ") {
+        Some((class, msg)) if VALUE_ERRORS.contains(&class) => msg,
+        _ => line,
+    }
+}
+
+/// `r0.get(k)` for `request` then `brief`: one `k: value` line per truthy link.
+// #12294: `brief-id.py:46-49` prints the request / brief link after the path.
+fn link_lines(r: &PyValue) -> String {
+    ["request", "brief"]
+        .iter()
+        .filter_map(|k| get(r, k).filter(|v| truthy(v)).map(|v| (k, v)))
+        .map(|(k, v)| format!("{k}: {}\n", py_str(v)))
+        .collect()
+}
+
 /// `find`: the first registry row whose id equals the argument caselessly,
-/// or (both being brief ids) has the same number.
+/// or (both being brief ids) has the same number, then its link lines.
 fn find(want_raw: &str, paths: &Paths) -> Outcome {
     let fail = |e: String| outcome(String::new(), format!("{e}\n"), 1);
     let rows = match read_registry(&paths.registry()) {
@@ -185,12 +264,15 @@ fn find(want_raw: &str, paths: &Paths) -> Outcome {
     let Some(r) = hit else {
         return outcome(String::new(), format!("not found: {want_raw}\n"), 1);
     };
+    let links = link_lines(r);
     match field(r, "path") {
-        Ok(PyValue::Str(p)) if p.starts_with('/') => outcome(format!("{p}\n"), String::new(), 0),
+        Ok(PyValue::Str(p)) if p.starts_with('/') => {
+            outcome(format!("{p}\n{links}"), String::new(), 0)
+        }
         Ok(PyValue::Str(p)) => {
             let repo = paths.repo.to_string_lossy();
             let sep = if repo.ends_with('/') { "" } else { "/" };
-            outcome(format!("{repo}{sep}{p}\n"), String::new(), 0)
+            outcome(format!("{repo}{sep}{p}\n{links}"), String::new(), 0)
         }
         Ok(other) => fail(format!(
             "TypeError: expected str, bytes or os.PathLike object, not {}",
@@ -200,13 +282,19 @@ fn find(want_raw: &str, paths: &Paths) -> Outcome {
     }
 }
 
-/// `list`: one `id\tproject\tpath\ttitle` line per registry row.
+/// `list`: one `id\tproject\tpath\ttitle` line per registry row, with
+/// `\t-> ID` when the row records a `request` (else a `brief`) link.
 fn list(paths: &Paths) -> Result<String, String> {
     let mut out = String::new();
     for r in read_registry(&paths.registry())? {
         let f = |k: &str| field(&r, k).map(py_str);
+        // #12294: `r.get('request') or r.get('brief')`, the first truthy one.
+        let link = ["request", "brief"]
+            .iter()
+            .find_map(|k| get(&r, k).filter(|v| truthy(v)))
+            .map_or_else(String::new, |v| format!("\t-> {}", py_str(v)));
         out += &format!(
-            "{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}{link}\n",
             f("id")?,
             f("project")?,
             f("path")?,
@@ -214,4 +302,27 @@ fn list(paths: &Paths) -> Result<String, String> {
         );
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::value_error;
+
+    #[test]
+    fn assign_value_errors_print_the_message_alone() {
+        assert_eq!(
+            value_error("ValueError: not in registry: MB0zzz"),
+            "not in registry: MB0zzz"
+        );
+        assert_eq!(
+            value_error("json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)"),
+            "Expecting value: line 1 column 1 (char 0)"
+        );
+        let os = "FileNotFoundError: [Errno 2] No such file or directory: 'x.md'";
+        assert_eq!(value_error(os), os);
+        assert_eq!(
+            value_error("RuntimeError: brief ids exhausted; ids never wrap"),
+            "RuntimeError: brief ids exhausted; ids never wrap"
+        );
+    }
 }
