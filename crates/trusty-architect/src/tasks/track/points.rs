@@ -2,7 +2,7 @@
 //! `done_when` is split into points, and a point is met by an evidenced tick
 //! or by one recorded event of the task's own id.
 //!
-//! Why: the Architect replaced the step rule ([`super::progress`]) with a rule
+//! Why: the Architect replaced the step rule (the former `progress` module) with a rule
 //! that counts evidence per done-when point, so a figure no longer counts
 //! output or borrows a parent task's number (#12294).
 //! What: the pure functions [`split_points`], [`point_kind`], [`evidence_ref`],
