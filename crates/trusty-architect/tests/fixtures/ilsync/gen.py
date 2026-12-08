@@ -12,7 +12,8 @@ runner on synthetic worlds under one temp dir written as <W>. The runner:
   <W>/db.conflicts holds how many updates answer a version conflict (exit 3) first;
 - passes the made-up ledger code PREFIX as the default of every `prefix` / `goal_prefix` parameter (PREFIXED), so
   `main` runs on it as the port runs with `Deps::prefix`; new_decision's literal default goal is written <DEFAULT_GOAL>;
-- drops the task id from the --help description, the port's one intended departure (#12294);
+- drops the task id from the --help description, the port's one intended departure (#12294); the recording also
+  drops the id tag that ends the `--only` help (ID_TAG);
 - replaces the identity values the port reads from config: the owner name in task_steer (the port's
   `owner_name`, here the made-up "Quinn") and PARKED_PROJECTS (the rig's `parked_projects`).
 Each case records the files it starts from, its environment and per run the argv, stdout, stderr, exit code and
@@ -345,6 +346,9 @@ CASES = [
 
 CLI = [["-h"], ["--bogus"], ["--root"], ["extra"], ["--dry", "--il-project"], ["--only"]]
 
+# ", <id>@MMDD" before the closing bracket of the `--only` help: a comma, a space, an id, `@`, four digits.
+ID_TAG = re.compile(r", [a-z][a-z0-9]*-[A-Za-z][A-Za-z0-9]*@[0-9]{4}\)")
+
 W_LEN = 72  # every world path has this length, so text cut at 80/110/160 characters cuts the same way
 
 
@@ -387,7 +391,8 @@ def run(w, env, argv):
     e = {k: v.replace("<W>", w) for k, v in env.items() if v is not None}
     p = subprocess.run([sys.executable, "-I", "-c", RUNNER, SRC, NOW, w, PREFIX, ",".join(PREFIXED), *[a.replace("<W>", w) for a in argv]],
                        capture_output=True, text=True, env=e, cwd=w)
-    scrub = lambda s: s.replace(w, "<W>").replace(SRC, "<SRC>").replace(DEFAULT_GOAL, "<DEFAULT_GOAL>")  # noqa: E731
+    # #12294: the `--only` help ends with an internal task id tag; the recording drops it, the port's second departure.
+    scrub = lambda s: ID_TAG.sub(")", s.replace(w, "<W>").replace(SRC, "<SRC>").replace(DEFAULT_GOAL, "<DEFAULT_GOAL>"))  # noqa: E731
     return {"args": argv, "stdout": scrub(p.stdout), "stderr": scrub(p.stderr), "code": p.returncode,
             "files": scrubbed_walk(w, e, [a.replace("<W>", w) for a in argv])}
 
