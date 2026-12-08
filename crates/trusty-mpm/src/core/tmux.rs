@@ -405,23 +405,27 @@ pub fn run_tmux_argv(args: &[String]) -> std::io::Result<std::process::Output> {
     run_tmux_argv_with_bin(&resolve_tmux_binary_or_bare(), args)
 }
 
-/// [`run_tmux_argv`] under a deadline: a tmux that outlives `budget` is
-/// killed with its process group, and the call is `ErrorKind::TimedOut`.
+/// [`run_tmux_argv_with_bin`] under a deadline: a tmux that outlives `budget`
+/// is killed with its process group, and the call is `ErrorKind::TimedOut`.
 ///
 /// Why: #9001 — pm-guard lists tmux panes inside a hook Claude Code kills at
 /// 5 s, and a stopped tmux server held the unbounded listing for minutes.
 /// What: the host-state guard, then [`crate::core::bounded_proc::run_bounded`]
-/// over the resolved binary, stdin from `/dev/null`. It is not TCC-disclaimed:
+/// over `tmux_bin`, stdin from `/dev/null`. It is not TCC-disclaimed:
 /// the disclaimed spawns have no kill-on-timeout, and a tmux client that only
-/// reads its socket touches no TCC-protected resource.
-/// Test: `a_stopped_tmux_server_times_out_the_listing`.
+/// reads its socket touches no TCC-protected resource. #12689: the caller
+/// names the binary, so the doctor's `tmux_options` probe runs the binary it
+/// resolved (or a test's stub) under the same kill.
+/// Test: `a_stopped_tmux_server_times_out_the_listing`,
+/// `run_doctor_kills_a_hung_tmux_options_probe_12689`.
 pub fn run_tmux_argv_bounded(
+    tmux_bin: &str,
     args: &[String],
     budget: std::time::Duration,
 ) -> std::io::Result<std::process::Output> {
     use crate::core::bounded_proc::{BoundedError, run_bounded};
     host_state_guard()?;
-    let mut cmd = std::process::Command::new(resolve_tmux_binary_or_bare());
+    let mut cmd = std::process::Command::new(tmux_bin);
     cmd.args(args).stdin(std::process::Stdio::null());
     match run_bounded(cmd, budget) {
         Ok(out) => Ok(std::process::Output {
