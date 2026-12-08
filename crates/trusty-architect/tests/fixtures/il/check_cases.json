@@ -173,5 +173,15 @@
   "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: T \"Sub task\" done_when=\"d\" subs=\"k: why\"\nnext: y\n```\n",
   "IL-REJECT APPLY new: new: subs= is for D only: T \"Sub task\" done_when=\"d\" subs=\"k: why\"\n",
   1
+ ],
+ "new_d_detail_escapes": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: D \"Which output format?\" detail=\"First sentence of the context is here.\\nSecond sentence carries more of the detail.\\n~~~\\nsample output line\\n~~~\\nThird sentence closes the paragraph for the rule.\" opts \"Plain :: keep it short\"*|\"Rich :: add colour\"\nnext: y\n```\n",
+  "OK\n",
+  0
+ ],
+ "new_d_command_in_tilde_fence": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: D \"Which output format?\" detail=\"First sentence of the context is here. Second sentence carries more of the detail. Run this:\\n~~~\\ntm status\\n~~~\\nThird sentence closes the paragraph for the rule.\" opts \"Plain :: keep it short\"*|\"Rich :: add colour\"\nnext: y\n```\n",
+  "OK\n",
+  0
  ]
 }

@@ -69,6 +69,13 @@ cases = {
     "act_unknown_part": blk("task: fx-T01\ndone: x\npct: 1\nnext: y\nact: pushed | colour: blue"),
     "new_title_too_long": blk("task: fx-T01\ndone: x\npct: 1\nnew: T \"" + "t" * 130 + "\" done_when=\"d\"\nnext: y"),
     "new_subs_on_t": blk("task: fx-T01\ndone: x\npct: 1\nnew: T \"Sub task\" done_when=\"d\" subs=\"k: why\"\nnext: y"),
+    # #12294: in a `new:` D detail a backslash-n is a newline and ~~~ a code fence; here the three sentences count only after it.
+    "new_d_detail_escapes": blk("task: fx-T01\ndone: x\npct: 1\nnew: D \"Which output format?\" detail=\"First sentence of the context is here."
+                                "\\nSecond sentence carries more of the detail.\\n~~~\\nsample output line\\n~~~\\nThird sentence closes the paragraph"
+                                " for the rule.\" opts \"Plain :: keep it short\"*|\"Rich :: add colour\"\nnext: y"),
+    "new_d_command_in_tilde_fence": blk("task: fx-T01\ndone: x\npct: 1\nnew: D \"Which output format?\" detail=\"First sentence of the context is"
+                                        " here. Second sentence carries more of the detail. Run this:\\n~~~\\ntm status\\n~~~\\nThird sentence"
+                                        " closes the paragraph for the rule.\" opts \"Plain :: keep it short\"*|\"Rich :: add colour\"\nnext: y"),
 }
 out = {}
 for name, text in cases.items():
