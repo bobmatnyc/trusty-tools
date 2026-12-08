@@ -83,54 +83,19 @@ fn gh_account_check_is_advisory_only() {
     }
 }
 
-/// Kills the stub `gh` on drop, so a red run leaves no sleeper behind.
-#[cfg(unix)]
-struct KillOnDrop(Option<u32>);
-
-#[cfg(unix)]
-impl Drop for KillOnDrop {
-    fn drop(&mut self) {
-        if let Some(pid) = self.0.and_then(|p| libc::pid_t::try_from(p).ok()) {
-            // SAFETY: `kill` takes no pointers; a stale pid only yields ESRCH.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-        }
-    }
-}
-
-/// The pid the stub `gh` wrote to `pid_file`, polled until `bound` elapses.
-#[cfg(unix)]
-fn wait_for_pid(pid_file: &std::path::Path, bound: Duration) -> Option<u32> {
-    let end = Instant::now() + bound;
-    loop {
-        let pid = std::fs::read_to_string(pid_file)
-            .ok()
-            .and_then(|s| s.trim().parse().ok());
-        if pid.is_some() || Instant::now() >= end {
-            return pid;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
 /// #12943: a `gh auth status` that hangs is killed at the probe's bound, and
 /// the row reads UNKNOWN — never Ok — with no `gh` child left running.
 #[cfg(unix)]
 #[test]
 fn a_hung_gh_auth_status_is_killed_at_the_row_bound() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let pid_file = dir.path().join("gh.pid");
-    let script = format!(
-        "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
-        pid_file.display()
-    );
-    trusty_common::exec_stub::write_executable(&dir.path().join("gh"), script)
-        .expect("write stub gh");
+    // #12964: the stub, its pid wait and its kill guard are the shared copy.
+    let mut stub = crate::core::gh_stub_tests::StubGh::hanging();
     // The stub dir leads the child's `PATH`; this process's env is untouched.
     let cmd = crate::core::gh_shim_path::bind_gh_path(
         trusty_common::gh::GhCommand::new(["auth", "status"]),
         &[(
             crate::core::gh_session_shim::GH_SHIM_ENV.to_string(),
-            dir.path().to_string_lossy().into_owned(),
+            stub.dir().to_string_lossy().into_owned(),
         )],
         &[],
     );
@@ -140,8 +105,6 @@ fn a_hung_gh_auth_status_is_killed_at_the_row_bound() {
     let started = Instant::now();
     let probe = crate::core::gh_login_probe::probe_gh_auth_command(&cmd, bound);
     let elapsed = started.elapsed();
-    let pid = wait_for_pid(&pid_file, Duration::from_secs(5));
-    let _guard = KillOnDrop(pid);
     let check = build_gh_account_check(probe);
 
     assert_eq!(check.name, "gh_account");
@@ -156,14 +119,5 @@ fn a_hung_gh_auth_status_is_killed_at_the_row_bound() {
         elapsed < bound + Duration::from_secs(2),
         "the probe ran {elapsed:?} against a {bound:?} bound"
     );
-    let pid = pid.unwrap_or_else(|| {
-        panic!(
-            "the stub gh never wrote {}, so the test cannot tell whether it was killed",
-            pid_file.display()
-        )
-    });
-    assert!(
-        !crate::core::daemon_identity::pid_alive(pid),
-        "the stub gh (pid {pid}) is still running after the probe returned"
-    );
+    stub.assert_reaped("the probe");
 }

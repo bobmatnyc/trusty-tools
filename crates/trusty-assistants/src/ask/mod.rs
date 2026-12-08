@@ -79,6 +79,8 @@ pub mod error;
 pub mod gw_backend;
 // #12453: the gworkspace read tools, forced onto the bound account.
 pub mod gw_scope;
+// #12453 M1.4: `lemonade/` models answer through `[ask] base_url`.
+pub mod lemonade;
 // #12832: handoff claims checked against the approvals ledger.
 pub mod handoff_claims;
 // #12830: tool-call logging and the live-state answer check.
@@ -107,6 +109,8 @@ pub mod request_usage;
 mod save_claims;
 // #12832: the ask path's one write tool.
 pub mod save_markdown;
+// #12453: what a local Trusty service is, its live health, what this assistant may do.
+mod service_directory;
 // #12453: Slack read tools without direct messages.
 pub mod slack_read;
 // #12921: split out of this file to keep it under the SLOC cap.
@@ -226,6 +230,10 @@ pub struct AskEngine {
     client_surface: Option<ClientSurface>,
     /// See #12453: the gworkspace binding; `None` is the home's `config.toml`.
     account_binding: Option<gw_scope::SharedBinding>,
+    /// #12453 M1.4: route `lemonade/` asks to `[ask] base_url` (real client only).
+    lemonade: bool,
+    /// #12518: the usage log path, so a per-ask adapter is logged too.
+    usage_log: Option<PathBuf>,
 }
 
 impl AskEngine {
@@ -244,6 +252,8 @@ impl AskEngine {
             origin: None,
             client_surface: None,
             account_binding: None,
+            lemonade: false,
+            usage_log: None,
         }
     }
 
@@ -287,12 +297,14 @@ impl AskEngine {
     ///
     /// What: `trusty_code::task::mock_llm::build_llm_client`, which touches no
     /// credential at construction and honours `TCODE_MOCK_LLM` for offline
-    /// runs. #11650: the daemon builds one per ask.
-    /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle` (`tests/ask_daemon.rs`).
+    /// runs. #11650: the daemon builds one per ask. #12453 M1.4: the real
+    /// client also routes `lemonade/` asks ([`lemonade`]); a mock wins.
+    /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle` (`tests/ask_daemon.rs`),
+    /// `tests::lemonade_tests::production_routes_lemonade_unless_a_mock_is_set`.
     pub fn production(home: AssistantHome) -> Result<Self, AskError> {
         let llm = trusty_code::task::mock_llm::build_llm_client()
             .map_err(|e| AskError::Client(e.to_string()))?;
-        Ok(Self::new(home, llm))
+        Ok(Self::with_production_client(home, llm))
     }
 
     /// Load MCP servers from `servers_toml` instead of the operator's file.
@@ -308,6 +320,7 @@ impl AskEngine {
     /// Test: `tests::request_usage_tests::an_ask_with_a_usage_log_writes_one_line_per_request`.
     #[must_use]
     pub fn with_request_usage_log(mut self, path: Option<PathBuf>) -> Self {
+        self.usage_log.clone_from(&path);
         self.llm = request_usage::wrap(self.llm, path);
         self
     }
@@ -544,6 +557,8 @@ impl AskEngine {
             );
         }
         let mut transcript = turn_log::replay(system, window, question);
+        // #12453 M1.4: a `lemonade/` model answers through its own address.
+        let llm = self.llm_for(&limits)?;
         let loop_config = AgentLoopConfig {
             max_turns: limits.max_turns,
             timeout_secs: limits.timeout_secs,
@@ -586,7 +601,7 @@ impl AskEngine {
             bound,
         )
         .await;
-        let agent = AgentLoop::new(loop_config, Arc::clone(&self.llm), Arc::new(registry))
+        let agent = AgentLoop::new(loop_config, llm, Arc::new(registry))
             .with_cancel_flag(cancel)
             // #12453 M22: the same thread id an Architect handoff carries.
             .with_session_id(crate::handoff::architect::ask_thread_id(self.home.id()));
@@ -788,6 +803,7 @@ pub fn ask_log_line(
 /// `tests::save_markdown_tests::the_prompt_and_tool_steer_to_two_short_saves`,
 /// `tests::source_labels_tests::the_system_prompt_credits_a_correction_to_the_conversation`,
 /// `tests::about_me_tests::the_system_prompt_points_at_about_me`,
+/// `tests::service_directory_tests::the_system_prompt_points_at_the_tool_and_names_no_service`,
 /// `tests::artifact_claims_tests::the_system_prompt_asks_for_the_outline_inline`,
 /// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`,
 /// `tests::mail_tests::the_system_prompt_says_drafts_wait_for_a_typed_yes`.
@@ -806,6 +822,7 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          text. Never retype or paraphrase a document into `content`; `content` is only for \
          text you wrote.\n\
          For your model, tools, limits or palace, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n\
+         For a local Trusty service or its health, call `service_directory`; do not guess.\n\
          For a simple lookup of public facts, you may call `{WEB_SEARCH_TOOL_NAME}` and cite the \
          URLs it returns.\n\
          Email drafts are shown first and sent only after the owner replies `yes` to them in this \

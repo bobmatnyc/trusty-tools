@@ -112,6 +112,8 @@ pub mod store_integrity;
 // #5699: the post-send submit probe — what a pane read can actually establish
 // about a `session_send` that tmux accepted.
 pub mod submit_probe;
+// #12897: the task-id gate on relays, keyed by a mandatory send origin.
+pub mod relay_gate;
 // #12236: the box text a failed clear left, reported by `session_send`.
 pub mod box_residual;
 pub mod task_inject;
@@ -399,6 +401,7 @@ pub use injection_status::InjectionStatus;
 pub use manager::{ManagedError, ManagedTmuxDriver, ReconcileReport, SessionManager};
 pub use prune::{MAX_EPHEMERAL_AGE_HOURS, PruneAction, PruneFilter, PruneOutcome, PrunedSession};
 pub use record::{ManagedSessionId, ManagedSessionState, RecordError, SessionRecord, StopCause};
+pub use relay_gate::SendOrigin;
 pub use retention::{
     RetentionDebounce, RetentionOutcome, RetentionVerdict, TERMINAL_RECORD_RETENTION_DAYS,
     retention_verdict,

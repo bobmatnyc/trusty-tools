@@ -71,6 +71,7 @@ pub mod steer; // #12293: W3d2
 mod sweep_progress; // #12497: stderr progress of a sweep
 pub mod tag;
 pub mod tag_block; // #12471: W3d3 b
+pub mod tag_mode; // #12897: the relay's [pm] task_ref_mode
 pub mod tag_pulse; // #12293: W3d2
 pub mod tag_relay; // #12293: W3d2
 pub mod token_ledger;

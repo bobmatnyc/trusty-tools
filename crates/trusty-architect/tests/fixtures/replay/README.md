@@ -1218,16 +1218,17 @@ compliance misses, the push state, the consolidation marker and the trial
 ledger. `task_reconcile` builds `tasks.db` from `tasks.sql` and removes it
 after the run, on both sides. `work_driver.py` has no `main()`; its driver
 runs `step()` on the port's `--cycle FILE` surface. A traceback is printed
-as the one line the port prints. The frozen `task_tag.py` names one person
-in its voice-relay marker; the port reads the name from the Architect
-config's `owner_name`, so every `task_tag` case seeds `local/architect.json`
-with the synthetic name `Owner`, and the `task_tag` driver builds the marker
-from that config.
+as the one line the port prints. Since #12897 `task_tag.py` and the port
+read the relay mode from `[pm] task_ref_mode` in tm's config.toml under the
+sandbox `HOME` (`.trusty-mpm/config.toml`), name a removed `TASK_TAG_MODE` or
+`local/task-mode`, and exempt a relay by flag only. The `task_tag` cases
+were rewritten by hand to that rule, not recorded: the #12897 build ran
+nothing on its host. A recording round against the bundled `task_tag.py`
+replaces them.
 
 The five differences the first recording round found (#12471) are fixed in
 the port and recorded: `add-long-text` (1300 characters of steering text),
-`relay-voice` and `relay-voice-other-name` (only the configured owner's
-marker counts), `seed-dry-run-ids` (a dry run names one next id for every
+`relay-voice` (since #12897, a voice marker exempts nothing), `seed-dry-run-ids` (a dry run names one next id for every
 session), `usage-no-cmd` (the usage wraps as argparse does), and
 `seed-dry-run-no-log` and `signals-dry-run-no-log` (a dry run creates no
 trial log).
@@ -1238,7 +1239,7 @@ Not recorded:
   token that a recording refuses, so every steering case passes `--by`.
 - `factory_tasks.py` with an unknown command (argparse's `invalid choice`)
   and `-h`: the port's text differs (#12471 follow-ups).
-- A `task_tag` config that does not load.
+- A tm config.toml that cannot be read (a directory in its place); `tests/tasks_w3d2_tag.rs` covers it.
 
 Regenerate (never inside the live checkout):
 

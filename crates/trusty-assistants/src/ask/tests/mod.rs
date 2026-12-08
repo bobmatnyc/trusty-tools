@@ -22,6 +22,8 @@ mod connector_scope_tests;
 mod engine_tests;
 // #12453: every gworkspace tool runs as the bound account.
 mod gw_scope_tests;
+// #12453 M1.4: `lemonade/` models over a loopback Lemonade stub.
+mod lemonade_tests;
 // #12830: live-state answers after replayed turns.
 mod live_state_tests;
 mod live_state_unit_tests;
@@ -38,6 +40,8 @@ mod recall_tests;
 mod request_usage_tests;
 // #12832: the one write tool, `save_markdown`.
 mod save_markdown_tests;
+// #12453: `service_directory`, its health states and what it never prints.
+mod service_directory_tests;
 // #12453: the Slack read tools without direct messages.
 mod slack_read_tests;
 // #12841: a request built on a named document searches the OKG first.

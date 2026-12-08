@@ -21,6 +21,7 @@
 //!
 //! Test: `gh_login_probe_tests.rs`.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -81,13 +82,108 @@ pub(crate) fn classify_auth_status(run: Result<GhOutput, String>) -> GhAuthProbe
 }
 
 /// The real runner: `gh auth status` through the workspace's one `gh` entry point.
-fn run_auth_status(dir: Option<&Path>) -> Result<GhOutput, String> {
+///
+/// `gh_path` is [`with_gh_path`]'s test seam; production passes `None`. The
+/// child is killed at `timeout`, which ends after [`probe_gh_login_with`]'s
+/// deadline, so that deadline still decides the timeout message.
+fn run_auth_status(
+    dir: Option<&Path>,
+    gh_path: Option<&OsStr>,
+    timeout: Duration,
+) -> Result<GhOutput, String> {
     let mut cmd = GhCommand::new(["auth", "status"]);
     if let Some(dir) = dir {
         // #9750: a scoped probe runs the real gh, not the calling session's shim.
         cmd = crate::core::gh_shim_path::bypass_session_shim(cmd).env(GH_CONFIG_DIR_ENV, dir);
     }
-    cmd.output_blocking().map_err(|e| e.to_string())
+    // #12964: `output_blocking` on an abandoned thread left a hung gh running.
+    gh_output_bounded(&with_gh_path(cmd, gh_path), timeout).unwrap_or_else(|| {
+        Err(format!(
+            "`gh auth status` did not answer within {timeout:?}"
+        ))
+    })
+}
+
+/// Run `cmd` to completion, or kill it at `timeout` (#12964).
+///
+/// Why: the thread-based `gh_account::run_bounded` stops waiting at its bound
+/// but leaves the thread blocked in `Command::output()`, and nothing kills the
+/// `gh` child. A hung `gh` (a network stall, a credential prompt) stayed
+/// running, one more per call.
+/// What: runs `cmd` through `bounded_proc::run_bounded`, which spawns it in its
+/// own process group and SIGKILLs and reaps that group at `timeout`. `None` is
+/// a timeout. `Some(Err)` keeps `GhCommand::output_blocking`'s wording for a
+/// spawn failure; any other runner failure names the command and the failure.
+/// stdin is null, as `Command::output()` gave it, so `gh` can never prompt.
+/// Test: `a_hung_gh_login_probe_is_killed_at_its_bound`,
+/// `a_hung_scoped_gh_auth_status_is_killed_at_its_bound`,
+/// `the_scoped_status_reports_a_missing_gh`.
+pub(crate) fn gh_output_bounded(
+    cmd: &GhCommand,
+    timeout: Duration,
+) -> Option<Result<GhOutput, String>> {
+    use crate::core::bounded_proc::{BoundedError, run_bounded};
+    use trusty_common::gh::GhError;
+    let mut std_cmd = cmd.to_std_command();
+    std_cmd.stdin(std::process::Stdio::null());
+    Some(match run_bounded(std_cmd, timeout) {
+        Ok(out) => Ok(GhOutput::from_parts(
+            cmd.argv_display(),
+            out.status.code(),
+            out.stdout,
+            out.stderr,
+        )),
+        Err(BoundedError::TimedOut) => return None,
+        Err(BoundedError::Spawn(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(GhError::NotInstalled.to_string())
+        }
+        Err(BoundedError::Spawn(source)) => Err(GhError::Spawn {
+            args: cmd.argv_display(),
+            source,
+        }
+        .to_string()),
+        Err(other) => Err(format!("`gh {}` {other}", cmd.argv_display())),
+    })
+}
+
+/// [`gh_output_bounded`], requiring a zero exit and non-blank stdout (#12964).
+///
+/// What: the bounded form of `GhCommand::nonempty_stdout_blocking`, with the
+/// same error wording: a non-zero exit is `GhError::NonZero`'s text and blank
+/// stdout is `GhError::Empty`'s. `None` is a timeout; `Ok` is stdout, trimmed.
+/// Test: `the_api_probe_reads_an_answering_gh`,
+/// `the_token_call_reads_an_answering_gh`, `the_token_call_reports_a_missing_gh`,
+/// `the_bounded_stdout_call_fails_on_a_non_zero_exit`,
+/// `the_bounded_stdout_call_fails_on_blank_stdout`.
+pub(crate) fn gh_nonempty_stdout_bounded(
+    cmd: &GhCommand,
+    timeout: Duration,
+) -> Option<Result<String, String>> {
+    let run = gh_output_bounded(cmd, timeout)?;
+    Some(run.and_then(|out| {
+        let out = out.ok().map_err(|e| e.to_string())?;
+        let trimmed = out.stdout_trimmed().to_string();
+        if trimmed.is_empty() {
+            return Err(trusty_common::gh::GhError::Empty { args: out.args }.to_string());
+        }
+        Ok(trimmed)
+    }))
+}
+
+/// Give `cmd` the `PATH` `gh_path` names, or leave it as built (#12964).
+///
+/// Why: a test seam. The hang tests run a stub `gh` as a real child through
+/// each probe's own body; naming the child's `PATH` finds the stub without
+/// changing this process's environment.
+/// What: `Some(path)` sets the child's `PATH` last, so it wins over any `PATH`
+/// the command already set; `None` returns `cmd` unchanged, which is what every
+/// production caller passes.
+/// Test: `a_hung_gh_login_probe_is_killed_at_its_bound`.
+pub(crate) fn with_gh_path(cmd: GhCommand, gh_path: Option<&OsStr>) -> GhCommand {
+    match gh_path {
+        Some(path) => cmd.env("PATH", path),
+        None => cmd,
+    }
 }
 
 /// Run one `gh auth status` as `cmd` and kill it if it outlives `timeout`
@@ -141,9 +237,13 @@ pub(crate) fn probe_gh_auth_command(cmd: &GhCommand, timeout: Duration) -> GhAut
 /// existing candidate dir from `sources` with `GH_CONFIG_DIR` set. A candidate
 /// that cannot be named safely, or that [`refuse_unmigrated_config`] refuses,
 /// is `Inconclusive` and gh never runs there. All runs start together and
-/// share one `timeout`; a run still going at the deadline is `Inconclusive`.
-/// The answers are merged by [`merge_probes`].
-/// Test: `a_pinned_config_dir_with_two_accounts_is_seen_under_launchd`,
+/// share one `timeout`; a run still going at the deadline, or ending after it,
+/// is `Inconclusive`. A run still going is then given [`KILL_GRACE`] to finish,
+/// which is when the real runner has killed its `gh` (#12964). The answers are
+/// merged by [`merge_probes`].
+/// Test: `a_hung_gh_login_probe_is_killed_at_its_bound`,
+/// `a_run_past_the_deadline_is_unknown_not_none`,
+/// `a_pinned_config_dir_with_two_accounts_is_seen_under_launchd`,
 /// `the_clone_paths_account_dir_is_seen_under_launchd`,
 /// `gh_missing_everywhere_fails_closed_with_its_reason`,
 /// `a_dir_gh_would_migrate_is_never_asked`.
@@ -173,32 +273,58 @@ pub(crate) fn probe_gh_login_with(
     }
 
     let deadline = Instant::now() + timeout;
-    let pending: Vec<(Option<PathBuf>, mpsc::Receiver<GhAuthProbe>)> = asked
+    let pending: Vec<(Option<PathBuf>, mpsc::Receiver<Option<GhAuthProbe>>)> = asked
         .into_iter()
         .map(|dir| {
             let (tx, rx) = mpsc::channel();
             let (run, for_thread) = (Arc::clone(&run), dir.clone());
             std::thread::spawn(move || {
-                let _ = tx.send(classify_auth_status(run(for_thread.as_deref())));
+                let out = run(for_thread.as_deref());
+                // #12964: a run that ended past the deadline is a timeout,
+                // whatever it returned — the runner's own kill lands there.
+                let _ = tx.send((Instant::now() < deadline).then(|| classify_auth_status(out)));
             });
             (dir, rx)
         })
         .collect();
+    let mut late = Vec::new();
     for (dir, rx) in pending {
         let left = deadline.saturating_duration_since(Instant::now());
-        probes.push(rx.recv_timeout(left).unwrap_or_else(|_| {
-            let place = dir.map_or_else(
-                || "the daemon's environment".to_string(),
-                |d| d.display().to_string(),
-            );
-            GhAuthProbe::Inconclusive(format!(
-                "`gh auth status` in {place} did not answer within {timeout:?}"
-            ))
-        }));
+        match rx.recv_timeout(left) {
+            Ok(Some(probe)) => probes.push(probe),
+            Ok(None) => probes.push(timed_out(dir.as_deref(), timeout)),
+            Err(_) => {
+                probes.push(timed_out(dir.as_deref(), timeout));
+                late.push(rx);
+            }
+        }
+    }
+    // #12964: wait, bounded, for each timed-out runner to kill and reap its gh,
+    // so no child of this probe outlives the call.
+    let grace_end = Instant::now() + KILL_GRACE;
+    for rx in late {
+        let _ = rx.recv_timeout(grace_end.saturating_duration_since(Instant::now()));
     }
     let merged = merge_probes(login, probes);
     tracing::debug!(login, ?merged, "#9091: gh login probe");
     merged
+}
+
+/// How long past its deadline [`probe_gh_login_with`] waits for a timed-out
+/// runner to finish killing its `gh` (#12964). The real runner's kill lands a
+/// poll interval after the deadline; the wait only bounds a runner that hangs.
+const KILL_GRACE: Duration = Duration::from_secs(2);
+
+/// The unknown answer for a `gh auth status` run in `dir` that missed the
+/// deadline; `None` is the daemon's own environment.
+fn timed_out(dir: Option<&Path>, timeout: Duration) -> GhAuthProbe {
+    let place = dir.map_or_else(
+        || "the daemon's environment".to_string(),
+        |d| d.display().to_string(),
+    );
+    GhAuthProbe::Inconclusive(format!(
+        "`gh auth status` in {place} did not answer within {timeout:?}"
+    ))
 }
 
 /// Fold several `gh auth status` answers into one for `login`.
@@ -248,13 +374,30 @@ fn merge_probes(login: &str, probes: Vec<GhAuthProbe>) -> GhAuthProbe {
 /// tm's per-account dir under the state root. The daemon's own gh config dir
 /// is not a candidate: the environment run already asks it. Blocking; run it
 /// off the async executor.
-/// Test: none directly (real `gh`); the decisions are
-/// [`probe_gh_login_with`]'s.
+/// Test: `a_hung_gh_login_probe_is_killed_at_its_bound`,
+/// `the_login_probe_reads_an_answering_gh`,
+/// `the_login_probe_reports_a_missing_gh` through
+/// [`probe_gh_login_on_path`]; the decisions are [`probe_gh_login_with`]'s.
 pub(crate) fn probe_gh_login(
     login: &str,
     origin: Option<&str>,
     pinned_config_dir: Option<PathBuf>,
     timeout: Duration,
+) -> GhAuthProbe {
+    probe_gh_login_on_path(login, origin, pinned_config_dir, timeout, None)
+}
+
+/// [`probe_gh_login`] with the `gh` children's `PATH` named (#12964 test seam).
+///
+/// What: [`probe_gh_login`]'s whole body; `gh_path` goes to [`with_gh_path`]
+/// for every run, and `None` is the production call.
+/// Test: `a_hung_gh_login_probe_is_killed_at_its_bound`.
+pub(crate) fn probe_gh_login_on_path(
+    login: &str,
+    origin: Option<&str>,
+    pinned_config_dir: Option<PathBuf>,
+    timeout: Duration,
+    gh_path: Option<&OsStr>,
 ) -> GhAuthProbe {
     let state_root = crate::core::paths::FrameworkPaths::default().root;
     let mut sources = match origin {
@@ -272,7 +415,10 @@ pub(crate) fn probe_gh_login(
     if pinned_config_dir.is_some() {
         sources.static_config_dir = pinned_config_dir;
     }
-    probe_gh_login_with(login, &sources, timeout, Arc::new(run_auth_status))
+    let gh_path = gh_path.map(OsStr::to_os_string);
+    let run: AuthStatusRunner =
+        Arc::new(move |dir: Option<&Path>| run_auth_status(dir, gh_path.as_deref(), timeout));
+    probe_gh_login_with(login, &sources, timeout, run)
 }
 
 #[cfg(test)]

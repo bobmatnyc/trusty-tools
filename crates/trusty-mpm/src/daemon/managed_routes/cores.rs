@@ -23,8 +23,9 @@ use super::front_gate_answer::{
 };
 use super::route_outcome_http::outcome_from_response;
 use super::*;
+use crate::core::task_ref;
 use crate::daemon::rpc::managed::outcome::{CODE_PANE_GONE, CODE_WORKSPACE_GONE, RouteOutcome};
-use crate::session_manager::SessionRecord;
+use crate::session_manager::{SendOrigin, SessionRecord};
 
 /// Parse a managed-session id, or the 400 the HTTP route answers with.
 fn parse_id_neutral(id_str: &str) -> Result<ManagedSessionId, RouteOutcome> {
@@ -230,6 +231,22 @@ pub(crate) async fn send_core(
         Ok(id) => id,
         Err(refusal) => return refusal,
     };
+    // #12897: `relay` (default) is checked under `[pm] task_ref_mode`; an
+    // unknown origin is a 400, never silently a relay or the owner.
+    // A config fault is named in the answer's `warning`.
+    let (origin, fault) = match req.origin.as_deref() {
+        None | Some("relay") => {
+            let (mode, fault) = task_ref::resolve_mode(state.framework_root());
+            (SendOrigin::Relay(mode), fault)
+        }
+        Some("owner") => (SendOrigin::Owner, None),
+        Some(other) => {
+            return RouteOutcome::text(
+                400,
+                format!("unknown send origin {other:?}: expected \"relay\" or \"owner\""),
+            );
+        }
+    };
     let mgr = state.session_manager().await;
     let tmux_name = match mgr.get(&id).await {
         Ok(r) => r.tmux_name,
@@ -237,9 +254,14 @@ pub(crate) async fn send_core(
     };
     // #11796: the same input-box gate as MCP `session_send`; a send that was
     // refused or not delivered is a 409, never `sent: true`.
-    match mgr.send_input_observed(&id, &req.text).await {
-        Ok(submit) => {
-            let body = SendInputResponse::from_submit(submit, tmux_name);
+    match mgr
+        .send_input_observed_outcome(&id, &req.text, origin)
+        .await
+    {
+        Ok(outcome) => {
+            let submit = outcome.state;
+            let mut body = SendInputResponse::from_submit(submit, tmux_name);
+            body.warning = task_ref::relay_warning(fault.as_deref(), outcome.warning.is_some());
             let status = if submit.delivered() { 200 } else { 409 };
             RouteOutcome::json(status, &body)
         }

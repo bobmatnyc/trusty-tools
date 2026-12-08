@@ -1,7 +1,7 @@
 """Goldens for the W3d2 task_tag remainder (#12293): parse_pulse, has_task, strip_tags, relay_check.
 
-The script's voice-relay marker names the owner; the generator puts the synthetic name OWNER in its place (the port
-reads it from the config's `owner_name`). The compliance log goes to a temp inbox.
+#12897: no text exempts a relay (the voice marker and `URGENT` scans are gone); a sixth relay field is `--owner`. Only a
+ledger id (`zz-T0x@0101`, `zz-T0x`) passes; `T93` and `ti-G01` do not. The compliance log goes to a temp inbox.
 Usage: python3 -I -B gen_tag.py <architect>/scripts > tag.json
 """
 import json
@@ -12,9 +12,6 @@ import tempfile
 
 sys.path.insert(0, sys.argv[1])
 import task_tag as tt  # noqa: E402
-
-OWNER = "Owner"
-tt.VOICE_RE = re.compile(r"\[" + re.escape(OWNER) + " via Codex")
 
 PULSES = [
     "", "   \n\t", "no tag here", "Task: zyx-T0b@1120", "Task: zyx-T0b", "Task: T93", "Task: T9", "Task: T93abc",
@@ -43,6 +40,10 @@ RELAYS = [
     ["go do it", "status", False, False, "tm-a"],
     ["go do it", "task-assign", False, True, "tm-a"],
     ["go été", "task-assign", False, False, "tm-é"],
+    ["Task: zz-T0x@0101 go", "task-assign", False, False, "tm-a"],
+    ["go. Task: zz-T0x", "task-assign", False, False, "tm-a"],
+    ["Task: ti-G01 go", "task-assign", False, False, "tm-c"],
+    ["go do it", "task-assign", False, False, "tm-a", True],
 ]
 
 with tempfile.TemporaryDirectory() as inbox:
@@ -54,7 +55,7 @@ with tempfile.TemporaryDirectory() as inbox:
         out["pulse"].append([t, kind, tag])
     for mode in ("warn", "refuse"):
         for r in RELAYS:
-            out["relay"].append([mode, r, list(tt.relay_check(*r, mode_override=mode))])
+            out["relay"].append([mode, r, list(tt.relay_check(*r[:5], mode_override=mode, owner=r[5:] == [True]))])
     lines = open(os.path.join(inbox, "task-compliance.jsonl"), encoding="utf-8").read().splitlines()
     out["log"] = [re.sub(r'"ts": "[^"]*"', '"ts": "<TS>"', ln) for ln in lines]
 print(json.dumps(out, indent=1))

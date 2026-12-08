@@ -1157,13 +1157,23 @@ fn managed_adopt_response_deserializes() {
 fn managed_send_and_answer_round_trip() {
     let v = serde_json::to_value(ManagedSendInputRequest {
         text: "hello".to_string(),
+        origin: crate::client::SendAs::Relay,
     })
     .unwrap();
     assert_eq!(v["text"], "hello");
+    // #12897: the origin goes on the wire in lowercase.
+    assert_eq!(v["origin"], "relay");
+    let owner = serde_json::to_value(ManagedSendInputRequest {
+        text: "hello".to_string(),
+        origin: crate::client::SendAs::Owner,
+    })
+    .unwrap();
+    assert_eq!(owner["origin"], "owner");
     let sent: ManagedSendInputResponse =
         serde_json::from_value(serde_json::json!({"sent": true, "tmux_name": "tmpm-x"})).unwrap();
     assert!(sent.sent);
     assert_eq!(sent.tmux_name, "tmpm-x");
+    assert_eq!(sent.warning, None);
 
     let v = serde_json::to_value(ManagedAnswerRequest {
         answer: "yes".to_string(),

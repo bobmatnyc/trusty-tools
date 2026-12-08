@@ -202,6 +202,9 @@ pub(crate) mod gh_account_registry;
 pub mod gh_identity;
 // #9091: asks gh about a login in the daemon's env and in tm's account dirs.
 pub(crate) mod gh_login_probe;
+// #12964: the one copy of the stub `gh` the hang tests run as a real child.
+#[cfg(all(test, unix))]
+pub(crate) mod gh_stub_tests;
 // #10037: a proven gh token goes to gh's keyring entry, never `hosts.yml`.
 pub(crate) mod gh_keyring_token;
 // #9750: the launch-time keyring login check for a pinned project (D6e).
@@ -506,6 +509,8 @@ pub mod turn_task_stamp;
 // #12897: per-turn records (session, turn, task, tokens) and their reader.
 pub mod turn_ledger;
 pub mod turn_ledger_read;
+// #12897: the task-id check on relays and PM dispatches, and its setting.
+pub mod task_ref;
 // #9389: the human-prompt predicate and the `tm hook --capture-prompt` drawer.
 pub mod prompt_capture;
 pub mod prompt_capture_transcript;
