@@ -561,7 +561,11 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          link a file under the OKG's `sources/` as the result: those are read-only ingested copies.\n\
          Name as a source only a document, file or URL a tool returned in this turn. A fact the \
          user stated or corrected in this conversation is credited to that message, never to a \
-         document.\n{skills}",
+         document.\n{no_tool}{skills}",
+        // #12981: say plainly when a request needs a tool the assistant lacks.
+        no_tool = "When the user asks for something that needs a dedicated tool you do not \
+         have (for example live train times), say plainly 'I have no tool for that' before \
+         offering alternatives. A web search is not a substitute for live data.\n",
         // #12981: the instructions of this home's own skills; empty when none.
         skills = crate::ask::skills::skills_prompt(home),
         instructions = instructions.trim_end(),
