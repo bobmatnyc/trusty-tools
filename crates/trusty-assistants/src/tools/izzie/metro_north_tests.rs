@@ -136,6 +136,113 @@ fn build_schedule_requires_downstream_destination() {
     assert_eq!(out["to"], "Stamford");
 }
 
+/// A stop as the live MNR feed sends it (#12981): no `stop_sequence`, no
+/// schedule relationship, arrival equal to departure.
+fn unsequenced(id: &str, at: i64) -> StopTimeUpdate {
+    StopTimeUpdate {
+        stop_id: Some(id.to_string()),
+        arrival: Some(at),
+        departure: Some(at),
+        ..StopTimeUpdate::default()
+    }
+}
+
+/// One outbound trip (Grand Central then Stamford) and one inbound trip
+/// (Stamford then Grand Central), every stop without `stop_sequence`. Both
+/// Grand Central times and both Stamford times lie after `now`.
+fn both_directions(now: i64) -> Feed {
+    Feed {
+        trip_updates: vec![
+            trip(
+                "outbound",
+                "3",
+                vec![unsequenced("1", now + 600), unsequenced("124", now + 3600)],
+            ),
+            trip(
+                "inbound",
+                "3",
+                vec![unsequenced("124", now + 300), unsequenced("1", now + 3300)],
+            ),
+        ],
+        alerts: vec![],
+    }
+}
+
+/// The trip ids of `out`, asserting no departure arrives before it departs.
+fn trip_ids_arriving_after_departure(out: &Value) -> Vec<String> {
+    let deps = out["departures"].as_array().expect("departures");
+    for d in deps {
+        let (depart, arrive) = (d["depart_epoch"].as_i64(), d["arrive_epoch"].as_i64());
+        assert!(arrive >= depart, "arrives before it departs: {d}");
+    }
+    deps.iter()
+        .map(|d| d["trip_id"].as_str().expect("trip_id").to_string())
+        .collect()
+}
+
+/// #12981: with `stop_sequence` absent, as on the live feed, an inbound trip
+/// is not a Grand Central -> Stamford departure; only the outbound trip is.
+#[test]
+fn an_inbound_trip_is_not_a_grand_central_to_stamford_departure() {
+    let gct = match_station("Grand Central").unwrap(); // "1"
+    let stamford = match_station("Stamford").unwrap(); // "124"
+    let now = 1_000_000_000;
+    let out = build_schedule(&both_directions(now), gct, Some(stamford), None, 10, now);
+    assert_eq!(trip_ids_arriving_after_departure(&out), vec!["outbound"]);
+    assert_eq!(out["departures"][0]["arrive_epoch"], now + 3600);
+}
+
+/// #12981: the mirror ask, Stamford -> Grand Central, returns only the
+/// inbound trip.
+#[test]
+fn an_outbound_trip_is_not_a_stamford_to_grand_central_departure() {
+    let gct = match_station("Grand Central").unwrap(); // "1"
+    let stamford = match_station("Stamford").unwrap(); // "124"
+    let now = 1_000_000_000;
+    let out = build_schedule(&both_directions(now), stamford, Some(gct), None, 10, now);
+    assert_eq!(trip_ids_arriving_after_departure(&out), vec!["inbound"]);
+    assert_eq!(out["departures"][0]["arrive_epoch"], now + 3300);
+}
+
+/// #12981: when `stop_sequence` is present on one of the two stops and absent
+/// on the other, list position decides: a destination listed before the
+/// origin is no match, one listed after it is.
+#[test]
+fn a_destination_listed_before_the_origin_is_no_match_with_one_sequence_absent() {
+    let gct = match_station("Grand Central").unwrap(); // "1"
+    let stamford = match_station("Stamford").unwrap(); // "124"
+    let now = 1_000_000_000;
+    let sequenced = |id: &str, seq: u32, at: i64| StopTimeUpdate {
+        stop_sequence: Some(seq),
+        ..unsequenced(id, at)
+    };
+    let feed = Feed {
+        trip_updates: vec![
+            // Origin sequenced, destination not, destination listed after.
+            trip(
+                "forward",
+                "3",
+                vec![sequenced("1", 1, now + 600), unsequenced("124", now + 3600)],
+            ),
+            // Origin sequenced, destination not, destination listed before.
+            trip(
+                "back-origin-sequenced",
+                "3",
+                vec![unsequenced("124", now + 200), sequenced("1", 9, now + 3200)],
+            ),
+            // Destination sequenced, origin not, destination listed before.
+            trip(
+                "back-destination-sequenced",
+                "3",
+                vec![sequenced("124", 2, now + 300), unsequenced("1", now + 3300)],
+            ),
+        ],
+        alerts: vec![],
+    };
+    let out = build_schedule(&feed, gct, Some(stamford), None, 10, now);
+    assert_eq!(trip_ids_arriving_after_departure(&out), vec!["forward"]);
+}
+
 #[test]
 fn build_alerts_filters_by_line() {
     let feed = Feed {
