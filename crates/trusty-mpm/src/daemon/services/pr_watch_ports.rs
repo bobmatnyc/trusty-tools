@@ -233,7 +233,9 @@ impl Waker for PaneWaker {
 /// error; two or more refuse and name every candidate, so the wake never
 /// picks a pane by list order.
 /// Test: `a_pr_watch_wake_skips_a_deleted_record_and_delivers_to_the_live_pane`,
-/// `a_pr_watch_wake_to_two_live_records_of_one_name_refuses_and_names_both`.
+/// `a_pr_watch_wake_to_two_live_records_of_one_name_refuses_and_names_both`,
+/// `a_pr_watch_wake_to_a_live_session_with_a_stale_pane_delivers_on_the_first_tick`,
+/// `a_pr_watch_wake_to_a_stopped_and_an_active_record_of_one_name_refuses`.
 fn wake_target(records: Vec<SessionRecord>, owner: &str) -> anyhow::Result<ManagedSessionId> {
     // #12050: a tombstone shares the name but is never the wake's target.
     let live: Vec<SessionRecord> = records

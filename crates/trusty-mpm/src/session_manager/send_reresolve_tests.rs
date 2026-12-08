@@ -494,3 +494,78 @@ async fn a_pr_watch_wake_to_two_live_records_of_one_name_refuses_and_names_both(
     assert!(!why.contains(&ids[0].to_string()), "tombstone named: {why}");
     assert!(tmux.sends().is_empty(), "typed into {:?}", tmux.sends());
 }
+
+/// #12050 criterion 1: the live record names gone `%17` while its tmux
+/// session runs the agent in `%44`, beside a deleted tombstone of the same
+/// name. The first wake re-resolves `%44`, types there, and re-binds the
+/// record; fresh managers vary the store's list order.
+///
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_pr_watch_wake_to_a_live_session_with_a_stale_pane_delivers_on_the_first_tick() {
+    use crate::daemon::services::pr_watch_loop::Waker as _;
+    use crate::daemon::services::pr_watch_ports::PaneWaker;
+    // #12050: the wake path, not only `send_input`, must reach the live pane.
+    for attempt in 0..16 {
+        let tmux = Arc::new(ReresolveTmux::new(
+            &["tm-trusty-tools"],
+            &[("%44", "tm-trusty-tools", "/tmp")],
+        ));
+        let (_dir, mgr, ids) =
+            tombstone_and(Arc::clone(&tmux), &[("%17", ManagedSessionState::Active)]).await;
+        let waker = PaneWaker {
+            state: Arc::new(crate::daemon::state::DaemonState::with_session_manager(
+                Arc::clone(&mgr),
+            )),
+        };
+
+        let woke = waker.wake("tm-trusty-tools", "ci green").await;
+
+        assert!(woke.is_ok(), "attempt {attempt}: wake refused: {woke:?}");
+        assert_eq!(
+            tmux.sends(),
+            vec!["tm-trusty-tools %44 ci green".to_string()],
+            "attempt {attempt}"
+        );
+        let record = mgr.get(&ids[1]).await.expect("live record");
+        assert_eq!(record.pane_id.as_deref(), Some("%44"), "attempt {attempt}");
+        assert_eq!(
+            record.state,
+            ManagedSessionState::Active,
+            "attempt {attempt}"
+        );
+    }
+}
+
+/// #12050: a stopped and an active record share the name; the wake cannot
+/// tell which owns the PR, so it refuses and types nothing (fail closed).
+///
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_pr_watch_wake_to_a_stopped_and_an_active_record_of_one_name_refuses() {
+    use crate::daemon::services::pr_watch_loop::Waker as _;
+    use crate::daemon::services::pr_watch_ports::PaneWaker;
+    let tmux = Arc::new(ReresolveTmux::new(
+        &["tm-trusty-tools"],
+        &[("%18", "tm-trusty-tools", "/tmp")],
+    ));
+    let (_dir, mgr, _ids) = tombstone_and(
+        Arc::clone(&tmux),
+        &[
+            ("%18", ManagedSessionState::Stopped),
+            ("%18", ManagedSessionState::Active),
+        ],
+    )
+    .await;
+    let waker = PaneWaker {
+        state: Arc::new(crate::daemon::state::DaemonState::with_session_manager(mgr)),
+    };
+
+    let woke = waker.wake("tm-trusty-tools", "ci green").await;
+
+    assert!(
+        woke.is_err(),
+        "a stopped + active pair must refuse: {woke:?}"
+    );
+    assert!(tmux.sends().is_empty(), "typed into {:?}", tmux.sends());
+}
