@@ -314,7 +314,7 @@ mod tests {
         core.lock().orphans.push(orphan("gen", 5));
         let route = Route {
             profile: "p".into(),
-            email: "a@example.test".into(),
+            email: "a@example.com".into(),
             workflow: None,
             url: None,
             account: None,
