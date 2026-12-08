@@ -4,10 +4,12 @@
 //! when Touch ID is unavailable, on the Mac that runs tm. A caller with no
 //! one at that screen (SSH, no GUI session, Linux) must get `Unavailable` and
 //! grant nothing, never a silent allow.
-//! What: [`Authenticator`] is the seam `tm presence local` and `tm fleet bind`
-//! call; tests pass a fake. [`LocalAuthenticator`] refuses a headless caller
-//! ([`headless_reason`]) and otherwise asks `LAContext` to evaluate
-//! `LAPolicyDeviceOwnerAuthentication`, waiting at most [`PROMPT_TIMEOUT`].
+//! What: [`Authenticator`](crate::presence_local::Authenticator) is the seam
+//! `tm presence local` and `tm fleet bind` call; tests pass a fake.
+//! [`LocalAuthenticator`](crate::presence_local::LocalAuthenticator) refuses a
+//! headless caller ([`headless_reason`](crate::presence_local::headless_reason))
+//! and otherwise asks `LAContext` to evaluate `LAPolicyDeviceOwnerAuthentication`,
+//! waiting at most [`PROMPT_TIMEOUT`](crate::presence_local::PROMPT_TIMEOUT).
 //! Test: `presence_local_tests.rs` (`an_ssh_caller_is_headless`); the
 //! ignored `local_authentication_class_answers_both_selectors` touches the OS
 //! without showing a prompt.
