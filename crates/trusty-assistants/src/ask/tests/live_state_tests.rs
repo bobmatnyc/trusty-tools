@@ -17,7 +17,10 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::{Scripted, instance, text, tool_call, tool_names};
-use crate::ask::{AskEngine, SharedMcp, TurnLog, TurnRecord, build_registry};
+use crate::ask::{
+    AskEngine, AskError, AskOrigin, Origin, SharedMcp, ThreadRef, TurnLog, TurnRecord,
+    build_registry,
+};
 use crate::assistants::AssistantHome;
 
 /// The four prior turns replayed before the live-state question.
@@ -439,6 +442,124 @@ async fn recap_and_draft_questions_read_no_task_connector() {
                 .unwrap_or_default()
                 .contains(FIXTURE_ID)),
             "{question:?}: no task read in the request"
+        );
+    }
+}
+
+/// Advice and planning questions about tasks (#13031). The first is the
+/// issue's example; the rest held every row of the #12850 rule.
+const ADVICE_QUESTIONS: &[&str] = &[
+    "How should I prioritise my tasks?",
+    "What is the best way to prioritise my tasks?",
+    "Any tips for organising my open tasks?",
+    "Can you help me plan my tasks for the week?",
+    "What order should I tackle my tasks in?",
+];
+
+/// The model's advice: it names no value the fixture's `list_tasks` returns.
+const ADVICE_REPLY: &str =
+    "Start with whatever has a deadline this week, then group the quick ones together.";
+
+/// `engine` running its asks as an event-origin turn in an event thread, as
+/// the daemon runs one (#12453 M24).
+fn as_event(engine: AskEngine) -> AskEngine {
+    engine
+        .with_thread(Some(ThreadRef {
+            origin: Origin::Event,
+            key: "gmail-m0013".into(),
+        }))
+        .with_origin(Some(AskOrigin::Event))
+}
+
+/// Assert one advice ask returned the model's answer byte for byte, read no
+/// task connector and made one model request that holds no task read.
+fn assert_advice_kept(
+    question: &str,
+    answer: Result<String, AskError>,
+    calls: &Path,
+    llm: &Scripted,
+) {
+    assert_eq!(
+        answer.expect("the ask answers"),
+        ADVICE_REPLY,
+        "{question:?}: the model's answer, not the task list"
+    );
+    assert_eq!(call_count(calls), 0, "{question:?}: no task read");
+    let requests = llm.requests();
+    assert_eq!(requests.len(), 1, "{question:?}: one model request");
+    assert!(
+        requests[0].messages.iter().all(|m| !m
+            .content
+            .as_deref()
+            .unwrap_or_default()
+            .contains(FIXTURE_ID)),
+        "{question:?}: no task read in the request"
+    );
+}
+
+/// REGRESSION (#13031, criterion 1): with the task connector registered and
+/// the seed replayed, an advice or planning question about tasks keeps the
+/// model's answer byte for byte; the task list never replaces it.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_advice_question_about_tasks_keeps_the_models_answer() {
+    for question in ADVICE_QUESTIONS {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = seeded(&tmp);
+        let (toml, calls) = fixture(tmp.path(), false);
+        let llm = Arc::new(Scripted::new(vec![text(ADVICE_REPLY)]));
+        let answer = ready(&home, &llm, &toml).await.ask(question).await;
+        assert_advice_kept(question, answer, &calls, &llm);
+    }
+}
+
+/// REGRESSION (#13031, criterion 3): an event-origin turn in an event thread
+/// keeps the model's answer to an advice question, as an ask-path turn does.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_event_turn_keeps_the_answer_to_an_advice_question() {
+    for question in ADVICE_QUESTIONS {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = seeded(&tmp);
+        let (toml, calls) = fixture(tmp.path(), false);
+        let llm = Arc::new(Scripted::new(vec![text(ADVICE_REPLY)]));
+        let engine = as_event(ready(&home, &llm, &toml).await);
+        let answer = engine.ask(question).await;
+        assert_advice_kept(question, answer, &calls, &llm);
+    }
+}
+
+/// REGRESSION (#13031, criterion 3): an event-origin turn in an event thread
+/// gets the same one engine read for a live-state task question as an
+/// ask-path turn; the first request holds the read as its newest message.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_event_turn_reads_once_for_a_live_task_question() {
+    for question in NATURAL_QUESTIONS {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = seeded(&tmp);
+        let (toml, calls) = fixture(tmp.path(), false);
+        let llm = Arc::new(Scripted::new(vec![text(&from_history())]));
+        let engine = as_event(ready(&home, &llm, &toml).await);
+        let answer = engine.ask(question).await;
+        assert_eq!(
+            call_count(&calls),
+            1,
+            "{question:?}: one engine read: {answer:?}"
+        );
+        let answer = answer.expect("the ask answers");
+        assert!(
+            !answer.contains(INVENTED_ID),
+            "{question:?}: invented id: {answer}"
+        );
+        let requests = llm.requests();
+        assert_eq!(requests.len(), 1, "{question:?}: one model request");
+        let last = requests[0].messages.last().expect("a message");
+        assert_eq!(last.role, "tool", "{question:?}: the read is the newest");
+        let read = last.content.clone().unwrap_or_default();
+        assert!(
+            read.contains(FIXTURE_ID),
+            "{question:?}: the first request holds the read: {read}"
         );
     }
 }
