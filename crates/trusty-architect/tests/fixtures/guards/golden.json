@@ -703,17 +703,17 @@
    "name": "policy-conflicts-and-imports",
    "files": {
     "proj/.trusty-mpm/datg/state.json": "{\"v\": 1, \"code\": \"xx\", \"next\": {}, \"goals\": [{\"id\": \"xx-G01\", \"status\": \"active\", \"rank\": 1, \"title\": \"goal xx-G01\"}, {\"id\": \"xx-G02\", \"status\": \"active\", \"rank\": 2, \"title\": \"goal xx-G02\"}], \"items\": [{\"id\": \"xx-D01\", \"kind\": \"D\", \"status\": \"answered\", \"source\": {\"by\": \"owner\", \"cite\": \"dashboard D7\", \"quote\": \"keep 2 helpers and 3 reviewers\"}}], \"tasks\": [], \"session\": {\"written_epoch\": 1779999940}}",
-    "proj/CLAUDE.md": "# Project rules\nRun 4 helpers at once.\nRun 2 helpers at once.\nUse three reviewers and   five   reviewers.\nAt 10:30 helpers meet; v2 helpers; 50% helpers; 3.5 helpers; two more agents; 3 more helpers.\nＲun 1 helper.\n```\n@{tmp}/proj/fenced.md\n6 helpers in a fence still count\n```\nSee `@code-span.md` and @sub/a.md, also @./local.md. and @~/home.md\nThen @{tmp}/outside.md and @missing.md and @sub\n",
+    "proj/CLAUDE.md": "# Project rules\nRun 4 helpers at once.\nRun 2 helpers at once.\nUse three reviewers and   five   reviewers.\nAt 10:30 helpers meet; v2 helpers; 50% helpers; 3.5 helpers; two more agents; 3 more helpers.\nＲun 1 helper.\n```\n@{tmp}/proj/fenced.md\n6 helpers in a fence still count\n```\nSee `@code-span.md` and @sub/a.md, also @./local.md. and @~/Home.md\nThen @{tmp}/outside.md and @missing.md and @sub\n",
     "proj/sub/a.md": "@b.md\n1 helper\n",
     "proj/sub/b.md": "@c.md\n",
     "proj/sub/c.md": "@../d.md\n",
-    "proj/d.md": "@e.md\n@CLAUDE.md\n",
-    "proj/e.md": "Five hops: 7 helpers.\n@f.md\n",
+    "proj/d.md": "@e.md\n @CLAUDE.md\n",
+    "proj/e.md": "Five hops: 7 helpers.\n @f.md\n",
     "proj/f.md": "Six hops: 9 helpers.\n",
     "proj/local.md": "8 reviewers here\n",
     "proj/code-span.md": "11 helpers\n",
     "proj/fenced.md": "12 helpers\n",
-    "home/home.md": "Home: 0 helpers\n",
+    "home/Home.md": "Home: 0 helpers\n",
     "outside.md": "Outside: 6 reviewers\n",
     "proj/.claude/CLAUDE.md": "Twelve Helpers listed\n",
     "proj/CLAUDE.local.md": "local: 2 reviewer\n"
@@ -739,7 +739,7 @@
      "  FLAG policy conflict: CLAUDE.local.md:1 says \"local: 2 reviewer\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
      "  FLAG policy conflict: sub/a.md:2 says \"1 helper\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
      "  FLAG policy conflict: local.md:1 says \"8 reviewers here\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
-     "  FLAG policy conflict: {tmp}/home/home.md:1 says \"Home: 0 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file."
+     "  FLAG policy conflict: {tmp}/home/Home.md:1 says \"Home: 0 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file."
     ]
    },
    "supersession_flags": {
@@ -756,7 +756,7 @@
     "  FLAG policy conflict: CLAUDE.local.md:1 says \"local: 2 reviewer\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
     "  FLAG policy conflict: sub/a.md:2 says \"1 helper\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
     "  FLAG policy conflict: local.md:1 says \"8 reviewers here\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file.",
-    "  FLAG policy conflict: {tmp}/home/home.md:1 says \"Home: 0 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file."
+    "  FLAG policy conflict: {tmp}/home/Home.md:1 says \"Home: 0 helpers\"; owner ruling xx-D01 says \"keep 2 helpers and 3 reviewers\" (owner turn: dashboard D7). The ruling holds; raise a D for the owner before following the file."
    ],
    "card_check": {
     "ok": "DATG: dispatch names no work card. Add 'Task: xx-Txx', an open task under xx-G01; add one with `datg.py add T --goal xx-G01 --title ...`."

@@ -160,13 +160,16 @@ POLICY = ("# Project rules\n"
           "At 10:30 helpers meet; v2 helpers; 50% helpers; 3.5 helpers; two more agents; 3 more helpers.\n"
           "Ｒun 1 helper.\n"
           "```\n@{tmp}/proj/fenced.md\n6 helpers in a fence still count\n```\n"
-          "See `@code-span.md` and @sub/a.md, also @./local.md. and @~/home.md\n"
+          "See `@code-span.md` and @sub/a.md, also @./local.md. and @~/Home.md\n"
           "Then @{tmp}/outside.md and @missing.md and @sub\n")
+# #12298: the space before `@CLAUDE.md` (d.md) and `@f.md` (e.md), and the capital H in `Home.md`, keep the
+# recorded JSON text clear of the public-leaks EMAIL and OPERATOR_PATH patterns (an escaped newline before
+# `@`, a lowercase file name under the `home` directory); the import branches they exercise are unchanged.
 CHAIN = {"proj/sub/a.md": "@b.md\n1 helper\n", "proj/sub/b.md": "@c.md\n",
-         "proj/sub/c.md": "@../d.md\n", "proj/d.md": "@e.md\n@CLAUDE.md\n",
-         "proj/e.md": "Five hops: 7 helpers.\n@f.md\n", "proj/f.md": "Six hops: 9 helpers.\n",
+         "proj/sub/c.md": "@../d.md\n", "proj/d.md": "@e.md\n @CLAUDE.md\n",
+         "proj/e.md": "Five hops: 7 helpers.\n @f.md\n", "proj/f.md": "Six hops: 9 helpers.\n",
          "proj/local.md": "8 reviewers here\n", "proj/code-span.md": "11 helpers\n",
-         "proj/fenced.md": "12 helpers\n", "home/home.md": "Home: 0 helpers\n",
+         "proj/fenced.md": "12 helpers\n", "home/Home.md": "Home: 0 helpers\n",
          "outside.md": "Outside: 6 reviewers\n", "proj/.claude/CLAUDE.md": "Twelve Helpers listed\n",
          "proj/CLAUDE.local.md": "local: 2 reviewer\n"}
 CLOSED_EVIDENCE = [
