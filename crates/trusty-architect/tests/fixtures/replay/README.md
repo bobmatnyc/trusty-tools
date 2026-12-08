@@ -867,6 +867,11 @@ recorded on 2026-11-28 with `--clock 1795784400` and replayed in
 `tests/replay_dashboard_db.rs` against `examples/replay_port.rs
 dashboard-db`, which runs the port's command line (`dashboard::pydb::run`).
 Every store, queue, ledger and config is synthetic (sample names only).
+`footer-reminders.json` and `footer-reminders-json.json` were re-recorded
+from the freeze `2b2096bf06` scripts (#12294): `il_remind.footer_line` now
+cuts a note with `msg_limits.short` at 120 characters, so the 82-character
+sample note shows whole; only `stdout` changed. Recorded the same way as
+below, with `P/scripts` taken from the `2b2096bf06` scripts directory.
 
 `dashboard-db/driver.py` is copied beside `dashboard-db.py` and the modules
 it imports as `ddb_driver.py`. It points the script's checkout at the
