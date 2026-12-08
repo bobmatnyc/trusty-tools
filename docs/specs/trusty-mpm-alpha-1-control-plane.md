@@ -580,7 +580,8 @@ enum SessionEvent {
     Started                { session_id, backend, ts },
     Output                 { session_id, raw: Bytes, structured: Option<StreamJsonEvent>, ts },
     ActivityParsed         { session_id, kind: ActivityKind, summary: String, ts },
-    PendingDecision        { session_id, prompt: String, proposed_default: Option<String>, ts },
+    PendingDecision        { session_id, prompt: String, proposed_default: Option<String>, ts,
+                             pane_tail: Option<DecisionPaneTail> },  // #11065
     Restarted              { session_id, attempt: u8, context_lost: bool, ts },
     // context_lost is always true in alpha-1 (no history replay; see §13.3)
     ObserverLagged         { session_id, dropped: u64 },
@@ -676,7 +677,10 @@ session is awaiting a decision from the operator, the actor:
 2. Sets `SessionMetadata.proposed_default = Some(answer)` if the parse layer can
    extract a suggested answer (e.g. the `[Y/n]` default from a tool-use confirmation
    prompt).
-3. Emits `SessionEvent::PendingDecision`.
+3. Emits `SessionEvent::PendingDecision` once the pane has been quiet for 5 s
+   (#11065). Each new pane while the decision is pending restarts the quiet
+   period; a pane that clears the decision cancels the post. The event carries
+   `pane_tail`, the last 40 pane lines masked by the Architect pane masker.
 
 These fields are surfaced in `tm list` output (§4.5) and in the TUI (DOC-16) for both
 automated and human resolution.

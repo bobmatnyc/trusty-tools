@@ -1,0 +1,2 @@
+Changed
+- A session actor now posts `SessionEvent::PendingDecision` once, after 5 s with no new pane lines, instead of once per pane update while a decision prompt is on screen. The event carries `pane_tail`: the last 40 pane lines, masked by the Architect pane masker. A decision that leaves the pane inside the quiet period posts nothing. Older JSON without `pane_tail` still reads, and a missing tail adds no key to the wire (#11065).

@@ -32,6 +32,7 @@ use crate::control::classifier::ActivityClassifier;
 use crate::control::config::DEFAULT_AUTH_TIMEOUT_SECS;
 use crate::control::event::{ActivityKind, BackendKind, SessionEvent, StopReason};
 use crate::control::id::ControlSessionId;
+use crate::control::pane_push::PanePush;
 use crate::control::state::{SessionMetadata, SessionState};
 
 /// Broadcast channel capacity per session (§7.1 / §6.1 of SPEC-SESSCTL-01).
@@ -272,11 +273,14 @@ pub fn spawn_actor<B: SessionBackend>(
 /// transitions `SessionState`, and exits when the state machine reaches a
 /// terminal state.
 /// WI-3: after forwarding each `Output` event, runs the §8.2 regex/NLP parse
-/// layer and emits `ActivityParsed` / `PendingDecision` if a match is found,
-/// updating `SessionMetadata` accordingly. Critical-observer lag is detected
+/// layer and emits `ActivityParsed` if a match is found, updating
+/// `SessionMetadata` accordingly. Critical-observer lag is detected
 /// via `try_send` on the per-observer bounded mpsc (§6.1).
+/// #11065: `PendingDecision` is posted by the debounced [`PanePush`], once
+/// per quiet period, with the masked pane tail.
 /// Test: `actor_command_stop_terminates`, `actor_broadcasts_started_event`,
-/// `actor_activity_parsed_on_output`, `critical_observer_lag`.
+/// `actor_activity_parsed_on_output`, `critical_observer_lag`,
+/// `a_burst_of_pane_updates_posts_one_masked_decision_11065`.
 pub(crate) async fn run_actor<B: SessionBackend>(
     session_id: ControlSessionId,
     mut backend: B,
@@ -315,6 +319,8 @@ pub(crate) async fn run_actor<B: SessionBackend>(
     // reports the true session-lifetime count of undelivered events, not
     // just the count from the batch that finally tripped the lag.
     let mut critical_total_dropped: u64 = 0;
+    // #11065: the debounced PendingDecision push; dropped with the loop.
+    let mut pane_push = PanePush::default();
 
     loop {
         // §4.4 auth-timer maintenance (#1649): arm the deadline on first entry
@@ -348,8 +354,22 @@ pub(crate) async fn run_actor<B: SessionBackend>(
                 None => std::future::pending::<()>().await,
             }
         };
+        let push_deadline = pane_push.deadline();
+        let push_timer = async {
+            match push_deadline {
+                Some(deadline) => tokio::time::sleep_until(deadline).await,
+                None => std::future::pending::<()>().await,
+            }
+        };
 
         tokio::select! {
+            // #11065: the quiet period passed with no new pane lines.
+            () = push_timer, if push_deadline.is_some() => {
+                if let Some(event) = pane_push.fire(&session_id, Utc::now()) {
+                    let _ = event_tx.send(event);
+                }
+            }
+
             // §4.4 auth-timeout fired (#1649): the session sat in `AwaitingAuth`
             // past `auth_timeout` without authenticating. Transition to terminal
             // `AuthFailed`, emit the event, and stop the backend. The `if`
@@ -647,15 +667,6 @@ pub(crate) async fn run_actor<B: SessionBackend>(
                                 summary: parsed.summary.clone(),
                                 ts: now,
                             });
-
-                            if let Some(ref prompt) = parsed.pending_decision {
-                                let _ = event_tx.send(SessionEvent::PendingDecision {
-                                    session_id: session_id.clone(),
-                                    prompt: prompt.clone(),
-                                    proposed_default: parsed.proposed_default.clone(),
-                                    ts: now,
-                                });
-                            }
                         } else if raw_text.len() >= CLASSIFIER_MIN_OUTPUT_LEN
                             && let Some(classifier) = actor_config.classifier.as_ref()
                         {
@@ -676,6 +687,11 @@ pub(crate) async fn run_actor<B: SessionBackend>(
                                 &metadata,
                             )
                             .await;
+                        }
+                        // #11065: a new pane re-arms (decision pending) or
+                        // disarms (cleared) the debounced push.
+                        if !raw_text.is_empty() {
+                            pane_push.on_output(&metadata, &raw_text).await;
                         }
                     }
                 }
