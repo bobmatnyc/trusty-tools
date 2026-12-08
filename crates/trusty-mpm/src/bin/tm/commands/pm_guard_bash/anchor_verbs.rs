@@ -454,7 +454,7 @@ fn copy_writes(verb: Verb, args: &[String]) -> Vec<AnchorWrite> {
         dest_too: parsed.no_target
             || (verb == Verb::Cp && sources.iter().any(|s| copies_contents(s))),
         dest,
-        parents: parsed.parents,
+        parents: parsed.parents, // #13016: carry `--parents` so a source reading keeps its path
     });
     out
 }

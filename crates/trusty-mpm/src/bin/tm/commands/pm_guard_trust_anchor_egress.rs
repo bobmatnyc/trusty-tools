@@ -279,7 +279,7 @@ pub(super) fn project_settings_verdict(
                 dest,
                 names,
                 dest_too,
-                ..
+                .. // #13016: `parents` is unused here; names arrive pre-read
             } => {
                 targets.push((dest.clone(), true));
                 let dir = dest.trim_end_matches('/');
