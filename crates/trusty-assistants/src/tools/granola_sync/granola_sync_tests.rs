@@ -387,7 +387,11 @@ fn a_log_with_no_attempt_degrades() {
     assert_cannot_verify(&report, "sync_log", "no attempt");
     assert!(report.last_attempt.is_none());
 
-    for name in ["sync_20260108.log", "sync_20260109.log", "sync_20260110.log"] {
+    for name in [
+        "sync_20260108.log",
+        "sync_20260109.log",
+        "sync_20260110.log",
+    ] {
         std::fs::remove_file(logs.join(name)).expect("remove");
     }
     assert_cannot_verify(&fixture.report(), "log_dir", "no daily log");
