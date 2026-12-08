@@ -135,6 +135,8 @@ pub mod workspace_edit;
 pub mod write_grants;
 // #12832: the title read and the writing answer check.
 pub mod writing;
+// #12832 crit 10: the article and the teaser both saved in this thread.
+mod writing_flow;
 // #12453: read-only live web search, key by reference.
 pub mod web_search;
 // #12453: the web search provider over trusty-websearch (keyless, plus Brave).
@@ -512,6 +514,9 @@ impl AskEngine {
         // #12832: each saved file is named in the reply the log records.
         // #12841: the final answer: no unbacked claim, no source file as artifact.
         let answer = turn_settle::settle_saves(&answer, &self.home, &turn.calls);
+        // #12832 crit 10: a handoff without the article and teaser is not done.
+        let session = self.file_session();
+        let answer = writing_flow::settled(&answer, question, &turn.calls, &self.home, &session);
         let answer = self.with_pending_action(answer, pending_turn).await?;
         log.append(&TurnRecord::now(question, &answer).with_thread_key(self.thread_key.clone()))?;
         Ok((answer, save_markdown::saved_names(&turn.calls)))

@@ -1,0 +1,2 @@
+Fixed
+- An ask that asks to write or save an article and a teaser is complete only when both are saved in that ask's own thread store. A turn that ends with a handoff, with one of the two files, or with a file saved outside the thread now gets the note "The writing flow is not complete: the teaser was not saved in this thread." (naming whatever is missing) in the reply and in the thread file. Before, such a turn read as a finished writing flow (#12832 criterion 10).
