@@ -187,6 +187,10 @@ path = "agents/trusty-agents/agents/izzie/persona.md"
 version = "1.0.0"
 
 [[member]]
+path = "agents/trusty-agents/agents/izzie/skills/metro-north/instructions.md"
+version = "0.1.0"
+
+[[member]]
 path = "agents/trusty-agents/agents/writing-assistant/persona.md"
 version = "1.0.0"
 
