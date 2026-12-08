@@ -66,6 +66,8 @@ const snap = () => {
     failures: thread().querySelectorAll(".failure, .ev.fail").length };
 };
 const ready = () => until("the page to load", () => $("send") && !$("send").disabled && thread());
+// #12984: a reload is done once openLatest has drawn the thread's turn, not after a fixed wait.
+const shown = () => until("the turn to show", () => thread() && replies().length >= 1);
 async function reload(wait = ready) {
   const f = document.getElementById("f");
   await new Promise((r) => { f.addEventListener("load", r, { once: true }); W().location.reload(); });
@@ -95,7 +97,7 @@ addEventListener("load", () => finish(async () => {
   const t = await (await fetch("/api/threads?assistant=uat")).json();
   const item = await (await fetch("/api/assistants/uat/threads/" + t.threads[0].id)).json();
   out.saved = item.turns.map((x) => x.state);
-  await reload(); await sleep(300);
+  await reload(shown);
   out.reloaded = snap();
 }));
 </script></body></html>"""
@@ -111,7 +113,7 @@ addEventListener("load", () => finish(async () => {
   out.stopped_ev = replies()[0].textContent;
   const t = await (await fetch("/api/threads?assistant=mock-a")).json();
   out.saved = (await (await fetch("/api/assistants/mock-a/threads/" + t.threads[0].id)).json()).turns;
-  await reload(); await sleep(300);
+  await reload(shown);
   out.reloaded = snap();
   out.reloaded_ev = replies()[0].textContent;
 }));

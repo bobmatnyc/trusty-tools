@@ -24,7 +24,6 @@ from test_layout import chrome  # noqa: E402
 from test_stop_browser import ANSWER, PROBE_HEAD, run_probe  # noqa: E402
 
 LIVE_RELOAD = PROBE_HEAD + r"""
-const shown = () => until("the turn to show", () => thread() && replies().length >= 1);
 addEventListener("load", () => finish(async () => {
   await ready();
   await sendText("wait for the held answer");
