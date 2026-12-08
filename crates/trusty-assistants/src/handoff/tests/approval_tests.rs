@@ -1,7 +1,8 @@
 //! Approval-gated handoffs against fakes at the client boundary (#12453).
 
 use super::super::approvals::{
-    ApprovalError, Approvals, ApproveStep, Decision, approve, approve_step, propose, task_hash,
+    ApprovalError, Approvals, ApproveStep, Decision, approve, approve_step, propose,
+    replayed_notice, task_hash,
 };
 use super::super::{Clients, HandoffReport, Ledger, Target, TmSessionUse};
 use super::{FakeArchitect, FakeTc, FakeTm, Seen, TestGate, home};
@@ -315,4 +316,54 @@ async fn a_reused_proposal_key_must_match() {
     assert!(matches!(err, ApprovalError::KeyConflict { .. }), "{err:?}");
     let raw = std::fs::read_to_string(Approvals::path_for(&home)).expect("read");
     assert_eq!(raw.lines().count(), 1);
+}
+
+/// Why: #13006 finding 1 — `ta approve --yes` echoed a replayed key raw, so
+/// a bidirectional override reached the owner's terminal.
+/// Test: itself.
+#[test]
+fn a_replayed_notice_escapes_a_bidi_key() {
+    let line = replayed_notice("k\u{202E}fdp.exe");
+    assert!(!line.contains('\u{202E}'), "{line:?}");
+    assert!(line.contains("k\\u{202e}fdp.exe"), "{line:?}");
+}
+
+/// Why: #13006 finding 2 — the review printed the raw task, so a control
+/// character in it reached the owner's terminal; the stored task stays raw.
+/// Test: itself.
+#[tokio::test]
+async fn the_review_escapes_control_characters_in_the_task() {
+    let (_root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    set_project(&home, Some(project.path()));
+    let (key, task) = ("k\u{202E}x", "fix it\u{1b}[2Kfake\nsecond line");
+    propose(&home, Target::Tm, Some(key), task)
+        .await
+        .expect("propose");
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+    let architect = FakeArchitect::default();
+    let clients = Clients {
+        tm: &tm,
+        tc: &tc,
+        architect: &architect,
+    };
+    let gate = TestGate::granted();
+    let step = approve_step(&home, key, false, clients, &gate.gate())
+        .await
+        .expect("review");
+    let ApproveStep::Review(text) = step else {
+        panic!("dispatched without --yes: {step:?}");
+    };
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+    assert!(
+        text.contains("fix it\\u{1b}[2Kfake\nsecond line"),
+        "{text:?}"
+    );
+    assert!(!text.contains('\u{202E}'), "{text:?}");
+    assert!(text.contains("key: k\\u{202e}x\n"), "{text:?}");
+    let proposals = Approvals::open(&Approvals::path_for(&home))
+        .await
+        .expect("approvals")
+        .proposals();
+    assert_eq!(proposals[key].task, task);
 }

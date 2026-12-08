@@ -222,12 +222,25 @@ pub fn prompt_text(key: &str, request: &str) -> String {
     if more_lines > 0 {
         missing.push(format!("{more_lines} more line{}", plural(more_lines)));
     }
-    let key: String = key.chars().map(visible).collect();
+    let key = shown(key);
     let mut text = format!("approve request `{key}`: {shown}");
     if !missing.is_empty() {
         text.push_str(&format!(" [NOT ALL SHOWN: {}]", missing.join(", ")));
     }
     text
+}
+
+/// `text` as shown to the owner on a terminal: every character
+/// [`needs_escape`] names, and tab, CR and LF, written as an escape.
+///
+/// Why: #13006 — every owner-facing print of a proposal key or task uses the
+/// prompt's escaping, so no print can hide or reorder text on the terminal.
+/// What: display only; callers keep the raw bytes for sealing, dispatch,
+/// storage and comparison.
+/// Test: `super::tests::approval_tests::a_replayed_notice_escapes_a_bidi_key`,
+/// `super::tests::approval_tests::the_review_escapes_control_characters_in_the_task`.
+pub fn shown(text: &str) -> String {
+    text.chars().map(visible).collect()
 }
 
 /// `c` as shown: itself, or an escape when [`needs_escape`] names it.

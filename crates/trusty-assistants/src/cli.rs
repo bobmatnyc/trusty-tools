@@ -371,7 +371,7 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
 /// `verbs_route`.
 async fn run_approve(rest: &[String]) -> Result<()> {
     use crate::handoff::approval_gate::{KeychainKeys, PresenceGate, process_owner};
-    use crate::handoff::approvals::{ApproveStep, approve_step};
+    use crate::handoff::approvals::{ApproveStep, approve_step, replayed_notice};
     use crate::handoff::architect::ARCHITECT_MCP_PROGRAM;
     use crate::handoff::proof::UrandomNonces;
     use crate::handoff::{Clients, StdioArchitect, StdioTm, UdsTc};
@@ -407,7 +407,8 @@ async fn run_approve(rest: &[String]) -> Result<()> {
         ApproveStep::Review(text) => print!("{text}"),
         ApproveStep::Dispatched(report) => {
             if report.replayed {
-                eprintln!("key `{key}` was already sent; nothing new was sent");
+                // #13006: the key is escaped before it reaches the terminal.
+                eprintln!("{}", replayed_notice(key));
             }
             println!("{}", serde_json::to_string(&report)?);
         }

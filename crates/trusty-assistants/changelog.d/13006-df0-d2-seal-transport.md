@@ -26,3 +26,9 @@ Security
   recorded, only after every other check passes, in the owner-only file
   `approval-proof-nonces.v1` in the trusty-agents data directory, shared by
   all assistant instances and kept for 150 seconds.
+- `ta approve` now escapes the proposal key and task wherever it shows them
+  on a terminal, the same way as the approval prompt: the review printed
+  without `--yes` (task escaped line by line) and the `--yes` notice for a key
+  already sent. Control, bidirectional and other invisible characters show
+  as escapes such as `\u{1b}`. The stored, sealed and dispatched text is
+  unchanged.

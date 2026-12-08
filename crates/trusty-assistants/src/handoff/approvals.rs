@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::approval_gate::{GateError, PresenceGate};
+use super::approval_gate::{GateError, PresenceGate, shown};
 use super::architect::{self, ArchitectEnvelope, HandoffOrigin};
 use super::ledger::{JsonlRecord, LockedJsonl, now};
 use super::proof::{ApprovalProof, Binding};
@@ -527,6 +527,17 @@ pub enum ApproveStep {
     Dispatched(HandoffReport),
 }
 
+/// The stderr line `ta approve --yes` prints when `key` was already sent.
+///
+/// Why: #13006 — the key reaches the owner's terminal, so it is escaped.
+/// Test: `super::tests::approval_tests::a_replayed_notice_escapes_a_bidi_key`.
+pub fn replayed_notice(key: &str) -> String {
+    format!(
+        "key `{}` was already sent; nothing new was sent",
+        shown(key)
+    )
+}
+
 /// `ta approve`: review the proposal without `yes`, dispatch it with `yes`.
 ///
 /// Why: #12453 — the owner must see what an assistant proposed before
@@ -534,10 +545,12 @@ pub enum ApproveStep {
 /// What: with `yes`, runs [`approve`] behind `gate` (#13004). Without it,
 /// never calls `gate`; it reads the proposal under
 /// the approvals lock and renders its key, target, project dir, status and
-/// task, with the line to re-run with `--yes`. It calls no client and never
+/// task, with the line to re-run with `--yes`. #13006: the key and each line
+/// of the task are shown through [`shown`]. It calls no client and never
 /// opens the handoff ledger. An unknown key is
 /// [`ApprovalError::UnknownProposal`].
-/// Test: `super::tests::approval_tests::approve_without_yes_shows_the_proposal_and_dispatches_nothing`.
+/// Test: `super::tests::approval_tests::approve_without_yes_shows_the_proposal_and_dispatches_nothing`,
+/// `super::tests::approval_tests::the_review_escapes_control_characters_in_the_task`.
 pub async fn approve_step(
     home: &AssistantHome,
     key: &str,
@@ -564,6 +577,9 @@ pub async fn approve_step(
         Some(envelope) => envelope.message(home.id(), &key, &proposal.task),
         None => proposal.task,
     };
+    // #13006: escape what is shown, line by line; the stored task is unchanged.
+    let task = task.split('\n').map(shown).collect::<Vec<_>>().join("\n");
+    let key = shown(&key);
     Ok(ApproveStep::Review(format!(
         "key: {key}\ntarget: {target}\nproject_dir: {dir}\nstatus: {status}\ntask:\n{task}\n\n\
          Nothing was dispatched. To dispatch it, re-run with --yes: {bin} approve {instance} {key} --yes\n",
