@@ -241,7 +241,7 @@ fn a_join_link_host_is_the_parsed_host_not_the_text() {
     assert_eq!(with(good).as_deref(), Some(good));
     for bad in [
         r"https://evil.example\\.zoom.us/j/1",
-        "https://zoom.us@evil.example/j/1",
+        "https://zoom.us@evil.example.com/j/1",
         "https://zoom%2Eus/j/1",
         "https://meet.google.com%40evil.example/x",
     ] {
