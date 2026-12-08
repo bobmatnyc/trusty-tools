@@ -1,2 +1,0 @@
-Fixed
-- A click that answers `OutcomeUnknown` with a `reason` (for example `timed_out` at `act.bound`) no longer ends its lease, so the next `page_read` or action on that lease can check what the click did instead of answering `StaleLease`. The extension sends such an answer only after it has stopped the action. An `OutcomeUnknown` with no `reason` (a reply that never came) still ends the lease. The click timeout itself is not fixed here ([#12660](https://github.com/bobmatnyc/trusty-tools/issues/12660)).
