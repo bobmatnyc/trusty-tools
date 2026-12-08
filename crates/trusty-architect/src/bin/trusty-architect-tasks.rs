@@ -10,15 +10,17 @@
 //! runs `trusty_architect::tasks::track::cli::run` on the system clock with
 //! this process's environment and stdin. Every verb writes only under
 //! `<checkout>/local/cache/shadow/` until the poller flip; it is wired into
-//! no poller, hook or schedule. `task-progress` starts the checkout's
-//! `scripts/il_dashboard_sync.py` as the script does (#12294 C1b).
-//! Test: `the_binary_refuses_outside_a_checkout`, `cli_writes_only_under_the_shadow_dir`.
+//! no poller, hook or schedule. `task-progress` computes the dashboard sync
+//! it would start, but starts no process for it in the shadow phase
+//! (#12292 item 3).
+//! Test: `the_binary_refuses_outside_a_checkout`, `cli_writes_only_under_the_shadow_dir`,
+//! `the_binary_starts_no_dashboard_sync`.
 
 use std::io::Write;
 use std::process::ExitCode;
 
 use trusty_architect::SystemClock;
-use trusty_architect::tasks::track::cli::{Deps, run, start_sync};
+use trusty_architect::tasks::track::cli::{Deps, run};
 use trusty_architect::writers::find_checkout;
 
 fn main() -> ExitCode {
@@ -30,15 +32,8 @@ fn main() -> ExitCode {
     let checkout = cwd.as_deref().and_then(find_checkout);
     let env = |k: &str| std::env::var(k).ok();
     let mut stdin = std::io::stdin();
-    // #12294: C1b, `task_progress.start_sync`; the interpreter as the poller's (`ARCHITECT_PYTHON`).
-    let python = env("ARCHITECT_PYTHON")
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| "python3".to_owned());
-    let mut sync = |args: &[String]| {
-        if let Some(co) = checkout.as_deref() {
-            start_sync(co, &python, args);
-        }
-    };
+    // #12294: shadow phase — the sync is not started until the poller flip (#12292 item 3)
+    let mut sync = |_args: &[String]| {};
     let mut deps = Deps {
         clock: &SystemClock,
         env: &env,

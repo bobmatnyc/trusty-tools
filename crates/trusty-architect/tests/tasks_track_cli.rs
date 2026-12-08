@@ -294,6 +294,67 @@ fn the_binary_refuses_outside_a_checkout() {
     );
 }
 
+/// Why: no live-writer switch before the poller flip (#12292 item 3): the
+/// binary must not start `il_dashboard_sync` in the shadow phase (#12294).
+/// What: a `python3` stub first on `PATH` (and as `ARCHITECT_PYTHON`) that
+/// would record any start; `task-progress --task` and a full run that moves
+/// tasks, both runs that would sync, exit 0 and the stub never runs within
+/// three seconds.
+/// Test: `the_binary_starts_no_dashboard_sync`.
+#[test]
+fn the_binary_starts_no_dashboard_sync() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    let marker = root.join("sync-started");
+    w(
+        &co.join("scripts/il_dashboard_sync.py"),
+        "raise SystemExit(0)\n",
+    );
+    let stub = root.join("bin/python3");
+    w(
+        &stub,
+        &format!("#!/bin/sh\necho \"$@\" >> '{}'\n", marker.display()),
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let path = format!(
+        "{}:{}",
+        root.join("bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    for args in [
+        &["task-progress", "--task", "aq-T0b"][..],
+        &["task-progress"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_trusty-architect-tasks"))
+            .args(args)
+            .current_dir(&co)
+            .env_clear()
+            .env("PATH", &path)
+            .env("HOME", root.join("home"))
+            .env("ARCHITECT_PYTHON", &stub)
+            .output()
+            .expect("run the binary");
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        assert!(
+            !text(&out.stdout).is_empty(),
+            "{args:?}: a run that would sync"
+        );
+    }
+    for _ in 0..30 {
+        assert!(
+            !marker.exists(),
+            "a sync was started: {:?}",
+            std::fs::read_to_string(&marker)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 /// One assistant message stamped now, so it sits inside every window.
 // #12292: the NUL and sweep regressions.
 fn message(id: &str, model: &str) -> String {

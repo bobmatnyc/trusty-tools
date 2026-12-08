@@ -8,7 +8,9 @@
 //! What: [`run`] parses argv as `main`'s argparse parser does, pulses the
 //! trial ledger (`shadow/il`, re-seeded from the live `state.json` on every
 //! run) through [`progress_run::run`], prints [`progress_run::report`], then
-//! asks [`Deps::sync`] to start `il_dashboard_sync` as `main` does:
+//! hands [`Deps::sync`] the arguments `main` would start `il_dashboard_sync`
+//! with (computed and tested here; the shipped binary's sync is a no-op in
+//! the shadow phase, #12292 item 3):
 //! `--only ID` after a `--task` run (also when the run failed), `--pm-sweep`
 //! after a full run that moved a task; never for `--dry-run`, `--no-sync`, a
 //! skipped run or a failed full run. A failed run prints
@@ -140,27 +142,4 @@ fn pass(
         ProgressRunError::TasksDbUnreadable(_) => Fail::Unreadable(e.to_string()),
         _ => Fail::Other(e.to_string()),
     })
-}
-
-/// Why: `start_sync(args)`: after a pass, the dashboard picks up the moved
-/// figures without waiting for the poller's next sync (#12294 C1b).
-/// What: starts `<python> -I <checkout>/scripts/il_dashboard_sync.py <args>`
-/// detached (its own process group, stdin/stdout/stderr on `/dev/null`) and
-/// does not wait, as the script's `Popen(start_new_session=True)`; a spawn
-/// failure is ignored, as its `except OSError: pass`.
-/// Test: the arguments are pinned by `progress_cli_goldens_replay_through_the_cli`
-/// through [`Deps::sync`]; no test starts a real sync.
-pub fn start_sync(checkout: &Path, python: &str, args: &[String]) {
-    use std::os::unix::process::CommandExt as _;
-    use std::process::{Command, Stdio};
-    let script = checkout.join("scripts").join("il_dashboard_sync.py");
-    let _ = Command::new(python)
-        .arg("-I")
-        .arg(script)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn();
 }

@@ -12,9 +12,9 @@
 //! (#12292 item 3); a `--db` outside it is refused with exit 2. Live files
 //! (the IL log, the inbox, `tasks.db`, the dashboard store, transcripts) are
 //! read only. `task-progress` pulses a trial ledger (`shadow/il`, copied
-//! from the live `state.json` on every run) and starts `il_dashboard_sync`
-//! through [`Deps::sync`] as the script does (#12294 C1b,
-//! `cli_progress`). `track-gh` stops with exit 1 before any write when
+//! from the live `state.json` on every run) and hands [`Deps::sync`] the
+//! arguments the script would start `il_dashboard_sync` with (#12294 C1b,
+//! `cli_progress`); the binary starts no sync in the shadow phase. `track-gh` stops with exit 1 before any write when
 //! the live `tasks.db` cannot be read.
 //! Watched repos, gh config dirs and the checkouts root come from the rig
 //! table and `local/architect.json`, never constants.
@@ -25,7 +25,6 @@
 
 use std::path::{Path, PathBuf};
 
-pub use super::cli_progress::start_sync;
 use super::shadow::ShadowRoot;
 use super::token_ledger::TokenLedger;
 use super::track_gh::{Status, sweep, write_status};
@@ -47,9 +46,9 @@ pub struct Deps<'a> {
     pub exe: Option<PathBuf>,
     /// Standard input (the hook payload).
     pub stdin: &'a mut dyn std::io::Read,
-    /// Starts `il_dashboard_sync` with these arguments after a
-    /// `task-progress` pass ([`start_sync`] in the binary, a recorder in tests).
-    // #12294: C1b, `task_progress.start_sync`.
+    /// Receives the arguments `task-progress` would start `il_dashboard_sync`
+    /// with (a no-op in the binary until the poller flip, a recorder in tests).
+    // #12294: shadow phase — the sync is not started until the poller flip (#12292 item 3).
     pub sync: &'a mut dyn FnMut(&[String]),
 }
 

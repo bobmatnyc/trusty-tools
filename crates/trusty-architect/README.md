@@ -679,10 +679,11 @@ Until the poller flip every verb writes only under
 `<checkout>/local/cache/shadow/`: the trial `tasks.db`, `task-progress.json`,
 `task-tokens-state.json`, `track-gh.json` and the trial IL ledger `il/`
 (seeded once from the live `state.json`). A `--db` naming any other file is
-refused with exit 2. Live files are read only. `task-progress` starts the
-checkout's `scripts/il_dashboard_sync.py` as the script does: `--only TASK`
-after a `--task` run, `--pm-sweep` after a full run that moved a task, nothing
-with `--dry-run` or `--no-sync`. Stated deviation from `task_progress.py`
+refused with exit 2. Live files are read only. In the shadow phase
+`task-progress` never starts `scripts/il_dashboard_sync.py` (#12292 item 3).
+It computes the arguments the script would start it with, and the tests pin
+them: `--only TASK` after a `--task` run, `--pm-sweep` after a full run that
+moved a task, nothing with `--dry-run` or `--no-sync`. Stated deviation from `task_progress.py`
 (#12294): when `local/cache/tasks.db` cannot be read (missing, corrupt,
 locked past the timeout, no `events` table) `task-progress` fails closed: it
 writes no figure and no cursor, prints one `task_progress: tasks.db

@@ -7,8 +7,9 @@
 //! script's `main` prints (lines 254-260). The ledger is the trial ledger
 //! `<shadow>/il` and the state `<shadow>/task-progress.json`, so nothing
 //! reaches the live ledger before the poller flip (#12292 item 3); the
-//! events database and the dashboard root are read only. `main` and its
-//! `il_dashboard_sync` start are the `task-progress` verb (#12294 C1b).
+//! events database and the dashboard root are read only. `main` and the
+//! would-be `il_dashboard_sync` arguments are the `task-progress` verb
+//! (#12294 C1b); no sync starts in the shadow phase.
 //! Test: `progress_run_goldens_replay_against_the_port`,
 //! `progress_run_report_matches_main`, `progress_run_fails_closed_on_a_bad_source`
 //! (tests/tasks_track_progress_run.rs).
