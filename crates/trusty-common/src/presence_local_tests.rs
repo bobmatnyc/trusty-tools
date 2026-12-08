@@ -28,6 +28,19 @@ fn an_ssh_caller_is_headless() {
     assert!(headless_reason(env(&[("TERM", "xterm")])).is_none());
 }
 
+/// Off macOS the shared entry point never grants (#12975). The SSH
+/// short-circuit and the non-macOS arm both answer `Unavailable`, so the
+/// result holds whatever SSH variables the runner carries. Shows no prompt.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn authenticate_off_macos_is_unavailable() {
+    let outcome = LocalAuthenticator.authenticate("presence test");
+    assert!(
+        matches!(outcome, PresenceOutcome::Unavailable(_)),
+        "{outcome:?}"
+    );
+}
+
 /// Touches the OS: the class loads and answers both selectors this module
 /// sends, so a renamed selector fails here and not at Bob's prompt. Shows
 /// no prompt (`canEvaluatePolicy:error:` only).
