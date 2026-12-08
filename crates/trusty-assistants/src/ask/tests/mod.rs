@@ -20,6 +20,8 @@ mod coverage_totals_tests;
 // #12453 M39: an instance-scoped connector (`trusty-things`).
 mod connector_scope_tests;
 mod engine_tests;
+// #12453 M24: event and unknown-origin turns get a read-only registry.
+mod event_turn_tools_tests;
 // #12453: every gworkspace tool runs as the bound account.
 mod gw_scope_tests;
 // #12453 M1.4: `lemonade/` models over a loopback Lemonade stub.

@@ -33,6 +33,7 @@ trusty-assistants	lib	ask::skills::tests::a_symlinked_manifest_disables_only_tha
 trusty-assistants	lib	ask::skills::tests::an_unknown_key_disables_the_skill	runtime: reads content/agents/trusty-agents/agents/izzie/skills/metro-north via install_repo_skill (#12981)
 trusty-assistants	lib	ask::skills::tests::an_unknown_native_tool_disables_the_skill	runtime: reads content/agents/trusty-agents/agents/izzie/skills/metro-north via install_repo_skill (#12981)
 trusty-assistants	lib	ask::skills::tests::the_repo_skill_unit_loads_with_the_real_loader	runtime: reads content/agents/trusty-agents/agents/izzie/skills/metro-north via repo_skill (#12981)
+trusty-assistants	lib	ask::tests::event_turn_tools_tests::listed_mcp_and_skill_reads_survive_an_event_turn	reads content/agents/trusty-agents/agents/izzie/skills/metro-north via install_train_skill (#12453)
 trusty-assistants	lib	assistants::tests::instance_provision_tests::each_instance_searches_its_own_index_by_default	runtime: reads content/agents/trusty-agents/agents via test_env::bundled_agents_dir (#11649)
 trusty-assistants	lib	operations::agent_names::tests::agent_name_allowlist_accepts_every_bundled_agent	runtime: walks content/agents/trusty-agents/agents via test_env::bundled_agents_dir (#9014, moved by #11632)
 trusty-assistants	lib	skills::manifest::tests::agent_roster_grants_only_tools_that_have_a_skill	runtime: walks content/agents/trusty-agents/agents via repo_tree_dir (#9014)
