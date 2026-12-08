@@ -4,7 +4,7 @@ use super::super::approvals::{
     ApprovalError, Approvals, ApproveStep, Decision, approve, approve_step, propose, task_hash,
 };
 use super::super::{Clients, HandoffReport, Ledger, Target, TmSessionUse};
-use super::{FakeArchitect, FakeTc, FakeTm, Seen, home};
+use super::{FakeArchitect, FakeTc, FakeTm, Seen, TestGate, home};
 use crate::assistants::AssistantHome;
 
 /// Point `home`'s `project_dir` at a fresh directory, or clear it (`None`).
@@ -23,6 +23,8 @@ async fn run(
     key: &str,
 ) -> Result<HandoffReport, ApprovalError> {
     let architect = FakeArchitect::default();
+    // #13004: every approve passes a granted presence gate.
+    let gate = TestGate::granted();
     approve(
         home,
         key,
@@ -31,6 +33,7 @@ async fn run(
             tc,
             architect: &architect,
         },
+        &gate.gate(),
     )
     .await
 }
@@ -213,12 +216,15 @@ async fn approve_without_yes_shows_the_proposal_and_dispatches_nothing() {
         tc: &tc,
         architect: &architect,
     };
-    let step = approve_step(&home, "k", false, clients)
+    let gate = TestGate::granted();
+    let step = approve_step(&home, "k", false, clients, &gate.gate())
         .await
         .expect("review");
     let ApproveStep::Review(text) = step else {
         panic!("dispatched without --yes: {step:?}");
     };
+    // #13004: a review never asks for presence.
+    assert!(gate.asked().is_empty(), "{:?}", gate.asked());
     assert!(text.contains("triage the flaky test"), "{text}");
     assert!(text.contains("target: tm"), "{text}");
     assert!(text.contains("--yes"), "{text}");

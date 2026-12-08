@@ -15,16 +15,134 @@ mod args_tests;
 mod client_tests;
 mod flow_tests;
 mod ledger_tests;
+// #13004: the approval proof and the presence gate.
+mod proof_tests;
 
 use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use trusty_common::presence_local::{Authenticator, PresenceOutcome};
 
+use super::approval_gate::{GateError, KeySource, PresenceGate};
+use super::proof::{NonceSource, ProofKey, UrandomNonces};
 use super::{ArchitectClient, CallError, TcClient, TmClient, TmSessionState};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
+
+/// The HMAC key every test gate seals with.
+pub(super) const TEST_KEY: [u8; 32] = [7; 32];
+
+/// The clock every test gate reads, Unix seconds.
+pub(super) const NOW: i64 = 1_800_000_000;
+
+/// A presence check that answers one outcome and records every prompt.
+pub(super) struct FakePresence {
+    outcome: PresenceOutcome,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Authenticator for FakePresence {
+    fn authenticate(&self, reason: &str) -> PresenceOutcome {
+        self.asked.lock().expect("asked").push(reason.to_string());
+        self.outcome.clone()
+    }
+}
+
+/// A key source that answers [`TEST_KEY`], or fails like a locked Keychain.
+pub(super) struct FakeKeys {
+    pub fail: bool,
+}
+
+impl KeySource for FakeKeys {
+    fn load_or_create(&self) -> Result<ProofKey, GateError> {
+        if self.fail {
+            return Err(GateError::Key("the Keychain is locked".into()));
+        }
+        Ok(ProofKey::from_bytes(TEST_KEY))
+    }
+}
+
+/// Everything a [`PresenceGate`] borrows, owned, with no real prompt,
+/// Keychain, SSH reading or clock.
+pub(super) struct TestGate {
+    pub presence: FakePresence,
+    pub keys: FakeKeys,
+    pub nonces: Box<dyn NonceSource + Sync>,
+    vars: Arc<Mutex<HashMap<String, String>>>,
+    env: Box<dyn Fn(&str) -> Option<OsString> + Sync>,
+    clock: Box<dyn Fn() -> i64 + Sync>,
+    show: Box<dyn Fn(&str) + Sync>,
+    shown: Arc<Mutex<Vec<String>>>,
+}
+
+impl TestGate {
+    /// A gate whose presence check answers `outcome`; `USER=owner`, no SSH,
+    /// the clock at [`NOW`], the real nonce source.
+    pub fn new(outcome: PresenceOutcome) -> Self {
+        let mut initial = HashMap::new();
+        initial.insert("USER".to_string(), "owner".to_string());
+        let vars = Arc::new(Mutex::new(initial));
+        let read = Arc::clone(&vars);
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&shown);
+        Self {
+            presence: FakePresence {
+                outcome,
+                asked: Mutex::new(Vec::new()),
+            },
+            keys: FakeKeys { fail: false },
+            nonces: Box::new(UrandomNonces),
+            vars,
+            env: Box::new(move |name: &str| {
+                read.lock().expect("vars").get(name).map(OsString::from)
+            }),
+            clock: Box::new(|| NOW),
+            show: Box::new(move |line: &str| {
+                sink.lock().expect("shown").push(line.to_string());
+            }),
+            shown,
+        }
+    }
+
+    /// A gate whose presence check grants.
+    pub fn granted() -> Self {
+        Self::new(PresenceOutcome::Granted)
+    }
+
+    /// Set (`Some`) or unset (`None`) one environment variable the gate reads.
+    pub fn set_var(&self, name: &str, value: Option<&str>) {
+        let mut vars = self.vars.lock().expect("vars");
+        match value {
+            Some(value) => vars.insert(name.to_string(), value.to_string()),
+            None => vars.remove(name),
+        };
+    }
+
+    /// The gate itself.
+    pub fn gate(&self) -> PresenceGate<'_> {
+        PresenceGate {
+            presence: &self.presence,
+            keys: &self.keys,
+            nonces: &*self.nonces,
+            env: &*self.env,
+            clock: &*self.clock,
+            show: &*self.show,
+        }
+    }
+
+    /// Every prompt text the presence check was asked with.
+    pub fn asked(&self) -> Vec<String> {
+        self.presence.asked.lock().expect("asked").clone()
+    }
+
+    /// Every line shown to the owner.
+    pub fn shown(&self) -> Vec<String> {
+        self.shown.lock().expect("shown").clone()
+    }
+}
 
 /// One call a fake saw, with its exact arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]

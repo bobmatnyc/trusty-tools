@@ -7,7 +7,7 @@ use super::super::approvals::{ApprovalError, Approvals, Decision, approve, appro
 use super::super::architect::{ARCHITECT_MAX_TEXT, classify_send_error, decode_send};
 use super::super::clients::connect_stdio;
 use super::super::{CallError, Clients, HandoffReport, Ledger, Target};
-use super::{FakeArchitect, FakeTc, FakeTm, home};
+use super::{FakeArchitect, FakeTc, FakeTm, TestGate, home};
 use crate::assistants::AssistantHome;
 use crate::assistants::project::read_home_config;
 
@@ -23,7 +23,9 @@ async fn send(
         tc: &tc,
         architect,
     };
-    approve(home, key, clients).await
+    // #13004: every approve passes a granted presence gate.
+    let gate = TestGate::granted();
+    approve(home, key, clients, &gate.gate()).await
 }
 
 /// The number of `proposed` lines in `home`'s approvals ledger.
@@ -75,6 +77,7 @@ async fn an_architect_proposal_sends_once_on_approve() {
             tc: &FakeTc::default(),
             architect: &architect,
         },
+        &TestGate::granted().gate(),
     )
     .await
     .expect("review");
