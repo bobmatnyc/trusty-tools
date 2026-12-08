@@ -14,7 +14,7 @@
 //! | Task noun | one of [`TASK_NOUNS`] (`task`, `tasks`, `todo`, `to-do`, …) |
 //! | Read opener | a first word in [`OPENERS`] (`what`, `is`, `show`, …), or `how many` |
 //! | Live cue | one of [`OWNER_WORDS`] (`my`, `our`) or [`STATE_WORDS`] (`open`, `still`, `now`, …) |
-//! | Not recap, draft, write or advice | none of [`NOT_LIVE`] (`draft`, `email`, `above`, `earlier`, `add`, `should`, `tips`, …) |
+//! | Not recap, draft, write or advice | none of [`NOT_LIVE`] (`draft`, `email`, `above`, `earlier`, `add`, `advice`, `tips`, …) |
 //!
 //! Example questions, the same rows as the two unit tables that test the rule:
 //!
@@ -38,7 +38,8 @@
 //! | What is the best way to prioritise my tasks? | no | advice |
 //! | Any tips for organising my open tasks? | no | advice |
 //! | Can you help me plan my tasks for the week? | no | advice |
-//! | What order should I tackle my tasks in? | no | advice |
+//! | What is a good strategy for my open tasks? | no | advice |
+//! | Which of my open tasks should I do first? | yes | all four hold |
 //!
 //! A question naming `list_tasks` is read whatever this rule says
 //! ([`super::live_state::named_read`]). A natural question is read only when
@@ -50,7 +51,8 @@
 //! `super::tests::live_state_tests::recap_and_draft_questions_read_no_task_connector`,
 //! `super::tests::live_state_tests::an_advice_question_about_tasks_keeps_the_models_answer`,
 //! `super::tests::live_state_tests::an_event_turn_keeps_the_answer_to_an_advice_question`,
-//! `super::tests::live_state_tests::an_event_turn_reads_once_for_a_live_task_question`.
+//! `super::tests::live_state_tests::an_event_turn_reads_once_for_a_live_task_question`,
+//! `super::tests::live_state_tests::a_which_task_question_keeps_the_forced_read`.
 
 /// Words that name the task list.
 pub const TASK_NOUNS: &[&str] = &["task", "tasks", "todo", "todos", "to-do", "to-dos"];
@@ -127,12 +129,11 @@ pub const NOT_LIVE: &[&str] = &[
     "move",
     "assign",
     // #13031: advice or planning about tasks; a read would swap the answer.
-    "should",
-    "best",
+    // A word that also fits a which-task question (`should`, `best`) is not
+    // one: "which of my open tasks should I do first?" keeps the read.
     "tip",
     "tips",
     "advice",
-    "advise",
     "strategy",
     "strategies",
     "approach",
@@ -148,8 +149,6 @@ pub const NOT_LIVE: &[&str] = &[
     "organizing",
     "plan",
     "planning",
-    "manage",
-    "managing",
 ];
 
 /// `question` with every quoted span removed: a quoted span runs from an
