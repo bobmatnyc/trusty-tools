@@ -1162,3 +1162,27 @@ fn service_env_enable_default_errs_naming_the_method() {
     assert!(env.0.fallback_calls.borrow().is_empty());
     assert!(env.0.evicted.borrow().is_empty());
 }
+
+/// Why: #12875 AC1 — on Linux every launchd-only bootstrap printed "launchd is
+/// macOS-only", and the report never said the step does not apply here.
+/// What: off macOS, the member bootstrap and the trusty-mpm supervisor
+/// bootstrap each read "not applicable on Linux" and neither is a failure.
+/// Compiled off macOS only: on macOS both calls run real `launchctl`.
+/// Test: This is the test.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn launchd_only_bootstraps_read_not_applicable_off_macos_12875() {
+    use crate::commands::plist_bootstrap::supervisor_bootstrap_verdict;
+    let action = bootstrap_member_service("trusty-search", None);
+    assert!(!action.is_failure(), "{action:?}");
+    let note = action.note("trusty-search");
+    assert!(note.contains("not applicable on Linux"), "{note}");
+
+    let supervisor = supervisor_bootstrap_verdict(false, std::path::Path::new("/nonexistent/tm"));
+    assert!(!supervisor.is_failure(), "{supervisor:?}");
+    assert!(
+        supervisor.note().contains("not applicable on Linux"),
+        "{}",
+        supervisor.note()
+    );
+}

@@ -38,6 +38,8 @@ pub mod install;
 pub mod install_gate;
 pub mod lifecycle;
 pub mod macos_signing;
+// #12875: checks this host cannot run, and why they do not count.
+pub(crate) mod not_applicable;
 pub mod passthrough;
 pub mod picker;
 pub mod plist_bootstrap;

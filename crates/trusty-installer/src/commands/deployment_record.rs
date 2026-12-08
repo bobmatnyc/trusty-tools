@@ -124,6 +124,8 @@ pub enum RunningVersion {
     /// Something may be running and its version could not be read; the text is
     /// the probe outcome (#10607).
     Unprobed(String),
+    /// #12875: the probe was not run; the text says why.
+    Skipped(String),
 }
 
 /// Why one member does not match the record.
@@ -150,6 +152,8 @@ pub enum DriftKind {
     RunningUnreported,
     /// A daemon's probe could not read its version (#10607).
     RunningUnprobed,
+    /// #12875: a daemon's probe was skipped, e.g. a member it needs to start is down.
+    RunningSkipped,
     /// The content check could not run.
     ContentUnverified,
     /// A placed member's binary predates the content check verb.
@@ -173,12 +177,18 @@ impl DriftKind {
                 | Self::Unverified
                 | Self::RunningUnreported
                 | Self::RunningUnprobed
+                | Self::RunningSkipped
                 | Self::ContentUnverified
                 | Self::ContentUncheckable
                 | Self::NoRecord
                 | Self::RecordWriteFailed
                 | Self::TmDeploymentUnverified
         )
+    }
+
+    /// Whether a finding of this kind fails an install (#10588, #12875).
+    fn blocks_install(self) -> bool {
+        !matches!(self, Self::ContentUncheckable | Self::RunningSkipped)
     }
 
     /// Whether the finding is about a running daemon, so the remedy is a restart.
@@ -189,6 +199,7 @@ impl DriftKind {
                 | Self::RunningBelowFloor
                 | Self::RunningUnreported
                 | Self::RunningUnprobed
+                | Self::RunningSkipped
         )
     }
 }
@@ -256,12 +267,12 @@ impl DeploymentAudit {
     ///
     /// Why: every finding blocks except a binary older than the content check
     /// verb, which #10588 reports as not checked and lets the install pass.
-    /// Health still reads that finding as undetermined.
-    /// Test: `an_older_review_blocks_no_install_but_health_is_undetermined`.
+    /// #12875: a probe skipped for a stated reason is the same "not checked".
+    /// Health still reads both findings as undetermined.
+    /// Test: `an_older_review_blocks_no_install_but_health_is_undetermined`,
+    /// `deployment_probe_tests::analyze_is_not_checked_while_search_is_down_12875`.
     pub fn blocks_install(&self) -> bool {
-        self.findings
-            .iter()
-            .any(|f| f.kind != DriftKind::ContentUncheckable)
+        self.findings.iter().any(|f| f.kind.blocks_install())
     }
 }
 
@@ -545,6 +556,8 @@ fn audit_member(
             DriftKind::RunningUnprobed,
             format!("the daemon's probe could not read its version ({outcome})"),
         ),
+        // #12875: named in the audit, and `blocks_install` lets it pass.
+        RunningVersion::Skipped(why) => find(DriftKind::RunningSkipped, why),
     }
     if present {
         audit_content(member, binaries, runner, &mut find);
