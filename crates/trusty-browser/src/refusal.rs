@@ -70,6 +70,8 @@ pub const MUTATING: &[&str] = &[
     "page_close_tab",
     "page_click_at",
     "page_type_at",
+    // #12977: closes tabs; a retried request_id answers from the journal.
+    "close_orphans",
 ];
 
 /// The only worker refusal fields relayed to the agent, in relay order.

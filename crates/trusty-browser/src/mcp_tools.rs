@@ -219,6 +219,13 @@ pub const CONNECT: &[Tool] = &[
         "close_tab",
         &["tab", "request_id"],
     ),
+    // #12977: close this profile's orphaned tabs that no session leases.
+    tool(
+        "browser_close_orphans",
+        &[field("tabs", K::OptListInt, D::Null), RID],
+        "close_orphans",
+        &["tabs", "request_id"],
+    ),
     // #11211: a viewport PNG with a capture_id; coordinate input in that image's pixels.
     tool("page_screenshot", &[LEASE], "page_screenshot", &["lease"]),
     tool(

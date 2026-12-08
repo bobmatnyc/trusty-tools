@@ -71,6 +71,8 @@ pub const OPS: &[(&str, &[&str])] = &[
     // #11208: tab lifecycle; #11211: screenshots and coordinate input.
     ("open_tab", &["op", "request_id", "url"]),
     ("close_tab", &["op", "request_id", "tab"]),
+    // #12977: close the caller's orphans; `tabs` is optional.
+    ("close_orphans", &["op", "request_id"]),
     // #11211: viewport only; element capture is a non-goal.
     ("page_screenshot", &["op", "lease"]),
     (
@@ -126,6 +128,7 @@ fn defaults(op: &str) -> Vec<(&'static str, Json)> {
             ("limit", Json::Int(10)),
         ],
         "page_click" => vec![("dialog", Json::from("dismiss"))],
+        "close_orphans" => vec![("tabs", Json::Null)],
         _ => Vec::new(),
     }
 }
@@ -366,6 +369,7 @@ pub fn validate(request: &Json) -> Result<&'static str, Refusal> {
         return Err(invalid());
     }
     crate::pages_capture::validate(op, request)?;
+    crate::pages_orphans::validate(request)?; // #12977
     if let Some(tab) = request.get("tab")
         && !matches!(tab, Json::Int(t) if *t >= 0)
     {
