@@ -160,6 +160,9 @@ def steps_list():
     d(["act", "--who", "w" * 61, "--what", "x"], S + 841)
     d(["add", "D", "--title", "Five options", "--goal", "fx-G01", "--opts", "a,b,c,d,e"], S + 842)
     d(["add", "D", "--title", "Long option label", "--goal", "fx-G01", "--opts", "y" * 161 + "*,n"], S + 843)
+    # #13005: `_check_opts` at the freeze refuses a label holding `;` and exactly one option.
+    d(["add", "D", "--title", "Semicolon options", "--goal", "fx-G01", "--opts", "Fast*;Slow"], S + 844)
+    d(["add", "A", "--title", "One option", "--goal", "fx-G01", "--opts", "done*"], S + 845)
     d(["close", "fx-T04", "--outcome", ""], S + 850)
     d(["session", "set", "--wait", "bad:thing"], S + 860)
     d(["session", "set", "--owe", "x=latest@r"], S + 870)

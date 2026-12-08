@@ -98,6 +98,127 @@ fn apply_matches_python_on_more_blocks() {
     }
 }
 
+/// The text `generate_13005.py` writes for its `big` state: `base_datg` with a parked
+/// padding goal inserted before the `]` that closes `"goals"`.
+fn big_state() -> String {
+    let base = read(&fixture("base_datg"), "state.json");
+    let at = base.find("\"goals\":[").unwrap();
+    let at = at + base[at..].find(']').unwrap();
+    let pad = format!(
+        "{{\"id\":\"fx-G0z\",\"rank\":9,\"title\":\"Padding goal\",\"finish\":\"{}\",\"status\":\"parked\",\"maps\":\"\"}}",
+        "f".repeat(66_000)
+    );
+    format!("{},{pad}{}", &base[..at], &base[at..])
+}
+
+/// Why: #13005 pins each reject difference on what `ilio.py` printed at the freeze.
+/// What: replays every case of `reject_parity_13005.json` tagged `gap`, each on a fresh
+/// rig, and collects one line per step whose stdout or exit code (and, with `metrics`,
+/// whose `metrics.jsonl`) differs from the recording.
+fn replay_13005(gap: i64, metrics: bool) -> Vec<String> {
+    let doc: serde_json::Value =
+        serde_json::from_str(&read(&fixture("."), "reject_parity_13005.json")).unwrap();
+    let mut bad = Vec::new();
+    let mut seen = 0;
+    for (name, case) in doc["cases"].as_object().unwrap() {
+        if case["gap"].as_i64() != Some(gap) {
+            continue;
+        }
+        seen += 1;
+        let r = rig();
+        if case["state"] == "big" {
+            fs::write(datg_dir(&r.project).join("state.json"), big_state()).unwrap();
+        }
+        for (n, s) in case["steps"].as_array().unwrap().iter().enumerate() {
+            let (verb, text, at) = (
+                s[0].as_str().unwrap(),
+                s[1].as_str().unwrap(),
+                s[2].as_i64().unwrap(),
+            );
+            let out = run_at(&["ilio", verb], text, &r.env, at);
+            let got = (out.stdout.as_str(), i64::from(out.code));
+            let want = (s[3].as_str().unwrap(), s[4].as_i64().unwrap());
+            if got != want {
+                bad.push(format!(
+                    "{name} step {n}: got {got:?}\n   want {want:?}\n   stderr {:?}",
+                    out.stderr
+                ));
+            }
+            if metrics {
+                let have = fs::read_to_string(r.ilio.join("metrics.jsonl")).ok();
+                if have.as_deref() != s[5].as_str() {
+                    bad.push(format!(
+                        "{name} step {n}: metrics.jsonl {have:?}\n   want {:?}",
+                        s[5]
+                    ));
+                }
+            }
+        }
+    }
+    assert!(seen > 0, "no #13005 case for gap {gap}");
+    bad
+}
+
+/// Why: #13005 gap 1: `ilio.py` prints every grammar reject and then the planning
+/// lines (`check_all`), not only the first grammar reject.
+/// What: the gap-1 cases of `reject_parity_13005.json` (`generate_13005.py`, freeze `2b2096bf06`).
+/// Test: this test.
+#[test]
+fn check_prints_every_grammar_reject_and_the_planning_lines() {
+    let bad = replay_13005(1, false);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Why: #13005 gap 2: the dry run of the apply path (datg's own field and owner-text
+/// checks, then the commit on a copy of the ledger) refuses through `IL-REJECT`, rc 1.
+/// What: the gap-2 cases: a bare command in a D detail (check), a command in an A title
+/// (apply), and a state over the 64 KiB bar (check, then apply).
+/// Test: this test.
+#[test]
+fn dry_run_refusals_report_through_the_reject_path() {
+    let bad = replay_13005(2, false);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Why: #13005 gap 3: `ilio.py` writes one `reject` metrics row per reject line of
+/// `check` and `apply`, so rejects per day can be counted.
+/// What: the gap-3 case; after each step `metrics.jsonl` equals the recording.
+/// Test: this test.
+#[test]
+fn rejects_are_logged_to_metrics() {
+    let bad = replay_13005(3, true);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Why: #13005 gap 4: a field that repeats names its line, `pct[2]`, as `ilio.py` does.
+/// What: the gap-4 cases.
+/// Test: this test.
+#[test]
+fn a_repeated_field_is_labelled() {
+    let bad = replay_13005(4, false);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Why: #13005 gap 6: datg's `_check_opts` refuses a label with `;` and a single option;
+/// through a block line that is `IL-REJECT OPTS new: ...`.
+/// What: the gap-6 cases (the datg CLI side is pinned by `golden_steps_match_python_byte_for_byte`).
+/// Test: this test.
+#[test]
+fn a_block_option_with_a_semicolon_or_alone_is_refused() {
+    let bad = replay_13005(6, false);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Why: #13005 gap 7: a datg length refusal (`<name> must be ... <= N chars (got M)`)
+/// is `LONG <field>: <got> > <cap>`, as `ilio.py` `_problem` (`LIM_MSG`) classes it.
+/// What: the gap-7 cases: `remaining`, an `act:` goal and a `new:` done_when over their caps.
+/// Test: this test.
+#[test]
+fn a_length_refusal_is_classed_long() {
+    let bad = replay_13005(7, false);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 #[test]
 fn apply_new_decision_and_action_need_the_dashboard_flag() {
     let r = rig();

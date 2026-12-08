@@ -1,0 +1,252 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "datg.py": "e43212e509d767af466e7585fd2d827bf264a67d",
+   "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",
+   "ilio.py": "7d340ee6425006dd299d1c4217d344d010eb7685",
+   "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
+   "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce"
+  }
+ },
+ "cases": {
+  "grammar_rejects_then_planning": {
+   "gap": 1,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 101\nnew: T \"First\"\nnext: password = abcdefgh1\n```\n",
+     1795200000,
+     "IL-REJECT PCT pct: an integer 0-100, got '101'\nIL-REJECT SECRET next: a secret-shaped value; record its location only\nIL-REJECT APPLY new: new: T needs done_when=\"acceptance criteria\" (one line, `;`-separated): T \"First\"\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"PCT\", \"code\": \"PCT\", \"field\": \"pct\", \"chars\": 82, \"fields\": 5}\n{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"SECRET\", \"code\": \"SECRET\", \"field\": \"next\", \"chars\": 82, \"fields\": 5}\n{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"APPLY\", \"code\": \"APPLY\", \"field\": \"new\", \"chars\": 82, \"fields\": 5}\n"
+    ]
+   ]
+  },
+  "missing_order_then_planning": {
+   "gap": 1,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\npct: 5\ndone: x\nnew: T \"First\"\n```\n",
+     1795200000,
+     "IL-REJECT MISSING next: required fields task,done,pct,next\nIL-REJECT ORDER task: fields in the order goal,task,done,pct,est,remaining,open,new,remind,close...\nIL-REJECT APPLY new: new: T needs done_when=\"acceptance criteria\" (one line, `;`-separated): T \"First\"\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"MISSING\", \"code\": \"MISSING\", \"field\": \"next\", \"chars\": 53, \"fields\": 4}\n{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"ORDER\", \"code\": \"ORDER\", \"field\": \"task\", \"chars\": 53, \"fields\": 4}\n{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"APPLY\", \"code\": \"APPLY\", \"field\": \"new\", \"chars\": 53, \"fields\": 4}\n"
+    ]
+   ]
+  },
+  "two_stale_ids_one_line": {
+   "gap": 1,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 5\nopen: fx-D77 fx-T0o\nnext: y\n```\n",
+     1795200000,
+     "IL-REJECT BADID open: fx-T0o is not base 34 (no o, no l; did you mean 0 or 1)\nIL-REJECT STALE-ID open: fx-D77 is not in the ledger\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"BADID\", \"code\": \"BADID\", \"field\": \"open\", \"chars\": 66, \"fields\": 5}\n{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"STALE-ID\", \"code\": \"STALE-ID\", \"field\": \"open\", \"chars\": 66, \"fields\": 5}\n"
+    ]
+   ]
+  },
+  "apply_prints_every_reject": {
+   "gap": 1,
+   "state": null,
+   "steps": [
+    [
+     "apply",
+     "```il\ntask: fx-T01\ndone: x\npct: 101\nnew: T \"First\"\nnext: password = abcdefgh1\n```\n",
+     1795200000,
+     "IL-REJECT PCT pct: an integer 0-100, got '101'\nIL-REJECT SECRET next: a secret-shaped value; record its location only\nIL-REJECT APPLY new: new: T needs done_when=\"acceptance criteria\" (one line, `;`-separated): T \"First\"\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"apply\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"PCT\", \"code\": \"PCT\", \"field\": \"pct\", \"chars\": 82, \"fields\": 5}\n{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"apply\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"SECRET\", \"code\": \"SECRET\", \"field\": \"next\", \"chars\": 82, \"fields\": 5}\n{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"apply\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"APPLY\", \"code\": \"APPLY\", \"field\": \"new\", \"chars\": 82, \"fields\": 5}\n"
+    ]
+   ]
+  },
+  "new_d_bare_command_in_detail": {
+   "gap": 2,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: D \"Which way?\" detail=\"First sentence of the context is here. Second sentence carries more of the detail. Then run: cargo test -p widget now. Third sentence closes the paragraph for the rule.\" opts \"Plain :: keep it short\"*|\"Rich :: add colour\"\nnext: y\n```\n",
+     1795200000,
+     "IL-REJECT APPLY new: detail holds a command outside a copy block: \"run: cargo test -p widget now. Third sen\" (put it alone in a ``` fenced block); in a new: line ~~~ is a fence, backslash-n a newline\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"APPLY\", \"code\": \"APPLY\", \"field\": \"new\", \"chars\": 296, \"fields\": 5}\n"
+    ]
+   ]
+  },
+  "new_a_command_in_title_apply": {
+   "gap": 2,
+   "state": null,
+   "steps": [
+    [
+     "apply",
+     "```il\ntask: fx-T01\ndone: asked again\npct: 25\nnew: A \"Run: cargo test -p widget first\" opts yes*|no\nnext: wait\n```\n",
+     1795200000,
+     "IL-REJECT APPLY new: title holds a command outside a copy block: \"Run: cargo test -p widget first\" (put it alone in a ``` fenced block); in a new: line ~~~ is a fence, backslash-n a newline\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"apply\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"APPLY\", \"code\": \"APPLY\", \"field\": \"new\", \"chars\": 114, \"fields\": 5}\n"
+    ]
+   ]
+  },
+  "state_over_the_size_bar": {
+   "gap": 2,
+   "state": "big",
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\npct: 41\nremaining: rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\nnew: T \"Big task\" done_when=\"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\n```\n",
+     1795200000,
+     "IL-REJECT SIZE state: state.json would be 71073 B (> 65536 B bar); goals 66439 B (4 entries: 3 active, 1 parked); tasks 2754 B (8 entries: 7 open, 1 parked); biggest field goals[].finish 66017 B; session.next 382 B; largest: fx-G0z (66098 B\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"SIZE\", \"code\": \"SIZE\", \"field\": \"state\", \"chars\": 1208, \"fields\": 6}\n"
+    ],
+    [
+     "apply",
+     "```il\ntask: fx-T01\ndone: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\npct: 41\nremaining: rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\nnew: T \"Big task\" done_when=\"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\n```\n",
+     1795200060,
+     "IL-REJECT SIZE state: state.json would be 71073 B (> 65536 B bar); goals 66439 B (4 entries: 3 active, 1 parked); tasks 2754 B (8 entries: 7 open, 1 parked); biggest field goals[].finish 66017 B; session.next 382 B; largest: fx-G0z (66098 B\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"SIZE\", \"code\": \"SIZE\", \"field\": \"state\", \"chars\": 1208, \"fields\": 6}\n{\"ts\": \"2026-11-20T18:41:00Z\", \"event\": \"reject\", \"verb\": \"apply\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"SIZE\", \"code\": \"SIZE\", \"field\": \"state\", \"chars\": 1208, \"fields\": 6}\n"
+    ]
+   ]
+  },
+  "metrics_rows_for_check_and_apply": {
+   "gap": 3,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 5\npct: abc\nnext: password = abcdefgh1\n```\n",
+     1795200000,
+     "IL-REJECT PCT pct[2]: an integer 0-100, got 'abc'\nIL-REJECT SECRET next: a secret-shaped value; record its location only\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"PCT\", \"code\": \"PCT\", \"field\": \"pct[2]\", \"chars\": 74, \"fields\": 5}\n{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"SECRET\", \"code\": \"SECRET\", \"field\": \"next\", \"chars\": 74, \"fields\": 5}\n"
+    ],
+    [
+     "apply",
+     "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: T \"First\"\nnext: y\n```\n",
+     1795200060,
+     "IL-REJECT APPLY new: new: T needs done_when=\"acceptance criteria\" (one line, `;`-separated): T \"First\"\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"PCT\", \"code\": \"PCT\", \"field\": \"pct[2]\", \"chars\": 74, \"fields\": 5}\n{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"SECRET\", \"code\": \"SECRET\", \"field\": \"next\", \"chars\": 74, \"fields\": 5}\n{\"ts\": \"2026-11-20T18:41:00Z\", \"event\": \"reject\", \"verb\": \"apply\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"APPLY\", \"code\": \"APPLY\", \"field\": \"new\", \"chars\": 61, \"fields\": 5}\n"
+    ],
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 41\nnext: y\n```\n",
+     1795200120,
+     "OK\n",
+     0,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"PCT\", \"code\": \"PCT\", \"field\": \"pct[2]\", \"chars\": 74, \"fields\": 5}\n{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"SECRET\", \"code\": \"SECRET\", \"field\": \"next\", \"chars\": 74, \"fields\": 5}\n{\"ts\": \"2026-11-20T18:41:00Z\", \"event\": \"reject\", \"verb\": \"apply\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"APPLY\", \"code\": \"APPLY\", \"field\": \"new\", \"chars\": 61, \"fields\": 5}\n"
+    ]
+   ]
+  },
+  "repeated_pct": {
+   "gap": 4,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 5\npct: abc\nnext: y\n```\n",
+     1795200000,
+     "IL-REJECT PCT pct[2]: an integer 0-100, got 'abc'\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"PCT\", \"code\": \"PCT\", \"field\": \"pct[2]\", \"chars\": 55, \"fields\": 5}\n"
+    ]
+   ]
+  },
+  "repeated_task_and_done": {
+   "gap": 4,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ntask: fx-T77\ndone: x\ndone: see R01-z\npct: 5\nnext: y\n```\n",
+     1795200000,
+     "IL-REJECT STALE-ID task[2]: fx-T77 is not in the ledger\nIL-REJECT RREF done[2]: R01-z is not in the R library\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"STALE-ID\", \"code\": \"STALE-ID\", \"field\": \"task[2]\", \"chars\": 75, \"fields\": 6}\n{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"RREF\", \"code\": \"RREF\", \"field\": \"done[2]\", \"chars\": 75, \"fields\": 6}\n"
+    ]
+   ]
+  },
+  "new_a_one_option": {
+   "gap": 6,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: A \"Approve the push\" opts yes\nnext: y\n```\n",
+     1795200000,
+     "IL-REJECT OPTS new: a D or A item needs at least 2 options, comma-separated (--opts \"A*,B,C\"); got 1\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"OPTS\", \"code\": \"OPTS\", \"field\": \"new\", \"chars\": 81, \"fields\": 5}\n"
+    ]
+   ]
+  },
+  "new_a_semicolon_label": {
+   "gap": 6,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: A \"Approve the push\" opts yes;no\nnext: y\n```\n",
+     1795200000,
+     "IL-REJECT OPTS new: a label contains ';': options are comma-separated (--opts \"A*,B,C\"), not semicolon-separated\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"OPTS\", \"code\": \"OPTS\", \"field\": \"new\", \"chars\": 84, \"fields\": 5}\n"
+    ]
+   ]
+  },
+  "remaining_over_cap": {
+   "gap": 7,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 5\nremaining: rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\nnext: y\n```\n",
+     1795200000,
+     "IL-REJECT LONG remaining: 86 > 80\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"LONG\", \"code\": \"LONG\", \"field\": \"remaining\", \"chars\": 144, \"fields\": 5}\n"
+    ]
+   ]
+  },
+  "act_goal_over_cap": {
+   "gap": 7,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 5\nnext: y\nact: pushed | goal: fx-G01234567890123456789012\n```\n",
+     1795200000,
+     "IL-REJECT LONG act: 27 > 24\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"LONG\", \"code\": \"LONG\", \"field\": \"act\", \"chars\": 94, \"fields\": 5}\n"
+    ]
+   ]
+  },
+  "new_done_when_over_cap": {
+   "gap": 7,
+   "state": null,
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 5\nnew: T \"Long when\" done_when=\"ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"\nnext: y\n```\n",
+     1795200000,
+     "IL-REJECT LONG new: 307 > 300 (done_when)\n",
+     1,
+     "{\"ts\": \"2026-11-20T18:40:00Z\", \"event\": \"reject\", \"verb\": \"check\", \"session\": \"tm-architect\", \"valid\": false, \"reject\": \"LONG\", \"code\": \"LONG\", \"field\": \"new\", \"chars\": 385, \"fields\": 5}\n"
+    ]
+   ]
+  }
+ }
+}

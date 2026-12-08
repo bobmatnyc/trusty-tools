@@ -48,6 +48,8 @@
 {"stdout": "", "stderr": "datg: act who must be one line, <= 60 chars, non-empty (got 61)\n", "code": 2}
 {"stdout": "", "stderr": "datg: opts: 5 options > 4 allowed\n", "code": 2}
 {"stdout": "", "stderr": "datg: opts: label 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy' is 161 chars > 160 allowed\n", "code": 2}
+{"stdout": "", "stderr": "datg: opts: a label contains ';': options are comma-separated (--opts \"A*,B,C\"), not semicolon-separated\n", "code": 2}
+{"stdout": "", "stderr": "datg: opts: a D or A item needs at least 2 options, comma-separated (--opts \"A*,B,C\"); got 1\n", "code": 2}
 {"stdout": "", "stderr": "datg: close needs --outcome\n", "code": 2}
 {"stdout": "", "stderr": "datg: waiting_on.who must be one of ('owner', 'architect', 'ci', 'agent', 'other')\n", "code": 2}
 {"stdout": "", "stderr": "datg: owed.expect must be an exact value (SHA, run id, count), not 'latest'\n", "code": 2}
