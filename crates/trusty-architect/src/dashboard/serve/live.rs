@@ -21,9 +21,10 @@ use super::route::architect_get;
 use super::url::first;
 use super::{ServeOptions, Views};
 use crate::dashboard::harness::HarnessState;
-use crate::dashboard::harness::build::{Input, build};
+use crate::dashboard::harness::build::{Input, build_timed};
 use crate::dashboard::harness::files::read_json;
 use crate::dashboard::harness::status::fleet_status;
+use crate::dashboard::harness::timing::{Stage, StageTimer};
 use crate::dashboard::store::py::PyStore;
 use crate::pyjson_load::PyValue;
 use crate::pyval::{get, truthy};
@@ -92,7 +93,9 @@ pub(crate) fn harness_items(rows: Vec<PyValue>) -> Vec<PyValue> {
     out
 }
 
-/// `Handler._harness(fast)`.
+/// `Handler._harness(fast)`. #12718: a completed build logs one
+/// `kind=harness` or `kind=harness_fast` timing line
+/// ([`crate::dashboard::harness::timing`]); a failed one logs none.
 fn snapshot(
     store: &PyStore,
     opts: &ServeOptions,
@@ -100,13 +103,16 @@ fn snapshot(
     state: &HarnessState,
     fast: bool,
 ) -> Result<PyValue, String> {
+    let mut t = StageTimer::wall();
     // #12718: keep only the rows and fields the build reads.
-    let sessions: Vec<PyValue> = data_of(store, "sessions")?
+    let sessions: Vec<PyValue> = t
+        .time(Stage::Store, || data_of(store, "sessions"))?
         .into_iter()
         .map(|d| pick(d, &["name", "project", "goal", "summary", "state"]))
         .collect();
-    let items = harness_items(data_of(store, "items")?);
-    let goals: Vec<PyValue> = data_of(store, "goals")?
+    let items = harness_items(t.time(Stage::Store, || data_of(store, "items"))?);
+    let goals: Vec<PyValue> = t
+        .time(Stage::Store, || data_of(store, "goals"))?
         .into_iter()
         .filter(|g| is(g, "kind", "factory"))
         .map(|g| pick(g, &["kind", "lifecycle", "sessions"]))
@@ -127,12 +133,12 @@ fn snapshot(
             }
         }
     }
-    let user_state = store
-        .get(&s("meta"), &s("settings"))
+    let user_state = t
+        .time(Stage::Store, || store.get(&s("meta"), &s("settings")))
         .ok()
         .and_then(|d| get(&d.data, "user_state").cloned())
         .unwrap_or(PyValue::Null);
-    let tmux = (opts.tmux)();
+    let tmux = t.time(Stage::Tmux, || (opts.tmux)());
     let arch = |pd: &Path, root: Option<&str>| {
         let text = views.architect_ctx(pd, root).map_err(|e| e.to_string())?;
         loads(&text)
@@ -151,7 +157,10 @@ fn snapshot(
         now: opts.harness_clock.now_unix(),
         architect_ctx: &arch,
     };
-    build(state, &inp)
+    let out = build_timed(state, &inp, &mut t)?;
+    t.finish(if fast { "harness_fast" } else { "harness" })
+        .log();
+    Ok(out)
 }
 
 /// The harness builder a [`super::HarnessCache`] runs.
@@ -180,10 +189,16 @@ pub(crate) fn harness_diff(cx: &mut Ctx) -> Res {
 }
 
 /// `Handler._fleet()`: the four statuses, plus each card's IL view.
+/// #12718: a completed build logs one `kind=fleet` timing line.
 fn fleet_value(store: &PyStore, opts: &ServeOptions, views: &dyn Views) -> Result<PyValue, String> {
-    let live = read_json(&opts.inbox.join("dashboard-live.json")).unwrap_or(PyValue::Null);
-    let sessions = data_of(store, "sessions")?;
-    let tmux = (opts.tmux)();
+    let mut t = StageTimer::wall();
+    let live = t
+        .time(Stage::Inbox, || {
+            read_json(&opts.inbox.join("dashboard-live.json"))
+        })
+        .unwrap_or(PyValue::Null);
+    let sessions = t.time(Stage::Store, || data_of(store, "sessions"))?;
+    let tmux = t.time(Stage::Tmux, || (opts.tmux)());
     let out = fleet_status(
         &sessions,
         tmux.as_ref(),
@@ -198,11 +213,12 @@ fn fleet_value(store: &PyStore, opts: &ServeOptions, views: &dyn Views) -> Resul
         .find(|(k, _)| k == "sessions")
         .map(|(_, v)| v.clone());
     let text = crate::pyval::dumps(&names.unwrap_or(PyValue::Null), None, true);
-    let il = match views
-        .fleet_il(&text)
-        .map_err(|e| e.to_string())
-        .and_then(|t| loads(&t))
-    {
+    let il = match t.time(Stage::Il, || {
+        views
+            .fleet_il(&text)
+            .map_err(|e| e.to_string())
+            .and_then(|x| loads(&x))
+    }) {
         Ok(v) => v,
         Err(e) => {
             tracing::warn!("fleet: IL view unavailable: {e}");
@@ -210,6 +226,7 @@ fn fleet_value(store: &PyStore, opts: &ServeOptions, views: &dyn Views) -> Resul
         }
     };
     out.push(("il".into(), il));
+    t.finish("fleet").log();
     Ok(PyValue::Dict(out))
 }
 
