@@ -65,12 +65,12 @@ def block(body):
     return "Ported.\n```il\n" + body + "\n```"
 
 
-def stop_case(name, lines):
+def stop_case(name, lines, ledger="ok"):
     w = os.path.join(W, "stop-" + name)
     d = os.path.join(w, "il", ".trusty-mpm", "datg")
     os.makedirs(d)
     with open(os.path.join(d, "state.json"), "w", encoding="utf-8") as f:
-        f.write(json.dumps(STATE))
+        f.write(json.dumps(STATE) if ledger == "ok" else ledger)
     idir = os.path.join(w, "ilio")
     os.makedirs(idir)
     with open(os.path.join(w, "t.jsonl"), "w", encoding="utf-8") as f:
@@ -101,7 +101,7 @@ def stop_case(name, lines):
             files[n] = f.read()
     rel = lambda s: s.replace(w, "<W>")
     return {"name": name, "stdin": rel(stdin), "transcript": lines, "env": {}, "apply": "ok", "rejects": None,
-            "ledger": "ok", "ilio_dir": True, "lib": None, "stdout": rel(out.getvalue()), "stderr": rel(err.getvalue()),
+            "ledger": ledger, "ilio_dir": True, "lib": None, "stdout": rel(out.getvalue()), "stderr": rel(err.getvalue()),
             "exit": code, "applied": len(calls), "files": {k: rel(v) for k, v in files.items()}}
 
 
@@ -116,6 +116,10 @@ def main():
         # The dry run: `remaining` over datg's 80-character cap.
         stop_case("dry-run-remaining-long", [U, asst(block("task: aq-T01\ndone: ported the reader\npct: 20\nremaining: "
                                                             + "r" * 86 + "\nnext: port the counter"))]),
+        # #13005 fix round: a session record of about 3 KB is under the freeze's 8192 B cap (D9v); the hook accepts it.
+        stop_case("session-record-3k", [U, asst(block("task: aq-T01\ndone: ported the reader\npct: 20\nnext: port the counter"))],
+                  ledger=json.dumps(dict(STATE, session={"refs": [{"key": "p%02d" % i, "value": "v" * 200}
+                                                                    for i in range(12)]}))),
         # Guards: a grammar reject still comes first; a valid block still passes and applies.
         stop_case("grammar-first", [U, asst(block("task: aq-T01\ndone: ported\npct: 101\nnew: T \"Port the rest\"\nnext: more"))]),
         stop_case("valid", [U, asst(block("task: aq-T01\ndone: ported the reader\npct: 20\nnext: port the counter"))]),

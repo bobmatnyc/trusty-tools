@@ -51,6 +51,22 @@ def big_state():
     return text
 
 
+# #13005 fix round: twelve 200-character refs make the session record about 3 KB, over the port's old 2048 B
+# cap and under the freeze's 8192 B (datg SESSION_MAX, D9v).
+SPEC_REF = '{"key":"spec","value":"local/briefs/spec.md"}'
+PAD_REFS = "".join(',{"key":"p%02d","value":"%s"}' % (i, "v" * 200) for i in range(12))
+
+
+def session_3k_state():
+    """base_datg with the session's refs list padded after its one `spec` ref (the Rust test inserts PAD_REFS there)."""
+    base = open(os.path.join(HERE, "base_datg", "state.json"), encoding="utf-8").read()
+    at = base.index(SPEC_REF) + len(SPEC_REF)
+    text = base[:at] + PAD_REFS + base[at:]
+    st = json.loads(text)
+    assert 2048 < len(json.dumps(st["session"], separators=(",", ":"), ensure_ascii=False).encode()) < 8192
+    return text
+
+
 DETAIL_CMD = ("First sentence of the context is here. Second sentence carries more of the detail. Then run: cargo test -p "
               "widget now. Third sentence closes the paragraph for the rule.")
 # A valid block that grows the state by more than the prune of the base ledger frees.
@@ -67,6 +83,9 @@ CASES = {
                                                              + "\" opts \"Plain :: keep it short\"*|\"Rich :: add colour\"\nnext: y"))]),
     "new_a_command_in_title_apply": (2, None, [("apply", blk("task: fx-T01\ndone: asked again\npct: 25\nnew: A \"Run: cargo test -p widget first\" opts yes*|no\nnext: wait"))]),
     "state_over_the_size_bar": (2, "big", [("check", GROW), ("apply", GROW)]),
+    # 2 (fix round): a session record of about 3 KB is under the freeze's 8192 B cap: check and apply accept it.
+    "session_record_3k_accepted": (8, "session3k", [("check", blk("task: fx-T01\ndone: x\npct: 41\nnext: y")),
+                                                    ("apply", blk("task: fx-T01\ndone: x\npct: 41\nnext: y"))]),
     # 3: one metrics row per reject line, for check and apply; an accepted check adds none.
     "metrics_rows_for_check_and_apply": (3, None, [("check", blk("task: fx-T01\ndone: x\npct: 5\npct: abc\nnext: password = abcdefgh1")),
                                                    ("apply", blk("task: fx-T01\ndone: x\npct: 1\nnew: T \"First\"\nnext: y")),
@@ -90,9 +109,9 @@ def main():
         work = tempfile.mkdtemp(prefix="il-13005-")
         datg = os.path.join(work, "p", ".trusty-mpm", "datg")
         shutil.copytree(os.path.join(HERE, "base_datg"), datg)
-        if state == "big":
+        if state in ("big", "session3k"):
             with open(os.path.join(datg, "state.json"), "w", encoding="utf-8") as f:
-                f.write(big_state())
+                f.write(big_state() if state == "big" else session_3k_state())
         idir = os.path.join(work, "ilio")
         os.makedirs(idir)
         shutil.copy(os.path.join(HERE, "ilio", "r-library.json"), idir)

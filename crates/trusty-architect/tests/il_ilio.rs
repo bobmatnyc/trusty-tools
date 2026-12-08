@@ -14,7 +14,8 @@
 //! `apply_new_detail_escapes_and_the_fenced_command_hint`, and the #13005 reject cases
 //! (`check_prints_every_grammar_reject_and_the_planning_lines`, `dry_run_refusals_report_through_the_reject_path`,
 //! `rejects_are_logged_to_metrics`, `a_repeated_field_is_labelled`,
-//! `a_block_option_with_a_semicolon_or_alone_is_refused`, `a_length_refusal_is_classed_long`;
+//! `a_block_option_with_a_semicolon_or_alone_is_refused`, `a_length_refusal_is_classed_long`,
+//! `a_3k_session_record_is_accepted`;
 //! `tests/fixtures/il/generate_13005.py`).
 
 mod il_support;
@@ -115,6 +116,18 @@ fn big_state() -> String {
     format!("{},{pad}{}", &base[..at], &base[at..])
 }
 
+/// The text `generate_13005.py` writes for its `session3k` state: `base_datg` with twelve
+/// 200-character refs inserted after the session's one `spec` ref (about 3 KB of session).
+fn session_3k_state() -> String {
+    let base = read(&fixture("base_datg"), "state.json");
+    let spec = r#"{"key":"spec","value":"local/briefs/spec.md"}"#;
+    let at = base.find(spec).unwrap() + spec.len();
+    let pad: String = (0..12)
+        .map(|i| format!(r#",{{"key":"p{i:02}","value":"{}"}}"#, "v".repeat(200)))
+        .collect();
+    format!("{}{pad}{}", &base[..at], &base[at..])
+}
+
 /// Why: #13005 pins each reject difference on what `ilio.py` printed at the freeze.
 /// What: replays every case of `reject_parity_13005.json` tagged `gap`, each on a fresh
 /// rig, and collects one line per step whose stdout or exit code (and, with `metrics`,
@@ -132,6 +145,9 @@ fn replay_13005(gap: i64, metrics: bool) -> Vec<String> {
         let r = rig();
         if case["state"] == "big" {
             fs::write(datg_dir(&r.project).join("state.json"), big_state()).unwrap();
+        }
+        if case["state"] == "session3k" {
+            fs::write(datg_dir(&r.project).join("state.json"), session_3k_state()).unwrap();
         }
         for (n, s) in case["steps"].as_array().unwrap().iter().enumerate() {
             let (verb, text, at) = (
@@ -220,6 +236,16 @@ fn a_block_option_with_a_semicolon_or_alone_is_refused() {
 #[test]
 fn a_length_refusal_is_classed_long() {
     let bad = replay_13005(7, false);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Why: #13005 fix round: the dry run now reaches datg's session cap, and the freeze's
+/// cap is 8192 B (D9v), so a session record of about 3 KB must pass `check` and `apply`.
+/// What: the `session_record_3k_accepted` case (`generate_13005.py`, `session3k` state).
+/// Test: this test.
+#[test]
+fn a_3k_session_record_is_accepted() {
+    let bad = replay_13005(8, false);
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 

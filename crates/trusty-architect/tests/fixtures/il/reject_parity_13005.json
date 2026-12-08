@@ -120,6 +120,28 @@
     ]
    ]
   },
+  "session_record_3k_accepted": {
+   "gap": 8,
+   "state": "session3k",
+   "steps": [
+    [
+     "check",
+     "```il\ntask: fx-T01\ndone: x\npct: 41\nnext: y\n```\n",
+     1795200000,
+     "OK\n",
+     0,
+     ""
+    ],
+    [
+     "apply",
+     "```il\ntask: fx-T01\ndone: x\npct: 41\nnext: y\n```\n",
+     1795200060,
+     "wrote 2 op(s)\n",
+     0,
+     ""
+    ]
+   ]
+  },
   "metrics_rows_for_check_and_apply": {
    "gap": 3,
    "state": null,
