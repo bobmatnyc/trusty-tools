@@ -19,4 +19,8 @@ Added
   `scheduled` from the feed's own fields (`scheduled` only where the feed
   flags the stop `NO_DATA`), reports the feed delay, and skips stops the feed
   marks `SKIPPED`. A failed feed fetch names its cause, for example
-  `HTTP 403 Forbidden`, and says it is not an empty timetable.
+  `HTTP 403 Forbidden`, and says it is not an empty timetable. A feed that
+  answers with no trip updates (an empty body, or a dead feed) is the same
+  kind of feed failure for `get_train_schedule`; `get_train_alerts` reports it
+  when the feed holds neither trip updates nor alerts. An empty `departures`
+  list now only means the feed has trains and none match the request.

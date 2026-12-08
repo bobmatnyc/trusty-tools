@@ -420,6 +420,98 @@ async fn a_redirect_to_another_origin_is_not_followed_with_the_key() {
     assert!(seen.iter().all(Option::is_none), "{seen:?}");
 }
 
+/// Answer every request with `status` and an empty body; returns the feed URL.
+async fn status_stub(status: u16) -> String {
+    use axum::http::StatusCode;
+    let status = StatusCode::from_u16(status).expect("status");
+    let app = axum::Router::new().fallback(move || async move { status });
+    let base = serve(app).await;
+    format!("{base}/feed")
+}
+
+/// The source for a loopback feed `url`, with no key variable.
+fn loopback(url: &str) -> FeedSource {
+    FeedSource {
+        url: url.to_string(),
+        api_key_env: None,
+    }
+}
+
+/// #12981: a real HTTP 403 and a real HTTP 500, each with an empty body, are
+/// feed failures naming the status from both tools, never an empty answer.
+#[tokio::test]
+async fn a_real_http_error_status_is_a_feed_failure_naming_it() {
+    for (status, named) in [
+        (403, "HTTP 403 Forbidden"),
+        (500, "HTTP 500 Internal Server Error"),
+    ] {
+        let url = status_stub(status).await;
+        let schedule = GetTrainScheduleTool::with_source(loopback(&url))
+            .execute(json!({ "from": "Grand Central" }))
+            .await;
+        let alerts = GetTrainAlertsTool::with_source(loopback(&url))
+            .execute(json!({}))
+            .await;
+        for result in [schedule, alerts] {
+            let text = result.content();
+            assert!(result.is_error(), "{status}: {text}");
+            assert!(text.contains(named), "{status}: {text}");
+            assert!(text.contains("not an empty timetable"), "{status}: {text}");
+        }
+    }
+}
+
+/// #12981: a 200 with an empty body decodes to a feed with no trip updates;
+/// both tools answer a feed failure, never an empty timetable or no alerts.
+#[tokio::test]
+async fn an_empty_feed_is_a_feed_failure_not_an_empty_timetable() {
+    let url = status_stub(200).await;
+    let schedule = GetTrainScheduleTool::with_source(loopback(&url))
+        .execute(json!({ "from": "Grand Central", "to": "Stamford" }))
+        .await;
+    let alerts = GetTrainAlertsTool::with_source(loopback(&url))
+        .execute(json!({}))
+        .await;
+    for result in [schedule, alerts] {
+        let text = result.content();
+        assert!(result.is_error(), "{text}");
+        assert!(text.contains("no trip updates"), "{text}");
+        assert!(text.contains("not an empty timetable"), "{text}");
+        assert!(!text.contains("\"departures\""), "{text}");
+        assert!(!text.contains("\"alerts\""), "{text}");
+    }
+}
+
+/// #12981: a feed with trains, none between the asked stations, is an empty
+/// answer and not a feed failure; only a feed with no trip updates is one.
+#[test]
+fn a_feed_with_trains_but_no_match_is_not_a_feed_failure() {
+    let gct = match_station("Grand Central").unwrap(); // "1"
+    let stamford = match_station("Stamford").unwrap(); // "124"
+    let now = 1_000_000_000;
+    // A Hudson trip that never reaches Stamford.
+    let hudson = trip("h1", "1", vec![stop("1", 1, Some(now + 100), None, None)]);
+    let feed = Feed {
+        trip_updates: vec![hudson],
+        alerts: vec![],
+    };
+    let checked = checked_feed(feed, true).expect("a feed with trains");
+    let out = build_schedule(&checked, gct, Some(stamford), None, 3, now);
+    assert_eq!(out["count"], 0);
+
+    let empty = checked_feed(Feed::default(), true);
+    assert!(matches!(empty, Err(FeedError::NoTripUpdates)), "{empty:?}");
+    let alerts_only = Feed {
+        trip_updates: vec![],
+        alerts: vec![Alert::default()],
+    };
+    assert!(checked_feed(alerts_only.clone(), false).is_ok());
+    let strict = checked_feed(alerts_only, true);
+    assert!(matches!(strict, Err(FeedError::NoTripUpdates)));
+    let bare = checked_feed(Feed::default(), false);
+    assert!(matches!(bare, Err(FeedError::NoTripUpdates)));
+}
+
 /// Live smoke test against the MTA feed — gated `#[ignore]` (network).
 #[tokio::test]
 #[ignore = "hits the live MTA Metro-North GTFS-RT feed; run manually with --ignored"]

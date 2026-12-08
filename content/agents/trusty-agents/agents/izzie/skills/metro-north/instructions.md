@@ -21,7 +21,10 @@ has one.
 
 If the tool returns an error saying the feed failed, tell the user the
 Metro-North feed could not be read and give the reason it states (for example
-HTTP 403). Never present a feed failure as "no trains".
+HTTP 403, or that the feed held no trip updates). Never present a feed failure
+as "no trains".
 
-If the result has no departures and no error, say no upcoming trains between
-those stations are in the feed right now.
+If the result has no departures and no error, the feed is working and has
+trains, but none of them run from that station to that destination (on that
+line, when one was given). Say that, and suggest checking the stations or the
+line.

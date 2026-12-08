@@ -83,13 +83,18 @@ impl FeedSource {
 ///
 /// Why: #12981 — an HTTP 403 must read as a feed failure naming the status,
 /// never as "no trains" or as an unreachable service.
-/// Test: `a_forbidden_feed_is_reported_as_a_feed_failure`.
+/// Test: `a_forbidden_feed_is_reported_as_a_feed_failure`,
+/// `a_real_http_error_status_is_a_feed_failure_naming_it`,
+/// `an_empty_feed_is_a_feed_failure_not_an_empty_timetable`.
 #[derive(Debug, thiserror::Error)]
 pub enum FeedError {
     #[error("the feed answered HTTP {0}")]
     Status(reqwest::StatusCode),
     #[error("the feed could not be reached: {0}")]
     Transport(#[from] reqwest::Error),
+    // #12981: an empty body or a dead feed decodes to zero trip updates.
+    #[error("the feed held no trip updates")]
+    NoTripUpdates,
 }
 
 /// The tool result for a failed feed fetch: an error naming the cause.
@@ -369,6 +374,39 @@ async fn fetch_feed_bytes(
     Ok(resp.bytes().await?.to_vec())
 }
 
+/// `feed`, unless it is too empty to answer from.
+///
+/// Why: #12981 — a 200 with an empty body, or a dead feed, decodes to a feed
+/// with no trip updates; answering from it would read as "no trains".
+/// What: with `need_trips` (the schedule) a feed with no trip updates is
+/// [`FeedError::NoTripUpdates`]; without it (the alerts) only a feed with no
+/// trip updates and no alerts is.
+/// Test: `an_empty_feed_is_a_feed_failure_not_an_empty_timetable`,
+/// `a_feed_with_trains_but_no_match_is_not_a_feed_failure`.
+fn checked_feed(feed: Feed, need_trips: bool) -> Result<Feed, FeedError> {
+    if feed.trip_updates.is_empty() && (need_trips || feed.alerts.is_empty()) {
+        return Err(FeedError::NoTripUpdates);
+    }
+    Ok(feed)
+}
+
+/// The [`checked_feed`] from `source` (`trips` as its `need_trips`), or the
+/// error result a tool returns.
+/// Test: `a_real_http_error_status_is_a_feed_failure_naming_it`,
+/// `an_empty_feed_is_a_feed_failure_not_an_empty_timetable`.
+async fn read_feed(
+    client: &reqwest::Client,
+    source: &FeedSource,
+    trips: bool,
+) -> Result<Feed, ToolResult> {
+    let bytes = fetch_feed_bytes(client, source, env_lookup)
+        .await
+        .map_err(|e| feed_failure(&e))?;
+    let feed = decode_feed(&bytes)
+        .map_err(|e| ToolResult::err(format!("failed to decode Metro-North feed: {e}")))?;
+    checked_feed(feed, trips).map_err(|e| feed_failure(&e))
+}
+
 /// True when `to` is `https` on the same host and port as `from` (#12981).
 /// Test: `only_a_same_origin_https_redirect_is_followed`.
 fn same_https_origin(from: &reqwest::Url, to: &reqwest::Url) -> bool {
@@ -508,13 +546,10 @@ impl ToolExecutor for GetTrainScheduleTool {
             Ok(q) => q,
             Err(e) => return ToolResult::err(e),
         };
-        let bytes = match fetch_feed_bytes(&self.client, &self.source, env_lookup).await {
-            Ok(b) => b,
-            Err(e) => return feed_failure(&e),
-        };
-        let feed = match decode_feed(&bytes) {
+        // #12981: a feed with no trip updates is a feed failure, not "no trains".
+        let feed = match read_feed(&self.client, &self.source, true).await {
             Ok(f) => f,
-            Err(e) => return ToolResult::err(format!("failed to decode Metro-North feed: {e}")),
+            Err(failure) => return failure,
         };
         let now = chrono::Utc::now().timestamp();
         let out = build_schedule(
@@ -593,13 +628,10 @@ impl ToolExecutor for GetTrainAlertsTool {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        let bytes = match fetch_feed_bytes(&self.client, &self.source, env_lookup).await {
-            Ok(b) => b,
-            Err(e) => return feed_failure(&e),
-        };
-        let feed = match decode_feed(&bytes) {
+        // #12981: an empty feed is a feed failure, not "no alerts".
+        let feed = match read_feed(&self.client, &self.source, false).await {
             Ok(f) => f,
-            Err(e) => return ToolResult::err(format!("failed to decode Metro-North feed: {e}")),
+            Err(failure) => return failure,
         };
         let out = build_alerts(&feed, line.as_deref());
         match serde_json::to_string(&out) {
