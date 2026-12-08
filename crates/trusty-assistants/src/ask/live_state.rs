@@ -25,9 +25,9 @@
 //!   [`UNVERIFIED`], outside fenced code ([`claims`]).
 //!
 //! A question that neither names `list_tasks` nor is a live task question
-//! (a recap, a draft, a write) triggers no engine read and no reply swap: the
-//! model answers as it chooses, and its ids and titles are checked only when
-//! it called a connector itself in that turn.
+//! (a recap, a draft, a write, advice) triggers no engine read and no reply
+//! swap: the model answers as it chooses, and its ids and titles are checked
+//! only when it called a connector itself in that turn.
 //!
 //! Evidence is only the live connectors' successful results, the question and
 //! the instructions. Replayed turns, the recall block and `okg_search` results

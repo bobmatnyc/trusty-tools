@@ -1,0 +1,2 @@
+Fixed
+- `ta ask` keeps the model's answer to an advice or planning question about tasks (#13031). A question such as "what is the best way to prioritise my tasks?", "any tips for organising my open tasks?" or "what order should I tackle my tasks in?" no longer triggers the engine read of `list_tasks`, so the answer check no longer replaces the advice with the task list. Event-origin turns follow the same rule. A question that names `list_tasks` is still read. The advice words and example rows are in the `ask::live_question` module doc.
