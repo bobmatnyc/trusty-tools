@@ -1127,6 +1127,8 @@ done
 # starts <want bin>, and the daemon sees no __MISE_* name.
 expect_mise_run() {
   local name="$1" dir="$2" want="$3" out status
+  # The sandbox home by variable: a literal <dir>/home path trips OPERATOR_PATH.
+  local sbx_home="$dir/sbx/home"
   set +e
   out="$(PATH="$4:$NO_TM_PATH" run_launcher --dir "$dir/sbx" 2>&1)"
   status=$?
@@ -1134,10 +1136,10 @@ expect_mise_run() {
   if [ "$status" -ne 0 ]; then
     fail "$name" "launcher exit $status"
     printf '%s\n' "$out" | sed 's/^/    /'
-  elif [ ! -f "$dir/sbx/home/stub-env-names" ]; then
+  elif [ ! -f "$sbx_home/stub-env-names" ]; then
     fail "$name" "the stub never ran"
-  elif grep -q '^__MISE' "$dir/sbx/home/stub-env-names"; then
-    fail "$name" "the daemon saw $(grep '^__MISE' "$dir/sbx/home/stub-env-names" | tr '\n' ' ')"
+  elif grep -q '^__MISE' "$sbx_home/stub-env-names"; then
+    fail "$name" "the daemon saw $(grep '^__MISE' "$sbx_home/stub-env-names" | tr '\n' ' ')"
   elif ! printf '%s' "$out" | grep -qF "command: env -i HOME PATH TRUSTY_DATA_DIR_OVERRIDE TRUSTY_SANDBOX TMUX_TMPDIR LANG RUST_LOG $want daemon --sandbox"; then
     fail "$name" "the launcher did not start $want"
     printf '%s\n' "$out" | sed 's/^/    /'
@@ -1158,13 +1160,14 @@ MC="$(mise_case mise-plain)"
 expect_mise_run mise-plain-tm "$MC" "$MC/real/tm" "$MC/real:$MC/shims:$MC/bin"
 # mise-shim-none: neither route names a real tm; refuse, start nothing.
 MC="$(mise_case mise-none)"
+MC_HOME="$MC/sbx/home"
 set +e
 OUTMN="$(PATH="$MC/shims:$MC/bin:$NO_TM_PATH" run_launcher --dir "$MC/sbx" 2>&1)"
 STATUSMN=$?
 set -e
 if [ "$STATUSMN" -ne 1 ] || ! printf '%s' "$OUTMN" | grep -qF "is a mise shim and neither"; then
   fail mise-shim-none "exit $STATUSMN, output: $OUTMN"
-elif [ -e "$MC/sbx/home/stub-env-names" ]; then
+elif [ -e "$MC_HOME/stub-env-names" ]; then
   fail mise-shim-none "the stub ran"
 else
   pass mise-shim-none
