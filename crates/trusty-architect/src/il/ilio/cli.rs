@@ -6,16 +6,17 @@
 //! What: [`run_ilio`] runs `table`, `parse`, `check`, `expand`, `relay`, `apply`
 //! and `collapse` against `$ILIO_PROJECT` (the ledger project directory) and
 //! `$ILIO_DIR` (R library, `epoch.json`). `check` and `apply` exit 1 with
-//! `IL-REJECT ...` on stdout for a grammar or planning refusal (#12294); a write
-//! the ledger refuses exits 2 as `ilio: <msg>`. `record`
+//! every `IL-REJECT ...` line on stdout for a grammar, planning or dry-run refusal,
+//! and log one `reject` metrics row per line (#12294, #13005); a write the ledger
+//! refuses past the dry run exits 2 as `ilio: <msg>`. `record`
 //! is not ported. `apply` writes the ledger only (see `apply.rs`). #12502: an
 //! accepted `check` or `apply` prints its `IL-WARN LONG` lines on stderr.
 //! Test: `tests/il_ilio.rs`.
 
-use super::apply::{apply_block, plan, problem_line};
-use super::check::check;
+use super::apply::apply_block;
 use super::collapse::collapse;
-use super::warn::{log_warnings, warn_all};
+use super::dry::check_all;
+use super::warn::{log_rejects, log_warnings, warn_all};
 use super::{Lib, expand, fit_rows, parse_block, relay_text, table_rows};
 use crate::il::args::Spec;
 use crate::il::cli::{Cx, parse_args};
@@ -143,20 +144,27 @@ fn stdin_verb(
             Ok(0)
         }
         "check" => {
-            let err = refusal(cx, text, st, lib)?;
-            if err.is_none() {
+            let errs = refusal(cx, text, st, lib, ledger)?;
+            if errs.is_empty() {
                 warn(cx, "check", text);
             }
-            cx.out.println(err.as_deref().unwrap_or("OK"));
-            Ok(i32::from(err.is_some()))
+            cx.out.println(&if errs.is_empty() {
+                "OK".to_owned()
+            } else {
+                errs.join("\n")
+            });
+            rejects(cx, "check", &errs, text);
+            Ok(i32::from(!errs.is_empty()))
         }
         "expand" => {
             cx.out.println(&expand(text, st, lib));
             Ok(0)
         }
         _ => {
-            if let Some(err) = refusal(cx, text, st, lib)? {
-                cx.out.println(&err);
+            let errs = refusal(cx, text, st, lib, ledger)?;
+            if !errs.is_empty() {
+                cx.out.println(&errs.join("\n"));
+                rejects(cx, "apply", &errs, text);
                 return Ok(1);
             }
             let who = cx.env.get("ILIO_WHO").unwrap_or("tm-architect").to_owned();
@@ -171,18 +179,41 @@ fn stdin_verb(
 }
 
 /// Why: `check` and `apply` print every line `apply` would refuse as
-/// `IL-REJECT <code> <field>: <detail>` on stdout and exit 1 (`check_all`, #12294).
-/// What: the first grammar reject ([`check`]); else each planning problem
-/// ([`plan`] on the read snapshot, the dashboard arm off), one line each; else `None`.
-/// Test: `check_matches_python_on_more_blocks`, `apply_matches_python_on_more_blocks`.
-fn refusal(cx: &Cx, text: &str, st: &Json, lib: &Lib) -> IlResult<Option<String>> {
-    if let Some(err) = check(text, st, lib) {
-        return Ok(Some(err));
-    }
+/// `IL-REJECT <code> <field>: <detail>` on stdout and exit 1 (`check_all`, #12294, #13005).
+/// What: [`check_all`] on the read snapshot, the dry run's commit on a copy of `ledger`.
+/// Test: `check_prints_every_grammar_reject_and_the_planning_lines`,
+/// `dry_run_refusals_report_through_the_reject_path`, `check_matches_python_on_more_blocks`.
+fn refusal(
+    cx: &Cx,
+    text: &str,
+    st: &Json,
+    lib: &Lib,
+    ledger: &crate::il::Ledger,
+) -> IlResult<Vec<String>> {
     let who = cx.env.get("ILIO_WHO").unwrap_or("tm-architect");
-    let p = plan(text, st, who, cx.ctx().epoch(), true)?;
-    let lines: Vec<String> = p.problems.iter().map(problem_line).collect();
-    Ok((!lines.is_empty()).then(|| lines.join("\n")))
+    let mut ctx = cx.ctx();
+    check_all(text, st, lib, who, &mut ctx, Some(ledger))
+}
+
+/// Why: rejects per day are counted from the metrics file (#13005).
+/// What: ilio `log_rejects(verb, lines, text)`: one `reject` row per line in
+/// `$ILIO_DIR/metrics.jsonl` (`ILIO_SESSION`, default `tm-architect`); the file is
+/// opened even for no lines, as the script's append does; a failed write prints
+/// `ilio: reject not logged: <e>`. With no `$ILIO_DIR` nothing is written.
+/// Test: `rejects_are_logged_to_metrics`.
+fn rejects(cx: &mut Cx, verb: &str, lines: &[String], text: &str) {
+    let Some(dir) = cx.env.get("ILIO_DIR").map(PathBuf::from) else {
+        return;
+    };
+    let session = cx
+        .env
+        .get("ILIO_SESSION")
+        .unwrap_or("tm-architect")
+        .to_owned();
+    let now = cx.clock.now_unix();
+    if let Err(e) = log_rejects(&dir, verb, &session, lines, text, now) {
+        cx.out.eprintln(&format!("ilio: reject not logged: {e}"));
+    }
 }
 
 /// Why: an accepted 241-400 character line warns, never refuses (#12502).

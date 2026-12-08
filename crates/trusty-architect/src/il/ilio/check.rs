@@ -5,11 +5,11 @@
 //! secrets, `pct`, reminders, and every id against the ledger (stale, re-issued,
 //! look-alike). The reject text `IL-REJECT <CODE> <field>: <expected>` is what the
 //! model reads and retries on, so it must match `ilio.py` exactly.
-//! What: [`check`] returns `None` for a valid block, else the reject line. The
-//! codes: NO-BLOCK, MISSING, ORDER, FIELD, LONG, SECRET, PCT, REMIND, BADID,
-//! STALE-ID, RREF. [`parse_remind`] is the `REMIND` regex.
+//! What: [`grammar`] returns every grammar reject line (#13005), [`check`] the
+//! first one. The codes: NO-BLOCK, MISSING, ORDER, FIELD, LONG, SECRET, PCT,
+//! REMIND, BADID, STALE-ID, RREF. [`parse_remind`] is the `REMIND` regex.
 //! Test: `golden_steps_match_python_byte_for_byte` (every reject code), `check_matches_python_on_more_blocks`,
-//! `ilio_check_warns_on_a_long_line_and_refuses_over_400`.
+//! `ilio_check_warns_on_a_long_line_and_refuses_over_400`, `a_repeated_field_is_labelled`.
 
 use super::idre::{id_full, ids_in, lookalike_full, rrefs_in};
 use super::secret::looks_secret;
@@ -82,7 +82,7 @@ pub fn parse_remind(v: &str) -> Option<RemindLine> {
 }
 
 /// `remind_problem`: `None` when a `remind:` value is valid, else the expected form or the reason.
-fn remind_problem(v: &str, st: &Json) -> Option<String> {
+pub(super) fn remind_problem(v: &str, st: &Json) -> Option<String> {
     let Some(m) = parse_remind(v) else {
         // #12294: the form reject names the at= shapes and the loose form (2b2096bf06).
         return Some(
@@ -100,8 +100,8 @@ fn remind_problem(v: &str, st: &Json) -> Option<String> {
         .err()
 }
 
-fn reject(code: &str, field: &str, expected: &str) -> Option<String> {
-    Some(format!("IL-REJECT {code} {field}: {expected}"))
+fn reject(code: &str, field: &str, expected: &str) -> String {
+    format!("IL-REJECT {code} {field}: {expected}")
 }
 
 fn split_ids(v: &str) -> Vec<&str> {
@@ -113,18 +113,17 @@ fn pct_ok(v: &str) -> bool {
     !chars.is_empty() && parse_digits(&chars).is_some_and(|n| n <= 100)
 }
 
-/// Checks the ids of a `task`, `open` or `close` field.
-fn check_ids(k: &str, v: &str, st: &Json) -> Option<String> {
+/// The rejects for the ids of a `task`, `open` or `close` value: every look-alike token, then every stale id.
+fn check_ids(lab: &str, v: &str, ids: &super::LedgerIds, out: &mut Vec<String>) {
     for tok in split_ids(v) {
         if !tok.is_empty() && lookalike_full(tok) && id_full(tok).is_none() {
-            return reject(
+            out.push(reject(
                 "BADID",
-                k,
+                lab,
                 &format!("{tok} is not base 34 (no o, no l; did you mean 0 or 1)"),
-            );
+            ));
         }
     }
-    let ids = ledger_ids(st);
     let chars: Vec<char> = v.chars().collect();
     for m in ids_in(&chars) {
         if m.pre == 'R' {
@@ -138,114 +137,166 @@ fn check_ids(k: &str, v: &str, st: &Json) -> Option<String> {
             .and_then(|f| ids.iter().find(|(id, ..)| id == f))
             .or_else(|| ids.iter().find(|(id, ..)| id.ends_with(&suffix)));
         let Some(hit) = hit else {
-            return reject("STALE-ID", k, &format!("{shown} is not in the ledger"));
+            out.push(reject(
+                "STALE-ID",
+                lab,
+                &format!("{shown} is not in the ledger"),
+            ));
+            continue;
         };
         if let (Some(stamp), Some(holder)) = (&m.stamp, &hit.3)
             && stamp != holder
         {
-            return reject(
+            out.push(reject(
                 "STALE-ID",
-                k,
+                lab,
                 &format!("{shown} was re-issued; holder created @{holder}"),
-            );
+            ));
         }
     }
-    None
 }
 
-/// `check`: `None` when the block is valid, else `IL-REJECT <code> <field>: <expected>`.
-pub fn check(text: &str, st: &Json, lib: &Lib) -> Option<String> {
+/// `_check_row`: every grammar reject for one block line `k: v`, labelled `lab`.
+fn check_row(
+    k: &str,
+    v: &str,
+    lab: &str,
+    st: &Json,
+    ids: &super::LedgerIds,
+    lib: &Lib,
+) -> Vec<String> {
+    if !FIELDS.contains(&k) {
+        return vec![reject(
+            "FIELD",
+            lab,
+            &format!("unknown field; allowed {}", FIELDS.join(",")),
+        )];
+    }
+    let mut out = Vec::new();
+    let cap = if k == "new" {
+        NEW_LINE_MAX
+    } else {
+        LINE_HARD_MAX
+    };
+    let n = format!("{k}: {v}").chars().count();
+    if n > cap {
+        // #12502: the reject names the length, as `ilio.py` does at 57cb71a473.
+        out.push(reject("LONG", lab, &format!("{n} > {cap}")));
+    }
+    if looks_secret(v) {
+        out.push(reject(
+            "SECRET",
+            lab,
+            "a secret-shaped value; record its location only",
+        ));
+    }
+    if k == "pct" && !pct_ok(v) {
+        // #12294: the reject names the bad value, `{v[:20]!r}` (2b2096bf06).
+        let head: String = v.chars().take(20).collect();
+        out.push(reject(
+            "PCT",
+            lab,
+            &format!("an integer 0-100, got {}", py_repr(&head)),
+        ));
+    }
+    if k == "remind" {
+        // #12294: the REMIND line is no longer cut at 200 characters (2b2096bf06).
+        out.extend(remind_problem(v, st).map(|bad| reject("REMIND", lab, &bad)));
+        return out;
+    }
+    if k == "goal"
+        || (matches!(k, "task" | "open" | "close" | "done" | "next") && v.starts_with("free:"))
+    {
+        return out;
+    }
+    // #12502 (baseline 57cb71a473): `task: <id> <free title>`: only the first word is an id.
+    let scan = if k == "task" {
+        v.split(is_space).find(|w| !w.is_empty()).unwrap_or("")
+    } else {
+        v
+    };
+    if matches!(k, "task" | "open" | "close") {
+        check_ids(lab, scan, ids, &mut out);
+    }
+    if k == "done" {
+        for r in rrefs_in(v) {
+            if relay_text(&r, &[], lib).is_none() {
+                out.push(reject("RREF", lab, &format!("{r} is not in the R library")));
+            }
+        }
+    }
+    out
+}
+
+/// Why: the model fixes every line of a refused block in one retry, so `ilio.py`
+/// `check_all` reports each grammar reject, not only the first (#13005).
+/// What: the grammar pass of `check_all`: NO-BLOCK alone; else each MISSING field,
+/// one ORDER line, then every reject of every line (`_check_row`), a repeated field
+/// labelled `<field>[<i>]` (#13005). The planning problems are added by
+/// [`super::dry::check_all`].
+/// Test: `check_prints_every_grammar_reject_and_the_planning_lines`, `a_repeated_field_is_labelled`,
+/// `golden_steps_match_python_byte_for_byte`.
+pub fn grammar(text: &str, st: &Json, lib: &Lib) -> Vec<String> {
     let Some(rows) = parse_block(text) else {
-        return reject("NO-BLOCK", "il", "end the turn with one ```il fenced block");
+        return vec![reject(
+            "NO-BLOCK",
+            "il",
+            "end the turn with one ```il fenced block",
+        )];
     };
     let names: Vec<&str> = rows.iter().map(|(k, _)| k.as_str()).collect();
-    for want in REQUIRED {
-        if !names.contains(&want) {
-            return reject(
+    let mut out: Vec<String> = REQUIRED
+        .iter()
+        .filter(|want| !names.contains(want))
+        .map(|want| {
+            reject(
                 "MISSING",
                 want,
                 &format!("required fields {}", REQUIRED.join(",")),
-            );
-        }
-    }
+            )
+        })
+        .collect();
     let order: Vec<usize> = names
         .iter()
         .filter_map(|k| FIELDS.iter().position(|f| f == k))
         .collect();
     if order.windows(2).any(|w| w[0] > w[1]) {
-        return reject(
+        out.push(reject(
             "ORDER",
             names[0],
             &format!("fields in the order {}...", FIELDS[..10].join(",")),
-        );
+        ));
     }
+    let ids = ledger_ids(st);
+    let mut seen: Vec<(&str, usize)> = Vec::new();
     for (k, v) in &rows {
         let k = k.as_str();
-        if !FIELDS.contains(&k) {
-            return reject(
-                "FIELD",
-                k,
-                &format!("unknown field; allowed {}", FIELDS.join(",")),
-            );
-        }
-        let cap = if k == "new" {
-            NEW_LINE_MAX
-        } else {
-            LINE_HARD_MAX
-        };
-        let n = format!("{k}: {v}").chars().count();
-        if n > cap {
-            // #12502: the reject names the length, as `ilio.py` does at 57cb71a473.
-            return reject("LONG", k, &format!("{n} > {cap}"));
-        }
-        if looks_secret(v) {
-            return reject(
-                "SECRET",
-                k,
-                "a secret-shaped value; record its location only",
-            );
-        }
-        if k == "pct" && !pct_ok(v) {
-            // #12294: the reject names the bad value, `{v[:20]!r}` (2b2096bf06).
-            let head: String = v.chars().take(20).collect();
-            return reject(
-                "PCT",
-                "pct",
-                &format!("an integer 0-100, got {}", py_repr(&head)),
-            );
-        }
-        if k == "remind" {
-            // #12294: the REMIND line is no longer cut at 200 characters (2b2096bf06).
-            if let Some(bad) = remind_problem(v, st) {
-                return reject("REMIND", "remind", &bad);
+        let i = match seen.iter_mut().find(|(f, _)| *f == k) {
+            Some((_, n)) => {
+                *n += 1;
+                *n
             }
-            continue;
-        }
-        if k == "goal"
-            || (matches!(k, "task" | "open" | "close" | "done" | "next") && v.starts_with("free:"))
-        {
-            continue;
-        }
-        // #12502 (baseline 57cb71a473): `task: <id> <free title>`: only the first word is an id.
-        let scan = if k == "task" {
-            v.split(is_space).find(|w| !w.is_empty()).unwrap_or("")
-        } else {
-            v
-        };
-        if matches!(k, "task" | "open" | "close")
-            && let Some(r) = check_ids(k, scan, st)
-        {
-            return Some(r);
-        }
-        if k == "done" {
-            for r in rrefs_in(v) {
-                if relay_text(&r, &[], lib).is_none() {
-                    return reject("RREF", "done", &format!("{r} is not in the R library"));
-                }
+            None => {
+                seen.push((k, 1));
+                1
             }
-        }
+        };
+        // #13005: a field that repeats names its line, `pct[2]`.
+        let lab = if names.iter().filter(|n| **n == k).count() > 1 {
+            format!("{k}[{i}]")
+        } else {
+            k.to_owned()
+        };
+        out.extend(check_row(k, v, &lab, st, &ids, lib));
     }
-    None
+    out
+}
+
+/// The first grammar reject ([`grammar`]), or `None`; `il_agent` checks a handback with it.
+/// `ilio.py` `check` is the first line of `check_all`, which adds the planning problems:
+/// [`super::dry::check_all`].
+pub fn check(text: &str, st: &Json, lib: &Lib) -> Option<String> {
+    grammar(text, st, lib).into_iter().next()
 }
 
 #[cfg(test)]

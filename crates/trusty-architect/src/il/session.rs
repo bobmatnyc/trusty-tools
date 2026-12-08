@@ -2,7 +2,7 @@
 //!
 //! Why: the session record (task, next, waiting_on, owed, agents, crons, refs,
 //! boundary, ctx_use) is what the digest prints first and what a fresh PM reads
-//! on resume. It is capped at 2048 bytes so it cannot crowd the ledger.
+//! on resume. It is capped at 8192 bytes so it cannot crowd the ledger.
 //! What: [`apply_session`] validates every field the op carries, merges it into a
 //! copy of `state.session` (omitted fields stay), checks the size, and replaces
 //! the record. Limits and messages follow `datg.py` `apply_session`.
@@ -22,7 +22,8 @@ const WHO: [&str; 5] = ["owner", "architect", "ci", "agent", "other"];
 const VAGUE: [&str; 11] = [
     "latest", "main", "master", "head", "current", "tbd", "unknown", "?", "n/a", "none", "-",
 ];
-const SESSION_MAX: usize = 2048;
+// #13005: the freeze cap, raised from 2048 on purpose (D9v, Architect 8e6e5a7cac).
+const SESSION_MAX: usize = 8192;
 const REFS_MAX: usize = 12;
 /// Owed rows the digest shows as `(n/8)`.
 pub const OWED_MAX: usize = 8;
