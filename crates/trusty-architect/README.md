@@ -682,7 +682,13 @@ Until the poller flip every verb writes only under
 refused with exit 2. Live files are read only. `task-progress` starts the
 checkout's `scripts/il_dashboard_sync.py` as the script does: `--only TASK`
 after a `--task` run, `--pm-sweep` after a full run that moved a task, nothing
-with `--dry-run` or `--no-sync`. Watched repos and gh config directories come from the rig
+with `--dry-run` or `--no-sync`. Stated deviation from `task_progress.py`
+(#12294): when `local/cache/tasks.db` cannot be read (missing, corrupt,
+locked past the timeout, no `events` table) `task-progress` fails closed: it
+writes no figure and no cursor, prints one `task_progress: tasks.db
+unreadable: <cause>` line on stderr, exits 1 and starts no sync, `--task`
+included. The script read such a database as "no events" and saved a 0
+cursor. A database that reads and has no events is not an error. Watched repos and gh config directories come from the rig
 table; the checkouts root from `local/architect.json` `projects_root`.
 `task-ingest --sweep` and `--backfill` print progress to stderr only: the
 fresh file count at the start, then `task_ingest: sweep N/M files, K rows,

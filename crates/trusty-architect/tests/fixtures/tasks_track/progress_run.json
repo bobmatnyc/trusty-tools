@@ -688,6 +688,7 @@
    "name": "unreadable-db",
    "state_file": null,
    "broken_db": true,
+   "deviation": "#12294 stated deviation: the port fails closed on an unreadable tasks.db (no figure, no cursor); the runs below are the script's recorded behaviour, kept as documentation and not replayed",
    "runs": [
     {
      "dry": false,

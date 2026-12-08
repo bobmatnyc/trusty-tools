@@ -118,3 +118,62 @@ fn progress_cli_goldens_replay_through_the_cli() {
         }
     }
 }
+
+/// Why: #12294 stated deviation (Architect ruling): an unreadable `tasks.db`
+/// fails the verb closed, and no sync starts for it, `--task` included,
+/// where the script exits 0 and starts the `--only` sync.
+/// What: a corrupt `tasks.db`; per argv (full, `--task`, `--dry-run`): exit
+/// 1, no stdout, exactly one stderr line naming the cause, no recorded
+/// sync, the live ledger bytes unchanged and no state file.
+/// Test: `progress_cli_fails_closed_on_an_unreadable_db`.
+#[test]
+fn progress_cli_fails_closed_on_an_unreadable_db() {
+    let world_g = fixture("progress_run.json");
+    let clock = FakeClock::new(world_g["now"].as_f64().expect("now"));
+    for argv in [vec![], vec!["--task", "aq-T0b"], vec!["--dry-run"]] {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+        let case = json!({"broken_db": true, "state_file": null, "ledger": null});
+        let (co, dash) = world(&root, &world_g, &case);
+        let live = co.join("local/il/.trusty-mpm/datg/state.json");
+        let live_before = std::fs::read(&live).expect("live ledger");
+        let dash_s = dash.to_string_lossy().into_owned();
+        let env = move |k: &str| (k == "DASHBOARD_ROOT").then(|| dash_s.clone());
+        let mut syncs: Vec<Vec<String>> = Vec::new();
+        let mut record = |a: &[String]| syncs.push(a.to_vec());
+        let mut stdin = std::io::empty();
+        let mut deps = Deps {
+            clock: &clock,
+            env: &env,
+            checkout: Some(co.as_path()),
+            home: Some(root.join("home")),
+            exe: None,
+            stdin: &mut stdin,
+            sync: &mut record,
+        };
+        let mut args = vec!["task-progress".to_owned()];
+        args.extend(argv.iter().map(|a| (*a).to_owned()));
+        let out = run(&args, &mut deps);
+        let at = format!("{argv:?}");
+        assert_eq!(out.code, 1, "{at}: {}", out.stderr);
+        assert_eq!(out.stdout, "", "{at}: no partial stdout");
+        assert_eq!(out.stderr.lines().count(), 1, "{at}: {}", out.stderr);
+        assert!(
+            out.stderr
+                .starts_with("task_progress: tasks.db unreadable: ")
+                && out.stderr.ends_with('\n'),
+            "{at}: {}",
+            out.stderr
+        );
+        assert!(syncs.is_empty(), "{at}: no sync: {syncs:?}");
+        assert_eq!(
+            std::fs::read(&live).expect("live ledger"),
+            live_before,
+            "{at}"
+        );
+        assert!(
+            !shadow_of(&co).progress_state().exists(),
+            "{at}: no state saved"
+        );
+    }
+}

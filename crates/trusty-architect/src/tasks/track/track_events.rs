@@ -9,7 +9,9 @@
 //! database read-only through the system `sqlite3` (the crate links no
 //! SQLite, #9171 A1). The writer, `record`, is `commit_hooks::tasks_db`.
 //! The task-progress readers [`task_events`] and [`max_eid`] and the kinds
-//! [`LEDGER`] and [`OWNER`] are as at freeze `2b2096bf06`; the writers
+//! [`LEDGER`] and [`OWNER`] are as at freeze `2b2096bf06`, with fallible
+//! twins [`try_max_eid`] and [`try_task_events`] for the run that fails
+//! closed (#12294); the writers
 //! `record_ledger` and `record_owner` have no Rust caller and are not ported.
 //! Test: `tests/tasks_track_parity.rs` (`track_events_reads_match_python`,
 //! `track_events_task_progress_readers_match_python`).
@@ -109,14 +111,48 @@ pub fn bare(task: &str) -> &str {
 /// missing table or an empty one.
 /// Test: `track_events_task_progress_readers_match_python`.
 pub fn max_eid(db: &Path) -> i64 {
+    try_max_eid(db).unwrap_or(0)
+}
+
+/// Why: the task-progress run fails closed on a `tasks.db` it cannot read
+/// (#12294, a stated deviation); [`max_eid`] keeps the script's 0.
+/// What: the newest `eid` (0 for an empty table), or why it could not be
+/// read: a missing file, the `sqlite3` failure (corrupt, locked past the
+/// timeout, no `events` table) or output that is not a count.
+/// Test: `progress_run_fails_closed_on_a_bad_source`.
+///
+/// # Errors
+/// The read failure text.
+pub fn try_max_eid(db: &Path) -> Result<i64, String> {
     if !db.exists() {
-        return 0;
+        return Err("tasks.db missing".to_owned());
     }
-    query(db, "SELECT coalesce(max(eid), 0) FROM events;")
-        .ok()
-        .and_then(|rows| rows.first().and_then(|r| r.first()).cloned())
+    let rows = query(db, "SELECT coalesce(max(eid), 0) FROM events;")?;
+    rows.first()
+        .and_then(|r| r.first())
         .and_then(|n| n.trim().parse::<i64>().ok())
-        .unwrap_or(0)
+        .ok_or_else(|| "sqlite3 returned no max(eid)".to_owned())
+}
+
+/// One task's rows, oldest first, or the read failure text.
+fn events_of(db: &Path, t: &str) -> Result<Vec<TaskEvent>, String> {
+    let sql = format!(
+        "SELECT eid, quote(ts), kind, ref, msg_id FROM events WHERE task = {} OR task LIKE {} ORDER BY ts, eid;",
+        crate::commit_hooks::tasks_db::lit(t),
+        crate::commit_hooks::tasks_db::lit(&format!("{t}@%"))
+    );
+    let rows = query(db, &sql)?;
+    let mut list = Vec::with_capacity(rows.len());
+    for row in rows {
+        let [eid, ts, kind, rf, msg_id] = row.as_slice() else {
+            continue;
+        };
+        let (Ok(eid), Ok(ts)) = (eid.parse::<i64>(), ts.parse::<f64>()) else {
+            continue;
+        };
+        list.push((eid, ts, kind.clone(), rf.clone(), msg_id.clone()));
+    }
+    Ok(list)
 }
 
 /// Why: progress counts a task's own recorded events, never a parent's.
@@ -132,25 +168,32 @@ pub fn task_events(db: &Path, tasks: &[String]) -> BTreeMap<String, Vec<TaskEven
         return out;
     }
     for t in tasks {
-        let sql = format!(
-            "SELECT eid, quote(ts), kind, ref, msg_id FROM events WHERE task = {} OR task LIKE {} ORDER BY ts, eid;",
-            crate::commit_hooks::tasks_db::lit(t),
-            crate::commit_hooks::tasks_db::lit(&format!("{t}@%"))
-        );
-        let Ok(rows) = query(db, &sql) else {
+        let Ok(list) = events_of(db, t) else {
             break;
         };
-        let mut list = Vec::with_capacity(rows.len());
-        for row in rows {
-            let [eid, ts, kind, rf, msg_id] = row.as_slice() else {
-                continue;
-            };
-            let (Ok(eid), Ok(ts)) = (eid.parse::<i64>(), ts.parse::<f64>()) else {
-                continue;
-            };
-            list.push((eid, ts, kind.clone(), rf.clone(), msg_id.clone()));
-        }
         out.insert(t.clone(), list);
     }
     out
+}
+
+/// Why: the task-progress run must not compute figures from an events
+/// table it could not read (#12294, a stated deviation from the script).
+/// What: [`task_events`] that fails instead: a missing file, or the first
+/// `sqlite3` failure, is an error even when `tasks` is empty. A database
+/// that reads and has no rows for a task gives that task an empty list.
+/// Test: `progress_run_fails_closed_on_a_bad_source`.
+///
+/// # Errors
+/// The read failure text.
+pub fn try_task_events(
+    db: &Path,
+    tasks: &[String],
+) -> Result<BTreeMap<String, Vec<TaskEvent>>, String> {
+    if !db.exists() {
+        return Err("tasks.db missing".to_owned());
+    }
+    tasks
+        .iter()
+        .map(|t| events_of(db, t).map(|list| (t.clone(), list)))
+        .collect()
 }

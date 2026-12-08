@@ -12,15 +12,18 @@
 //! `--only ID` after a `--task` run (also when the run failed), `--pm-sweep`
 //! after a full run that moved a task; never for `--dry-run`, `--no-sync`, a
 //! skipped run or a failed full run. A failed run prints
-//! `task_progress: <error>` and exits 0.
-//! Test: `progress_cli_goldens_replay_through_the_cli` (tests/tasks_track_progress_cli.rs),
+//! `task_progress: <error>` and exits 0, but for an unreadable `tasks.db`:
+//! one `task_progress: tasks.db unreadable: <cause>` line, exit 1, no stdout
+//! and no sync, `--task` included (#12294, stated deviation).
+//! Test: `progress_cli_goldens_replay_through_the_cli`,
+//! `progress_cli_fails_closed_on_an_unreadable_db` (tests/tasks_track_progress_cli.rs),
 //! `cli_task_progress_prints_the_script_lines` (tests/tasks_track_cli.rs).
 // #12294: C1b, the CLI arm moved out of cli.rs with the script's own flags.
 
 use std::path::Path;
 
 use super::cli::{Deps, seed_ledger};
-use super::progress_run::{self, Inputs, RunArgs};
+use super::progress_run::{self, Inputs, ProgressRunError, RunArgs};
 use super::shadow::ShadowRoot;
 use crate::argparse::{self, HELP, Opt, Parsed};
 use crate::writers::{Outcome, outcome};
@@ -75,7 +78,11 @@ pub(crate) fn run(
     let res = pass(checkout, shadow, deps, &run_args);
     let res = match res {
         Ok(res) => res,
-        Err(e) => {
+        // #12294: stated deviation, an unreadable tasks.db fails closed: exit 1, no sync.
+        Err(Fail::Unreadable(e)) => {
+            return outcome(String::new(), format!("task_progress: {e}\n"), 1);
+        }
+        Err(Fail::Other(e)) => {
             // The script never breaks the poller or a commit: exit 0.
             if let (Some(t), false, false) = (task.as_deref(), dry, no_sync) {
                 (deps.sync)(&["--only".to_owned(), t.to_owned()]);
@@ -97,13 +104,20 @@ pub(crate) fn run(
     outcome(stdout, String::new(), 0)
 }
 
+/// Why a pass failed: an unreadable `tasks.db` (fails closed) or any other
+/// error (the script's `task_progress: <error>`, exit 0).
+enum Fail {
+    Unreadable(String),
+    Other(String),
+}
+
 /// Seeds the trial ledger from the live one and runs one pass over it.
 fn pass(
     checkout: &Path,
     shadow: &ShadowRoot,
     deps: &Deps<'_>,
     args: &RunArgs,
-) -> Result<progress_run::RunResult, String> {
+) -> Result<progress_run::RunResult, Fail> {
     let env = |k: &str| (deps.env)(k);
     let live = crate::il::resolve(&crate::il::Where {
         project: checkout.join("local").join("il"),
@@ -112,8 +126,8 @@ fn pass(
         env_session: env("DATG_SESSION"),
         tmux_pane: env("TMUX_PANE"),
     })
-    .map_err(|e| format!("DatgError: {e}"))?;
-    seed_ledger(shadow, &live.state)?;
+    .map_err(|e| Fail::Other(format!("DatgError: {e}")))?;
+    seed_ledger(shadow, &live.state).map_err(Fail::Other)?;
     // #12294: the points rule reads tasks.db events and the dashboard root.
     let inputs = Inputs {
         tasks_db: checkout.join("local").join("cache").join("tasks.db"),
@@ -122,7 +136,10 @@ fn pass(
             .map_or_else(|| checkout.join("local").join("owner-queue"), Into::into),
     };
     let session = env("DATG_SESSION").unwrap_or_default();
-    progress_run::run(shadow, &inputs, args, deps.clock, &session).map_err(|e| e.to_string())
+    progress_run::run(shadow, &inputs, args, deps.clock, &session).map_err(|e| match e {
+        ProgressRunError::TasksDbUnreadable(_) => Fail::Unreadable(e.to_string()),
+        _ => Fail::Other(e.to_string()),
+    })
 }
 
 /// Why: `start_sync(args)`: after a pass, the dashboard picks up the moved

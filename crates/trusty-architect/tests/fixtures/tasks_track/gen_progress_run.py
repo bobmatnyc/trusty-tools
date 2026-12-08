@@ -95,6 +95,12 @@ CASES = [
     ("unreadable-db", [(False, None, False), (False, None, False)], None, True),
 ]
 
+# Cases where the port deviates on purpose: the replay skips their runs and asserts the Rust behaviour instead.
+DEVIATIONS = {
+    "unreadable-db": "#12294 stated deviation: the port fails closed on an unreadable tasks.db (no figure, no cursor);"
+                     " the runs below are the script's recorded behaviour, kept as documentation and not replayed",
+}
+
 
 def ledger_tasks(project):
     with open(os.path.join(project, ".trusty-mpm", "datg", "state.json"), encoding="utf-8") as f:
@@ -157,7 +163,11 @@ def one(name, runs, state_text, broken):
                     "stderr": se.getvalue().replace(w, "<W>"), "run": res, "syncs": syncs,
                     "ledger": ledger_tasks(project), "state": state})
     shutil.rmtree(w)
-    return {"name": name, "state_file": state_text, "broken_db": broken, "runs": out}
+    case = {"name": name, "state_file": state_text, "broken_db": broken}
+    if name in DEVIATIONS:
+        case["deviation"] = DEVIATIONS[name]
+    case["runs"] = out
+    return case
 
 
 cases = [one(*c) for c in CASES]

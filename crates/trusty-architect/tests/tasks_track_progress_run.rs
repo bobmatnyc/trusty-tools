@@ -83,7 +83,60 @@ fn ledger_tasks(shadow: &ShadowRoot) -> Value {
     Value::Array(rows)
 }
 
-/// Replays every case; `what` picks the checked outputs.
+/// Every file under `dir` with its bytes (the trial ledger's whole store).
+fn files(dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut ents: Vec<_> = rd.map(|e| e.expect("entry").path()).collect();
+    ents.sort();
+    for p in ents {
+        if p.is_dir() {
+            files(&p, out);
+        } else {
+            out.push((p.display().to_string(), std::fs::read(&p).expect("read")));
+        }
+    }
+}
+
+/// #12294 stated deviation: `run` on an unreadable `tasks.db` returns the
+/// `tasks.db unreadable` error on one line and leaves the trial ledger and
+/// the state file exactly as they were.
+fn assert_fails_closed(shadow: &ShadowRoot, inputs: &Inputs, args: &RunArgs, now: f64, at: &str) {
+    let mut before = Vec::new();
+    files(&shadow.progress_il(), &mut before);
+    let state = std::fs::read(shadow.progress_state()).ok();
+    let got = run(shadow, inputs, args, &FakeClock::new(now), "");
+    let Err(e) = got else {
+        panic!("{at}: the run must fail closed, got {got:?}");
+    };
+    let line = format!("task_progress: {e}\n");
+    assert!(
+        e.to_string().starts_with("tasks.db unreadable: "),
+        "{at}: {line}"
+    );
+    assert_eq!(line.lines().count(), 1, "{at}: one line: {line}");
+    let mut after = Vec::new();
+    files(&shadow.progress_il(), &mut after);
+    assert_eq!(after, before, "{at}: no figure written");
+    assert_eq!(
+        std::fs::read(shadow.progress_state()).ok(),
+        state,
+        "{at}: no state saved"
+    );
+}
+
+fn args_of(want: &Value) -> RunArgs {
+    RunArgs {
+        dry: want["dry"] == json!(true),
+        only: want["only"].as_str().map(str::to_owned),
+        override_pm: want["override_pm"] == json!(true),
+    }
+}
+
+/// Replays every case; `what` picks the checked outputs. A case marked
+/// `deviation` keeps the script's recorded runs as documentation; its runs
+/// assert the port's fail-closed result instead.
 fn replay(check_writes: bool) {
     let g = golden();
     let now = g["now"].as_f64().expect("now");
@@ -91,14 +144,18 @@ fn replay(check_writes: bool) {
         let name = case["name"].as_str().expect("name");
         let tmp = tempfile::tempdir().expect("tmp");
         let (shadow, inputs) = world(tmp.path(), &g, case);
+        if case.get("deviation").is_some() {
+            assert_eq!(name, "unreadable-db", "the only stated deviation");
+            for (k, want) in case["runs"].as_array().expect("runs").iter().enumerate() {
+                let at = format!("{name} run {k} (deviation)");
+                assert_fails_closed(&shadow, &inputs, &args_of(want), now, &at);
+            }
+            continue;
+        }
         for (k, want) in case["runs"].as_array().expect("runs").iter().enumerate() {
             let at = format!("{name} run {k}");
             let dry = want["dry"] == json!(true);
-            let args = RunArgs {
-                dry,
-                only: want["only"].as_str().map(str::to_owned),
-                override_pm: want["override_pm"] == json!(true),
-            };
+            let args = args_of(want);
             assert_eq!(want["rc"], json!(0), "{at}: main exits 0");
             match run(&shadow, &inputs, &args, &FakeClock::new(now), "") {
                 Ok(res) => {
@@ -152,7 +209,8 @@ fn replay(check_writes: bool) {
 /// #12294: decisions, ledger writes and state bytes of every case: no PM
 /// figure, PM-held with and without override, skip on an unchanged cursor,
 /// dry run, no points, unreadable and malformed ticks, missing, malformed and
-/// non-object state, `only`, and an unreadable `tasks.db` (a 0 cursor saved).
+/// non-object state, and `only`. The `unreadable-db` case is a stated
+/// deviation: it asserts the port fails closed, not the script's 0 cursor.
 #[test]
 fn progress_run_goldens_replay_against_the_port() {
     replay(true);
@@ -162,4 +220,83 @@ fn progress_run_goldens_replay_against_the_port() {
 #[test]
 fn progress_run_report_matches_main() {
     replay(false);
+}
+
+/// Runs `sqlite3 <db> <sql>`; the host `sqlite3` is required.
+fn sql(db: &Path, q: &str) {
+    let ok = Command::new("sqlite3")
+        .arg(db)
+        .arg(q)
+        .status()
+        .expect("the host sqlite3 is required");
+    assert!(ok.success(), "sqlite3 {q}");
+}
+
+/// Why: #12294 stated deviation (Architect ruling): `task_progress` fails
+/// closed when `tasks.db` cannot be read, where the script computed every
+/// task with no events and saved a 0 cursor.
+/// What: per broken database (corrupt, missing, zero bytes, no `events`
+/// table) and per mode (full, dry, `only`): the error, the trial ledger
+/// bytes and the state file unchanged; and a database whose `events` table
+/// is empty still runs and saves a `0|` cursor.
+/// Test: `progress_run_fails_closed_on_a_bad_source`.
+#[test]
+fn progress_run_fails_closed_on_a_bad_source() {
+    let g = golden();
+    let now = g["now"].as_f64().expect("now");
+    let case = json!({"broken_db": false, "state_file": null});
+    let breaks: [(&str, fn(&Path)); 4] = [
+        ("corrupt", |db| {
+            w(
+                db,
+                "not a database at all, padded past the header size......",
+            )
+        }),
+        ("missing", |db| std::fs::remove_file(db).expect("rm")),
+        ("zero-bytes", |db| w(db, "")),
+        ("no-events-table", |db| {
+            std::fs::remove_file(db).expect("rm");
+            sql(db, "CREATE TABLE other (x INTEGER);");
+        }),
+    ];
+    let modes = [
+        ("full", RunArgs::default()),
+        (
+            "dry",
+            RunArgs {
+                dry: true,
+                ..RunArgs::default()
+            },
+        ),
+        (
+            "only",
+            RunArgs {
+                only: Some("aq-T0b".to_owned()),
+                ..RunArgs::default()
+            },
+        ),
+    ];
+    for (bad, brk) in breaks {
+        for (mode, args) in &modes {
+            let tmp = tempfile::tempdir().expect("tmp");
+            let (shadow, inputs) = world(tmp.path(), &g, &case);
+            brk(&inputs.tasks_db);
+            assert_fails_closed(&shadow, &inputs, args, now, &format!("{bad} {mode}"));
+        }
+    }
+    // A database that reads and has no events is not an error.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (shadow, inputs) = world(tmp.path(), &g, &case);
+    sql(&inputs.tasks_db, "DELETE FROM events;");
+    let res = run(
+        &shadow,
+        &inputs,
+        &RunArgs::default(),
+        &FakeClock::new(now),
+        "",
+    )
+    .expect("an empty events table runs");
+    assert!(!res.skipped);
+    let state = std::fs::read_to_string(shadow.progress_state()).expect("state saved");
+    assert!(state.starts_with("{\"cursor\": \"0|"), "{state}");
 }

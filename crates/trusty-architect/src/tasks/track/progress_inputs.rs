@@ -19,7 +19,7 @@ use super::iso::strptime_utc;
 use super::points::Ticks;
 use super::progress_run::ProgressRunError;
 use super::shadow::ShadowRoot;
-use super::track_events::max_eid;
+use super::track_events::try_max_eid;
 use crate::il::Json;
 use crate::poller::pyfmt::py_float_repr;
 use crate::pystr::{is_digit, parse_digits};
@@ -211,8 +211,13 @@ pub fn pm_figures(root: &Path) -> BTreeMap<String, Json> {
 /// What: Python `cursor_of` (lines 168-176): `max_eid | int(step_progress
 /// mtime) | sha1(json.dumps(sorted((id, done_when or "")), ensure_ascii=False))[:12]`.
 /// `live` is `(id, done_when)` per live task.
-/// Test: `progress_run_goldens_replay_against_the_port`.
-pub fn cursor_of(db: &Path, root: &Path, live: &[(String, Json)]) -> String {
+/// Test: `progress_run_goldens_replay_against_the_port`,
+/// `progress_run_fails_closed_on_a_bad_source`.
+///
+/// # Errors
+/// [`try_max_eid`]'s failure: the run fails closed where the script read 0
+/// (#12294, stated deviation).
+pub fn cursor_of(db: &Path, root: &Path, live: &[(String, Json)]) -> Result<String, String> {
     let mt = std::fs::metadata(root.join("step_progress"))
         .and_then(|m| m.modified())
         .ok()
@@ -245,7 +250,7 @@ pub fn cursor_of(db: &Path, root: &Path, live: &[(String, Json)]) -> String {
         .chars()
         .take(12)
         .collect();
-    format!("{}|{mt}|{hash}", max_eid(db))
+    Ok(format!("{}|{mt}|{hash}", try_max_eid(db)?))
 }
 
 /// Python `load_state` (lines 179-184): the parsed file, `{}` when it is

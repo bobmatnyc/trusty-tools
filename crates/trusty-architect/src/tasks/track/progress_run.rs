@@ -10,8 +10,10 @@
 //! events database and the dashboard root are read only. `main` and its
 //! `il_dashboard_sync` start are the `task-progress` verb (#12294 C1b).
 //! Test: `progress_run_goldens_replay_against_the_port`,
-//! `progress_run_report_matches_main` (tests/tasks_track_progress_run.rs).
+//! `progress_run_report_matches_main`, `progress_run_fails_closed_on_a_bad_source`
+//! (tests/tasks_track_progress_run.rs).
 // #12294: C1, the step rule (`seen` ids, git/inbox/ilio/tx sources) is retired.
+// #12294: stated deviation — an unreadable tasks.db fails the run (no figure, no cursor) where the script read "no events"; a read failure must not move figures as if a task had no evidence.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -22,7 +24,7 @@ use super::progress_inputs::{
     cursor_of, is_live, iso, iso_epoch, load_state, load_ticks, pm_figures, py_type, save_state,
 };
 use super::shadow::ShadowRoot;
-use super::track_events::task_events;
+use super::track_events::try_task_events;
 use crate::Clock;
 use crate::il::json::{Json, obj};
 use crate::il::store::load_state as load_ledger;
@@ -53,6 +55,17 @@ pub enum ProgressRunError {
     /// `pm_held` raised.
     #[error("{0}")]
     Pm(String),
+    /// `tasks.db` could not be read (#12294, stated deviation: the script
+    /// read it as no events). The cause is on one line.
+    #[error("tasks.db unreadable: {0}")]
+    TasksDbUnreadable(String),
+}
+
+impl ProgressRunError {
+    /// [`Self::TasksDbUnreadable`] with the cause folded onto one line.
+    fn unreadable(cause: String) -> Self {
+        Self::TasksDbUnreadable(cause.split_whitespace().collect::<Vec<_>>().join(" "))
+    }
 }
 
 impl From<IlError> for ProgressRunError {
@@ -138,11 +151,14 @@ fn done_when(t: &Json) -> Result<&str, ProgressRunError> {
 /// run), and one `pulse` op (`pct` as text, `progress_at` now when the figure
 /// changed, else the activity time). Not dry: the ops through
 /// [`Ledger::write_ops`], then the state saved after a full run.
-/// Test: `progress_run_goldens_replay_against_the_port`.
+/// Test: `progress_run_goldens_replay_against_the_port`,
+/// `progress_run_fails_closed_on_a_bad_source`.
 ///
 /// # Errors
 /// [`ProgressRunError`] where the script raises: the ledger, a malformed
-/// ticks item or state file, the state write.
+/// ticks item or state file, the state write. Also
+/// [`ProgressRunError::TasksDbUnreadable`], before any write, where the
+/// script read an unreadable `tasks.db` as no events (#12294).
 pub fn run(
     shadow: &ShadowRoot,
     inputs: &Inputs,
@@ -175,7 +191,7 @@ pub fn run(
                 )
             })
             .collect();
-        let c = cursor_of(&inputs.tasks_db, root, &pairs);
+        let c = cursor_of(&inputs.tasks_db, root, &pairs).map_err(ProgressRunError::unreadable)?;
         let st = load_state(&shadow.progress_state());
         if !matches!(st, Json::Obj(_)) {
             return Err(ProgressRunError::Attribute(py_type(&st), "get"));
@@ -189,7 +205,8 @@ pub fn run(
         cur = Some(c);
     }
     let ids: Vec<String> = live.iter().map(|(id, _)| id.clone()).collect();
-    let evs = task_events(&inputs.tasks_db, &ids);
+    // #12294: stated deviation, fail closed before any write.
+    let evs = try_task_events(&inputs.tasks_db, &ids).map_err(ProgressRunError::unreadable)?;
     let figures = if args.override_pm {
         BTreeMap::new()
     } else {
@@ -237,7 +254,6 @@ pub fn run(
             ledger.write_ops(&mut ctx, &ops)?;
         }
         if let Some(cur) = cur {
-            // #12294: matches the Python; a failed read saves a 0 cursor (reported to the Architect)
             save_state(shadow, &cur, now)?;
         }
     }
