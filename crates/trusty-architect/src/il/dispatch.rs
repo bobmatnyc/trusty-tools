@@ -293,7 +293,7 @@ fn py_lt(a: &Json, b: &Json) -> PyResult<bool> {
 }
 
 /// `sorted(active goals, key=rank)[0]`: the first lowest-ranked active goal.
-fn top_goal<'a>(goals: &'a [Json]) -> PyResult<&'a Json> {
+fn top_goal(goals: &[Json]) -> PyResult<&Json> {
     let mut ranked: Vec<(&Json, &Json)> = Vec::new();
     for g in goals {
         if is(Some(index(g, "status")?), "active") {
