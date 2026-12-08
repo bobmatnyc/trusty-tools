@@ -217,7 +217,12 @@ pub const REVIEW_SET: &str = "trusty-review";
 /// the running process keeps its own inode.
 pub const INSTALLER_SET: &str = "trusty-installer";
 
-/// The master table: every signable binary → (its set, its codesign identifier).
+// See #12025: the architect rows live in their own file (SLOC cap).
+mod architect_table;
+pub use architect_table::ARCHITECT_SET;
+
+/// The master table: every signable binary → (its set, its codesign identifier),
+/// except the architect rows in `architect_table` (#12025).
 ///
 /// Why: PR #2657 review (MEDIUM) — `binaries_for_set` and `codesign_identifier`
 /// were two independently-maintained tables that could drift apart exactly the
@@ -230,7 +235,7 @@ pub const INSTALLER_SET: &str = "trusty-installer";
 /// first.
 ///
 /// Test: `tests::every_set_member_has_a_real_identifier`.
-const SIGNABLE_BINARIES: &[(&str, &str, &str)] = &[
+const BASE_ROWS: &[SignableRow] = &[
     ("trusty-search", SEARCH_SET, "com.trusty.trusty-search"),
     (
         "trusty-embedderd",
@@ -292,6 +297,30 @@ const SIGNABLE_BINARIES: &[(&str, &str, &str)] = &[
     ),
     ("tctl", INSTALLER_SET, "com.trusty.tctl"),
 ];
+
+/// One signing-table row: `(binary, set, identifier)`.
+type SignableRow = (&'static str, &'static str, &'static str);
+
+/// Concatenate two row slices at compile time, `a` then `b`, order kept.
+const fn concat_rows<const N: usize>(a: &[SignableRow], b: &[SignableRow]) -> [SignableRow; N] {
+    let mut out: [SignableRow; N] = [("", "", ""); N];
+    let mut i = 0;
+    while i < a.len() {
+        out[i] = a[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < b.len() {
+        out[a.len() + j] = b[j];
+        j += 1;
+    }
+    out
+}
+
+/// Every signable row: [`BASE_ROWS`] then the architect rows (#12025 split).
+const SIGNABLE_BINARIES: &[SignableRow] = &concat_rows::<
+    { BASE_ROWS.len() + architect_table::ARCHITECT_ROWS.len() },
+>(BASE_ROWS, architect_table::ARCHITECT_ROWS);
 
 /// The signable set `binary` belongs to, or `None` when it is not signable.
 ///
@@ -893,13 +922,14 @@ pub fn signing_persistence_tip() -> &'static str {
     // #11587: every set the install step signs is an advertised target.
     "Tip: install a Developer ID Application certificate (or set TRUSTY_SIGN_IDENTITY) \
      and run `tctl sign <trusty-search|trusty-mpm|trusty-assistants|trusty-memory|trusty-analyze|\
-     trusty-secrets|trusty-browser|trusty-console|trusty-review|trusty-installer>` to make \
+     trusty-secrets|trusty-browser|trusty-console|trusty-review|trusty-installer|\
+     trusty-architect>` to make \
      these grants persist across every future reinstall."
 }
 
 /// The no-certificate TCC guidance for a named set, after an install.
 ///
-/// Why: Shared by [`post_install_search`] and [`post_install_mpm`] so the
+/// Why: Shared by [`post_install_guidance`] for every member so the
 /// probe/guidance sequence is written once. #11587: signing moved to the
 /// shared install step (`install_step`), which signs, attests and reports each
 /// binary; this hook no longer signs.

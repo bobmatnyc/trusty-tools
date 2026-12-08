@@ -293,7 +293,16 @@ pub(crate) async fn session(
             let summary = body.get("summary").and_then(|v| v.as_str()).unwrap_or("");
             println!("paused {id_or_name}: {summary}");
         }
-        SessionAction::Resume { id_or_name } => {
+        // #10329: `--all` resumes every stopped managed session.
+        SessionAction::Resume {
+            id_or_name: None,
+            dry_run,
+            ..
+        } => crate::commands::resume_all::session_resume_all(daemon, dry_run).await?,
+        SessionAction::Resume {
+            id_or_name: Some(id_or_name),
+            ..
+        } => {
             // #1218: `resume` is managed-aware (mirrors `Stop`). A managed
             // session id/name routes (via the canonical chat-core resolver) to
             // the managed resume endpoint; anything else falls back to the
@@ -320,6 +329,19 @@ pub(crate) async fn session(
                     }
                 }
             }
+        }
+        // #12715: one command relaunches a managed session's stale MCP servers.
+        SessionAction::Restart { id_or_name } => {
+            let Some(managed_id) =
+                crate::commands::managed_route::resolve_managed_match(daemon, &id_or_name).await
+            else {
+                anyhow::bail!(
+                    "'{id_or_name}' is not a tm-managed session; in that session run `/mcp`, \
+                     select the server and choose Reconnect"
+                );
+            };
+            crate::commands::managed::session_stop(daemon, managed_id.clone()).await?;
+            crate::commands::managed::session_resume(daemon, managed_id).await?;
         }
         SessionAction::Run {
             id_or_name,

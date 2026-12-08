@@ -1,5 +1,9 @@
 # trusty-embedderd-py
 
+A library used by trusty-search for its opt-in Python/MPS embedding sidecar launcher: it bootstraps a pinned venv with uv and runs the `trusty_embed_sidecar` stdio JSON-RPC server.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 Opt-in **Python/MPS embedding sidecar launcher** for
 [trusty-search](../trusty-search) (epic #3524, slices 2-4). **DEFAULT-OFF** —
 only active when `TRUSTY_EMBEDDER=python`.

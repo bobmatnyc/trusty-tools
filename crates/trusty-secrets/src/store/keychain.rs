@@ -31,6 +31,7 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 use super::blob_keychain::BlobKeychain;
+use super::caller_signing::CallerSigning;
 use super::time_limit::TimeLimited;
 #[cfg(target_os = "macos")]
 use super::vault_blob::item_error;
@@ -179,6 +180,10 @@ impl ItemStore for OsItems {
     #[cfg(not(target_os = "macos"))]
     fn delete(&self, _: &ItemId) -> Result<bool, SecretsError> {
         Err(no_os_backend())
+    }
+
+    fn signing(&self) -> CallerSigning {
+        super::caller_signing::current()
     }
 }
 

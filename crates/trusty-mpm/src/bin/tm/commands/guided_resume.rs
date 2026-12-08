@@ -615,6 +615,47 @@ pub(crate) async fn resume_session(
     session: &trusty_mpm::client::ManagedSessionSummary,
     no_attach: bool,
 ) -> anyhow::Result<AttachOutcome> {
+    // #10329: the daemon-side half is shared with `tm sessions resume --all`.
+    let resumed = match resume_on_daemon(daemon, session).await? {
+        DaemonResume::Terminal => return Ok(AttachOutcome::Skipped),
+        DaemonResume::Restarted(record) => *record,
+        DaemonResume::Live => session.clone(),
+    };
+    if no_attach {
+        println!(
+            "resumed {} ({}) [{}]",
+            resumed.name, resumed.id, resumed.state
+        );
+        return Ok(AttachOutcome::Skipped);
+    }
+    tmux_attach(&resumed.name)
+}
+
+/// What the daemon-side half of a resume did (#10329).
+#[derive(Debug)]
+pub(crate) enum DaemonResume {
+    /// The daemon restarted the runtime; carries its post-restart record.
+    Restarted(Box<trusty_mpm::client::ManagedSessionSummary>),
+    /// The runtime was already live; nothing was sent to the daemon.
+    Live,
+    /// A decommissioned/deleted tombstone; refused, nothing was sent.
+    Terminal,
+}
+
+/// The daemon-side half of [`resume_session`]: classify, reconcile, restart.
+///
+/// Why: #10329 — `tm sessions resume --all` needs the same zombie reconcile
+/// and restart as the one-session verb, without its stdout line or attach.
+/// What: probes liveness, plans with [`plan_resume`] on the persisted state,
+/// refuses an Architect row, reports a tombstone as [`DaemonResume::Terminal`],
+/// reconciles a zombie, and restarts through [`restart_via_daemon`]. Never
+/// attaches and prints only stderr disclosures.
+/// Test: the branch selection is [`plan_resume`]'s; the one-session caller is
+/// covered by `session_resume_headless_active_live_tmux_skips_restart_and_attach`.
+pub(crate) async fn resume_on_daemon(
+    daemon: &trusty_mpm::client::DaemonClient,
+    session: &trusty_mpm::client::ManagedSessionSummary,
+) -> anyhow::Result<DaemonResume> {
     // #10101: one holder lookup for both probes; an unknown holder reads live.
     let (tmux_live, runtime_live) = resume_liveness(&session.name);
     // #3531: classify using the AUTHORITATIVE persisted state, not the
@@ -657,7 +698,7 @@ pub(crate) async fn resume_session(
              resumed; spawn a fresh session instead.",
             session.name, persisted_state
         );
-        return Ok(AttachOutcome::Skipped);
+        return Ok(DaemonResume::Terminal);
     }
 
     // Zombie auto-reconcile (#2001, #3873): the daemon still marks the session
@@ -702,11 +743,6 @@ pub(crate) async fn resume_session(
         reconcile_zombie_stop(daemon, session).await?;
     }
 
-    // `resumed` reflects the daemon's authoritative post-restart record when a
-    // restart happened below; otherwise (the plain Attach branch) it is just
-    // the caller's own summary — nothing on the daemon side changed.
-    let mut resumed = session.clone();
-
     // Restart path — shared by the plain Restart branch and the reconciled zombie.
     if matches!(
         action,
@@ -731,17 +767,11 @@ pub(crate) async fn resume_session(
                 );
             }
         }
-        resumed = restart_via_daemon(daemon, session).await?;
+        return Ok(DaemonResume::Restarted(Box::new(
+            restart_via_daemon(daemon, session).await?,
+        )));
     }
-
-    if no_attach {
-        println!(
-            "resumed {} ({}) [{}]",
-            resumed.name, resumed.id, resumed.state
-        );
-        return Ok(AttachOutcome::Skipped);
-    }
-    tmux_attach(&resumed.name)
+    Ok(DaemonResume::Live)
 }
 
 /// Auto-stop a zombie session so the daemon record resets to `Stopped` (#2001).

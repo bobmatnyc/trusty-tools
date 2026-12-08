@@ -39,3 +39,84 @@ fn run_task_no_delegate_flag_parses() {
         "omitting --no-delegate must leave it false"
     );
 }
+
+/// Why (#12707): `tcode tui` must accept the same model flags as `run-task`,
+/// through the one shared clap struct.
+/// What: parses each subcommand with all four flags and with none; the flags
+/// land in `models`, and their absence leaves the default selection.
+/// Test: this test.
+#[test]
+fn tui_and_run_task_parse_the_shared_model_flags() {
+    use trusty_code::provider::{ModelSelection, RouteProvider};
+
+    let flags = [
+        "--pm-model",
+        "opus",
+        "--engineer-model",
+        "sonnet",
+        "--pm-provider",
+        "bedrock",
+        "--engineer-provider",
+        "openrouter",
+    ];
+    let expected = ModelSelection {
+        pm_model: Some("opus".into()),
+        engineer_model: Some("sonnet".into()),
+        pm_provider: Some(RouteProvider::Bedrock),
+        engineer_provider: Some(RouteProvider::OpenRouter),
+    };
+    let models_of =
+        |argv: Vec<&str>| match Cli::try_parse_from(argv).expect("argv must parse").command {
+            Command::Tui { models, .. } | Command::RunTask { models, .. } => models,
+            other => panic!("unexpected {:?}", std::mem::discriminant(&other)),
+        };
+
+    let mut tui = vec!["tcode", "tui"];
+    tui.extend(flags);
+    assert_eq!(models_of(tui), expected);
+    assert_eq!(models_of(vec!["tcode", "tui"]), ModelSelection::default());
+
+    let mut run_task = vec!["tcode", "run-task", "pm", "do it"];
+    run_task.extend(flags);
+    assert_eq!(models_of(run_task), expected);
+
+    assert!(
+        Cli::try_parse_from(["tcode", "tui", "--pm-provider", "nope"]).is_err(),
+        "an unknown provider is rejected"
+    );
+}
+
+/// Parse argv through the real `Cli` and return the `Tui` variant's resolved
+/// `delegate` mode.
+fn tui_delegate_of(argv: &[&str]) -> bool {
+    let cli = Cli::try_parse_from(argv).expect("argv must parse");
+    match cli.command {
+        Command::Tui { delegate, .. } => delegate,
+        other => panic!("expected Tui, got {:?}", std::mem::discriminant(&other)),
+    }
+}
+
+/// Why (#12780, owner decision D3d): `tcode tui` with no mode flag runs in
+/// manager (PM / delegate) mode. This test fails if that default changes.
+/// What: a bare `tcode tui` and an explicit `--delegate` resolve to delegate
+/// mode; `--no-delegate` resolves to the solo agent.
+/// Test: this test.
+#[test]
+fn tui_defaults_to_manager_mode() {
+    assert!(
+        tui_delegate_of(&["tcode", "tui"]),
+        "`tcode tui` with no mode flag must run in manager (delegate) mode"
+    );
+    assert!(
+        tui_delegate_of(&["tcode", "tui", "--delegate"]),
+        "an explicit --delegate must keep manager mode"
+    );
+    assert!(
+        !tui_delegate_of(&["tcode", "tui", "--no-delegate"]),
+        "--no-delegate must select the solo agent"
+    );
+    assert!(
+        Cli::try_parse_from(["tcode", "tui", "--delegate", "--no-delegate"]).is_err(),
+        "the two mode flags conflict"
+    );
+}

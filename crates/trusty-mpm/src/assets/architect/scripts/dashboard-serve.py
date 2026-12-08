@@ -304,6 +304,28 @@ def _raise_interrupt(signum, frame):
     raise KeyboardInterrupt
 
 
+NOFILE_TARGET = 8192   # launchd starts the server at a soft limit of 256; request spikes reach it (#12717)
+
+
+def raise_nofile_soft_limit(target=NOFILE_TARGET):
+    """Raise the soft open-file limit to min(target, hard limit); return (old, new) or None on failure.
+
+    An unlimited hard limit counts as target. Never lowers a higher soft limit, never touches the hard limit.
+    Darwin refuses a soft limit above OPEN_MAX (10240) when the hard limit is unlimited; target stays below it.
+    """
+    try:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        want = target if hard == resource.RLIM_INFINITY else min(target, hard)
+        if soft != resource.RLIM_INFINITY and soft < want:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+            return soft, want
+        return soft, soft
+    except (ImportError, ValueError, OSError) as e:
+        sys.stderr.write(f"dashboard-serve: could not raise the open-file limit: {e}\n")
+        return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Serve the Architect dashboard on 127.0.0.1.")
     port, claude_projects = instance_server_settings()
@@ -341,6 +363,9 @@ def main(argv=None):
     extra = {"config": session_config(args.title, args.briefs_base, args.session), "projects": {},
              "briefs": os.path.join(os.path.abspath(args.root), ".no-briefs")} if session else {}
     tailnet_url, owner_name = instance_settings()
+    nofile = raise_nofile_soft_limit()
+    if nofile:
+        sys.stderr.write(f"dashboard-serve: open-file soft limit {nofile[0]} -> {nofile[1]}\n")
     try:
         srv = DashboardServer(args.port, store, args.page, tailnet_names=allowed_names(args.allow_host), nav_file=args.nav_file,
                               tailnet_url=tailnet_url, owner_name=owner_name, claude_projects=claude_projects, **extra)

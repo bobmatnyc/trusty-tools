@@ -16,7 +16,9 @@
 //! Not read: a substitution in a word that is not a file operand — `git
 //! commit -m "$(cat msg)"`, `echo $(date)`, a search program's pattern, an
 //! interpreter's inline program — and a name reached through a variable
-//! (`cat "$F"`), the residual `pm_guard_secret_read` documents.
+//! (`cat "$F"`), the residual `pm_guard_secret_read` documents. A write
+//! destination spelled through a variable the command assigns is read by
+//! `pm_guard_secret_assigned_dest.rs`, chained after this rule.
 //! Test: `pm_guard_secret_substitution_read_tests.rs`.
 
 use crate::commands::hook_rewrite::strip_wrapper_prefix;
@@ -83,7 +85,8 @@ fn mask(text: &str, subs: &mut Vec<Masked>) -> String {
 /// BEFORE the segment split, so a `|` inside `$( … )` cannot cut it; each
 /// segment masks what an `sh -c` expansion exposed, then tokenizes. Every
 /// read-position word carrying a placeholder is resolved ([`resolve_word`])
-/// and judged. Unresolvable, or resolved onto a secret name, denies.
+/// and judged. Unresolvable, or resolved onto a secret name, denies. Then
+/// [`assigned::assigned_dest_secret_write`] judges assigned-variable writes.
 /// Test: `denies_a_read_of_a_computed_filename_8931`,
 /// `judges_a_static_substitution_on_its_output_8931`,
 /// `allows_a_substitution_outside_a_file_operand_8931`.
@@ -91,11 +94,15 @@ pub(crate) fn evaluate_substitution_read_command(command: &str) -> Option<String
     let (argv_text, _) = split_heredoc_bodies(command);
     let mut subs = Vec::new();
     let masked = mask(&argv_text, &mut subs);
-    split_shell_segments(&masked).iter().find_map(|segment| {
-        let mut subs = subs.clone();
-        let segment = mask(segment.trim(), &mut subs);
-        segment_read(&segment, &subs)
-    })
+    split_shell_segments(&masked)
+        .iter()
+        .find_map(|segment| {
+            let mut subs = subs.clone();
+            let segment = mask(segment.trim(), &mut subs);
+            segment_read(&segment, &subs)
+        })
+        // A write destination an assigned variable spells as a secret name.
+        .or_else(|| assigned::assigned_dest_secret_write(command))
 }
 
 /// The deny reason for one masked segment, if it reads a computed filename.
@@ -294,6 +301,10 @@ fn deny_reason(program: &str, word: &str, why: &str) -> String {
          literally; if it is a secret-bearing file, stop and report to the Architect."
     )
 }
+
+// A write destination spelled through a variable the command assigns.
+#[path = "pm_guard_secret_assigned_dest.rs"]
+mod assigned;
 
 #[cfg(test)]
 #[path = "pm_guard_secret_substitution_read_tests.rs"]

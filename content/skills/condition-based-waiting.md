@@ -140,6 +140,11 @@ must not reset). `1` (`status=timeout`) is terminal — report the timeout
 itself and stop. `2` (`status=error`) is a usage mistake or four failed
 probes in a row — fix the invocation rather than retrying it blind.
 
+`--slice 0` removes the slice: one call blocks until the condition is met or
+the `--timeout` deadline passes, with no exit `75` and no `rerun=` line. Use
+it only for a `run_in_background` call. A foreground call keeps the default
+slice.
+
 **No `tm` on PATH?** Fall back to a hand-rolled until-loop, backgrounding the
 waiter too since foreground `sleep` is blocked either way. Redirect into your
 own scratchpad directory (given at the top of your system prompt), never a

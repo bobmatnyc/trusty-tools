@@ -425,6 +425,8 @@ async fn prune_orphaned_worktrees_reclaims_terminal_owner() {
     )
     .await
     .expect("manager");
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(mgr.install_pr_state_probe(no_open_pr));
 
     let fx = GitWorktreeFixture::new();
     let wt = fx.add_worktree("ownerless-gone");
@@ -482,6 +484,8 @@ async fn prune_orphaned_worktrees_reclaims_owned_husk_at_an_unwalked_location() 
     )
     .await
     .expect("manager");
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(mgr.install_pr_state_probe(no_open_pr));
 
     let fx = GitWorktreeFixture::new();
     let husk = fx.add_worktree_at(&fx.repo.join("agents").join("scratch"), "husk");
@@ -880,12 +884,30 @@ fn canonicalize_streak_evicts_paths_no_longer_active() {
 // what the #4091 gate does with it. No live worktree is ever touched.
 
 use crate::session_manager::worktree_git_fixture::GitWorktreeFixture;
+use crate::session_manager::worktree_open_pr_gate::tests::{
+    OPEN_PR, lookup_fails, no_open_pr, open_pr,
+};
 
 /// Build a manager plus a fixture whose worktree `name` is fully reclaimable
 /// as far as the #3649 ownership gate is concerned — so the ONLY thing that
 /// can still spare it is the #4091 dirty gate.
 async fn reclaimable_fixture(
     name: &str,
+) -> (
+    SessionManager,
+    tempfile::TempDir,
+    GitWorktreeFixture,
+    std::path::PathBuf,
+) {
+    // #12339: a fixture `origin` names no GitHub repository, so the real PR
+    // lookup fails and the open-PR gate would keep every tree.
+    reclaimable_fixture_with(name, no_open_pr).await
+}
+
+/// [`reclaimable_fixture`], with `probe` as the manager's PR lookup (#12339).
+async fn reclaimable_fixture_with(
+    name: &str,
+    probe: crate::session_manager::worktree_open_pr_gate::PrStateProbe,
 ) -> (
     SessionManager,
     tempfile::TempDir,
@@ -899,6 +921,7 @@ async fn reclaimable_fixture(
     )
     .await
     .expect("manager");
+    assert!(mgr.install_pr_state_probe(probe));
     let fx = GitWorktreeFixture::new();
     let wt = fx.add_worktree(name);
     GitWorktreeFixture::stamp_reclaimable_sentinel(&wt);
@@ -1467,6 +1490,7 @@ async fn a_scanned_path_replaced_by_a_symlink_is_not_removed() {
         DirtyWorktreePolicy::Skip,
         &WorktreeScope::all(),
         crate::session_manager::git_ceiling::GIT_CALL_TIMEOUT,
+        no_open_pr,
     )
     .await;
     assert!(
@@ -1502,6 +1526,7 @@ async fn orphan_sweep_keeps_a_worktree_a_live_process_stands_in_9444() {
         DirtyWorktreePolicy::Skip,
         &WorktreeScope::all(),
         crate::session_manager::git_ceiling::GIT_CALL_TIMEOUT,
+        no_open_pr,
     )
     .await;
 
@@ -1531,6 +1556,7 @@ async fn orphan_sweep_keeps_a_worktree_when_the_holder_probe_fails_9444() {
         &WorktreeScope::all(),
         crate::session_manager::git_ceiling::GIT_CALL_TIMEOUT,
         crate::session_manager::worktree_git_fixture::probe_cannot_answer,
+        no_open_pr,
     )
     .await;
 
@@ -1539,4 +1565,249 @@ async fn orphan_sweep_keeps_a_worktree_when_the_holder_probe_fails_9444() {
         "{outcome:?}"
     );
     assert!(wt.exists(), "an unanswered probe must not permit removal");
+}
+
+/// #12386: run one Phase 2 snapshot over `records` and capture its log lines.
+fn sweep_12386(
+    records: Vec<crate::session_manager::record::SessionRecord>,
+) -> (std::collections::HashSet<std::path::PathBuf>, Vec<String>) {
+    use tracing_subscriber::layer::SubscriberExt;
+
+    // #4181/#4931: the global level must admit the lines a capture asserts on.
+    crate::test_support::enable_event_capture();
+    let buffer = trusty_common::log_buffer::LogBuffer::new(64);
+    let subscriber = tracing_subscriber::registry().with(
+        trusty_common::log_buffer::LogBufferLayer::new(buffer.clone()),
+    );
+    let set = tracing::subscriber::with_default(subscriber, || fresh_in_use(records));
+    (set, buffer.tail(64))
+}
+
+/// #12386: a record in `state` whose `workspace_path` is `ws`.
+fn record_12386(
+    state: crate::session_manager::record::ManagedSessionState,
+    ws: &std::path::Path,
+) -> crate::session_manager::record::SessionRecord {
+    let mut r = crate::session_manager::tests::make_active_test_record(
+        "tm-12386",
+        "pinned by #12386",
+        &ws.to_string_lossy(),
+    );
+    r.state = state;
+    r
+}
+
+/// Lines in `lines` that mention `path`.
+fn lines_naming(lines: &[String], path: &std::path::Path) -> Vec<String> {
+    let needle = path.display().to_string();
+    lines
+        .iter()
+        .filter(|l| l.contains(&needle))
+        .cloned()
+        .collect()
+}
+
+/// 🔴 #12386: a stopped record whose workspace is gone is reported once as
+/// reconciled, then left silent; its raw path stays in the active set.
+///
+/// Why: five such records re-logged the #1845 F3 warning on every sweep, 1,880
+/// sweeps deep. Fails on `a27a02c80ee7`, where the second sweep warns again.
+#[test]
+#[serial_test::serial]
+fn a_stopped_record_with_a_missing_path_is_reconciled_not_relogged_12386() {
+    use crate::session_manager::record::ManagedSessionState;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let gone = dir.path().join("deleted-workspace");
+    let rec = record_12386(ManagedSessionState::Stopped, &gone);
+    let id = rec.id.to_string();
+
+    let (first_set, first) = sweep_12386(vec![rec.clone()]);
+    let (second_set, second) = sweep_12386(vec![rec]);
+
+    let relogged = lines_naming(&second, &gone);
+    assert!(
+        relogged.is_empty(),
+        "a reconciled record must not re-log on the next sweep: {relogged:#?}"
+    );
+    let reported = lines_naming(&first, &gone);
+    assert!(
+        reported.len() == 1
+            && reported[0].contains("INFO")
+            && reported[0].contains("reconciled")
+            && reported[0].contains(&id),
+        "the first sweep reports the record once, at info, as reconciled: {reported:#?}"
+    );
+    assert!(
+        first_set.contains(&gone) && second_set.contains(&gone),
+        "the raw path stays in the active set on every sweep"
+    );
+}
+
+/// 🔴 #12386: a LIVE record whose workspace is missing is never reconciled —
+/// it keeps its raw path and warns on every sweep (#1845 F3).
+#[test]
+#[serial_test::serial]
+fn a_live_record_with_a_missing_path_keeps_raw_protection_and_warns_12386() {
+    use crate::session_manager::record::ManagedSessionState;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let gone = dir.path().join("missing-live-workspace");
+    let rec = record_12386(ManagedSessionState::Active, &gone);
+
+    for sweep in 1..=2 {
+        let (set, lines) = sweep_12386(vec![rec.clone()]);
+        assert!(set.contains(&gone), "sweep {sweep}: raw path kept");
+        let named = lines_naming(&lines, &gone);
+        assert!(
+            named
+                .iter()
+                .any(|l| l.contains("WARN") && l.contains("protective fallback")),
+            "sweep {sweep}: the F3 warning recurs for a live record: {named:#?}"
+        );
+        assert!(
+            !named.iter().any(|l| l.contains("reconciled")),
+            "sweep {sweep}: a live record is never reconciled: {named:#?}"
+        );
+    }
+}
+
+/// 🔴 #12386: a canonicalize failure other than `NotFound` keeps the raw path
+/// and the warning, even for a stopped record.
+///
+/// What: `<file>/child` fails with `NotADirectory`, not `NotFound`.
+#[test]
+#[serial_test::serial]
+fn a_non_notfound_canonicalize_failure_keeps_raw_protection_12386() {
+    use crate::session_manager::record::ManagedSessionState;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, b"x").expect("write file");
+    let bad = file.join("child");
+    let kind = std::fs::canonicalize(&bad).expect_err("must fail").kind();
+    assert_ne!(kind, std::io::ErrorKind::NotFound, "fixture precondition");
+    let rec = record_12386(ManagedSessionState::Stopped, &bad);
+
+    for sweep in 1..=2 {
+        let (set, lines) = sweep_12386(vec![rec.clone()]);
+        assert!(set.contains(&bad), "sweep {sweep}: raw path kept");
+        let named = lines_naming(&lines, &bad);
+        assert!(
+            named
+                .iter()
+                .any(|l| l.contains("WARN") && l.contains("protective fallback")),
+            "sweep {sweep}: a non-NotFound failure keeps warning: {named:#?}"
+        );
+    }
+}
+
+/// 🔴 #12386: the sub-threshold F3 warning names the session, as the threshold
+/// error does. Fails on `a27a02c80ee7`, whose warning carries the path only.
+#[test]
+#[serial_test::serial]
+fn the_canonicalize_fallback_warn_names_the_session_12386() {
+    use crate::session_manager::record::ManagedSessionState;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let gone = dir.path().join("missing-for-session-field");
+    let rec = record_12386(ManagedSessionState::Active, &gone);
+    let field = format!("session={}", rec.id);
+
+    let (_, lines) = sweep_12386(vec![rec]);
+    let named = lines_naming(&lines, &gone);
+    assert!(
+        named
+            .iter()
+            .any(|l| l.contains("WARN") && l.contains(&field)),
+        "the warning carries `{field}`: {named:#?}"
+    );
+}
+
+// ── #12339: the open-PR gate ─────────────────────────────────────────────────
+
+/// 🔴 #12339 REGRESSION: the orphan sweep keeps a clean, owner-gone orphan
+/// whose branch has an open PR, and reports the skip with the PR number.
+/// Fails before the fix: the sweep had no open-PR check and removed the tree.
+#[tokio::test]
+async fn orphan_sweep_keeps_a_worktree_whose_branch_has_an_open_pr_12339() {
+    let (mgr, _store, fx, wt) = reclaimable_fixture_with("open-pr-12339", open_pr).await;
+
+    let outcome = mgr
+        .prune_orphaned_worktrees(&fx.repos_root, &[], false, DirtyWorktreePolicy::Skip, &[])
+        .await
+        .expect("prune must not error");
+
+    assert!(
+        !outcome.removed.iter().any(|p| p == &wt),
+        "an open-PR tree must not be removed; got {:?}",
+        outcome.removed
+    );
+    assert!(wt.exists(), "the open-PR tree must survive the sweep");
+    let skip = outcome
+        .skipped_open_pr
+        .iter()
+        .find(|s| s.path == wt)
+        .unwrap_or_else(|| panic!("the skip must be reported: {:?}", outcome.skipped_open_pr));
+    assert_eq!(skip.pr, Some(OPEN_PR), "{skip:?}");
+}
+
+/// 🔴 #12339 Q3: the dry-run preview lists an open-PR tree as kept, with the
+/// reason, and not as a tree it would remove. Fails before the fix: the
+/// preview listed it under `removed`.
+#[tokio::test]
+async fn orphan_preview_names_the_open_pr_skip_12339() {
+    let (mgr, _store, fx, wt) = reclaimable_fixture_with("preview-open-pr-12339", open_pr).await;
+
+    let preview = mgr
+        .prune_orphaned_worktrees(&fx.repos_root, &[], true, DirtyWorktreePolicy::Skip, &[])
+        .await
+        .expect("preview must not error");
+
+    assert!(
+        !preview.removed.iter().any(|p| p == &wt),
+        "the preview must not list an open-PR tree for removal; got {:?}",
+        preview.removed
+    );
+    let skip = preview
+        .skipped_open_pr
+        .iter()
+        .find(|s| s.path == wt)
+        .unwrap_or_else(|| {
+            panic!(
+                "the preview must name the skip: {:?}",
+                preview.skipped_open_pr
+            )
+        });
+    assert!(skip.reason.contains("#4242"), "{}", skip.reason);
+}
+
+/// 🔴 #12339 fail-closed, at action time: a PR lookup that fails immediately
+/// before the removal keeps the tree. Fails before the fix: the action-time
+/// step removed it.
+#[tokio::test]
+async fn orphan_removal_keeps_a_worktree_when_the_pr_lookup_fails_12339() {
+    let fx = GitWorktreeFixture::new();
+    let wt = fx.add_worktree("lookup-fails-12339");
+    GitWorktreeFixture::stamp_reclaimable_sentinel(&wt);
+
+    let outcome = super::orphan_remove::remove_candidate_with(
+        &wt,
+        &std::collections::HashSet::new(),
+        DirtyWorktreePolicy::Skip,
+        &WorktreeScope::all(),
+        crate::session_manager::git_ceiling::GIT_CALL_TIMEOUT,
+        crate::session_manager::worktree_liveness::process_holding,
+        lookup_fails,
+    )
+    .await;
+
+    let CandidateRemoval::KeptOpenPr(skip) = &outcome else {
+        panic!("an unreadable PR state must keep the tree; got {outcome:?}");
+    };
+    assert_eq!(skip.pr, None, "{skip:?}");
+    assert!(
+        wt.exists(),
+        "an unreadable PR state must not permit removal"
+    );
 }

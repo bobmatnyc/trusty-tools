@@ -199,10 +199,20 @@ async fn dead_entries_do_not_consume_the_live_index_budget() {
         6,
     );
 
+    // #12170: a loaded run on the build host failed this assert once and nothing said which
+    // boot path dropped the index. Name it: cold-parked (timed out or deferred),
+    // permanently failed, or skipped (summary counters).
+    let live_id = IndexId::new("live-index");
+    let summary = serde_json::to_string(&*state.warmboot_summary.lock().unwrap())
+        .unwrap_or_else(|e| format!("<summary unserializable: {e}>"));
     assert!(
-        state.registry.get(&IndexId::new("live-index")).is_some(),
+        state.registry.get(&live_id).is_some(),
         "the live index must be registered even though {DEAD_ENTRIES} dead entries \
-         precede it in indexes.toml (issue #4846)"
+         precede it in indexes.toml (issue #4846). cold_parked={} timed_out_parked={} \
+         failed={} boot={boot:?} warmboot_summary={summary}",
+        state.cold_store.contains(&live_id),
+        state.cold_store.timed_out_len(),
+        state.cold_store.is_failed(&live_id),
     );
 
     // The budget assertion. Post-fix the whole cohort shares ONE salvage walk;

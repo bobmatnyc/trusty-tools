@@ -88,6 +88,7 @@ mod tests {
                 project_key: None,
                 decommissioned_at: Some(chrono::Utc::now()),
                 archived_at: None,
+                registered_via: None,
             },
             stopped: vec!["s1".into()],
             left_as_is: vec!["s2".into()],

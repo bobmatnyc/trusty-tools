@@ -143,3 +143,121 @@ fn fleet_bind_records_and_grants_after_presence_8878() {
     assert!(again.contains("already bound"), "{again}");
     assert_eq!(fake.prompts.get(), 1);
 }
+
+/// #12430: the Architect's Bash tool has no `CLAUDE_PROJECT_DIR`; the one
+/// recorded Architect is the project and the prompt is reached. A second
+/// run with an empty value is already bound, so the record names that project.
+#[test]
+fn fleet_bind_without_claude_project_dir_binds_the_recorded_architect_12430() {
+    let fx = fixture();
+    let root = fx.home.join(ANCHOR_ROOT);
+    let source = KeySource::for_root(&root, true);
+    let fake = Fake::new(PresenceOutcome::Granted);
+    let pid = std::process::id();
+    let start_time = process_facts(pid).expect("own facts").start_time;
+    let me = ClaudeProcess { pid, start_time };
+    let unset = |project_dir: Option<std::ffi::OsString>| HookEnv {
+        claude: ClaudeLookup::new(move || Ok(Some(me))),
+        project_dir,
+        ..spoof_env(&fx)
+    };
+    let line = bind(
+        &unset(None),
+        || allowlist(&fx),
+        &fake,
+        &source,
+        &root,
+        pane(Some(pid)),
+    )
+    .expect("bound without CLAUDE_PROJECT_DIR");
+    assert!(line.contains(&format!("Bound claude pid {pid}")), "{line}");
+    assert_eq!(fake.prompts.get(), 1);
+    let record = ARCHITECT_RECORDS
+        .read(&root, pid)
+        .expect("read")
+        .expect("record");
+    assert_eq!((record.pid, record.start_time), (pid, start_time));
+    let again = bind(
+        &unset(Some(std::ffi::OsString::new())),
+        || allowlist(&fx),
+        &fake,
+        &source,
+        &root,
+        pane(Some(pid)),
+    )
+    .expect("already bound");
+    assert!(again.contains("already bound"), "{again}");
+    assert_eq!(fake.prompts.get(), 1);
+}
+
+/// #12430: no project resolves (none recorded, several recorded, or the only
+/// entry does not request the Architect profile): refused before any prompt,
+/// naming how to supply the directory, and nothing is written.
+#[test]
+fn fleet_bind_refuses_when_no_project_resolves_12430() {
+    let fx = fixture();
+    let root = fx.home.join(ANCHOR_ROOT);
+    let source = KeySource::for_root(&root, true);
+    let fake = Fake::new(PresenceOutcome::Granted);
+    let second = fx.home.join("second-architect");
+    std::fs::create_dir_all(&second).expect("mkdir second");
+    std::fs::write(
+        second.join(".trusty-mpm.toml"),
+        "profile = \"supervisor\"\n",
+    )
+    .expect("write second profile");
+    let recording = |projects: Vec<std::path::PathBuf>| {
+        let mut config = allowlist(&fx);
+        if let Some(architect) = config.architect.as_mut() {
+            architect.projects = projects;
+        }
+        config
+    };
+    let configs = [
+        MpmConfig::default(),
+        recording(vec![fx.project.clone(), second.clone()]),
+        recording(vec![fx.cwd.clone()]),
+    ];
+    for config in configs {
+        let env = HookEnv {
+            project_dir: None,
+            ..unbound(&fx)
+        };
+        let err = bind(&env, || config, &fake, &source, &root, pane(Some(60)))
+            .expect_err("no project resolves");
+        assert!(
+            err.to_string()
+                .contains("CLAUDE_PROJECT_DIR=<architect dir> tm fleet bind"),
+            "{err}"
+        );
+    }
+    assert_eq!(fake.prompts.get(), 0);
+    assert_nothing_written(&fx);
+}
+
+/// #12430: a set `CLAUDE_PROJECT_DIR` is kept, never replaced by the
+/// recorded Architect; a non-Architect directory is then refused.
+#[test]
+fn claude_project_dir_wins_over_the_recorded_architect_12430() {
+    let fx = fixture();
+    let root = fx.home.join(ANCHOR_ROOT);
+    let source = KeySource::for_root(&root, true);
+    let fake = Fake::new(PresenceOutcome::Granted);
+    let env = HookEnv {
+        project_dir: Some(fx.cwd.clone().into_os_string()),
+        ..unbound(&fx)
+    };
+    let kept = with_project_dir(&env, &allowlist(&fx)).expect("kept");
+    assert_eq!(kept.project_dir, Some(fx.cwd.clone().into_os_string()));
+    let out = bind(
+        &env,
+        || allowlist(&fx),
+        &fake,
+        &source,
+        &root,
+        pane(Some(60)),
+    );
+    assert!(out.is_err(), "{out:?}");
+    assert_eq!(fake.prompts.get(), 0);
+    assert_nothing_written(&fx);
+}

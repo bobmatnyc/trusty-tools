@@ -80,6 +80,8 @@ impl SessionRegistry {
                 }),
             }
         }
+        // #12518 (S2b): the todos slot of a managed session.
+        self.stage_durable_todos(id);
         self.record(
             id,
             Event::TodosChanged {

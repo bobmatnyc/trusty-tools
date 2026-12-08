@@ -97,7 +97,11 @@ fn tmux_target_pid(target: &crate::core::tmux::TmuxTarget) -> Option<u32> {
 }
 
 /// [`tmux_target_pid`] on the named (`-L`) `server` (#10101).
-fn tmux_target_pid_on(server: Option<&str>, target: &crate::core::tmux::TmuxTarget) -> Option<u32> {
+/// #11090: crate-visible so the daemon's capture can wait for a session to exist.
+pub(crate) fn tmux_target_pid_on(
+    server: Option<&str>,
+    target: &crate::core::tmux::TmuxTarget,
+) -> Option<u32> {
     // #2414: routes through the shared tmux binary-resolution + TCC-disclaim
     // spawn primitive instead of a bare, unresolved `Command::new("tmux")`.
     let tmux_bin = crate::core::tmux::resolve_tmux_binary_or_bare();

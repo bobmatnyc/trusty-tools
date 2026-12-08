@@ -66,6 +66,20 @@ pub(super) enum Step {
     OpenGroup,
     /// The brace group [`Step::OpenGroup`] opened ends.
     CloseGroup,
+    /// A `then`, `else`, `elif` or `do` was peeled off the next command
+    /// (#12231): the commands after it run only when that branch is taken.
+    Branch(Branch),
+}
+
+/// The reserved word a [`Step::Branch`] was peeled from (#12231).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Branch {
+    /// `then` or `do`: a branch or loop body opens.
+    Opens,
+    /// `else`: the other arm of the same `if`.
+    Else,
+    /// `elif`: a condition whose own `then` follows.
+    Elif,
 }
 
 /// A composition operator between two segments (#9146).
@@ -189,7 +203,12 @@ fn steps_into(
     // so its `cd`s end with it.
     let heredocs = HeredocBodies::scan(command);
     let mut shell_body_end = None;
-    for raw in split_shell_segments_raw(command) {
+    // #12429: split a copy whose data-body quotes are blanked, so an
+    // apostrophe there cannot open a quote; each cut maps back by offset.
+    let unquoted = heredocs.blank_frame_quotes(command);
+    for cut in split_shell_segments_raw(&unquoted) {
+        let at = cut.as_ptr() as usize - unquoted.as_ptr() as usize;
+        let raw = &command[at..at + cut.len()];
         // #9146: a blank or comment-only segment (`false &&⏎cd <wt>` has one
         // between `&&` and the newline) carries no operator of its own; its
         // `Then(Seq)` would erase the pending `&&`/`||`/`|`.
@@ -314,6 +333,13 @@ fn peel_segment(
         } else if KEYWORDS.contains(&word) {
             let after = t[word.len()..].trim_start();
             negated |= word == "!";
+            // #12231: a binding behind a branch word may not have happened.
+            match word {
+                "then" | "do" => out.push(Step::Branch(Branch::Opens)),
+                "else" => out.push(Step::Branch(Branch::Else)),
+                "elif" => out.push(Step::Branch(Branch::Elif)),
+                _ => {}
+            }
             if word == "coproc" {
                 coproc = true;
                 *opaque = true;
@@ -394,8 +420,9 @@ fn cannot_place(command: &str) -> bool {
 /// bodies and backslash-escaped bytes are not live. A `(` the body opens and
 /// never closes, or one after the command ended, is [`Unbalanced`].
 fn trailing_closers(body: &str, open: &mut Vec<Group>) -> Result<(usize, usize), Unbalanced> {
-    let quotes = QuoteScan::new(body);
     let heredocs = HeredocBodies::scan(body);
+    // #12429: an apostrophe in a data body is not a quote.
+    let quotes = QuoteScan::new(&heredocs.blank_frame_quotes(body));
     let live = |i: usize| {
         (!quotes.balanced || quotes.is_unquoted(i))
             && !heredocs.contains(i)
@@ -746,6 +773,29 @@ mod tests {
             let groups = grouped_steps(command);
             assert!(groups.parsed, "`{command}` must parse");
             assert_eq!(commands(&groups).len(), 1, "{command}");
+        }
+    }
+
+    /// 🔴 REGRESSION (#12429 AC1): an apostrophe in a here-document body read
+    /// as an unclosed quote, so a `(` in a double-quoted string beside it was
+    /// live and the commit could not be placed (GP-019). Minimised from the
+    /// logged command against tm 1.15.1. A real unclosed `(` stays unparsed.
+    #[test]
+    fn grouped_steps_reads_a_heredoc_apostrophe_as_data_12429() {
+        for command in [
+            "\"(\"git commit\"\"<<'E'\n'\nE",
+            "echo \"a (b)\" && git commit -m x <<'E'\nthe pane's box\nE",
+            "git commit -m \"a (b)\" <<E\nit's\nE",
+            // The logged shape: the `(` and `;` sit in another segment.
+            "echo \"a (b); c\" >> f.md; git commit -m x\ncat > /tmp/f.txt <<'E'\nthe pane's box\nE",
+        ] {
+            assert!(grouped_steps(command).parsed, "`{command}` must parse");
+        }
+        for command in [
+            "( git commit -m x <<'E'\nthe pane's box\nE",
+            "echo \"a\" ( git commit <<'E'\n'\nE",
+        ] {
+            assert!(!grouped_steps(command).parsed, "`{command}` must not parse");
         }
     }
 

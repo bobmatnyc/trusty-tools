@@ -70,15 +70,101 @@ pub const MUTATING: &[&str] = &[
     "page_close_tab",
     "page_click_at",
     "page_type_at",
+    // #12977: closes tabs; a retried request_id answers from the journal.
+    "close_orphans",
 ];
 
 /// The only worker refusal fields relayed to the agent, in relay order.
+// #12244: `holder`, `cause` and `next` name who refused the debugger and the next step.
+// #12438: `stage` names the click step a refusal was reached at.
+// #12446: `fallback` says why the script click did not run after a refused attach.
 pub const REFUSAL_FIELDS: &[&str] = &[
-    "tab", "origin", "access", "document", "typed", "accepted", "entered",
+    "tab", "origin", "access", "document", "typed", "accepted", "entered", "holder", "cause",
+    "next", "stage", "fallback",
 ];
 
-/// Worker names for a command it could not finish; relayed without fields.
+/// The `next` step of a tab without access, the same text as `pages.js` `ACCESS_NEXT`.
+///
+/// Why: grants are profile-wide, so a missing host means an installed extension whose
+/// manifest predates it; only a reload installs the hosts, and Connect requests them (#12639).
+/// Test: `no_access_names_the_reload_and_connect_remedy`.
+pub const ACCESS_NEXT: &str =
+    "Reload the Trusty Browser extension in chrome://extensions, then click Connect in its popup";
+
+/// Add `next` = [`ACCESS_NEXT`] to a `PermissionNeeded` refusal a worker sent without one.
+///
+/// Why: an extension older than the broker sends no `next`, and that stale extension is
+/// exactly the case the remedy covers (#12639).
+/// Test: `no_access_names_the_reload_and_connect_remedy`.
+pub fn with_access_next(refusal: Refusal) -> Refusal {
+    let named = refusal.details.iter().any(|(k, _)| k == "next");
+    if refusal.code == "PermissionNeeded" && !named {
+        refusal.with("next", ACCESS_NEXT)
+    } else {
+        refusal
+    }
+}
+
+/// Add `next` = [`ACCESS_NEXT`] to a tab result that reports `access: false` (#12639).
+/// Test: `no_access_names_the_reload_and_connect_remedy`.
+pub fn name_access_next(result: &mut Json) {
+    if result.get("access") == Some(&Json::Bool(false)) && result.get("next").is_none() {
+        result.insert("next", Json::from(ACCESS_NEXT));
+    }
+}
+
+/// [`name_access_next`] for a navigation or history result, only once it `settled`.
+///
+/// Why: `settled:false` is a page still loading, whose `access:false` is no missing grant;
+/// a settled one is, and a bare `access:false` there gives no remedy (#12639).
+/// Test: `no_access_names_the_reload_and_connect_remedy`,
+/// `a_settled_landing_without_access_names_the_remedy`.
+pub fn name_landed_access_next(result: &mut Json) {
+    if result.get("settled") == Some(&Json::Bool(true)) {
+        name_access_next(result);
+    }
+}
+
+/// Worker names for a command it could not finish; relayed with only
+/// [`UNFINISHED_FIELDS`] (and a well-formed `frame`).
 pub const UNFINISHED: &[&str] = &["OutcomeUnknown", "BrowserDisconnected"];
+
+/// The only fields an unfinished refusal relays, in relay order, each a
+/// [`diagnostic_ok`] token.
+// #12255: `reason` and `site` name the check that could not confirm the outcome;
+// `landed` says where the top document saw a click a child frame missed.
+// #12438: `stage` names the click step reached when the outcome was lost.
+pub const UNFINISHED_FIELDS: &[&str] = &["reason", "site", "landed", "stage"];
+
+/// Whether `exc`, a refusal of page op `op`, keeps the op's lease although
+/// `KEEP_LEASE` omits its code.
+///
+/// Why: a click the worker stopped and answered `OutcomeUnknown` itself (it
+/// names a `reason`) ended before the reply, so its lease can still read what
+/// the click did (#12660). After any other op the tab's document and origin
+/// may have changed, so the lease is dropped as before.
+/// What: true only for `page_click` and `page_click_at` with code
+/// `OutcomeUnknown` and a `reason` detail; a lost reply carries no `reason`.
+/// Test: `an_unknown_click_naming_its_reason_keeps_the_lease`,
+/// `an_unknown_navigate_naming_its_reason_drops_the_lease` in `tests/parity_pages.rs`.
+pub(crate) fn unknown_click_keeps_lease(op: &str, exc: &Refusal) -> bool {
+    // #12660: clicks only; a navigate or close_tab keeps its old drop.
+    matches!(op, "page_click" | "page_click_at")
+        && exc.code == "OutcomeUnknown"
+        && exc.details.iter().any(|(k, _)| k == "reason")
+}
+
+/// True for a short lowercase token (`[a-z0-9_.]`, 1 to 64 characters), the
+/// only shape a worker diagnostic takes, so no page text or URL is relayed.
+///
+/// Test: `unfinished_diagnostics_are_short_tokens`.
+pub fn diagnostic_ok(value: &Json) -> bool {
+    value.as_str().is_some_and(|s| {
+        (1..=64).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
+    })
+}
 
 /// Worker error names relayed as-is; any other name becomes `BrowserRefused`.
 pub const PAGE_ERRORS: &[&str] = &[
@@ -107,6 +193,8 @@ pub const PAGE_ERRORS: &[&str] = &[
     "StaleCapture",
     "OutOfViewport",
     "CaptureTooLarge",
+    // #12246, #12437: focus no key can reach (an unreadable frame owner, or not the clicked element).
+    "NotTypable",
 ];
 
 /// Broker refusal: a tab's emulation reset failed and is being retried; `select`
@@ -169,5 +257,53 @@ mod tests {
         let missing = need_request_id(&Json::object::<&str>([]), &["request_id"]).err();
         assert_eq!(missing.as_ref().map(wire).as_deref(), Some(named));
         assert!(need_request_id(&Json::object::<&str>([]), &["tab"]).is_ok());
+    }
+
+    // #12639: every surface of a tab without access names the reload and Connect, never a per-site grant.
+    #[test]
+    fn no_access_names_the_reload_and_connect_remedy() {
+        let pages = include_str!("../extension/pages.js");
+        assert!(
+            pages.contains(&format!("const ACCESS_NEXT = \"{ACCESS_NEXT}\";")),
+            "pages.js names another remedy"
+        );
+        assert!(!ACCESS_NEXT.to_lowercase().contains("allow"));
+        let bare = with_access_next(Refusal::new("PermissionNeeded").with("tab", 7));
+        assert_eq!(
+            wire(&bare),
+            format!(r#"{{"ok":false,"error":"PermissionNeeded","tab":7,"next":"{ACCESS_NEXT}"}}"#)
+        );
+        let named = Refusal::new("PermissionNeeded").with("next", "x");
+        assert_eq!(with_access_next(named.clone()), named);
+        let other = Refusal::new("StaleElement");
+        assert_eq!(with_access_next(other.clone()), other);
+
+        let parse = |s: &str| Json::parse(s.as_bytes()).unwrap_or(Json::Null);
+        let mut none = parse(r#"{"tab":12,"access":false,"origin":null}"#);
+        name_access_next(&mut none);
+        assert_eq!(none.get("next"), Some(&Json::from(ACCESS_NEXT)));
+        let mut seen = parse(r#"{"tab":12,"access":true,"origin":"https://a.test"}"#);
+        name_access_next(&mut seen);
+        assert_eq!(seen.get("next"), None);
+
+        let landing = r#"{"access":false,"document":null,"origin":null,"settled":"#;
+        let mut landed = parse(&format!("{landing}true}}"));
+        name_landed_access_next(&mut landed);
+        assert_eq!(landed.get("next"), Some(&Json::from(ACCESS_NEXT)));
+        let mut loading = parse(&format!("{landing}false}}"));
+        name_landed_access_next(&mut loading);
+        assert_eq!(loading.get("next"), None);
+    }
+
+    #[test]
+    fn unfinished_diagnostics_are_short_tokens() {
+        let (max, long) = ("x".repeat(64), "x".repeat(65));
+        for ok in ["click_not_witnessed", "act.witness", "a", max.as_str()] {
+            assert!(diagnostic_ok(&Json::from(ok)), "{ok}");
+        }
+        for bad in ["", "https://a.test/x", "Upper", "a b", long.as_str()] {
+            assert!(!diagnostic_ok(&Json::from(bad)), "{bad}");
+        }
+        assert!(!diagnostic_ok(&Json::Int(1)));
     }
 }

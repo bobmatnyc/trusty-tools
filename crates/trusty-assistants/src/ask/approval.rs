@@ -1,0 +1,706 @@
+//! The owner-approval gate for assistant writes (#12453).
+//!
+//! Why: an assistant may write outside its own calendar and task list (send
+//! mail, edit a Workspace file, change the owner's events) only with the
+//! owner's explicit permission for that one action: a typed yes in the same
+//! chat thread. Write tools share this gate; it registers no tool and
+//! executes nothing.
+//! What: [`propose`] records a pending action — short id, kind, canonical
+//! payload SHA-256, thread, instance, account, time, the exact text the owner
+//! approves, and where the thread's owner turns stood — in
+//! `<home>/stores/write_approvals.jsonl` (the locked, append-only format of
+//! `crate::handoff::approvals`). A newer proposal of ANY kind in the same
+//! thread voids the older ones, so a yes never has to choose between actions.
+//! [`permission`] is the one place that decides whether permission exists:
+//! the first owner turn after the proposal ([`super::owner_turns`]) must be a
+//! yes ([`super::owner_turns::is_yes`]); it consumes that permission once and
+//! fails closed on every other path.
+//!
+//! Display rule: a display line that starts with `| ` is a line of the value
+//! of the nearest field line above it; every other line is a field line.
+//! Escape rule: a control (other than LF, tab and the CR of a CRLF), bidi or
+//! zero-width character is shown as `\u{HEX}`, a line break among them then
+//! ending the line; a value's own backslash before `u{` is shown as `\u{5c}`,
+//! so every `\u{` outside a quoted key is an escape.
+//!
+//! Caller pattern (with `crate::ask::bound_account::forced_account`):
+//! 1. `let account = forced_account(binding, assistant, provider)?;` — never
+//!    an account from the model's arguments.
+//! 2. `let turn = AskTurn::current_or(ask_thread_id(instance_id));` — the ask
+//!    engine's thread and the owner's current message, read on the async
+//!    task (a `spawn_blocking` or spawned task does not see it; the fallback
+//!    turn is refused by the gate).
+//!    Tests reach an engine turn with `super::owner_turns::test_support`.
+//! 3. `let ctx = ApprovalCtx { home, instance, turn, account };`
+//! 4. No id yet: `propose(&ctx, kind, &payload)` and return its `display` and
+//!    `id` to the model, which shows it and asks the owner to reply `yes`.
+//!    With an id: `permission(&ctx, kind, &id, &payload)` with the tool's OWN
+//!    action kind (never one from the model), then execute on `ctx.account`
+//!    only on `Ok`.
+//!
+//! [`propose`] and [`permission`] block on an exclusive file lock and sync
+//! their writes; an async caller runs them inside
+//! `tokio::task::spawn_blocking`. The store file is created 0600 on unix.
+//!
+//! Test: `tests` (`src/ask/tests/approval_tests.rs`) — the whole module.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+pub use super::owner_turns::AskTurn;
+use super::owner_turns::{is_yes, owner_turns};
+use crate::assistants::home::STORES_DIR;
+use crate::handoff::ledger::{JsonlRecord, LockedJsonl, now};
+
+/// File name of the write-approval store inside the home's `stores/` dir.
+pub const WRITE_APPROVALS_FILE: &str = "write_approvals.jsonl";
+
+/// Record format version written by this build.
+pub const WRITE_APPROVAL_RECORD_VERSION: u32 = 1;
+
+/// Who is asking, in which chat turn, and on which account.
+///
+/// `home` is the instance home directory; `turn` comes from
+/// [`AskTurn::current_or`]; `account` must come from
+/// `crate::ask::bound_account::forced_account`, never from the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalCtx {
+    pub home: PathBuf,
+    pub instance: String,
+    pub turn: AskTurn,
+    pub account: String,
+}
+
+/// A recorded, unexecuted write action awaiting the owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingAction {
+    pub id: String,
+    pub kind: String,
+    /// Lower-case hex SHA-256 of the canonical payload JSON.
+    pub payload_hash: String,
+    /// The exact action the owner approves.
+    pub display: String,
+}
+
+/// Permission for one action, already consumed: the caller executes it now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Approved {
+    pub id: String,
+    pub kind: String,
+    pub account: String,
+}
+
+/// A proposal that was not recorded.
+#[derive(Debug, Error)]
+pub enum ApprovalError {
+    /// A required context field or the kind is blank.
+    #[error("{field} is empty; nothing was proposed")]
+    Empty { field: &'static str },
+    /// The store could not be opened, read or written.
+    #[error("the write-approval store could not be used: {reason}")]
+    Store { reason: String },
+    /// The thread's owner turns could not be read.
+    #[error("the chat thread could not be read: {reason}; nothing was proposed")]
+    Thread { reason: String },
+    /// The call did not run inside an ask engine turn.
+    #[error("this call is not part of an ask turn; nothing was proposed")]
+    NotInTurn,
+    /// #12453: the ask did not come through an owner channel.
+    #[error("this ask did not come from the owner's channel; nothing was proposed")]
+    NotOwnerChannel,
+}
+
+/// Why [`permission`] refused. Every variant means: do not execute.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum Refused {
+    #[error("no write action with id `{id}` was proposed")]
+    Missing { id: String },
+    #[error("write action `{id}` was replaced by a newer proposal")]
+    Voided { id: String },
+    #[error("write action `{id}` was already used once")]
+    Consumed { id: String },
+    #[error("the owner has not replied `yes` to write action `{id}` in this thread")]
+    NotApproved { id: String },
+    #[error("the owner's messages after write action `{id}` are not a single yes")]
+    Interrupted { id: String },
+    #[error("the thread no longer holds the turn write action `{id}` was proposed in")]
+    ThreadChanged { id: String },
+    #[error("write action `{id}` belongs to another thread")]
+    ThreadMismatch { id: String },
+    #[error("write action `{id}` belongs to another instance")]
+    InstanceMismatch { id: String },
+    #[error("write action `{id}` was proposed for another account")]
+    AccountMismatch { id: String },
+    #[error("write action `{id}` was proposed for another kind of action")]
+    KindMismatch { id: String },
+    #[error("the action differs from the one proposed as `{id}`")]
+    PayloadMismatch { id: String },
+    #[error("the write-approval store could not be used: {reason}")]
+    Store { reason: String },
+    #[error("the chat thread could not be read: {reason}")]
+    ThreadStore { reason: String },
+    #[error("this call is not part of an ask turn; write action `{id}` was not run")]
+    NotInTurn { id: String },
+    /// #12453: a yes from outside the owner's channel never grants.
+    #[error("this ask did not come from the owner's channel; write action `{id}` was not run")]
+    NotOwnerChannel { id: String },
+}
+
+/// One store line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "rec", rename_all = "snake_case")]
+enum WriteRecord {
+    Proposed {
+        v: u32,
+        id: String,
+        at: String,
+        kind: String,
+        payload_sha256: String,
+        thread_id: String,
+        instance: String,
+        account: String,
+        display: String,
+        /// How many owner turns the thread held, the current one included.
+        owner_turns: usize,
+        /// SHA-256 of the last of those turns; `None` when there were none.
+        anchor_sha256: Option<String>,
+    },
+    Consumed {
+        v: u32,
+        id: String,
+        at: String,
+    },
+}
+
+impl JsonlRecord for WriteRecord {
+    const VERSION: u32 = WRITE_APPROVAL_RECORD_VERSION;
+    fn version(&self) -> u32 {
+        match self {
+            Self::Proposed { v, .. } | Self::Consumed { v, .. } => *v,
+        }
+    }
+}
+
+/// One id's proposal folded with its later lines.
+#[derive(Debug, Clone)]
+struct Entry {
+    kind: String,
+    payload_sha256: String,
+    thread_id: String,
+    instance: String,
+    account: String,
+    display: String,
+    owner_turns: usize,
+    anchor_sha256: Option<String>,
+    consumed: bool,
+    voided: bool,
+}
+
+/// Where a thread's owner turns stand: their count and the last one's hash.
+fn position(turns: &[String]) -> (usize, Option<String>) {
+    (turns.len(), turns.last().map(|t| sha256_hex(t.as_bytes())))
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// The store path under the instance home `home`. Touches no filesystem.
+pub fn store_path(home: &Path) -> PathBuf {
+    home.join(STORES_DIR).join(WRITE_APPROVALS_FILE)
+}
+
+/// Lower-case hex SHA-256 of `payload`'s canonical JSON (sorted object keys,
+/// no whitespace), so key order never changes the hash.
+/// Test: `tests::the_payload_hash_ignores_key_order`.
+pub fn payload_hash(payload: &Value) -> String {
+    let mut canonical = String::new();
+    write_canonical(payload, &mut canonical);
+    sha256_hex(canonical.as_bytes())
+}
+
+fn write_canonical(value: &Value, out: &mut String) {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            out.push('{');
+            for (i, key) in keys.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&Value::String(key.clone()).to_string());
+                out.push(':');
+                write_canonical(&map[key.as_str()], out);
+            }
+            out.push('}');
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical(item, out);
+            }
+            out.push(']');
+        }
+        scalar => out.push_str(&scalar.to_string()),
+    }
+}
+
+/// Prefix of every display line that carries part of a multi-line value.
+const VALUE_LINE: &str = "| ";
+
+/// Whether `c` can end a line where the owner reads the display.
+fn is_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// Whether `c` is shown as an escape: a control character (tab and LF are
+/// handled by the caller), a line or paragraph separator, a bidi control or a
+/// zero-width character, each of which a terminal can act on unseen.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061C}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+                | '\u{2028}'
+                | '\u{2029}'
+        )
+}
+
+/// Append `c`, which `rest` follows, under the escape rule in the module doc.
+fn push_char(out: &mut String, c: char, rest: &str) {
+    if c == '\\' && rest.starts_with("u{") {
+        out.push_str("\\u{5c}");
+    } else if c != '\t' && c != '\n' && is_hidden(c) {
+        out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
+    } else {
+        out.push(c);
+    }
+}
+
+/// Append one field: `key: text` on one line, or, when `text` holds a line
+/// break, `key:` and then each line of `text` behind [`VALUE_LINE`]. Every
+/// character of `text` is kept in order, hidden ones as escapes; a key other
+/// than `[A-Za-z0-9_.-]+` is shown in Rust string-literal form.
+fn push_field(out: &mut String, key: &str, text: &str) {
+    let plain = !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if plain {
+        out.push_str(key);
+    } else {
+        // #12453: Debug quoting may leave a bidi or zero-width character raw.
+        for c in format!("{key:?}").chars() {
+            push_char(out, c, "");
+        }
+    }
+    if !text.contains(is_break) {
+        out.push_str(": ");
+        for (i, c) in text.char_indices() {
+            push_char(out, c, &text[i + c.len_utf8()..]);
+        }
+        out.push('\n');
+        return;
+    }
+    out.push_str(":\n");
+    out.push_str(VALUE_LINE);
+    for (i, c) in text.char_indices() {
+        let rest = &text[i + c.len_utf8()..];
+        match c {
+            '\n' => {
+                out.push('\n');
+                out.push_str(VALUE_LINE);
+            }
+            // A CR directly before an LF ends no line of its own.
+            '\r' if rest.starts_with('\n') => out.push('\r'),
+            _ => {
+                // #12453: any other break is escaped, then ends the line with LF.
+                push_char(out, c, rest);
+                if is_break(c) {
+                    out.push('\n');
+                    out.push_str(VALUE_LINE);
+                }
+            }
+        }
+    }
+    out.push('\n');
+}
+
+/// Payload fields rendered first, in this order, before every other field.
+const HEADER_FIELDS: [&str; 4] = ["to", "cc", "bcc", "subject"];
+
+/// The owner-facing text: kind, account, then each payload field, the
+/// [`HEADER_FIELDS`] first so no body line sits above the recipients, under
+/// the display rule in the module doc.
+/// Rendering only: the hash is of the payload, never of this text.
+/// Test: `tests::a_multi_line_value_cannot_pose_as_another_field`,
+/// `tests::a_value_holding_the_delimiter_or_nested_json_stays_inside_it`,
+/// `tests::control_characters_in_a_value_are_shown_as_escapes`,
+/// `tests::bidi_and_zero_width_characters_are_shown_as_escapes`,
+/// `tests::a_literal_backslash_u_in_a_value_is_told_apart_from_an_escape`,
+/// `tests::control_characters_in_nested_json_the_header_and_a_key_are_escaped`,
+/// `super::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
+fn render(kind: &str, account: &str, payload: &Value) -> String {
+    // #12453: a value's lines are prefixed so none can read as a field line.
+    let mut out = String::new();
+    push_field(&mut out, "action", kind);
+    push_field(&mut out, "account", account);
+    match payload {
+        Value::Object(map) => {
+            // See #12453: recipients and subject above the body.
+            let rank = |key: &str| HEADER_FIELDS.iter().position(|h| *h == key);
+            let mut fields: Vec<(&String, &Value)> = map.iter().collect();
+            fields.sort_by_key(|(key, _)| rank(key).unwrap_or(HEADER_FIELDS.len()));
+            for (key, value) in fields {
+                match value {
+                    Value::String(s) => push_field(&mut out, key, s),
+                    other => push_field(&mut out, key, &other.to_string()),
+                }
+            }
+        }
+        other => push_field(&mut out, "payload", &other.to_string()),
+    }
+    out
+}
+
+fn open_store(home: &Path) -> Result<LockedJsonl<WriteRecord>, String> {
+    LockedJsonl::open_blocking(&store_path(home)).map_err(|e| e.to_string())
+}
+
+/// Fold every line into per-id entries. A proposal voids the open proposal
+/// before it with the same instance and thread, whatever its kind; a reused
+/// id voids the first one and records nothing new (fail closed).
+fn fold(records: &[WriteRecord]) -> HashMap<String, Entry> {
+    let mut entries: HashMap<String, Entry> = HashMap::new();
+    let mut latest: HashMap<(String, String), String> = HashMap::new();
+    for record in records {
+        match record {
+            WriteRecord::Proposed {
+                id,
+                kind,
+                payload_sha256,
+                thread_id,
+                instance,
+                account,
+                display,
+                owner_turns,
+                anchor_sha256,
+                ..
+            } => {
+                if let Some(dup) = entries.get_mut(id) {
+                    dup.voided = true;
+                    continue;
+                }
+                // #12453: one open action per thread, so a bare yes has one target.
+                let slot = (instance.clone(), thread_id.clone());
+                if let Some(older) = latest.insert(slot, id.clone())
+                    && let Some(entry) = entries.get_mut(&older)
+                {
+                    entry.voided = true;
+                }
+                entries.insert(
+                    id.clone(),
+                    Entry {
+                        kind: kind.clone(),
+                        payload_sha256: payload_sha256.clone(),
+                        thread_id: thread_id.clone(),
+                        instance: instance.clone(),
+                        account: account.clone(),
+                        display: display.clone(),
+                        owner_turns: *owner_turns,
+                        anchor_sha256: anchor_sha256.clone(),
+                        consumed: false,
+                        voided: false,
+                    },
+                );
+            }
+            WriteRecord::Consumed { id, .. } => {
+                if let Some(entry) = entries.get_mut(id) {
+                    entry.consumed = true;
+                }
+            }
+        }
+    }
+    entries
+}
+
+/// Record a pending write action. Never executes it.
+///
+/// Why: a write tool's first call; the owner must see the exact action.
+/// What: refuses a turn the engine did not make ([`ApprovalError::NotInTurn`]),
+/// a turn not from an owner channel ([`ApprovalError::NotOwnerChannel`]),
+/// a blank kind, instance, thread or account, and a thread
+/// whose owner turns cannot be read ([`ApprovalError::Thread`]). Under the
+/// store lock, an open proposal with the same instance, thread, kind, account,
+/// payload hash and owner-turn position is returned as is (a retried call in
+/// the same turn keeps its id). Otherwise mints `wa-<10 hex>` and appends one
+/// `proposed` line holding that position, which voids every older open
+/// proposal in the thread.
+/// Test: `tests::a_bare_yes_after_the_draft_is_permitted_once`,
+/// `tests::a_turn_not_from_the_engine_can_neither_propose_nor_grant`,
+/// `tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`,
+/// `tests::the_same_proposal_in_the_same_turn_keeps_its_id`,
+/// `tests::a_newer_proposal_voids_the_older_one`,
+/// `tests::a_newer_proposal_of_another_kind_voids_the_older_one`.
+pub fn propose(
+    ctx: &ApprovalCtx,
+    kind: &str,
+    payload: &Value,
+) -> Result<PendingAction, ApprovalError> {
+    if !ctx.turn.from_engine() {
+        return Err(ApprovalError::NotInTurn);
+    }
+    // #12453: only an owner channel's turn may propose.
+    if !ctx.turn.owner_channel() {
+        return Err(ApprovalError::NotOwnerChannel);
+    }
+    for (field, value) in [
+        ("kind", kind),
+        ("instance", ctx.instance.as_str()),
+        ("thread id", ctx.turn.thread_id()),
+        ("account", ctx.account.as_str()),
+    ] {
+        if value.trim().is_empty() {
+            return Err(ApprovalError::Empty { field });
+        }
+    }
+    let store = |reason| ApprovalError::Store { reason };
+    let payload_hash = payload_hash(payload);
+    let mut log = open_store(&ctx.home).map_err(store)?;
+    let turns = owner_turns(&ctx.home, &ctx.instance, &ctx.turn)
+        .map_err(|reason| ApprovalError::Thread { reason })?;
+    let (count, anchor) = position(&turns);
+    let entries = fold(log.records());
+    let open = entries.iter().find(|(_, e)| {
+        !e.voided
+            && !e.consumed
+            && e.instance == ctx.instance
+            && e.thread_id == ctx.turn.thread_id()
+            && e.kind == kind
+            && e.account == ctx.account
+            && e.payload_sha256 == payload_hash
+            && e.owner_turns == count
+            && e.anchor_sha256 == anchor
+    });
+    if let Some((id, entry)) = open {
+        return Ok(PendingAction {
+            id: id.clone(),
+            kind: entry.kind.clone(),
+            payload_hash,
+            display: entry.display.clone(),
+        });
+    }
+    let id = format!("wa-{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
+    if entries.contains_key(&id) {
+        return Err(store(format!("id `{id}` already exists; propose again")));
+    }
+    let display = render(kind, &ctx.account, payload);
+    log.append(WriteRecord::Proposed {
+        v: WRITE_APPROVAL_RECORD_VERSION,
+        id: id.clone(),
+        at: now(),
+        kind: kind.to_string(),
+        payload_sha256: payload_hash.clone(),
+        thread_id: ctx.turn.thread_id().to_string(),
+        instance: ctx.instance.clone(),
+        account: ctx.account.clone(),
+        display: display.clone(),
+        owner_turns: count,
+        anchor_sha256: anchor,
+    })
+    .map_err(|e| store(e.to_string()))?;
+    Ok(PendingAction {
+        id,
+        kind: kind.to_string(),
+        payload_hash,
+        display,
+    })
+}
+
+/// The open action proposed in `turn`: the one a yes as the thread's next
+/// owner turn would grant, with the display the store holds.
+///
+/// Why: the owner must read the stored action, not the model's retelling.
+/// What: `None` when the store file does not exist (nothing is created).
+/// Otherwise, under the store lock, the not voided, not consumed proposal of
+/// `instance` and `turn`'s thread whose owner-turn position is the thread's
+/// position now. A newer proposal voids the older ones, so there is at most
+/// one. Errors as [`propose`] reports them.
+/// Test: `super::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
+pub fn pending_in_turn(
+    home: &Path,
+    instance: &str,
+    turn: &AskTurn,
+) -> Result<Option<PendingAction>, ApprovalError> {
+    // See #12453: a metadata error is an error, never "no pending action".
+    let exists = store_path(home)
+        .try_exists()
+        .map_err(|e| ApprovalError::Store {
+            reason: e.to_string(),
+        })?;
+    if !exists {
+        return Ok(None);
+    }
+    let log = open_store(home).map_err(|reason| ApprovalError::Store { reason })?;
+    let turns =
+        owner_turns(home, instance, turn).map_err(|reason| ApprovalError::Thread { reason })?;
+    let (count, anchor) = position(&turns);
+    let entries = fold(log.records());
+    Ok(entries
+        .into_iter()
+        .find(|(_, e)| {
+            !e.voided
+                && !e.consumed
+                && e.instance == instance
+                && e.thread_id == turn.thread_id()
+                && e.owner_turns == count
+                && e.anchor_sha256 == anchor
+        })
+        .map(|(id, e)| PendingAction {
+            id,
+            kind: e.kind,
+            payload_hash: e.payload_sha256,
+            display: e.display,
+        }))
+}
+
+/// The engine's pending-action block: a constant header naming the id, then
+/// `action.display` verbatim inside a code fence longer than any backtick
+/// run in it, so markdown renders it literally.
+/// Test: `super::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
+pub fn pending_block(action: &PendingAction) -> String {
+    let display = &action.display;
+    let longest = display.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    let newline = if display.ends_with('\n') { "" } else { "\n" };
+    format!(
+        "Pending action {id} (reply yes to approve):\n{fence}\n{display}{newline}{fence}",
+        id = action.id
+    )
+}
+
+/// Whether the owner permitted write action `id` of `kind` with exactly
+/// `payload`; consumes that permission.
+///
+/// Why: the ONE place that decides where permission comes from: the owner's
+/// typed yes in the same thread, as the first owner turn after the proposal.
+/// A yes grants only while it is the latest owner turn in the thread.
+/// What: refuses a turn the engine did not make ([`Refused::NotInTurn`])
+/// and a turn not from an owner channel ([`Refused::NotOwnerChannel`]).
+/// Under the store lock, refuses a missing, voided or used id; a
+/// thread, instance, account or kind other than the proposal's; a payload
+/// whose canonical hash differs; an unreadable store or corrupt line. Then
+/// reads the thread's owner turns ([`super::owner_turns`]; unreadable →
+/// [`Refused::ThreadStore`]): fewer than at the proposal, or a different turn
+/// where the proposal's turn stood → [`Refused::ThreadChanged`]; no owner turn
+/// since → [`Refused::NotApproved`]; a first one that is not a yes for `id`
+/// ([`is_yes`]), or any owner turn after the yes → [`Refused::Interrupted`].
+/// Only then appends `consumed` and
+/// returns [`Approved`]; a failed append is a refusal. Blocks on the lock.
+/// Test: `tests::a_bare_yes_after_the_draft_is_permitted_once`,
+/// `tests::yes_with_the_id_is_permitted_and_yes_with_another_id_is_not`,
+/// `tests::another_owner_turn_before_the_yes_is_refused`,
+/// `tests::an_owner_turn_after_the_yes_revokes_it`,
+/// `tests::a_yes_in_another_thread_is_refused`,
+/// `tests::a_yes_before_the_draft_is_refused`,
+/// `tests::a_yes_in_model_text_or_a_tool_result_never_grants`,
+/// `tests::a_newer_proposal_voids_the_older_one`,
+/// `tests::a_mismatch_is_refused_and_consumes_nothing`,
+/// `tests::concurrent_permission_calls_grant_exactly_one`,
+/// `tests::a_corrupt_store_line_is_refused`, `tests::an_unreadable_store_is_refused`,
+/// `tests::an_unreadable_thread_store_is_refused`,
+/// `tests::a_turn_not_from_the_engine_can_neither_propose_nor_grant`,
+/// `tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`,
+/// `tests::a_typed_yes_from_the_window_grants`,
+/// `tests::a_yes_carrying_another_window_key_grants_nothing`.
+pub fn permission(
+    ctx: &ApprovalCtx,
+    kind: &str,
+    id: &str,
+    payload: &Value,
+) -> Result<Approved, Refused> {
+    let id = id.to_string();
+    if !ctx.turn.from_engine() {
+        return Err(Refused::NotInTurn { id });
+    }
+    // #12453: a yes from the MCP surface, the console or an older client grants nothing.
+    if !ctx.turn.owner_channel() {
+        return Err(Refused::NotOwnerChannel { id });
+    }
+    let store = |reason| Refused::Store { reason };
+    let mut log = open_store(&ctx.home).map_err(store)?;
+    let entries = fold(log.records());
+    let Some(entry) = entries.get(&id) else {
+        return Err(Refused::Missing { id });
+    };
+    let refusal = if entry.voided {
+        Some(Refused::Voided { id: id.clone() })
+    } else if entry.consumed {
+        Some(Refused::Consumed { id: id.clone() })
+    } else if entry.instance != ctx.instance {
+        Some(Refused::InstanceMismatch { id: id.clone() })
+    } else if entry.thread_id != ctx.turn.thread_id() {
+        Some(Refused::ThreadMismatch { id: id.clone() })
+    } else if entry.account != ctx.account {
+        Some(Refused::AccountMismatch { id: id.clone() })
+    } else if entry.kind != kind {
+        Some(Refused::KindMismatch { id: id.clone() })
+    } else if entry.payload_sha256 != payload_hash(payload) {
+        Some(Refused::PayloadMismatch { id: id.clone() })
+    } else {
+        None
+    };
+    if let Some(refused) = refusal {
+        return Err(refused);
+    }
+    let turns = match owner_turns(&ctx.home, &ctx.instance, &ctx.turn) {
+        Ok(turns) => turns,
+        Err(reason) => return Err(Refused::ThreadStore { reason }),
+    };
+    let at_proposal = position(turns.get(..entry.owner_turns).unwrap_or(&[]));
+    if turns.len() < entry.owner_turns || at_proposal.1 != entry.anchor_sha256 {
+        return Err(Refused::ThreadChanged { id });
+    }
+    match turns.get(entry.owner_turns) {
+        None => return Err(Refused::NotApproved { id }),
+        Some(first) if !is_yes(first, &id) => return Err(Refused::Interrupted { id }),
+        // See #12453: a yes grants only while it is the latest owner turn.
+        Some(_) if turns.len() != entry.owner_turns + 1 => {
+            return Err(Refused::Interrupted { id });
+        }
+        Some(_) => {}
+    }
+    let approved = Approved {
+        id: id.clone(),
+        kind: entry.kind.clone(),
+        account: entry.account.clone(),
+    };
+    log.append(WriteRecord::Consumed {
+        v: WRITE_APPROVAL_RECORD_VERSION,
+        id,
+        at: now(),
+    })
+    .map_err(|e| store(e.to_string()))?;
+    Ok(approved)
+}
+
+#[cfg(test)]
+#[path = "tests/approval_tests.rs"]
+mod tests;

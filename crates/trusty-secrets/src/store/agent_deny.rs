@@ -186,10 +186,47 @@ pub fn migrate_vault(
     mode: AgentDenyMigration,
     audit: Option<&DenyAudit>,
 ) -> Result<(), SecretsError> {
+    migrate_vault_with(backend, index, vault, mode, audit, true)
+}
+
+/// [`migrate_vault`] for a read: a vault that indexes no key is left
+/// unmarked (#12577).
+///
+/// Why: deleting a vault's last key removes its marker; a `list` or an agent
+/// lookup of the emptied vault must not write it back.
+/// What: under the index lock, a vault with no indexed key returns before
+/// the marker read. Migrating such a vault writes no deny and removes no
+/// flag, so the skip changes no verdict. A write still calls
+/// [`migrate_vault`] before its key lands, so the marker precedes the key
+/// and `KeepClosed` never denies the key just set.
+/// Test: `store_list_of_an_emptied_vault_writes_no_marker`,
+/// `store_reused_vault_keeps_the_set_key_open_under_keep_closed`.
+pub(crate) fn migrate_vault_on_read(
+    backend: &dyn SecretBackend,
+    index: &NamesIndex,
+    vault: &VaultName,
+    mode: AgentDenyMigration,
+    audit: Option<&DenyAudit>,
+) -> Result<(), SecretsError> {
+    migrate_vault_with(backend, index, vault, mode, audit, false)
+}
+
+/// [`migrate_vault`]'s body; `mark_empty` false skips a vault with no key.
+fn migrate_vault_with(
+    backend: &dyn SecretBackend,
+    index: &NamesIndex,
+    vault: &VaultName,
+    mode: AgentDenyMigration,
+    audit: Option<&DenyAudit>,
+    mark_empty: bool,
+) -> Result<(), SecretsError> {
     if !backend.holds_agent_controls() {
         return Ok(());
     }
     index.with_names(vault, |names| {
+        if !mark_empty && names.is_empty() {
+            return Ok(());
+        }
         if backend.control_item(ControlItem::DenyMigrated, vault, None)? {
             return Ok(());
         }
@@ -218,7 +255,8 @@ pub fn migrate_vault(
 /// What: a backend that holds no control item cannot record a deny, so its
 /// keys follow `mode`'s default: open under [`AgentDenyMigration::OpenAll`],
 /// denied under [`AgentDenyMigration::KeepClosed`]. Otherwise
-/// [`migrate_vault`], then the deny item's presence. Any error is returned,
+/// [`migrate_vault`] (#12577: an emptied vault is left unmarked), then the
+/// deny item's presence. Any error is returned,
 /// never read as "not denied". #10998: a push-only key counts as denied
 /// (`agent_blocked`).
 /// Test: `agent_denied_fails_closed_when_the_lookup_fails`,
@@ -234,7 +272,8 @@ pub fn agent_denied(
     if !backend.holds_agent_controls() {
         return Ok(mode == AgentDenyMigration::KeepClosed);
     }
-    migrate_vault(backend, index, vault, mode, audit)?;
+    // #12577: a read never marks an emptied vault.
+    migrate_vault_on_read(backend, index, vault, mode, audit)?;
     agent_blocked(backend, vault, key)
 }
 
@@ -261,7 +300,7 @@ pub fn agent_push_denied(
     if !backend.holds_agent_controls() {
         return Ok(mode == AgentDenyMigration::KeepClosed);
     }
-    migrate_vault(backend, index, vault, mode, audit)?;
+    migrate_vault_on_read(backend, index, vault, mode, audit)?;
     if backend.control_item(ControlItem::AgentDeny, vault, Some(key))? {
         return Ok(true);
     }

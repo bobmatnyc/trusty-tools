@@ -239,16 +239,29 @@ pub async fn build_indexer_from_entry(
                     // operator "corrupted format, run --force" for what was a
                     // transient warm-boot open timeout against an intact corpus.
                     let kind = CorpusOpenFailure::classify(&e);
-                    tracing::error!(
-                        index_id = %index_id,
-                        failure_kind = kind.label(),
-                        transient = kind.is_transient(),
-                        "warm-boot: FAILED to open redb corpus for '{index_id}' at {} ({e}). \
-                         Classified as '{}' — {}. (refs #840, #1158, #4333)",
-                        redb_path.display(),
-                        kind.label(),
-                        kind.stage_reason(),
-                    );
+                    // #12819: a refusal behind a still-running open repeats on
+                    // every attempt; log it once per index per minute.
+                    let repeat_refusal = e
+                        .downcast_ref::<crate::core::corpus::open_guard::CorpusOpenWedged>()
+                        .is_some()
+                        && !crate::core::corpus::refusal_log::first_in_window(index_id);
+                    if repeat_refusal {
+                        tracing::debug!(
+                            index_id = %index_id,
+                            "warm-boot: corpus open for '{index_id}' still refused ({e})"
+                        );
+                    } else {
+                        tracing::error!(
+                            index_id = %index_id,
+                            failure_kind = kind.label(),
+                            transient = kind.is_transient(),
+                            "warm-boot: FAILED to open redb corpus for '{index_id}' at {} ({e}). \
+                             Classified as '{}' — {}. (refs #840, #1158, #4333)",
+                            redb_path.display(),
+                            kind.label(),
+                            kind.stage_reason(),
+                        );
+                    }
                     // Issue #1158: mark the failure so the stage-classifier
                     // emits Failed instead of the misleading InProgress.
                     indexer.corpus_open_failed = true;
@@ -295,6 +308,13 @@ pub async fn build_indexer_from_entry(
     // background. Not for a quarantined index, which writes nothing (#4226).
     if !indexer.corpus_open_failed {
         heal_target.spawn_heal_on_load(index_id.clone(), indexer.reindex_staging_probe());
+        // #10664 D3b: a model or dimension mismatch blocks the vector lane and
+        // queues the automatic rebuild; anything else WARNs or stays silent.
+        if indexer.report_embedder_identity_at_load().await {
+            crate::service::auto_rebuild::enqueue(&crate::core::registry::IndexId::new(
+                &indexer.index_id,
+            ));
+        }
     }
     restore_corpus_for_entry(&mut indexer, entry).await;
     Ok(indexer)

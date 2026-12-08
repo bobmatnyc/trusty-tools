@@ -13,6 +13,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use crate::core::process::PaneClaude;
 use crate::session_manager::pane_identity::{PaneFacts, PaneIdentity};
 use crate::session_manager::record::SessionRecord;
+use crate::session_manager::relay_gate::SendOrigin;
 use crate::session_manager::store::SessionStore;
 use crate::session_manager::tests::make_active_test_record;
 use crate::session_manager::{
@@ -192,7 +193,10 @@ async fn send_logged(
         trusty_common::log_buffer::LogBufferLayer::new(buffer.clone()),
     );
     let guard = tracing::subscriber::set_default(subscriber);
-    let result = mgr.send_input_observed(id, "hello").await.map(drop);
+    let result = mgr
+        .send_input_observed(id, "hello", SendOrigin::Owner)
+        .await
+        .map(drop);
     drop(guard);
     (result, buffer.tail(64))
 }
@@ -235,7 +239,9 @@ async fn a_send_to_a_stale_pane_reresolves_the_live_pane_and_delivers() {
     ));
     let (_dir, mgr, id) = architect(Arc::clone(&tmux)).await;
 
-    let submit = mgr.send_input_observed(&id, "hello").await;
+    let submit = mgr
+        .send_input_observed(&id, "hello", SendOrigin::Owner)
+        .await;
 
     assert!(submit.is_ok(), "send refused: {submit:?}");
     assert_eq!(tmux.sends(), vec!["tm-architect %44 hello".to_string()]);
@@ -359,7 +365,9 @@ async fn a_legacy_record_reresolves_into_a_session_older_than_itself() {
     ));
     let (_dir, mgr, id) = architect_in(Arc::clone(&tmux), None).await;
 
-    let submit = mgr.send_input_observed(&id, "hello").await;
+    let submit = mgr
+        .send_input_observed(&id, "hello", SendOrigin::Owner)
+        .await;
 
     assert!(submit.is_ok(), "send refused: {submit:?}");
     assert_eq!(tmux.sends(), vec!["tm-architect %44 hello".to_string()]);

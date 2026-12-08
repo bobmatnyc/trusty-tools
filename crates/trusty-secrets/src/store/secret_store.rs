@@ -22,6 +22,7 @@ use std::sync::Arc;
 use super::agent_deny::{
     self, AgentDenyMigration, ControlItem, DEFAULT_AGENT_DENY_MIGRATION, DenyAudit, change_deny,
 };
+use super::late_write::{self, LateRowAudit, late_row};
 use super::{
     Capabilities, NamesIndex, OpenedUnder, ScopeSet, SecretBackend, SecretCache, mask_length_only,
     mask_secret, platform,
@@ -49,6 +50,8 @@ pub struct SecretStore {
     migration: AgentDenyMigration,
     // #10386: records each deny change the store makes on its own.
     deny_audit: Option<DenyAudit>,
+    // #11429: records a late index row that could not be written.
+    late_audit: Option<LateRowAudit>,
 }
 
 /// Who a value write is judged as (#10459): the deny check and the mask.
@@ -79,6 +82,7 @@ impl SecretStore {
             opened_under: None,
             migration: DEFAULT_AGENT_DENY_MIGRATION,
             deny_audit: None,
+            late_audit: None,
         }
     }
 
@@ -90,6 +94,16 @@ impl SecretStore {
     /// `store_delete_records_the_deny_it_removes`.
     pub fn with_deny_audit(mut self, audit: DenyAudit) -> Self {
         self.deny_audit = Some(audit);
+        self
+    }
+
+    /// This store, recording through `audit` a `set` whose write landed
+    /// after its time-out but whose index row could not be written (#11429).
+    ///
+    /// Test: `late_row_records_a_permanent_index_lock_failure`.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(crate) fn with_late_row_audit(mut self, audit: LateRowAudit) -> Self {
+        self.late_audit = Some(audit);
         self
     }
 
@@ -216,7 +230,9 @@ impl SecretStore {
     /// `set` never touches a deny: an update keeps it, and a deny left from
     /// an earlier key of the same name stays (fail closed). A
     /// corrupt index or a lock timeout fails before the backend is touched; a
-    /// backend failure leaves the index untouched. If the index publish fails
+    /// backend failure leaves the index untouched; #11429: except a write cut
+    /// at the time limit that lands later, which then publishes its row
+    /// (`late_row`). If the index publish fails
     /// after a new key reached the backend, the entry is deleted again while
     /// the lock is held; the caller gets the publish error, or
     /// [`SecretsError::OrphanedBackendEntry`] when that delete fails too.
@@ -302,7 +318,16 @@ impl SecretStore {
                         vault: vault.to_string(),
                     });
                 }
-                self.backend.set(vault, key, value)
+                // #11429: a write abandoned at the time limit that lands once
+                // its prompt is approved still publishes its index row.
+                let late = late_row(
+                    self.index.clone(),
+                    vault,
+                    key,
+                    value.char_len(),
+                    self.late_audit.clone(),
+                );
+                late_write::scoped(late, || self.backend.set(vault, key, value))
             },
             |outcome, publish| self.compensate(vault, key, outcome, publish),
         )?;
@@ -353,13 +378,22 @@ impl SecretStore {
     /// What: names, lengths and times from the index; `agents_may_use` is the
     /// absence of the key's deny item in the backend (#9070, #10386), after
     /// the vault's migration, one lookup per key. A failed lookup fails the
-    /// list; it never reports a key usable. Never reads a value.
+    /// list; it never reports a key usable. Never reads a value. A vault that
+    /// indexes no key is not marked migrated (#12577).
     /// Test: `store_list_reports_length_and_time_never_characters`,
+    /// `store_list_of_an_emptied_vault_writes_no_marker`,
     /// `store_list_and_get_ignore_a_hand_edited_index_flag`,
     /// `resolve_agent_gate_fails_closed_when_the_deny_read_fails`.
     pub fn list(&self, vault: &VaultName) -> Result<Vec<KeyMeta>, SecretsError> {
         if self.backend.holds_agent_controls() {
-            self.migrate(vault)?;
+            // #12577: listing an emptied vault does not write its marker back.
+            agent_deny::migrate_vault_on_read(
+                self.backend.as_ref(),
+                &self.index,
+                vault,
+                self.migration,
+                self.deny_audit.as_ref(),
+            )?;
         }
         let mut keys = self.index.list(vault)?;
         for meta in &mut keys {
@@ -399,12 +433,17 @@ impl SecretStore {
     /// be cleared is. #10386: only when every value delete succeeded are the
     /// key's control items removed from each backend that holds them (a deny
     /// through the audit hook first), so a failed delete leaves the deny in
-    /// place. If any backend failed, the first error is returned and
+    /// place. #12577: when the vault indexes no other key, the vault's
+    /// deny-migration marker is removed from those backends too; a later
+    /// `set` migrates the vault again and writes it anew, a read does not.
+    /// If any backend failed, the first error is returned and
     /// the index row is kept, so `list` still shows a key a backend may hold.
     /// Otherwise the row is dropped in the same locked update, so no `set`
     /// can land between the sweep and the removal. `removed` is true when
     /// any backend or the index held the key.
-    /// Test: `store_delete_across_removes_the_key_from_every_backend`,
+    /// Test: `store_delete_of_the_last_key_removes_the_vault_marker`,
+    /// `store_delete_keeps_the_row_when_the_marker_removal_fails`,
+    /// `store_delete_across_removes_the_key_from_every_backend`,
     /// `store_delete_across_keeps_the_row_when_any_backend_fails`,
     /// `store_delete_across_holds_the_index_lock_through_the_sweep`,
     /// `store_delete_keeps_the_row_when_the_flag_removal_fails`,
@@ -418,7 +457,7 @@ impl SecretStore {
     ) -> Result<DeleteResponse, SecretsError> {
         self.require(Capabilities::WRITE, "delete")?;
         // #7519: the sweep and the row removal are one locked index update.
-        let (existed, had_row) = self.index.remove_with(vault, key, || {
+        let (existed, had_row) = self.index.remove_with(vault, key, |emptied| {
             let mut existed = false;
             let mut failure: Option<SecretsError> = None;
             let backends = || std::iter::once(&self.backend).chain(others);
@@ -436,6 +475,11 @@ impl SecretStore {
             // #10386: the deny goes only once every value is gone.
             for backend in backends().filter(|b| b.holds_agent_controls()) {
                 self.clear_controls(backend.as_ref(), vault, key)?;
+                // #12577: an emptied vault keeps no migration marker; an
+                // error keeps the row, so a retry removes it.
+                if emptied {
+                    backend.set_control_item(ControlItem::DenyMigrated, vault, None, false)?;
+                }
             }
             Ok(existed)
         })?;

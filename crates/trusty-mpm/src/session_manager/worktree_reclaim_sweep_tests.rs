@@ -2643,3 +2643,105 @@ fn worktree_8109_every_surveyed_worktree_gets_one_decision_line() {
         "Report mode removes nothing"
     );
 }
+
+/// Criterion 1 (#12224): the cleanup never removes a merged, clean worktree that
+/// a live managed session uses as its project root.
+///
+/// Why this shape: it is `reclaim_remove_mode_reclaims_a_clean_merged_worktree`
+/// (which deletes the tree) with one change — a live session record whose
+/// `workspace_path` is the tree, the `.worktrees/ta` incident of 2026-11-29.
+#[test]
+fn reclaim_spares_a_merged_clean_worktree_that_is_a_live_sessions_root_12224() {
+    let fx = GitWorktreeFixture::new();
+    let path = fx.add_worktree("live-root-12224");
+    land(&path);
+    let session_root = || {
+        Some(LiveClaims::foreign(vec![WorkspaceClaim::with_liveness(
+            "6dd1dcd3-1e25-4e1c-9ba0-8fe379e420a7",
+            &path,
+            ClaimLiveness::Live,
+        )]))
+    };
+    let out = reclaim_scoped(
+        &fx.repos_root,
+        &FreshProbes {
+            prove: &crate::session_manager::worktree_reclaim_landed::reclaim_landed_proof,
+            launched_from: &[],
+            cwd_holder: &|_| None,
+            keep_list: &no_keeps,
+            agent_state: &no_agents,
+            in_use_now: &session_root,
+            index_for: &|_: &Path| merged_index("session/live-root-12224", 12224),
+        },
+        ReclaimMode::Remove,
+        &[],
+        &crate::session_manager::worktree_scope::WorktreeScope::all(),
+    );
+    assert!(
+        path.exists(),
+        "the sweep deleted a live session's root: {out:?}"
+    );
+    assert!(out.removed.is_empty(), "outcome: {out:?}");
+    assert!(
+        format!("{out:?}").contains("6dd1dcd3-1e25-4e1c-9ba0-8fe379e420a7"),
+        "the refusal names the session: {out:?}"
+    );
+}
+
+/// Criterion 2 (#12224): the cleanup never removes a merged, clean worktree that
+/// a live tmux pane stands in, and the refusal names the pane's session.
+///
+/// Why this shape: the same deletable fixture, with nothing registered at all —
+/// only a real pane on a private tmux server, read through the production pane
+/// probe the reclaim entry point composes into its cwd gate.
+#[test]
+fn reclaim_spares_a_merged_clean_worktree_a_live_tmux_pane_stands_in_12224() {
+    use crate::session_manager::live_roots::{pane_roots_of, removal_refusal};
+    use crate::test_support::tmux_session::{
+        PrivateTmuxServer, ScratchTmuxSession, reserved_session_name,
+    };
+    if !ScratchTmuxSession::tmux_available("tmux") {
+        eprintln!("tmux is not installed; there is no pane to stand in the tree");
+        return;
+    }
+    let fx = GitWorktreeFixture::new();
+    let path = fx.add_worktree("live-pane-12224");
+    land(&path);
+    let server = PrivateTmuxServer::new("tmux", "reclaim-pane-12224");
+    let name = reserved_session_name("reclaim-pane-12224");
+    let _pane = ScratchTmuxSession::spawn_in_on_socket(
+        "tmux",
+        Some(server.name()),
+        &name,
+        Some(&path),
+        "sleep 600",
+    );
+    let socket_dir = crate::core::tmux_server::ambient_socket_dir();
+    let servers = [server.name().to_owned()];
+    let pane_holder = |p: &Path| removal_refusal(p, &pane_roots_of(&socket_dir, &servers));
+
+    let out = reclaim_scoped(
+        &fx.repos_root,
+        &FreshProbes {
+            prove: &crate::session_manager::worktree_reclaim_landed::reclaim_landed_proof,
+            launched_from: &[],
+            cwd_holder: &pane_holder,
+            keep_list: &no_keeps,
+            agent_state: &no_agents,
+            in_use_now: &|| Some(nobody()),
+            index_for: &|_: &Path| merged_index("session/live-pane-12224", 12224),
+        },
+        ReclaimMode::Remove,
+        &[],
+        &crate::session_manager::worktree_scope::WorktreeScope::all(),
+    );
+    assert!(
+        path.exists(),
+        "the sweep deleted a live pane's cwd: {out:?}"
+    );
+    assert!(out.removed.is_empty(), "outcome: {out:?}");
+    assert!(
+        format!("{:?}", out.refused_at_recheck).contains(&name),
+        "the refusal names the pane's session: {out:?}"
+    );
+}

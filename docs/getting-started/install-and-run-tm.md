@@ -4,9 +4,13 @@
 
 ✓ **Claude Code** — You need Claude Code installed. If not, install it from https://claude.com/download.
 
-✓ **Git & tmux** — Standard Unix tools. The installer can install these if missing; see the interactive prompts.
+✓ **Git & tmux** — Standard Unix tools. `tctl install` checks for them and prints an install hint for each one it cannot find.
 
-✓ **Rust (optional)** — Only needed if the prebuilt binary for your platform is unavailable. Installer falls back to `cargo install` automatically.
+✓ **rtk** — `tm compress` shells out to it; without it `tm` falls back to a slower native compressor. macOS: `brew install rtk`. Linux: the installer prints no remedy; see https://github.com/rtk-ai/rtk. Do not run `rtk init`.
+
+✓ **cargo and uv** — `tctl install --help` states that the install requires `cargo` and, for the orchestrator (`trusty-mpm`), `uv` on `PATH`. `cargo` is also the fallback when no prebuilt binary exists for your platform.
+
+✓ **Network access** — The install downloads prebuilt binaries and the content bundle from GitHub, and falls back to `cargo install` (crates.io). When a build is already installed and the crates.io version lookup fails, the installer refuses to replace it and changes nothing. For the offline content route, see [Content step](#content-step-tm-content-update).
 
 **Supported platforms:**
 - macOS (Apple Silicon: M1, M2, M3, …)
@@ -14,26 +18,50 @@
 
 ---
 
-## Quickstart (2 minutes)
+## Quickstart: the two-step path
+
+You do not configure any crate by hand.
+
+1. **Run the installer.** It installs `trusty-mpm` (`tm`), the services it
+   needs and the Architect's files. It does not start a session.
+
+   ```bash
+   curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
+   ```
+
+2. **Start the Architect.** The installer prints this as its next step:
+
+   ```bash
+   tm architect
+   ```
+
+   The Architect configures the rest. It knows which crate does what, and it
+   changes settings for you on request.
+
+The installer does all deterministic installation. The Architect does the
+configuration and optimization that need judgment
+([ADR-0078](../adr/0078-installer-does-deterministic-installation-the-architect-does-configuration-that-needs-judgment.md)).
+
+---
+
+## Manual route: `tctl install`
+
+Use this route to install or repair members yourself, without the Architect.
 
 ```bash
-# 1. One-liner: download and install tctl (the control plane)
-curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
-
-# 2. Add ~/.cargo/bin to your PATH in ~/.zshrc, then reload it
-echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> ~/.zshrc
-source ~/.zshrc
-
-# 3. Install trusty-mpm and its dependencies (memory + search daemons)
+# 1. Install trusty-mpm and its dependencies (memory + search daemons)
 tctl install trusty-mpm
 
-# 4. Verify installation
+# 2. Verify installation
 tctl status
 
-# 5. Run tm in any git repo
+# 3. Run tm in any git repo
 cd ~/your-project
 tm
 ```
+
+If `tctl` is not on your `PATH`, add `~/.cargo/bin` to it first (the
+installer offers to do this).
 
 **Done.** You now have trusty-mpm running and can start Claude Code sessions with `tm`.
 
@@ -41,19 +69,21 @@ tm
 
 ## What You Just Installed
 
-When you ran `tctl install trusty-mpm`, three members were installed —
+When the installer ran `tctl install` (or you ran `tctl install trusty-mpm`), these members were installed —
 to `~/.cargo/bin` (or `$CARGO_HOME/bin` if set), whether the installer used a
 prebuilt binary or fell back to `cargo install` for your platform:
 
 - **`trusty-mpm`** (binaries: `trusty-mpm` and `tm`) — the session orchestrator. Manages Claude Code sessions, coordinates with daemons, provides the CLI and daemon interface.
-- **`trusty-memory`** — long-term memory storage daemon. Stores development context, notes, snippets. Started automatically as a macOS/Linux service.
-- **`trusty-search`** — hybrid code search daemon (BM25 + vector + knowledge graph). Indexes your projects. Started automatically as a macOS/Linux service.
+- **`trusty-memory`** — long-term memory storage daemon. Stores development context, notes, snippets. Runs as a launchd service on macOS. Linux has no unit for it; run `trusty-memory start`.
+- **`trusty-search`** — hybrid code search daemon (BM25 + vector + knowledge graph). Indexes your projects. Runs as a launchd service on macOS; on Linux, install the system unit `deploy/systemd/trusty-search.service`.
 
 These three form the core of the trusty-mpm platform. The installer also sets up `tctl` (a transitional alias to `trusty-installer`, the control plane binary) which orchestrates installation, upgrades, and system health checks.
 
 ---
 
 ## Detailed Installation Guide
+
+These steps detail what the installer does and the manual route.
 
 ### Step 1: Download and Install the Installer
 
@@ -78,7 +108,7 @@ curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.
 
 **Pin a specific version:**
 ```bash
-TRUSTY_VERSION=x.y.z curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
+curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | TRUSTY_VERSION=x.y.z sh
 ```
 
 **Environment variables:**
@@ -102,7 +132,32 @@ This command:
 - Automatically installs trusty-mpm **and its transitive dependencies** (trusty-memory, trusty-search) in the correct order.
 - Prefers prebuilt binaries (fast download + verify). Falls back to `cargo install` if prebuilts are unavailable.
 - Health-gates each installation (verifies the binary exists and responds to `--version`).
-- Starts daemons as system services (launchd on macOS, systemd on Linux).
+- Starts daemons as system services (launchd on macOS, systemd on Linux). Linux units are tracked in [#12469](https://github.com/bobmatnyc/trusty-tools/issues/12469).
+- Runs `tm content update` once `trusty-mpm` is placed; see [Content step](#content-step-tm-content-update).
+
+**Flags** (`tctl install --help` is authoritative):
+
+| Flag | Effect |
+|---|---|
+| `--dry-run` | Preview the members, binaries and planned service actions; installs nothing. |
+| `--no-service` | Install binaries only, with no service bootstrap. Also settable with `TCTL_NO_SERVICE_BOOTSTRAP`. |
+| `--no-verify` | Skip the post-install `ensure` and `stack health` pass. |
+| `--force` | Let the `trusty-mpm` supervisor bootstrap replace an older-or-equal registered launchd supervisor. |
+
+To check one member against the DOC-1 contract afterwards, run `tctl doctor --self-check <member>`.
+
+#### Content step: `tm content update`
+
+A fresh install runs `tm content update`, which fetches the content release from GitHub. Until it has run, the content checks in `tm doctor` fail. A failure of the step exits non-zero and names `tm content update` as the remedy; the binaries stay in place.
+
+Offline, download the content release where you have access, then install it by hand. The release's `.sha256` sidecar must sit beside the bundle, so download both assets into `<dir>`:
+
+```bash
+gh release download <content-vX.Y.Z tag> --repo bobmatnyc/trusty-tools
+tm content install --from <dir>/<content-vX.Y.Z tag>.tar.gz
+```
+
+`TRUSTY_CONTENT_OFFLINE=1` turns off the first-use fetch that `tm` runs itself.
 
 **If you want all installed members (including trusty-analyze, trusty-console):**
 ```bash
@@ -122,22 +177,21 @@ Check the status of all daemons:
 tctl status
 ```
 
-**Expected output:**
+**Example output (trimmed; `tctl status` is authoritative):** the real output has one row per stable-set member, in this order: `trusty-search`, `trusty-memory`, `trusty-analyze`, `trusty-review`, `tga`, `trusty-events`, `trusty-console`, `trusty-architect`, `trusty-summarizer`, `trusty-mpm`, `trusty-installer` (11 rows). The health values and the verdict depend on your host.
 ```
 tctl status — stack summary
   trusty-search      <version>    up
   trusty-memory      <version>    up
   trusty-analyze     <version>    down
-  trusty-review      <version>    down
-  tga                <version>    n/a
-  trusty-console     <version>    down
+  ...
   trusty-mpm         <version>    up
+  trusty-installer   <version>    <health>
 verdict: healthy (exit 0)
 ```
 
-Each row shows the installed version of that member. `tctl version` prints the same versions.
+Each row shows the installed version of that member, or `(absent)`. `tctl version` prints the same versions.
 
-The core members (`trusty-search`, `trusty-memory`, `trusty-mpm`) should be **up**. The analysis and review daemons are optional.
+The core members (`trusty-search`, `trusty-memory`, `trusty-mpm`) should be **up**. The other daemons are optional.
 
 Run a deeper diagnostic:
 
@@ -151,23 +205,20 @@ This performs a full health check:
 - Checks for orphaned session worktrees.
 - Reports any misconfigurations.
 
-**Expected output:**
+**Example output (excerpt; the real report lists about 100 rows, and the paths are your own):**
 ```
 trusty-mpm doctor
-  ✅ instructions  instruction pipeline ran
-  ✅ agents        <n> agent(s) deployed
-  ✅ skills        <n> skill(s) available
-  ✅ skill_source  <n> skill file(s) available
-  ✅ memory        trusty-memory healthy at 127.0.0.1:7070
-  ✅ search        trusty-search healthy at <socket path>, `<index>` index present
-  ✅ worktrees     no orphaned worktrees found
-  ✅ worktree_registry  <n> worktree(s) across <n> project(s), <x> GiB measured
-  ⚠️  gh_account    gh is not authenticated
-
-overall: ⚠️ passed with warnings
+  ✅ agents                45 agent file(s) deployed in ~/.trusty-tools/trusty-mpm/claude-config/agents with manifest; 45 delegatable
+  ✅ skills                312 skill(s) in ~/.claude/skills
+  ✅ skill_source          64 skill file(s) available in ~/.trusty-mpm/framework/skills
+  ✅ memory                trusty-memory healthy at ~/Library/Application Support/trusty-memory/trusty-memory.sock, workers progressing
+  ✅ events                trusty-events serving at ~/Library/Application Support/trusty-events/trusty-events.sock: the bus answered a subscription within 2s.
+  ✅ gh_account            active gh account: `bobmatnyc`
+  ✅ trusty_mpm_daemon     trusty-mpm daemon: reachable (via unix socket ~/Library/Application Support/trusty-mpm/trusty-mpm.sock)
+  ✅ daemon_version        running daemon (v1.15.0, build 1796093980325113000) matches the installed binary
 ```
 
-⚠️ is OK; it's just warning that GitHub (`gh`) is not authenticated (optional for now).
+Each row starts with ✅ (pass), ⚠️ (warning), ❌ (failure) or ❔ (timed out, state unknown). The last line is the verdict, for example `overall: ❌ one or more checks failed`. A warning or failure row names the fix, often a `tm doctor --fix` or `tm repair` command.
 
 ### Step 4: First Run — Try tm
 
@@ -250,11 +301,17 @@ different label, and leaves the daemon down if the bootstrap fails.
 
 [#4868]: https://github.com/bobmatnyc/trusty-tools/issues/4868
 
-On Linux, use `systemctl`:
+On Linux, the repository ships two units. Neither is installed for you: copy them in place yourself.
+
 ```bash
-systemctl --user stop trusty-search trusty-memory trusty-mpm
-systemctl --user start trusty-search trusty-memory trusty-mpm
+# trusty-search: a system unit (deploy/systemd/trusty-search.service)
+sudo systemctl restart trusty-search
+
+# trusty-mpm supervisor: a user unit (crates/trusty-mpm/deploy/supervisor/trusty-mpm-supervisor.service)
+systemctl --user restart trusty-mpm-supervisor
 ```
+
+There is no `trusty-memory` unit. Restart it with `trusty-memory restart`.
 
 ### Q: How do I uninstall?
 
@@ -277,7 +334,7 @@ location is also overridable via `TRUSTY_INSTALL_DIR`. Use `rm -f` so a name
 that is already missing doesn't stop the command:
 
 ```bash
-rm -f ~/.cargo/bin/{trusty-mpm,tm,trusty-memory,trusty-search,tctl}
+rm -f ~/.cargo/bin/{trusty-mpm,tm,trusty-memory,trusty-search,trusty-installer,tctl}
 ```
 
 (`trusty-mpm` installs two binaries, `trusty-mpm` and `tm` — both need
@@ -307,7 +364,7 @@ reinstall the tool.
 Confirm everything is gone:
 
 ```bash
-command -v trusty-mpm tm trusty-memory trusty-search tctl
+command -v trusty-mpm tm trusty-memory trusty-search trusty-installer tctl
 ```
 
 Every name should print nothing.
@@ -316,11 +373,11 @@ Every name should print nothing.
 
 1. **Check for missing tools:**
    ```bash
-   which git tmux cargo
+   which claude git tmux cargo uv rtk
    ```
-   If any are missing, the installer will prompt you to install them. Follow the guidance.
+   If any are missing, `tctl install` prints an install hint for the ones it checks. Install them, then re-run.
 
-2. **Check network:** The installer downloads prebuilt binaries from GitHub Releases. Verify you can reach `github.com`:
+2. **Check network:** The installer downloads prebuilt binaries and the content bundle from GitHub, and consults crates.io before a `cargo install` fallback replaces an installed build. A failed lookup makes it refuse and change nothing. Verify you can reach `github.com`:
    ```bash
    curl -I https://github.com/
    ```
@@ -384,13 +441,13 @@ See [claude-mpm vs trusty-mpm — Differences & Install](./claude-mpm-vs-trusty-
 |---|---|
 | `tm` | Guided setup + launch a Claude Code session in a tmux window. |
 | `tm doctor` | Full health check (agents, skills, daemons, worktrees). |
-| `tm sessions` | List all active sessions. |
+| `tm ls` | List all active sessions. |
 | `tm worktrees [--json] [--no-size]` | Count and size of the worktrees the machine-wide ledger (`~/.trusty-mpm/worktrees.jsonl`) records, per project. |
-| `tm secrets <verb>` | Project secrets through the trusty-secrets socket: `set`, `list`, `remove`, `import`, `copy`, `doctor`. No verb prints a value. |
+| `tm secrets <verb>` | Project secrets through the trusty-secrets socket: `set`, `list`, `remove`, `import`, `copy`, `assign`, `doctor`. No verb prints a value. |
 | `tm memory forget <drawer-id>` | Delete one trusty-memory drawer. `--fact-key <key>` names the drawer by its slot instead of its id. |
-| `tm services` | Manifest-driven daemon status. trusty-search is probed over its Unix socket. |
-| `tm run <command>` | Run a command in a managed session. |
-| `tm load` | Provision a managed workspace in the current project. |
+| `tm services list` | Manifest-driven daemon status. trusty-search is probed over its Unix socket. |
+| `tm run <owner>/<repo>` | Clone or refresh the project, then start its session in a tmux pane. |
+| `tm load <alias>` | Clone or refresh the managed workspace for a registered alias. |
 | `tm --version` | Print trusty-mpm version. |
 | `tm --help` | Show all available commands. |
 
@@ -398,8 +455,7 @@ See [claude-mpm vs trusty-mpm — Differences & Install](./claude-mpm-vs-trusty-
 
 | Variable | Effect |
 |---|---|
-| `TRUSTY_MEMORY_URL` | Override trusty-memory daemon URL (e.g., for CI). Default: auto-discovered. |
-| `TRUSTY_SEARCH_URL` | Override trusty-search daemon URL. Default: auto-discovered. |
+| `TRUSTY_MEMORY_SOCKET` | Unix socket path of the trusty-memory daemon (e.g., for CI). Default: the socket in the daemon's data directory. |
 | `TRUSTY_SEARCH_SOCKET` | Unix socket `tm`, `tctl` and the `trusty-search` CLI dial to reach the daemon. Default: the socket in the daemon's data directory. |
 | `RUST_LOG` | Set tracing level (e.g., `RUST_LOG=debug` for verbose output). |
 

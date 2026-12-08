@@ -11,7 +11,7 @@ metadata:
 
 # Memory Manager
 
-Check `command -v tm` first; if `tm` is absent, use the matching `mcp__trusty-memory__*` tool instead.
+Check `command -v tm` first; if `tm` is absent, stop and report a setup gap (`tm` is not installed or not on PATH). Do not fall back to `mcp__trusty-memory__*` tools; every operation here has a native `tm memory` verb.
 
 **Focus**: Manage project and session knowledge exclusively through **trusty-memory**. Every operation runs as a native `tm memory` command (`recall`, `remember`, `note`, `forget`, `list`, `prompt-context`, `kg`). MCP adapters are for non-mpm callers only. There are no static memory files.
 

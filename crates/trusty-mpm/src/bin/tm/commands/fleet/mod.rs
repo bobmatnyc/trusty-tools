@@ -51,6 +51,8 @@ mod seed_agents;
 // #11773: the read-only drift report and `up --strict`'s classifier.
 pub(crate) mod seed_drift;
 mod session_name;
+// #12308: the launch shim's failed record write, relayed to init/relaunch.
+pub(crate) mod shim_record;
 pub(crate) mod up; // #11364
 // #8939: `tm env` checks the same binding `tm fleet status` reports.
 pub(crate) mod status;
@@ -75,6 +77,8 @@ pub(crate) use self::seed::wiring::{
 pub(crate) use self::status::status;
 // #11364: what `tm architect up|attach|restart` reuse.
 pub(crate) use self::register::register as register_architect;
+// #12839: a plain `tm` brings a stopped Architect record up through relaunch.
+pub(crate) use self::relaunch::{ArchitectFuture, resume_architect};
 pub(crate) use self::session_name::recorded_names;
 // #11821 P6b: `tm paths set` refuses a hooked session with the same markers.
 pub(crate) use self::inside_claude::refuse_command_inside_claude_code;
@@ -129,10 +133,7 @@ pub(crate) async fn run(action: FleetAction) -> anyhow::Result<()> {
             // See G0b auto-setup: reports its own failures; #11587: only a
             // failed trusty-browser sign fails init.
             let signing = crate::commands::auto_setup::run_and_print();
-            if report.failed() {
-                bail!("tm fleet init failed; see the FAILED step above");
-            }
-            signing.context("tm fleet init failed")
+            init_verdict(&report, signing)
         }
         FleetAction::Status { dir, json, session } => {
             let session = session.as_deref().map(SessionNames::new).transpose()?;
@@ -155,25 +156,9 @@ pub(crate) async fn run(action: FleetAction) -> anyhow::Result<()> {
             }
             Ok(())
         }
+        // #12839: one path, shared with a plain `tm` that meets the stopped Architect.
         FleetAction::Relaunch { dir, session } => {
-            // #10033: refuse inside a Claude Code session before anything is
-            // read, so a bypass of the pm-guard's text floor cannot relaunch.
-            inside_claude::refuse_inside_claude_code(|name| std::env::var_os(name))?;
-            // #9092: the flag, else the recorded name; an unreadable one refuses.
-            let names = match session.as_deref() {
-                Some(name) => SessionNames::new(name)?,
-                None => session_name::recorded_names(&home).map_err(anyhow::Error::msg)?,
-            };
-            let dir = resolve_dir(dir.as_deref(), &home)?;
-            let mut report = relaunch::relaunch(&dir, &home, &names, relaunch::LIVE)?;
-            if let Some(reg) = report.registration.take() {
-                report.steps.push(register::register(&reg).await);
-            }
-            print!("{}", report.render());
-            if report.failed() {
-                bail!("tm fleet relaunch failed; see the FAILED step above");
-            }
-            Ok(())
+            relaunch::relaunch_printed(&home, dir.as_deref(), session.as_deref()).await
         }
         // #8878 PR2a: re-bind a running Architect after presence.
         FleetAction::Bind => {
@@ -295,6 +280,20 @@ pub(crate) struct InitReport {
     /// The daemon registration to send, set only when the Architect's
     /// session runs bound (#8942); [`run`] sends it.
     pub(crate) registration: Option<trusty_mpm::session_manager::ArchitectRegistration>,
+}
+
+/// The closing verdict of `tm fleet init`: failed steps first, then signing.
+///
+/// Why (#12447): `tctl install` (#12443) reads the browser-sign error text as
+/// "only the browser is unsigned"; that holds only while a failed step is
+/// reported ahead of the sign failure.
+/// What: a pure extraction of the former inline check, no behaviour change.
+/// Test: `a_failed_init_step_is_reported_before_a_browser_sign_failure`.
+pub(crate) fn init_verdict(report: &InitReport, signing: anyhow::Result<()>) -> anyhow::Result<()> {
+    if report.failed() {
+        bail!("tm fleet init failed; see the FAILED step above");
+    }
+    signing.context("tm fleet init failed")
 }
 
 impl InitReport {

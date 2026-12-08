@@ -1,0 +1,11 @@
+{"type":"user","uuid":"b1","timestamp":"2026-01-02T03:04:01Z","message":{"role":"user","content":"one"}}
+
+   
+not json
+[1,2]
+42
+{"type":"user"
+{"type":"user","uuid":"b2","message":{"content":"bad ÿ byte"}}
+{"type":"user","uuid":"b3","timestamp":"2026-01-02T03:04:03Z","message":{"role":"user","content":"crlf"}}
+{"type":"assistant","uuid":"b4","timestamp":"2026-01-02T03:04:04Z","message":{"id":"m4","role":"assistant","content":"x"}}
+{"type":"user","uuid":"partial"

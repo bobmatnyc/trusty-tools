@@ -1,4 +1,5 @@
-//! The read-only registry and `okg_search` (#11650).
+//! The read-only registry, `okg_search` (#11650) and `propose_handoff`
+//! (#12453).
 //!
 //! Test: this module IS the test surface.
 
@@ -9,13 +10,22 @@ use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::{Scripted, empty_servers, instance, text, tool_names};
+use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
+use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
+use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
 use crate::ask::okg_search::OkgSearchTool;
+use crate::ask::propose_handoff::ProposeHandoffTool;
 use crate::ask::tools::{
     REASON_PATH_ARG, REASON_SENDS, REASON_UNLISTED, REASON_WRITES, build_registry, classify,
     is_read_only, read_only_view,
 };
-use crate::ask::{AskEngine, Exclusion, OKG_SEARCH_TOOL_NAME};
+use crate::ask::{
+    ABOUT_ME_TOOL_NAME, AskEngine, Exclusion, OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME,
+    SAVE_MARKDOWN_TOOL_NAME, SEND_EMAIL_TOOL_NAME, WEB_SEARCH_TOOL_NAME,
+};
+use crate::assistants::AssistantHome;
+use crate::handoff::Ledger;
+use crate::handoff::approvals::Approvals;
 
 /// trusty-code's coding and harness tools; none may reach an ask.
 const CODING_TOOLS: &[&str] = &[
@@ -43,6 +53,8 @@ const KEPT: &[&str] = &[
     "mcp__trusty-memory__memory_recall",
     "mcp__gworkspace__search_gmail_messages",
     "mcp__trusty-mpm__session_status",
+    // #12453: a Slack read tool, registered wrapped.
+    "mcp__slack-mcp__slack_read_channel",
 ];
 
 /// Tools whose schema takes a local path, or whose server cannot be audited
@@ -69,6 +81,12 @@ const EXCLUDED: &[(&str, &str)] = &[
     ("mcp__trusty-search__chat", REASON_SENDS),
     ("mcp__trusty-search__reindex", REASON_WRITES),
     ("mcp__trusty-search__delete_index", REASON_WRITES),
+    // #12453: only the seven Slack reads are kept.
+    ("mcp__slack-mcp__slack_send_message", REASON_SENDS),
+    ("mcp__slack-mcp__slack_read_canvas", REASON_UNLISTED),
+    ("mcp__slack-mcp__slack_schedule_message", REASON_UNLISTED),
+    ("mcp__slack-mcp__slack_add_reaction", REASON_WRITES),
+    ("mcp__slack-mcp__slack_list_users", REASON_UNLISTED),
     // A server the allowlist does not name, and a renamed one.
     ("mcp__example-memory__recall", REASON_UNLISTED),
     ("mcp__search__search", REASON_UNLISTED),
@@ -110,7 +128,8 @@ fn path_argument_tools_are_never_registered() {
         .iter()
         .map(|(t, _)| t.to_string())
         .collect();
-    let (view, excluded) = read_only_view(&scratch, &loaded);
+    let (view, excluded) =
+        read_only_view(&scratch, &loaded, &unbound(), "izzie", Ok("izzie".into()));
     assert!(tool_names(&view).is_empty(), "{:?}", tool_names(&view));
     let reasons: Vec<(&str, &str)> = excluded
         .iter()
@@ -144,12 +163,45 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
     {
         scratch.register(Arc::new(Named(name)));
     }
-    let (view, _) = read_only_view(&scratch, &catalog());
+    let (view, _) = read_only_view(
+        &scratch,
+        &catalog(),
+        &unbound(),
+        "izzie",
+        Ok("izzie".into()),
+    );
     let mut expected: Vec<String> = KEPT.iter().map(|t| t.to_string()).collect();
     expected.sort();
     assert_eq!(tool_names(&view), expected);
 }
 
+/// The ask registry's native tools, sorted. See #12453: the conflict tool is
+/// registered; `workspace_edit` is not. #12921: the own calendar and task
+/// tools are not, with no `[grants]` row (`write_grants_tests`). #12832:
+/// `save_markdown` is. #12974: both invite tools are.
+const ASK_NATIVE_TOOLS: &[&str] = &[
+    // #12945: the read-only `about_me`, registered inside the gate.
+    ABOUT_ME_TOOL_NAME,
+    CONFLICTS_TOOL_NAME,
+    // #12974: the invite read and its approval-gated private copy.
+    COPY_TOOL_NAME,
+    FIND_TOOL_NAME,
+    OKG_SEARCH_TOOL_NAME,
+    PROPOSE_HANDOFF_TOOL_NAME,
+    // #12832 crit 7: the read of a saved file, offered beside `save_markdown`.
+    "read_saved_markdown",
+    SAVE_MARKDOWN_TOOL_NAME,
+    SEND_EMAIL_TOOL_NAME,
+    // #12453: the read-only `service_directory`, registered inside the gate.
+    "service_directory",
+    WEB_SEARCH_TOOL_NAME,
+];
+
+/// Why: #12453 AC4 — the registry admits the native `propose_handoff`,
+/// `send_email` (approval-gated, see `mail_tests`) and the read-only
+/// `web_search`, and no coding tool and no MCP write or send tool;
+/// #12832 — the one write is `save_markdown`.
+/// Test: itself.
 #[tokio::test]
 async fn the_registry_holds_no_coding_write_or_send_tool() {
     let tmp = tempfile::tempdir().unwrap();
@@ -157,8 +209,8 @@ async fn the_registry_holds_no_coding_write_or_send_tool() {
     let servers = empty_servers(&tmp);
 
     let set = McpToolSet::load_at(&servers, home.path()).await;
-    let tools = build_registry(&home.okg_dir(), &set);
-    assert_eq!(tool_names(&tools.registry), vec![OKG_SEARCH_TOOL_NAME]);
+    let tools = build_registry(&home, &set, "ta-ask:izzie");
+    assert_eq!(tool_names(&tools.registry), ASK_NATIVE_TOOLS);
 
     // What the model is actually offered on an ask.
     let llm = Arc::new(Scripted::new(vec![text("ok")]));
@@ -167,17 +219,195 @@ async fn the_registry_holds_no_coding_write_or_send_tool() {
         .ask("hello")
         .await
         .unwrap();
-    let offered: Vec<String> = llm.requests()[0]
+    let mut offered: Vec<String> = llm.requests()[0]
         .tools
         .iter()
         .flatten()
         .map(|t| t.function.name.clone())
         .collect();
-    assert_eq!(offered, vec![OKG_SEARCH_TOOL_NAME]);
+    offered.sort();
+    assert_eq!(offered, ASK_NATIVE_TOOLS);
     for name in &offered {
         assert!(!CODING_TOOLS.contains(&name.as_str()), "{name}");
         assert!(!EXCLUDED.iter().any(|(t, _)| t == name), "{name}");
     }
+}
+
+/// Give `home` a `config.toml` whose `project_dir` is a fresh directory.
+fn with_project(home: &AssistantHome) -> tempfile::TempDir {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.config_path(),
+        format!(
+            "id = \"assistant\"\nproject_dir = \"{}\"\n",
+            project.path().display()
+        ),
+    )
+    .unwrap();
+    project
+}
+
+/// Why: #12453 AC1 — an ask whose model calls `propose_handoff` records one
+/// pending proposal, returns its key and the approve line, and hands nothing
+/// off: the handoff ledger does not exist afterwards.
+/// Test: itself.
+#[tokio::test]
+async fn propose_handoff_writes_only_a_pending_proposal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let _project = with_project(&home);
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(
+            PROPOSE_HANDOFF_TOOL_NAME,
+            json!({ "task": "add a retry to the fetcher", "key": "k-1" }),
+        ),
+        text("proposed"),
+    ]));
+    AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .ask("please get the fetcher fixed")
+        .await
+        .unwrap();
+
+    let reply = llm.requests()[1]
+        .messages
+        .iter()
+        .find(|m| m.role == "tool")
+        .and_then(|m| m.content.clone())
+        .expect("tool reply");
+    let body: Value = serde_json::from_str(&reply).unwrap_or_else(|e| panic!("{e}: {reply}"));
+    assert_eq!(body["status"], "pending_approval");
+    assert_eq!(body["key"], "k-1");
+    assert_eq!(body["target"], "tc");
+    assert_eq!(
+        body["approve_command"],
+        format!("ta approve {} k-1", home.id())
+    );
+
+    assert!(
+        !Ledger::path_for(&home).exists(),
+        "the handoff ledger was touched before `ta approve`"
+    );
+    let proposals = Approvals::open(&Approvals::path_for(&home))
+        .await
+        .unwrap()
+        .proposals();
+    assert_eq!(proposals.len(), 1);
+    let proposal = &proposals["k-1"];
+    assert_eq!(proposal.task, "add a retry to the fetcher");
+    assert_eq!(proposal.decision, None);
+}
+
+/// Why: #12453 AC3 — with no `project_dir` the tool records nothing.
+/// Test: itself.
+#[tokio::test]
+async fn propose_handoff_refuses_an_unset_project_dir() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let tool = ProposeHandoffTool::new(home.clone());
+    match tool
+        .execute(json!({ "task": "do it", "target": "tm" }))
+        .await
+    {
+        ToolResult::Error { message, .. } => {
+            assert!(message.contains("no project_dir"), "{message}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!Approvals::path_for(&home).exists());
+    assert!(!Ledger::path_for(&home).exists());
+}
+
+/// Why: #12453 M22 — an `architect` proposal needs no `project_dir`, writes
+/// one pending proposal, and the same key again records nothing new and
+/// says so; nothing is sent from the ask path.
+/// Test: itself.
+#[tokio::test]
+async fn propose_handoff_to_the_architect_needs_no_project_dir() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let tool = ProposeHandoffTool::new(home.clone());
+    let args = json!({ "task": "add a retry", "target": "architect", "key": "a-1" });
+    let body = |result: ToolResult| match result {
+        ToolResult::Success { text, .. } => serde_json::from_str::<Value>(&text).unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let first = body(tool.execute(args.clone()).await);
+    assert_eq!(first["status"], "pending_approval");
+    assert_eq!(first["target"], "architect");
+    assert!(first["project_dir"].is_null());
+    assert!(
+        first["note"]
+            .as_str()
+            .unwrap()
+            .contains("did not do the work")
+    );
+    let again = body(tool.execute(args).await);
+    assert_eq!(again["status"], "already_proposed");
+
+    assert!(!Ledger::path_for(&home).exists());
+    let proposals = Approvals::open(&Approvals::path_for(&home))
+        .await
+        .unwrap()
+        .proposals();
+    assert_eq!(proposals.len(), 1);
+    let envelope = proposals["a-1"].architect.as_ref().expect("envelope");
+    assert_eq!(envelope.origin.thread_id, format!("ta-ask:{}", home.id()));
+    assert_eq!(proposals["a-1"].decision, None);
+}
+
+/// Why: #12453 M22 item 4 — the assistant says it did not do the work
+/// (#12832: the request is proposed, awaiting approval, not handed off),
+/// coding requests go to the Architect, and the shipped templates
+/// still say the assistant is not a coder.
+/// Test: itself.
+#[test]
+fn the_system_prompt_says_a_handoff_is_not_doing_the_work() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prompt = crate::ask::system_prompt(&instance(&tmp), "be brief");
+    assert!(prompt.contains("target `architect`"), "{prompt}");
+    // #12832: proposed and awaiting approval, never "handed off".
+    assert!(
+        prompt.contains("proposed and awaiting their approval"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("did not do the work yourself"), "{prompt}");
+    assert!(!prompt.contains("you handed the request off"), "{prompt}");
+    for template in [
+        include_str!("../../assistants/templates/cto.md"),
+        include_str!("../../assistants/templates/personal.md"),
+    ] {
+        assert!(template.contains("not a coder"));
+    }
+}
+
+/// Why: #12981 — asked for live train times, an assistant without a train
+/// tool answered from a web search and never said it had no train tool.
+/// What: the composed prompt of a home without skills carries the rule; in a
+/// home holding the Metro-North skill the rule comes before the skill's own
+/// instructions, so the skill is not overruled.
+/// Test: itself.
+#[test]
+fn the_system_prompt_says_when_it_has_no_tool() {
+    const RULE: &str = "When the user asks for something that needs a dedicated tool you do \
+         not have (for example live train times), say plainly 'I have no tool for that' before \
+         offering alternatives. A web search is not a substitute for live data.\n";
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let prompt = crate::ask::system_prompt(&home, "be brief");
+    assert!(prompt.contains(RULE), "{prompt}");
+
+    let unit = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../content/agents/trusty-agents/agents/izzie/skills/metro-north");
+    let dir = home.path().join("skills").join("metro-north");
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in ["skill.toml", "instructions.md"] {
+        std::fs::copy(unit.join(file), dir.join(file)).unwrap();
+    }
+    let prompt = crate::ask::system_prompt(&home, "be brief");
+    let rule = prompt.find(RULE).expect("rule");
+    let skill = prompt.find("Skill `metro-north`").expect("skill section");
+    assert!(rule < skill, "{prompt}");
 }
 
 #[tokio::test]

@@ -647,7 +647,16 @@ async fn rebuild_one(state: &AppState, palace_id: &str) -> Result<PalaceRebuildS
         .open_palace(&state.data_root, &pid)
         .with_context(|| format!("open palace {palace_id}"))?;
 
-    let drawers = handle.drawers.read().clone();
+    // #9389: no knowledge is derived from a write-only room. `room_id_to_label`
+    // cannot name the room, so the drawers are filtered by id here.
+    let excluded = crate::engine::excluded_rooms::ExcludedRoomIds::resolve(&handle.kg);
+    let drawers: Vec<_> = handle
+        .drawers
+        .read()
+        .iter()
+        .filter(|d| !excluded.contains(d.room_id))
+        .cloned()
+        .collect();
     let mut asserted = 0usize;
     // #5531: a failed assert has to reach the summary, not only the log.
     // Counts plus the first failure keep the report bounded on a palace whose

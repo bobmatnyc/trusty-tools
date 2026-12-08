@@ -188,6 +188,34 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>)]
     pub tmux_socket: Option<PathBuf>,
+    /// The session's own tmux pane, read on its server right after launch
+    /// (#11090).
+    ///
+    /// Why: a `tmux rename-session` keeps the pane; the record names the old
+    /// session until a follow pass reads which session holds this pane now.
+    /// What: `None` until the daemon captures it, and whenever the capture
+    /// failed (fail closed: a session with no identity is never followed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmux_identity: Option<TmuxIdentity>,
+}
+
+/// A legacy session's pane, the server instance it was read on, and its
+/// session's `$N` id (#11090).
+///
+/// Why: a `%N` pane id is unique only within one server instance (#9004);
+/// the follow and the rename trust the pane only on the recorded server.
+/// What: the fields of
+/// [`crate::session_manager::pane_identity::capture`], all present or the
+/// identity is not stored.
+/// Test: `a_launch_session_records_its_pane_identity_11090`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct TmuxIdentity {
+    /// The pane's `%N` id.
+    pub pane_id: String,
+    /// The server instance, `<pid>:<start_time>`.
+    pub server: String,
+    /// The `$N` id of the session that held the pane at capture.
+    pub session_id: String,
 }
 
 impl Session {
@@ -228,6 +256,7 @@ impl Session {
             origin: SessionHost::Tmux,
             pid: None,
             tmux_socket: None,
+            tmux_identity: None,
         }
     }
 

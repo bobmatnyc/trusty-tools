@@ -253,9 +253,9 @@ pub(crate) fn parse_worker_json(stdout: &str) -> Result<WorkerReply, String> {
 /// What: spawns [`WORKER_BINARY`] with [`worker_argv`], writes `payload` to its
 /// stdin, and waits at most `timeout`. Kills the child on timeout so a hung
 /// worker leaves nothing behind. The parent's session bindings are removed from
-/// the child's environment ([`NESTED_SESSION_ENV`]) and `TRUSTY_MPM_DISABLE_HOOKS`
+/// the child's environment ([`NESTED_SESSION_ENV`]) and `TRUSTY_MPM_DIVERT_WORKER`
 /// is set so this crate's own hooks — the diversion hook included — never fire
-/// inside the worker.
+/// inside the worker, bar pm-guard's project-rules carrier (#11536).
 /// Test: `spawn_worker_at_reports_an_unstartable_binary`, `spawn_worker_at_times_out`.
 pub(crate) async fn spawn_worker(
     model: &str,
@@ -299,8 +299,18 @@ pub(crate) struct WorkerSandbox<'a> {
 /// [`spawn_worker_at`]. #12077: enforcement is off, so that step writes and
 /// refuses nothing; with no home resolved it is skipped. When `opted_in`, the
 /// agent policy rides inline on the worker's argv as `--settings '<json>'`,
-/// and an opt-in with no home is refused before the worker starts.
-/// Test: `a_worker_starts_without_a_config_dir_or_over_a_local_override_12077`,
+/// and an opt-in with no home is refused before the worker starts. #12127:
+/// the launch keys recorded for the workspace join that one payload, and a
+/// record that cannot be read refuses the worker. #12077: the record merges
+/// first and the agent policy on top; an opted-in worker whose record has a
+/// `sandbox` key, or whose merged unix-socket reach is not the agent policy's
+/// (AC5), is refused.
+/// Test: `a_worker_carries_the_recorded_launch_keys_12127`,
+/// `a_recorded_socket_widening_refuses_the_opted_in_worker_12077`,
+/// `a_recorded_sandbox_downgrade_refuses_the_opted_in_worker_12077`,
+/// `a_recorded_unsandboxed_escape_refuses_the_opted_in_worker_12077`,
+/// `a_worker_with_a_malformed_record_is_refused_12127`,
+/// `a_worker_starts_without_a_config_dir_or_over_a_local_override_12077`,
 /// `a_worker_runs_with_no_sandbox_written_12077`,
 /// `a_worker_runs_with_no_home_12077`,
 /// `an_opted_in_worker_carries_the_agent_sandbox_inline_12077`,
@@ -318,8 +328,24 @@ pub(crate) async fn spawn_sandboxed_worker_at(
         let workspace = sandbox.workspace.to_path_buf();
         return Err(trusty_mpm::core::claude_sandbox::NoHomeForSandbox { workspace }.to_string());
     }
-    // #12077: a default worker with no home skips the step.
-    let mut settings = None;
+    // #12127: the launch keys the session's preparation recorded, on the same
+    // one `--settings`; a record that cannot be read refuses the worker.
+    let keys = sl::read_launch_keys(sandbox.workspace)
+        .map_err(|e| e.to_string())?
+        .filter(|keys| !keys.is_empty());
+    // #12077: the record sits where sandboxed Bash can write, and the merge
+    // unions lists, so a record `sandbox` subtree would widen tm's even under
+    // tm's payload; tm never records one, so an opted-in worker refuses it.
+    if sandbox.opted_in
+        && let Some(planted) = keys.as_ref().and_then(|k| k.get("sandbox"))
+    {
+        let why = format!("carry {planted} from the launch-keys record, which tm never writes");
+        return Err(trusty_mpm::core::claude_sandbox::SandboxSocketRefusal(why).to_string());
+    }
+    // #12077: the record first, tm's sandbox payload on top, as the Lockdown merges.
+    let mut settings = keys.map(serde_json::Value::Object);
+    // #12077 AC5: the sockets the agent policy may reach, checked after the merge below.
+    let mut expected_sockets = None;
     if let Some(home) = sandbox.home {
         let inputs = sl::launch_sandbox_inputs(sandbox.workspace, home);
         // #12077: the worker's own opt-in decides the record delete.
@@ -331,14 +357,29 @@ pub(crate) async fn spawn_sandboxed_worker_at(
         )
         .map_err(|e| e.to_string())?;
         // #12077: the agent policy, inline on argv; never a settings file.
-        settings = sandbox.opted_in.then(|| {
-            trusty_mpm::core::claude_sandbox::inline_sandbox_settings(
+        // Merged over the record, so its scalars (`enabled`,
+        // `allowUnsandboxedCommands`, ...) win.
+        if sandbox.opted_in {
+            let policy = trusty_mpm::core::claude_sandbox::inline_sandbox_settings(
                 sl::SandboxRole::Agent,
                 &inputs,
-            )
-            .to_string()
-        });
+            );
+            let body = settings.get_or_insert_with(|| serde_json::json!({}));
+            trusty_mpm::core::claude_sandbox::merge_settings_payload(body, &policy);
+            expected_sockets = Some(trusty_mpm::core::claude_sandbox::expected_unix_sockets(
+                sl::SandboxRole::Agent,
+                &inputs,
+            ));
+        }
     }
+    // #12077 AC5 Fail-Open Check: a merged body that reaches another socket
+    // refuses the worker; the record lives in the sandbox-writable workspace.
+    if let (Some(body), Some(expected)) = (&settings, &expected_sockets)
+        && let Some(why) = trusty_mpm::core::claude_sandbox::unix_socket_refusal(body, expected)
+    {
+        return Err(trusty_mpm::core::claude_sandbox::SandboxSocketRefusal(why).to_string());
+    }
+    let settings = settings.map(|body| body.to_string());
     spawn_worker_at(program, model, payload, timeout, settings.as_deref()).await
 }
 
@@ -351,7 +392,8 @@ pub(crate) async fn spawn_sandboxed_worker_at(
 /// corrupts every other test in the binary regardless.
 /// What: see [`spawn_worker`], which resolves the path and delegates here.
 /// #12077: `settings`, when set, is appended as `--settings <json>`.
-/// Test: `spawn_worker_at_reports_an_unstartable_binary`, `spawn_worker_at_times_out`.
+/// Test: `spawn_worker_at_reports_an_unstartable_binary`, `spawn_worker_at_times_out`,
+/// `a_worker_carries_the_divert_worker_variable_11536`.
 pub(crate) async fn spawn_worker_at(
     program: &Path,
     model: &str,
@@ -370,7 +412,8 @@ pub(crate) async fn spawn_worker_at(
     for name in NESTED_SESSION_ENV {
         command.env_remove(name);
     }
-    command.env(crate::commands::misc::DISABLE_HOOKS_ENV, "1");
+    // #11536: the narrower variable, so pm-guard still carries the project rules.
+    command.env(crate::commands::misc::DIVERT_WORKER_ENV, "1");
 
     let mut child = command
         .spawn()

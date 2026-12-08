@@ -10,6 +10,7 @@
 //! `refs_merge_replace_and_remove`, `session_record_size_limit`.
 
 use super::error::{IlResult, invalid};
+use super::fit::lim_fit;
 use super::json::{Json, obj};
 use super::limits::{int_in, lim};
 use super::ops::{Ctx, Ev};
@@ -71,7 +72,8 @@ fn merge_refs(old: &[Json], new: &Json) -> IlResult<Json> {
             refs.retain(|(k, _)| *k != key);
             continue;
         }
-        let v: Json = lim(r.get("value"), "refs.value", 200, true, false)?.into();
+        // #12294: refs.value and the other session free text are fitted, not refused (2b2096bf06).
+        let v: Json = lim_fit(r.get("value"), "refs.value", 200, true, false)?.into();
         match refs.iter_mut().find(|(k, _)| *k == key) {
             Some(slot) => slot.1 = v,
             None => refs.push((key, v)),
@@ -98,7 +100,7 @@ fn waiting_on(a: &Json, ctx: &Ctx) -> IlResult<Json> {
                 );
             }
         };
-        let what = lim(r.get("what"), "waiting_on.what", 120, true, false)?;
+        let what = lim_fit(r.get("what"), "waiting_on.what", 120, true, false)?;
         let since = match r.get("since").filter(|s| s.truthy()) {
             Some(s) => lim(Some(s), "waiting_on.since", 20, false, false)?,
             None => lim(
@@ -121,7 +123,7 @@ fn waiting_on(a: &Json, ctx: &Ctx) -> IlResult<Json> {
 fn owed(a: &Json) -> IlResult<Vec<Json>> {
     let mut out = Vec::new();
     for r in rows(a, "owed", OWED_MAX)? {
-        let exp = lim(r.get("expect"), "owed.expect", 80, true, false)?;
+        let exp = lim_fit(r.get("expect"), "owed.expect", 80, true, false)?;
         if VAGUE.contains(&exp.to_lowercase().as_str()) {
             return invalid(format!(
                 "owed.expect must be an exact value (SHA, run id, count), not {}",
@@ -131,12 +133,12 @@ fn owed(a: &Json) -> IlResult<Vec<Json>> {
         out.push(obj([
             (
                 "check",
-                lim(r.get("check"), "owed.check", 80, true, false)?.into(),
+                lim_fit(r.get("check"), "owed.check", 80, true, false)?.into(),
             ),
             ("expect", exp.into()),
             (
                 "ref",
-                lim(r.get("ref"), "owed.ref", 80, false, false)?.into(),
+                lim_fit(r.get("ref"), "owed.ref", 80, false, false)?.into(),
             ),
         ]));
     }
@@ -148,7 +150,16 @@ fn simple_rows(a: &Json, key: &str, mx: usize, fields: &[(&str, usize, bool)]) -
     for r in rows(a, key, mx)? {
         let mut o = Json::Obj(Vec::new());
         for (f, max, req) in fields {
-            o.set(f, lim(r.get(f), &format!("{key}.{f}"), *max, *req, false)?);
+            // #12294: agents.what and crons.prompt are fitted; ids and schedules stay refused.
+            let check = if matches!(*f, "what" | "prompt") {
+                lim_fit
+            } else {
+                lim
+            };
+            o.set(
+                f,
+                check(r.get(f), &format!("{key}.{f}"), *max, *req, false)?,
+            );
         }
         out.push(o);
     }
@@ -164,9 +175,10 @@ pub fn apply_session(st: &mut Json, a: &Json, ctx: &mut Ctx) -> IlResult<Ev> {
         Some(s @ Json::Obj(_)) => s.clone(),
         _ => Json::Obj(Vec::new()),
     };
-    for (k, mx) in [("task", 160), ("next", 200)] {
+    // #12502: msg_limits NEXT_MAX, 400.
+    for (k, mx) in [("task", 160), ("next", 400)] {
         if let Some(v) = a.opt(k) {
-            ses.set(k, lim(Some(v), k, mx, true, false)?);
+            ses.set(k, lim_fit(Some(v), k, mx, true, false)?);
         }
     }
     if a.get("waiting_on").is_some() {
@@ -231,7 +243,7 @@ pub fn apply_session(st: &mut Json, a: &Json, ctx: &mut Ctx) -> IlResult<Ev> {
             ),
             (
                 "keep",
-                lim(c.get("keep"), "ctx_use.keep", 160, false, false)?.into(),
+                lim_fit(c.get("keep"), "ctx_use.keep", 160, false, false)?.into(),
             ),
         ]);
         ses.set("ctx_use", cu);

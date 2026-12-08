@@ -71,6 +71,32 @@ async fn reconcile_inventory_reports_without_mutating_anything() {
     );
 }
 
+/// An inventory whose deadline has passed answers `None`, not a partial
+/// report, and the same scan with no deadline answers in full (#12218).
+#[tokio::test]
+async fn an_inventory_past_its_deadline_answers_none() {
+    let fx = GitWorktreeFixture::new();
+    let wt = fx.add_worktree("deadline-candidate");
+    let root = crate::test_support::hermetic_temp_dir();
+    let state = Arc::new(DaemonState::with_root_isolated_managed(root.path().to_path_buf()).await);
+    let mgr = state.session_manager().await;
+
+    let past = std::time::Instant::now();
+    let stopped = mgr
+        .reconcile_worktree_inventory_until(&fx.repos_root, &[], Some(past))
+        .await
+        .expect("a stopped scan is not an error");
+    assert!(stopped.is_none(), "a passed deadline must yield no report");
+
+    let full = mgr
+        .reconcile_worktree_inventory_until(&fx.repos_root, &[], None)
+        .await
+        .expect("inventory must not error")
+        .expect("no deadline, a full report");
+    assert_eq!(full.counts.admitted, 1, "{:?}", full.entries);
+    assert!(wt.is_dir(), "the scan reads only");
+}
+
 /// The HTTP route returns the same inventory as JSON and deletes nothing.
 ///
 /// `await_holding_lock` is the point, not an oversight: the route reads the

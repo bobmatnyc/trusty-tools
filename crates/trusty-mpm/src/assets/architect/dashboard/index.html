@@ -349,6 +349,14 @@ footer#key .key-text { flex: 1 1 16rem; min-width: 0; }
 .pbar { flex: none; width: 0; height: 0; overflow: hidden; }   /* no visible text: the row fill is the bar; this carries the accessible label */
 .sess-sum { flex: 2 1 0; min-width: 0; font-size: var(--fs-sm); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item[open] > summary .sess-sum { white-space: normal; overflow: visible; }
+/* the session's own worktree (path and branch), one line under its row (#12663) */
+.item.sess > summary .swt-cur { flex: 1 1 100%; min-width: 0; padding-left: 1.5rem; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-2); overflow-wrap: anywhere; user-select: text; }
+.swt-agents { margin: 0 0 .5rem; font-family: var(--font-mono); font-size: var(--fs-xs); }
+.swt-agents > summary { cursor: pointer; color: var(--ink-2); font-weight: 700; }
+.swt-agents .swt-row { padding-left: 1rem; overflow-wrap: anywhere; user-select: text; }
+.swt-agents .swt-own { color: var(--ink-2); padding-left: 2rem; }
+.swt-agents .swt-repo { margin-top: .4rem; overflow-wrap: anywhere; user-select: text; color: var(--ink-2); }
+.sec-body > .swt-earlier { margin: .75rem 0 0; }
 .item.sess > summary .title { flex: 0 1 auto; }
 @media (max-width: 440px) { .item.sess > summary .sess-sum { flex: 1 1 100%; order: 9; padding-left: 1.5rem; } }
 /* Owner cancel of an open Architect task */
@@ -754,7 +762,7 @@ html[data-mode="session"] [data-arch-only] { display: none !important; }
 @media (max-width: 640px) { .sx-form { grid-template-columns: minmax(0, 1fr); } }
 /* Projects nav (the owner 2026-10-27 13:3xZ): one collapsible row per tm-registry project; read-only. Phone width: one column, long paths wrap. */
 #sec-projects > summary { display: none; }
-#main[data-cat="projects"] #main-tabs { display: none; }
+#main[data-cat="projects"] #main-tabs, #main[data-cat="worktrees"] #main-tabs { display: none; }
 .pj-bar { display: flex; flex-wrap: nowrap; gap: 8px; align-items: center; margin: 4px 0 8px; }
 .pj-bar input[type="text"] { flex: 1 1 6rem; min-width: 0; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); color: var(--ink-1); }
 .pj-bar button { flex: none; font: inherit; font-size: var(--fs-sm); min-height: var(--h-compact); padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); color: var(--ink-1); cursor: pointer; }
@@ -1275,6 +1283,14 @@ html.lib-strip.rd-open body { padding-right: 0; }
     </div>
   </details>
 
+  <details class="sec" id="sec-worktrees" data-arch-only data-cat="worktrees">
+    <summary><span class="chev" aria-hidden="true"></span><h2>Worktrees</h2><span class="count" id="n-worktrees">·</span><span class="sec-sum" id="worktrees-sum">Loading…</span></summary>
+    <div class="sec-body" id="worktrees-body">
+      <p class="empty" id="worktrees-empty" data-sub="open">Loading…</p>
+      <div class="rows" id="worktrees-rows" data-sub="open"></div>
+    </div>
+  </details>
+
   <details class="sec" id="sec-il" data-arch-only data-cat="sessions" data-sub="ledgers">
     <summary hidden style="display:none"><span class="chev" aria-hidden="true"></span><h2 class="vh">Ledgers</h2><span class="count" id="n-il">·</span><span class="sec-sum" id="il-sum">Loading…</span></summary>
     <div class="sec-body">
@@ -1373,7 +1389,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
         </table>
         </div>
         <details class="viz-det" id="sx-pending-box" hidden><summary>Waiting for a PM proposal (<span id="sx-pending-n">0</span>)</summary>
-          <p class="sx-note">The rules found no confident label for these descriptions. A PM or the Architect answers with <code>python3 scripts/secrets_bridge.py propose --id &lt;id&gt; --label KEY [--group G]</code>; the form picks the proposal up.</p>
+          <p class="sx-note">The rules found no confident label for these descriptions. A PM or the Architect proposes a label for each one; the form picks the proposal up.</p>
           <ul id="sx-pending"></ul>
         </details>
         <p class="sx-note" id="sx-footer">Write-only. Viewing a value needs desktop biometric auth on the Mac; the dashboard never shows one.</p>
@@ -1394,7 +1410,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
         <div class="sx-scroll"><table class="cp-tbl" id="cp-owners" aria-label="Profile per GitHub owner"></table></div>
         <h3 class="cp-tool">Projects</h3>
         <div class="sx-scroll"><table class="cp-tbl" id="cp-projects" aria-label="Profile per project"></table></div>
-        <p class="sx-note">Most specific wins: project, then owner, then the tool default. A grey profile name is inherited from the owner or default. Manage with <code>python3 scripts/cli-profile.py</code> (map, map-owner, add, rm).</p>
+        <p class="sx-note">Most specific wins: project, then owner, then the tool default. A grey profile name is inherited from the owner or default.</p>
       </div>
     </div>
   </details>
@@ -2259,7 +2275,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   const noteOpen = new Set(), noteDrafts = new Map();
   const confirmRm = new Set();        /* goal ids showing the inline "Confirm / Cancel" step */
   const optimisticRm = new Map();     /* goal id -> removal doc id written by this viewer, until the store echoes it */
-  let accounts = [], items = [], meta = null, settings = null, optimisticState = null, goals = [], sessions = [], fleet = null, priorities = [], reorders = [];
+  let accounts = [], items = [], meta = null, settings = null, optimisticState = null, goals = [], sessions = [], fleet = null, wtMap = {}, wtFormer = [], wtEntries = [], wtState = "loading", priorities = [], reorders = [];
   /* BEGIN loadState */
   /* #11588: a list shows no count and no empty text until its collection's first snapshot lands (the owner); a failed first load shows "!" and an error, never 0. */
   const loaded = {}, loadFailed = {};
@@ -2684,6 +2700,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   bindOpen($("sec-tasks"), "sec:tasks", true);
   bindOpen($("sec-goals"), "sec:goals", false);
   bindOpen($("sec-sessions"), "sec:sessions", false);
+  bindOpen($("sec-worktrees"), "sec:worktrees", false);
   bindOpen($("sec-accounts"), "sec:accounts", true);
   bindOpen($("sub-qx"), "sub:decisions:done", false);
   bindOpen($("sub-qa"), "sub:decisions:answered", false);
@@ -3149,9 +3166,10 @@ html.lib-strip.rd-open body { padding-right: 0; }
   function jumpToItem(id) { gotoRef(id); }
 
   /* Items an open session row summarises: its open task (T) items. */
-  function sessionTasks(s) {
-    return items.filter((i) => i.status === "open" && !isParked(i) && askKind(i) === "T" && (txt(i.session) === s.name || txt(i.session) === s.id));
+  function sessionItems(s, kind) {   /* the session's open, unparked items of one kind: T task, A blocker, D decision (the Worktrees view lists all three) */
+    return items.filter((i) => i.status === "open" && !isParked(i) && askKind(i) === kind && (txt(i.session) === s.name || txt(i.session) === s.id));
   }
+  function sessionTasks(s) { return sessionItems(s, "T"); }
   function planExtras(body, it) {   /* plan, links and linked tasks' steps, between the detail paragraph and the steps/options */
     planBlock(body, it);
     const ids = new Set(items.map((x) => x.id));
@@ -5838,6 +5856,178 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const n = txt(site.notes).trim();
     if (n) addKV(kv, "Site notes", n);
   }
+  /* #12663: the session's own worktree (the row GET /api/harness flags `current`): path and branch or detached short sha; null when it has none (not a git repo, or git failed). */
+  const wtRef = (w) => (w.bare ? "bare" : w.detached ? "detached " + txt(w.short) : txt(w.branch || w.short));
+  function worktreeEl(s) {
+    const m = wtMap[s.name] || {}, x = m.cur && m.cur.path ? m.cur : null, n = (m.agents || []).length;
+    if (!x && !n) return null;
+    const ref = x ? wtRef(x) : "";
+    const e = el("span", "swt-cur", (x ? txt(x.path) + (ref ? "  \u00b7  " + ref : "") : "") + (n ? (x ? "  \u00b7  " : "") + n + " agent worktree" + (n === 1 ? "" : "s") : ""));
+    e.title = "This session's own checkout, and how many worktrees its subagents created (listed when the row is open)";
+    return e;
+  }
+  /* #12663: "Agent worktrees (N)", collapsed: the worktrees this session's own subagents created (agent-<id> dirs matched to its subagent transcripts); null for none */
+  function agentWorktreesEl(s) {
+    const ag = ((wtMap[s.name] || {}).agents || []).filter((w) => w && w.path);
+    if (!ag.length) return null;
+    const d = el("details", "swt-agents");
+    bindOpen(d, "swt:" + s.id, false);   /* an opened list stays open across renders */
+    d.appendChild(el("summary", null, "Agent worktrees (" + ag.length + ")"));
+    ag.forEach((w) => { const ref = wtRef(w); d.appendChild(el("div", "swt-row", txt(w.path) + (ref ? "  \u00b7  " + ref : "") + eraTag(w))); });
+    return d;
+  }
+  /* era: "earlier" marks an agent worktree whose Claude session is not the session's current one (before a tm fleet restart or /clear); the current one stays untagged */
+  const eraTag = (x) => (x && x.era === "earlier" ? "  \u00b7  earlier session" : "");
+  /* "Former sessions' agent worktrees (N)": one block per former tmux session that still has an agent worktree on disk (or "tmux session unknown"): why it is left over, its Claude session ids,
+     last event time and its agent worktrees. GET /api/harness former_sessions; null for none. Text nodes only, never markup. Open state persists under swt:earlier. */
+  function evTime(e) { const t = Number(e); if (e == null || !isFinite(t) || t <= 0) return ""; const d = new Date(t * 1000); return isNaN(d.getTime()) ? "" : localTime(d.toISOString()); }
+  function earlierWorktreesEl(list) {
+    const groups = (Array.isArray(list) ? list : []).filter((o) => o && Array.isArray(o.worktrees)).map((o) => ({ o: o, wts: o.worktrees.filter((w) => w && w.path) })).filter((g) => g.wts.length);
+    if (!groups.length) return null;
+    const d = el("details", "swt-agents swt-earlier");
+    bindOpen(d, "swt:earlier", false);   /* an opened list stays open across renders */
+    d.appendChild(el("summary", null, "Former sessions' agent worktrees (" + groups.reduce((a, g) => a + g.wts.length, 0) + ") · " + groups.length + " former session" + (groups.length === 1 ? "" : "s")));
+    groups.forEach((g) => {   /* one block per former tmux session: why it is left over, its Claude session ids, its worktrees */
+      const o = g.o, at = evTime(o.last_event), why = orphanLine(o), sids = (Array.isArray(o.session_ids) && o.session_ids.length ? o.session_ids : o.session_id ? [o.session_id] : []).map(txt);
+      d.appendChild(el("div", "swt-repo", (o.tmux_session ? txt(o.tmux_session) : "tmux session unknown") + (why ? "  ·  " + why : "")));
+      d.appendChild(el("div", "swt-row swt-own", (sids.length > 1 ? "sessions " : "session ") + sids.join(", ") + (at ? "  ·  last event " + at : "")));
+      g.wts.forEach((w) => { const ref = wtRef(w); d.appendChild(el("div", "swt-row", txt(w.path) + (ref ? "  ·  " + ref : ""))); });
+    });
+    return d;
+  }
+  /* why a former session is left over (server `orphan`: text, stop_cause, terminal_at); "" when absent */
+  function orphanLine(e) {
+    const o = e && e.orphan;
+    if (!o || typeof o.text !== "string" || !o.text) return "";
+    const at = evTime(o.terminal_at);
+    return [txt(o.text), o.stop_cause ? "stop cause " + txt(o.stop_cause) : "", at ? "ended " + at : ""].filter(Boolean).join("  ·  ");
+  }
+  /* A row of jump buttons under one label (Goals in a Sessions row; Goals, Tasks, Blockers and Decisions in a Worktrees row): a click reveals that row. null for an empty list. */
+  const goalJumpText = (g) => g.id + " · " + (txt(g.title) || g.id) + (goalParked(g) ? " (parked)" : "");
+  const itemJumpText = (i) => txt(i.id) + " · " + (txt(i.title) || txt(i.id));
+  const sessionGoals = (s) => allGoalsEff().filter((g) => goalSessionNames(g).indexOf(s.name) >= 0 || goalSessionNames(g).indexOf(s.id) >= 0);
+  function jumpKV(kv, label, list, text, noun) {
+    if (!list.length) return null;
+    const dd = addKV(kv, label, " ", "list");
+    dd.replaceChildren();
+    list.forEach((x) => {
+      const b = el("button", "jump", text(x)); b.type = "button";
+      b.setAttribute("aria-label", "Show " + noun + " " + txt(x.id));
+      b.addEventListener("click", () => { const r = refRows.get(x.id); if (r) revealRow(r); });
+      dd.appendChild(b);
+    });
+    return dd;
+  }
+  /* BEGIN worktreesView */
+  /* Worktrees view (see #12663): the worktrees attached to a shown session or its agents, and former sessions' agent worktrees still on disk (never the repository's full list).
+     worktreeEntries(h) flattens GET /api/harness (sessions, earlier_agent_worktrees, former_sessions, worktree_meta) into one entry per (session, worktree); worktreeRowEl builds a row the way
+     renderSession does (details.item.sess, chips in the summary, a kv list in the body). Sort: repo, then tmux session, then current, earlier, session unknown, former, then the session's own worktree before its agents', then path.
+     Junk or missing input gives fewer entries or fields, never an error; every value is a text node. */
+  const WT_AGENT = /^agent-([A-Za-z0-9]+)$/;
+  const WT_ORDER = { current: 0, earlier: 1, unknown: 2, former: 3 };
+  const WT_TAG = { current: "current", earlier: "earlier session", unknown: "session unknown", former: "former session" };
+  const WT_WHY = { running_at_restart: "not recovered", ended_earlier: "ended earlier", unknown: "unknown" };
+  const wtObj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+  const wtList = (v) => (Array.isArray(v) ? v : []);
+  const wtOwn = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
+  function worktreeEntries(h) {
+    const o = wtObj(h), meta = wtObj(o.worktree_meta), agents = wtObj(meta.agents), last = wtObj(meta.last_event), repoOf = new Map(), seen = new Set(), out = [];
+    wtList(o.earlier_agent_worktrees).forEach((g) => { g = wtObj(g); wtList(g.worktrees).forEach((w) => { w = wtObj(w); if (txt(w.path)) repoOf.set(txt(w.path), txt(g.repo)); }); });
+    const add = (w, f) => {
+      w = wtObj(w);
+      const path = txt(w.path), key = txt(f.tmux) + "|" + path;
+      if (!path || seen.has(key)) return;
+      seen.add(key);
+      const leaf = path.split("/").filter(Boolean).pop() || path, m = WT_AGENT.exec(leaf), id = m ? m[1] : "", am = id ? wtOwn(agents, id) : null;
+      out.push(Object.assign({ key: key, path: path, dir: leaf, branch: txt(w.branch), short: txt(w.short), detached: !!w.detached, bare: !!w.bare, locked: !!w.locked, prunable: !!w.prunable, repo: "",
+        agent_id: id, meta: am && typeof am === "object" && !Array.isArray(am) ? am : null, orphan: null, status: "", sid: "", sids: [], last_event: null, shown: false }, f));
+    };
+    wtList(o.sessions).forEach((s) => {
+      s = wtObj(s);
+      const name = txt(s.name); if (!name) return;
+      const rows = wtList(s.worktrees).filter((r) => r && typeof r === "object" && txt(r.path)), base = { tmux: name, shown: true, repo: rows.length ? txt(rows[0].path) : "", status: txt(s.status), last_event: wtOwn(last, name) };
+      rows.filter((r) => r.current && !r.bare).forEach((r) => add(r, Object.assign({ tag: "current", sid: txt(s.current_session_id) }, base)));
+      wtList(s.agent_worktrees).forEach((w) => { w = wtObj(w); add(w, Object.assign({ tag: w.era === "current" || w.era === "earlier" ? w.era : "unknown", sid: txt(w.session_id) }, base)); });
+    });
+    wtList(o.former_sessions).forEach((f) => {
+      f = wtObj(f);
+      const sids = (wtList(f.session_ids).length ? wtList(f.session_ids) : f.session_id ? [f.session_id] : []).map(txt).filter(Boolean);
+      wtList(f.worktrees).forEach((w) => { w = wtObj(w); add(w, { tag: "former", tmux: txt(f.tmux_session), repo: repoOf.get(txt(w.path)) || "", sid: txt(w.session_id), sids: sids, orphan: f.orphan && typeof f.orphan === "object" ? f.orphan : null, last_event: f.last_event }); });
+    });
+    const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+    return out.sort((a, b) => ((a.repo === "") - (b.repo === "")) || cmp(a.repo, b.repo) || ((a.tmux === "") - (b.tmux === "")) || cmp(a.tmux, b.tmux) || (WT_ORDER[a.tag] - WT_ORDER[b.tag]) || ((a.agent_id !== "") - (b.agent_id !== "")) || cmp(a.path, b.path));
+  }
+  /* the collapsed row's tag: current, earlier session, session unknown, or former session · the orphan reason in short form */
+  function worktreeTag(e) {
+    const why = e.tag === "former" && e.orphan ? wtOwn(WT_WHY, txt(e.orphan.reason)) : "";
+    return WT_TAG[e.tag] + (why ? " · " + why : "");
+  }
+  /* ctx: session(name) -> the Sessions view's row or store doc of that tmux session (or null); items(s, kind) -> its open items (sessionItems); goals(s) -> sessionGoals(s) */
+  function worktreeRowEl(e, ctx) {
+    const s = e.tmux ? ctx.session(e.tmux) : null, state = e.shown ? txt((s && s.status) || e.status) : "", sc = e.shown ? stateClass(state) : "inactive";
+    const d = el("details", "item sess " + sc);
+    d.dataset.pid = "wt:" + e.key;
+    bindOpen(d, "wt:" + e.key, false);
+    const sum = el("summary"), nm = el("span", "title name");
+    nm.appendChild(el("span", "id", e.dir));
+    sum.appendChild(nm);
+    const ref = wtRef(e), repoName = e.repo.split("/").filter(Boolean).pop() || e.repo;
+    if (ref) { const c = el("span", "chip", ref); c.title = "Branch, or the commit a detached worktree is at"; sum.appendChild(c); }
+    if (repoName) { const c = el("span", "chip proj", repoName); c.title = e.repo; sum.appendChild(c); }
+    const t = el("span", "chip", e.tmux || "tmux session unknown"); t.title = "The tmux session that owns this worktree"; sum.appendChild(t);
+    sum.appendChild(el("span", "state st-" + sc, worktreeTag(e)));
+    d.appendChild(sum);
+    const body = el("div", "body"), kv = el("dl", "kv"), am = e.meta || {}, at = evTime(e.last_event);
+    addKV(kv, "Path", e.path);
+    addKV(kv, "Branch", ref);
+    addKV(kv, "State", [e.locked ? "locked" : "", e.prunable ? "prunable" : ""].filter(Boolean).join(", ") || "in use");
+    addKV(kv, "Repo", e.repo);
+    addKV(kv, "Agent", e.agent_id);
+    addKV(kv, "Agent type", txt(am.agent_type));
+    addKV(kv, "Task", txt(am.description));
+    addKV(kv, "Model", txt(am.model));
+    addKV(kv, "Finished", typeof am.finished === "boolean" ? (am.finished ? "yes" : "no") : "");
+    addKV(kv, "tmux session", e.tmux || "unknown");
+    addKV(kv, "Claude session", e.sid);
+    if (e.sids.length > 1) addKV(kv, "Claude sessions", e.sids.join(", "));
+    addKV(kv, "Session", WT_TAG[e.tag]);
+    addKV(kv, "Session state", e.shown ? (state ? stateLabel(state) : "") : orphanLine(e) || "unknown");
+    addKV(kv, "Last event", at);
+    if (s) {
+      addKV(kv, "Project", txt(s.project));
+      addKV(kv, "Goal", txt(s.goal));
+      jumpKV(kv, "Goals", ctx.goals(s), goalJumpText, "goal");
+      jumpKV(kv, "Tasks", ctx.items(s, "T"), itemJumpText, "task");
+      jumpKV(kv, "Blockers", ctx.items(s, "A"), itemJumpText, "blocker");
+      jumpKV(kv, "Decisions", ctx.items(s, "D"), itemJumpText, "decision");
+    }
+    body.appendChild(kv);
+    d.appendChild(body);
+    return d;
+  }
+  /* END worktreesView */
+  function renderWorktrees() {   /* wtEntries and wtState (loading | ok | failed: the first GET /api/harness) are declared with the other page state */
+    const n = $("n-worktrees"), box = $("worktrees-rows"); if (!n || !box) return;
+    const empty = $("worktrees-empty"), sum = $("worktrees-sum");
+    box.replaceChildren();
+    if (wtState !== "ok") {
+      const msg = wtState === "failed" ? "Could not load the worktrees. They load again every 15 seconds." : "Loading…";
+      n.textContent = wtState === "failed" ? "!" : "·"; empty.textContent = msg; empty.hidden = false; sum.textContent = msg; sum.title = msg;
+      return;
+    }
+    const byName = new Map();
+    try { managedRows(sessions, fleet).forEach((r) => byName.set(txt(r.name), r)); } catch (_) {}
+    const ctx = { session: (name) => byName.get(name) || sessions.find((x) => x && txt(x.name) === name) || null, items: sessionItems, goals: sessionGoals };
+    wtEntries.forEach((e) => {
+      try { box.appendChild(worktreeRowEl(e, ctx)); } catch (err) { console.warn("worktree row skipped: " + (err && err.message)); }
+    });
+    nl("worktrees").open = wtEntries.map((e) => ({ id: e.dir, title: e.path, name: e.tmux, detail: [e.branch, e.repo, WT_TAG[e.tag], e.agent_id, e.meta && e.meta.description].map(txt).join(" ") }));
+    const cnt = (tag) => wtEntries.filter((e) => e.tag === tag).length;
+    n.textContent = String(wtEntries.length);
+    empty.textContent = "No worktrees are attached to a session or its agents."; empty.hidden = wtEntries.length > 0;
+    sum.textContent = wtEntries.length ? wtEntries.length + " worktrees · " + cnt("current") + " current · " + cnt("earlier") + " earlier · " + cnt("former") + " former" : "No worktrees.";
+    sum.title = sum.textContent;
+  }
   function renderSession(s) {
     const state = txt(s.status);
     const sc = stateClass(state);
@@ -5867,11 +6057,13 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (commandSent(s)) sum.appendChild(el("span", "chip cmd-chip", cmdChipText(s.command)));
     if (s.goal) { const gid = /^G[0-9a-f]{2}\b/i.exec(txt(s.goal)); const gc = rich("span", "chip goal-chip", gid ? gid[0] : "goal"); gc.title = "Current goal: " + txt(s.goal); sum.appendChild(gc); }   /* free text stays in the body Goal row */
     sum.appendChild(el("span", "state st-" + sc, stateLabel(state)));
+    const wtl = worktreeEl(s); if (wtl) sum.appendChild(wtl);
     d.appendChild(sum);
 
     const det = s.details && typeof s.details === "object" && !Array.isArray(s.details) ? s.details : {};
     const pick = (k) => (det[k] != null && det[k] !== "" ? det[k] : s[k]);
     const body = el("div", "body");
+    const awl = agentWorktreesEl(s); if (awl) body.appendChild(awl);
     const sdoc = s.doc, stitle = txt(s.name) || s.id;
     if (s.status) body.appendChild(longField(el("p", "line"), txt(s.status), { title: stitle, doc: sdoc }));
     const lf = (v, label) => (isLong(v) ? longField(el("span", "long-field"), txt(v), { title: stitle + ": " + label, doc: sdoc }) : txt(v));
@@ -5940,17 +6132,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       if (use.measured_at) parts.push("measured " + hm(use.measured_at));
       addKV(kv, "Usage", parts.join(" · "));
     }
-    const dep = allGoalsEff().filter((g) => goalSessionNames(g).indexOf(s.name) >= 0 || goalSessionNames(g).indexOf(s.id) >= 0);
-    if (dep.length) {
-      const dd = addKV(kv, "Goals", " ", "list");
-      dd.replaceChildren();
-      dep.forEach((g) => {
-        const b = el("button", "jump", g.id + " · " + (txt(g.title) || g.id) + (goalParked(g) ? " (parked)" : "")); b.type = "button";
-        b.setAttribute("aria-label", "Show goal " + g.id);
-        b.addEventListener("click", () => { const r = refRows.get(g.id); if (r) revealRow(r); });
-        dd.appendChild(b);
-      });
-    }
+    jumpKV(kv, "Goals", sessionGoals(s), goalJumpText, "goal");
     addKV(kv, "Last relay", lf(txt(pick("last_relay")), "Last relay"));
     addKV(kv, "Notes", lf(txt(pick("notes")), "Notes"));
     addKV(kv, "Updated", utc(s.updated));
@@ -6034,6 +6216,15 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const ss = $("sessions-sum");
     ss.textContent = !list.length ? "No sessions recorded yet." : fleetParts.length ? fleetParts.join(" · ") : sumParts.join(" · ");
     ss.title = ss.textContent;
+    showEarlierWt();
+  }
+
+  let ewtEl = null;
+  function showEarlierWt() {   /* the Earlier-sessions list sits under the status groups; it shows on the Inactive and Managed tabs */
+    const n = earlierWorktreesEl(wtFormer);
+    if (ewtEl) ewtEl.remove();
+    ewtEl = n;
+    if (n) { n.dataset.sub = "inactive"; $("sessions-body").appendChild(n); }
   }
 
   function jumpToSession(name) {
@@ -6373,7 +6564,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     buildRefs();
     renderAsks();
     renderQuestions();
-    if (!SESSION) { renderSessions(); renderAccounts(); }   /* before goals, so goal rows know which session names have rows */
+    if (!SESSION) { renderSessions(); renderWorktrees(); renderAccounts(); }   /* before goals, so goal rows know which session names have rows */
     renderGoals();
     if (window.scrollX !== sx || window.scrollY !== sy) window.scrollTo(sx, sy);   /* a rebuild never moves the page */
     if (window.navView) window.navView.render();
@@ -6438,9 +6629,17 @@ html.lib-strip.rd-open body { padding-right: 0; }
       const pollFleet = () => fetch("/api/fleet", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
         if (d && JSON.stringify(d) !== JSON.stringify(fleet)) { fleet = d; paneCtl.sync(d); render(); }
       }).catch(() => {});
+      /* #12663: each session's own worktree (the `current` row) rides GET /api/harness (the Live data, swr-cached 4 s); a failure keeps the last map. */
+      const pollWt = () => fetch("/api/harness", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
+        const m = {}; ((d && d.sessions) || []).forEach((x) => { if (!x || !x.name) return; const c = Array.isArray(x.worktrees) ? x.worktrees.filter((w) => w && w.current)[0] : null, ag = Array.isArray(x.agent_worktrees) ? x.agent_worktrees : []; if (c || ag.length) m[x.name] = { cur: c || null, agents: ag }; });
+        const f = d && Array.isArray(d.former_sessions) ? d.former_sessions : [], we = d ? worktreeEntries(d) : wtEntries;   /* the Worktrees view reads the same reply */
+        const first = wtState === "ok" ? "ok" : d ? "ok" : "failed";   /* a failed first read says so; a later failure keeps the last entries */
+        if (d && (JSON.stringify(m) !== JSON.stringify(wtMap) || JSON.stringify(f) !== JSON.stringify(wtFormer) || JSON.stringify(we) !== JSON.stringify(wtEntries) || wtState !== "ok")) { wtMap = m; wtFormer = f; wtEntries = we; wtState = "ok"; render(); }
+        else if (first !== wtState) { wtState = first; render(); }
+      }).catch(() => { if (wtState === "loading") { wtState = "failed"; render(); } });
       const paneCtl = paneControl(); $("list-q").before(paneCtl);   // #11065: page "Show session" control
       setInterval(() => { const n = Date.now(); paneViews.forEach((v) => { if (v.box.isConnected) v.tick(n); }); }, 5000);
-      pollFleet(); setInterval(pollFleet, 15000);
+      pollFleet(); setInterval(pollFleet, 15000); pollWt(); setInterval(pollWt, 15000);
     }
     if (!SESSION) db.collection("sessions").onSnapshot(live(got("sessions", (snap) => { sessions = rows(snap).map((r) => withCommand(r, optimisticCmd)); trackDocs("sessions", sessions); })), stopped("session list", "sessions"));
     db.collection("priorities").onSnapshot(live((snap) => { priorities = rows(snap); trackDocs("priorities", priorities); }), stopped("priority list"));
@@ -6460,6 +6659,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     { key: "tasks", label: "Tasks", secs: ["sec-tasks"], kind: "T", count: "n-tasks", subs: [["open", "In progress", "n-tasks"], ["parked", "Parked", "n-tp"], ["done", "Done", "n-tx"]] },
     { key: "goals", label: "Goals", secs: ["sec-goals"], count: "n-goals", subs: [["directed", "Directed", "n-gd"], ["factory", "Factory", "n-gf"], ["standing", "Standing", "n-gs"], ["parked", "Parked", "n-gp"], ["completed", "Completed", "n-gc"]] },
     { key: "sessions", label: "Sessions", secs: ["sec-sessions", "sec-il"], arch: true, count: "n-sessions", subs: "sessions" },
+    { key: "worktrees", label: "Worktrees", secs: ["sec-worktrees"], arch: true, count: "n-worktrees", subs: [["open", "All", "n-worktrees"]] },   /* #12663: worktrees attached to a session or its agents, read-only; rows expand like Sessions rows */
     { key: "projects", label: "Projects", secs: ["sec-projects"], arch: true, count: "n-projects", subs: [["open", "All", "n-projects"]] },   /* the owner 2026-10-27: tm-registry projects, read-only; two levels: #view/projects/open (list), #view/projects/project:<id> (one project) */
     { key: "secrets", label: "Secrets", secs: ["sec-secrets"], feature: "secrets", flat: true, def: "keys", subs: [["keys", "Keys", null]] },   /* the owner 2026-10-24: both modes, above Visualize (09:3xZ) */
     { key: "cliprofiles", label: "CLI Profiles", secs: ["sec-cliprof"], feature: "cli_profiles", arch: true, flat: true, def: "profiles", subs: [["profiles", "Profiles", null]] },   /* the owner 2026-10-28: directly below Secrets */
@@ -7424,9 +7624,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
 /* BEGIN secretsNav */
 /* Secrets nav (the owner 2026-10-24 09:2xZ): "the form and list of entered secrets (hidden)", architect and session modes.
    the owner sets scope and description. Project and owner come from the tm registry (the owner 09:3xZ), never typed. The key label is proposed
-   (rules in scripts/secrets_bridge.py, else a pending entry a PM answers). Storage is the backend trusty-secrets is configured to use,
+   (by rules, else a pending entry a PM answers). Storage is the backend trusty-secrets is configured to use,
    shown read-only (the owner 09:3xZ). All calls are POST /api/secrets/<verb> with the per-launch CSRF token from /api/secrets/session
-   (scripts/dashboard_secrets.py). The value input has no id (the reload stash keeps only id'd fields), is cleared on every submit and
+   (dashboard_secrets, an optional module this bundle does not ship). The value input has no id (the reload stash keeps only id'd fields), is cleared on every submit and
    on pagehide, and no response carries a value. */
 (function () {
   "use strict";
@@ -7959,7 +8159,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 </script>
 <script>
 /* BEGIN cliProfilesNav */
-/* CLI Profiles nav (the owner 2026-10-28): GET /api/cli-profiles (scripts/cli_profiles.py), read-only; the server caches the auth checks for 60 s and "Re-check" asks for a
+/* CLI Profiles nav (the owner 2026-10-28): GET /api/cli-profiles, read-only; the server caches the auth checks for 60 s and "Re-check" asks for a
    fresh run (?refresh=1). No login runs from the page: the button copies the login command text for the user to run. Every string is set with textContent. */
 (function () {
   "use strict";
@@ -8196,15 +8396,16 @@ html.lib-strip.rd-open body { padding-right: 0; }
     watchBusy.delete(p.id); unwatchAsk = ""; at = 0; load();
   }
   const name = (p) => p.label || p.id;   /* owner/project from the registered GitHub URL, else the alias */
-  const NONE = "~none", ownerKey = (p) => (p.owner && !p.no_github_url ? p.owner : NONE), ownerName = (k) => (k === NONE ? "No owner" : k);
-  function ownerGroups(ps) {   /* [{key, name, list}] by GitHub owner (case-insensitive order), "No owner" last, projects by label */
+  // #11966: GitHub owners are case-insensitive, so the group key is the lowercased owner and the name is the first spelling seen
+  const NONE = "~none", ownerKey = (p) => (p.owner && !p.no_github_url ? p.owner.toLowerCase() : NONE), ownerName = (k) => (k === NONE ? "No owner" : k);
+  function ownerGroups(ps) {   /* [{key, name, list}] by GitHub owner (case-insensitive), "No owner" last, projects by label */
     const m = new Map();
-    ps.forEach((p) => { const k = ownerKey(p); if (!m.has(k)) m.set(k, { key: k, name: ownerName(k), list: [] }); m.get(k).list.push(p); });
+    ps.forEach((p) => { const k = ownerKey(p); if (!m.has(k)) m.set(k, { key: k, name: k === NONE ? ownerName(k) : p.owner, list: [] }); m.get(k).list.push(p); });
     m.forEach((g) => g.list.sort((a, b) => name(a).toLowerCase().localeCompare(name(b).toLowerCase())));
     return Array.from(m.values()).sort((a, b) => (a.key === NONE) - (b.key === NONE) || a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
   }
   function hashSub() { const m = /^#view\/projects\/(.+)$/.exec(location.hash || ""); if (!m) return ""; try { return decodeURIComponent(m[1]); } catch (_) { return ""; } }
-  const curOwner = () => { const s = hashSub(); return s.indexOf("owner:") === 0 ? s.slice(6) : ""; };   /* "" = all owners */
+  const curOwner = () => { const s = hashSub(); return s.indexOf("owner:") === 0 ? s.slice(6).toLowerCase() : ""; };   /* "" = all owners; #11966: lowercased like ownerKey, so an older mixed-case link still matches */
   const ownerHref = (k) => "#view/projects/" + encodeURIComponent("owner:" + k);
   const rowHref = (id) => "#view/projects/" + encodeURIComponent("project:" + id);
   function chips(p, host) {
@@ -8250,7 +8451,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (hashSub() === "archived") status = "archived";   /* the deep link sets the filter */
     $("pj-status").value = status;
     const groups = ownerGroups(data.projects), all = data.projects, err = data.registry_error, bar = $("pj-ownerbar"), arch = Array.isArray(data.archived) ? data.archived : [];
-    const known = !own || groups.some((g) => g.key === own);
+    const og = own ? groups.find((g) => g.key === own) : null, known = !own || !!og;   /* #11966: og names the owner as the group spells it */
     let shown = 0, inScope = 0;
     const idle = [];   /* the owner 2026-10-27 21:49Z: only projects with a live session sit in the owner groups; the rest go under one collapsed "Inactive" group, rows labelled owner/project */
     groups.forEach((g) => {
@@ -8273,7 +8474,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       list.appendChild(d);
     }
     if (status !== "active") {   /* archived and decommissioned projects: one expandable row each, Restore inside */
-      const mine = arch.filter((a) => (!own || (a.owner || NONE) === own) && (!q || [a.id, a.label, a.state, a.archived_root, a.original_root].join(" ").toLowerCase().indexOf(q) >= 0));
+      const mine = arch.filter((a) => (!own || (a.owner || NONE).toLowerCase() === own) && (!q || [a.id, a.label, a.state, a.archived_root, a.original_root].join(" ").toLowerCase().indexOf(q) >= 0));
       if (mine.length) list.appendChild(el("p", "pj-sub pj-archhead", "Archived (" + mine.length + ")"));
       mine.forEach((a) => {
         const d = el("details", "pj-arch"), sm = el("summary");
@@ -8284,10 +8485,10 @@ html.lib-strip.rd-open body { padding-right: 0; }
         const ac = a.state === "archived" && window.projectsLc && window.projectsLc.restoreActs(a); if (ac) d.appendChild(ac);
         list.appendChild(d); shown++;
       });
-      inScope += arch.filter((a) => !own || (a.owner || NONE) === own).length;
+      inScope += arch.filter((a) => !own || (a.owner || NONE).toLowerCase() === own).length;   /* #11966: same case-insensitive owner as the groups */
     }
     bar.hidden = !own;
-    if (own) $("pj-ownertxt").textContent = known ? "Showing " + ownerName(own) + ": " + inScope + " of " + all.length + " projects." : "No registered project has owner " + ownerName(own) + ".";
+    if (own) $("pj-ownertxt").textContent = known ? "Showing " + og.name + ": " + inScope + " of " + all.length + " projects." : "No registered project has owner " + ownerName(own) + ".";
     const live = all.filter((p) => p.sessions.length).length;
     $("projects-sum").textContent = all.length + " projects, " + groups.length + (groups.length === 1 ? " owner, " : " owners, ") + live + " with live sessions" + (arch.length ? ", " + arch.length + " archived" : "");
     $("pj-note").classList.toggle("pj-err", !!err || !all.length);
@@ -8338,7 +8539,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!data) return;
     let shown = 0;
     data.owners.forEach((g) => {
-      if (own && g.key !== own) return;
+      if (own && g.key.toLowerCase() !== own.toLowerCase()) return;   /* #11966: the Projects view now links owner:<lowercased owner> */
       const h = el("a", "pj-owner", g.owner || "No owner"); h.href = ownerHref(g.key);
       h.appendChild(el("span", "pj-sub", "(" + g.projects.length + ")"));
       list.appendChild(h);
@@ -8374,7 +8575,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 /* BEGIN projectsLifecycle */
 /* Archive / Decommission / Restore (ar-Tb3, the owner 2026-10-27 14:4xZ). Buttons sit only in an expanded project (the detail view) or an expanded archived
    row, and use the session-row vocabulary: `row cmd` with `rm` buttons, a `line` confirm sentence, `rm` yes/Cancel (the Park confirm), `err` text.
-   POST /api/projects/{session,plan,run,status} (scripts/dashboard_lifecycle.py over scripts/project_lifecycle.py). A click shows the dry-run plan and
+   POST /api/projects/{session,plan,run,status} (dashboard_lifecycle over project_lifecycle, optional modules this bundle does not ship, #10571). A click shows the dry-run plan and
    every refusal; the verb button then runs it live with the plan's token; decommission also needs the name typed. A project with no GitHub URL gets
    Archive only. Strings from the server are set with textContent only. */
 (function () {

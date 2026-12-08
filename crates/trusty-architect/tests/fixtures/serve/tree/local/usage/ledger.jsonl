@@ -1,0 +1,5 @@
+{"ts": "2099-01-01T01:00:00Z", "account": "acct-a", "pct5h": 12, "reset5h": "2099-01-01T05:00:00Z", "pctwk": 3, "resetwk": "2099-01-07T00:00:00Z", "extra": "dropped"}
+{"ts": "2001-01-01T00:00:00Z", "account": "acct-a", "pct5h": 99}
+{"ts": "2099-01-01T00:30:00Z", "account": "acct-a", "pct5h": 10}
+{"ts": "2099-01-01T00:40:00Z", "account": "acct-b", "pct5h": 50}
+not json

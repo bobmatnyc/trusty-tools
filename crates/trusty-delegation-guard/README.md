@@ -1,5 +1,9 @@
 # trusty-delegation-guard
 
+A library of wire types for the trusty-mpm delegation guard: `dg.event.v1`, the policy bundle, `dg.verdict.v1`, canonical hashing and redaction.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 Wire types for the trusty-mpm focused delegation guard, a SHADOW-only
 observer of Agent/Task dispatches ([#10892](https://github.com/bobmatnyc/trusty-tools/issues/10892)).
 

@@ -242,6 +242,28 @@ fn poll_dry_run_binary_prints_the_python_pane_lines() {
     );
 }
 
+/// #9171: every token after `sched` reaches the scheduler first on `PATH`,
+/// a leading flag tm also defines included, and tm exits with its code.
+#[test]
+fn sched_binary_passes_leading_flags_through() {
+    let env = VerbEnv::new();
+    let stub = env.bin.path().join("trusty-architect-sched");
+    trusty_common::exec_stub::write_executable(&stub, "#!/bin/sh\necho \"$*\"\nexit 5\n")
+        .expect("stub scheduler");
+    for rest in [
+        &["--help"][..],
+        &["-h"],
+        &["--version"],
+        &["--url", "x"],
+        &["status", "--json"],
+    ] {
+        let args = [&["sched"][..], rest].concat();
+        let out = env.run(&panes(), &args);
+        assert_eq!(out.status.code(), Some(5), "{rest:?}: {}", text(&out));
+        assert_eq!(stdout(&out), format!("{}\n", rest.join(" ")), "{rest:?}");
+    }
+}
+
 #[test]
 fn quiet_binary_lists_names_and_fails_closed() {
     let env = VerbEnv::new();

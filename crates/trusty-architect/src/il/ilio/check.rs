@@ -8,16 +8,18 @@
 //! What: [`check`] returns `None` for a valid block, else the reject line. The
 //! codes: NO-BLOCK, MISSING, ORDER, FIELD, LONG, SECRET, PCT, REMIND, BADID,
 //! STALE-ID, RREF. [`parse_remind`] is the `REMIND` regex.
-//! Test: `golden_steps_match_python_byte_for_byte` (every reject code), `check_matches_python_on_more_blocks`.
+//! Test: `golden_steps_match_python_byte_for_byte` (every reject code), `check_matches_python_on_more_blocks`,
+//! `ilio_check_warns_on_a_long_line_and_refuses_over_400`.
 
 use super::idre::{id_full, ids_in, lookalike_full, rrefs_in};
 use super::secret::looks_secret;
 use super::{FIELDS, Lib, REQUIRED, ledger_ids, parse_block, relay_text, task_id};
 use crate::il::json::Json;
 use crate::il::remind::{note, parse_at, parse_every};
-use crate::pystr::{is_space, parse_digits};
+use crate::pystr::{is_space, parse_digits, py_repr};
 
-const LINE_MAX: usize = 240;
+// #12502: a generic line is refused over LINE_HARD_MAX (400); 241-400 only warns (`warn.rs`).
+use super::warn::LINE_HARD_MAX;
 const NEW_LINE_MAX: usize = 1200;
 
 /// The groups of `REMIND`: `<task> at=<ts> [every=14d] "note"`.
@@ -82,7 +84,12 @@ pub fn parse_remind(v: &str) -> Option<RemindLine> {
 /// `remind_problem`: `None` when a `remind:` value is valid, else the expected form or the reason.
 fn remind_problem(v: &str, st: &Json) -> Option<String> {
     let Some(m) = parse_remind(v) else {
-        return Some("form <task> at=<ts> [every=14d] \"note\"".to_owned());
+        // #12294: the form reject names the at= shapes and the loose form (2b2096bf06).
+        return Some(
+            "form <task> at=<ts> [every=14d] \"note\"; at is YYYY-MM-DD or YYYY-MM-DDTHH:MMZ; example: \
+             remind: ar-T12 at=2026-12-10 \"check the build\"; or just `remind: 2026-12-10 check the build` for the block task"
+                .to_owned(),
+        );
     };
     if task_id(st, &m.task).is_none() {
         return Some(format!("{} is not a live task in the ledger", m.task));
@@ -146,7 +153,7 @@ fn check_ids(k: &str, v: &str, st: &Json) -> Option<String> {
     None
 }
 
-/// `check`: `None` when the block is valid, else `IL-REJECT <code> <field>: <expected>` (at most 200 characters for REMIND).
+/// `check`: `None` when the block is valid, else `IL-REJECT <code> <field>: <expected>`.
 pub fn check(text: &str, st: &Json, lib: &Lib) -> Option<String> {
     let Some(rows) = parse_block(text) else {
         return reject("NO-BLOCK", "il", "end the turn with one ```il fenced block");
@@ -181,9 +188,15 @@ pub fn check(text: &str, st: &Json, lib: &Lib) -> Option<String> {
                 &format!("unknown field; allowed {}", FIELDS.join(",")),
             );
         }
-        let cap = if k == "new" { NEW_LINE_MAX } else { LINE_MAX };
-        if format!("{k}: {v}").chars().count() > cap {
-            return reject("LONG", k, &format!("line over {cap} characters"));
+        let cap = if k == "new" {
+            NEW_LINE_MAX
+        } else {
+            LINE_HARD_MAX
+        };
+        let n = format!("{k}: {v}").chars().count();
+        if n > cap {
+            // #12502: the reject names the length, as `ilio.py` does at 57cb71a473.
+            return reject("LONG", k, &format!("{n} > {cap}"));
         }
         if looks_secret(v) {
             return reject(
@@ -193,15 +206,18 @@ pub fn check(text: &str, st: &Json, lib: &Lib) -> Option<String> {
             );
         }
         if k == "pct" && !pct_ok(v) {
-            return reject("PCT", "pct", "an integer 0-100");
+            // #12294: the reject names the bad value, `{v[:20]!r}` (2b2096bf06).
+            let head: String = v.chars().take(20).collect();
+            return reject(
+                "PCT",
+                "pct",
+                &format!("an integer 0-100, got {}", py_repr(&head)),
+            );
         }
         if k == "remind" {
+            // #12294: the REMIND line is no longer cut at 200 characters (2b2096bf06).
             if let Some(bad) = remind_problem(v, st) {
-                let line: String = format!("IL-REJECT REMIND remind: {bad}")
-                    .chars()
-                    .take(200)
-                    .collect();
-                return Some(line);
+                return reject("REMIND", "remind", &bad);
             }
             continue;
         }
@@ -210,8 +226,14 @@ pub fn check(text: &str, st: &Json, lib: &Lib) -> Option<String> {
         {
             continue;
         }
+        // #12502 (baseline 57cb71a473): `task: <id> <free title>`: only the first word is an id.
+        let scan = if k == "task" {
+            v.split(is_space).find(|w| !w.is_empty()).unwrap_or("")
+        } else {
+            v
+        };
         if matches!(k, "task" | "open" | "close")
-            && let Some(r) = check_ids(k, v, st)
+            && let Some(r) = check_ids(k, scan, st)
         {
             return Some(r);
         }

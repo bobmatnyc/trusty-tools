@@ -10,6 +10,8 @@
 //! dir. [`audit`] compares the record with the disk, the running daemons and the
 //! installed content, and returns a [`DeploymentAudit`]. `stack health`,
 //! `stack doctor`, `install` and `upgrade` fold that audit into their verdicts.
+//! #12488: `install` also folds in tm's own deployment check (`tm validate`),
+//! so its tail and `tm doctor`'s `deployment` row read the same check.
 //! A check that cannot run yields an undetermined finding, never a clean state.
 //!
 //! Test: `deployment_record_tests.rs`, `tests/deployment_drift_e2e.rs`.
@@ -156,6 +158,10 @@ pub enum DriftKind {
     NoRecord,
     /// The record could not be written.
     RecordWriteFailed,
+    /// tm's own deployment check (`tm validate`) found a gap (#12488).
+    TmDeploymentIncomplete,
+    /// tm's own deployment check did not run or could not answer (#12488).
+    TmDeploymentUnverified,
 }
 
 impl DriftKind {
@@ -171,6 +177,7 @@ impl DriftKind {
                 | Self::ContentUncheckable
                 | Self::NoRecord
                 | Self::RecordWriteFailed
+                | Self::TmDeploymentUnverified
         )
     }
 
@@ -219,6 +226,17 @@ impl DeploymentAudit {
             "undetermined"
         };
         Self { state, findings }
+    }
+
+    /// Adds `finding` and re-derives the state (#12488).
+    ///
+    /// Why: `tctl install` folds tm's own deployment check into its audit, so
+    /// the tail reads `clean` only when that check passed too.
+    /// Test: `a_real_tm_deployment_gap_is_never_reported_clean_12488`.
+    pub fn with_finding(self, finding: DriftFinding) -> Self {
+        let mut findings = self.findings;
+        findings.push(finding);
+        Self::from_findings(findings)
     }
 
     /// Keeps the findings about `members` and the record itself.
@@ -574,6 +592,37 @@ pub fn finish(placements: &[Placement], verify: bool) -> Option<DeploymentAudit>
         &ProcessRunner::probe(),
         &probe_running,
     )
+}
+
+/// The finisher for a run, by its `--no-service` decision (#12485).
+///
+/// Why: the audit's running-version probe starts trusty-analyze (#6350), so an
+/// opted-out install must not take it; digests and `--version` still run.
+/// What: [`finish`] when services are enabled, else [`finish`] with
+/// [`no_daemon_probe`] in place of the daemon probe.
+/// Test: `no_service_audit_probes_no_daemon_12485`.
+pub fn finisher_for(service_enabled: bool) -> &'static Finisher<'static> {
+    if service_enabled {
+        &finish
+    } else {
+        &finish_without_daemons
+    }
+}
+
+/// [`finish`] with [`no_daemon_probe`] in place of the daemon probe (#12485).
+fn finish_without_daemons(placements: &[Placement], verify: bool) -> Option<DeploymentAudit> {
+    finish_at(
+        default_record_path(),
+        placements,
+        verify,
+        &ProcessRunner::probe(),
+        &no_daemon_probe,
+    )
+}
+
+/// The running-version answer under `--no-service`: no daemon is asked (#12485).
+pub fn no_daemon_probe(_crate_name: &str) -> RunningVersion {
+    RunningVersion::NotApplicable
 }
 
 /// [`finish`] with its dependencies named.

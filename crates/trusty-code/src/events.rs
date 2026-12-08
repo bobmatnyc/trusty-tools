@@ -1298,7 +1298,11 @@ impl Event {
 /// `session::registry::SessionRegistry::record`, starting at 1), `at` (UTC
 /// emit timestamp), `kind` (== `event.kind()`, duplicated at the top level
 /// for cheap client-side filtering), and `event` (the full tagged payload).
-/// Test: `session_event_envelope_round_trips_through_json`.
+/// `turn` (#12453 I1) is the run (`task.run`) the event belongs to, or
+/// absent outside a run.
+/// Test: `session_event_envelope_round_trips_through_json`,
+/// `envelope_turn_stamp_round_trips_through_json`,
+/// `envelope_without_turn_parses_and_serializes_without_the_key`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionEventEnvelope {
     pub session_id: String,
@@ -1306,6 +1310,29 @@ pub struct SessionEventEnvelope {
     pub at: DateTime<Utc>,
     pub kind: String,
     pub event: Event,
+    // #12453 (I1): additive — an older client ignores the key, and an older
+    // daemon's envelope (no key) reads as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<TurnStamp>,
+}
+
+/// The run an event belongs to: its id and start (#12453 I1).
+///
+/// Why: a client must know when a turn began and which events belong to it;
+/// before this the wire carried no turn start at all. A field on every
+/// in-run envelope, rather than a new `Event` variant, keeps released
+/// clients working: they fail to decode an unknown variant but skip an
+/// unknown field.
+/// What: `turn_id` is a UUIDv4 minted per `task.run`; `started_at` is when
+/// the daemon reserved the run. Stamped by `SessionRegistry::record`. The
+/// `SessionDone` that `land_dead_run` (`registry_cancel.rs`) writes for a
+/// crashed run carries no stamp: it releases the run slot first.
+/// Test: `envelope_turn_stamp_round_trips_through_json`,
+/// `session::registry_tests::envelopes_inside_a_run_carry_its_turn_stamp`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TurnStamp {
+    pub turn_id: String,
+    pub started_at: DateTime<Utc>,
 }
 
 impl SessionEventEnvelope {
@@ -1326,6 +1353,7 @@ impl SessionEventEnvelope {
             at,
             kind,
             event,
+            turn: None,
         }
     }
 }

@@ -468,6 +468,17 @@ pub trait Embedder: Send + Sync {
     ) -> std::result::Result<Option<std::sync::Arc<super::ChunkTokenizer>>, super::ChunkError> {
         Ok(None)
     }
+
+    /// The model, dimension and precision this embedder produces (#12271).
+    ///
+    /// Why: a store stamps it when its vectors are built and compares it at
+    /// open, so vectors from another model of the same dimension are seen.
+    /// What: default `None` (identity not exposed). `FastEmbedder` reports its
+    /// loaded model through [`super::fastembed_identity`].
+    /// Test: `default_identity_is_none`, `fastembed_identity_splits_the_int8_suffix`.
+    fn identity(&self) -> Option<super::EmbedderIdentity> {
+        None
+    }
 }
 
 /// Convenience helper: embed a single text via `embed_batch` and return the

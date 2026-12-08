@@ -8,15 +8,26 @@
 //! joined record's window) per kind, keeping every unmatched row as an
 //! [`Unmatched`], and the folded `idle` events per side. [`render`] prints
 //! one line per kind (with its folded counts, when any), the most mismatched
-//! first, and up to `examples` unmatched rows under each.
+//! first, and up to `examples` unmatched rows under each. [`ack_raced`]
+//! counts the unmatched `pm_message` rows an ack raced (#11826).
 //! Test: `by_kind_counts_each_kind_and_lists_examples`,
-//! `parity_by_kind_flag_prints_per_kind_rows_and_examples`.
+//! `parity_by_kind_flag_prints_per_kind_rows_and_examples`,
+//! `window8_ack_raced_pm_messages_are_counted_but_not_discounted`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+
+use serde_json::Value;
 
 use super::parity::Counts;
 use super::parity_join::{Event, Fate, Joined};
+use super::slot::parse_iso;
 use crate::classify::alerts::iso;
+
+/// Most seconds after the shadow cycle start the earliest ack or reply of a
+/// held-as-answered `pm_message` may fall and still count it as ack-raced
+/// (#11826).
+pub const ACK_RACE_S: i64 = 120;
 
 /// One row only one side has.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +102,65 @@ pub fn tally(
         }
         out.kinds.entry(r.kind.clone()).or_default().poller_only += 1;
         out.unmatched.push(r);
+    }
+    out
+}
+
+/// The earliest `ts` per `id` across the given JSONL files (#11826: the
+/// inbox's `pm-acks.jsonl` and `mcp-replies.jsonl`). A missing file, or a row
+/// without an `id` string or a readable `ts`, adds nothing.
+pub fn earliest_acks(paths: &[PathBuf]) -> HashMap<String, i64> {
+    let mut out: HashMap<String, i64> = HashMap::new();
+    for path in paths {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        for line in text.lines() {
+            let Ok(v) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let (Some(id), Some(t)) = (v["id"].as_str(), v["ts"].as_str().and_then(parse_iso))
+            else {
+                continue;
+            };
+            let e = out.entry(id.to_owned()).or_insert(t);
+            *e = (*e).min(t);
+        }
+    }
+    out
+}
+
+/// Counts the unmatched `pm_message` rows an ack raced: (scheduler-only,
+/// poller-only).
+///
+/// Why: window 8's scheduler-only `pm_message` alerts were MCP messages the
+/// Architect acked between the shadow cycle and the live one (#11826); the
+/// owner decides whether to discount them, so the report only counts them.
+/// What: a scheduler-only row counts when `held` (the live triage's
+/// held-as-answered times by id) has its id and its earliest ack or reply in
+/// `acked` lies 0 to [`ACK_RACE_S`] s after the cycle start, its slot.
+/// A poller-only row counts when one of its held times lies 0 to
+/// [`ACK_RACE_S`] s after the start of the latest joined window
+/// `[slot, slot + interval)` holding its time.
+/// Test: `window8_ack_raced_pm_messages_are_counted_but_not_discounted`.
+pub fn ack_raced(
+    unmatched: &[Unmatched],
+    held: &HashMap<String, Vec<i64>>,
+    acked: &HashMap<String, i64>,
+    windows: &[(i64, i64)],
+) -> (u64, u64) {
+    let near = |t: i64, start: i64| (0..=ACK_RACE_S).contains(&(t - start));
+    let mut out = (0, 0);
+    for u in unmatched.iter().filter(|u| u.kind == "pm_message") {
+        let Some((id, times)) = u.fingerprint.as_ref().and_then(|f| Some((f, held.get(f)?))) else {
+            continue;
+        };
+        if u.poller {
+            let holds = |(a, b): &&(i64, i64)| (*a..*b).contains(&u.ts);
+            let start = windows.iter().filter(holds).map(|(a, _)| *a).max();
+            let raced = start.is_some_and(|s| times.iter().any(|t| near(*t, s)));
+            out.1 += u64::from(raced);
+        } else {
+            out.0 += u64::from(acked.get(id).is_some_and(|t| near(*t, u.ts)));
+        }
     }
     out
 }

@@ -20,7 +20,6 @@ const HERMETIC: &[&str] = &[
     "hook-interpreter",
     "statusline",
     "hooks_contamination",
-    "hooks_missing_tm_group",
     "push_guard",
     "session_scope",
     "ancestor_claude_md",
@@ -28,6 +27,18 @@ const HERMETIC: &[&str] = &[
     "rust_build_env",
     "legacy_sources",
     "launchd_process_type",
+    // #12267: a dry run reads `<home>/Library/LaunchAgents` and never restarts.
+    "launchd_addr_flag",
+];
+
+/// The repairs that read or write a project or user settings file (#12077).
+const SETTINGS_REPAIRS: &[&str] = &[
+    "hooks_build_tree_binary",
+    "hook-interpreter",
+    "statusline",
+    "hooks_contamination",
+    "session_scope",
+    "auto_memory",
 ];
 
 /// Every entry under `root`: relative path to `(mode, bytes)`; a dir has none.
@@ -238,4 +249,61 @@ fn cli_rejects_an_unknown_doctor_only_id() {
     .unwrap_err()
     .to_string();
     assert!(err.contains("hooks_contaminaton"), "{err}");
+}
+
+/// #12077 (a): `tm doctor --fix` on a clean project leaves its settings files
+/// and the user tier byte-identical, with a plugin installed in the managed
+/// tier: neither the `statusline` nor the `session_scope` repair writes a
+/// project or user file any more.
+#[test]
+fn doctor_fix_leaves_a_clean_projects_settings_byte_identical_12077() {
+    let root = crate::test_support::hermetic_temp_dir();
+    let (home, managed, project) = (
+        root.path().join("home"),
+        root.path().join("managed"),
+        root.path().join("project"),
+    );
+    let plugins = managed.join("plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    std::fs::write(
+        plugins.join("installed_plugins.json"),
+        r#"{"plugins": {"aws-core@claude-plugins-official": [{"scope": "user"}]}}"#,
+    )
+    .unwrap();
+    let files = [
+        (
+            project.join(".claude/settings.json"),
+            "{\"zeta\": 1, \"alpha\": 2}",
+        ),
+        (
+            project.join(".claude/settings.local.json"),
+            "{\"env\": {}}\n",
+        ),
+        (
+            home.join(".claude/settings.json"),
+            "{\n  \"theme\": \"dark\"\n}",
+        ),
+    ];
+    for (path, text) in &files {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let ctx = FixContext::new(
+        RepairMode::Apply,
+        false,
+        Some(project),
+        Some(home),
+        Some(managed),
+    );
+
+    let (steps, _skipped) = collect(&ctx, SETTINGS_REPAIRS);
+
+    for (path, text) in &files {
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            *text,
+            "{} was rewritten: {steps:?}",
+            path.display()
+        );
+    }
 }

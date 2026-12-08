@@ -5,7 +5,7 @@ use std::sync::{Arc, mpsc};
 use serde_json::json;
 
 use super::*;
-use crate::commands::pm_guard_recovery::RECOVERY_NOTE;
+use crate::commands::pm_guard_recovery::{FailMode, RECOVERY_NOTE};
 
 /// The reason of a deny object, or a panic naming what it was.
 fn deny_reason(response: Option<Value>) -> String {
@@ -34,7 +34,15 @@ fn doctor_call() -> Value {
 
 #[tokio::test]
 async fn a_panicking_guard_denies() {
-    let reason = deny_reason(fail_closed(panicking_guard(), || false, || Some(write_call())).await);
+    let reason = deny_reason(
+        fail_closed(
+            panicking_guard(),
+            FailMode::Closed,
+            || false,
+            || Some(write_call()),
+        )
+        .await,
+    );
     assert!(reason.starts_with("tm pm-guard: "), "{reason}");
     assert!(
         reason.contains("panicked") && reason.contains("#10600"),
@@ -47,7 +55,7 @@ async fn a_panicking_guard_denies() {
     );
     // A payload the guard never read gets no allowlist.
     assert!(
-        fail_closed(panicking_guard(), || false, || None)
+        fail_closed(panicking_guard(), FailMode::Closed, || false, || None)
             .await
             .is_some()
     );
@@ -56,7 +64,8 @@ async fn a_panicking_guard_denies() {
 #[tokio::test]
 async fn an_erroring_guard_denies() {
     let failing = async { Err(anyhow::anyhow!("config unreadable")) };
-    let reason = deny_reason(fail_closed(failing, || false, || Some(write_call())).await);
+    let reason =
+        deny_reason(fail_closed(failing, FailMode::Closed, || false, || Some(write_call())).await);
     assert!(reason.contains("config unreadable"), "{reason}");
     assert!(reason.contains("[policy GP-003 guard-failure;"), "{reason}");
 }
@@ -65,12 +74,18 @@ async fn an_erroring_guard_denies() {
 async fn a_failing_guard_allows_a_recovery_command() {
     // #10641: the failure refuses writes, never the repair.
     assert_eq!(
-        fail_closed(panicking_guard(), || false, || Some(doctor_call())).await,
+        fail_closed(
+            panicking_guard(),
+            FailMode::Closed,
+            || false,
+            || Some(doctor_call())
+        )
+        .await,
         None
     );
     let failing = async { Err(anyhow::anyhow!("x")) };
     assert_eq!(
-        fail_closed(failing, || false, || Some(doctor_call())).await,
+        fail_closed(failing, FailMode::Closed, || false, || Some(doctor_call())).await,
         None
     );
 }
@@ -78,8 +93,14 @@ async fn a_failing_guard_allows_a_recovery_command() {
 #[tokio::test]
 async fn a_completed_guard_keeps_its_own_answer() {
     // An allow prints nothing; a printed deny stands. Neither gets a second object.
-    assert_eq!(fail_closed(async { Ok(()) }, || false, || None).await, None);
-    assert_eq!(fail_closed(async { Ok(()) }, || true, || None).await, None);
+    assert_eq!(
+        fail_closed(async { Ok(()) }, FailMode::Closed, || false, || None).await,
+        None
+    );
+    assert_eq!(
+        fail_closed(async { Ok(()) }, FailMode::Closed, || true, || None).await,
+        None
+    );
 }
 
 #[tokio::test]
@@ -90,6 +111,7 @@ async fn emit_marks_the_decision_so_a_later_panic_prints_nothing() {
     assert!(DECISION.is_decided(), "emit records the printed decision");
     let late = fail_closed(
         panicking_guard(),
+        FailMode::Closed,
         || DECISION.is_decided(),
         || Some(write_call()),
     );
@@ -137,6 +159,7 @@ fn a_slow_judgement_is_decided_by_the_watchdog() {
         spawn_watchdog(
             decision,
             wait,
+            FailMode::Closed,
             move || Some(payload),
             out.clone(),
             move || {
@@ -166,6 +189,50 @@ fn a_slow_judgement_is_decided_by_the_watchdog() {
             "the late judgement prints nothing"
         );
     }
+}
+
+/// 🔴 REGRESSION (#12435): in a PM or agent session the watchdog's
+/// deadline allows a write, printing nothing, instead of the GP-049 deny.
+#[test]
+fn a_pm_session_watchdog_allows_a_write_12435() {
+    let decision: &'static Decision = Box::leak(Box::new(Decision::new()));
+    let out = SharedOut::default();
+    let (tx, rx) = mpsc::channel();
+    spawn_watchdog(
+        decision,
+        std::time::Duration::from_millis(50),
+        FailMode::Open,
+        || Some(write_call()),
+        out.clone(),
+        move || {
+            let _ = tx.send(());
+        },
+    );
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the watchdog fired");
+    assert_eq!(out.text(), "", "a PM or agent timeout prints no deny");
+    assert!(decision.is_decided(), "the allow claims the decision");
+}
+
+/// 🔴 REGRESSION (#12435): in a PM or agent session a guard that errors or
+/// panics allows a write instead of the GP-003 deny.
+#[tokio::test]
+async fn a_pm_session_guard_error_or_panic_allows_12435() {
+    let failing = async { Err(anyhow::anyhow!("config unreadable")) };
+    assert_eq!(
+        fail_closed(failing, FailMode::Open, || false, || Some(write_call())).await,
+        None
+    );
+    assert_eq!(
+        fail_closed(
+            panicking_guard(),
+            FailMode::Open,
+            || false,
+            || Some(write_call())
+        )
+        .await,
+        None
+    );
 }
 
 #[test]

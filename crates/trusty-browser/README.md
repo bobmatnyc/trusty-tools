@@ -1,5 +1,9 @@
 # trusty-browser
 
+`trusty-browser` is a broker and MCP server that lets local AI agents drive your own Chrome profile through paired, per-workflow grants.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 `trusty-browser` is a local broker that lets AI agents drive your own
 signed-in Google Chrome profiles. A Chrome extension that you pair with each
 profile connects to the broker through a native messaging host. The broker
@@ -65,8 +69,8 @@ Keychain. Later connections to `service.sock` prove the key with an HMAC-SHA256
 handshake over fresh nonces from both sides. A wrong proof is refused and
 audited.
 
-**Enrollment.** Pair, unpair, connect and disconnect arrive from the extension
-popup on `enrollment.sock`. Before it reads a frame, the broker checks that the
+**Enrollment.** Pair, connect and disconnect arrive from the extension popup
+on `enrollment.sock`; `trusty-browser unpair <profile>` removes a pairing. Before it reads a frame, the broker checks that the
 peer is the same user, that the peer is the native host launched by Chrome
 itself, that Chrome did not start it with unsafe flags, and that the host passes a live `codesign` check. Each failure is an `Unauthorized`
 reply with a `reason` code and a line in the audit log.
@@ -74,15 +78,21 @@ reply with a `reason` code and a line in the audit log.
 **Grants.** A **Connect** click in the popup creates a standing grant for that
 one profile. Any local agent running as you can then attach to it. The grant
 ends when you disconnect, when you revoke it with `trusty-browser revoke-grant`
-or `revoke-grants`, or when the browser stays away longer than a 45 s
-reconnect grace. Grants live in memory only; a broker restart ends them.
+or `revoke-grants`, or when the browser restarts. Chrome stopping the idle
+extension worker does not end a grant: it waits, with no deadline, for the
+worker to return from the same browser session. A broker restart keeps grants.
 `trusty-browser grants` lists them.
 
-**Site reach.** The grant covers a profile, not a site. Which sites the agent
-can read or act on follows Chrome's own host permission: the extension holds
-`https://*/*` only as an optional permission that you grant in the popup. On a
-tab without that access, page ops answer `PermissionNeeded`. Navigation accepts
-`https` URLs and `http://127.0.0.1` only.
+**Site reach.** The grant covers a profile, not a site. One Connect click in
+the popup grants Chrome host permission for `https://*/*`, `http://127.0.0.1/*`
+and `http://localhost/*` together, on any port. After it, the agent can read and
+act on every https page and every loopback http page in that profile, with no
+per-site step. Other http hosts stay out of reach. A profile that connected
+before loopback http was added gets it at its next Connect click; Chrome grants
+a new host permission only inside a click. Disconnect, or the end of the
+profile's last grant, removes all three. On a tab without that access, page
+ops answer `PermissionNeeded`. Navigation and new tabs accept `https` URLs and
+`http://127.0.0.1` or `http://localhost` on any port, and no other http host.
 
 **Leases.** An agent must lease a tab (`browser_select`) before it acts on it.
 One agent controls a tab at a time; a second claim is refused `TabClaimed`. A
@@ -97,9 +107,22 @@ guesses.
 
 **Refusals.** Replies are `{"ok":false,"error":<name>,...}`. Page-op names
 include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
-`NavigationPending`, `StaleElement`, `NotEditable`, `NotSelectable`,
+`NavigationPending`, `StaleElement`, `NotEditable`, `NotTypable`, `NotSelectable`,
 `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable`,
 `InvalidUrl`, `InvalidRequest`, `BrowserDisconnected` and `OutcomeUnknown`.
+`DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
+page that carries another extension's frame, or `unknown`), Chrome's `cause`
+with any URL removed, and a `next` step (#12244). A leftover attachment of
+Trusty Browser's own is detached and the action retried once before that.
+An `OutcomeUnknown` from the extension names a `reason` and the `site` that
+raised it, and a frame action's names the `frame`. A click a cross-origin
+child frame did not see adds `landed`: `owner` or `top` when the top document
+received it instead, `none` when it did not, `unknown` when that could not be
+read (#12255). A click's refusal or `OutcomeUnknown` also names the `stage` it
+reached: `attach`, `page_enable`, `target`, `frame_locate`, `frame_watch` or
+`input_check` before any input was sent; `dispatch`, `settle` or `witness`
+after. A refused click's audit line records a known `holder` and `stage`
+(#12438).
 
 **Audit log.** `~/.trusty/browser/audit.jsonl` is an append-only, owner-only
 (0600) JSON-lines file. It rotates at 5 MiB and keeps two older files. A line
@@ -136,12 +159,12 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_profiles` | Lists the Chrome profiles you connected with the popup's Connect button. |
 | `browser_connect` | Attaches to a connected profile. Omit `profile` when one is connected; pass the id when several are. |
 | `browser_disconnect` | Closes this agent's session. The profile stays connected until you disconnect it. |
-| `browser_tabs` | Lists the tabs this grant may address, with page access, origin and title. |
+| `browser_tabs` | Lists the tabs this grant may address, with page access, origin and title. A tab an ended session opened and left open carries `orphaned: true`; the broker keeps that list in memory, so a broker restart forgets it. |
 | `browser_select` | Leases a tab by id for this session without focusing it. |
 | `browser_switch` | Brings the leased tab to the front and focuses its window. |
-| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). |
+| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. |
 | `page_find` | Finds elements by `role`, `name` or `text`; each match names its nearest list, row, dialog, form, navigation or main. |
-| `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. |
+| `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. When Chrome refuses the debugger with `DebuggerBusy` holder `extension-frame` or `unknown`, it falls back to a page-script click (`isTrusted` false, #12446); the reply's `path` says `trusted` or `script`. |
 | `page_hover` | Moves the pointer onto an element so menus and tooltips open. |
 | `page_drag` | Drags one element ref onto another. |
 | `page_type` | Replaces the text of an editable element, one keystroke per character. |
@@ -156,9 +179,10 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_downloads` | Lists the newest downloads started from the tab's origin, with path and state. |
 | `page_emulate` | Sets the tab's emulation state: `javascript` (false turns it off), `color_scheme` (`light`, `dark`, or null for none), and `width` x `height` (`0` and `0` reset the viewport). Resets when the lease ends. |
 | `browser_open_tab` | Opens a background tab at an `https` URL and returns it already leased to this session. |
-| `browser_close_tab` | Closes a tab this session opened with `browser_open_tab`. A user tab leased with `browser_select` answers `TabNotOpened`; a tab this session does not lease answers `TabNotLeased`. |
+| `browser_close_tab` | Closes a tab this session opened with `browser_open_tab`, even after its lease expired. A user tab leased with `browser_select` answers `TabNotOpened`; a tab this session did not open, or one another session now leases, answers `TabNotLeased`. |
+| `browser_close_orphans` | Closes the tabs `browser_tabs` marks `orphaned: true` for this session's own profile. `tabs` limits the call to those ids; an id that is not an orphan is skipped `NotOrphaned`. A tab any session leases is skipped `TabClaimed` and stays open. An orphan leaves the list only when the browser confirms the close. The reply lists `closed` ids and `skipped` entries with `tab` and `reason`. |
 | `page_screenshot` | Captures the viewport as a PNG image with a `capture_id` and the viewport metrics. Viewport only. |
-| `page_click_at` | Clicks with a trusted mouse click at an image pixel of a `capture_id`. No hit-test: it can land inside a cross-origin iframe of the leased tab. Dismisses confirm and prompt dialogs. |
+| `page_click_at` | Clicks with a trusted mouse click at an image pixel of a `capture_id`. No hit-test: it can land inside a cross-origin iframe of the leased tab. Dismisses confirm and prompt dialogs. Falls back to a script click at the point as `page_click` does; a script click cannot reach into a cross-origin iframe. |
 | `page_type_at` | Clicks at an image pixel of a `capture_id`, then inserts up to 8192 characters into the focused element as trusted input. No hit-test, as `page_click_at`. |
 | `browser_release` | Releases a lease taken with `browser_select`. |
 

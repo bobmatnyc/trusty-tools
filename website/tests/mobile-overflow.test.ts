@@ -342,3 +342,145 @@ describe('no page scrolls horizontally on mobile', () => {
 		}
 	});
 });
+
+/**
+ * #12729: at 820px (an iPad) the nav wrapped to a second row and the sticky
+ * header took a third of the screen. Phone, tablet and desktop widths each
+ * keep the wordmark, the nav (inline from 768px, the menu below it) and the
+ * theme toggle on one row: every visible row item overlaps one horizontal band,
+ * no inline nav link is clipped, and the header stays one row tall.
+ */
+const HEADER_WIDTHS = [320, 390, 767, 768, 820, 1024, 1280];
+/** One row: py-3 (24px) plus the tallest item (the 28px wordmark line) plus the border. */
+const HEADER_MAX_HEIGHT_PX = 64;
+
+describe('the site header stays one row', () => {
+	for (const width of HEADER_WIDTHS) {
+		it(`at ${width}px`, async () => {
+			const page = await browser.newPage({ viewport: { width, height: 900 } });
+			try {
+				await page.goto(baseUrl + '/docs', { waitUntil: 'networkidle' });
+				const header = await page.evaluate(() => {
+					const visible = (el: Element | null) =>
+						!!el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0;
+					const head = document.querySelector('body header')!;
+					const nav = head.querySelector('nav[aria-label="Main"]:not(details nav)');
+					const menu = head.querySelector('details');
+					const items = [
+						head.querySelector('a[href="/"]'),
+						...(visible(nav) ? [...nav!.querySelectorAll('a')] : []),
+						visible(menu) ? menu!.querySelector('summary') : null,
+						head.querySelector('[role="radiogroup"]')
+					].filter((el): el is Element => el !== null);
+					const rects = items.map((el) => el.getBoundingClientRect());
+					return {
+						height: head.getBoundingClientRect().height,
+						inlineNav: visible(nav),
+						menu: visible(menu),
+						links: visible(nav) ? nav!.querySelectorAll('a').length : 0,
+						maxTop: Math.max(...rects.map((r) => r.top)),
+						minBottom: Math.min(...rects.map((r) => r.bottom)),
+						navOverflow: nav ? nav.scrollWidth - nav.clientWidth : 0,
+						docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+					};
+				});
+				const label = `${width}px: ${JSON.stringify(header)}`;
+				expect(header.inlineNav, label).toBe(width >= 768);
+				expect(header.menu, label).toBe(width < 768);
+				if (header.inlineNav) expect(header.links, label).toBe(7);
+				expect(header.maxTop, `${label} — an item sits on a second row`).toBeLessThan(
+					header.minBottom
+				);
+				expect(header.height, label).toBeLessThanOrEqual(HEADER_MAX_HEIGHT_PX);
+				expect(header.navOverflow, `${label} — the inline nav clips a link`).toBeLessThanOrEqual(0);
+				expect(header.docOverflow, label).toBeLessThanOrEqual(0);
+			} finally {
+				await page.close();
+			}
+		});
+	}
+
+	it('opens the phone menu with every nav link', async () => {
+		const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+		try {
+			await page.goto(baseUrl + '/', { waitUntil: 'networkidle' });
+			await page.click('header details summary');
+			const links = await page.$$eval('header details nav a', (anchors) =>
+				anchors.filter((a) => a.getBoundingClientRect().width > 0).map((a) => a.textContent?.trim())
+			);
+			expect(links).toEqual([
+				'Home',
+				'Docs',
+				'Learn',
+				'Roadmap',
+				"What's new",
+				'From claude-mpm',
+				'GitHub'
+			]);
+		} finally {
+			await page.close();
+		}
+	});
+});
+
+/**
+ * Flexible home columns: the home section groups (Coming, Features, How-tos, Guides)
+ * sat in two fixed ~500px columns, leaving the right of a wide window empty
+ * and a third group alone on a second row. They now flex-wrap with a 18rem
+ * basis: as many as fit share a row, each grows to fill it, and the row
+ * reaches the content edge. 18rem plus the 2.5rem gap gives 3 across in the
+ * 68rem content column, 2 at tablet widths and 1 at phone widths.
+ */
+const GROUP_WIDTHS = [
+	{ width: 390, perRow: 1 },
+	{ width: 1280, perRow: 3 },
+	{ width: 1920, perRow: 3 }
+];
+/** Sub-pixel rounding allowance for edge comparisons. */
+const EDGE_TOLERANCE_PX = 1;
+
+describe('the home section groups use flexible columns', () => {
+	for (const { width, perRow } of GROUP_WIDTHS) {
+		it(`at ${width}px: ${perRow} across, filling the row, no overflow`, async () => {
+			const page = await browser.newPage({ viewport: { width, height: 900 } });
+			try {
+				await page.goto(baseUrl + '/', { waitUntil: 'networkidle' });
+				const m = await page.evaluate(() => {
+					const lists = [...document.querySelectorAll('#articles ul')];
+					const groups = lists.map((ul) => ul.parentElement!);
+					const rects = groups.map((g) => g.getBoundingClientRect());
+					const box = groups[0]?.parentElement;
+					const bounds = box?.getBoundingClientRect();
+					return {
+						ids: groups.map((g) => g.querySelector('h2')?.id),
+						rows: rects.map((r) => Math.round(r.top)),
+						lefts: rects.map((r) => Math.round(r.left)),
+						rights: rects.map((r) => r.right),
+						boxRight: bounds?.right ?? 0,
+						boxLeft: bounds?.left ?? 0,
+						docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+					};
+				});
+				const label = `${width}px: ${JSON.stringify(m)}`;
+				expect(m.ids.length, `${label} — need at least 2 groups to measure`).toBeGreaterThan(1);
+				expect(m.docOverflow, label).toBeLessThanOrEqual(0);
+
+				// Groups on the first row, in document order.
+				const firstRowTop = m.rows[0];
+				const firstRow = m.rows.filter((top) => Math.abs(top - firstRowTop) <= 1).length;
+				expect(firstRow, `${label} — groups on the first row`).toBe(Math.min(perRow, m.ids.length));
+
+				// Every row reaches the content edge: no empty band on the right.
+				for (const top of new Set(m.rows)) {
+					const edge = Math.max(...m.rights.filter((_, i) => m.rows[i] === top));
+					expect(
+						Math.abs(edge - m.boxRight),
+						`${label} — row at ${top} stops short of the content edge`
+					).toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
+				}
+			} finally {
+				await page.close();
+			}
+		});
+	}
+});

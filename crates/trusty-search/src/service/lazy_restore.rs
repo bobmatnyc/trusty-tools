@@ -34,9 +34,12 @@ use crate::service::SearchAppState;
 /// warm-boot skip behaviour for non-colocated indexes).
 /// What: builds the indexer via `build_indexer_from_entry`, derives warm-boot
 /// stages from on-disk artifacts, constructs an `IndexHandle`, and registers it
-/// in `state.registry`. Idempotent if the index is already registered.
-/// Test: exercised via `get_or_load_index_loads_cold_index` (mock restore) and
-/// the lazy-warmboot integration test scenario.
+/// in `state.registry`. Idempotent if the index is already registered. After
+/// registering it clears the id's failed mark and consumes its cold entry
+/// (#12810).
+/// Test: exercised via `get_or_load_index_loads_cold_index` (mock restore),
+/// `on_demand_registration_clears_a_stale_failed_mark`, and the
+/// lazy-warmboot integration test scenario.
 pub(crate) async fn restore_index_on_demand(
     state: &SearchAppState,
     embedder: &Arc<dyn crate::core::Embedder>,
@@ -47,6 +50,9 @@ pub(crate) async fn restore_index_on_demand(
         // Already loaded by a concurrent handler — nothing to do.
         return;
     }
+    // #12810: the cold entry this restore loads from, so the reap after
+    // registration removes that entry and never a newer one.
+    let cold_token = state.cold_store.entry_token(&id);
 
     // Issue #3993 (Gap F): `find_root_path_collision` (issue #2336) originally
     // scanned only LIVE handles, so it was structurally blind to cold/unloaded
@@ -313,6 +319,12 @@ pub(crate) async fn restore_index_on_demand(
         ),
     };
     let registered = state.registry.register(handle);
+    // #12810: registration settles the id. Drop any stale failed mark, and
+    // consume the cold entry here: a restore detached past its deadline has no
+    // `get_or_load_index` caller left to do it, and a lingering entry blocks
+    // every later residency park.
+    state.cold_store.clear_failed(&id);
+    state.cold_store.mark_loaded_if(&id, cold_token);
     // #4390: a cold-parked index reloaded on demand gets the same re-arm the
     // eager warm-boot path does — otherwise an interrupted pass on a parked
     // index would wait for an unrelated reindex, indefinitely on a quiet repo.

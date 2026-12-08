@@ -143,6 +143,9 @@ pub(crate) fn load_plugin_agent(
     // #7948: a plugin agent gets the same grammar and fail-closed rejection
     // a disk agent does; the error names the file an operator must fix.
     cfg.permissions = crate::permissions::parse_permissions(&path.display().to_string(), &raw)?;
+    // #12518: a plugin agent's `provider:` routes it; an unknown name fails the load.
+    cfg.agent.provider =
+        crate::agents::md_loader::frontmatter_provider(&path.display().to_string(), &raw)?;
     cfg.agent.name = namespaced;
     Ok(cfg)
 }

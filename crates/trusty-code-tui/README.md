@@ -1,5 +1,9 @@
 # trusty-code-tui
 
+A library used by trusty-code for `tcode tui`: the engine-agnostic terminal-UI seam (`TuiEngine` trait and `ReplEvent`) for its interactive REPL.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 The engine-agnostic terminal-UI seam behind trusty-code's `tcode tui`. It was
 also shared with the `tagent` REPL until #11632 cut that REPL and renamed the
 crate to trusty-assistants.

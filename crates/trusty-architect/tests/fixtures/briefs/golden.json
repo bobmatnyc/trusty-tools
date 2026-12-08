@@ -1,0 +1,1440 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+  "scripts_tree": "0d88d5becd12cf8dccff96a2c2277101c0967fa9",
+  "scripts": {
+   "dashboard-db.py": "6e40812af82386572a9d8fd766cadf2c22fd616a",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "dream_catchup.py": "257b20766d67c643b980043cde08150914da8ed8",
+   "morning_brief.py": "70c7a7f795f89c0d5d215a645eac4c9514697c1e"
+  }
+ },
+ "resolve": [
+  {
+   "settings": null,
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": []
+   }
+  },
+  {
+   "settings": {},
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": []
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": "x"
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": [
+     "morning_brief is not an object; defaults used"
+    ]
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "enabled": "yes"
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": [
+     "enabled 'yes' is not a boolean; default true used"
+    ]
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "enabled": false
+    }
+   },
+   "got": {
+    "enabled": false,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": []
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "time": "7:30"
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": [
+     "time '7:30' is not HH:MM; default 07:30 used"
+    ]
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "time": "24:00"
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": [
+     "time '24:00' is not HH:MM; default 07:30 used"
+    ]
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "time": "٠٧:٣٠"
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "٠٧:٣٠",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": []
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "time": 730
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": [
+     "time 730 is not HH:MM; default 07:30 used"
+    ]
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "time": "06:05",
+     "days": "daily"
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "06:05",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6
+    ],
+    "tz": "America/Chicago",
+    "warnings": []
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "days": [
+      "Mon",
+      " tuesday ",
+      "SAT"
+     ]
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     5
+    ],
+    "tz": "America/Chicago",
+    "warnings": []
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "days": [
+      "xyz"
+     ]
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": [
+     "days ['xyz'] is not weekdays, daily or a list of mon..sun; default weekdays used"
+    ]
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "days": []
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [],
+    "tz": "America/Chicago",
+    "warnings": []
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "days": "weekend"
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": [
+     "days 'weekend' is not weekdays, daily or a list of mon..sun; default weekdays used"
+    ]
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "days": [
+      1
+     ]
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": [
+     "days [1] is not weekdays, daily or a list of mon..sun; default weekdays used"
+    ]
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "tz": "Europe/Paris"
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "Europe/Paris",
+    "warnings": []
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "tz": "Bad/Zone"
+    },
+    "tz": "Asia/Tokyo"
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "Asia/Tokyo",
+    "warnings": [
+     "morning_brief.tz 'Bad/Zone' is not an IANA zone; next fallback used"
+    ]
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "tz": 5
+    },
+    "tz": "nope"
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": [
+     "morning_brief.tz 5 is not an IANA zone; next fallback used",
+     "tz 'nope' is not an IANA zone; next fallback used"
+    ]
+   }
+  },
+  {
+   "settings": {
+    "tz": ""
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": []
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "tz": "/etc/x",
+     "enabled": null
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": [
+     "enabled None is not a boolean; default true used",
+     "morning_brief.tz '/etc/x' is not an IANA zone; next fallback used"
+    ]
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": {
+     "enabled": [
+      1,
+      "a"
+     ],
+     "time": null,
+     "days": {
+      "k": 1
+     }
+    }
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": [
+     "enabled [1, 'a'] is not a boolean; default true used",
+     "time None is not HH:MM; default 07:30 used",
+     "days {'k': 1} is not weekdays, daily or a list of mon..sun; default weekdays used"
+    ]
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": null
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": []
+   }
+  }
+ ],
+ "host": [
+  {
+   "tz": "America/Chicago",
+   "link": "",
+   "got": "America/Chicago"
+  },
+  {
+   "tz": "Bad/Zone",
+   "link": "Europe/Paris",
+   "got": "Europe/Paris"
+  },
+  {
+   "tz": "",
+   "link": "",
+   "got": "UTC"
+  },
+  {
+   "tz": "",
+   "link": "Asia/Tokyo",
+   "got": "Asia/Tokyo"
+  },
+  {
+   "tz": "/abs",
+   "link": "",
+   "got": "UTC"
+  }
+ ],
+ "step": [
+  {
+   "name": "mon-at",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {},
+   "now": 1796041800.0,
+   "got": {
+    "date": "2026-11-30",
+    "start": "2026-11-27T12:30:00Z",
+    "end": "2026-11-30T12:30:00Z",
+    "time": "07:30",
+    "tz": "America/New_York",
+    "warnings": []
+   },
+   "state_after": {
+    "morning_brief": {
+     "last": "2026-11-30"
+    }
+   }
+  },
+  {
+   "name": "mon-early",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {},
+   "now": 1796041799.0,
+   "got": null,
+   "state_after": {}
+  },
+  {
+   "name": "mon-4h",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {},
+   "now": 1796056200.0,
+   "got": {
+    "date": "2026-11-30",
+    "start": "2026-11-27T12:30:00Z",
+    "end": "2026-11-30T16:30:00Z",
+    "time": "07:30",
+    "tz": "America/New_York",
+    "warnings": []
+   },
+   "state_after": {
+    "morning_brief": {
+     "last": "2026-11-30"
+    }
+   }
+  },
+  {
+   "name": "mon-late",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {},
+   "now": 1796056201.0,
+   "got": null,
+   "state_after": {}
+  },
+  {
+   "name": "fired",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {
+    "morning_brief": {
+     "last": "2026-11-30"
+    }
+   },
+   "now": 1796043600.0,
+   "got": null,
+   "state_after": {
+    "morning_brief": {
+     "last": "2026-11-30"
+    }
+   }
+  },
+  {
+   "name": "fired-yesterday",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {
+    "morning_brief": {
+     "last": "2026-11-27"
+    },
+    "other": 1
+   },
+   "now": 1796043600.75,
+   "got": {
+    "date": "2026-11-30",
+    "start": "2026-11-27T12:30:00Z",
+    "end": "2026-11-30T13:00:00Z",
+    "time": "07:30",
+    "tz": "America/New_York",
+    "warnings": []
+   },
+   "state_after": {
+    "morning_brief": {
+     "last": "2026-11-30"
+    },
+    "other": 1
+   }
+  },
+  {
+   "name": "saturday",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {},
+   "now": 1795870800.0,
+   "got": null,
+   "state_after": {}
+  },
+  {
+   "name": "tuesday",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {},
+   "now": 1796129100.0,
+   "got": {
+    "date": "2026-12-01",
+    "start": "2026-11-30T12:30:00Z",
+    "end": "2026-12-01T12:45:00Z",
+    "time": "07:30",
+    "tz": "America/New_York",
+    "warnings": []
+   },
+   "state_after": {
+    "morning_brief": {
+     "last": "2026-12-01"
+    }
+   }
+  },
+  {
+   "name": "dst-monday",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {},
+   "now": 1773055860.0,
+   "got": {
+    "date": "2026-03-09",
+    "start": "2026-03-06T12:30:00Z",
+    "end": "2026-03-09T11:31:00Z",
+    "time": "07:30",
+    "tz": "America/New_York",
+    "warnings": []
+   },
+   "state_after": {
+    "morning_brief": {
+     "last": "2026-03-09"
+    }
+   }
+  },
+  {
+   "name": "dst-before",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {},
+   "now": 1773055740.0,
+   "got": null,
+   "state_after": {}
+  },
+  {
+   "name": "daily-sunday",
+   "settings": {
+    "tz": "America/New_York",
+    "morning_brief": {
+     "days": "daily"
+    }
+   },
+   "state": {},
+   "now": 1795955460.0,
+   "got": {
+    "date": "2026-11-29",
+    "start": "2026-11-28T12:30:00Z",
+    "end": "2026-11-29T12:31:00Z",
+    "time": "07:30",
+    "tz": "America/New_York",
+    "warnings": []
+   },
+   "state_after": {
+    "morning_brief": {
+     "last": "2026-11-29"
+    }
+   }
+  },
+  {
+   "name": "list-days",
+   "settings": {
+    "tz": "America/New_York",
+    "morning_brief": {
+     "days": [
+      "wed",
+      "sat"
+     ]
+    }
+   },
+   "state": {},
+   "now": 1795869060.0,
+   "got": {
+    "date": "2026-11-28",
+    "start": "2026-11-25T12:30:00Z",
+    "end": "2026-11-28T12:31:00Z",
+    "time": "07:30",
+    "tz": "America/New_York",
+    "warnings": []
+   },
+   "state_after": {
+    "morning_brief": {
+     "last": "2026-11-28"
+    }
+   }
+  },
+  {
+   "name": "disabled",
+   "settings": {
+    "morning_brief": {
+     "enabled": false
+    }
+   },
+   "state": {},
+   "now": 1796041860.0,
+   "got": null,
+   "state_after": {}
+  },
+  {
+   "name": "tokyo-midnight",
+   "settings": {
+    "morning_brief": {
+     "tz": "Asia/Tokyo",
+     "time": "00:15",
+     "days": "daily"
+    }
+   },
+   "state": {},
+   "now": 1795965600.0,
+   "got": {
+    "date": "2026-11-30",
+    "start": "2026-11-28T15:15:00Z",
+    "end": "2026-11-29T15:20:00Z",
+    "time": "00:15",
+    "tz": "Asia/Tokyo",
+    "warnings": []
+   },
+   "state_after": {
+    "morning_brief": {
+     "last": "2026-11-30"
+    }
+   }
+  },
+  {
+   "name": "empty-days",
+   "settings": {
+    "morning_brief": {
+     "days": []
+    }
+   },
+   "state": {},
+   "now": 1796045460.0,
+   "got": null,
+   "state_after": {}
+  },
+  {
+   "name": "host-zone",
+   "settings": {},
+   "state": {},
+   "now": 1796045460.0,
+   "got": {
+    "date": "2026-11-30",
+    "start": "2026-11-27T13:30:00Z",
+    "end": "2026-11-30T13:31:00Z",
+    "time": "07:30",
+    "tz": "America/Chicago",
+    "warnings": []
+   },
+   "state_after": {
+    "morning_brief": {
+     "last": "2026-11-30"
+    }
+   }
+  },
+  {
+   "name": "warned",
+   "settings": {
+    "tz": "Nope/Zone",
+    "morning_brief": {
+     "time": "x"
+    }
+   },
+   "state": {},
+   "now": 1796046000.0,
+   "got": {
+    "date": "2026-11-30",
+    "start": "2026-11-27T13:30:00Z",
+    "end": "2026-11-30T13:40:00Z",
+    "time": "07:30",
+    "tz": "America/Chicago",
+    "warnings": [
+     "time 'x' is not HH:MM; default 07:30 used",
+     "tz 'Nope/Zone' is not an IANA zone; next fallback used"
+    ]
+   },
+   "state_after": {
+    "morning_brief": {
+     "last": "2026-11-30"
+    }
+   }
+  }
+ ],
+ "due": [
+  {
+   "name": "before",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {},
+   "now": 1796038140.0,
+   "got": null,
+   "state_after": {}
+  },
+  {
+   "name": "at",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {},
+   "now": 1796038200.0,
+   "got": {
+    "date": "2026-11-30",
+    "time": "06:30",
+    "tz": "America/New_York"
+   },
+   "state_after": {
+    "dream": {
+     "last": "2026-11-30"
+    }
+   }
+  },
+  {
+   "name": "fired",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {
+    "dream": {
+     "last": "2026-11-30"
+    }
+   },
+   "now": 1796068800.0,
+   "got": null,
+   "state_after": {
+    "dream": {
+     "last": "2026-11-30"
+    }
+   }
+  },
+  {
+   "name": "late-night",
+   "settings": {
+    "tz": "America/New_York"
+   },
+   "state": {
+    "dream": {
+     "last": "2026-11-29"
+    }
+   },
+   "now": 1796101140.0,
+   "got": {
+    "date": "2026-11-30",
+    "time": "06:30",
+    "tz": "America/New_York"
+   },
+   "state_after": {
+    "dream": {
+     "last": "2026-11-30"
+    }
+   }
+  },
+  {
+   "name": "host",
+   "settings": {},
+   "state": {},
+   "now": 1796041860.0,
+   "got": {
+    "date": "2026-11-30",
+    "time": "06:30",
+    "tz": "America/Chicago"
+   },
+   "state_after": {
+    "dream": {
+     "last": "2026-11-30"
+    }
+   }
+  }
+ ],
+ "cred": [
+  {
+   "template": "plain words only",
+   "got": false
+  },
+  {
+   "template": "sk-<a*15>",
+   "got": false
+  },
+  {
+   "template": "sk-<a*16>",
+   "got": true
+  },
+  {
+   "template": "xsk-<B*16>",
+   "got": true
+  },
+  {
+   "template": "sk-<_*8><-*8>",
+   "got": true
+  },
+  {
+   "template": "gh<p*1>_<A*19>",
+   "got": false
+  },
+  {
+   "template": "gh<p*1>_<A*20>",
+   "got": true
+  },
+  {
+   "template": "gh<o*1>_<z*25>",
+   "got": true
+  },
+  {
+   "template": "gh<x*1>_<A*30>",
+   "got": false
+  },
+  {
+   "template": "gh<u*1>_<9*20>!",
+   "got": true
+  },
+  {
+   "template": "github_pat_<w*19>",
+   "got": false
+  },
+  {
+   "template": "github_pat_<w*20>",
+   "got": true
+  },
+  {
+   "template": "github_pat_<é*20>",
+   "got": true
+  },
+  {
+   "template": "xox<b*1>-<1*10>",
+   "got": true
+  },
+  {
+   "template": "xox<q*1>-<1*10>",
+   "got": false
+  },
+  {
+   "template": "xox<s*1>-<--*5>",
+   "got": true
+  },
+  {
+   "template": "AKIA<A*15>",
+   "got": false
+  },
+  {
+   "template": "AKIA<Z*16>",
+   "got": true
+  },
+  {
+   "template": "AKIA<a*16>",
+   "got": false
+  },
+  {
+   "template": "eyJ<a*10>.<b*10>",
+   "got": true
+  },
+  {
+   "template": "eyJ<a*9>.<b*10>",
+   "got": false
+  },
+  {
+   "template": "eyJ<a*10>.<b*9>",
+   "got": false
+  },
+  {
+   "template": "eyJ<a*12>x.<b*12>",
+   "got": true
+  },
+  {
+   "template": "Bearer <t*16>",
+   "got": true
+  },
+  {
+   "template": "Bearer\t<t*15>",
+   "got": false
+  },
+  {
+   "template": "Bearer<t*20>",
+   "got": false
+  },
+  {
+   "template": "bearer <t*20>",
+   "got": false
+  },
+  {
+   "template": "Bearer  <~*16>",
+   "got": true
+  },
+  {
+   "template": "-----BEGIN RSA PRIVATE KEY",
+   "got": true
+  },
+  {
+   "template": "-----BEGIN PRIVATE KEY-----",
+   "got": true
+  },
+  {
+   "template": "-----BEGIN PUBLIC KEY",
+   "got": false
+  },
+  {
+   "template": "-----BEGIN rsa PRIVATE KEY",
+   "got": false
+  },
+  {
+   "template": "password: <x*6>",
+   "got": true
+  },
+  {
+   "template": "password: <x*5>",
+   "got": false
+  },
+  {
+   "template": "PassWord=<x*6>",
+   "got": true
+  },
+  {
+   "template": "token   =   <y*7>",
+   "got": true
+  },
+  {
+   "template": "api_key:<z*6>",
+   "got": true
+  },
+  {
+   "template": "api-key:<z*6>",
+   "got": true
+  },
+  {
+   "template": "apikey:<z*6>",
+   "got": true
+  },
+  {
+   "template": "api key:<z*6>",
+   "got": false
+  },
+  {
+   "template": "secret : <s*6>",
+   "got": true
+  },
+  {
+   "template": "passwd=<p*6>",
+   "got": true
+  },
+  {
+   "template": "my token is fine",
+   "got": false
+  },
+  {
+   "template": "token:\n<x*6>",
+   "got": true
+  },
+  {
+   "template": "<f*40>",
+   "got": true
+  },
+  {
+   "template": "<f*39>",
+   "got": false
+  },
+  {
+   "template": "g<f*40>",
+   "got": false
+  },
+  {
+   "template": "<f*40>g",
+   "got": false
+  },
+  {
+   "template": " <A*20><0*20> ",
+   "got": true
+  },
+  {
+   "template": "<f*41>_",
+   "got": false
+  },
+  {
+   "template": "<a*48>",
+   "got": true
+  },
+  {
+   "template": "<a*47>",
+   "got": true
+  },
+  {
+   "template": "+<a*48>",
+   "got": true
+  },
+  {
+   "template": "x+<a*47>",
+   "got": true
+  },
+  {
+   "template": "<a*47>==",
+   "got": true
+  },
+  {
+   "template": "<-*48>",
+   "got": false
+  },
+  {
+   "template": "a<+*48>",
+   "got": true
+  },
+  {
+   "template": "é<a*48>",
+   "got": false
+  },
+  {
+   "template": "short",
+   "got": false
+  },
+  {
+   "template": "",
+   "got": false
+  },
+  {
+   "template": "ﬀ<a*48>",
+   "got": false
+  },
+  {
+   "template": "word <B*24><b*24> end",
+   "got": true
+  }
+ ],
+ "last_logged": 1795155120.0,
+ "prompts": {
+  "none": {
+   "since": null,
+   "prompts": [
+    [
+     1794302100.0,
+     "Before the window."
+    ],
+    [
+     1795251900.0,
+     "Please port the inbox next."
+    ],
+    [
+     1795253400.0,
+     "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ..."
+    ],
+    [
+     1795253460.0,
+     "café   sep café   sep café   sep"
+    ],
+    [
+     1795330800.0,
+     "Multi\nline\tprompt   with  gaps"
+    ],
+    [
+     1795330860.0,
+     "spaced dump style"
+    ],
+    [
+     1795410000.5,
+     "Last line has no newline"
+    ]
+   ],
+   "dropped": 2
+  },
+  "logged": {
+   "since": 1795155120.0,
+   "prompts": [
+    [
+     1795251900.0,
+     "Please port the inbox next."
+    ],
+    [
+     1795253400.0,
+     "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ..."
+    ],
+    [
+     1795253460.0,
+     "café   sep café   sep café   sep"
+    ],
+    [
+     1795330800.0,
+     "Multi\nline\tprompt   with  gaps"
+    ],
+    [
+     1795330860.0,
+     "spaced dump style"
+    ],
+    [
+     1795410000.5,
+     "Last line has no newline"
+    ]
+   ],
+   "dropped": 2
+  },
+  "late": {
+   "since": 1795330800.0,
+   "prompts": [
+    [
+     1795330860.0,
+     "spaced dump style"
+    ],
+    [
+     1795410000.5,
+     "Last line has no newline"
+    ]
+   ],
+   "dropped": 0
+  }
+ },
+ "answers": {
+  "none": [
+   {
+    "id": "A04",
+    "at": 1793523600.0,
+    "kind": "rec",
+    "answer": "Yes",
+    "title": "Old one",
+    "rec": "Yes"
+   },
+   {
+    "id": "A09",
+    "at": 1795248000.0,
+    "kind": "free",
+    "answer": "Maybe",
+    "title": "Pruned",
+    "rec": "Yes"
+   },
+   {
+    "id": "A01",
+    "at": 1795251600.0,
+    "kind": "rec",
+    "answer": "Yes",
+    "title": "Ship the  port?",
+    "rec": "Yes"
+   },
+   {
+    "id": "A02",
+    "at": 1795255200.0,
+    "kind": "other",
+    "answer": "No",
+    "title": "Pick a lane",
+    "rec": "Yes"
+   },
+   {
+    "id": "A03",
+    "at": 1795336200.0,
+    "kind": "free",
+    "answer": "something   else\n entirely",
+    "title": "  Free\tform   question ",
+    "rec": "Yes"
+   },
+   {
+    "id": "A07",
+    "at": 1795431600.0,
+    "kind": "other",
+    "answer": "Right",
+    "title": "No rec",
+    "rec": null
+   },
+   {
+    "id": "A08",
+    "at": 1795521600.25,
+    "kind": "free",
+    "answer": "w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w",
+    "title": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+    "rec": ""
+   },
+   {
+    "id": "A10",
+    "at": 1795539600.0,
+    "kind": "free",
+    "answer": "x",
+    "title": "Rec label blank",
+    "rec": null
+   },
+   {
+    "id": null,
+    "at": 1795593600.0,
+    "kind": "rec",
+    "answer": "Yes",
+    "title": "No id",
+    "rec": "Yes"
+   }
+  ],
+  "logged": [
+   {
+    "id": "A09",
+    "at": 1795248000.0,
+    "kind": "free",
+    "answer": "Maybe",
+    "title": "Pruned",
+    "rec": "Yes"
+   },
+   {
+    "id": "A01",
+    "at": 1795251600.0,
+    "kind": "rec",
+    "answer": "Yes",
+    "title": "Ship the  port?",
+    "rec": "Yes"
+   },
+   {
+    "id": "A02",
+    "at": 1795255200.0,
+    "kind": "other",
+    "answer": "No",
+    "title": "Pick a lane",
+    "rec": "Yes"
+   },
+   {
+    "id": "A03",
+    "at": 1795336200.0,
+    "kind": "free",
+    "answer": "something   else\n entirely",
+    "title": "  Free\tform   question ",
+    "rec": "Yes"
+   },
+   {
+    "id": "A07",
+    "at": 1795431600.0,
+    "kind": "other",
+    "answer": "Right",
+    "title": "No rec",
+    "rec": null
+   },
+   {
+    "id": "A08",
+    "at": 1795521600.25,
+    "kind": "free",
+    "answer": "w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w",
+    "title": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+    "rec": ""
+   },
+   {
+    "id": "A10",
+    "at": 1795539600.0,
+    "kind": "free",
+    "answer": "x",
+    "title": "Rec label blank",
+    "rec": null
+   },
+   {
+    "id": null,
+    "at": 1795593600.0,
+    "kind": "rec",
+    "answer": "Yes",
+    "title": "No id",
+    "rec": "Yes"
+   }
+  ]
+ },
+ "render": {
+  "logged": "# Dream digest 2026-11-30\n\nSince: 2026-11-20T06:12Z (default: last owner/dream-log.md entry).\n\n## Owner prompts\n\nCount: 6 (credential-like prompts dropped: 2).\n\n- 11-21T09:05Z Please port the inbox next.\n- 11-21T09:30Z word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ...\n- 11-21T09:31Z café sep café sep café sep\n- 11-22T07:00Z Multi line prompt with gaps\n- 11-22T07:01Z spaced dump style\n- 11-23T05:00Z Last line has no newline\n\n## Answered decisions\n\nCount: 8. took-rec 2, other option 2, free-text 4.\nUptake (took-rec / all answers): 25%. Of option picks only: 50%.\n\n## Overrides (other option or free text)\n\n- A09 [free] Pruned -> Maybe (rec: Yes)\n- A02 [other] Pick a lane -> No (rec: Yes)\n- A03 [free] Free form question -> something else entirely (rec: Yes)\n- A07 [other] No rec -> Right (rec: none)\n- A08 [free] TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT -> w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w  (rec: none)\n- A10 [free] Rec label blank -> x (rec: none)\n",
+  "empty": "# Dream digest 2026-11-30\n\nSince: the beginning (default: last owner/dream-log.md entry).\n\n## Owner prompts\n\nCount: 0 (credential-like prompts dropped: 0).\n\n\n## Answered decisions\n\nCount: 0. took-rec 0, other option 0, free-text 0.\nUptake (took-rec / all answers): n/a. Of option picks only: n/a.\n\n## Overrides (other option or free text)\n\n",
+  "pct": "# Dream digest 2026-11-30\n\nSince: the beginning (default: last owner/dream-log.md entry).\n\n## Owner prompts\n\nCount: 0 (credential-like prompts dropped: 0).\n\n\n## Answered decisions\n\nCount: 8. took-rec 5, other option 1, free-text 2.\nUptake (took-rec / all answers): 62%. Of option picks only: 83%.\n\n## Overrides (other option or free text)\n\n- S5 [other] t -> a (rec: none)\n- S6 [free] t -> a (rec: none)\n- S7 [free] t -> a (rec: none)\n"
+ },
+ "cli": [
+  {
+   "argv": [
+    "--since",
+    "2026-11-22T00:00:00Z"
+   ],
+   "code": 0,
+   "stdout": "digest=ROOT/out/2026-11-29-digest.md prompts=3 dropped_cred=0 answers=5 took_rec=1 other=1 free=3\n",
+   "files": {
+    "2026-11-29-digest.md": "# Dream digest 2026-11-29\n\nSince: 2026-11-22T00:00Z (default: last owner/dream-log.md entry).\n\n## Owner prompts\n\nCount: 3 (credential-like prompts dropped: 0).\n\n- 11-22T07:00Z Multi line prompt with gaps\n- 11-22T07:01Z spaced dump style\n- 11-23T05:00Z Last line has no newline\n\n## Answered decisions\n\nCount: 5. took-rec 1, other option 1, free-text 3.\nUptake (took-rec / all answers): 20%. Of option picks only: 50%.\n\n## Overrides (other option or free text)\n\n- A03 [free] Free form question -> something else entirely (rec: Yes)\n- A07 [other] No rec -> Right (rec: none)\n- A08 [free] TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT -> w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w  (rec: none)\n- A10 [free] Rec label blank -> x (rec: none)\n"
+   }
+  },
+  {
+   "argv": [],
+   "code": 0,
+   "stdout": "digest=ROOT/out/2026-11-29-digest.md prompts=6 dropped_cred=2 answers=8 took_rec=2 other=2 free=4\n",
+   "files": {
+    "2026-11-29-digest.md": "# Dream digest 2026-11-29\n\nSince: 2026-11-20T06:12Z (default: last owner/dream-log.md entry).\n\n## Owner prompts\n\nCount: 6 (credential-like prompts dropped: 2).\n\n- 11-21T09:05Z Please port the inbox next.\n- 11-21T09:30Z word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ...\n- 11-21T09:31Z café sep café sep café sep\n- 11-22T07:00Z Multi line prompt with gaps\n- 11-22T07:01Z spaced dump style\n- 11-23T05:00Z Last line has no newline\n\n## Answered decisions\n\nCount: 8. took-rec 2, other option 2, free-text 4.\nUptake (took-rec / all answers): 25%. Of option picks only: 50%.\n\n## Overrides (other option or free text)\n\n- A09 [free] Pruned -> Maybe (rec: Yes)\n- A02 [other] Pick a lane -> No (rec: Yes)\n- A03 [free] Free form question -> something else entirely (rec: Yes)\n- A07 [other] No rec -> Right (rec: none)\n- A08 [free] TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT -> w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w  (rec: none)\n- A10 [free] Rec label blank -> x (rec: none)\n"
+   }
+  },
+  {
+   "argv": [
+    "--since",
+    "garbage"
+   ],
+   "code": 0,
+   "stdout": "digest=ROOT/out/2026-11-29-digest.md prompts=7 dropped_cred=2 answers=9 took_rec=3 other=2 free=4\n",
+   "files": {
+    "2026-11-29-digest.md": "# Dream digest 2026-11-29\n\nSince: the beginning (default: last owner/dream-log.md entry).\n\n## Owner prompts\n\nCount: 7 (credential-like prompts dropped: 2).\n\n- 11-10T09:15Z Before the window.\n- 11-21T09:05Z Please port the inbox next.\n- 11-21T09:30Z word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ...\n- 11-21T09:31Z café sep café sep café sep\n- 11-22T07:00Z Multi line prompt with gaps\n- 11-22T07:01Z spaced dump style\n- 11-23T05:00Z Last line has no newline\n\n## Answered decisions\n\nCount: 9. took-rec 3, other option 2, free-text 4.\nUptake (took-rec / all answers): 33%. Of option picks only: 60%.\n\n## Overrides (other option or free text)\n\n- A09 [free] Pruned -> Maybe (rec: Yes)\n- A02 [other] Pick a lane -> No (rec: Yes)\n- A03 [free] Free form question -> something else entirely (rec: Yes)\n- A07 [other] No rec -> Right (rec: none)\n- A08 [free] TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT -> w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w  (rec: none)\n- A10 [free] Rec label blank -> x (rec: none)\n"
+   }
+  },
+  {
+   "argv": [
+    "-h"
+   ],
+   "code": 0,
+   "stdout": "usage: dream_catchup.py [-h] [--since SINCE] [--out OUT] [--root ROOT]\n                        [--transcripts TRANSCRIPTS] [--log LOG]\n\ndream_catchup.py: daily digest of what Owner said and decided since the last\nowner/ dreaming pass.\n\noptions:\n  -h, --help            show this help message and exit\n  --since SINCE         ISO UTC override; default the last owner/dream-log.md\n                        timestamp\n  --out OUT\n  --root ROOT\n  --transcripts TRANSCRIPTS\n  --log LOG\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "--bogus"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "usage: dream_catchup.py [-h] [--since SINCE] [--out OUT] [--root ROOT]\n                        [--transcripts TRANSCRIPTS] [--log LOG]\ndream_catchup.py: error: unrecognized arguments: --bogus\n"
+  }
+ ]
+}

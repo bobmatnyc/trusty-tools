@@ -16,7 +16,14 @@
 # `User ruling (<name>):` or `User instruction (<name>):` label that is not
 # the owner's quoted words plus `(owner turn: <cite>)` verified against the
 # owner-turn record (scripts/relay_provenance.py, which logs every check).
-# Usage: scripts/relay.sh <session> <text>
+# #12897: then, before the box is touched, checks for a `Task: <id>` token
+# with an Intent Ledger id (scripts/task_tag.py relay-check; `T93` is not one).
+# The mode is `[pm] task_ref_mode` in tm's config.toml, default warn. Warn:
+# one stderr line, and the relay goes on. Refuse: exit 1, NO-TASK, nothing
+# typed. If the check itself fails, warn goes on and refuse (or a mode that
+# cannot be read) types nothing (TASK-CHECK). --no-task (a framework cue) and
+# --owner (the owner's own words) skip the check; the text never does.
+# Usage: scripts/relay.sh [--no-task] [--owner] <session> <text>
 #   <session> is the tmux session name; every call uses the exact target
 #   '=<session>:'. Works from any directory. Honours TMUX_SOCKET.
 #   Exit 0: sent. Exit 1: refused, nothing submitted. Exit 2: usage error.
@@ -24,10 +31,20 @@
 # Test: tests/test_relay.py (a stub tmux on PATH).
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
+USAGE="usage: relay.sh [--no-task] [--owner] <session> <text>"
+# #12897: the flags come first and are never read as the session name.
+flags=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-task|--owner) flags+=("$1"); shift ;;
+    --*) echo "$USAGE" >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
 s="${1:-}"
 text="${2:-}"
 if [ -z "$s" ] || [ -z "$text" ]; then
-  echo "usage: relay.sh <session> <text>" >&2
+  echo "$USAGE" >&2
   exit 2
 fi
 # #9997: refuse CR, ESC and every other C0 control byte except LF and TAB
@@ -51,6 +68,23 @@ case $? in
   0) ;;
   3) echo "$s ${prov}"; exit 3 ;;
   *) echo "$s PROVENANCE input=error; nothing typed"; exit 1 ;;
+esac
+# #12897: the task reference, before the box is touched. The check's own
+# stderr (a WARN line, a removed setting) reaches the caller as it is.
+python3 "$HERE/task_tag.py" relay-check --kind task-assign --session "$s" \
+  ${flags[@]+"${flags[@]}"} "$text" >/dev/null
+case $? in
+  0) ;;
+  3) echo "$s NO-TASK: the text names no Task: <id> ledger task; nothing typed"; exit 1 ;;
+  *)
+    # #12897: the mode read's own stderr (a config fault, a removed setting)
+    # reaches the caller; the WARN line names the mode in force, never the file.
+    tmode="$(python3 "$HERE/task_tag.py" mode)" || tmode=""
+    if [ "$tmode" != warn ]; then
+      echo "$s TASK-CHECK input=error; nothing typed"
+      exit 1
+    fi
+    echo "WARN: $s task check input=error; sending (the mode in force is warn)" >&2 ;;
 esac
 
 # Prints "<state>|<box text>" from input-state.py's "<pane> <state> | <text>".

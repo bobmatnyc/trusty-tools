@@ -995,6 +995,9 @@ pub(crate) fn reclaim_scoped_with_cancel(
 #[path = "worktree_reclaim_entry.rs"]
 mod entry;
 pub(crate) use entry::reclaim_merged_pr_worktrees;
+// #12224: the reclaim's cwd gate, for the test that proves its tmux read.
+#[cfg(test)]
+pub(crate) use entry::RECLAIM_CWD_HOLDER;
 
 #[cfg(test)]
 #[path = "worktree_reclaim_sweep_tests.rs"]

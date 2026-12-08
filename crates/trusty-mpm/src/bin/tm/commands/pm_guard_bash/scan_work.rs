@@ -15,7 +15,8 @@
 //! `heredoc_bodies_answer_span_queries_in_log_work_9720`,
 //! `heredoc_bodies_check_arithmetic_shifts_in_linear_work_9720`,
 //! `credential_print_tests::wide_bracket_runs_scan_in_linear_work`,
-//! `credential_print_tests::arithmetic_reading_stays_linear_8771`.
+//! `credential_print_tests::arithmetic_reading_stays_linear_8771`,
+//! `write_targets_judge_each_heredoc_substitution_once_12431`.
 
 /// The scan loops #9720 found quadratic, and the credential-print readers
 /// handed a slice of a stage (#8771, #9715).
@@ -36,6 +37,9 @@ pub(crate) enum Site {
     /// #9715: bytes a credential-print taint reader walks (`reads_tainted`,
     /// each `expands_at` level), so a per-opener rescan shows as a count.
     TaintRead,
+    /// #12431: texts the write-target walk judges (`targets_at` entries), so
+    /// a body judged once per route per level shows as a count.
+    JudgedBody,
 }
 
 /// Count `units` of work at `site`; a no-op outside tests.
@@ -64,6 +68,6 @@ mod counters {
 
     thread_local! {
         /// One counter per [`super::Site`].
-        pub(super) static UNITS: [Cell<u64>; 7] = const { [const { Cell::new(0) }; 7] };
+        pub(super) static UNITS: [Cell<u64>; 8] = const { [const { Cell::new(0) }; 8] };
     }
 }

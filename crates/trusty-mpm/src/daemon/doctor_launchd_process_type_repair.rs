@@ -111,7 +111,8 @@ fn describe(label: &str, path: &Path) -> String {
 }
 
 /// Byte offsets of `needle` in `xml` that lie outside `<!-- … -->` comments.
-fn outside_comments(xml: &str, needle: &str) -> Vec<usize> {
+// #12267: shared with the `launchd_addr_flag` row, which finds its key the same way.
+pub(crate) fn outside_comments(xml: &str, needle: &str) -> Vec<usize> {
     let mut comments = Vec::new();
     let mut from = 0;
     while let Some(open) = xml[from..].find("<!--").map(|i| from + i) {

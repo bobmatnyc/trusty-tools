@@ -11,6 +11,9 @@ use super::{ReapOutcome, is_harness_agent_worktree, reap_worktree};
 use crate::core::hook::HookEvent;
 use crate::session_manager::decommission::WorktreeRemoval;
 use crate::session_manager::worktree_git_fixture::GitWorktreeFixture;
+use crate::session_manager::worktree_open_pr_gate::tests::{
+    OPEN_PR, lookup_fails, no_open_pr, open_pr,
+};
 use crate::session_manager::worktree_ownership::write_agent_sentinel;
 
 /// The agent every fixture worktree below is attributed to.
@@ -89,7 +92,7 @@ fn reap_removes_a_clean_pushed_worktree() {
     std::fs::write(wt.join("work.txt"), "done\n").expect("write work");
     GitWorktreeFixture::commit_all_and_push(&wt, "agent work");
 
-    let outcome = reap_worktree(&wt, AGENT, &[]);
+    let outcome = reap_worktree(&wt, AGENT, &[], no_open_pr);
 
     assert_eq!(outcome, ReapOutcome::Removed, "clean+pushed must be reaped");
     assert!(!wt.exists(), "the directory must be gone: {}", wt.display());
@@ -135,7 +138,7 @@ fn reap_refuses_a_dirty_worktree() {
     let wt = harness_worktree(&fx, "agent-dirty");
     std::fs::write(wt.join("README.md"), "edited, never committed\n").expect("write edit");
 
-    let outcome = reap_worktree(&wt, AGENT, &[]);
+    let outcome = reap_worktree(&wt, AGENT, &[], no_open_pr);
 
     let reason = outcome.refusal().expect("a dirty worktree must be refused");
     assert!(reason.contains("unsaved work"), "{reason}");
@@ -149,7 +152,7 @@ fn reap_refuses_an_unpushed_commit() {
     let wt = harness_worktree(&fx, "agent-unpushed");
     GitWorktreeFixture::commit_unpushed(&wt);
 
-    let outcome = reap_worktree(&wt, AGENT, &[]);
+    let outcome = reap_worktree(&wt, AGENT, &[], no_open_pr);
 
     let reason = outcome
         .refusal()
@@ -171,7 +174,7 @@ fn reap_refuses_a_path_a_live_session_holds() {
     std::fs::write(wt.join("work.txt"), "done\n").expect("write work");
     GitWorktreeFixture::commit_all_and_push(&wt, "agent work");
 
-    let outcome = reap_worktree(&wt, AGENT, std::slice::from_ref(&wt));
+    let outcome = reap_worktree(&wt, AGENT, std::slice::from_ref(&wt), no_open_pr);
 
     let reason = outcome.refusal().expect("an in-use path must be refused");
     assert!(reason.contains("still in use"), "{reason}");
@@ -191,7 +194,7 @@ fn reap_refuses_a_worktree_outside_the_harness_base() {
     std::fs::write(wt.join("work.txt"), "done\n").expect("write work");
     GitWorktreeFixture::commit_all_and_push(&wt, "agent work");
 
-    let outcome = reap_worktree(&wt, AGENT, &[]);
+    let outcome = reap_worktree(&wt, AGENT, &[], no_open_pr);
 
     let reason = outcome
         .refusal()
@@ -206,7 +209,10 @@ fn reap_reports_already_gone_when_the_harness_reclaimed_it() {
     let fx = GitWorktreeFixture::new();
     let wt = fx.repo.join(".claude").join("worktrees").join("never-made");
 
-    assert_eq!(reap_worktree(&wt, AGENT, &[]), ReapOutcome::AlreadyGone);
+    assert_eq!(
+        reap_worktree(&wt, AGENT, &[], no_open_pr),
+        ReapOutcome::AlreadyGone
+    );
 }
 
 /// A directory git does not claim is never removed, and there is no
@@ -219,7 +225,7 @@ fn reap_refuses_a_directory_no_git_registry_claims() {
     // Attributed, so the refusal under test is git's and not the sentinel gate's.
     attribute(&wt, AGENT);
 
-    let outcome = reap_worktree(&wt, AGENT, &[]);
+    let outcome = reap_worktree(&wt, AGENT, &[], no_open_pr);
 
     let reason = outcome
         .refusal()
@@ -243,7 +249,7 @@ fn reap_refuses_a_path_whose_sentinel_names_another_agent() {
     std::fs::write(wt.join("work.txt"), "done\n").expect("write work");
     GitWorktreeFixture::commit_all_and_push(&wt, "agent work");
 
-    let outcome = reap_worktree(&wt, "a-the-impostor", &[]);
+    let outcome = reap_worktree(&wt, "a-the-impostor", &[], no_open_pr);
 
     let reason = outcome
         .refusal()
@@ -265,7 +271,7 @@ fn reap_refuses_a_path_with_no_sentinel() {
     std::fs::write(wt.join("work.txt"), "done\n").expect("write work");
     GitWorktreeFixture::commit_all_and_push(&wt, "agent work");
 
-    let outcome = reap_worktree(&wt, AGENT, &[]);
+    let outcome = reap_worktree(&wt, AGENT, &[], no_open_pr);
 
     let reason = outcome
         .refusal()
@@ -307,6 +313,26 @@ fn hermetic() -> (
         dir,
         crate::core::session::SessionId(uuid::Uuid::new_v4()),
     )
+}
+
+/// Install `probe` as `state`'s pull-request lookup (#12339).
+///
+/// Why: a fixture's `origin` is a local bare repository, so the real lookup
+/// fails and the open-PR gate keeps every tree. A test that expects a removal
+/// installs [`no_open_pr`] to reach the gate it names.
+async fn install_pr_probe(
+    state: &std::sync::Arc<crate::daemon::state::DaemonState>,
+    probe: crate::session_manager::worktree_open_pr_gate::PrStateProbe,
+) {
+    assert!(
+        state.session_manager().await.install_pr_state_probe(probe),
+        "the probe is installed once per state"
+    );
+}
+
+/// [`install_pr_probe`] with [`no_open_pr`].
+async fn without_open_prs(state: &std::sync::Arc<crate::daemon::state::DaemonState>) {
+    install_pr_probe(state, no_open_pr).await;
 }
 
 /// The three answers the merged-PR reclaim gate keys on (#5661).
@@ -380,6 +406,7 @@ async fn delegation_state_reports_live_ended_and_unknown() {
 #[tokio::test]
 async fn subagent_stop_does_not_reap_a_resumable_worktree() {
     let (state, _dir, session) = hermetic();
+    without_open_prs(&state).await;
     let fx = GitWorktreeFixture::new();
     let wt = harness_worktree_under(&fx, "agent-resumable", "a5800", session);
     std::fs::write(wt.join("work.txt"), "finished and pushed\n").expect("write work");
@@ -470,7 +497,7 @@ fn reap_refuses_a_worktree_a_live_process_is_standing_in() {
         .spawn()
         .expect("spawn a process inside the worktree");
     let pid = child.id();
-    let outcome = reap_worktree(&wt, AGENT, &[]);
+    let outcome = reap_worktree(&wt, AGENT, &[], no_open_pr);
     let _ = child.kill();
     let _ = child.wait();
 
@@ -576,6 +603,7 @@ fn deliver(
 #[tokio::test]
 async fn session_end_reaps_a_worktree_whose_agent_never_stopped() {
     let (state, _dir, session) = hermetic();
+    without_open_prs(&state).await;
     let fx = GitWorktreeFixture::new();
     let wt = harness_worktree_under(&fx, "agent-abandoned", "a801", session);
     std::fs::write(wt.join("work.txt"), "done\n").expect("write work");
@@ -601,6 +629,7 @@ async fn session_end_reaps_a_worktree_whose_agent_never_stopped() {
 #[tokio::test]
 async fn session_end_reaps_every_agent_of_the_ending_session() {
     let (state, _dir, session) = hermetic();
+    without_open_prs(&state).await;
     let fx = GitWorktreeFixture::new();
     let mut trees = Vec::new();
     for (name, agent) in [("agent-one", "a901"), ("agent-two", "a902")] {
@@ -683,6 +712,7 @@ async fn session_end_keeps_a_worktree_that_holds_unsaved_work() {
 #[tokio::test]
 async fn session_end_spares_another_sessions_agent() {
     let (state, _dir, session) = hermetic();
+    without_open_prs(&state).await;
     let other = crate::core::session::SessionId(uuid::Uuid::new_v4());
     let fx = GitWorktreeFixture::new();
     let peer = harness_worktree_under(&fx, "agent-peer", "a804", other);
@@ -789,6 +819,7 @@ async fn session_end_reaps_a_finished_agents_released_worktree() {
     use crate::core::agent::{Delegation, DelegationStatus, ModelTier};
 
     let (state, _dir, session) = hermetic();
+    without_open_prs(&state).await;
     let fx = GitWorktreeFixture::new();
     let wt = harness_worktree_under(&fx, "agent-released", "a5801", session);
     std::fs::write(wt.join("work.txt"), "done\n").expect("write work");
@@ -838,6 +869,7 @@ async fn session_end_reaps_a_finished_agents_released_worktree() {
 #[tokio::test]
 async fn session_end_keeps_a_worktree_whose_agent_names_two_directories() {
     let (state, _dir, session) = hermetic();
+    without_open_prs(&state).await;
     let fx = GitWorktreeFixture::new();
     let mut ambiguous = Vec::new();
     for name in ["agent-moved-from", "agent-moved-to"] {
@@ -1034,7 +1066,7 @@ fn reap_keeps_gitignored_run_output_in_a_zero_commit_tree() {
     std::fs::write(wt.join("results/run-1.json"), "{}").expect("write");
     std::fs::write(wt.join("results/run-2.json"), "{}").expect("write");
 
-    let outcome = reap_worktree(&wt, AGENT, &[]);
+    let outcome = reap_worktree(&wt, AGENT, &[], no_open_pr);
 
     let reason = outcome.refusal().expect("gitignored results must be kept");
     assert!(reason.contains(&wt.display().to_string()), "{reason}");
@@ -1053,7 +1085,7 @@ fn reap_keeps_untracked_run_output_in_a_zero_commit_tree() {
     let wt = harness_worktree(&fx, "agent-untracked-output");
     std::fs::write(wt.join("run-output.json"), "{}\n").expect("write");
 
-    let outcome = reap_worktree(&wt, AGENT, &[]);
+    let outcome = reap_worktree(&wt, AGENT, &[], no_open_pr);
 
     let reason = outcome.refusal().expect("untracked output must be kept");
     assert!(reason.contains(&wt.display().to_string()), "{reason}");
@@ -1072,8 +1104,14 @@ fn reap_removes_a_zero_commit_tree_holding_only_build_output() {
     std::fs::create_dir_all(built.join("target/debug")).expect("mkdir");
     std::fs::write(built.join("target/debug/app"), "elf").expect("write");
 
-    assert_eq!(reap_worktree(&clean, AGENT, &[]), ReapOutcome::Removed);
-    assert_eq!(reap_worktree(&built, AGENT, &[]), ReapOutcome::Removed);
+    assert_eq!(
+        reap_worktree(&clean, AGENT, &[], no_open_pr),
+        ReapOutcome::Removed
+    );
+    assert_eq!(
+        reap_worktree(&built, AGENT, &[], no_open_pr),
+        ReapOutcome::Removed
+    );
     assert!(
         !clean.exists() && !built.exists(),
         "both trees must be gone"
@@ -1108,4 +1146,101 @@ async fn session_end_keeps_gitignored_run_output() {
         })
     );
     assert!(wt.join("results/run.json").exists(), "the results survive");
+}
+
+// ── #12339: the open-PR gate ─────────────────────────────────────────────────
+
+/// A harness worktree holding committed, pushed work — the shape gates 1-6
+/// all pass, so only the open-PR gate can keep it.
+fn clean_pushed(fx: &GitWorktreeFixture, name: &str) -> PathBuf {
+    let wt = harness_worktree(fx, name);
+    std::fs::write(wt.join("work.txt"), "done\n").expect("write work");
+    GitWorktreeFixture::commit_all_and_push(&wt, "agent work");
+    wt
+}
+
+/// 🔴 #12339 REGRESSION: a clean, pushed worktree whose branch has an open PR
+/// is kept, and the outcome names the PR. Fails before the fix: the reap had
+/// no open-PR check, so this tree was removed (`ReapOutcome::Removed`).
+#[test]
+fn reap_keeps_a_worktree_whose_branch_has_an_open_pr_12339() {
+    let fx = GitWorktreeFixture::new();
+    let wt = clean_pushed(&fx, "agent-open-pr-12339");
+
+    let outcome = reap_worktree(&wt, AGENT, &[], open_pr);
+
+    let ReapOutcome::KeptOpenPr(skip) = &outcome else {
+        panic!("an open-PR tree must be kept by the open-PR gate; got {outcome:?}");
+    };
+    assert_eq!(skip.pr, Some(OPEN_PR), "{skip:?}");
+    assert!(wt.exists(), "the directory must survive: {}", wt.display());
+}
+
+/// 🔴 #12339 fail-closed: a PR lookup that fails (offline, API error) keeps
+/// the tree. Fails before the fix: the tree was removed.
+#[test]
+fn reap_keeps_a_worktree_when_the_pr_lookup_fails_12339() {
+    let fx = GitWorktreeFixture::new();
+    let wt = clean_pushed(&fx, "agent-lookup-fails-12339");
+
+    let outcome = reap_worktree(&wt, AGENT, &[], lookup_fails);
+
+    let ReapOutcome::KeptOpenPr(skip) = &outcome else {
+        panic!("an unreadable PR state must keep the tree; got {outcome:?}");
+    };
+    assert_eq!(skip.pr, None, "{skip:?}");
+    assert!(skip.reason.contains("could not be read"), "{}", skip.reason);
+    assert!(wt.exists(), "the directory must survive: {}", wt.display());
+}
+
+/// 🔴 #12339 Q1: a detached HEAD names no branch to look up, so the tree is
+/// kept. Fails before the fix: the clean detached tree was removed.
+#[test]
+fn reap_keeps_a_detached_head_worktree_12339() {
+    let fx = GitWorktreeFixture::new();
+    let wt = clean_pushed(&fx, "agent-detached-12339");
+    crate::session_manager::worktree_safety::git_stdout(&wt, &["switch", "--detach", "--quiet"])
+        .expect("detach HEAD");
+
+    let outcome = reap_worktree(&wt, AGENT, &[], no_open_pr);
+
+    let ReapOutcome::KeptOpenPr(skip) = &outcome else {
+        panic!("a detached HEAD must be kept; got {outcome:?}");
+    };
+    assert!(skip.reason.contains("detached"), "{}", skip.reason);
+    assert!(wt.exists(), "the directory must survive: {}", wt.display());
+}
+
+/// 🔴 #12339 REGRESSION, through the `SessionEnd` trigger: the sweep counts an
+/// open-PR tree as kept and leaves it on disk. Fails before the fix: the
+/// summary reported `removed: 1` and the tree was gone, as in the 2026-11-30
+/// log that removed three open-PR worktrees within 6 s.
+#[tokio::test]
+async fn session_end_keeps_a_worktree_whose_branch_has_an_open_pr_12339() {
+    let (state, _dir, session) = hermetic();
+    install_pr_probe(&state, open_pr).await;
+    let fx = GitWorktreeFixture::new();
+    let wt = harness_worktree_under(&fx, "agent-open-pr-at-exit", "a12339", session);
+    std::fs::write(wt.join("work.txt"), "done\n").expect("write work");
+    GitWorktreeFixture::commit_all_and_push(&wt, "agent work");
+
+    let swept = settle(super::spawn_on_session_end(
+        &state,
+        session,
+        HookEvent::SessionEnd,
+        &serde_json::json!({ "cwd": fx.repo.to_string_lossy() }),
+    ))
+    .await;
+
+    assert_eq!(
+        swept,
+        Some(super::SweepSummary {
+            removed: 0,
+            already_gone: 0,
+            kept: 1,
+            partially_removed: 0,
+        }),
+        "an open-PR tree is kept and counted as kept"
+    );
+    assert!(wt.exists(), "an open-PR tree must survive its session");
 }

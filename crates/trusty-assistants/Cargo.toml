@@ -41,7 +41,7 @@ trusty-mcp = { workspace = true, features = ["config"] }  # JSON-RPC / MCP primi
 # #10662: `memory::embed` imports `embedder::retry_transient_init`, first in
 # trusty-common 0.67.5. The workspace entry admits `^0.67`, so this crate states
 # its own floor, as trusty-memory does. The dev-dependency below matches it.
-trusty-common = { path = "../trusty-common", version = "0.70", features = ["credentials", "stdio-mcp-client", "config-cli", "uds", "memory-rpc", "redb-open", "log-drain"] }  # `redb-open` (#5063): named explicitly, because `memory::redb_recovery` uses it directly. `log-drain` (#6537): the `[log_drain]` config section `crate::log_drain` resolves. `config-cli` (#2405): the shared `config` credential verbs.
+trusty-common = { path = "../trusty-common", version = "0.71.0", features = ["credentials", "stdio-mcp-client", "config-cli", "uds", "memory-rpc", "redb-open", "log-drain", "presence-local"] }  # `redb-open` (#5063): named explicitly, because `memory::redb_recovery` uses it directly. `log-drain` (#6537): the `[log_drain]` config section `crate::log_drain` resolves. `config-cli` (#2405): the shared `config` credential verbs. `presence-local` (#13004): the Touch ID / password check `ta approve --yes` runs; it adds no crate on Linux.
 # Why (issue #226): trusty-agents only links `trusty_memory::MemoryMcpService` for
 #      in-process `rpc.discover` merging; it does not need the axum HTTP/SSE
 #      surface. Setting
@@ -60,7 +60,7 @@ trusty-search = { path = "../trusty-search", version = "1" }
 # `install_plugins` exists to keep out of this Cargo.toml (see the
 # `trusty-agents-common` comment below) — trusty-gworkspace is a plain
 # connector library, no cargo-cycle concern.
-trusty-channels = { path = "../trusty-channels", version = "0.3.0" }
+trusty-channels = { path = "../trusty-channels", version = "0.4.0" }
 trusty-gworkspace = { path = "../trusty-gworkspace", version = "0.3.1" }
 # trusty-okf: the OKF format, profile, bundle and build layer (source registry,
 # per-item ledger, ingest engine). #10746 S11: it replaces trusty-kb, which is
@@ -72,6 +72,8 @@ trusty-gworkspace = { path = "../trusty-gworkspace", version = "0.3.1" }
 # (SPEC-OKF-01 §2.7.2, §4.9.1), and its in-tree journal is gone. No
 # extraction worker is spawned from here.
 trusty-okf = { path = "../trusty-okf", version = "0.1.0", features = ["search-feed"] }
+# #12453: the default `web_search` provider on the ask path; needs no key.
+trusty-websearch = { path = "../trusty-websearch", version = "0.0.1" }
 tokio = { version = "1", features = ["full"] }
 async-openai = "0.30"
 serde = { version = "1", features = ["derive"] }
@@ -96,6 +98,8 @@ fs4 = "1.0"
 regex = "1"
 dirs = "5"
 sha2 = "0.10"
+# #13004: HMAC-SHA256 seal of the approval proof; the workspace pin trusty-mpm uses.
+hmac = { workspace = true }
 tempfile = "3"
 serde_yaml = { workspace = true }
 toml_edit = "0.22"
@@ -106,6 +110,10 @@ mime_guess = "2"
 rustls = { workspace = true }
 flate2 = "1"
 libc = "0.2"
+# #12453 I6: `ta tui`, the terminal chat. Workspace pins already used by
+# trusty-code-tui; crossterm is reached through `ratatui::crossterm`.
+ratatui = { workspace = true }
+unicode-width = { workspace = true }
 
 # Stable plugin surface shared with external agent crates. Defined in its own
 # crate (rather than in trusty-agents/lib.rs) to break the trusty-agents ↔ agent-plugin
@@ -121,6 +129,14 @@ libc = "0.2"
 #      reachable declaratively via a Python skill. This `install_plugins` mechanism remains available for any
 #      future private launcher.
 trusty-agents-common = { path = "../trusty-agents-common", version = "0.11" }
+
+# #13004: the approval key lives in the login Keychain item
+# `trusty-assistants.architect-proxy`. macOS only; trusty-common's
+# `KeyringStore` is fixed to the `trusty-tools` service, so the crate is
+# reached directly, pinned apple-native only as trusty-mpm's grant key pins it
+# (the workspace entry's `sync-secret-service` pulls libdbus-sys).
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
 
 # [patch.crates-io] moved to workspace root Cargo.toml (Cargo requires
 # [patch] tables to live in the workspace root; see #460 for context).
@@ -165,7 +181,10 @@ tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 # #11650: `inference-client` for the ask tests' scripted adapter
 # (`ProviderCapabilities`). trusty-code already enables it in this graph, so no
 # new code compiles.
-trusty-common = { path = "../trusty-common", version = "0.70", features = ["credential-test-sandbox", "knowledge-document", "inference-client"] }
+trusty-common = { path = "../trusty-common", version = "0.71.0", features = ["credential-test-sandbox", "knowledge-document", "inference-client"] }
+# #12453: the ask Slack tests run slack-mcp's real handlers against a loopback
+# stub. Dev-only: the unrouted sender must never reach a normal build.
+trusty-channels = { path = "../trusty-channels", version = "0.4.0", features = ["unrouted-slack-mcp"] }
 
 [lints.clippy]
 doc_lazy_continuation = "allow"

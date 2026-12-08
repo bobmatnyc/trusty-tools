@@ -26,9 +26,17 @@ const lifetime = (async () => {
   const carried = typeof handoff?.incarnation === "string" && handoff.incarnation &&
     Number.isFinite(handoff.at) && Date.now() - handoff.at >= 0 && Date.now() - handoff.at < HANDOFF_MS;
   const fresh = carried ? handoff.incarnation : crypto.randomUUID();
-  await chrome.storage.session.set({incarnation:fresh});
+  // #12639: the grant table rides the same handoff; the broker's acknowledgement then prunes it to `live`.
+  await chrome.storage.session.set({incarnation:fresh, ...(carried ? {grants:handedGrants(handoff.grants)} : {})});
   return fresh;
 })();
+// #12639: the rows a self-reload handed over, well-formed ones only ({scope, tab} under a `g-` id).
+function handedGrants(table) {
+  const rows = Object.entries(table && typeof table === "object" ? table : {});
+  return Object.fromEntries(rows.filter(([grant, row]) => /^g-[0-9a-f]{1,64}$/.test(grant) &&
+    (row?.scope === "profile" ? row.tab === null : row?.scope === "tab" && Number.isInteger(row.tab)))
+    .map(([grant, row]) => [grant, {scope:row.scope, tab:row.tab}]));
+}
 const report = status => chrome.storage.session.set({status});
 async function identity() {
   const {email} = await chrome.identity.getProfileUserInfo({accountStatus:"ANY"});
@@ -65,17 +73,31 @@ function loadedAssets() {
   const name = chrome.runtime.getManifest?.()?.version_name;
   return typeof name === "string" && name.includes("+") ? name.split("+").pop() : null;
 }
+// #12982: the stamp the broker sent in this link's acknowledgement or refusal, for the popup's `status`. A new
+//   hello, the broker closing the port, reconnect() and the worker's own drop() clear it, except that a refusal's
+//   stamp stays until the next hello; a malformed one is null.
+// Test: tests/js/assets_status.test.mjs `status carries the stamp of the acknowledgement and none after the port closes`,
+//   `a link the worker drops itself keeps no stamp`, `a new handshake drops the earlier stamp before its own
+//   acknowledgement`, `a refused handshake's stamp is kept until the next hello`.
+let expectedAssets = null;
+const keepAssets = stamp => { expectedAssets = typeof stamp === "string" && /^[0-9a-f]{16}$/.test(stamp) ? stamp : null; };
 // Why: Chrome keeps running the code it loaded, so republished assets need a reload (#11363).
 // What: when the broker reports another stamp, reloads the extension at most once per stamp. The guard is
-//   in storage.local, because the reload clears storage.session; the incarnation handoff is written last.
+//   in storage.local, because the reload clears storage.session; the incarnation handoff, with the grant
+//   table (#12639), is written last.
 // Test: tests/test_worker.mjs `a stale asset stamp in the acknowledgement reloads the extension once`,
-//   `a self-reload keeps the browser incarnation and a browser restart does not`.
+//   `a self-reload keeps the browser incarnation and a browser restart does not`; tests/js/grants.test.mjs
+//   `a self-reload keeps the grant, so existing and new tabs keep their access`,
+//   `a stale reload handoff restores no grant row`.
 async function checkAssets(stamp) {
   if (typeof stamp !== "string" || !stamp || stamp === loadedAssets()) return;
   const {reloaded_for:done} = await chrome.storage.local.get("reloaded_for");
   if (done === stamp) return;
   await chrome.storage.local.set({reloaded_for:stamp});
-  await chrome.storage.local.set({reload_incarnation:{incarnation:await lifetime, at:Date.now()}});
+  // #12639: the reload clears storage.session, so the grant table is handed over too; without its row the
+  //   next page op answered UnknownGrant, the broker ended the grant and the host reach left every tab.
+  const {grants = {}} = await chrome.storage.session.get("grants");
+  await chrome.storage.local.set({reload_incarnation:{incarnation:await lifetime, at:Date.now(), grants}});
   chrome.runtime.reload();
 }
 function schedule() {
@@ -110,10 +132,12 @@ async function connect() {
     }, 5000);
     // Grants recorded after this hello survive the acknowledgement's prune.
     const fresh = codes.watchMints();
-    const lost = () => { settleReady(false); codes.unwatch(fresh); void codes.offline.lost(); };
+    const lost = () => { settleReady(false); codes.unwatch(fresh); };
     function drop() {
       if (connection !== port) return;
       connection = null;
+      // #12982: Chrome fires no onDisconnect for a port the worker closes; only a refusal keeps its stamp.
+      if (phase !== "refused") keepAssets(null);
       void TrustyControlIndicator.clearAll();
       void TrustyEmulation.resetAll(); // #11371: no emulation outlives the broker link.
       lost();
@@ -125,6 +149,7 @@ async function connect() {
       void chrome.runtime.lastError;
       if (connection === port) {
         connection = null;
+        keepAssets(null); // #12982: a closed link expects nothing.
         void TrustyControlIndicator.clearAll();
         void TrustyEmulation.resetAll(); // #11371: no emulation outlives the broker link.
         lost();
@@ -141,6 +166,8 @@ async function connect() {
         // #11529: a refusal carries the published asset stamp; a worker that never gets an
         // acknowledgement still reloads when it runs other assets.
         if (msg?.ok === false && phase !== "active") {
+          keepAssets(msg.assets); // #12982
+          phase = "refused"; // #12982: drop() keeps this refusal's stamp until the next hello.
           await checkAssets(msg.assets);
           throw new Error("Pairing refused");
         }
@@ -166,6 +193,7 @@ async function connect() {
           await codes.acknowledged(msg.live, fresh);
           await report("Connected as " + enrollment.profile);
           settleReady(true);
+          keepAssets(msg.assets); // #12982
           await checkAssets(msg.assets);
           return;
         }
@@ -180,6 +208,7 @@ async function connect() {
         if (valid()) { void report(error.message); drop(); }
       }
     });
+    keepAssets(null); // #12982: a new handshake starts with no expected stamp.
     port.postMessage(hello);
   } catch (error) {
     void report(error.message);
@@ -193,9 +222,9 @@ async function connect() {
 function reconnect() {
   epoch++;
   settleReady(false);
+  keepAssets(null); // #12982: the dropped link's stamp goes with it.
   void TrustyControlIndicator.clearAll();
   void TrustyEmulation.resetAll(); // #11371: no emulation outlives the broker link.
-  void codes.offline.lost();
   const port = connection;
   connection = null;
   port?.disconnect();
@@ -253,23 +282,22 @@ chrome.runtime.onMessage.addListener((msg,sender,reply) => {
   if (sender.id !== chrome.runtime.id || sender.url !== origin + "/setup.html" || !codeTypes.includes(msg?.type)) return;
   // Owner ruling Dqw 2026-11-16: the broker's reason code reaches the popup.
   const reason = error => /^[a-z_]{1,40}$/.test(error.response?.reason ?? "") ? {reason:error.response.reason} : {};
-  storageReady.then(() => codes.setup(msg)).then(reply,error => reply({ok:false,error:error.message,...reason(error)}));
+  // #12982: `status` also carries the stamp the broker expects (null when unknown).
+  const answer = result => msg.type === "status" ? {...result, expected_assets:expectedAssets} : result;
+  storageReady.then(() => codes.setup(msg)).then(result => reply(answer(result)),
+    error => reply({ok:false,error:error.message,...reason(error)}));
   return true;
 });
-// #11239: a profile that used the removed site enrollment holds registered scripts naming content.js.
-void (async () => {
-  try {
-    const ids = (await chrome.scripting.getRegisteredContentScripts()).map(s => s.id).filter(i => i.startsWith("site-"));
-    if (ids.length) await chrome.scripting.unregisterContentScripts({ids});
-  } catch { /* Nothing registered, or no scripting API. */ }
-})();
+// #12437: each start retires what the removed per-site features left (per-site host permissions, the
+//   `site-*` scripts of #11239, the workflow `pending` record); it never throws and nothing waits for it.
+void storageReady.catch(() => {}).then(() => codes.retireSiteAccess());
 chrome.identity.onSignInChanged.addListener(reconnect);
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === "reconnect") { void connect(); void codes.tick().catch(() => {}); }
+  // #11570: the alarm only reconnects; no quiet period ends a grant while the browser is open.
+  if (alarm.name === "reconnect") void connect();
 });
 chrome.alarms.create("reconnect", {periodInMinutes:1});
-// A (re)started worker is offline until the broker acknowledges it; the acknowledgement prunes the table.
-void codes.offline.lost();
+// A (re)started worker's table waits for the broker's acknowledgement, which prunes it.
 void connect();

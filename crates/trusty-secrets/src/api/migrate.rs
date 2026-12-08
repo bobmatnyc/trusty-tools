@@ -57,4 +57,13 @@ pub struct MigrateResponse {
     /// Rollback's source: `blob`, or `backup` when the blob was corrupt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Migrate: the Keychain items now trusting the server binary's
+    /// designated requirement: the vault blob, plus the new backup on a
+    /// fresh migrate. An existing backup is never re-pinned (#12479).
+    #[serde(default)]
+    pub repinned: usize,
+    /// Migrate: why no item was re-pinned, when the server binary is ad-hoc
+    /// (#12479).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repin_skipped: Option<String>,
 }

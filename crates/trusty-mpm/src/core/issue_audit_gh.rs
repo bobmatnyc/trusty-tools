@@ -29,10 +29,12 @@
 //! exercised by running the verb against this repository.
 
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::Context as _;
-use trusty_common::gh::GhCommand;
+use trusty_common::gh::{GH_MISSING_HINT, GhCommand};
 
+use crate::core::bounded_proc::{BoundedError, run_bounded};
 use crate::core::gh_identity::GhEnv;
 use crate::core::issue_audit::{AUDIT_JSON_FIELDS, IssueFacts, created_on_or_after};
 
@@ -165,8 +167,56 @@ pub fn list_open_issues(
 ) -> anyhow::Result<Vec<IssueFacts>> {
     let text =
         run(&list_argv(window), repo_dir, gh_env).context("could not list open issues from gh")?;
+    parse_window(window, &text)
+}
+
+/// [`list_open_issues`], with `gh` killed once it outlives `budget` (#12445).
+///
+/// Why: the `tm doctor` row runs this on the blocking pool under an 8 s row
+/// bound, and dropping the row's future does not stop the thread. An unbounded
+/// `gh` held that thread and its child until `gh` returned.
+/// What: runs the same `gh issue list` through
+/// [`crate::core::bounded_proc::run_bounded`], which kills the child's whole
+/// process group at `budget`. A timeout, a spawn failure and a non-zero exit
+/// are each an `Err` naming the cause — never an empty window.
+/// Test: `a_hung_gh_is_killed_before_the_row_budget` in
+/// `daemon/doctor_issue_audit_tests.rs`.
+pub fn list_open_issues_within(
+    window: &AuditWindow,
+    repo_dir: Option<&Path>,
+    gh_env: &GhEnv,
+    budget: Duration,
+) -> anyhow::Result<Vec<IssueFacts>> {
+    let mut cmd = GhCommand::new(list_argv(window));
+    if let Some(dir) = repo_dir {
+        cmd = cmd.cwd(dir);
+    }
+    let out = match run_bounded(bind(cmd, gh_env).to_std_command(), budget) {
+        Ok(out) => out,
+        // #12445: a killed `gh` answered nothing; say so, never "no issues".
+        Err(BoundedError::TimedOut) => anyhow::bail!(
+            "`gh issue list` did not answer within {}s and was killed",
+            budget.as_secs_f32()
+        ),
+        Err(BoundedError::Spawn(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            anyhow::bail!("`gh` is not installed: {e}. {GH_MISSING_HINT}")
+        }
+        Err(e) => anyhow::bail!("`gh issue list` {e}"),
+    };
+    if !out.status.success() {
+        anyhow::bail!(
+            "`gh issue list` exited {}: {}",
+            out.status,
+            out.stderr.trim()
+        );
+    }
+    parse_window(window, out.stdout.trim())
+}
+
+/// Parse `gh issue list --json …` output and apply the window's date filter.
+fn parse_window(window: &AuditWindow, text: &str) -> anyhow::Result<Vec<IssueFacts>> {
     let mut facts: Vec<IssueFacts> =
-        serde_json::from_str(&text).context("could not parse `gh issue list --json …` output")?;
+        serde_json::from_str(text).context("could not parse `gh issue list --json …` output")?;
     if let AuditWindow::Since(date) = window {
         facts.retain(|f| created_on_or_after(f, date));
     }

@@ -5,6 +5,9 @@
 //! What: [`AskSettings`] (the raw table, every key optional) and
 //! [`AskLimits`] (resolved values). A blank `model` resolves to
 //! [`crate::agents::FALLBACK_MODEL`]; it is never sent as an empty string.
+//! A brief ([`AskKind::Brief`]) uses `brief_model` first, e.g.
+//! `brief_model = "bedrock/us.anthropic.claude-opus-5-5"` (#12453).
+//! A `lemonade/<id>` model needs `base_url`, checked here (#12453 M1.4).
 //! Test: `super::tests::config_tests` — the whole module.
 
 use std::path::Path;
@@ -12,6 +15,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::error::AskError;
+use super::lemonade::{check_base_url, is_lemonade};
 use crate::agents::FALLBACK_MODEL;
 
 /// Turn cap when `[ask] max_turns` is absent.
@@ -29,6 +33,38 @@ pub const DEFAULT_MAX_REPLAY_TURNS: usize = 20;
 /// `[ask] max_replay_chars` is absent (about 12k tokens at 4 chars a token).
 pub const DEFAULT_MAX_REPLAY_CHARS: usize = 48_000;
 
+/// What one ask is for; it picks the model (#12453).
+///
+/// Why: the owner runs briefs on a stronger model than everyday asks.
+/// What: `ask` (the default) uses `[ask] model`; `brief` uses
+/// `[ask] brief_model` when set. Lower-case on the wire and in logs.
+/// Test: `super::tests::config_tests::a_brief_uses_brief_model_and_falls_back_to_model`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AskKind {
+    /// An everyday question.
+    #[default]
+    Ask,
+    /// A brief.
+    Brief,
+}
+
+impl AskKind {
+    /// The lower-case name, as on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Brief => "brief",
+        }
+    }
+}
+
+impl std::fmt::Display for AskKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// The `[ask]` table as written; every key is optional.
 /// Test: `super::tests::config_tests::an_absent_table_resolves_to_the_defaults`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -36,6 +72,10 @@ pub struct AskSettings {
     /// Model slug; blank means the crate default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Model slug for a brief ([`AskKind::Brief`]); blank means `model`.
+    // See #12453
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_model: Option<String>,
     /// Most LLM round-trips one ask may take.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_turns: Option<u32>,
@@ -48,6 +88,10 @@ pub struct AskSettings {
     /// Most characters of replayed turns; 0 replays none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_replay_chars: Option<usize>,
+    /// API root of the Lemonade server a `lemonade/` model answers through.
+    // #12453 M1.4: per assistant; never read from a process-wide variable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
 }
 
 /// The resolved settings one ask runs with.
@@ -64,6 +108,9 @@ pub struct AskLimits {
     pub max_replay_turns: usize,
     /// Most characters of question plus answer text replayed into one ask.
     pub max_replay_chars: usize,
+    /// The validated `[ask] base_url`, without a trailing slash; `Some` only
+    /// when `model` is a `lemonade/` model (#12453 M1.4).
+    pub base_url: Option<String>,
 }
 
 impl AskSettings {
@@ -78,13 +125,33 @@ impl AskSettings {
     /// Test: `super::tests::config_tests::an_empty_model_resolves_to_the_default`,
     /// `super::tests::config_tests::zero_limits_are_typed_errors`.
     pub fn resolve(&self, config_path: &Path) -> Result<AskLimits, AskError> {
-        let model = self
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .unwrap_or(FALLBACK_MODEL)
-            .to_string();
+        self.resolve_for(config_path, AskKind::Ask)
+    }
+
+    /// [`Self::resolve`] for an ask of `kind`.
+    ///
+    /// What: a brief takes `brief_model`, then `model`, then
+    /// [`FALLBACK_MODEL`]; a plain ask never reads `brief_model`.
+    /// `base_url` is checked by [`super::lemonade::check_base_url`] against
+    /// both model keys, and carried only for a `lemonade/` model.
+    /// Test: `super::tests::config_tests::a_brief_uses_brief_model_and_falls_back_to_model`,
+    /// `super::tests::config_tests::a_plain_ask_ignores_brief_model`,
+    /// `super::tests::lemonade_tests::base_url_is_carried_only_for_a_lemonade_model`.
+    pub fn resolve_for(&self, config_path: &Path, kind: AskKind) -> Result<AskLimits, AskError> {
+        let set = |m: &Option<String>| {
+            m.as_deref()
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .map(str::to_string)
+        };
+        // See #12453: the brief model applies to briefs only.
+        let brief = match kind {
+            AskKind::Brief => set(&self.brief_model),
+            AskKind::Ask => None,
+        };
+        let model = brief
+            .or_else(|| set(&self.model))
+            .unwrap_or_else(|| FALLBACK_MODEL.to_string());
         let max_turns = self.max_turns.unwrap_or(DEFAULT_MAX_TURNS);
         let timeout_secs = self.timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS);
         let zero = |key| AskError::InvalidSetting {
@@ -98,12 +165,16 @@ impl AskSettings {
         if timeout_secs == 0 {
             return Err(zero("timeout_secs"));
         }
+        // #12453 M1.4: refused here, before any request is built.
+        let base_url = check_base_url(self, config_path)?;
+        let base_url = base_url.filter(|_| is_lemonade(&model));
         Ok(AskLimits {
             model,
             max_turns,
             timeout_secs,
             max_replay_turns: self.max_replay_turns.unwrap_or(DEFAULT_MAX_REPLAY_TURNS),
             max_replay_chars: self.max_replay_chars.unwrap_or(DEFAULT_MAX_REPLAY_CHARS),
+            base_url,
         })
     }
 }

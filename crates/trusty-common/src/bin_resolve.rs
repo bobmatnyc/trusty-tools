@@ -568,6 +568,72 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
     // #11587: `cargo install trusty-browser` places both; the install sign
     // step must sign both, and its table test reads this row.
     ("trusty-browser", &["trusty-browser", "trusty-browser-mcp"]),
+    // #12265: every `src/bin` target of trusty-architect, scheduler first (the
+    // installer's health-gate binary). Mirrors release.yml's BINARIES list.
+    ("trusty-architect", ARCHITECT_BINARIES),
+    // #12470: the archive carries the PDF/Office converter worker; release.yml
+    // builds both in workers/summarizer-convert.
+    (
+        "trusty-summarizer",
+        &["trusty-summarizer", "trusty-summarizer-convert"],
+    ),
+];
+
+/// The 37 binaries `cargo install trusty-architect` places (#12265).
+///
+/// Why: the installer's ownership guard and tarball allowlist must know every
+/// one, or a release install drops 23 of them and a cargo install collides.
+/// What: the scheduler, then the other `src/bin` targets in name order.
+/// Test: `installed_binaries_covers_multi_binary_crates`; the installer's
+/// `architect_binaries_match_src_bin_and_release_yml` pins it to the crate.
+// #12333: added cli-profile and dream-catchup (#12328) that #12270 missed.
+// #12288: added inbox, the W2h inbox notify port.
+// #12282, #12284: added commit-hooks (W2b) and build-pipeline (W2d).
+// #12286: added secondary-guard, the W2f secondary guard port.
+// #12287: added project-lifecycle, the W2g project lifecycle port.
+// #12289: added session, the W3a-1 session control port.
+// #12294: added il-jobs, the W3e-1 ctx-watch port.
+// #12292: added tasks, the W3d1 task-tracking script entry points.
+// #12291: added hooks, the W3c-3 per-turn hooks binary.
+// #12300: added mcp, the W4c MCP bridge (architect-mcp.py port).
+const ARCHITECT_BINARIES: &[&str] = &[
+    "trusty-architect-sched",
+    "trusty-architect-aliases",
+    "trusty-architect-brief-id",
+    "trusty-architect-build-pipeline", // #12284 W2d
+    "trusty-architect-cli-profile",
+    "trusty-architect-commit-hooks", // #12282 W2b
+    "trusty-architect-dashboard-db",
+    "trusty-architect-dashboard-jsonl",
+    "trusty-architect-dashboard-updates",
+    "trusty-architect-dream-catchup",
+    "trusty-architect-gh-session-track",
+    "trusty-architect-hooks", // #12291 W3c-3
+    "trusty-architect-ids36",
+    "trusty-architect-il",
+    "trusty-architect-il-agent",
+    "trusty-architect-il-jobs", // #12294 W3e-1
+    "trusty-architect-inbox",
+    "trusty-architect-instructions", // #12283 W2c
+    "trusty-architect-level-lint",
+    "trusty-architect-mcp",               // #12300 W4c
+    "trusty-architect-project-lifecycle", // #12287 W2g
+    "trusty-architect-rc",                // #12281 W2a
+    "trusty-architect-replay",
+    "trusty-architect-ruling-pack",
+    "trusty-architect-secondary-guard", // #12286 W2f
+    "trusty-architect-session",         // #12289 W3a-1
+    "trusty-architect-share-requests",  // #12279 W1b
+    "trusty-architect-spec-drift-check",
+    "trusty-architect-stale-tasks",
+    "trusty-architect-stalled-tasks",
+    "trusty-architect-state-archive",
+    "trusty-architect-statusline-tee",
+    "trusty-architect-task-wait-check",
+    "trusty-architect-tasks", // #12292 W3d1
+    "trusty-architect-usage",
+    "trusty-architect-usage-probe",
+    "trusty-architect-verify-claim",
 ];
 
 /// The binary names `cargo install <crate_name>` writes into the bin dir.
@@ -1126,6 +1192,11 @@ mod tests {
             ("trusty-search", "trusty-embedderd-py"),
             ("trusty-assistants", "ta"),
             ("trusty-assistants", "tagent"),
+            // #12265: the two the Architect cannot run without.
+            ("trusty-architect", "trusty-architect-sched"),
+            ("trusty-architect", "trusty-architect-il"),
+            // #12470: PDF and Office files need the converter worker.
+            ("trusty-summarizer", "trusty-summarizer-convert"),
         ] {
             assert!(
                 installed_binaries(krate).iter().any(|b| b == alias),

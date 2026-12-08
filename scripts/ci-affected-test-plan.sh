@@ -41,6 +41,14 @@
 #      count), greedy longest-first on a weight of the crate's `#[test]` /
 #      `#[tokio::test]` attribute count, so trusty-mpm (~8k tests) gets a leg
 #      to itself when everything is selected.
+#   6. WEIGHT_FLOORS lifts a crate whose runtime outruns its test count.
+#   7. FEATURE_PASSES (#10465): a crate whose CI runs a second, feature-gated
+#      `cargo test` gets that pass planned as its own pseudo-entry
+#      `<crate>:features`, weighed at a fixed share of the crate's weight, so
+#      the split places it on a light leg and it runs beside the default pass.
+#      It appears in `matrix` only — never in `crates` or `count`. ci.yml's leg
+#      steps read the token: they skip it when building the default `-p` list
+#      and run the feature pass when it is present.
 #
 # Output: `key=value` lines on stdout, also appended to $GITHUB_OUTPUT when set:
 #   count=<n>  crates=<space-separated>  reason=<one line>
@@ -63,6 +71,20 @@ UI_CRATES="trusty-code-gui"
 # Tested by ci.yml's `trusty-common-lanes` job, never by a leg.
 LANES_CRATE="trusty-common"
 TRUSTY_COMMON=false
+# `<pseudo-entry> <owning crate> <weight % of the owning crate's weight>`. The
+# share is the feature pass's runtime relative to the default pass (~16.6 of
+# ~19.1 min on the trusty-mpm leg) scaled down so the pass lands on a leg that
+# is lighter than the default pass's, not beside it.
+FEATURE_PASSES="
+trusty-mpm:features trusty-mpm 45
+"
+# `<crate> <weight>`: a crate whose runtime outruns its test count. trusty-memory
+# runs ~32 min on ~2.9k tests (the engine tests moved from the lanes job, #9271),
+# so its test count alone lets the splitter stack other crates on its leg (#10465:
+# adding the feature-pass entry shifts every filler leg). A floor keeps it near-alone.
+WEIGHT_FLOORS="
+trusty-memory 5000
+"
 
 usage() {
   echo "Usage: ci-affected-test-plan.sh [--docs-only true|false] [--event-name NAME] [--max-legs N] -- <select-test-crates.sh args>" >&2
@@ -174,10 +196,16 @@ for c in "${crates[@]}"; do
       awk -F: '{ s += $NF } END { print s + 0 }')"
     [ "${n:-0}" -gt 0 ] && w="$n"
   fi
+  while read -r fc fw; do
+    [ "$fc" = "$c" ] && [ "$w" -lt "$fw" ] && w="$fw"
+  done <<<"$WEIGHT_FLOORS"
   weighted+=("${w} ${c}")
+  while read -r pseudo owner pct; do
+    [ "$owner" = "$c" ] && weighted+=("$((w * pct / 100)) ${pseudo}")
+  done <<<"$FEATURE_PASSES"
 done
 
-legs=${#crates[@]}
+legs=${#weighted[@]}
 [ "$legs" -gt "$MAX_LEGS" ] && legs="$MAX_LEGS"
 loads=()
 members=()

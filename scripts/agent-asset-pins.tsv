@@ -3,7 +3,7 @@
 #
 # Format: <shared-source-relative-path><TAB><sha256-of-that-file>
 #
-# These 4 files are the KNOWN INTENTIONAL DEVIATIONS documented in
+# These 5 files are the KNOWN INTENTIONAL DEVIATIONS documented in
 # crates/trusty-code/src/assets/mod.rs ("Tools-restriction deviation" /
 # "Prose deviation follow-up" doc blocks, Slice E3, PR #3041): the tcode
 # copy carries an added `tools:` frontmatter line plus (for three of the
@@ -13,7 +13,7 @@
 # Every OTHER agent asset is not copied at all — trusty-mpm and trusty-code
 # both read the one file under content/agents/ (repo root, ADR-0064)
 # via trusty_agents_common::agent_content, so there is nothing to
-# pin. check_agent_assets.sh hashes the CURRENT shared source for these 4
+# pin. check_agent_assets.sh hashes the CURRENT shared source for these 5
 # and compares against the pin here; if it no longer matches, the shared
 # source changed behind a deliberately deviated fork and the guard fails so
 # a human reconciles that fork on purpose.
@@ -23,4 +23,5 @@
 content/agents/code-analyzer.md	0f3d98b62d10f3a42cd5a500b9901a6a93600b061c86aa30484fa524a96c896e
 content/agents/code-critic.md	94f96b101ade70fb90474a6d7207682c4163b57163e4e1ee18430f89c016a4a9
 content/agents/qa.md	d52dc50f7b0cf7bf89689a5a96236b41e987d2d9a23eae51f0b8a1c9dd4356eb
+content/agents/research.md	bb54557e7013a440b01aae7baaa430e6c520d136afb19cabbef80c214861d2f9
 content/agents/web-qa.md	1abe73ccac366112d9860ad17b1ab1ead97220f6e77732dc98149b09fce66fc9

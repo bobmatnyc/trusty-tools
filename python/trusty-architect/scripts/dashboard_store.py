@@ -221,7 +221,7 @@ class Store:
             if dj.RESERVED.match(coll):
                 raise StoreError(f"collection name {coll!r} is reserved for the change log")
             if not has_jsonl and os.path.isdir(cdir) and any(n.endswith(".json") for n in os.listdir(cdir)):
-                raise StoreError(f"{cdir} holds per-document files and no {coll}.jsonl: run scripts/dashboard-migrate.py")
+                raise StoreError(f"{cdir} holds per-document files and no {coll}.jsonl: migrate it first")
 
     def _load(self, path):
         """Return (version, data) or None when the file is absent."""

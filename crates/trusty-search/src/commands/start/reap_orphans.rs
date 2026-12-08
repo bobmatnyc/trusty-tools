@@ -300,12 +300,12 @@ pub fn plan(candidates: &[Candidate], our_data_dir: &Path) -> ReapPlan {
 
 /// Snapshot every live `trusty-search` daemon process with its argv and environ.
 ///
-/// Why: `commands::stop::find_daemon_pids` finds the candidates but returns bare
-/// pids, which is exactly the evidence-free list #4395 is about. This gathers the
+/// Why: the former `commands::stop::find_daemon_pids` (removed by #12227)
+/// returned bare pids, which is exactly the evidence-free list #4395 is about. This gathers the
 /// two fields identity is read from at the same time, from the same snapshot, so
 /// a process cannot change identity between being listed and being judged.
 /// What: one `sysinfo` refresh with `cmd` and `environ` requested, filtered the
-/// same way `find_daemon_pids` filters — executable basename `trusty-search`,
+/// by executable basename `trusty-search`,
 /// `start` in argv, never our own pid.
 /// Test: side-effecting (reads the live process table); the decision it feeds is
 /// covered by the `plan_*` and `identify_*` tests.

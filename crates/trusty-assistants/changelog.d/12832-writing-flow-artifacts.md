@@ -1,0 +1,2 @@
+Fixed
+- An ask that asks for an article and a teaser is complete only when the assistant saved both, in that turn, into the ask's own thread store. A user upload, or a file saved for an earlier request, never counts. Otherwise the reply and the thread file get a note such as "The writing flow is not complete: the teaser was not saved for this request." A handoff, one file of the two, or the same title saved twice no longer reads as a finished writing flow (#12832 criterion 10).

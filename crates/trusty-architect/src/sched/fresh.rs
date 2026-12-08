@@ -7,7 +7,9 @@
 //! What: [`check`] reads the job's artifact: `glob` (newest mtime of a path
 //! glob in its last segment; `~` expands) or `stamp` (`stamps/<id>.json`).
 //! `jsonl_event` and `json_field` are `Unsupported` here: `meta_due.py`
-//! checks those (open risk). [`evaluate`] runs once per slot, after the
+//! checks those (open risk). `ids_headroom` is `Unsupported` too: its verdict
+//! is `id_headroom.verdict` over `local/owner-queue`, not ported yet, so the
+//! check claims neither fresh nor a miss (#12294). [`evaluate`] runs once per slot, after the
 //! grace: fresh resets the misses, stale adds one, and at `escalate_after`
 //! (default 2) it returns one `meta_miss` [`Alert`], not another until the
 //! artifact turns fresh. [`meta_alert`] carries job id, title, path and age
@@ -84,6 +86,15 @@ fn newest_mtime(pattern: &std::path::Path) -> Option<i64> {
 
 /// Reads `job`'s artifact against `max_age_h` at `now`.
 pub fn check(job: &Job, layout: &Layout, now: i64) -> Freshness {
+    // #12294: `meta_registry.freshness` hands `ids_headroom` to the unported
+    // `id_headroom.verdict`; never read a path or report fresh for it here.
+    if job
+        .check
+        .as_ref()
+        .is_some_and(|c| c.artifact.kind == "ids_headroom")
+    {
+        return Freshness::Unsupported;
+    }
     let (Some(c), Some(path)) = (&job.check, artifact_path(job, layout)) else {
         return Freshness::Unsupported;
     };

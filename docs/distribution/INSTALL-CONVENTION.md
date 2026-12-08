@@ -15,7 +15,17 @@ This document defines the canonical installation convention that every distribut
 - `trusty-git-analytics` (tga) — developer productivity analytics
 - `trusty-code` — per-project Claude-Code orchestration harness
 
-**Out of scope**: library-only crates, internal binaries, `publish = false` crates (e.g. `trusty-code-gui`), and crates that have simply never been published (e.g. `trusty-agents` — no `publish` field, no `trusty-agents-v*` release tag, zero crates.io or GitHub releases; install it with `cargo install --path crates/trusty-agents --locked` from a source checkout instead).
+**Out of scope**: library-only crates, internal binaries, `publish = false` crates (e.g. `trusty-code-gui`), and crates that have simply never been published (e.g. `trusty-assistants` — no `trusty-assistants-v*` release tag, zero crates.io or GitHub releases; install it with `cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-assistants --locked` instead).
+
+## Installer and Architect division
+
+The installer does all deterministic installation: binaries, content, default
+configuration and the Architect's own files. It never launches a session. The
+Architect, started with `tm architect`, does the configuration and optimization
+that need judgment: watched projects, per-project skills and agents,
+preferences and tuning. A deterministic step the installer does not do is an
+installer gap. The decision is recorded in
+[ADR-0078](../adr/0078-installer-does-deterministic-installation-the-architect-does-configuration-that-needs-judgment.md).
 
 ## Installation Channels
 
@@ -164,7 +174,6 @@ Insert the appropriate prerequisites block in the `{{PREREQUISITES_SLOT}}` of th
 #### Optional: GPU Acceleration
 
 - **macOS with Apple Silicon (M1/M2/M3/M4)**: CoreML GPU acceleration is enabled automatically. No configuration needed. The startup log will confirm: `provider=CoreML (Metal GPU / ANE)`.
-- **NVIDIA GPU (CUDA)**: Install with `cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-search --features cuda --locked`. Requires CUDA toolkit installed on the host. See `CLAUDE.md` in the repository for `ORT_DYLIB_PATH` setup on Amazon Linux 2023.
 
 #### Note: UI-Embedded Build
 
@@ -184,7 +193,7 @@ The embedded memory UI includes a chat panel that requires an OpenRouter API key
 
 ```bash
 export OPENROUTER_API_KEY=sk-or-v1-...
-trusty-memory              # Start the daemon with chat enabled
+trusty-memory start        # Start the daemon with chat enabled
 ```
 
 Chat is optional; the daemon fully functions without it.
@@ -210,12 +219,12 @@ The deep-analysis pass requires an LLM. Configure via environment variables:
 ```bash
 # OpenRouter (default, requires API key)
 export OPENROUTER_API_KEY=sk-or-v1-...
-trusty-analyze start
+trusty-analyze serve
 
 # AWS Bedrock (optional alternative)
 export TRUSTY_LLM_MODEL=bedrock/us.anthropic.claude-sonnet-4-6
 export AWS_REGION=us-east-1
-trusty-analyze start
+trusty-analyze serve
 ```
 
 Basic analysis (complexity, smells) runs without an LLM; the deep pass is optional.
@@ -243,22 +252,18 @@ This crate embeds a Svelte admin UI compiled into the binary. The UI is pre-buil
 
 #### LLM Configuration (required for code review)
 
-The code review daemon requires an LLM for analysis. Configure via environment variables:
+`trusty-review` is not a daemon; `trusty-review run` reviews one PR per invocation. It requires an LLM for analysis. Configure via environment variables:
 
 ```bash
 # OpenRouter (default, requires API key)
 export OPENROUTER_API_KEY=sk-or-v1-...
-trusty-review start
+trusty-review run <owner> <repo> <pr>
 
 # AWS Bedrock (optional alternative)
 export TRUSTY_LLM_MODEL=bedrock/us.anthropic.claude-sonnet-4-6
 export AWS_REGION=us-east-1
-trusty-review start
+trusty-review run <owner> <repo> <pr>
 ```
-
-#### Optional: NVIDIA GPU (CUDA)
-
-Install with `cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-review --features cuda --locked`. Requires CUDA toolkit.
 ```
 
 ### trusty-mpm (trusty-mpm binaries)
@@ -370,8 +375,8 @@ The following crates are available on the tap with auto-bumped, pre-built bottle
 - `trusty-mpm`
 - `trusty-review`
 - `trusty-git-analytics` (tga)
-
-**Note**: `trusty-code` (`tcode`) and `trusty-installer` (`tctl` transitional alias) are not yet on the tap; they will be added as those crates reach release maturity.
+- `trusty-code` (`tcode`)
+- `trusty-installer` (`tctl` transitional alias)
 
 ### Installation UX
 

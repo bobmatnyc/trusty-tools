@@ -9,7 +9,7 @@
 //! `<assistant home>/okg`, which [`crate::assistants::AssistantHome`] has
 //! already reserved as [`crate::assistants::ATTACHMENTS_DIR`].
 //!
-//! What: three cooperating pieces, all synchronous and filesystem-only.
+//! What: four cooperating pieces, all synchronous and filesystem-only.
 //!   - [`Attachment`] is one stored file's row: id, session, original name,
 //!     media type, byte size, SHA-256, and the absolute path it landed at.
 //!   - [`AttachmentStore`] owns the directory. It CONFINES every path it
@@ -19,6 +19,8 @@
 //!     reason: a silently-renamed target writes the user's file somewhere they
 //!     will never look for it, and a silently-accepted `..` writes it
 //!     somewhere they never agreed to.
+//!   - [`markdown`] is the ask path's one write (#12832): markdown text,
+//!     named by code, written atomically into a session's directory.
 //!   - [`model_input`] turns stored rows into the text a turn hands the model,
 //!     and reads the `[[attachment:<id>]]` markers back out of a persisted
 //!     turn so a reload can rebuild the cards.
@@ -46,6 +48,8 @@
 
 mod error;
 pub mod manifest;
+// #12832: the ask path's one write — markdown into the thread's own folder.
+pub mod markdown;
 pub mod model_input;
 mod store;
 
@@ -54,6 +58,7 @@ mod tests;
 
 pub use error::AttachmentError;
 pub use manifest::Attachment;
+pub use markdown::{MARKDOWN_MEDIA_TYPE, MAX_MARKDOWN_BYTES};
 pub use store::{
     AttachmentStore, FALLBACK_MEDIA_TYPE, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_TURN,
     UploadedFile,

@@ -253,6 +253,25 @@ pub enum UsageError {
     /// A time outside `datetime`'s years 1-9999, or an infinite span.
     #[error("OverflowError: date value out of range")]
     OutOfRange,
+    /// A zone key `ZoneInfo` refuses before any lookup: empty, absolute, or
+    /// not a normalized relative path (#12030 P3b).
+    #[error("ValueError: ZoneInfo keys must be normalized relative paths, got: {0}")]
+    BadZoneKey(String),
+    /// A well-formed zone key the bundled zone data does not hold. Never read
+    /// as UTC (#12030 P3b).
+    #[error("ZoneInfoNotFoundError: 'No time zone found with key {0}'")]
+    UnknownZone(String),
+    /// Wall-clock fields `datetime(...)` rejects, such as February 30.
+    #[error("ValueError: {0}")]
+    BadDate(String),
+    /// A `/usage` reset date whose month `_MONTHS` lacks (#12030 P3c2).
+    #[error("KeyError: '{0}'")]
+    UnknownMonth(String),
+    /// A `/usage` percent `int()` cannot hold: infinite (Python's
+    /// `OverflowError`) or an integer past `i64` (#12030 P3c2 ruling
+    /// `huge_integral_percent_refused`; Python keeps the big int).
+    #[error("OverflowError: percent {0} does not fit")]
+    BadPercent(String),
     /// A ledger or state value of the wrong JSON type.
     #[error("TypeError: {key} is {value}, not {want}")]
     WrongType {
@@ -277,6 +296,10 @@ pub enum UsageError {
         #[source]
         source: std::io::Error,
     },
+    /// The ledger lock was not granted, or the ledger rewrite (temp file,
+    /// fsync, rename) failed; nothing was written (#12030 P3c3).
+    #[error("OSError: usage ledger {0}")]
+    Store(#[source] LedgerError),
 }
 
 /// Why a macOS notification was not shown (#9801).

@@ -299,6 +299,29 @@ fn cli_parses_daemon_custom_addr() {
     }
 }
 
+/// #12267: the exact argv the owner's launchd plist passes, and the `=` form,
+/// still parse in 2.0.x — a parse error would exit non-zero and launchd would
+/// restart-loop the daemon.
+#[test]
+fn cli_parses_the_launchd_plist_addr_argv() {
+    for argv in [
+        &["trusty-mpm", "daemon", "--addr", "127.0.0.1:7880"][..],
+        &["trusty-mpm", "daemon", "--addr=127.0.0.1:7880"][..],
+        &["tm", "daemon", "--sandbox", "--addr", "127.0.0.1:0"][..],
+    ] {
+        let cli = Cli::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+        match cli.command {
+            Some(Command::Daemon { addr, .. }) => {
+                assert!(
+                    addr.is_some_and(|a| a.starts_with("127.0.0.1:")),
+                    "{argv:?}"
+                );
+            }
+            other => panic!("expected Daemon for {argv:?}, got {other:?}"),
+        }
+    }
+}
+
 // ── tm services subcommand parse tests (issue #339) ──────────────────────
 
 #[test]

@@ -26,6 +26,7 @@ use super::args::{
     require_ts, MAX_CONVERSATION_PAGE_SIZE,
 };
 use super::clean::clean_messages;
+use super::permalink::add_permalinks;
 use super::{AUTH_TEST, CONVERSATIONS_HISTORY, CONVERSATIONS_REPLIES, DEFAULT_READ_LIMIT};
 use crate::slack::api::client::BaseClient;
 use crate::slack::api::error::SlackError;
@@ -140,7 +141,9 @@ pub(super) async fn read_channel(client: &BaseClient, args: Value) -> Result<Val
     let mut body = json!({ "channel": channel.as_str(), "limit": limit });
     apply_pagination_args(&mut body, &args)?;
     let resp = call_channel_read(client, CONVERSATIONS_HISTORY, &body).await?;
-    let messages = clean_messages(&resp);
+    let mut messages = clean_messages(&resp);
+    // #12453: permalinks only under `serve --permalinks`.
+    add_permalinks(client, &channel, None, &mut messages).await?;
     Ok(json!({
         "channel": channel,
         "count": messages.len(),
@@ -179,7 +182,9 @@ pub(super) async fn read_thread(client: &BaseClient, args: Value) -> Result<Valu
     let mut body = json!({ "channel": channel.as_str(), "ts": thread_ts.as_str(), "limit": limit });
     apply_pagination_args(&mut body, &args)?;
     let resp = call_channel_read(client, CONVERSATIONS_REPLIES, &body).await?;
-    let messages = clean_messages(&resp);
+    let mut messages = clean_messages(&resp);
+    // #12453: permalinks only under `serve --permalinks`.
+    add_permalinks(client, &channel, Some(thread_ts.as_str()), &mut messages).await?;
     Ok(json!({
         "channel": channel,
         "thread_ts": thread_ts,
