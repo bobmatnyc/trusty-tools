@@ -176,13 +176,16 @@ pub async fn route(
     Some(match op {
         "open_tab" => open_tab(core, session, grant, request).await,
         "close_tab" => close_tab(core, session, grant, request).await,
+        // #12977: close the caller's unleased orphans.
+        "close_orphans" => crate::pages_orphans::close(core, session, grant, request).await,
         "page_screenshot" => screenshot(core, session, grant, request).await,
         "page_click_at" | "page_type_at" => act_at(core, session, grant, op, request).await,
         _ => return None,
     })
 }
 
-fn journal(session: &mut Session, request: &Json, reply: &Json) -> Result<String, Stop> {
+/// Journal `reply` under the request's `request_id`; `SessionFull` at [`JOURNAL_LIMIT`].
+pub(crate) fn journal(session: &mut Session, request: &Json, reply: &Json) -> Result<String, Stop> {
     if session.journal.len() >= JOURNAL_LIMIT {
         return Err(Refusal::new("SessionFull").into());
     }
@@ -193,7 +196,8 @@ fn journal(session: &mut Session, request: &Json, reply: &Json) -> Result<String
     Ok(rid)
 }
 
-fn tab_scope(grant: &Grant, tab: Option<i64>) -> Result<(), Refusal> {
+/// A tab-scope grant answers `OutOfScope` naming `tab`, else the grant's tab.
+pub(crate) fn tab_scope(grant: &Grant, tab: Option<i64>) -> Result<(), Refusal> {
     if grant.scope == "tab" {
         let r = Refusal::new("OutOfScope");
         return Err(match tab.or(grant.tab) {
