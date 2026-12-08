@@ -680,7 +680,7 @@ Until the poller flip every verb writes only under
 `task-tokens-state.json`, `track-gh.json` and the trial IL ledger `il/`
 (seeded once from the live `state.json`). A `--db` naming any other file is
 refused with exit 2. Live files are read only. In the shadow phase
-`task-progress` never starts `scripts/il_dashboard_sync.py` (#12292 item 3).
+`task-progress` never starts `il_dashboard_sync.py` (#12292 item 3).
 It computes the arguments the script would start it with, and the tests pin
 them: `--only TASK` after a `--task` run, `--pm-sweep` after a full run that
 moved a task, nothing with `--dry-run` or `--no-sync`. Stated deviation from `task_progress.py`
