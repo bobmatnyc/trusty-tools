@@ -112,6 +112,13 @@ Four actions sit inside the same chat screen:
   each set by one step of the real request: `waiting` (turn posted, no reply
   bytes), `working` (stream open, or a tool step whose content stays hidden),
   `replying` (text arriving), then `finished` or `failed`. No timer sets it.
+- **Stop (#12984).** While a turn of the assistant on screen runs, a Stop
+  button sits above the composer; it is hidden otherwise. Stop closes the
+  page's stream, posts `<prefix>/chat/cancel/<turn id>` and then shows the
+  turn as its thread saved it: `interrupted` keeps the text it stored and
+  adds an "Interrupted" note (also after a reload), `done` shows the reply
+  with no error. While the route answers `cancelling`, the page reads the
+  thread each second, for at most 240 s.
 
 **All custom prototype code will be ported to Tauri and Rust.** This Python
 is for testing the screen only. It is not a product listener, it is not part
@@ -1026,5 +1033,6 @@ the files are written only. No route serves it.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
 - `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_pending_action.py`, `test_pending_action_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_requests.py`, `test_request_form.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
+- `test_stop_browser.py`: the Stop control in headless Chrome (live and mock), plus a Stop that reaches a finished turn (Node).
 - `test_assistant_bar.py`: the assistant bar, tab switch, looks and full-width column (Node; Chrome parts skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.
