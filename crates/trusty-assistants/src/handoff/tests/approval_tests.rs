@@ -2,7 +2,7 @@
 
 use super::super::approvals::{
     ApprovalError, Approvals, ApproveStep, Decision, approve, approve_step, propose,
-    replayed_notice, task_hash,
+    replayed_notice, shown_error, task_hash,
 };
 use super::super::{Clients, HandoffReport, Ledger, Target, TmSessionUse};
 use super::{FakeArchitect, FakeTc, FakeTm, Seen, TestGate, home};
@@ -366,4 +366,22 @@ async fn the_review_escapes_control_characters_in_the_task() {
         .expect("approvals")
         .proposals();
     assert_eq!(proposals[key].task, task);
+}
+
+/// Why: #13006 — an approve or handoff error printed on the owner's terminal
+/// held a raw bidirectional key; the error's own text stays unchanged.
+/// Test: itself.
+#[test]
+fn an_error_line_escapes_a_bidi_key() {
+    let key = "k\u{202E}x".to_string();
+    let error = ApprovalError::UnknownProposal { key: key.clone() };
+    let raw = error.to_string();
+    assert!(raw.contains('\u{202E}'), "{raw:?}");
+    let line = format!("{:?}", shown_error(error.into()));
+    assert!(!line.contains('\u{202E}'), "{line:?}");
+    assert!(
+        line.contains("no proposal with key `k\\u{202e}x`"),
+        "{line:?}"
+    );
+    assert_eq!(ApprovalError::UnknownProposal { key }.to_string(), raw);
 }

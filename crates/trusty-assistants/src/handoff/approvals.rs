@@ -538,6 +538,32 @@ pub fn replayed_notice(key: &str) -> String {
     )
 }
 
+/// `error` as `ta approve` and `ta handoff` show it on the owner's terminal.
+///
+/// Why: #13006 — an error message can hold a proposal key or task.
+/// What: rebuilds the error chain with each message escaped line by line by
+/// [`shown`], so the `Caused by:` layout is kept; the original error values,
+/// their `Display` text and every stored string are not changed.
+/// Test: `super::tests::approval_tests::an_error_line_escapes_a_bidi_key`.
+pub fn shown_error(error: anyhow::Error) -> anyhow::Error {
+    let mut messages: Vec<String> = error.chain().map(|e| shown_lines(&e.to_string())).collect();
+    let mut out = anyhow::Error::msg(messages.pop().unwrap_or_default());
+    while let Some(outer) = messages.pop() {
+        out = out.context(outer);
+    }
+    out
+}
+
+/// `result` with its error, if any, passed through [`shown_error`].
+pub fn shown_result<T>(result: anyhow::Result<T>) -> anyhow::Result<T> {
+    result.map_err(shown_error)
+}
+
+/// `text` escaped by [`shown`] one line at a time, line breaks kept.
+fn shown_lines(text: &str) -> String {
+    text.split('\n').map(shown).collect::<Vec<_>>().join("\n")
+}
+
 /// `ta approve`: review the proposal without `yes`, dispatch it with `yes`.
 ///
 /// Why: #12453 — the owner must see what an assistant proposed before
@@ -578,7 +604,7 @@ pub async fn approve_step(
         None => proposal.task,
     };
     // #13006: escape what is shown, line by line; the stored task is unchanged.
-    let task = task.split('\n').map(shown).collect::<Vec<_>>().join("\n");
+    let task = shown_lines(&task);
     let key = shown(&key);
     Ok(ApproveStep::Review(format!(
         "key: {key}\ntarget: {target}\nproject_dir: {dir}\nstatus: {status}\ntask:\n{task}\n\n\

@@ -30,5 +30,6 @@ Security
   on a terminal, the same way as the approval prompt: the review printed
   without `--yes` (task escaped line by line) and the `--yes` notice for a key
   already sent. Control, bidirectional and other invisible characters show
-  as escapes such as `\u{1b}`. The stored, sealed and dispatched text is
-  unchanged.
+  as escapes such as `\u{1b}`. Error messages from `ta approve` and
+  `ta handoff` are escaped the same way on the terminal. The stored, sealed
+  and dispatched text, and the JSON output, are unchanged.

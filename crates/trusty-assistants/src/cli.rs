@@ -222,8 +222,9 @@ pub async fn run() -> Result<()> {
             };
             Ok(crate::ask::daemon::run_daemon(id).await?)
         }
-        Command::Handoff => run_handoff(&args[2..]).await,
-        Command::Approve => run_approve(&args[2..]).await,
+        // #13006: approve and handoff errors can hold a key; escape them for display.
+        Command::Handoff => crate::handoff::shown_result(run_handoff(&args[2..]).await),
+        Command::Approve => crate::handoff::shown_result(run_approve(&args[2..]).await),
         Command::List => run_list(),
         Command::Tui => Ok(crate::tui::run(&args[2..]).await?),
         Command::Okg => crate::okg_ingest_cli::run(&args[1..]).await,
