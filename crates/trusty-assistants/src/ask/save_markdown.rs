@@ -335,6 +335,18 @@ pub fn provenance(exported: &Exported) -> String {
     )
 }
 
+/// `content` without a leading [`ASSISTANT_WRITTEN`] line and the line
+/// breaks after it; any other `content` unchanged.
+/// Test: `super::tests::read_saved_tests::a_reread_article_saved_back_keeps_one_provenance_line`.
+fn written_body(content: &str) -> &str {
+    match content.trim_start().strip_prefix(ASSISTANT_WRITTEN) {
+        Some(rest) if rest.is_empty() || rest.starts_with(['\r', '\n']) => {
+            rest.trim_start_matches(['\r', '\n'])
+        }
+        _ => content,
+    }
+}
+
 /// The first `#` heading of `content`, without its `#`s.
 fn first_heading(content: &str) -> Option<&str> {
     content
@@ -461,7 +473,9 @@ impl ToolExecutor for SaveMarkdownTool {
                              text you wrote, under a title that is not the document's"
                         ));
                     }
-                    (title, format!("{ASSISTANT_WRITTEN}\n\n{content}"))
+                    // #12832: a reread file already carries the line; never stack it.
+                    let body = written_body(&content);
+                    (title, format!("{ASSISTANT_WRITTEN}\n\n{body}"))
                 }
                 Body::Source(source) => {
                     let exported = read_source(&okg, &source)?;

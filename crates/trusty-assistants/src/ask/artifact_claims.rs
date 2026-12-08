@@ -222,6 +222,10 @@ pub fn writes(name: &str) -> bool {
         .next()
         .unwrap_or(name)
         .to_ascii_lowercase();
+    // #12832 (F1): a read of a saved file saves nothing, though `saved` starts with `save`.
+    if bare == super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME {
+        return false;
+    }
     bare.split(['_', '-', '.'])
         .any(|word| WRITE_VERBS.iter().any(|v| word.starts_with(v)))
 }

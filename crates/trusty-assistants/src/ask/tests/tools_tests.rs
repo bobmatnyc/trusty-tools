@@ -184,6 +184,8 @@ const ASK_NATIVE_TOOLS: &[&str] = &[
     CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
+    // #12832 crit 7: the read of a saved file, offered beside `save_markdown`.
+    "read_saved_markdown",
     SAVE_MARKDOWN_TOOL_NAME,
     SEND_EMAIL_TOOL_NAME,
     // #12453: the read-only `service_directory`, registered inside the gate.

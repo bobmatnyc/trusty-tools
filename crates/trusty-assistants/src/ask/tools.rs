@@ -44,6 +44,7 @@ use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
 use super::okg_search::OkgSearchTool;
 use super::owner_turns::AskOrigin;
 use super::propose_handoff::ProposeHandoffTool;
+use super::read_saved::ReadSavedMarkdownTool;
 use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
 use super::service_directory::ServiceDirectory;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
@@ -364,6 +365,8 @@ pub fn build_registry_bound(
     let palace = own.clone().ok();
     let (mut registry, excluded) = read_only_view(&scratch, &loaded, &binding, assistant, own);
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
+    // #12832 crit 7: reads this session's saved files; cut where `save_markdown` is.
+    registry.register(Arc::new(ReadSavedMarkdownTool::new(home, session)));
     // #12453 M10: proposes only; `ta approve` dispatches.
     registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.

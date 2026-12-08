@@ -107,6 +107,8 @@ pub mod memory_read;
 pub mod request_usage;
 // #12453 M24: the system prompt names only the turn's registered tools.
 mod prompt;
+// #12832 crit 7: the read of a saved file, and the engine's reread of an edited article.
+pub mod read_saved;
 // #12832 crit 9: save claims naming an artifact rather than a file.
 mod save_claims;
 // #12832: the ask path's one write tool.
@@ -598,6 +600,19 @@ impl AskEngine {
                     return Ok((live_state::failed_reply(&tool), turn));
                 }
             };
+        // #12832 crit 7: an article the author edited is reread before the model.
+        // #12832 (F6): on a thread turn only; an unthreaded ask shares one session.
+        if self.thread.is_some() || self.files_session.is_some() {
+            let session = self.file_session();
+            read_saved::reread_edited_article(
+                &self.home,
+                &session,
+                &registry,
+                &mut transcript,
+                bound,
+            )
+            .await;
+        }
         // #12832: a question naming a document title gets the engine's search.
         let titled =
             writing::read_titled(question, &self.home, &registry, &mut transcript, bound).await;

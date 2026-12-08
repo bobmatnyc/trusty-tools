@@ -43,6 +43,7 @@ use trusty_code::tools::{ToolRegistry, ToolResult};
 
 use super::live_state::ToolCallRecord;
 use super::okg_search::OKG_SEARCH_TOOL_NAME;
+use super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
 
 /// The tool call id the source lookup carries in the transcript.
 const LOOKUP_CALL_ID: &str = "engine-read-source";
@@ -292,8 +293,11 @@ pub fn settle<'a>(
     question: &str,
     calls: &[ToolCallRecord],
 ) -> Cow<'a, str> {
-    let build =
-        BUILD.is_match(question) && !calls.iter().any(|c| c.ok && c.name != OKG_SEARCH_TOOL_NAME);
+    let build = BUILD.is_match(question)
+        && !calls.iter().any(|c| {
+            // #12832 (F4): the engine's saved-file read is not the model's work.
+            c.ok && c.name != OKG_SEARCH_TOOL_NAME && c.name != READ_SAVED_MARKDOWN_TOOL_NAME
+        });
     match lookup {
         // #12841 option (b): a found source never replaces the answer.
         Lookup::None | Lookup::Found { .. } => Cow::Borrowed(answer),
