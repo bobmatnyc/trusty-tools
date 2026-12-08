@@ -151,7 +151,9 @@ const STATUS_WORDS: &[&str] = &[
 ];
 
 /// Leading words of a task that name nothing.
-const TASK_LEAD: &[&str] = &["a", "an", "the", "this", "that", "our", "your", "my", "their"];
+const TASK_LEAD: &[&str] = &[
+    "a", "an", "the", "this", "that", "our", "your", "my", "their",
+];
 
 /// Trailing words of a task that name nothing.
 const TASK_TAIL: &[&str] = &[

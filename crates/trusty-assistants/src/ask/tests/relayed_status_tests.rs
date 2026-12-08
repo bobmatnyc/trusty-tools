@@ -39,7 +39,14 @@ async fn ask_relayed(reply: &str) -> (String, AssistantHome, tempfile::TempDir) 
 /// The assertions every case shares: no status wording for the relayed
 /// task, the source line exactly once, the unrelated sentence verbatim.
 fn assert_from_source(answer: &str) {
-    for status in ["not started", "has not", "is done", "done with", "started", " yet"] {
+    for status in [
+        "not started",
+        "has not",
+        "is done",
+        "done with",
+        "started",
+        " yet",
+    ] {
         assert!(!answer.contains(status), "{status:?} survived in {answer}");
     }
     assert_eq!(answer.matches(SOURCE_LINE).count(), 1, "{answer}");
@@ -121,5 +128,9 @@ fn a_sentence_naming_no_relayed_task_is_kept() {
     }
     let once = checked(&format!("{UNRELATED} Facilities has not started."), &calls);
     assert_eq!(once, format!("{UNRELATED}\n\n{SOURCE_LINE}"));
-    assert_eq!(checked(&once, &calls), once, "a second check changes nothing");
+    assert_eq!(
+        checked(&once, &calls),
+        once,
+        "a second check changes nothing"
+    );
 }
