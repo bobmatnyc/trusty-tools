@@ -11,7 +11,7 @@
 //! What, the whole rule:
 //! - A relay line is a clause of a successful tool result (split at `.`,
 //!   `;`, `:`, `!`, `?`, `|` and line ends) holding a relay phrase
-//!   ([`RELAY`]). Its actor is the capitalised words after a `to` (or `to
+//!   ([`RELAY`]) with no negation ([`NEGATED`]) just before it. Its actor is the capitalised words after a `to` (or `to
 //!   the`) that follows the phrase, else the leading capitalised words before
 //!   it; a word of three or more letters, not a [`GENERIC`] word. Its task is
 //!   the rest of the words before the phrase, less a leading article and a
@@ -51,6 +51,14 @@ use super::live_state::ToolCallRecord;
 
 /// The phrases that report a task as relayed.
 pub const RELAY: &str = r"(?i)\b(?:relayed|passed[ \t]+(?:on|along)|forwarded)\b";
+
+/// A negation ending at most two words before a relay phrase: `not been
+/// forwarded`, `never passed on`, `hasn't been relayed`, `yet to be
+/// forwarded`, `without`. Matched against the clause text before the phrase.
+pub const NEGATED: &str = concat!(
+    r"(?i)(?:\b(?:not|never|without|cannot)|n['’]t|\byet[ \t]+to)",
+    r"(?:[ \t]+[\w'’-]+){0,2}[ \t]*$"
+);
 
 /// The words that state a task's status: started, done, not started and
 /// their equivalents (`not started` holds `started`, so no negation entry).
@@ -349,13 +357,19 @@ fn source_line(line: &RelayLine, clauses: &[SourceClause]) -> String {
     }
 }
 
-/// Every relay line of `texts` with an actor, each actor and task once.
+/// Every relay line of `texts` with an actor, each actor and task once; a
+/// clause whose relay phrase is negated ([`NEGATED`]) is no relay line.
+/// Test: `super::tests::relayed_status_tests::a_negated_relay_in_the_source_keeps_the_status_sentence`.
 fn relay_lines(texts: &[&str]) -> Vec<RelayLine> {
     let mut out: Vec<RelayLine> = Vec::new();
     for clause in texts.iter().flat_map(|t| t.split(CLAUSE_ENDS)) {
         let Some(relay) = relay_pattern().find(clause) else {
             continue;
         };
+        // #12881: "has not been forwarded to X" reports no relay.
+        if negated_pattern().is_match(&clause[..relay.start()]) {
+            continue;
+        }
         let before: Vec<&str> = clause[..relay.start()].split_whitespace().collect();
         let after = clause[relay.end()..].trim_start();
         let to: Vec<&str> = after
@@ -527,6 +541,12 @@ fn capital_pattern() -> &'static Regex {
 fn relay_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| Regex::new(RELAY).expect("relay pattern is a valid static regex"))
+}
+
+/// A negation before a relay phrase ([`NEGATED`]).
+fn negated_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(NEGATED).expect("negation pattern is a valid static regex"))
 }
 
 /// A status word ([`STATUS`]).

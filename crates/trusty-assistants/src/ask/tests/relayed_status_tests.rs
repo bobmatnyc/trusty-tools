@@ -99,6 +99,32 @@ async fn a_relayed_task_named_twice_gets_one_source_line() {
     assert_from_source(&answer);
 }
 
+#[tokio::test]
+async fn a_negated_relay_in_the_source_keeps_the_status_sentence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = aster_home(&tmp);
+    let path = home.okg_dir().join("sources").join("facilities.md");
+    let negated = "The room-booking request has not been forwarded to Facilities.";
+    std::fs::write(path, format!("{negated}\n")).expect("write negated source");
+    let reply = format!("{UNRELATED} Facilities has not started the room-booking request yet.");
+    let answer = ask_aster(&home, &tmp, None, "Facilities", &reply).await;
+
+    // #12881: a source that denies the relay reports no relay.
+    assert_eq!(answer, reply);
+    assert!(!answer.contains("relayed"), "{answer}");
+
+    let said = "Facilities has not started the room-booking request.";
+    for source in [
+        "The room-booking request was never passed on to Facilities.",
+        "Facilities room-booking request hasn't been relayed.",
+        "Facilities room-booking request is yet to be forwarded.",
+        "Facilities closed the room-booking request without forwarding it.",
+    ] {
+        let calls = [call(OKG_SEARCH_TOOL_NAME, true, source)];
+        assert_eq!(checked(said, &calls), said, "for {source}");
+    }
+}
+
 #[test]
 fn a_sentence_naming_no_relayed_task_is_kept() {
     let sources = format!(
