@@ -13,10 +13,10 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::docs::{dumps, head, new_decision, new_task};
-use super::plan::{Parking, il_outcome, park_body, plan, plan_il_closes, plan_items, plan_mirror};
+use super::plan::{Parking, il_outcome, park_body, plan, plan_il_closes, plan_items};
 use super::plan::{plan_parking, plan_priority, plan_reminders};
-use super::run::{Cx, log_overwrites};
-use super::{Crash, acquire, cut, data, id_of, real_error, sv};
+use super::run::Cx;
+use super::{Crash, acquire, cut, real_error, sv};
 use crate::il::Json;
 use crate::il::json::obj;
 use crate::pystr::strip;
@@ -34,6 +34,10 @@ pub struct Args {
     pub tasks_db: String,
     /// The store the lock is keyed on (`DASHBOARD_ROOT` or the default).
     pub lock_root: String,
+    /// `--only IL_ID`: mirror that one IL task onto its own items, nothing else (#12294).
+    pub only: Option<String>,
+    /// `--override-pm`: the IL figure replaces a held PM-event figure (#12294).
+    pub override_pm: bool,
 }
 
 /// `json.loads(stdout)['id']` of a create.
@@ -52,7 +56,7 @@ pub(super) fn line(out: &mut String, s: &str) {
     out.push('\n');
 }
 
-fn status(p: &super::run::Proc) -> String {
+pub(super) fn status(p: &super::run::Proc) -> String {
     if p.code == 0 {
         "ok".to_owned()
     } else {
@@ -61,7 +65,7 @@ fn status(p: &super::run::Proc) -> String {
 }
 
 /// `sorted(body)` / `[o[0] for o in over]` as Python prints a list of strings.
-fn str_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
+pub(super) fn str_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
     let shown: Vec<String> = names.map(crate::pystr::py_repr).collect();
     format!("[{}]", shown.join(", "))
 }
@@ -133,6 +137,10 @@ pub fn sync(cx: &Cx<'_>, a: &Args, out: &mut String, err: &mut String) -> Result
     };
     let mut il = cx.load_il(&a.il_project)?;
     let items = cx.dash_items()?;
+    // #12294: `--only`: one IL task onto its own items, before the token push and every other step.
+    if let Some(id) = a.only.as_deref().filter(|o| !o.is_empty()) {
+        return super::mirror::only(cx, a, &il, &items, id, out);
+    }
     if !dry && !a.tasks_db.is_empty() && tokens(cx, a, out) {
         il = cx.load_il(&a.il_project)?;
     }
@@ -373,41 +381,7 @@ pub fn sync(cx: &Cx<'_>, a: &Args, out: &mut String, err: &mut String) -> Result
         errs += usize::from(p.code != 0);
         line(out, &format!("reopen {iid}: {}", status(&p)));
     }
-    for (iid, ver, body, over) in plan_mirror(&il, &items, cx.prefix)? {
-        // IL -> item, one direction: pct, note, remaining, tokens (a hand edit is overwritten and logged).
-        // #12294: the logged IL id is the item's own `il` (no `task` fallback).
-        let ilid = items
-            .iter()
-            .find(|x| id_of(x) == iid)
-            .map(|x| data(x).get("il").cloned().unwrap_or(Json::Null))
-            .unwrap_or_else(|| "".into());
-        let fields = str_list(over.iter().map(|o| o.0.as_str()));
-        if dry {
-            let mut keys: Vec<&str> = body.entries().iter().map(|(k, _)| k.as_str()).collect();
-            keys.sort_unstable();
-            let edit = if over.is_empty() {
-                String::new()
-            } else {
-                format!(" (overwrites hand edit {fields})")
-            };
-            line(
-                out,
-                &format!("would mirror {iid}: {}{edit}", str_list(keys.into_iter())),
-            );
-            continue;
-        }
-        let p = cx.mirror_write(&iid, ver, &body, &mut bumped, &il, 3)?;
-        errs += usize::from(p.code != 0);
-        if p.code == 0 {
-            log_overwrites(&iid, &ilid, &over, &cx.mirror_log, &cx.now())?;
-        }
-        let edit = if !over.is_empty() && p.code == 0 {
-            format!(" (overwrote hand edit {fields})")
-        } else {
-            String::new()
-        };
-        line(out, &format!("mirror {iid}: {}{edit}", status(&p)));
-    }
+    errs += super::mirror::run_mirror(cx, &il, &items, &mut bumped, dry, a.override_pm, out)?;
     if !unlinked.is_empty() {
         let shown: Vec<String> = unlinked
             .iter()

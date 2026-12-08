@@ -11,6 +11,7 @@
 
 use std::collections::HashSet;
 
+use super::pm_event::pm_held;
 use super::{
     CLOSED_DASH, Crash, Live, OPEN, OPEN_OR_PARKED, data, id_of, is_in, iso_epoch, live_tasks,
     own_il, py_eq, py_eq_opt, py_int, ref_of, sv, truthy, ver_of,
@@ -464,6 +465,24 @@ fn edited(have: Option<&Json>) -> bool {
 /// # Errors
 /// A pct or token number that is not a number, or an item without a usable version.
 pub fn plan_mirror(il: &Json, items: &[Json], prefix: &str) -> Result<Vec<Mirror>, Crash> {
+    plan_mirror_with_pm(il, items, prefix, false)
+}
+
+/// Why: a PM-event figure on the item is newer than, or above, the IL
+/// estimate; the estimate must not replace it (freeze 2b2096bf06, ar-Ta5@1122).
+/// What: [`plan_mirror`] where, unless `override_pm` (`--override-pm`), an
+/// item whose progress [`pm_held`] keeps its pct, basis, `estimated_at` and
+/// `progress_at`; remaining and token numbers still mirror.
+/// Test: `ilsync_goldens_replay_against_the_port` (`pm-figure-holds`).
+///
+/// # Errors
+/// As [`plan_mirror`], and `int(pct)` raising inside [`pm_held`].
+pub fn plan_mirror_with_pm(
+    il: &Json,
+    items: &[Json],
+    prefix: &str,
+    override_pm: bool,
+) -> Result<Vec<Mirror>, Crash> {
     let live = live_tasks(il, prefix);
     let mut out = Vec::new();
     // #12294: own `il` only; a parent `task` link is never identity (ar-Ta5@1122).
@@ -473,6 +492,9 @@ pub fn plan_mirror(il: &Json, items: &[Json], prefix: &str) -> Result<Vec<Mirror
             _ => Json::Obj(Vec::new()),
         };
         let mut prog = orig.clone();
+        // #12294: a PM event newer than (or above) this IL estimate holds, unless --override-pm.
+        let since = iso_epoch(t.get("progress_at"));
+        let hold = !override_pm && pm_held(&orig, since, t.get("pct"))?;
         let mut body = Json::Obj(Vec::new());
         let mut over: Vec<Over> = Vec::new();
         let want = |field: &str, val: Json, into: &mut Json, over: &mut Vec<Over>| {
@@ -484,14 +506,15 @@ pub fn plan_mirror(il: &Json, items: &[Json], prefix: &str) -> Result<Vec<Mirror
                 }
             }
         };
-        if let Some(pct) = t.opt("pct") {
+        if let Some(pct) = t.opt("pct").filter(|_| !hold) {
             want("pct", Json::Int(py_int(pct)?), &mut prog, &mut over);
         }
-        if let Some(note) = t.opt("progress_note") {
+        if let Some(note) = t.opt("progress_note").filter(|_| !hold) {
             want("basis", note.clone(), &mut prog, &mut over);
         }
         let at = t.get("progress_at").filter(|v| v.truthy());
         if let Some(at) = at
+            && !hold
             && !py_eq_opt(prog.get("estimated_at"), Some(at))
         {
             prog.set("estimated_at", at.clone());
@@ -499,6 +522,7 @@ pub fn plan_mirror(il: &Json, items: &[Json], prefix: &str) -> Result<Vec<Mirror
         if !py_eq(&prog, &orig) {
             body.set("progress", prog);
             if let Some(at) = at
+                && !hold
                 && iso_epoch(d.get("progress_at")) != iso_epoch(Some(at))
             {
                 body.set("progress_at", at.clone());

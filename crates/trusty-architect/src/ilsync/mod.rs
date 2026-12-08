@@ -34,8 +34,10 @@
 
 pub mod cli;
 pub mod docs;
+mod mirror; // #12294: run_mirror and --only, out of sync.rs
 pub mod plan;
 pub mod pm;
+mod pm_event; // #12294: pm_event.pm_held only
 pub mod run;
 mod steering; // #12294: moved out of sync.rs, which sat at the line cap
 pub mod sync;

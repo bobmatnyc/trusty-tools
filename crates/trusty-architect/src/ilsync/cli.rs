@@ -1,4 +1,5 @@
-//! `il_dashboard_sync.py [--dry-run] [--il-project P] [--pm-sweep] [--pm-root R] [--tasks-db DB] [--root ROOT]` (#12294 W3e-3).
+//! `il_dashboard_sync.py [--dry-run] [--il-project P] [--pm-sweep] [--pm-root R] [--tasks-db DB]
+//! [--only IL_ID] [--root ROOT] [--override-pm]` (#12294 W3e-3; the last two from freeze 2b2096bf06).
 //!
 //! Why: the drop-in for the script's command line, its stdout and its exit code.
 //! What: [`run`] parses argv as `argparse` does (usage errors exit 2),
@@ -21,8 +22,8 @@ use crate::spec_drift::Outcome;
 use crate::writers::no_checkout;
 
 const PROG: &str = "il_dashboard_sync.py";
-const USAGE: &str = "usage: il_dashboard_sync.py [-h] [--dry-run] [--il-project IL_PROJECT]\n                            [--pm-sweep] [--pm-root PM_ROOT]\n                            [--tasks-db TASKS_DB] [--root ROOT]\n";
-const HELP_TEXT: &str = "usage: il_dashboard_sync.py [-h] [--dry-run] [--il-project IL_PROJECT]\n                            [--pm-sweep] [--pm-root PM_ROOT]\n                            [--tasks-db TASKS_DB] [--root ROOT]\n\nil_dashboard_sync.py: one-way sync from the Architect's Intent Ledger tasks to\ndashboard T items.\n\noptions:\n  -h, --help            show this help message and exit\n  --dry-run\n  --il-project IL_PROJECT\n  --pm-sweep            also sweep PM ledgers (opt-in)\n  --pm-root PM_ROOT     PM ledgers root (implies --pm-sweep; default ~/trusty-\n                        mpm-projects)\n  --tasks-db TASKS_DB   tasks.db with token usage (default\n                        local/cache/tasks.db)\n  --root ROOT           dashboard root (default DASHBOARD_ROOT / local/owner-\n                        queue)\n";
+const USAGE: &str = "usage: il_dashboard_sync.py [-h] [--dry-run] [--il-project IL_PROJECT]\n                            [--pm-sweep] [--pm-root PM_ROOT]\n                            [--tasks-db TASKS_DB] [--only IL_ID] [--root ROOT]\n                            [--override-pm]\n";
+const HELP_TEXT: &str = "usage: il_dashboard_sync.py [-h] [--dry-run] [--il-project IL_PROJECT]\n                            [--pm-sweep] [--pm-root PM_ROOT]\n                            [--tasks-db TASKS_DB] [--only IL_ID] [--root ROOT]\n                            [--override-pm]\n\nil_dashboard_sync.py: one-way sync from the Architect's Intent Ledger tasks to\ndashboard T items.\n\noptions:\n  -h, --help            show this help message and exit\n  --dry-run\n  --il-project IL_PROJECT\n  --pm-sweep            also sweep PM ledgers (opt-in)\n  --pm-root PM_ROOT     PM ledgers root (implies --pm-sweep; default ~/trusty-\n                        mpm-projects)\n  --tasks-db TASKS_DB   tasks.db with token usage (default\n                        local/cache/tasks.db)\n  --only IL_ID          mirror one IL task onto its own items (il == IL_ID)\n                        and nothing else; no creates, closes or sweeps (ilio\n                        apply, ar-Ta5@1122)\n  --root ROOT           dashboard root (default DASHBOARD_ROOT / local/owner-\n                        queue)\n  --override-pm         let the IL pct replace a newer PM-event figure\n                        (progress basis starting `PM `)\n";
 
 const fn flag(long: &'static str) -> Opt {
     Opt {
@@ -40,14 +41,17 @@ const fn value(long: &'static str) -> Opt {
     }
 }
 
-const OPTS: [Opt; 7] = [
+// #12294: freeze 2b2096bf06 adds `--only IL_ID` and `--override-pm`.
+const OPTS: [Opt; 9] = [
     HELP,
     flag("--dry-run"),
     value("--il-project"),
     flag("--pm-sweep"),
     value("--pm-root"),
     value("--tasks-db"),
+    value("--only"),
     value("--root"),
+    flag("--override-pm"),
 ];
 
 /// The steering label when no `owner_name` is configured.
@@ -118,7 +122,7 @@ pub fn run(args: &[String], d: &Deps<'_>) -> Outcome {
         (Ok(x), Ok(y)) => (x, y),
         (Err(e), _) | (_, Err(e)) => return done(String::new(), e, 1),
     };
-    let db_root = a.values[6].clone().filter(|v| !v.is_empty());
+    let db_root = a.values[7].clone().filter(|v| !v.is_empty());
     let lock_root = db_root
         .clone()
         .or_else(|| (d.env)("DASHBOARD_ROOT").filter(|v| !v.is_empty()))
@@ -135,6 +139,8 @@ pub fn run(args: &[String], d: &Deps<'_>) -> Outcome {
             .clone()
             .unwrap_or_else(|| at("local/cache/tasks.db")),
         lock_root,
+        only: a.values[6].clone(),
+        override_pm: a.flags[8],
     };
     let owner = if cfg.owner_name.is_empty() {
         OWNER_FALLBACK.to_owned()

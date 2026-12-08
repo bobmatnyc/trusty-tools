@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use super::plan::{Over, plan_mirror};
+use super::plan::{Over, plan_mirror_with_pm};
 use super::{CONFLICT, Crash, cut, docs::dumps, id_of};
 use crate::Clock;
 use crate::il::Json;
@@ -275,6 +275,25 @@ impl Cx<'_> {
         il: &Json,
         tries: usize,
     ) -> Result<Proc, Crash> {
+        self.mirror_write_with_pm(iid, ver, body, bumped, il, tries, false)
+    }
+
+    /// [`Self::mirror_write`] whose re-plan honours `--override-pm` as the
+    /// script's global `OVERRIDE_PM` does (#12294).
+    ///
+    /// # Errors
+    /// As [`Self::mirror_write`].
+    #[allow(clippy::too_many_arguments)] // #12294: the script's arguments plus its global flag.
+    pub fn mirror_write_with_pm(
+        &self,
+        iid: &str,
+        ver: i64,
+        body: &Json,
+        bumped: &mut HashMap<String, i64>,
+        il: &Json,
+        tries: usize,
+        override_pm: bool,
+    ) -> Result<Proc, Crash> {
         let mut p = self.upd(iid, ver, body, bumped)?;
         for _ in 1..tries {
             if p.code != CONFLICT {
@@ -282,7 +301,10 @@ impl Cx<'_> {
             }
             let fresh = self.dash_items()?.into_iter().find(|x| id_of(x) == iid);
             let plan = match &fresh {
-                Some(f) => plan_mirror(il, std::slice::from_ref(f), self.prefix)?,
+                // #12294: the retry re-plans with the run's --override-pm.
+                Some(f) => {
+                    plan_mirror_with_pm(il, std::slice::from_ref(f), self.prefix, override_pm)?
+                }
                 None => Vec::new(),
             };
             let Some((_, v, b, _)) = plan.first() else {
