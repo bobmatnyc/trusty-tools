@@ -237,7 +237,10 @@ fn il_pct_reject_names_the_value_as_python_repr() -> R {
             "it's about half done now",
             "IL-REJECT PCT pct: an integer 0-100, got \"it's about half done\"",
         ),
-        ("50\\%", "IL-REJECT PCT pct: an integer 0-100, got '50\\\\%'"),
+        (
+            "50\\%",
+            "IL-REJECT PCT pct: an integer 0-100, got '50\\\\%'",
+        ),
     ] {
         let text = block(&format!("task: xa-T01\ndone: d\npct: {pct}\nnext: n"));
         match il::route(&paths, &text, &scan) {
@@ -261,7 +264,11 @@ fn il_pct_unchanged_passes_when_the_task_keeps_a_remaining() -> R {
         (serde_json::json!(null), "", true),
         (serde_json::json!(null), "remaining: one step\n", false),
         (serde_json::json!("two steps"), "", false),
-        (serde_json::json!("two steps"), "remaining: one step\n", false),
+        (
+            serde_json::json!("two steps"),
+            "remaining: one step\n",
+            false,
+        ),
     ] {
         st["tasks"][0]["remaining"] = stored.clone();
         fs::write(&paths.state, st.to_string())?;
