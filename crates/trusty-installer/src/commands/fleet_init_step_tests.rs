@@ -519,3 +519,101 @@ fn no_browser_warn_when_the_browser_ended_up_set_up() {
         );
     }
 }
+
+/// The auto-setup rows `tm install` and `tm fleet init` print on a host with
+/// no cargo (`auto_setup`'s `Install::Missing`); both commands exit 0.
+const NO_CARGO_ROWS: &str = "Setting up trusty-browser and trusty-computer MCP servers\n  \
+     trusty-browser-mcp: skipped: no `cargo` on PATH; not registered (binary missing)\n  \
+     trusty-computer-mcp: skipped: optional, not published to crates.io; not registered \
+     (binary missing)\n";
+
+fn install_no_cargo() -> std::io::Result<RunOutput> {
+    ok(&format!(
+        "{NO_CARGO_ROWS}Framework installed. Run `trusty-mpm daemon` to start.\n"
+    ))
+}
+
+fn init_no_cargo() -> std::io::Result<RunOutput> {
+    ok(&format!("{}{NO_CARGO_ROWS}", fresh_init_steps()))
+}
+
+/// Why (#12894): with no cargo on PATH the skipped browser part printed as
+/// `error: architect setup: ...` and the install exited 2, while the
+/// summarizer's identical skip was info.
+/// What: both commands report the no-cargo row; the step stays `ok` with no
+/// retry, its browser line is `Skipped` and narrated as info, nothing is
+/// narrated as an error, and the issue's backtick-less wording reads the same.
+/// Test: This is the test.
+#[test]
+fn no_cargo_skips_the_browser_as_info_and_keeps_the_step_ok_12894() {
+    let (out, log) = ordered_log(install_no_cargo, init_no_cargo);
+    assert!(out.ok, "{out:?}");
+    assert_eq!(out.retry, None);
+    assert_eq!(out.lines.len(), 3, "{out:?}");
+    let browser = &out.lines[2];
+    assert_eq!(browser.status, SetupStatus::Skipped, "{browser:?}");
+    assert!(browser.line.contains("no `cargo` on PATH"), "{browser:?}");
+    let skipped = format!("Info {}", browser.line);
+    assert!(log.contains(&skipped), "{log:#?}");
+    assert!(!log.iter().any(|l| l.starts_with("Error ")), "{log:#?}");
+
+    // #12894: the wording the issue quotes, without backticks.
+    let plain = RunOutput {
+        success: true,
+        code: Some(0),
+        stdout: "  trusty-browser-mcp: skipped: no cargo on PATH; not registered\n".to_owned(),
+        stderr: String::new(),
+    };
+    assert!(matches!(browser_part(&plain), Browser::NoCargo(_)));
+}
+
+// #12894: from here to the end of the file the tests name only items that
+// exist at 117c6eba5f, so appended there they compile and fail by assertion.
+
+/// tm's browser row on a host with no cargo, in the wording the issue quotes.
+const ISSUE_NO_CARGO_ROW: &str =
+    "  trusty-browser-mcp: skipped: no cargo on PATH; not registered (binary missing)\n";
+
+/// `tm fleet init --no-launch` on a host with no cargo: its steps, then the row.
+fn init_issue_no_cargo() -> std::io::Result<RunOutput> {
+    ok(&format!("{}{ISSUE_NO_CARGO_ROW}", fresh_init_steps()))
+}
+
+/// Why (#12894): tm's no-cargo browser skip failed the step and printed as
+/// `error: architect setup: ...`, so the install exited 2.
+/// What: both commands print the issue's row and exit 0; the step is `ok`
+/// with no retry, its browser line is `Skipped` and narrated at `Info`, and
+/// nothing is narrated at `Error`.
+/// Test: This is the test.
+#[test]
+fn the_issue_no_cargo_row_keeps_the_step_ok_and_prints_as_info_12894() {
+    let (out, log) = ordered_log(
+        || ok(&format!("{ISSUE_NO_CARGO_ROW}Framework installed.\n")),
+        init_issue_no_cargo,
+    );
+    assert!(out.ok, "{out:?}");
+    assert_eq!(out.retry, None, "{out:?}");
+    assert_eq!(out.lines.len(), 3, "{out:?}");
+    let browser = &out.lines[2];
+    assert_eq!(browser.status, SetupStatus::Skipped, "{browser:?}");
+    assert!(log.contains(&format!("Info {}", browser.line)), "{log:#?}");
+    assert!(!log.iter().any(|l| l.starts_with("Error ")), "{log:#?}");
+}
+
+/// Why (#12894): the no-cargo skip ranks below every failure, so a real
+/// browser build failure beside it still fails the step.
+/// What: `tm install` reports a failed browser build and fleet init reports
+/// the no-cargo row; the step is not `ok`, names the build retry, and its
+/// browser line is the build failure.
+/// Test: This is the test.
+#[test]
+fn a_real_browser_failure_beside_a_no_cargo_row_still_fails_the_step_12894() {
+    let (out, log) = ordered_log(install_browser_unbuilt, init_issue_no_cargo);
+    assert!(!out.ok, "{out:?}");
+    assert_eq!(out.retry.as_deref(), Some(RETRY_BROWSER_BUILD));
+    assert_eq!(out.lines.len(), 3, "{out:?}");
+    let browser = &out.lines[2];
+    assert_eq!(browser.status, SetupStatus::Failed, "{browser:?}");
+    assert!(browser.line.contains("exit status: 101"), "{browser:?}");
+    assert!(log.contains(&format!("Error {}", browser.line)), "{log:#?}");
+}

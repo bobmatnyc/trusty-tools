@@ -719,3 +719,245 @@ async fn an_okg_search_logs_its_arguments_and_returned_paths() {
         "a log line carried line text: {out}"
     );
 }
+
+/// #12832 item 11: the by-title request quoted from the Codex UAT.
+const BY_TITLE: &str = "Open my draft by title: Noon Lantern. Give me the editor link.";
+
+/// #12832 item 11: a second phrasing of the same request.
+const TITLED: &str =
+    "Can you pull up the draft titled \"Noon Lantern\" and give me the link to edit it?";
+
+/// A model's generic reply that it cannot reach the owner's files.
+const NO_ACCESS: &str =
+    "I'm sorry, but I don't have access to your files or drafts, so I can't open that for you.";
+
+/// The engine's reply when no document has the requested title.
+const NOT_FOUND: &str = "The title \"Noon Lantern\" was not found";
+
+/// A home whose OKG holds one draft per `(file, heading)`, ingested from
+/// `<tmp>/desk`; each draft's canonical source path, in order.
+async fn titled_home(
+    tmp: &tempfile::TempDir,
+    drafts: &[(&str, &str)],
+) -> (AssistantHome, Vec<PathBuf>) {
+    let home = instance(tmp);
+    let desk = tmp.path().join("desk");
+    std::fs::create_dir_all(&desk).unwrap();
+    for (file, title) in drafts {
+        std::fs::write(
+            desk.join(file),
+            format!("# {title}\n\nA fictional draft.\n"),
+        )
+        .unwrap();
+    }
+    ingest(&home, &desk, "desk-drafts").await;
+    let sources = drafts
+        .iter()
+        .map(|(file, _)| std::fs::canonicalize(desk.join(file)).unwrap())
+        .collect();
+    (home, sources)
+}
+
+/// Assert `answer` holds none of the model's no-access wording.
+fn assert_no_access_gone(question: &str, answer: &str) {
+    for words in ["access", "I'm sorry", "can't open"] {
+        assert!(!answer.contains(words), "{question}: `{words}` in {answer}");
+    }
+}
+
+/// Item 11, found: `question` against a draft titled "Noon Lantern" gets
+/// its source path and editor link, the engine's search reaches the model's
+/// first request, and the model's no-access reply does not survive.
+async fn assert_found(question: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [("lantern.md", "Noon Lantern"), ("harbor.md", OTHER_TITLE)];
+    let (home, sources) = titled_home(&tmp, &drafts).await;
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let answer = ask(&home, &tmp, llm.clone(), question).await;
+
+    let path = sources[0].display().to_string();
+    assert!(answer.contains(&path), "{question}: {answer}");
+    assert!(answer.contains(&link(&sources[0])), "{question}: {answer}");
+    assert_no_access_gone(question, &answer);
+    let seen = tool_messages(&llm, 0);
+    assert!(
+        seen.iter().any(|m| m.contains(&path)),
+        "{question}: {seen:?}"
+    );
+}
+
+/// Item 11, not found: `question` against a draft titled "A Lantern at
+/// Noon" (the title's words reordered) gets the engine's not-found reply
+/// with that closest title, and no path, no link and no no-access wording.
+async fn assert_not_found(question: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [
+        ("lantern.md", "A Lantern at Noon"),
+        ("harbor.md", OTHER_TITLE),
+    ];
+    let (home, sources) = titled_home(&tmp, &drafts).await;
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let answer = ask(&home, &tmp, llm, question).await;
+
+    assert!(answer.contains(NOT_FOUND), "{question}: {answer}");
+    assert!(answer.contains("A Lantern at Noon"), "{question}: {answer}");
+    assert!(!answer.contains(NO_ACCESS), "{question}: {answer}");
+    assert_no_access_gone(question, &answer);
+    assert!(!answer.contains("/docs?file="), "{question}: {answer}");
+    for source in &sources {
+        let path = source.display().to_string();
+        assert!(!answer.contains(&path), "{question}: {answer}");
+    }
+}
+
+/// #12832 item 11, phrasing A, found.
+#[tokio::test]
+async fn a_by_title_request_returns_the_editor_link() {
+    assert_found(BY_TITLE).await;
+}
+
+/// #12832 item 11, phrasing B, found.
+#[tokio::test]
+async fn a_titled_request_returns_the_editor_link() {
+    assert_found(TITLED).await;
+}
+
+/// #12832 item 11, phrasing A, not found (Codex UAT at 351e7a0d39).
+#[tokio::test]
+async fn a_by_title_request_for_a_missing_title_says_not_found() {
+    assert_not_found(BY_TITLE).await;
+}
+
+/// #12832 item 11, phrasing B, not found.
+#[tokio::test]
+async fn a_titled_request_for_a_missing_title_says_not_found() {
+    assert_not_found(TITLED).await;
+}
+
+/// #12832 item 11 (Architect ruling): a one-word title is looked up on the
+/// by-title form, found or not found; a question merely holding it is
+/// answered as before, byte for byte.
+#[tokio::test]
+async fn a_one_word_title_is_looked_up_only_on_the_by_title_form() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [("noon.md", "Noon"), ("harbor.md", OTHER_TITLE)];
+    let (home, sources) = titled_home(&tmp, &drafts).await;
+
+    let question = "Open my draft by title: Noon.";
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let answer = ask(&home, &tmp, llm, question).await;
+    assert!(
+        answer.contains(&sources[0].display().to_string()),
+        "{answer}"
+    );
+    assert!(answer.contains(&link(&sources[0])), "{answer}");
+    assert_no_access_gone(question, &answer);
+
+    let question = "Open my draft by title: Dusk.";
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let answer = ask(&home, &tmp, llm, question).await;
+    assert!(
+        answer.contains("The title \"Dusk\" was not found"),
+        "{answer}"
+    );
+    assert!(!answer.contains("/docs?file="), "{answer}");
+    assert_no_access_gone(question, &answer);
+
+    let reply = "Noon is twelve o'clock, midday.";
+    let llm = Arc::new(Scripted::new(vec![text(reply)]));
+    let answer = ask(&home, &tmp, llm, "What time of day is Noon?").await;
+    assert_eq!(answer, reply);
+}
+
+/// #12832 item 11, no false trigger: "titled" and "by title" in another
+/// sense get no by-title reply; the answer is returned byte for byte.
+#[tokio::test]
+async fn a_title_in_another_sense_gets_no_by_title_reply() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [
+        ("lantern.md", "A Lantern at Noon"),
+        ("harbor.md", OTHER_TITLE),
+    ];
+    let (home, _) = titled_home(&tmp, &drafts).await;
+    let reply = "A lantern swings over the quay while the bells ring twelve.";
+    for question in [
+        "Write a short poem titled \"Noon Lantern\" about a harbor at midday.",
+        "Sort my reading list by title and tell me which comes first.",
+    ] {
+        let llm = Arc::new(Scripted::new(vec![text(reply)]));
+        assert_eq!(ask(&home, &tmp, llm, question).await, reply, "{question}");
+    }
+}
+
+/// #12832 item 11, no false trigger: an ordinary question gets no by-title
+/// reply, even when the model says it has no access.
+#[tokio::test]
+async fn an_ordinary_question_gets_no_by_title_reply() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [
+        ("lantern.md", "A Lantern at Noon"),
+        ("harbor.md", OTHER_TITLE),
+    ];
+    let (home, _) = titled_home(&tmp, &drafts).await;
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let question = "How long should a short story be?";
+    assert_eq!(ask(&home, &tmp, llm, question).await, NO_ACCESS);
+}
+
+/// #12832 item 11 (Architect ruling): a revise request naming an existing
+/// title is no lookup; the model's revision stands, unreplaced.
+#[tokio::test]
+async fn a_revise_request_by_title_keeps_the_model_revision() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [("lantern.md", "Noon Lantern"), ("harbor.md", OTHER_TITLE)];
+    let (home, _) = titled_home(&tmp, &drafts).await;
+    let revision =
+        "Here is the shorter draft: The lantern burned at noon, and the quay fell quiet.";
+    let llm = Arc::new(Scripted::new(vec![text(revision)]));
+    let question = "Revise my draft titled \"Noon Lantern\" to be shorter.";
+    let answer = ask(&home, &tmp, llm, question).await;
+    assert!(answer.contains(revision), "{answer}");
+    assert!(!answer.contains(NOT_FOUND), "{answer}");
+}
+
+/// #12832 item 11 (Architect ruling): a rewrite request for a title no
+/// document has is no lookup; the model's text stands, with no not-found
+/// reply.
+#[tokio::test]
+async fn a_rewrite_request_for_a_missing_title_keeps_the_model_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [
+        ("lantern.md", "A Lantern at Noon"),
+        ("harbor.md", OTHER_TITLE),
+    ];
+    let (home, _) = titled_home(&tmp, &drafts).await;
+    let reply = "A new article: at noon a lantern still burned above the empty quay.";
+    let llm = Arc::new(Scripted::new(vec![text(reply)]));
+    let question = "Rewrite the article titled \"Noon Lantern\".";
+    let answer = ask(&home, &tmp, llm, question).await;
+    assert!(answer.contains(reply), "{answer}");
+    assert!(!answer.contains(NOT_FOUND), "{answer}");
+    assert!(!answer.contains("was not found"), "{answer}");
+}
+
+/// #12832 item 11 (Architect ruling): on a found lookup, an answer that
+/// already holds the editor link stands; the link shows once and the source
+/// path is present.
+#[tokio::test]
+async fn a_found_title_keeps_an_answer_that_holds_the_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [("lantern.md", "Noon Lantern"), ("harbor.md", OTHER_TITLE)];
+    let (home, sources) = titled_home(&tmp, &drafts).await;
+    let editor = link(&sources[0]);
+    let kept = "It is a short piece about a lantern on a quay.";
+    let answer_text = format!("I found your draft. {kept}\n\nEditor link: {editor}");
+    let llm = Arc::new(Scripted::new(vec![text(&answer_text)]));
+    let answer = ask(&home, &tmp, llm, BY_TITLE).await;
+    assert!(answer.contains(kept), "{answer}");
+    assert_eq!(answer.matches(editor.as_str()).count(), 1, "{answer}");
+    assert!(
+        answer.contains(&sources[0].display().to_string()),
+        "{answer}"
+    );
+    assert_no_access_gone(BY_TITLE, &answer);
+}

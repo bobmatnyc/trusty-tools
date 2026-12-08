@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::{Scripted, empty_servers, instance, text, tool_call, tool_names};
+use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
+use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
+use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
 use crate::ask::okg_search::OkgSearchTool;
 use crate::ask::propose_handoff::ProposeHandoffTool;
 use crate::ask::tools::{
@@ -18,8 +20,8 @@ use crate::ask::tools::{
     is_read_only, read_only_view,
 };
 use crate::ask::{
-    AskEngine, Exclusion, OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME, SEND_EMAIL_TOOL_NAME,
-    WEB_SEARCH_TOOL_NAME,
+    ABOUT_ME_TOOL_NAME, AskEngine, Exclusion, OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME,
+    SAVE_MARKDOWN_TOOL_NAME, SEND_EMAIL_TOOL_NAME, WEB_SEARCH_TOOL_NAME,
 };
 use crate::assistants::AssistantHome;
 use crate::handoff::Ledger;
@@ -126,7 +128,8 @@ fn path_argument_tools_are_never_registered() {
         .iter()
         .map(|(t, _)| t.to_string())
         .collect();
-    let (view, excluded) = read_only_view(&scratch, &loaded);
+    let (view, excluded) =
+        read_only_view(&scratch, &loaded, &unbound(), "izzie", Ok("izzie".into()));
     assert!(tool_names(&view).is_empty(), "{:?}", tool_names(&view));
     let reasons: Vec<(&str, &str)> = excluded
         .iter()
@@ -160,24 +163,44 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
     {
         scratch.register(Arc::new(Named(name)));
     }
-    let (view, _) = read_only_view(&scratch, &catalog());
+    let (view, _) = read_only_view(
+        &scratch,
+        &catalog(),
+        &unbound(),
+        "izzie",
+        Ok("izzie".into()),
+    );
     let mut expected: Vec<String> = KEPT.iter().map(|t| t.to_string()).collect();
     expected.sort();
     assert_eq!(tool_names(&view), expected);
 }
 
-/// The ask registry: `okg_search`, `propose_handoff`, `send_email` and
-/// `web_search`, sorted.
+/// The ask registry's native tools, sorted. See #12453: the conflict tool is
+/// registered; `workspace_edit` is not. #12921: the own calendar and task
+/// tools are not, with no `[grants]` row (`write_grants_tests`). #12832:
+/// `save_markdown` is. #12974: both invite tools are.
 const ASK_NATIVE_TOOLS: &[&str] = &[
+    // #12945: the read-only `about_me`, registered inside the gate.
+    ABOUT_ME_TOOL_NAME,
+    CONFLICTS_TOOL_NAME,
+    // #12974: the invite read and its approval-gated private copy.
+    COPY_TOOL_NAME,
+    FIND_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
+    // #12832 crit 7: the read of a saved file, offered beside `save_markdown`.
+    "read_saved_markdown",
+    SAVE_MARKDOWN_TOOL_NAME,
     SEND_EMAIL_TOOL_NAME,
+    // #12453: the read-only `service_directory`, registered inside the gate.
+    "service_directory",
     WEB_SEARCH_TOOL_NAME,
 ];
 
 /// Why: #12453 AC4 — the registry admits the native `propose_handoff`,
 /// `send_email` (approval-gated, see `mail_tests`) and the read-only
-/// `web_search`, and no coding tool and no MCP write or send tool.
+/// `web_search`, and no coding tool and no MCP write or send tool;
+/// #12832 — the one write is `save_markdown`.
 /// Test: itself.
 #[tokio::test]
 async fn the_registry_holds_no_coding_write_or_send_tool() {
@@ -186,7 +209,7 @@ async fn the_registry_holds_no_coding_write_or_send_tool() {
     let servers = empty_servers(&tmp);
 
     let set = McpToolSet::load_at(&servers, home.path()).await;
-    let tools = build_registry(&home, &set);
+    let tools = build_registry(&home, &set, "ta-ask:izzie");
     assert_eq!(tool_names(&tools.registry), ASK_NATIVE_TOOLS);
 
     // What the model is actually offered on an ask.
@@ -356,6 +379,35 @@ fn the_system_prompt_says_a_handoff_is_not_doing_the_work() {
     ] {
         assert!(template.contains("not a coder"));
     }
+}
+
+/// Why: #12981 — asked for live train times, an assistant without a train
+/// tool answered from a web search and never said it had no train tool.
+/// What: the composed prompt of a home without skills carries the rule; in a
+/// home holding the Metro-North skill the rule comes before the skill's own
+/// instructions, so the skill is not overruled.
+/// Test: itself.
+#[test]
+fn the_system_prompt_says_when_it_has_no_tool() {
+    const RULE: &str = "When the user asks for something that needs a dedicated tool you do \
+         not have (for example live train times), say plainly 'I have no tool for that' before \
+         offering alternatives. A web search is not a substitute for live data.\n";
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let prompt = crate::ask::system_prompt(&home, "be brief");
+    assert!(prompt.contains(RULE), "{prompt}");
+
+    let unit = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../content/agents/trusty-agents/agents/izzie/skills/metro-north");
+    let dir = home.path().join("skills").join("metro-north");
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in ["skill.toml", "instructions.md"] {
+        std::fs::copy(unit.join(file), dir.join(file)).unwrap();
+    }
+    let prompt = crate::ask::system_prompt(&home, "be brief");
+    let rule = prompt.find(RULE).expect("rule");
+    let skill = prompt.find("Skill `metro-north`").expect("skill section");
+    assert!(rule < skill, "{prompt}");
 }
 
 #[tokio::test]

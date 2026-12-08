@@ -89,6 +89,7 @@ async fn rest_send_refuses_a_typed_draft() {
         &id,
         SendInputRequest {
             text: "hello control".into(),
+            origin: None,
         },
     )
     .await;
@@ -129,6 +130,7 @@ async fn rest_send_delivers_into_an_empty_box() {
         &id,
         SendInputRequest {
             text: "hello control".into(),
+            origin: None,
         },
     )
     .await;
@@ -140,4 +142,188 @@ async fn rest_send_delivers_into_an_empty_box() {
     assert!(body.get("error").is_none(), "{body}");
     let keys = fake.pane_key_calls.lock().unwrap().clone();
     assert_eq!(keys, vec![("%1".to_string(), "Enter".to_string())]);
+}
+
+/// #12897: write `[pm] task_ref_mode = "refuse"` under the daemon's root.
+fn set_refuse(root: &tempfile::TempDir) {
+    std::fs::write(
+        root.path().join("config.toml"),
+        "[pm]\ntask_ref_mode = \"refuse\"\n",
+    )
+    .expect("write config");
+}
+
+/// The tmux calls the fake recorded against a pane or session.
+fn tmux_calls(fake: &FakeTmuxDriver) -> usize {
+    fake.pane_literal_calls.lock().unwrap().len()
+        + fake.pane_key_calls.lock().unwrap().len()
+        + fake.pane_send_calls.lock().unwrap().len()
+        + fake.pane_capture_calls.lock().unwrap().len()
+        + fake.send_calls.lock().unwrap().len()
+}
+
+/// A send request with the default (relay) origin.
+fn relay(text: &str) -> SendInputRequest {
+    SendInputRequest {
+        text: text.into(),
+        origin: None,
+    }
+}
+
+/// #12897: warn mode (no config) delivers a relay with no task over HTTP and
+/// MCP, and both answers carry `warning`.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn relay_without_task_warns_over_http_and_mcp() {
+    let text = "hello control";
+    let shown = format!("● Working…\n❯ {text}\n");
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+
+    let outcome = send_core(&state, &id, relay(text)).await;
+    let body = json_body(&outcome);
+    assert_eq!(outcome.status, 200, "{body}");
+    assert_eq!(body["sent"], serde_json::json!(true), "{body}");
+    assert!(
+        body["warning"]
+            .as_str()
+            .is_some_and(|w| w.contains("Task: <id>")),
+        "{body}"
+    );
+
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+    let value = crate::daemon::mcp_session::session_send(&state, &id, text)
+        .await
+        .expect("send");
+    assert_eq!(value["sent"], serde_json::json!(true), "{value}");
+    assert!(value["warning"].is_string(), "{value}");
+}
+
+/// #12897: refuse mode answers 409 `task_id_missing` over HTTP and
+/// `sent: false` over MCP, and the tmux layer sees no call.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn relay_without_task_is_refused_over_http_and_mcp() {
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let (state, fake, id) = active_session(&root, EMPTY_BOX, EMPTY_BOX).await;
+    set_refuse(&root);
+
+    let outcome = send_core(&state, &id, relay("hello control")).await;
+    let body = json_body(&outcome);
+    assert_eq!(outcome.status, 409, "{body}");
+    assert_eq!(body["sent"], serde_json::json!(false), "{body}");
+    assert_eq!(body["submit_state"], "task_id_missing", "{body}");
+    assert!(
+        body["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("Task: <id>")),
+        "{body}"
+    );
+    assert!(body["error"].is_string(), "{body}");
+
+    let value = crate::daemon::mcp_session::session_send(&state, &id, "Task: ti-G01 go")
+        .await
+        .expect("a refusal is a verdict");
+    assert_eq!(value["sent"], serde_json::json!(false), "{value}");
+    assert_eq!(value["submit_state"], "task_id_missing", "{value}");
+    assert!(value["reason"].is_string(), "{value}");
+    assert_eq!(tmux_calls(&fake), 0, "the tmux layer saw a call");
+}
+
+/// #12897: refuse mode delivers a relay that names a ledger task, and the body
+/// carries no `warning` key, as before.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn relay_with_task_is_delivered_in_refuse_mode_without_warning() {
+    let text = "Task: zz-T00@0101 rebase";
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let shown = format!("● Working…\n❯ {text}\n");
+    let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+    set_refuse(&root);
+
+    let outcome = send_core(&state, &id, relay(text)).await;
+    let body = json_body(&outcome);
+    assert_eq!(outcome.status, 200, "{body}");
+    assert_eq!(body["submit_state"], "submitted", "{body}");
+    assert!(body.get("warning").is_none(), "{body}");
+}
+
+/// #12897: a config.toml the daemon cannot use falls back to warn, and both
+/// the HTTP body and the MCP answer name the fault; neither claims the file
+/// says "warn".
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_broken_config_is_named_in_the_http_and_mcp_warning() {
+    let text = "hello control";
+    let shown = format!("● Working…\n❯ {text}\n");
+    let broken = "[pm]\ntask_ref_mode = \"Refuse\"\n";
+    let named = |w: &serde_json::Value| {
+        w.as_str().is_some_and(|w| {
+            w.contains("could not be used") && w.contains("Refuse") && !w.contains("is \"warn\"")
+        })
+    };
+
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+    std::fs::write(root.path().join("config.toml"), broken).expect("write config");
+    let outcome = send_core(&state, &id, relay(text)).await;
+    let body = json_body(&outcome);
+    assert_eq!(outcome.status, 200, "{body}");
+    assert!(named(&body["warning"]), "{body}");
+
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let (state, _fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+    std::fs::write(root.path().join("config.toml"), broken).expect("write config");
+    let value = crate::daemon::mcp_session::session_send(&state, &id, text)
+        .await
+        .expect("send");
+    assert_eq!(value["sent"], serde_json::json!(true), "{value}");
+    assert!(named(&value["warning"]), "{value}");
+}
+
+/// #12897: a dotted-key `refuse` refuses over HTTP, as the `[pm]` table form does.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_dotted_key_refuse_is_refused_over_http() {
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let (state, fake, id) = active_session(&root, EMPTY_BOX, EMPTY_BOX).await;
+    std::fs::write(
+        root.path().join("config.toml"),
+        "pm.task_ref_mode = \"refuse\"\n",
+    )
+    .expect("write config");
+    let outcome = send_core(&state, &id, relay("hello control")).await;
+    assert_eq!(outcome.status, 409, "{}", json_body(&outcome));
+    assert_eq!(tmux_calls(&fake), 0, "the tmux layer saw a call");
+}
+
+/// #12897: in refuse mode `origin: "owner"` delivers with no task; an
+/// unknown origin is a 400 that touches no pane.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn owner_origin_is_exempt_and_unknown_origin_is_400() {
+    let text = "hello control";
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let shown = format!("● Working…\n❯ {text}\n");
+    let (state, fake, id) = active_session(&root, EMPTY_BOX, &shown).await;
+    set_refuse(&root);
+
+    let bogus = SendInputRequest {
+        text: text.into(),
+        origin: Some("architect".into()),
+    };
+    let outcome = send_core(&state, &id, bogus).await;
+    assert_eq!(outcome.status, 400);
+    assert_eq!(tmux_calls(&fake), 0, "a 400 touches no pane");
+
+    let owner = SendInputRequest {
+        text: text.into(),
+        origin: Some("owner".into()),
+    };
+    let outcome = send_core(&state, &id, owner).await;
+    let body = json_body(&outcome);
+    assert_eq!(outcome.status, 200, "{body}");
+    assert_eq!(body["submit_state"], "submitted", "{body}");
+    assert!(body.get("warning").is_none(), "{body}");
 }

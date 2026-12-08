@@ -9,11 +9,18 @@
 //!   more words ([`okg_docs::named_title`]), the engine runs `okg_search`
 //!   for that title before the model, through the logged registry, and puts
 //!   the call and its result in the transcript after the question.
+//!   A by-title lookup request ([`lookup_title`], #12832 item 11) is read
+//!   only for the document with exactly that title.
 //! - [`settle`]: an editor link the model put under a host
 //!   (`http://localhost:8080/docs?file=…`) loses the host, so only the
 //!   relative `/docs?file=…` link shows. A question naming a title gets that
 //!   document's source file and editor link appended when the answer lacks
-//!   them; the link is never added twice. When no
+//!   them; the link is never added twice. A by-title lookup request
+//!   ([`lookup_title`]; a build or revise request is none) whose title no
+//!   document has gets `titled_reply` in place of the answer; one whose
+//!   document the answer names by neither source path nor editor link gets
+//!   it too; any other keeps the answer, with what it lacks appended as
+//!   above. When no
 //!   `okg_search` of the turn found a file holding every term (each found
 //!   nothing, or only retried with fewer terms), an answer naming a `.md`,
 //!   `.markdown` or `.txt` path that no successful tool result or the
@@ -40,6 +47,7 @@ use super::okg_docs::{self, Document};
 use super::okg_search::{
     CLOSEST_TITLES, FEWER_TERMS, MAX_FILES_SCANNED, NO_MATCHES, OKG_SEARCH_TOOL_NAME,
 };
+use super::source_lookup;
 use crate::assistants::AssistantHome;
 
 /// The tool call id the title read carries in the transcript.
@@ -89,7 +97,12 @@ pub async fn read_titled(
     bound: Duration,
 ) -> Option<String> {
     let docs = documents(home).await;
-    let (_, title) = okg_docs::named_title(question, &docs)?;
+    // #12832 item 11: a by-title lookup is read by its whole title.
+    let asked = lookup_title(question);
+    let (_, title) = match &asked {
+        Some(asked) => okg_docs::title_match(asked, &docs),
+        None => okg_docs::named_title(question, &docs),
+    }?;
     let args = json!({ "query": title });
     let dispatch = registry.dispatch(OKG_SEARCH_TOOL_NAME, args.clone());
     let result = match tokio::time::timeout(bound, dispatch).await {
@@ -184,22 +197,110 @@ pub async fn settle(
 ) -> String {
     let mut out = relative_links(answer);
     let docs = documents(home).await;
-    if let Some((doc, title)) = okg_docs::named_title(question, &docs) {
-        let link = okg_docs::editor_link(&doc.source);
-        let linked = has_link(&out, &link);
-        if !names(&out, &doc.source) {
-            let mut note = format!("The document \"{title}\" is at `{}`.", doc.source.display());
-            if !linked {
-                note.push_str(&format!(" Open it in the editor: {link}"));
-            }
-            append_note(&mut out, &note);
-        } else if !linked {
-            append_note(&mut out, &format!("Open it in the editor: {link}"));
+    // #12832 item 11: only a lookup by title may replace the answer.
+    let asked = lookup_title(question);
+    let named = match &asked {
+        Some(asked) => okg_docs::title_match(asked, &docs),
+        None => okg_docs::named_title(question, &docs),
+    };
+    match (asked.as_deref(), named) {
+        (Some(asked), None) => out = titled_reply(asked, &docs, &out),
+        (Some(asked), Some((doc, _)))
+            if !names(&out, &doc.source)
+                && !has_link(&out, &okg_docs::editor_link(&doc.source)) =>
+        {
+            out = titled_reply(asked, &docs, &out);
         }
-    } else if let Some(reply) = unmatched_path(&out, question, calls, home) {
-        out = reply;
+        (_, Some((doc, title))) => {
+            let link = okg_docs::editor_link(&doc.source);
+            let linked = has_link(&out, &link);
+            if !names(&out, &doc.source) {
+                let mut note =
+                    format!("The document \"{title}\" is at `{}`.", doc.source.display());
+                if !linked {
+                    note.push_str(&format!(" Open it in the editor: {link}"));
+                }
+                append_note(&mut out, &note);
+            } else if !linked {
+                append_note(&mut out, &format!("Open it in the editor: {link}"));
+            }
+        }
+        (None, None) => {
+            if let Some(reply) = unmatched_path(&out, question, calls, home) {
+                out = reply;
+            }
+        }
     }
     handoff_claims::guard(&out, calls, home)
+}
+
+/// The title of a by-title lookup request, or `None`.
+///
+/// Why: #12832 item 11 (Architect ruling) — the by-title reply answers a
+/// lookup only; a build or revise request ("Revise my draft titled …") keeps
+/// the model's answer and is read as on main, by [`okg_docs::named_title`].
+/// What: [`okg_docs::requested_title`], unless
+/// [`source_lookup::builds_or_revises`]; [`read_titled`] and [`settle`] both
+/// decide by this one function.
+/// Test: `super::tests::writing_tests::a_revise_request_by_title_keeps_the_model_revision`,
+/// `super::tests::writing_tests::a_rewrite_request_for_a_missing_title_keeps_the_model_text`,
+/// `super::tests::writing_tests::a_by_title_request_returns_the_editor_link`.
+fn lookup_title(question: &str) -> Option<String> {
+    if source_lookup::builds_or_revises(question) {
+        return None;
+    }
+    okg_docs::requested_title(question)
+}
+
+/// The reply to a by-title lookup request for `asked` ([`lookup_title`]),
+/// in place of the model's answer.
+///
+/// Why: #12832 item 11 — the model's generic no-access reply never stands
+/// for a lookup naming a draft by title.
+/// What: [`settle`] calls it when no document has the title `asked`, or
+/// when the answer names the document by neither source path nor editor
+/// link. The document titled `asked` ([`okg_docs::title_match`]) gets its
+/// source file and editor link; else the title was not found, with up to
+/// three closest titles ([`okg_docs::closest_titles`]) and no path or link.
+/// A closing `thread-name:` line of `answer` is kept.
+/// Test: `super::tests::writing_tests::a_by_title_request_returns_the_editor_link`,
+/// `super::tests::writing_tests::a_titled_request_for_a_missing_title_says_not_found`,
+/// `super::tests::writing_tests::a_one_word_title_is_looked_up_only_on_the_by_title_form`,
+/// `super::tests::writing_tests::a_found_title_keeps_an_answer_that_holds_the_link`.
+fn titled_reply(asked: &str, docs: &[Document], answer: &str) -> String {
+    let mut reply = match okg_docs::title_match(asked, docs) {
+        Some((doc, title)) => format!(
+            "The document \"{title}\" is at `{}`. Open it in the editor: {}",
+            doc.source.display(),
+            okg_docs::editor_link(&doc.source)
+        ),
+        None => {
+            tracing::warn!("ask: no document has the requested title; answer replaced");
+            let closest: Vec<String> = okg_docs::closest_titles(asked, docs)
+                .iter()
+                .map(|t| format!("\"{t}\""))
+                .collect();
+            let mut reply = format!(
+                "The title \"{asked}\" was not found in my OKG, so I have no editor link for it."
+            );
+            if closest.is_empty() {
+                reply.push_str(" No document title is close to it.");
+            } else {
+                reply.push_str(&format!(
+                    " The closest document titles are: {}.",
+                    closest.join(", ")
+                ));
+            }
+            reply
+        }
+    };
+    for line in answer
+        .lines()
+        .filter(|l| l.trim_start().to_lowercase().starts_with(THREAD_NAME_TAG))
+    {
+        reply.push_str(&format!("\n\n{line}"));
+    }
+    reply
 }
 
 /// `answer` with every editor link under a host made relative: only the

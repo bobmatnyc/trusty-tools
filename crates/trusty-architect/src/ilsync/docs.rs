@@ -290,16 +290,47 @@ pub fn new_decision(
 /// # Errors
 /// An option the script cannot read.
 pub fn new_pm_decision(i: &Json, session: &str, project: &str) -> Result<Option<Json>, Crash> {
+    new_pm_decision_with_alerts(i, session, project, &mut Vec::new())
+}
+
+/// Why: a PM item reaches the owner whole, and the sweep says when it was not (#12294).
+/// What: `new_pm_decision(i, session, project, alerts)` at 2b2096bf06: the
+/// title without a cut tail (`uncut`) and a cut-note in the summary; a field
+/// holding a command outside a copy block is replaced by a pointer; each case
+/// adds a line to `alerts`.
+/// Test: `ilsync_goldens_replay_against_the_port` (`pm-sweep-cut-title`, `pm-sweep-inline-command`).
+///
+/// # Errors
+/// An option the script cannot read.
+pub fn new_pm_decision_with_alerts(
+    i: &Json,
+    session: &str,
+    project: &str,
+    alerts: &mut Vec<String>,
+) -> Result<Option<Json>, Crash> {
     let is_d = sv(i, "kind") == Some("question");
     let opts = sorted_opts(i.get("opts"))?;
     if is_d && opts.is_empty() {
         return Ok(None);
     }
     let id = i.get("id").cloned().unwrap_or(Json::Null).py_str();
-    let head = i
-        .get("title")
-        .filter(|v| v.truthy())
-        .map_or_else(|| id.clone(), Json::py_str);
+    let raw = i.get("title").filter(|v| v.truthy()).map(Json::py_str);
+    // #12294: `oic.uncut(i.get("title") or i["id"])`: the cut tail goes, and the summary says so.
+    let (head, cut) = super::owner_uncut::uncut(raw.as_deref().unwrap_or(&id));
+    let note = if cut {
+        format!("\nThe PM ledger cut this title at its source; ask {session} for the rest.")
+    } else {
+        String::new()
+    };
+    if cut {
+        let raw = raw.unwrap_or_default();
+        let chars: Vec<char> = raw.chars().collect();
+        let tail: String = chars[chars.len().saturating_sub(40)..].iter().collect();
+        alerts.push(format!(
+            "{id}: title was cut at the PM ledger ({}); written without the cut tail, ask {session} to refile it whole",
+            crate::pystr::py_repr(&tail)
+        ));
+    }
     let mut full = vec![head.clone()];
     for k in TEXT_FIELDS {
         if let Some(v) = i.get(k).filter(|v| v.truthy()) {
@@ -316,7 +347,7 @@ pub fn new_pm_decision(i: &Json, session: &str, project: &str) -> Result<Option<
         ("title", format!("{session}: {head}").into()),
         (
             "summary",
-            format!("{joined} (PM ledger {id}, {session})").into(),
+            format!("{joined}{note} (PM ledger {id}, {session})").into(),
         ),
         ("goal", "G01".into()),
         ("projects", Json::Arr(vec![project.into()])),
@@ -334,6 +365,7 @@ pub fn new_pm_decision(i: &Json, session: &str, project: &str) -> Result<Option<
             &format!("PM ledger item {id} in session {session} ({project})"),
         );
     }
+    super::owner_uncut::guard_fields(&mut doc, &id, session, alerts);
     Ok(Some(doc))
 }
 

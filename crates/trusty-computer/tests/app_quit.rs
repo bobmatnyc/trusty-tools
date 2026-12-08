@@ -236,9 +236,20 @@ fn fake_osascript_spawns_while_siblings_fork() {
 #[test]
 fn system_quitter_timeout_after_check_is_pending() {
     let dir = tempfile::tempdir().expect("tmp");
-    let q = fake_osascript(&dir, &format!("echo {CHECKED_MARK} >&2\nexec sleep 30"));
+    let marked = dir.path().join("marked");
+    let q = fake_osascript(
+        &dir,
+        &format!(
+            "echo {CHECKED_MARK} >&2\n: > '{}'\nexec sleep 30",
+            marked.display()
+        ),
+    );
     let start = Instant::now();
-    assert_eq!(q.quit(1, "x.y"), Ok(QuitOutcome::Pending));
+    // #11990: hold the deadline until the script has written the mark, however slow the host.
+    assert_eq!(
+        q.quit_when(1, "x.y", || marked.exists()),
+        Ok(QuitOutcome::Pending)
+    );
     let took = start.elapsed();
     assert!(
         took < Duration::from_secs(10),
@@ -254,12 +265,13 @@ fn system_quitter_timeout_before_check_is_an_error() {
     let hung = fake_osascript(&dir, "exec sleep 30");
     assert_eq!(hung.timeout, Duration::from_millis(300));
     assert_timed_out(hung.quit(1, "x.y"));
+    // #11990: a closed gate: the exit decides these two, never the host's speed.
     let dir = tempfile::tempdir().expect("tmp");
     let ok = fake_osascript(&dir, &format!("echo {CHECKED_MARK} >&2"));
-    assert_eq!(ok.quit(1, "x.y"), Ok(QuitOutcome::Accepted));
+    assert_eq!(ok.quit_when(1, "x.y", || false), Ok(QuitOutcome::Accepted));
     let dir = tempfile::tempdir().expect("tmp");
     let failed = fake_osascript(&dir, &format!("echo {CHECKED_MARK} >&2\nexit 1"));
-    let r = failed.quit(1, "x.y");
+    let r = failed.quit_when(1, "x.y", || false);
     // #11990: print the result, so a failure here says what came back.
     assert!(r.is_err(), "want an error, got: {r:?}");
 }

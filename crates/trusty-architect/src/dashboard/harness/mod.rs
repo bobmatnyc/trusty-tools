@@ -5,7 +5,7 @@
 //! harness build is the read-only merge behind it.
 //! What: [`HarnessState`] holds what Python kept in module globals
 //! (`_doc_state`, `_agent_cache`, `_title_cache`, `_loc_cache`); the server
-//! owns one and passes it to [`build::build`] and [`HarnessState::doc_diff`].
+//! owns one and passes it to [`build::build_timed`] and [`HarnessState::doc_diff`].
 //! `HarnessCache` and `with_age` live with the server (`serve::harness_cache`).
 //! `dashboard_archctx.architect_ctx` stays behind the view seam (W4b).
 //! Test: src/dashboard/harness/tests.rs (goldens from the frozen Python,
@@ -22,6 +22,7 @@ pub(crate) mod status;
 #[cfg(test)]
 mod tests;
 pub(crate) mod text;
+pub(crate) mod timing; // #12718: one stage-timing line per rebuild
 
 use std::sync::Mutex;
 

@@ -867,6 +867,11 @@ recorded on 2026-11-28 with `--clock 1795784400` and replayed in
 `tests/replay_dashboard_db.rs` against `examples/replay_port.rs
 dashboard-db`, which runs the port's command line (`dashboard::pydb::run`).
 Every store, queue, ledger and config is synthetic (sample names only).
+`footer-reminders.json` and `footer-reminders-json.json` were re-recorded
+from the freeze `2b2096bf06` scripts (#12294): `il_remind.footer_line` now
+cuts a note with `msg_limits.short` at 120 characters, so the 82-character
+sample note shows whole; only `stdout` changed. Recorded the same way as
+below, with `P/scripts` taken from the `2b2096bf06` scripts directory.
 
 `dashboard-db/driver.py` is copied beside `dashboard-db.py` and the modules
 it imports as `ddb_driver.py`. It points the script's checkout at the
@@ -1200,7 +1205,7 @@ $R replay $D/*.json -- <target>/debug/trusty-architect-statusline-tee
 
 ## task_pulse, task_tag, task_steer, task_reconcile, factory_tasks, work_driver and goal_reconcile (#12471 item e)
 
-The #12293 AC1 replay clause: eighty-five runs of the W3d2 and W3d3 task
+The #12293 AC1 replay clause: eighty-six runs of the W3d2 and W3d3 task
 scripts, replayed in `tests/replay_tasks_w3d.rs` against
 `examples/replay_port/tasks_w3d.rs`, which runs each script's
 `trusty-architect-tasks` verb. `gen_tasks_w3d.py` holds every case and
@@ -1218,19 +1223,27 @@ compliance misses, the push state, the consolidation marker and the trial
 ledger. `task_reconcile` builds `tasks.db` from `tasks.sql` and removes it
 after the run, on both sides. `work_driver.py` has no `main()`; its driver
 runs `step()` on the port's `--cycle FILE` surface. A traceback is printed
-as the one line the port prints. The frozen `task_tag.py` names one person
-in its voice-relay marker; the port reads the name from the Architect
-config's `owner_name`, so every `task_tag` case seeds `local/architect.json`
-with the synthetic name `Owner`, and the `task_tag` driver builds the marker
-from that config.
+as the one line the port prints. Since #12897 `task_tag.py` and the port
+read the relay mode from `[pm] task_ref_mode` in tm's config.toml under the
+sandbox `HOME` (`.trusty-mpm/config.toml`), name a removed `TASK_TAG_MODE` or
+`local/task-mode`, and exempt a relay by flag only. The `task_tag` cases
+were rewritten by hand to that rule, not recorded: the #12897 build ran
+nothing on its host. A recording round against the bundled `task_tag.py`
+replaces them.
 
 The five differences the first recording round found (#12471) are fixed in
 the port and recorded: `add-long-text` (1300 characters of steering text),
-`relay-voice` and `relay-voice-other-name` (only the configured owner's
-marker counts), `seed-dry-run-ids` (a dry run names one next id for every
+`relay-voice` (since #12897, a voice marker exempts nothing), `seed-dry-run-ids` (a dry run names one next id for every
 session), `usage-no-cmd` (the usage wraps as argparse does), and
 `seed-dry-run-no-log` and `signals-dry-run-no-log` (a dry run creates no
 trial log).
+
+#12294 re-recorded `task_steer` against the freeze 2b2096bf06 export: the
+script sends the patch on stdin (`--json -`), so its driver reads it there,
+and a refused update prints `task_steer: steering line not written for
+<ref>: ...`. The driver refuses a trial-log write it cannot make as
+dashboard-db refuses (exit 2, one line); `add-write-refused` records it. The
+other eleven recordings did not change.
 
 Not recorded:
 
@@ -1238,7 +1251,7 @@ Not recorded:
   token that a recording refuses, so every steering case passes `--by`.
 - `factory_tasks.py` with an unknown command (argparse's `invalid choice`)
   and `-h`: the port's text differs (#12471 follow-ups).
-- A `task_tag` config that does not load.
+- A tm config.toml that cannot be read (a directory in its place); `tests/tasks_w3d2_tag.rs` covers it.
 
 Regenerate (never inside the live checkout):
 

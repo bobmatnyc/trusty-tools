@@ -11,6 +11,7 @@
 //! `read_acts_filters_and_limits`, `fmt_act_matches_python`.
 
 use super::error::{IlResult, invalid};
+use super::fit::{fit_text, note_fitted};
 use super::json::{Json, obj};
 use super::limits::{lim, short};
 use super::log::{Rec, log_files_newest_first, log_rec, read_tail};
@@ -29,6 +30,9 @@ pub const ACT_LIMITS: [(&str, usize, bool); 6] = [
     ("refs", 400, false),
 ];
 
+/// `ACT_FITTED`: the act fields fitted instead of refused (#12294, 2b2096bf06).
+const ACT_FITTED: [&str; 4] = ["what", "owner_words", "evidence", "refs"];
+
 /// Characters of an act line in the digest, and how many lines.
 pub const ACT_DIGEST_W: usize = 140;
 /// Acts listed in the digest.
@@ -45,7 +49,23 @@ pub fn act_record(a: &Json, now: i64, env_session: &str) -> IlResult<Json> {
         ("session", env_session.into()),
     ]);
     for (k, mx, req) in ACT_LIMITS {
-        rec.set(k, lim(a.get(k), &format!("act {k}"), mx, req, false)?);
+        // #12294: ACT_FITTED fields keep whole sentences via fit_text, never refused; who and goal stay refused.
+        let raw = a.opt(k).map(Json::py_str);
+        let fitted = match raw {
+            Some(s) if ACT_FITTED.contains(&k) && (s.chars().count() > mx || s.contains('\n')) => {
+                let (v, cut) = fit_text(&s, mx);
+                if cut {
+                    note_fitted(format!(
+                        "act {k} fitted to {} chars (limit {mx})",
+                        v.chars().count()
+                    ));
+                }
+                Some(Json::from(v))
+            }
+            _ => None,
+        };
+        let v = fitted.as_ref().or(a.get(k));
+        rec.set(k, lim(v, &format!("act {k}"), mx, req, false)?);
     }
     Ok(rec)
 }
@@ -181,10 +201,14 @@ mod tests {
         let bad = obj([("who", "me".into())]);
         assert_eq!(
             act_record(&bad, 0, "").unwrap_err().to_string(),
-            "act what must be one line, <= 400 chars, non-empty"
+            "act what must be one line, <= 400 chars, non-empty (got 0)"
         );
+        // #12294: an over-long `what` is fitted (hard cut, no space to cut at), never refused; `who` still refuses.
         let long = obj([("who", "m".into()), ("what", "x".repeat(401).into())]);
-        assert!(act_record(&long, 0, "").is_err());
+        let r = act_record(&long, 0, "").expect("fitted");
+        assert_eq!(r.s("what"), "x".repeat(400));
+        let long_who = obj([("who", "m".repeat(61).into()), ("what", "w".into())]);
+        assert!(act_record(&long_who, 0, "").is_err());
     }
 
     #[test]

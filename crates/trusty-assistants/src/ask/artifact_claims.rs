@@ -60,12 +60,17 @@ const WRITE_VERBS: &[&str] = &[
     "create", "write", "save", "upload", "insert", "append", "put", "make", "copy",
 ];
 
+/// The artifact nouns a [`CLAIM`] ends in, as one regex alternation; #12832:
+/// shared with `save_claims`, which checks them on a turn that saved a file.
+pub(super) const CLAIM_NOUNS: &str = "canvas(?:es)?|outlines?|drafts?|documents?|docs?|files?|\
+     pages?|notes?|agendas?|briefs?|plans?|reports?|summary|summaries";
+
 /// #12841 option (b): the assistant's own claim, and nothing else: "I
 /// created the review canvas", "We've saved your outline".
 static CLAIM: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)\b(?:I|we)(?:['’]ve|\s+have)?\s+(?:created|saved)\s+(?:the|your|a)\s+(?:[\w'-]+\s+){0,3}?(?:canvas(?:es)?|outlines?|drafts?|documents?|docs?|files?|pages?|notes?|agendas?|briefs?|plans?|reports?|summary|summaries)\b",
-    )
+    Regex::new(&format!(
+        r"(?i)\b(?:I|we)(?:['’]ve|\s+have)?\s+(?:created|saved)\s+(?:the|your|a)\s+(?:[\w'-]+\s+){{0,3}}?(?:{CLAIM_NOUNS})\b",
+    ))
     .expect("static regex")
 });
 
@@ -131,6 +136,19 @@ pub fn checked<'a>(
     home: &AssistantHome,
     calls: &[ToolCallRecord],
 ) -> Cow<'a, str> {
+    checked_with(answer, home, calls, CANNOT_SAVE)
+}
+
+/// [`checked`] with `notice` in place of [`CANNOT_SAVE`]; an answer that
+/// already holds `notice` gets no second one (#12832 D1: after a failed
+/// `save_markdown`, the one notice never denies the tool).
+/// Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`.
+pub fn checked_with<'a>(
+    answer: &'a str,
+    home: &AssistantHome,
+    calls: &[ToolCallRecord],
+    notice: &str,
+) -> Cow<'a, str> {
     let mut links = 0;
     let text = rewrite(answer, &LINK, |c, at, all| {
         let rel = source_rel(&c[3], home)?;
@@ -168,7 +186,7 @@ pub fn checked<'a>(
     let (text, claims) = if backed {
         (text, 0)
     } else {
-        replace_claims(&text)
+        replace_claims(&text, notice)
     };
     if links == 0 && claims == 0 {
         return Cow::Borrowed(answer);
@@ -204,6 +222,10 @@ pub fn writes(name: &str) -> bool {
         .next()
         .unwrap_or(name)
         .to_ascii_lowercase();
+    // #12832 (F1): a read of a saved file saves nothing, though `saved` starts with `save`.
+    if bare == super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME {
+        return false;
+    }
     bare.split(['_', '-', '.'])
         .any(|word| WRITE_VERBS.iter().any(|v| word.starts_with(v)))
 }
@@ -292,9 +314,10 @@ fn context(text: &str, link: Range<usize>) -> String {
     out
 }
 
-/// `text` with each claim sentence replaced: the first by [`CANNOT_SAVE`]
-/// (unless `text` already says it), the rest dropped.
-fn replace_claims(text: &str) -> (Cow<'_, str>, usize) {
+/// `text` with each claim sentence replaced: the first by `notice`
+/// ([`CANNOT_SAVE`] unless #12832's caller names another; none when `text`
+/// already says it), the rest dropped.
+fn replace_claims<'t>(text: &'t str, notice: &str) -> (Cow<'t, str>, usize) {
     let mut sentences: Vec<Range<usize>> = Vec::new();
     for m in claim_spans(text) {
         if sentences.last().is_some_and(|s| m.start < s.end) {
@@ -305,7 +328,7 @@ fn replace_claims(text: &str) -> (Cow<'_, str>, usize) {
     if sentences.is_empty() {
         return (Cow::Borrowed(text), 0);
     }
-    let mut said = text.contains(CANNOT_SAVE);
+    let mut said = text.contains(notice);
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     for span in &sentences {
@@ -315,7 +338,7 @@ fn replace_claims(text: &str) -> (Cow<'_, str>, usize) {
             // A dropped sentence takes one following space with it.
             at += usize::from(text[at..].starts_with(' '));
         } else {
-            out.push_str(CANNOT_SAVE);
+            out.push_str(notice);
             said = true;
         }
     }

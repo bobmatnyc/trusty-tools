@@ -1,10 +1,11 @@
 //! Approval-gated handoffs against fakes at the client boundary (#12453).
 
 use super::super::approvals::{
-    ApprovalError, Approvals, ApproveStep, Decision, approve, approve_step, propose, task_hash,
+    ApprovalError, Approvals, ApproveStep, Decision, approve, approve_step, propose,
+    replayed_notice, report_json, shown_error, task_hash,
 };
 use super::super::{Clients, HandoffReport, Ledger, Target, TmSessionUse};
-use super::{FakeArchitect, FakeTc, FakeTm, Seen, home};
+use super::{FakeArchitect, FakeTc, FakeTm, Seen, TestGate, home};
 use crate::assistants::AssistantHome;
 
 /// Point `home`'s `project_dir` at a fresh directory, or clear it (`None`).
@@ -23,6 +24,8 @@ async fn run(
     key: &str,
 ) -> Result<HandoffReport, ApprovalError> {
     let architect = FakeArchitect::default();
+    // #13004: every approve passes a granted presence gate.
+    let gate = TestGate::granted();
     approve(
         home,
         key,
@@ -31,6 +34,7 @@ async fn run(
             tc,
             architect: &architect,
         },
+        &gate.gate(),
     )
     .await
 }
@@ -74,6 +78,31 @@ async fn approve_dispatches_the_proposal_once() {
 
 /// Why: the target decision — a `tm` proposal reaches tm on approve.
 /// Test: itself.
+/// Why: #13006 scope repair — the printable-ASCII key rule is the
+/// Architect verifier's; a tm key `validate_key` accepts (here with a space)
+/// is approved and dispatched as at 5b701e81e4. The Architect direction is
+/// `every_refusal_sends_nothing_and_records_nothing` (`bad key`).
+/// Test: itself.
+#[tokio::test]
+async fn a_key_with_a_space_is_approved_and_dispatched_for_tm() {
+    let (_root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    set_project(&home, Some(project.path()));
+    propose(&home, Target::Tm, Some("a b"), "triage it")
+        .await
+        .expect("propose");
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+    let report = run(&home, &tm, &tc, "a b").await.expect("approve");
+    assert_eq!(report.key, "a b");
+    assert_eq!(
+        tm.seen(),
+        vec![Seen::New {
+            repo: project.path().to_path_buf(),
+            task: "triage it".into(),
+        }]
+    );
+}
+
 #[tokio::test]
 async fn a_tm_proposal_dispatches_to_tm_on_approve() {
     let (_root, home) = home();
@@ -213,12 +242,15 @@ async fn approve_without_yes_shows_the_proposal_and_dispatches_nothing() {
         tc: &tc,
         architect: &architect,
     };
-    let step = approve_step(&home, "k", false, clients)
+    let gate = TestGate::granted();
+    let step = approve_step(&home, "k", false, clients, &gate.gate())
         .await
         .expect("review");
     let ApproveStep::Review(text) = step else {
         panic!("dispatched without --yes: {step:?}");
     };
+    // #13004: a review never asks for presence.
+    assert!(gate.asked().is_empty(), "{:?}", gate.asked());
     assert!(text.contains("triage the flaky test"), "{text}");
     assert!(text.contains("target: tm"), "{text}");
     assert!(text.contains("--yes"), "{text}");
@@ -284,4 +316,116 @@ async fn a_reused_proposal_key_must_match() {
     assert!(matches!(err, ApprovalError::KeyConflict { .. }), "{err:?}");
     let raw = std::fs::read_to_string(Approvals::path_for(&home)).expect("read");
     assert_eq!(raw.lines().count(), 1);
+}
+
+/// Why: #13006 finding 1 — `ta approve --yes` echoed a replayed key raw, so
+/// a bidirectional override reached the owner's terminal.
+/// Test: itself.
+#[test]
+fn a_replayed_notice_escapes_a_bidi_key() {
+    let line = replayed_notice("k\u{202E}fdp.exe");
+    assert!(!line.contains('\u{202E}'), "{line:?}");
+    assert!(line.contains("k\\u{202e}fdp.exe"), "{line:?}");
+}
+
+/// Why: #13006 finding 2 — the review printed the raw task, so a control
+/// character in it reached the owner's terminal; the stored task stays raw.
+/// Test: itself.
+#[tokio::test]
+async fn the_review_escapes_control_characters_in_the_task() {
+    let (_root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    set_project(&home, Some(project.path()));
+    let (key, task) = ("k\u{202E}x", "fix it\u{1b}[2Kfake\nsecond line");
+    propose(&home, Target::Tm, Some(key), task)
+        .await
+        .expect("propose");
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+    let architect = FakeArchitect::default();
+    let clients = Clients {
+        tm: &tm,
+        tc: &tc,
+        architect: &architect,
+    };
+    let gate = TestGate::granted();
+    let step = approve_step(&home, key, false, clients, &gate.gate())
+        .await
+        .expect("review");
+    let ApproveStep::Review(text) = step else {
+        panic!("dispatched without --yes: {step:?}");
+    };
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+    assert!(
+        text.contains("fix it\\u{1b}[2Kfake\nsecond line"),
+        "{text:?}"
+    );
+    assert!(!text.contains('\u{202E}'), "{text:?}");
+    assert!(text.contains("key: k\\u{202e}x\n"), "{text:?}");
+    let proposals = Approvals::open(&Approvals::path_for(&home))
+        .await
+        .expect("approvals")
+        .proposals();
+    assert_eq!(proposals[key].task, task);
+}
+
+/// Why: #13006 — an approve or handoff error printed on the owner's terminal
+/// held a raw bidirectional key; the error's own text stays unchanged.
+/// Test: itself.
+#[test]
+fn an_error_line_escapes_a_bidi_key() {
+    let key = "k\u{202E}x".to_string();
+    let error = ApprovalError::UnknownProposal { key: key.clone() };
+    let raw = error.to_string();
+    assert!(raw.contains('\u{202E}'), "{raw:?}");
+    let line = format!("{:?}", shown_error(error.into()));
+    assert!(!line.contains('\u{202E}'), "{line:?}");
+    assert!(
+        line.contains("no proposal with key `k\\u{202e}x`"),
+        "{line:?}"
+    );
+    assert_eq!(ApprovalError::UnknownProposal { key }.to_string(), raw);
+}
+
+/// A tm report carrying `key`.
+fn report_with_key(key: &str) -> HandoffReport {
+    HandoffReport {
+        key: key.to_string(),
+        target: Target::Tm,
+        handle: "session-1".to_string(),
+        tm_session: None,
+        replayed: false,
+    }
+}
+
+/// Why: #13006 — the printed report held a raw bidirectional key.
+/// Test: itself.
+#[test]
+fn a_report_json_escapes_a_bidi_key() {
+    let key = "k\u{202E}x";
+    let json = report_json(&report_with_key(key)).expect("json");
+    assert!(!json.contains('\u{202E}'), "{json:?}");
+    assert!(json.contains("k\\u202ex"), "{json:?}");
+    let value: serde_json::Value = serde_json::from_str(&json).expect("decode");
+    assert_eq!(value["key"], key);
+}
+
+/// Why: #13006 — an ASCII-only report prints exactly as before.
+/// Test: itself.
+#[test]
+fn an_ascii_report_json_is_unchanged() {
+    let report = report_with_key("k-1");
+    let plain = serde_json::to_string(&report).expect("plain");
+    assert_eq!(report_json(&report).expect("json"), plain);
+}
+
+/// Why: #13006 — a character above U+FFFF is escaped as a surrogate pair.
+/// Test: itself.
+#[test]
+fn a_report_json_escapes_above_u_ffff_as_a_surrogate_pair() {
+    let key = "k\u{E0001}x";
+    let json = report_json(&report_with_key(key)).expect("json");
+    assert!(!json.contains('\u{E0001}'), "{json:?}");
+    assert!(json.contains("k\\udb40\\udc01x"), "{json:?}");
+    let value: serde_json::Value = serde_json::from_str(&json).expect("decode");
+    assert_eq!(value["key"], key);
 }

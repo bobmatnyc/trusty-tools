@@ -83,7 +83,8 @@ fn session_set_merges_and_validates() {
     let empty = r.datg(&["session", "set", "--task", "  "], "");
     assert_eq!(
         empty.stderr,
-        "datg: task must be one line, <= 160 chars, non-empty\n"
+        // #12294: freeze `_lim` appends ` (got {len(v)})`, the stripped length.
+        "datg: task must be one line, <= 160 chars, non-empty (got 0)\n"
     );
 }
 
@@ -135,7 +136,8 @@ fn session_caps_and_vague_owed() {
     );
     assert_eq!(
         long.stderr,
-        "datg: agents.id must be one line, <= 40 chars, non-empty\n"
+        // #12294: freeze `_lim` appends ` (got {len(v)})`.
+        "datg: agents.id must be one line, <= 40 chars, non-empty (got 41)\n"
     );
 }
 

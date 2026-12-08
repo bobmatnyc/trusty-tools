@@ -17,6 +17,7 @@ use anyhow::Result;
 use tempfile::tempdir;
 
 use super::open_serialized;
+use crate::core::corpus::repair_watch::{header_requires_recovery, repair_callback};
 use crate::core::corpus::test_support::{
     finished_within, real_pause, real_wait_until, sample_chunk, write_unclean_corpus,
 };
@@ -224,6 +225,11 @@ async fn slow_open_of_a_clean_corpus_still_times_out() {
         err.downcast_ref::<super::CorpusOpenTimeout>().is_some(),
         "the caller gets the timeout error: {err:#}"
     );
+    // #12884: a clean corpus has no repair pending, so the ordinary wording stays.
+    assert!(
+        err.to_string().contains("an opener is still running"),
+        "a timeout with no repair pending keeps the ordinary message: {err:#}"
+    );
     assert!(
         waited >= Duration::from_secs(1) && waited < Duration::from_secs(2),
         "the caller must be released at the 1 s timeout: {waited:?}"
@@ -372,4 +378,124 @@ async fn an_opener_queued_before_a_repair_is_released_at_its_own_timeout() {
     drop(store);
     // Let the queued attempt run and end before the tempdir goes away.
     wait_idle(&path).await;
+}
+
+/// A timeout during the header flush redb runs before its repair callback
+/// says a repair is pending, not that an opener is merely still running.
+///
+/// Why (#12884): the caller's own repair allowance starts only when redb calls
+/// the repair callback, after it has rewritten and flushed the header. A flush
+/// that outlasts the open timeout gave the caller the ordinary timeout
+/// message, which hid the repair about to start. On origin/main the caller's
+/// message is "an opener is still running", so the message assertions fail.
+/// What: on an unclean corpus, the opener runs what `open_corpus_db_or_recreate`
+/// runs, in order: it builds the repair callback, then waits on a channel in
+/// place of redb's slow pre-callback flush, then calls `CorpusStore::open`. One
+/// tick of the paused clock during the wait must release the caller at its
+/// 1 s timeout with a `CorpusOpenTimeout` that names the pending repair, and a
+/// next opener must be refused while the attempt runs.
+/// Test: this test.
+// #12884: paused clock and a held attempt, so the flush is simulated without sleeps.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial]
+async fn a_slow_pre_repair_flush_times_out_as_repair_pending() {
+    let _timeout = OpenTimeoutGuard::one_second();
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("index.redb");
+    write_unclean_corpus(&path, &[sample_chunk("flush-1")]).expect("unclean corpus fixture");
+
+    let (flushing_tx, flushing_rx) = channel::<()>();
+    let (release_tx, release_rx) = channel::<()>();
+    let open_path = path.clone();
+    let first = timed_open(&path, move || {
+        let _callback = repair_callback(&open_path);
+        flushing_tx
+            .send(())
+            .map_err(|_| anyhow::anyhow!("test gone"))?;
+        release_rx
+            .recv_timeout(OPEN_BOUND)
+            .map_err(|_| anyhow::anyhow!("no release signal"))?;
+        CorpusStore::open(&open_path)
+    });
+    recv_real(flushing_rx, "the attempt must reach the pre-repair flush").await;
+    assert!(
+        !super::open_refused(&path).await,
+        "no repair has been reported before the callback fires"
+    );
+
+    tokio::time::advance(TICK).await;
+    let Some(first) = finished_within(first, BOUND).await else {
+        panic!("a caller in the pre-repair flush is released at its 1 s timeout");
+    };
+    let (first, waited) = first.await.expect("the opener task must not panic");
+    let Err(err) = first else {
+        panic!("the attempt is held, so the caller cannot have opened the file");
+    };
+    assert!(
+        err.downcast_ref::<super::CorpusOpenTimeout>().is_some(),
+        "the caller gets the typed timeout, classified transient (#4333): {err:#}"
+    );
+    let message = err.to_string();
+    assert!(
+        message.contains("repair") && message.contains("not closed cleanly"),
+        "the timeout must name the pending repair (#12884): {message}"
+    );
+    assert!(
+        !message.contains("an opener is still running"),
+        "the timeout must not read as an ordinary slow open (#12884): {message}"
+    );
+    assert!(
+        waited >= Duration::from_secs(1) && waited < Duration::from_secs(2),
+        "the caller must be released at the 1 s timeout: {waited:?}"
+    );
+
+    let Some(next) = finished_within(plain_open(&path), BOUND).await else {
+        panic!("the refusal must be immediate");
+    };
+    let (next, _) = next.await.expect("the next opener task must not panic");
+    let Err(err) = next else {
+        panic!("the path stays refused while the attempt runs (#3659)");
+    };
+    assert!(
+        err.downcast_ref::<super::CorpusOpenWedged>().is_some(),
+        "the next caller is refused: {err:#}"
+    );
+    release_tx.send(()).expect("the attempt waits for release");
+    wait_idle(&path).await;
+}
+
+/// The header probe reads an uncleanly stopped redb file as repair-pending
+/// and a cleanly closed one, a non-redb file and a missing file as not.
+///
+/// Why (#12884): the probe copies redb 4.x's header layout; a redb upgrade
+/// that moves the flag must fail here, not silently drop the wording.
+/// What: real redb files from the #12819 fixture and a clean close.
+/// Test: this test.
+#[test]
+fn unclean_header_is_read_as_repair_pending() {
+    let dir = tempdir().expect("tempdir");
+    let unclean = dir.path().join("unclean.redb");
+    write_unclean_corpus(&unclean, &[sample_chunk("probe-1")]).expect("unclean corpus fixture");
+    assert!(
+        header_requires_recovery(&unclean),
+        "unclean stop is pending repair"
+    );
+
+    let clean = dir.path().join("clean.redb");
+    drop(CorpusStore::open(&clean).expect("create a clean corpus"));
+    assert!(
+        !header_requires_recovery(&clean),
+        "a clean close needs no repair"
+    );
+
+    let other = dir.path().join("other.redb");
+    std::fs::write(&other, b"not a redb file at all").expect("write a non-redb file");
+    assert!(
+        !header_requires_recovery(&other),
+        "a non-redb file is not pending"
+    );
+    assert!(
+        !header_requires_recovery(&dir.path().join("missing.redb")),
+        "a missing file is not pending"
+    );
 }

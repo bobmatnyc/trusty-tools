@@ -322,6 +322,7 @@ fn test_sweep_needs_proposal_and_parked() {
         parked: vec!["acme/parked".to_owned()],
         mirror_log: w.d.join("ow.jsonl"),
         needs_path: outf.clone(),
+        il_schedule: w.d.join("il-schedule.json"),
         env: &lookup,
         lock_wait: Duration::from_secs(1),
         prefix: "zq-",

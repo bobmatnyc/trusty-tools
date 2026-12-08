@@ -655,6 +655,47 @@ async fn a_timeout_is_typed_and_leaves_the_log_alone() {
     assert_eq!(std::fs::read(log.path()).unwrap(), before);
 }
 
+/// #12832 (Dc4 UAT at 553b75d7e3): an ask that hit its timeout logged
+/// nothing. A timed-out ask logs one line with the instance, the elapsed time,
+/// the model rounds completed and the tool calls made, and no content.
+#[tokio::test(start_paused = true)]
+async fn a_timed_out_ask_logs_one_line_with_rounds_and_calls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    add_ask_table(&home, "[ask]\ntimeout_secs = 5\n");
+    let capture = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
+    // Each model round takes 3 s: the first (a search) ends at 3 s, the
+    // second would end at 6 s, past the 5 s budget.
+    let llm = Arc::new(
+        Scripted::new(vec![
+            tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "lantern" })),
+            text("too late: the secret article text"),
+        ])
+        .delayed(std::time::Duration::from_secs(3)),
+    );
+    let result = engine(&home, &llm, &tmp).ask("write the article").await;
+    assert!(
+        matches!(result, Err(AskError::Timeout { timeout_secs: 5 })),
+        "{result:?}"
+    );
+
+    let out = capture.contents();
+    let line = format!(
+        "ask: timed out instance={} elapsed_ms=5000 rounds=1 tool_calls=1",
+        home.id()
+    );
+    assert_eq!(out.matches("ask: timed out").count(), 1, "{out}");
+    assert!(out.contains(&line), "missing `{line}` in: {out}");
+    assert!(!out.contains("secret article"), "{out}");
+}
+
 /// #11650 item 6: a configured server with no allowlisted tool is never
 /// spawned by an ask; an allowlisted server still is. Each server is a script
 /// that leaves a marker when it starts.

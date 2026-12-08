@@ -30,6 +30,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE="${SCRIPT_DIR}/check_docsrs_build.sh"
 TOOLCHAIN="${DOCSRS_TOOLCHAIN:-nightly}"
 [ "${1:-}" = "--toolchain" ] && TOOLCHAIN="${2:?--toolchain needs a value}"
+# #11455: CI's dtolnay/rust-toolchain sets CARGO_TERM_COLOR=always; assert the reason lines under it on every host.
+export CARGO_TERM_COLOR=always
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/docsrs-selftest.XXXXXX")" || exit 3
 trap 'rm -rf "$WORK"' EXIT

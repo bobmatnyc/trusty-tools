@@ -240,6 +240,10 @@ pub async fn handle_start(args: super::StartArgs, verbose: bool) -> Result<()> {
         }
         tracing::info!("data-dir override: {}", dir.display());
     }
+    // #12840: a non-production socket on the production data dir is refused
+    // here, in the parent and the foreground path alike, before any lock is
+    // taken or socket directory created.
+    crate::service::start_socket_gate::check_start_socket(socket.as_deref())?;
     // #9214: an explicit socket gets its directory now, as `--data-dir` does:
     // created at 0700, or an existing one refused unless already 0700.
     if let Some(path) = socket.as_deref() {

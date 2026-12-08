@@ -1,0 +1,208 @@
+//! How one ask turn's answer is settled, and where its files go (#12832).
+//!
+//! Why: split out of `ask/mod.rs` to keep it under the SLOC cap when the
+//! #12832 md-write stack merged with main; the moved items are unchanged.
+//! What: the thread ask ([`AskEngine::ask_thread`]), the files session
+//! ([`AskEngine::with_files_session`], [`AskEngine::file_session`]), the
+//! pending-action block ([`AskEngine::with_pending_action`]), the timeout log
+//! line ([`timeout_log_line`]) and round count, and [`settle_saves`], the one
+//! save settlement of an answer: a turn that called `save_markdown` gets
+//! [`save_markdown::settle_files`] and then [`artifact_claims::checked_with`]
+//! under [`save_markdown::NO_FILE_SAVED`], so a failed save shows one notice
+//! that never denies the tool; any other turn gets [`artifact_claims::checked`]
+//! alone, as on main. #12832 crit 10: a thread turn then gets
+//! [`writing_flow::settled`] over its own saves in [`AskEngine::file_session`].
+//! Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`,
+//! `super::tests::thread_tests::a_provider_error_ends_the_turn_failed_never_done`.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use trusty_code::agent_loop::Transcript;
+
+use super::live_state::ToolCallRecord;
+use super::{
+    AskEngine, AskError, AskLimits, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, ThreadStore,
+    approval, artifact_claims, live_state, owner_turns, replay_window, save_markdown, threads,
+    turn_for, turn_prompt_in, writing, writing_flow,
+};
+use crate::assistants::AssistantHome;
+
+/// `answer` with this turn's saves settled (#12832 D1).
+///
+/// What: a turn with a `save_markdown` call gets
+/// [`save_markdown::settle_files`], then [`artifact_claims::checked_with`]
+/// under [`save_markdown::NO_FILE_SAVED`]; a turn without one gets
+/// [`artifact_claims::checked`], as on main.
+/// Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`.
+pub(crate) fn settle_saves(answer: &str, home: &AssistantHome, calls: &[ToolCallRecord]) -> String {
+    if !calls.iter().any(|c| c.name == SAVE_MARKDOWN_TOOL_NAME) {
+        return artifact_claims::checked(answer, home, calls).into_owned();
+    }
+    let answer = save_markdown::settle_files(answer, calls);
+    artifact_claims::checked_with(&answer, home, calls, save_markdown::NO_FILE_SAVED).into_owned()
+}
+
+impl AskEngine {
+    /// Save this engine's files into UI thread `session`'s store; `None` (the
+    /// default) saves into the thread's or the plain ask's own store.
+    ///
+    /// Why: #12832 Dc4 — files a chat turn saves belong to the chat UI's
+    /// thread, which neither a [`ThreadRef`] (another id) nor the plain ask
+    /// (`ta-ask:<id>`) names. Only a validated [`FilesSession`] is accepted.
+    /// Test: `daemon::tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
+    #[must_use]
+    pub fn with_files_session(mut self, session: Option<FilesSession>) -> Self {
+        self.files_session = session;
+        self
+    }
+
+    /// Answer `question` in `thread`, settling its turn `done` or `failed`.
+    ///
+    /// Why: #12453 M23 — an Architect decision lands in its own thread, and a
+    /// repeated key never makes a second thread or a second answer (ruling B).
+    /// What: [`ThreadStore::begin`] returns a stored reply for a done key,
+    /// refuses other text for the key, refuses an open turn (or, under the
+    /// daemon lock, records it orphaned and re-runs it once), or opens the
+    /// turn. The thread's earlier done turns
+    /// are replayed under the system prompt plus
+    /// [`threads::instruction_block`]; no recall, no ask-turns.jsonl. An
+    /// answer settles the turn `done`; any error settles it `failed` and is
+    /// returned, so a failed turn never reads as answered.
+    /// Test: `tests::thread_tests::a_provider_error_ends_the_turn_failed_never_done`,
+    /// `tests::thread_tests::an_architect_turn_carries_the_instruction_block`,
+    /// `tests::thread_tests::a_failed_turn_is_rerun_on_the_same_file`,
+    /// `tests::thread_tests::a_lost_failed_write_is_recovered_as_an_orphan`.
+    pub(super) async fn ask_thread(
+        &self,
+        thread: &ThreadRef,
+        question: &str,
+        instructions: &str,
+        project_root: &Path,
+        limits: AskLimits,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<(String, Vec<String>), AskError> {
+        let store = ThreadStore::for_home(&self.home);
+        let open = match store.begin(thread, question, self.open_turns)? {
+            threads::Begin::Answered(reply) => return Ok((reply, Vec::new())),
+            threads::Begin::Run(open) => open,
+        };
+        let history = open.history();
+        let window = replay_window(&history, limits.max_replay_turns, limits.max_replay_chars);
+        // #12453 M24: the prompt offers only what this origin's registry holds.
+        // #12453 F3: the thread's origin scopes it too, as it does the registry.
+        let mut system = turn_prompt_in(&self.home, instructions, self.origin, Some(thread.origin));
+        system.push_str(&threads::instruction_block(thread.origin));
+        let text = open.text().to_string();
+        // #12453: the open turn is already in the thread file.
+        let ask_turn = turn_for(self.home.id(), Some(thread), None, &text, self.origin);
+        let pending_turn = ask_turn.clone();
+        let run = self.run_turns(&system, window, &text, project_root, limits, cancel);
+        let settled = match owner_turns::in_turn(ask_turn, run).await {
+            Ok((answer, turn)) => {
+                // #12830: as in a plain ask.
+                let answer = live_state::guard_answer(&answer, &turn, &text, instructions);
+                // #12832: as in a plain ask.
+                let answer = writing::settle(&answer, &text, &turn.calls, &self.home).await;
+                // #12832, #12841: as in a plain ask.
+                let answer = settle_saves(&answer, &self.home, &turn.calls);
+                // #12832 crit 10: as in a plain ask.
+                let session = self.file_session();
+                let answer =
+                    writing_flow::settled(&answer, &text, &turn.calls, &self.home, &session);
+                // See #12453: an unread pending action fails the turn.
+                let saved = save_markdown::saved_names(&turn.calls);
+                self.with_pending_action(answer, pending_turn)
+                    .await
+                    .map(|answer| (answer, saved))
+            }
+            Err(e) => Err(e),
+        };
+        match settled {
+            Ok((answer, saved)) => {
+                open.done(&answer)?;
+                Ok((answer, saved))
+            }
+            Err(e) => {
+                if let Err(write) = open.failed(&e.to_string()) {
+                    tracing::error!(error = %write, "ask: failed thread turn not recorded");
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// The attachments session this ask's files go to: the UI thread named by
+    /// [`Self::with_files_session`] (#12832 Dc4), else the thread's id, else
+    /// the plain ask's one conversation id ([`crate::handoff::architect::ask_thread_id`]).
+    /// Test: `tests::save_markdown_tests::a_thread_ask_saves_into_that_threads_store`,
+    /// `daemon::tests::a_files_session_request_saves_into_that_store_and_returns_its_files`.
+    pub(super) fn file_session(&self) -> String {
+        if let Some(session) = &self.files_session {
+            return session.as_str().to_string();
+        }
+        match &self.thread {
+            Some(thread) => threads::thread_id(thread.origin, &thread.key),
+            None => crate::handoff::architect::ask_thread_id(self.home.id()),
+        }
+    }
+
+    /// `answer`, then the engine's block for the action proposed in `turn`.
+    ///
+    /// Why: the owner approves what the store holds, so the engine shows it;
+    /// the model's retelling may differ (an injected email can steer it).
+    /// What: [`approval::pending_in_turn`] on a blocking task; an action found
+    /// is appended as [`approval::pending_block`] after every answer check,
+    /// so no check or model text edits it. Only the newest proposal is open,
+    /// so only it is shown. A failed read is [`AskError::PendingAction`]: the
+    /// caller logs no question, so no later yes can match the anchor.
+    /// Test: `tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`,
+    /// `tests::mail_tests::an_unreadable_pending_action_fails_the_ask_and_logs_nothing`.
+    pub(super) async fn with_pending_action(
+        &self,
+        answer: String,
+        turn: owner_turns::AskTurn,
+    ) -> Result<String, AskError> {
+        // See #12453: fail closed; the owner never approves an unseen action.
+        let home = self.home.path().to_path_buf();
+        let instance = self.home.id().as_str().to_string();
+        let found =
+            tokio::task::spawn_blocking(move || approval::pending_in_turn(&home, &instance, &turn))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e| e.to_string()));
+        match found {
+            Ok(None) => Ok(answer),
+            Ok(Some(action)) => Ok(format!("{answer}\n\n{}", approval::pending_block(&action))),
+            Err(e) => {
+                tracing::warn!(error = %e, "ask: the pending action could not be read");
+                Err(AskError::PendingAction(e))
+            }
+        }
+    }
+}
+
+/// The warn line a timed-out ask logs: instance, elapsed time, model rounds
+/// completed and tool calls made (#12832, Dc4 UAT at 553b75d7e3). No content.
+/// Test: `tests::engine_tests::a_timed_out_ask_logs_one_line_with_rounds_and_calls`.
+pub fn timeout_log_line(
+    instance: &crate::assistants::AssistantInstanceId,
+    elapsed: std::time::Duration,
+    rounds: usize,
+    tool_calls: usize,
+) -> String {
+    format!(
+        "ask: timed out instance={instance} elapsed_ms={} rounds={rounds} tool_calls={tool_calls}",
+        elapsed.as_millis()
+    )
+}
+
+/// The assistant messages in `transcript`: one per model round.
+pub(super) fn assistant_rounds(transcript: &Transcript) -> usize {
+    transcript
+        .messages()
+        .iter()
+        .filter(|m| m.role == "assistant")
+        .count()
+}

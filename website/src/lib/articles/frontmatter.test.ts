@@ -77,11 +77,28 @@ describe('splitFrontMatter + parseArticleMeta', () => {
 	});
 
 	it.each([
-		['kind: essay', 'kind `essay` is not one of feature | how-to | guide'],
+		['kind: essay', 'kind `essay` is not one of feature | how-to | guide | tutorial'],
 		['status: published', 'status `published` is not one of draft | ready']
 	])('rejects %s', (line, problem) => {
 		const lines = BASE.filter((base) => base.split(':')[0] !== line.split(':')[0]);
 		expect(problemsOf(metaFrom([...lines, line]))).toEqual([problem]);
+	});
+
+	it('reads a tutorial with its order, and leaves order unset when absent', () => {
+		const meta = metaFrom([
+			...BASE.filter((l) => !l.startsWith('kind')),
+			'kind: tutorial',
+			'order: 2'
+		])();
+		expect(meta.kind).toBe('tutorial');
+		expect(meta.order).toBe(2);
+		expect(metaFrom(BASE)().order).toBeUndefined();
+	});
+
+	it.each(['two', '1.5', '-1'])('rejects order %s', (order) => {
+		expect(problemsOf(metaFrom([...BASE, `order: ${order}`]))).toEqual([
+			`order \`${order}\` is not a whole number`
+		]);
 	});
 
 	it('rejects a slug that disagrees with the filename, a bad date, an unknown key, and a hero with no alt', () => {

@@ -23,6 +23,7 @@ pub use route::{
 
 use crate::il::ilio::secret::looks_secret;
 use crate::ledger::model::State;
+use crate::pystr::py_repr;
 use crate::secret::SecretScan;
 
 /// ilio `FIELDS`, in the order a block must keep.
@@ -217,7 +218,10 @@ fn check_row(k: &str, v: &str, st: &State, scan: SecretScan<'_>) -> Result<(), R
             .parse::<u8>()
             .is_ok_and(|n| n <= 100 && !v.starts_with('+'))
     {
-        return Err(reject("PCT", "pct", "an integer 0-100"));
+        // #12294: name the bad value as ilio does, `{v[:20]!r}` (2b2096bf06).
+        let head: String = v.chars().take(20).collect();
+        let got = format!("an integer 0-100, got {}", py_repr(&head));
+        return Err(reject("PCT", "pct", got));
     }
     if k == "remind" {
         // G0b gap ruling: ilio `remind_problem`; `at`/`every` parse in ilio.

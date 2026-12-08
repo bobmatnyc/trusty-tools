@@ -66,6 +66,8 @@ pub(crate) fn ignores_url(command: &Option<Command>) -> bool {
                 | Command::Install { .. }
                 | Command::Reinstall(_)
                 | Command::PromptFeedback(_)
+                // #12897: `tm turns` reads the local ledger, never the daemon.
+                | Command::Turns(_)
                 | Command::Prompt(_)
                 | Command::Divert { .. }
                 | Command::Memory { .. }

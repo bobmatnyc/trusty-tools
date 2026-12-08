@@ -351,8 +351,13 @@ pub async fn session_activity(
 /// state that positively proves non-delivery and keeps its pre-#5699 `true`
 /// when the pane could not be read — an unobservable pane is not evidence of
 /// failure. #12236: a `not_echoed_uncleared` answer adds `box_residual`
-/// ([`crate::session_manager::BoxResidual::to_json`]).
-/// Test: `session_send_unknown_id_errors`,
+/// ([`crate::session_manager::BoxResidual::to_json`]). #12897: the send is a
+/// relay under `[pm] task_ref_mode`; a refusal is `task_id_missing`, and a
+/// relay let through in warn mode, or under a config fault, adds `warning`.
+/// Test: `relay_without_task_warns_over_http_and_mcp`,
+/// `a_broken_config_is_named_in_the_http_and_mcp_warning`,
+/// `relay_without_task_is_refused_over_http_and_mcp`,
+/// `session_send_unknown_id_errors`,
 /// `session_send_reports_an_unsubmitted_paste` in the `tests` module;
 /// `box_residual_json_marks_unknown_as_not_empty`.
 pub async fn session_send(
@@ -363,8 +368,10 @@ pub async fn session_send(
     let id = parse_managed_id(session_id)?;
     let mgr = state.session_manager().await;
     let record = mgr.get(&id).await.map_err(managed_err)?;
+    // #12897: always a relay; the tool offers no way to declare owner.
+    let (mode, fault) = crate::core::task_ref::resolve_mode(state.framework_root());
     let outcome = mgr
-        .send_input_observed_outcome(&id, text)
+        .send_input_observed_outcome(&id, text, crate::session_manager::SendOrigin::Relay(mode))
         .await
         .map_err(managed_err)?;
     let submit = outcome.state;
@@ -379,6 +386,12 @@ pub async fn session_send(
     // #12236: what a failed clear left in the box; present only then.
     if let Some(residual) = outcome.residual {
         answer["box_residual"] = residual.to_json();
+    }
+    // #12897: a relay with no `Task: <id>` let through in warn mode, or a
+    // config fault that put the default in force.
+    let gate_warned = outcome.warning.is_some();
+    if let Some(warning) = crate::core::task_ref::relay_warning(fault.as_deref(), gate_warned) {
+        answer["warning"] = json!(warning);
     }
     Ok(answer)
 }

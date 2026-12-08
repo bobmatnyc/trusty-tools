@@ -6,7 +6,7 @@
 //! synthetic fixtures; no real task text. Large expectations live in
 //! `tests/fixtures/tasks_track/`. `sqlite3` and `git` come from the host.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,10 +18,10 @@ use trusty_architect::tasks::track::annotate::{Movement, MovementInputs, OnAdjus
 use trusty_architect::tasks::track::dash_ctx::{Ctx, DashDocs, enc, tm_workspaces};
 use trusty_architect::tasks::track::event_store::{EventStore, parse_message};
 use trusty_architect::tasks::track::events::Event;
+use trusty_architect::tasks::track::gh_run;
 use trusty_architect::tasks::track::resolve::{Message, Resolver};
 use trusty_architect::tasks::track::shadow::{EventRow, ShadowRoot, record};
 use trusty_architect::tasks::track::token_ledger::TokenLedger;
-use trusty_architect::tasks::track::{gh_run, git_tx};
 
 // See #10248: stubs go through the crate's one ETXTBSY-safe writer.
 mod exec_stub;
@@ -774,91 +774,6 @@ fn resolver_matches_python() {
         ["tu1", "tu2", "tu3", "tu4", "tu5"],
         "hidden checkouts are not read"
     );
-}
-
-fn git(dir: &Path, args: &[&str], date: Option<&str>) {
-    let mut c = Command::new("git");
-    c.args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@e")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@e");
-    if let Some(d) = date {
-        c.env("GIT_AUTHOR_DATE", format!("@{d} +0000"))
-            .env("GIT_COMMITTER_DATE", format!("@{d} +0000"));
-    }
-    assert!(c.status().expect("git").success(), "git {args:?}");
-}
-
-#[test]
-fn git_events_match_python() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let g = tmp.path();
-    git(g, &["init", "-q"], None);
-    let commits = [
-        ("1795000000", "old: aq-T0b"),
-        ("1795170000", "feat: x\n\nTask: aq-T0b@1120 pct: 50"),
-        ("1795172000", "fix: y aq-T1c and zz-T00\nalso aq-T0b"),
-        ("1795174000", "chore: none"),
-    ];
-    for (i, (date, msg)) in commits.iter().enumerate() {
-        w(&g.join(format!("f{i}")), msg);
-        git(g, &["add", "."], None);
-        git(g, &["commit", "-q", "-m", msg], Some(date));
-    }
-    let log = Command::new("git")
-        .args(["log", "--format=%H %ct"])
-        .current_dir(g)
-        .output()
-        .expect("git log");
-    let names: BTreeMap<String, String> = String::from_utf8_lossy(&log.stdout)
-        .lines()
-        .filter_map(|l| l.split_once(' '))
-        .map(|(sha, ct)| (sha.to_owned(), format!("commit{ct}")))
-        .collect();
-    let tids: BTreeSet<String> = ["aq-T0b", "aq-T1c"].map(str::to_owned).into();
-    let got: Vec<Value> = git_tx::git_events(1_795_100_000.0, &tids, g)
-        .expect("git events")
-        .into_iter()
-        .map(|e| {
-            let sha = e.id.split(':').nth(1).unwrap_or_default().to_owned();
-            json!([e.ts, e.id.replace(&sha, &names[&sha]), e.task, e.pct])
-        })
-        .collect();
-    assert_eq!(
-        Value::Array(got),
-        parse(
-            r#"[[1795172000.0, "git:commit1795172000:aq-T1c", "aq-T1c", null], [1795172000.0, "git:commit1795172000:aq-T0b", "aq-T0b", null], [1795170000.0, "git:commit1795170000:aq-T0b", "aq-T0b", null]]"#
-        )
-    );
-    assert!(git_tx::git_events(0.0, &tids, &g.join("missing")).is_err());
-}
-
-#[test]
-fn tx_events_match_python() {
-    let tmp = tempfile::tempdir().expect("tmp");
-    let db = tmp.path().join("tx.db");
-    sh(
-        &db,
-        "CREATE TABLE msgs (msg_id TEXT, col TEXT, ts REAL); INSERT INTO msgs VALUES ('1','aq-T0b',1795170000.5),('2','aq-T0b',1795170100.25),('3','aq-T0b',1795175000.0),('4','zz-T00',1795170000.0),('5',NULL,1795170000.0),('6','aq-T1c',1795000000.0);",
-    );
-    let tids: BTreeSet<String> = ["aq-T0b", "aq-T1c"].map(str::to_owned).into();
-    let mut got = git_tx::tx_events(1_795_100_000.0, &tids, &db);
-    got.sort_by(|a, b| a.ts.total_cmp(&b.ts).then_with(|| a.id.cmp(&b.id)));
-    let got: Vec<Value> = got
-        .into_iter()
-        .map(|e| json!([e.ts, e.id, e.task, e.pct]))
-        .collect();
-    assert_eq!(
-        Value::Array(got),
-        parse(
-            r#"[[1795170100.25, "tx:aq-T0b:498658", "aq-T0b", null], [1795175000.0, "tx:aq-T0b:498659", "aq-T0b", null]]"#
-        )
-    );
-    assert!(git_tx::tx_events(0.0, &tids, &tmp.path().join("nope.db")).is_empty());
 }
 
 #[test]

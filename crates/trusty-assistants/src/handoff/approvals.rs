@@ -20,6 +20,11 @@
 //! [`ArchitectEnvelope`] (origin and authority), and approve sends the
 //! envelope's message. A failed send is recorded `failed`, never sent, and
 //! approving the same key again retries it.
+//! #13004: [`approve`] runs the [`PresenceGate`] before any dispatch; a
+//! result other than Granted records and sends nothing, and the sealed
+//! [`ApprovalProof`] rides on the `decided` line.
+//! #13006: the proof is sent with the Architect message; the `decided` line
+//! keeps an audit copy only.
 //! Test: `super::tests::approval_tests` — the whole module.
 
 use std::collections::HashMap;
@@ -29,10 +34,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::architect::{ArchitectEnvelope, HandoffOrigin};
+use super::approval_gate::{GateError, PresenceGate, needs_escape, shown};
+use super::architect::{self, ArchitectEnvelope, HandoffOrigin};
 use super::ledger::{JsonlRecord, LockedJsonl, now};
+use super::proof::{ApprovalProof, Binding};
 use super::{
-    Clients, HandoffArgs, HandoffError, HandoffReport, Target, handoff, project_dir, validate_key,
+    Clients, HandoffArgs, HandoffError, HandoffReport, Target, handoff_with_proof, project_dir,
+    validate_key,
 };
 use crate::assistants::AssistantHome;
 use crate::assistants::project::read_home_config;
@@ -70,6 +78,9 @@ pub enum ApprovalRecord {
         key: String,
         at: String,
         result: Decision,
+        /// #13004: the proof sealed after the owner's presence check.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<ApprovalProof>,
     },
 }
 
@@ -165,6 +176,13 @@ pub enum ApprovalError {
     /// The Architect would refuse the message; nothing was proposed.
     #[error("the Architect would refuse this handoff ({reason}); nothing was proposed")]
     ArchitectRefusal { reason: String },
+    /// #13004: the presence gate sealed no proof; nothing was recorded or sent.
+    #[error("proposal `{key}` was not approved: {source}")]
+    NotApproved {
+        key: String,
+        #[source]
+        source: GateError,
+    },
     /// An `architect` proposal on disk has no envelope; nothing is sent.
     #[error("proposal `{key}` names the Architect but records no origin or authority")]
     EnvelopeMissing { key: String },
@@ -356,17 +374,34 @@ pub async fn propose(
 /// proposal's key, target and task, and append the decision. A failed
 /// dispatch may be approved again; the handoff ledger replays a key it
 /// already dispatched instead of sending it twice.
+/// #13004: just before the dispatch, `gate` must seal a proof; any
+/// [`GateError`] is [`ApprovalError::NotApproved`] with nothing sent or
+/// recorded. One approval asks for presence once; a replay or a decided
+/// proposal returns before the gate and asks none.
+/// #13006: the proof binds the target as `aud` and the exact text handed to
+/// the client (the envelope message for the Architect), and is sealed fresh
+/// for each attempt. An Architect send carries it as the `proof` argument;
+/// the `decided` line keeps a copy for audit, and nothing reads it back.
 /// Test: `super::tests::approval_tests::approve_dispatches_the_proposal_once`,
+/// `super::tests::proof_tests::approve_records_a_verifiable_proof_on_the_decision`,
+/// `super::tests::proof_tests::one_approval_checks_presence_exactly_once`,
+/// `super::tests::proof_tests::a_replayed_or_decided_proposal_never_checks_presence`,
+/// `super::tests::proof_tests::a_retry_after_a_failed_send_checks_presence_again`,
+/// `super::tests::proof_tests::a_refused_gate_records_and_sends_nothing`,
 /// `super::tests::approval_tests::a_tm_proposal_dispatches_to_tm_on_approve`,
 /// `super::tests::approval_tests::a_changed_task_hash_is_refused_at_approve`,
 /// `super::tests::approval_tests::a_lost_decision_replays_without_a_second_dispatch`,
 /// `super::tests::approval_tests::approving_twice_replays_the_first_result_without_a_second_dispatch`,
 /// `super::tests::approval_tests::an_unset_project_dir_is_refused_by_propose_and_approve`,
-/// `super::tests::architect_tests::a_failed_architect_send_stays_pending_and_a_retry_sends_it`.
+/// `super::tests::architect_tests::a_failed_architect_send_stays_pending_and_a_retry_sends_it`,
+/// `super::tests::proof_v2_tests::the_seal_covers_the_envelope_handed_to_the_client`,
+/// `super::tests::proof_v2_tests::a_retry_carries_a_fresh_proof_and_no_key_conflict`,
+/// `super::tests::proof_v2_tests::every_refusal_sends_nothing_and_records_nothing`.
 pub async fn approve(
     home: &AssistantHome,
     key: &str,
     clients: Clients<'_>,
+    gate: &PresenceGate<'_>,
 ) -> Result<HandoffReport, ApprovalError> {
     let key = validate_key(key)?;
     let mut approvals = Approvals::open(&Approvals::path_for(home)).await?;
@@ -376,6 +411,7 @@ pub async fn approve(
     if task_hash(&proposal.task) != proposal.task_sha256 {
         return Err(ApprovalError::TaskHashMismatch { key });
     }
+    let request = proposal.task.clone();
     // #12453 M22: an Architect proposal sends its envelope's message and
     // needs no project dir; tm and tc keep the project checks.
     let task = match (proposal.target, &proposal.architect) {
@@ -412,13 +448,43 @@ pub async fn approve(
         }
         _ => {}
     }
+    // #13004: no proof, no dispatch and no `decided` line.
+    // #13006: sealed fresh for this attempt over the exact text dispatched,
+    // for this target; only the Architect's call carries it.
+    let sender = architect::sender(home.id());
+    let kind = match proposal.target {
+        Target::Architect => architect::SEND_KIND,
+        Target::Tm | Target::Tc => "",
+    };
+    let binding = Binding {
+        aud: proposal.target.as_str(),
+        sender: &sender,
+        kind,
+        urgent: false,
+        text: &task,
+    };
+    let not_approved = |source| ApprovalError::NotApproved {
+        key: key.clone(),
+        source,
+    };
+    let proof = gate
+        .seal(home.id().as_str(), &key, &request, binding)
+        .map_err(not_approved)?;
+    let wire = match proposal.target {
+        Target::Architect => Some(
+            proof
+                .to_wire()
+                .map_err(|e| not_approved(GateError::Seal(e)))?,
+        ),
+        Target::Tm | Target::Tc => None,
+    };
     let args = HandoffArgs {
         instance: home.id().to_string(),
         target: proposal.target,
         key: Some(key.clone()),
         task,
     };
-    let result = handoff(home, &args, clients).await;
+    let result = handoff_with_proof(home, &args, wire.as_deref(), clients).await;
     let decision = match &result {
         Ok(report) => Decision::Dispatched {
             handle: report.handle.clone(),
@@ -443,6 +509,7 @@ pub async fn approve(
         key: key.clone(),
         at: now(),
         result: decision,
+        proof: Some(proof),
     });
     match (result, recorded) {
         (Ok(report), Ok(())) => Ok(report),
@@ -460,24 +527,93 @@ pub enum ApproveStep {
     Dispatched(HandoffReport),
 }
 
+/// The stderr line `ta approve --yes` prints when `key` was already sent.
+///
+/// Why: #13006 — the key reaches the owner's terminal, so it is escaped.
+/// Test: `super::tests::approval_tests::a_replayed_notice_escapes_a_bidi_key`.
+pub fn replayed_notice(key: &str) -> String {
+    format!(
+        "key `{}` was already sent; nothing new was sent",
+        shown(key)
+    )
+}
+
+/// `error` as `ta approve` and `ta handoff` show it on the owner's terminal.
+///
+/// Why: #13006 — an error message can hold a proposal key or task.
+/// What: rebuilds the error chain with each message escaped line by line by
+/// [`shown`], so the `Caused by:` layout is kept; the original error values,
+/// their `Display` text and every stored string are not changed.
+/// Test: `super::tests::approval_tests::an_error_line_escapes_a_bidi_key`.
+pub fn shown_error(error: anyhow::Error) -> anyhow::Error {
+    let mut messages: Vec<String> = error.chain().map(|e| shown_lines(&e.to_string())).collect();
+    let mut out = anyhow::Error::msg(messages.pop().unwrap_or_default());
+    while let Some(outer) = messages.pop() {
+        out = out.context(outer);
+    }
+    out
+}
+
+/// `report` as the one JSON line `ta approve --yes` and `ta handoff` print.
+///
+/// Why: #13006 — serde_json leaves bidirectional and other invisible
+/// characters raw, so a key could reorder or hide text on the terminal.
+/// What: `serde_json::to_string`, then every character [`needs_escape`] names
+/// written as JSON `\uXXXX` escapes (a surrogate pair above U+FFFF). The JSON
+/// decodes to the same values; ASCII-only output is byte-identical.
+/// Test: `super::tests::approval_tests::a_report_json_escapes_a_bidi_key`,
+/// `super::tests::approval_tests::an_ascii_report_json_is_unchanged`,
+/// `super::tests::approval_tests::a_report_json_escapes_above_u_ffff_as_a_surrogate_pair`.
+pub fn report_json(report: &HandoffReport) -> serde_json::Result<String> {
+    let json = serde_json::to_string(report)?;
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if needs_escape(c) {
+            let mut units = [0u16; 2];
+            for unit in c.encode_utf16(&mut units) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+/// `result` with its error, if any, passed through [`shown_error`].
+pub fn shown_result<T>(result: anyhow::Result<T>) -> anyhow::Result<T> {
+    result.map_err(shown_error)
+}
+
+/// `text` escaped by [`shown`] one line at a time, line breaks kept.
+fn shown_lines(text: &str) -> String {
+    text.split('\n').map(shown).collect::<Vec<_>>().join("\n")
+}
+
 /// `ta approve`: review the proposal without `yes`, dispatch it with `yes`.
 ///
 /// Why: #12453 — the owner must see what an assistant proposed before
 /// anything is handed off; a bare approve is a review, never a dispatch.
-/// What: with `yes`, runs [`approve`]. Without it, reads the proposal under
+/// What: with `yes`, runs [`approve`] behind `gate` (#13004). Without it,
+/// never calls `gate`; it reads the proposal under
 /// the approvals lock and renders its key, target, project dir, status and
-/// task, with the line to re-run with `--yes`. It calls no client and never
+/// task, with the line to re-run with `--yes`. #13006: the key and each line
+/// of the task are shown through [`shown`]. It calls no client and never
 /// opens the handoff ledger. An unknown key is
 /// [`ApprovalError::UnknownProposal`].
-/// Test: `super::tests::approval_tests::approve_without_yes_shows_the_proposal_and_dispatches_nothing`.
+/// Test: `super::tests::approval_tests::approve_without_yes_shows_the_proposal_and_dispatches_nothing`,
+/// `super::tests::approval_tests::the_review_escapes_control_characters_in_the_task`.
 pub async fn approve_step(
     home: &AssistantHome,
     key: &str,
     yes: bool,
     clients: Clients<'_>,
+    gate: &PresenceGate<'_>,
 ) -> Result<ApproveStep, ApprovalError> {
     if yes {
-        return Ok(ApproveStep::Dispatched(approve(home, key, clients).await?));
+        return Ok(ApproveStep::Dispatched(
+            approve(home, key, clients, gate).await?,
+        ));
     }
     let key = validate_key(key)?;
     let approvals = Approvals::open(&Approvals::path_for(home)).await?;
@@ -493,6 +629,9 @@ pub async fn approve_step(
         Some(envelope) => envelope.message(home.id(), &key, &proposal.task),
         None => proposal.task,
     };
+    // #13006: escape what is shown, line by line; the stored task is unchanged.
+    let task = shown_lines(&task);
+    let key = shown(&key);
     Ok(ApproveStep::Review(format!(
         "key: {key}\ntarget: {target}\nproject_dir: {dir}\nstatus: {status}\ntask:\n{task}\n\n\
          Nothing was dispatched. To dispatch it, re-run with --yes: {bin} approve {instance} {key} --yes\n",

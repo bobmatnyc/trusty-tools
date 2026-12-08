@@ -156,7 +156,7 @@ async fn the_birch_prompt_is_looked_up_before_a_model_that_never_searches() {
 async fn the_lookup_is_recorded_in_the_tool_call_log() {
     let tmp = tempfile::tempdir().unwrap();
     let home = birch_home(&tmp);
-    let tools = build_registry(&home, &McpToolSet::default());
+    let tools = build_registry(&home, &McpToolSet::default(), "ta-ask:test");
     let (registry, calls) = live_state::logged(tools.registry);
     let mut transcript = Transcript::seed("system", BIRCH_PROMPT);
     let bound = Duration::from_secs(10);
@@ -447,4 +447,24 @@ async fn a_title_of_only_document_nouns_is_found() {
     assert!(answer.starts_with(reply), "{answer}");
     assert!(!answer.contains("I searched my knowledge base"), "{answer}");
     assert!(!answer.contains("knowledge-base search"), "{answer}");
+}
+
+/// Why: #12832 (F4) — the engine's own `read_saved_markdown` record is not
+/// other work by the model: a build request whose source is not found
+/// settles as with no calls.
+#[test]
+fn the_engine_saved_file_read_is_not_the_models_work() {
+    let lookup = Lookup::NotFound {
+        query: BIRCH_QUERY.into(),
+    };
+    let read = live_state::ToolCallRecord {
+        name: crate::ask::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME.into(),
+        server: live_state::BUILTIN_SERVER.into(),
+        ok: true,
+        text: "Saved file `article.md`".into(),
+    };
+    assert_eq!(
+        settle(GENERIC, &lookup, BIRCH_PROMPT, &[read]),
+        settle(GENERIC, &lookup, BIRCH_PROMPT, &[])
+    );
 }

@@ -30,6 +30,7 @@ fn deps<'a>(root: Option<&Path>, clock: &'a FakeClock, status: Vec<StatusCmd>) -
         status,
         clock,
         nonce: &nonce,
+        verifier: None,
     }
 }
 

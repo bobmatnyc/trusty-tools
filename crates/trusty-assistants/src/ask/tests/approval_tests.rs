@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
 use crate::ask::owner_turns::{
-    WINDOW_NAME_REQUEST, in_turn, is_yes, plain_thread_id, valid_thread_key,
+    AskOrigin, WINDOW_NAME_REQUEST, in_turn, is_yes, plain_thread_id, valid_thread_key,
 };
 use crate::ask::threads::{Origin, ThreadRef, thread_id};
 use crate::assistants::AssistantInstanceId;
@@ -19,6 +19,8 @@ use crate::handoff::architect::ask_thread_id;
 
 const MAIL: &str = "send_mail";
 const DRAFT_ASK: &str = "Email bob about lunch";
+/// #12453: the `ta ask` origin, the owner's channel.
+const OWNER: Option<AskOrigin> = Some(AskOrigin::Cli);
 
 fn ask_thread() -> String {
     ask_thread_id(&AssistantInstanceId::new("ada").expect("id"))
@@ -491,20 +493,20 @@ async fn the_engine_turn_reaches_a_tool_and_falls_back_outside_it() {
         ),
         (ask_thread().as_str(), None, false)
     );
-    let plain = crate::ask::turn_for(&ada, None, None, "yes");
+    let plain = crate::ask::turn_for(&ada, None, None, "yes", OWNER);
     assert_eq!(plain, engine_turn(&ask_thread(), Some("yes")));
     let seen = in_turn(plain.clone(), async {
         AskTurn::current_or("unused".into())
     })
     .await;
     assert_eq!(seen, plain);
-    let keyed = crate::ask::turn_for(&ada, None, Some("win-1"), "yes");
+    let keyed = crate::ask::turn_for(&ada, None, Some("win-1"), "yes", OWNER);
     assert_eq!(keyed, engine_turn("ta-ask:ada:win-1", Some("yes")));
     let thread = ThreadRef {
         origin: Origin::Owner,
         key: "k1".into(),
     };
-    let threaded = crate::ask::turn_for(&ada, Some(&thread), None, "yes");
+    let threaded = crate::ask::turn_for(&ada, Some(&thread), None, "yes", OWNER);
     assert_eq!(threaded, engine_turn(&thread_id(Origin::Owner, "k1"), None));
 }
 
@@ -543,6 +545,130 @@ async fn a_turn_not_from_the_engine_can_neither_propose_nor_grant() {
     // Nothing was consumed: an engine turn still grants once.
     let engine = in_thread(&dir, &ask_thread(), None);
     assert!(permission(&engine, MAIL, &pending.id, &mail()).is_ok());
+}
+
+/// #12453: an engine turn whose ask did not come through an owner channel
+/// (MCP, plan, an unknown origin, or none) can neither propose nor grant, and
+/// its refusal consumes nothing.
+#[test]
+fn a_turn_off_the_owner_channel_can_neither_propose_nor_grant() {
+    let ada = AssistantInstanceId::new("ada").expect("id");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pending = drafted(&dir);
+    for origin in [
+        Some(AskOrigin::Mcp),
+        Some(AskOrigin::Plan),
+        Some(AskOrigin::Unknown),
+        None,
+    ] {
+        let turn = crate::ask::turn_for(&ada, None, None, "yes", origin);
+        assert!(turn.from_engine() && !turn.owner_channel(), "{origin:?}");
+        let ctx = ApprovalCtx {
+            turn,
+            ..at(&dir, "yes")
+        };
+        assert!(
+            matches!(
+                propose(&ctx, MAIL, &mail()),
+                Err(ApprovalError::NotOwnerChannel)
+            ),
+            "{origin:?}"
+        );
+        assert_eq!(
+            permission(&ctx, MAIL, &pending.id, &mail()),
+            Err(Refused::NotOwnerChannel {
+                id: pending.id.clone()
+            }),
+            "{origin:?}"
+        );
+    }
+    // Nothing was consumed: the owner's own yes still grants once.
+    let owner = ApprovalCtx {
+        turn: crate::ask::turn_for(&ada, None, None, "yes", OWNER),
+        ..at(&dir, "yes")
+    };
+    assert!(permission(&owner, MAIL, &pending.id, &mail()).is_ok());
+}
+
+/// #12453 M24: an event-origin turn in an event thread fails the gate exactly
+/// as an MCP turn does, and an event thread holds no owner turn, so even an
+/// owner-channel turn finds no yes in it.
+#[test]
+fn an_event_origin_turn_can_neither_propose_nor_grant() {
+    let ada = AssistantInstanceId::new("ada").expect("id");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pending = drafted(&dir);
+    let home = dir.path().join("ada");
+    let mail_event = "Mail event (not a message from the owner).";
+    let thread = write_thread(&home, Origin::Event, &[(mail_event, "ok")]);
+    let event = ThreadRef {
+        origin: Origin::Event,
+        key: "k1".into(),
+    };
+    let turn = crate::ask::turn_for(&ada, Some(&event), None, "yes", Some(AskOrigin::Event));
+    assert_eq!(turn.thread_id(), thread);
+    assert!(turn.from_engine() && !turn.owner_channel());
+    let ctx = ApprovalCtx {
+        turn,
+        ..at(&dir, "yes")
+    };
+    let mcp = ApprovalCtx {
+        turn: crate::ask::turn_for(&ada, Some(&event), None, "yes", Some(AskOrigin::Mcp)),
+        ..at(&dir, "yes")
+    };
+    for (who, ctx) in [("event", &ctx), ("mcp", &mcp)] {
+        assert!(
+            matches!(
+                propose(ctx, MAIL, &mail()),
+                Err(ApprovalError::NotOwnerChannel)
+            ),
+            "{who}"
+        );
+        assert_eq!(
+            permission(ctx, MAIL, &pending.id, &mail()),
+            Err(Refused::NotOwnerChannel {
+                id: pending.id.clone()
+            }),
+            "{who}"
+        );
+    }
+    // A "yes" in an event thread is mail data: an owner-channel engine turn
+    // in that thread still finds no owner yes.
+    let in_event = in_thread(&dir, &thread, None);
+    let event_pending = propose(&in_event, MAIL, &mail()).expect("propose");
+    write_thread(&home, Origin::Event, &[(mail_event, "ok"), ("yes", "ok")]);
+    assert_eq!(
+        permission(&in_event, MAIL, &event_pending.id, &mail()),
+        Err(Refused::NotApproved {
+            id: event_pending.id.clone()
+        })
+    );
+}
+
+/// #12453: the one owner-channel rule, and how the wire value reads.
+#[test]
+fn only_the_cli_origin_is_an_owner_channel() {
+    assert!(AskOrigin::is_owner_channel(OWNER));
+    for origin in [
+        None,
+        Some(AskOrigin::Mcp),
+        Some(AskOrigin::Plan),
+        Some(AskOrigin::Event),
+        Some(AskOrigin::Unknown),
+    ] {
+        assert!(!AskOrigin::is_owner_channel(origin), "{origin:?}");
+    }
+    for (wire, origin) in [
+        ("\"cli\"", AskOrigin::Cli),
+        ("\"mcp\"", AskOrigin::Mcp),
+        ("\"plan\"", AskOrigin::Plan),
+        ("\"event\"", AskOrigin::Event),
+        ("\"console\"", AskOrigin::Unknown),
+        ("\"Cli\"", AskOrigin::Unknown),
+    ] {
+        let read: AskOrigin = serde_json::from_str(wire).expect(wire);
+        assert_eq!(read, origin, "{wire}");
+    }
 }
 
 #[test]

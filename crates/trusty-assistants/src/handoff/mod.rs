@@ -22,15 +22,25 @@
 //! - `approvals` — pending proposals and `ta approve` (#12453).
 //! - `architect` — the Architect target, reached only through `ta approve`
 //!   (#12453 M22).
+//! - `approval_gate`, `proof` — the presence check and the sealed proof
+//!   `ta approve --yes` needs before it dispatches (#13004).
 //!
 //! Test: `tests` — `ledger_tests`, `flow_tests`, `client_tests`, `args_tests`.
 
+// #13004: the presence check and Keychain key in front of `ta approve --yes`.
+pub mod approval_gate;
 // #12453: the approval gate between the ask tool and a dispatch.
 pub mod approvals;
 // #12453 M22: the Architect as a proposal-only handoff target.
 pub mod architect;
 pub mod clients;
 pub mod ledger;
+// #13006: the nonces `ta handoff verify` has accepted.
+pub mod nonce_store;
+// #13004: the sealed approval proof, platform-neutral.
+pub mod proof;
+// #13006: `ta handoff verify`, the Architect's proof check.
+pub mod verify_cmd;
 
 #[cfg(test)]
 mod tests;
@@ -40,6 +50,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use approvals::{report_json, shown_result};
 pub use architect::{ArchitectClient, StdioArchitect};
 pub use clients::{CallError, StdioTm, TcClient, TmClient, TmSessionState, UdsTc};
 pub use ledger::{LEDGER_FILE, Ledger, LedgerEntry, LedgerRecord, Outcome, TmSessionUse};
@@ -274,6 +285,23 @@ pub async fn handoff(
     args: &HandoffArgs,
     clients: Clients<'_>,
 ) -> Result<HandoffReport, HandoffError> {
+    handoff_with_proof(home, args, None, clients).await
+}
+
+/// [`handoff`], with the sealed approval proof `ta approve` hands the
+/// Architect (#13006).
+///
+/// What: as [`handoff`]; an Architect dispatch passes `proof` (compact JSON)
+/// to [`ArchitectClient::send`] as its own argument. `proof` is never part of
+/// `args.task`, so the ledger's key-conflict check compares the text alone
+/// and a retry with a fresh proof is no conflict. tm and tc take no proof.
+/// Test: `tests::proof_v2_tests::a_retry_carries_a_fresh_proof_and_no_key_conflict`.
+pub async fn handoff_with_proof(
+    home: &AssistantHome,
+    args: &HandoffArgs,
+    proof: Option<&str>,
+    clients: Clients<'_>,
+) -> Result<HandoffReport, HandoffError> {
     if args.task.trim().is_empty() {
         return Err(HandoffError::EmptyTask);
     }
@@ -328,9 +356,10 @@ pub async fn handoff(
             }
         }
         // #12453 M22: `args.task` is the full message `approve` composed.
+        // #13006: the proof sealed over exactly that text rides beside it.
         Target::Architect => clients
             .architect
-            .send(&architect::sender(home.id()), &args.task)
+            .send(&architect::sender(home.id()), &args.task, proof)
             .await
             .map(|handle| (handle, None)),
     };

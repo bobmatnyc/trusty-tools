@@ -130,6 +130,8 @@ pub fn build_llm_client() -> Result<Arc<dyn InferenceAdapter>, RpcError> {
         Some(MOCK_LLM_ECHO_SLOW) => return Ok(Arc::new(SlowEchoLlmClient::new())),
         // #12453: sliced wait a `ta ask` cancel can interrupt
         Some(MOCK_LLM_ECHO_WAIT) => return Ok(Arc::new(WaitEchoLlmClient::new())),
+        // #12453: one `send_email` write-tool call for the approval live check
+        Some(MOCK_LLM_SEND_EMAIL) => return Ok(Arc::new(SendEmailLlmClient::new())),
         _ => {}
     }
     Ok(Arc::new(DispatchingLlmClient::new()))
@@ -625,6 +627,14 @@ mod mock_llm_wait;
 pub use mock_llm_wait::{
     MOCK_LLM_ECHO_WAIT, WAIT_ECHO_ANSWER, WAIT_SLICE, WAIT_SLICES, WAIT_TOOL_NAME,
     WaitEchoLlmClient,
+};
+
+// #12453: `send-email`, split out for the 500-SLOC cap like `mock_llm_wait`.
+#[path = "mock_llm_send.rs"]
+mod mock_llm_send;
+pub use mock_llm_send::{
+    MOCK_LLM_SEND_EMAIL, SEND_EMAIL_BODY, SEND_EMAIL_SUBJECT, SEND_EMAIL_TO, SEND_EMAIL_TOOL,
+    SendEmailLlmClient,
 };
 
 /// [`RecordingEchoLlmClient`] (#12655), split out for the 500-SLOC cap.

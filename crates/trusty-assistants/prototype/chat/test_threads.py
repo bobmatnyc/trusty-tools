@@ -13,6 +13,7 @@ Run: ``python3 -m unittest -v test_threads`` from this directory.
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import tempfile
 import threading
@@ -27,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import console_backend  # noqa: E402
 import mock_stream  # noqa: E402
 import server  # noqa: E402
+import test_live  # noqa: E402
 import thread_names  # noqa: E402
 import threads  # noqa: E402
 from test_live import FakeConsole  # noqa: E402
@@ -372,6 +374,81 @@ class LiveNameTests(ChatCase):
         self.assertIn(tid, self.listed())
         self.restart()  # and the chat server restarts while it is gone
         self.assertEqual(self.listed()[tid]["turn_count"], 1)
+
+
+ARTICLE = b"# Article\n\nSaved by the ask.\n"
+
+
+class SavingHandler(test_live.FakeHandler):
+    """A fake console ask that saves ``article.md`` for the body's ``thread_id``, as the daemon does."""
+
+    def do_POST(self) -> None:  # noqa: N802
+        raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self._record(raw)
+        tid = json.loads(raw).get("thread_id")
+        files = []
+        if tid is not None:
+            folder = self.server.assistants_dir / "uat" / "attachments" / tid
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "article.md").write_bytes(ARTICLE)
+            files = ["article.md"]
+        self._reply(200, {"instance": "uat", "answer": "Saved.", "files": files})
+
+
+class AskFilesTests(ChatCase):
+    """#12832 Dc4: a live ask names its thread, and the files it saved there are the turn's."""
+
+    def setUp(self) -> None:
+        self.homes = Path(tempfile.mkdtemp(prefix="ta-homes-"))
+        self.addCleanup(shutil.rmtree, self.homes, True)
+        self.fake = FakeConsole()
+        self.fake.RequestHandlerClass = SavingHandler
+        self.fake.assistants_dir = self.homes
+        threading.Thread(target=self.fake.serve_forever, daemon=True).start()
+        self.addCleanup(self.fake.server_close)
+        self.addCleanup(self.fake.shutdown)
+        self.backend = console_backend.ConsoleBackend(port=self.fake.server_address[1])
+        super().setUp()
+
+    def start(self, defaults: dict[str, str] | None = None) -> None:
+        super().start(defaults)
+        self.srv.assistants_dir = self.homes
+
+    def fetch(self, url: str) -> tuple[int, bytes]:
+        try:
+            with urllib.request.urlopen(self.base + url, timeout=10) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read()
+
+    def test_the_ask_carries_the_turn_thread_id(self) -> None:
+        d = self.turn("uat", "save it")
+        self.stream("uat", d["turn_id"])
+        sent = json.loads(self.fake.requests[-1]["body"])
+        self.assertEqual(sent["thread_id"], d["thread"]["id"])
+
+    def test_the_files_an_ask_saved_join_the_turn(self) -> None:
+        d = self.turn("uat", "save it")
+        self.stream("uat", d["turn_id"])
+        tid = d["thread"]["id"]
+        turn = self.call(f"/api/assistants/uat/threads/{tid}")[1]["turns"][0]
+        self.assertEqual(turn["files"], [{
+            "name": "article.md", "size": len(ARTICLE), "kind": "text",
+            "url": f"/api/assistants/uat/threads/{tid}/files/article.md",
+            "preview": ARTICLE.decode().rstrip("\n"),
+        }])
+
+    def test_a_file_the_ask_saved_is_served_from_its_thread(self) -> None:
+        d = self.turn("uat", "hello")
+        self.stream("uat", d["turn_id"])
+        tid = d["thread"]["id"]
+        folder = self.homes / "uat" / "attachments" / tid
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "notes.md").write_bytes(ARTICLE)
+        self.assertEqual(self.fetch(f"/api/assistants/uat/threads/{tid}/files/notes.md"), (200, ARTICLE))
+        other = "thr_" + "0" * 16  # another thread's folder holds no such file
+        self.assertEqual(self.fetch(f"/api/assistants/uat/threads/{other}/files/notes.md")[0], 404)
 
 
 if __name__ == "__main__":

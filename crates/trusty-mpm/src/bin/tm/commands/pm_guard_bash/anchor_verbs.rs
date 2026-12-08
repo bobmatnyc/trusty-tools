@@ -57,6 +57,8 @@ pub(crate) enum AnchorWrite {
         names: Vec<String>,
         /// Whether `dest` itself is written even when it is a directory.
         dest_too: bool,
+        /// #13016: `cp --parents`, so a source reading keeps its whole path.
+        parents: bool,
     },
     /// A shell word a link or rename acts on (`ln`, `mv`, `cp -l`/`-s`,
     /// `install -l`): judged as if it were written.
@@ -452,6 +454,7 @@ fn copy_writes(verb: Verb, args: &[String]) -> Vec<AnchorWrite> {
         dest_too: parsed.no_target
             || (verb == Verb::Cp && sources.iter().any(|s| copies_contents(s))),
         dest,
+        parents: parsed.parents, // #13016: carry `--parents` so a source reading keeps its path
     });
     out
 }
@@ -562,4 +565,4 @@ pub(super) fn sed_edits(args: &[String]) -> Option<Vec<String>> {
 // A destination spelled through a variable the command assigns.
 #[path = "assigned_dest.rs"]
 mod assigned;
-pub(crate) use assigned::{assigned_write_readings, opaque_dest};
+pub(crate) use assigned::{assigned_write_readings, mktemp_value, opaque_dest};

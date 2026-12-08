@@ -5,11 +5,11 @@
 //!
 //! Why: the dashboard Tasks view and the poller's tracking jobs move to Rust
 //! once each script's output replays with zero diffs on synthetic fixtures.
-//! What: [`budget`], [`events`], [`movement`], [`progress`], [`tokens`],
+//! What: [`budget`], [`events`], [`movement`], [`tokens`],
 //! [`track_events`] and [`track_gh`], over the shared id grammar [`tag`] and
 //! time readers [`iso`]. Part 2 adds the incremental readers
 //! ([`event_store`], [`token_ledger`], [`annotate`] with [`item_fields`] and
-//! [`spend`]), the progress sources [`git_tx`], the `gh` runner [`gh_run`],
+//! [`spend`]), the `gh` runner [`gh_run`],
 //! and the `task_ingest.py` resolution ([`resolve`] over [`dash_ctx`]).
 //! Writers: [`budget::append_log`] (the budget audit log) and the trial
 //! store [`shadow`]; every live-store writer (`tasks.db`, the token state)
@@ -27,7 +27,8 @@
 //! W3d3 (#12471) adds the structured `il` block ([`tag_block`] over
 //! [`mask_shapes`]), the `task_pulse.py` read verbs ([`pulse_views`]) and
 //! the `task-steer`, `task-reconcile`, `goal-reconcile` and `work-driver`
-//! verbs.
+//! verbs. The #12294 re-sync replaces the `task_progress.py` step rule with
+//! the points rule ([`points`], run by [`progress_run`] over [`progress_inputs`]).
 //! Test: `tests/tasks_track_parity.rs`, `tests/tasks_track_part2.rs`,
 //! `tests/tasks_track_ingest.rs`, `tests/tasks_track_cli.rs`,
 //! `tests/tasks_w3d2.rs` and the `tests/tasks_w3d2_*.rs` files.
@@ -38,6 +39,7 @@ pub mod cli; // #12292: the script entry points
 mod cli_driver; // #12471: W3d3 d, the work-driver verb
 mod cli_feeds; // #12299: W4b slice 5, dashboard-feed and board-feed
 mod cli_ingest;
+mod cli_progress; // #12294: C1b, the task-progress verb
 mod cli_pulse; // #12471: W3d3 c, every task_pulse.py verb
 mod cli_w3d2; // #12293: the W3d2 verbs
 mod cli_w3d3; // #12471: the W3d3 verbs
@@ -48,7 +50,6 @@ pub mod events;
 pub mod factory; // #12293: W3d2
 pub mod factory_send; // #12293: W3d2
 pub mod gh_run;
-pub mod git_tx;
 pub mod goal_reconcile; // #12293: W3d2
 pub mod ingest;
 pub mod ingest_db;
@@ -58,7 +59,9 @@ pub mod item_fields;
 mod ledger_files; // the file side of `token_ledger`
 pub mod mask_shapes; // #12471: W3d3 b
 pub mod movement;
-pub mod progress;
+pub mod pm_event; // #12294: moved out of the sync port; task_progress reads pm_held
+pub mod points; // #12294: C1, the task_progress points rule
+pub mod progress_inputs; // #12294: C1, the run readers of the points rule
 pub mod progress_run;
 pub mod pulse; // #12293: W3d2
 pub mod pulse_run; // #12293: W3d2
@@ -71,6 +74,7 @@ pub mod steer; // #12293: W3d2
 mod sweep_progress; // #12497: stderr progress of a sweep
 pub mod tag;
 pub mod tag_block; // #12471: W3d3 b
+pub mod tag_mode; // #12897: the relay's [pm] task_ref_mode
 pub mod tag_pulse; // #12293: W3d2
 pub mod tag_relay; // #12293: W3d2
 pub mod token_ledger;

@@ -110,6 +110,9 @@ pub enum ApprovalError {
     /// The call did not run inside an ask engine turn.
     #[error("this call is not part of an ask turn; nothing was proposed")]
     NotInTurn,
+    /// #12453: the ask did not come through an owner channel.
+    #[error("this ask did not come from the owner's channel; nothing was proposed")]
+    NotOwnerChannel,
 }
 
 /// Why [`permission`] refused. Every variant means: do not execute.
@@ -143,6 +146,9 @@ pub enum Refused {
     ThreadStore { reason: String },
     #[error("this call is not part of an ask turn; write action `{id}` was not run")]
     NotInTurn { id: String },
+    /// #12453: a yes from outside the owner's channel never grants.
+    #[error("this ask did not come from the owner's channel; write action `{id}` was not run")]
+    NotOwnerChannel { id: String },
 }
 
 /// One store line.
@@ -439,6 +445,7 @@ fn fold(records: &[WriteRecord]) -> HashMap<String, Entry> {
 ///
 /// Why: a write tool's first call; the owner must see the exact action.
 /// What: refuses a turn the engine did not make ([`ApprovalError::NotInTurn`]),
+/// a turn not from an owner channel ([`ApprovalError::NotOwnerChannel`]),
 /// a blank kind, instance, thread or account, and a thread
 /// whose owner turns cannot be read ([`ApprovalError::Thread`]). Under the
 /// store lock, an open proposal with the same instance, thread, kind, account,
@@ -448,6 +455,7 @@ fn fold(records: &[WriteRecord]) -> HashMap<String, Entry> {
 /// proposal in the thread.
 /// Test: `tests::a_bare_yes_after_the_draft_is_permitted_once`,
 /// `tests::a_turn_not_from_the_engine_can_neither_propose_nor_grant`,
+/// `tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`,
 /// `tests::the_same_proposal_in_the_same_turn_keeps_its_id`,
 /// `tests::a_newer_proposal_voids_the_older_one`,
 /// `tests::a_newer_proposal_of_another_kind_voids_the_older_one`.
@@ -458,6 +466,10 @@ pub fn propose(
 ) -> Result<PendingAction, ApprovalError> {
     if !ctx.turn.from_engine() {
         return Err(ApprovalError::NotInTurn);
+    }
+    // #12453: only an owner channel's turn may propose.
+    if !ctx.turn.owner_channel() {
+        return Err(ApprovalError::NotOwnerChannel);
     }
     for (field, value) in [
         ("kind", kind),
@@ -590,7 +602,8 @@ pub fn pending_block(action: &PendingAction) -> String {
 /// Why: the ONE place that decides where permission comes from: the owner's
 /// typed yes in the same thread, as the first owner turn after the proposal.
 /// A yes grants only while it is the latest owner turn in the thread.
-/// What: refuses a turn the engine did not make ([`Refused::NotInTurn`]).
+/// What: refuses a turn the engine did not make ([`Refused::NotInTurn`])
+/// and a turn not from an owner channel ([`Refused::NotOwnerChannel`]).
 /// Under the store lock, refuses a missing, voided or used id; a
 /// thread, instance, account or kind other than the proposal's; a payload
 /// whose canonical hash differs; an unreadable store or corrupt line. Then
@@ -614,6 +627,7 @@ pub fn pending_block(action: &PendingAction) -> String {
 /// `tests::a_corrupt_store_line_is_refused`, `tests::an_unreadable_store_is_refused`,
 /// `tests::an_unreadable_thread_store_is_refused`,
 /// `tests::a_turn_not_from_the_engine_can_neither_propose_nor_grant`,
+/// `tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`,
 /// `tests::a_typed_yes_from_the_window_grants`,
 /// `tests::a_yes_carrying_another_window_key_grants_nothing`.
 pub fn permission(
@@ -625,6 +639,10 @@ pub fn permission(
     let id = id.to_string();
     if !ctx.turn.from_engine() {
         return Err(Refused::NotInTurn { id });
+    }
+    // #12453: a yes from the MCP surface, the console or an older client grants nothing.
+    if !ctx.turn.owner_channel() {
+        return Err(Refused::NotOwnerChannel { id });
     }
     let store = |reason| Refused::Store { reason };
     let mut log = open_store(&ctx.home).map_err(store)?;

@@ -29,11 +29,13 @@ esac
 exit 0
 """
 
-# A python3 that fails from its Nth call on (N in "{dir}/py_fail_from"); earlier
-# calls run the real interpreter. Tests the box_state error arms of relay.sh.
+# A python3 that fails from its Nth call on (N in "{dir}/py_fail_from"), or on
+# its Nth call only (N in "{dir}/py_fail_only"); other calls run the real
+# interpreter. Tests the error arms of relay.sh.
 FAKE_PY = """#!/bin/sh
 n=$(cat "{dir}/py_n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "{dir}/py_n"
-if [ "$n" -ge "$(cat "{dir}/py_fail_from")" ]; then exit 1; fi
+if [ -f "{dir}/py_fail_only" ] && [ "$n" -eq "$(cat "{dir}/py_fail_only")" ]; then exit 1; fi
+if [ -f "{dir}/py_fail_from" ] && [ "$n" -ge "$(cat "{dir}/py_fail_from")" ]; then exit 1; fi
 exec "{real}" "$@"
 """
 
@@ -63,17 +65,26 @@ class Stub:
     def fail_literal_send(self):
         (self.dir / "fail_literal").write_text("")
 
-    def fail_python_from(self, n):
+    def fail_python_from(self, n, only=False):
         import shutil
         py = self.dir / "bin" / "python3"
         py.write_text(FAKE_PY.format(dir=self.dir, real=shutil.which("python3")))
         py.chmod(0o755)
-        (self.dir / "py_fail_from").write_text(str(n))
+        (self.dir / ("py_fail_only" if only else "py_fail_from")).write_text(str(n))
 
-    def run(self, script, *args):
+    def task_ref_mode(self, value):
+        """#12897: `[pm] task_ref_mode` in the stub's own tm config.toml."""
+        cfg = self.dir / "cfg" / ".trusty-mpm"
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "config.toml").write_text(f'[pm]\ntask_ref_mode = "{value}"\n')
+
+    def run(self, script, *args, env_extra=None):
         env = {k: v for k, v in os.environ.items()
-               if k not in ("TMUX", "TMUX_SOCKET", "TMUX_PANE")}
+               if k not in ("TMUX", "TMUX_SOCKET", "TMUX_PANE", "TASK_TAG_MODE")}
         env["PATH"] = f"{self.dir / 'bin'}:{env.get('PATH', '')}"
+        # #12897: the task check reads this tm config dir, never the operator's.
+        env["TRUSTY_MPM_CONFIG_DIR"] = str(self.dir / "cfg")
+        env.update(env_extra or {})
         return subprocess.run(["bash", script, *args], env=env, cwd=self.cwd,
                               capture_output=True, text=True, timeout=30)
 
@@ -128,9 +139,10 @@ def test_relay_sends_enter_only_after_both_checks(tmp_path, before):
     assert len(captures) == 2 and all("-t =tm-api:" in c for c in captures)
 
 
-# #10780: python3 call 1 is relay_provenance.py, 2 and 3 are the two box classifications.
-@pytest.mark.parametrize("fail_from,expect", [(1, "PROVENANCE input=error"), (2, "SKIP input=error"),
-                                              (3, "NOT-OURS input=error")])
+# #10780: python3 call 1 is relay_provenance.py; #12897: call 2 is task_tag.py relay-check (and, when it fails,
+# call 3 is task_tag.py mode); then the two box classifications.
+@pytest.mark.parametrize("fail_from,expect", [(1, "PROVENANCE input=error"), (2, "TASK-CHECK input=error"),
+                                              (3, "SKIP input=error"), (4, "NOT-OURS input=error")])
 def test_relay_fails_closed_when_the_classifier_exits_nonzero(tmp_path, fail_from, expect):
     stub = Stub(tmp_path, [box(), box(TEXT)])
     stub.fail_python_from(fail_from)
@@ -186,11 +198,104 @@ def test_relay_refuses_text_without_a_leading_architect_marker(tmp_path, text):
     assert stub.calls() == []
 
 
-@pytest.mark.parametrize("args", [[], ["tm-api"], ["", TEXT]])
+@pytest.mark.parametrize("args", [[], ["tm-api"], ["", TEXT], ["--bogus", "tm-api", TEXT], ["--no-task", "tm-api"]])
 def test_relay_usage_errors_send_nothing(tmp_path, args):
     stub = Stub(tmp_path, [box()])
     out = stub.run(RELAY, *args)
     assert out.returncode == 2, out
+    assert stub.calls() == []
+
+
+# --- relay.sh: the task reference (#12897) -------------------------------------
+
+NO_TASK_WARN = "WARN: relay has no 'Task: <id>' token"
+
+
+def test_relay_warn_mode_sends_with_one_warning_12897(tmp_path):
+    stub = Stub(tmp_path, [box(), box(TEXT)])
+    out = stub.run(RELAY, "tm-api", TEXT)
+    assert out.returncode == 0 and out.stdout.startswith("tm-api sent "), out
+    warns = [ln for ln in out.stderr.splitlines() if ln.startswith("WARN")]
+    assert len(warns) == 1 and warns[0].startswith(NO_TASK_WARN), out
+
+
+@pytest.mark.parametrize("text", [TEXT, f"{TEXT} Task: T93", f"{TEXT} Task: ti-G01"])
+def test_relay_refuse_mode_types_nothing_without_a_ledger_task_12897(tmp_path, text):
+    stub = Stub(tmp_path, [box(), box(text)])
+    stub.task_ref_mode("refuse")
+    out = stub.run(RELAY, "tm-api", text)
+    assert out.returncode == 1 and "tm-api NO-TASK" in out.stdout, out
+    assert stub.calls() == []
+
+
+@pytest.mark.parametrize("task", ["Task: zz-T0x@0101", "Task: zz-T0x"])
+def test_relay_refuse_mode_sends_a_ledger_task_12897(tmp_path, task):
+    text = f"{TEXT} {task}"
+    stub = Stub(tmp_path, [box(), box(text)])
+    stub.task_ref_mode("refuse")
+    out = stub.run(RELAY, "tm-api", text)
+    assert out.returncode == 0 and out.stdout.startswith("tm-api sent "), out
+    assert out.stderr == "", out
+
+
+@pytest.mark.parametrize("flag", ["--no-task", "--owner"])
+def test_relay_flag_exempts_and_is_never_the_session_12897(tmp_path, flag):
+    stub = Stub(tmp_path, [box(), box(TEXT)])
+    stub.task_ref_mode("refuse")
+    out = stub.run(RELAY, flag, "tm-api", TEXT)
+    assert out.returncode == 0 and out.stdout.startswith("tm-api sent "), out
+    assert stub.sends() == [f"send-keys -t =tm-api: -l {TEXT}", "send-keys -t =tm-api: Enter"]
+
+
+def test_relay_names_and_ignores_the_removed_task_tag_mode_12897(tmp_path):
+    stub = Stub(tmp_path, [box(), box(TEXT)])
+    out = stub.run(RELAY, "tm-api", TEXT, env_extra={"TASK_TAG_MODE": "refuse"})
+    assert out.returncode == 0 and out.stdout.startswith("tm-api sent "), out
+    assert "task_tag: TASK_TAG_MODE is removed and ignored" in out.stderr, out
+
+
+def test_relay_names_a_config_it_cannot_use_on_stderr_12897(tmp_path):
+    stub = Stub(tmp_path, [box(), box(TEXT)])
+    stub.task_ref_mode("refuse")
+    (stub.dir / "cfg" / ".trusty-mpm" / "config.toml").write_text('pm.task_ref_mode = "Refuse"\n')
+    out = stub.run(RELAY, "tm-api", TEXT)
+    assert out.returncode == 0 and out.stdout.startswith("tm-api sent "), out
+    assert '[pm] task_ref_mode is "Refuse"' in out.stderr, out
+
+
+def test_relay_dotted_key_refuse_types_nothing_12897(tmp_path):
+    stub = Stub(tmp_path, [box(), box(TEXT)])
+    stub.task_ref_mode("refuse")
+    (stub.dir / "cfg" / ".trusty-mpm" / "config.toml").write_text('pm.task_ref_mode = "refuse"\n')
+    out = stub.run(RELAY, "tm-api", TEXT)
+    assert out.returncode == 1 and "tm-api NO-TASK" in out.stdout, out
+    assert stub.calls() == []
+
+
+def test_relay_check_failure_never_claims_the_file_says_warn_12897(tmp_path):
+    stub = Stub(tmp_path, [box(), box(TEXT)])
+    stub.task_ref_mode("Refuse")
+    stub.fail_python_from(2, only=True)   # relay-check fails; `task_tag.py mode` falls back to warn
+    out = stub.run(RELAY, "tm-api", TEXT)
+    assert out.returncode == 0 and out.stdout.startswith("tm-api sent "), out
+    assert '[pm] task_ref_mode is "Refuse"' in out.stderr, out
+    assert "(task_ref_mode warn)" not in out.stderr, out
+
+
+def test_relay_warn_mode_sends_when_the_check_fails_12897(tmp_path):
+    stub = Stub(tmp_path, [box(), box(TEXT)])
+    stub.fail_python_from(2, only=True)   # relay-check fails; `task_tag.py mode` answers warn
+    out = stub.run(RELAY, "tm-api", TEXT)
+    assert out.returncode == 0 and out.stdout.startswith("tm-api sent "), out
+    assert "task check input=error; sending" in out.stderr, out
+
+
+def test_relay_refuse_mode_types_nothing_when_the_check_fails_12897(tmp_path):
+    stub = Stub(tmp_path, [box(), box(TEXT)])
+    stub.task_ref_mode("refuse")
+    stub.fail_python_from(2, only=True)
+    out = stub.run(RELAY, "tm-api", f"{TEXT} Task: zz-T0x")
+    assert out.returncode == 1 and "tm-api TASK-CHECK input=error" in out.stdout, out
     assert stub.calls() == []
 
 

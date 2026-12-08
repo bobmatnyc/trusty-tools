@@ -1,0 +1,1238 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "task_progress.py": "c60a1973b729954df4cc5237684613d0c6b26727"
+  }
+ },
+ "cap": 95,
+ "split_points": [
+  {
+   "in": null,
+   "out": []
+  },
+  {
+   "in": "",
+   "out": []
+  },
+  {
+   "in": "   ",
+   "out": []
+  },
+  {
+   "in": "one thing",
+   "out": [
+    "one thing"
+   ]
+  },
+  {
+   "in": "a; b; c",
+   "out": [
+    "a",
+    "b",
+    "c"
+   ]
+  },
+  {
+   "in": "a;;  ; b.",
+   "out": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "in": "trailing dots...",
+   "out": [
+    "trailing dots"
+   ]
+  },
+  {
+   "in": "a. ; b..",
+   "out": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "in": "1. first 2. second 3. third",
+   "out": [
+    "first",
+    "second",
+    "third"
+   ]
+  },
+  {
+   "in": "1) a 2) b",
+   "out": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "in": "1. only one",
+   "out": [
+    "1. only one"
+   ]
+  },
+  {
+   "in": "2. a 3. b",
+   "out": [
+    "2. a 3. b"
+   ]
+  },
+  {
+   "in": "1. a 3. b",
+   "out": [
+    "1. a 3. b"
+   ]
+  },
+  {
+   "in": "1. a 1. b",
+   "out": [
+    "1. a 1. b"
+   ]
+  },
+  {
+   "in": "intro 1. a 2. b",
+   "out": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "in": "1. a\n2. b\n3. c.",
+   "out": [
+    "a",
+    "b",
+    "c"
+   ]
+  },
+  {
+   "in": "1. 2. x",
+   "out": [
+    "1. 2. x"
+   ]
+  },
+  {
+   "in": "1.a 2. b",
+   "out": [
+    "1.a 2. b"
+   ]
+  },
+  {
+   "in": "10. a 11. b",
+   "out": [
+    "10. a 11. b"
+   ]
+  },
+  {
+   "in": "01. a 02. b",
+   "out": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "in": "123. a 2. b",
+   "out": [
+    "123. a 2. b"
+   ]
+  },
+  {
+   "in": "1. a; x 2. b",
+   "out": [
+    "a; x",
+    "b"
+   ]
+  },
+  {
+   "in": "1. a  2. b",
+   "out": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "in": "١. a ٢. b",
+   "out": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "in": "1. a 2. b 2. c",
+   "out": [
+    "1. a 2. b 2. c"
+   ]
+  },
+  {
+   "in": "x;1. a",
+   "out": [
+    "x",
+    "1. a"
+   ]
+  },
+  {
+   "in": "1. . 2. b",
+   "out": [
+    "b"
+   ]
+  },
+  {
+   "in": "v1.2 done; 1. x 2. y",
+   "out": [
+    "x",
+    "y"
+   ]
+  },
+  {
+   "in": "\u001c1. a\u001c2. b",
+   "out": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "in": "1.  a  2)\tb  3.\nc",
+   "out": [
+    "a",
+    "b",
+    "c"
+   ]
+  },
+  {
+   "in": "1. a 2. b;",
+   "out": [
+    "a",
+    "b;"
+   ]
+  },
+  {
+   "in": "1. merged 2. committed 3. owner rules 4. docs",
+   "out": [
+    "merged",
+    "committed",
+    "owner rules",
+    "docs"
+   ]
+  }
+ ],
+ "point_kind": [
+  {
+   "in": "",
+   "out": "tick"
+  },
+  {
+   "in": "PR merged",
+   "out": "merged"
+  },
+  {
+   "in": "MERGED to main",
+   "out": "merged"
+  },
+  {
+   "in": "pre-merged",
+   "out": "merged"
+  },
+  {
+   "in": "change committed",
+   "out": "committed"
+  },
+  {
+   "in": "Committed and merged",
+   "out": "merged"
+  },
+  {
+   "in": "owner ruled",
+   "out": "owner"
+  },
+  {
+   "in": "owner answers the question",
+   "out": "owner"
+  },
+  {
+   "in": "Owner Approves",
+   "out": "owner"
+  },
+  {
+   "in": "approved by the owner",
+   "out": "owner"
+  },
+  {
+   "in": "approved by owner",
+   "out": "owner"
+  },
+  {
+   "in": "approved by the  owner",
+   "out": "tick"
+  },
+  {
+   "in": "the rules apply",
+   "out": "owner"
+  },
+  {
+   "in": "ruling given",
+   "out": "owner"
+  },
+  {
+   "in": "unruled",
+   "out": "tick"
+  },
+  {
+   "in": "rulesx",
+   "out": "tick"
+  },
+  {
+   "in": "owner answered",
+   "out": "tick"
+  },
+  {
+   "in": "owner rule",
+   "out": "owner"
+  },
+  {
+   "in": "ownerrules",
+   "out": "tick"
+  },
+  {
+   "in": "owner_rules",
+   "out": "tick"
+  },
+  {
+   "in": "owner-rules",
+   "out": "owner"
+  },
+  {
+   "in": "ruleſs",
+   "out": "tick"
+  },
+  {
+   "in": "ruleſ",
+   "out": "owner"
+  },
+  {
+   "in": "RULED",
+   "out": "owner"
+  },
+  {
+   "in": "commİtted",
+   "out": "tick"
+  },
+  {
+   "in": "tests pass",
+   "out": "tick"
+  },
+  {
+   "in": "Owner answer",
+   "out": "owner"
+  },
+  {
+   "in": "owner approve.",
+   "out": "owner"
+  }
+ ],
+ "evidence_ref": [
+  {
+   "in": null,
+   "out": null
+  },
+  {
+   "in": "",
+   "out": null
+  },
+  {
+   "in": "done",
+   "out": null
+  },
+  {
+   "in": "abc1234",
+   "out": "abc1234"
+  },
+  {
+   "in": "abcdef0",
+   "out": "abcdef0"
+  },
+  {
+   "in": "abcdefa",
+   "out": null
+  },
+  {
+   "in": "ABC1234",
+   "out": null
+  },
+  {
+   "in": "deadbeefcafe1234",
+   "out": "deadbeefcafe1234"
+  },
+  {
+   "in": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1",
+   "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"
+  },
+  {
+   "in": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1",
+   "out": null
+  },
+  {
+   "in": "x abc1234 y",
+   "out": "abc1234"
+  },
+  {
+   "in": "abc1234x",
+   "out": null
+  },
+  {
+   "in": "_abc1234",
+   "out": null
+  },
+  {
+   "in": "sha:abc1234.",
+   "out": "abc1234"
+  },
+  {
+   "in": "abc123",
+   "out": null
+  },
+  {
+   "in": "see #123",
+   "out": "#123"
+  },
+  {
+   "in": "#",
+   "out": null
+  },
+  {
+   "in": "#x",
+   "out": null
+  },
+  {
+   "in": "#١٢",
+   "out": "#١٢"
+  },
+  {
+   "in": "run 12345",
+   "out": "run 12345"
+  },
+  {
+   "in": "run: #123456",
+   "out": "run: #123456"
+  },
+  {
+   "in": "run 1234",
+   "out": null
+  },
+  {
+   "in": "rerun 12345",
+   "out": null
+  },
+  {
+   "in": "run12345",
+   "out": "run12345"
+  },
+  {
+   "in": "Run 12345",
+   "out": null
+  },
+  {
+   "in": "item: Ab1",
+   "out": "item: Ab1"
+  },
+  {
+   "in": "item ABCDEF",
+   "out": "item ABCDEF"
+  },
+  {
+   "in": "item ABCDEFG",
+   "out": null
+  },
+  {
+   "in": "item:x",
+   "out": null
+  },
+  {
+   "in": "item:xy",
+   "out": "item:xy"
+  },
+  {
+   "in": "item 1abc",
+   "out": null
+  },
+  {
+   "in": "itemx: ab",
+   "out": null
+  },
+  {
+   "in": "item #T5b",
+   "out": "item #T5b"
+  },
+  {
+   "in": "item: abc1234",
+   "out": "abc1234"
+  },
+  {
+   "in": "item Abé",
+   "out": "item Abé"
+  },
+  {
+   "in": "D1a",
+   "out": "D1a"
+  },
+  {
+   "in": "T5b2",
+   "out": "T5b2"
+  },
+  {
+   "in": "B9abc",
+   "out": "B9abc"
+  },
+  {
+   "in": "B9abcd",
+   "out": null
+  },
+  {
+   "in": "T5bX",
+   "out": null
+  },
+  {
+   "in": "XT5b",
+   "out": null
+  },
+  {
+   "in": "T٣ab",
+   "out": "T٣ab"
+  },
+  {
+   "in": "d1a",
+   "out": null
+  },
+  {
+   "in": "fixed in T5b, see #12",
+   "out": "T5b"
+  },
+  {
+   "in": "#12 and abc1234",
+   "out": "#12"
+  },
+  {
+   "in": "abc1234 then #12",
+   "out": "abc1234"
+  },
+  {
+   "in": "abcdefa٣",
+   "out": null
+  },
+  {
+   "in": "caféabc1234",
+   "out": null
+  },
+  {
+   "in": "-abc1234-",
+   "out": "abc1234"
+  },
+  {
+   "in": "T5b.",
+   "out": "T5b"
+  }
+ ],
+ "pct_of": [
+  {
+   "in": [
+    0,
+    0,
+    1
+   ],
+   "out": 0
+  },
+  {
+   "in": [
+    0,
+    1,
+    1
+   ],
+   "out": 50
+  },
+  {
+   "in": [
+    1,
+    0,
+    1
+   ],
+   "out": 95
+  },
+  {
+   "in": [
+    1,
+    0,
+    2
+   ],
+   "out": 50
+  },
+  {
+   "in": [
+    0,
+    1,
+    3
+   ],
+   "out": 17
+  },
+  {
+   "in": [
+    1,
+    0,
+    3
+   ],
+   "out": 33
+  },
+  {
+   "in": [
+    1,
+    1,
+    3
+   ],
+   "out": 50
+  },
+  {
+   "in": [
+    2,
+    0,
+    3
+   ],
+   "out": 67
+  },
+  {
+   "in": [
+    0,
+    1,
+    4
+   ],
+   "out": 13
+  },
+  {
+   "in": [
+    1,
+    1,
+    4
+   ],
+   "out": 38
+  },
+  {
+   "in": [
+    0,
+    1,
+    8
+   ],
+   "out": 6
+  },
+  {
+   "in": [
+    0,
+    1,
+    200
+   ],
+   "out": 0
+  },
+  {
+   "in": [
+    0,
+    1,
+    100
+   ],
+   "out": 1
+  },
+  {
+   "in": [
+    9,
+    1,
+    10
+   ],
+   "out": 95
+  },
+  {
+   "in": [
+    19,
+    0,
+    20
+   ],
+   "out": 95
+  },
+  {
+   "in": [
+    18,
+    1,
+    20
+   ],
+   "out": 93
+  },
+  {
+   "in": [
+    19,
+    1,
+    20
+   ],
+   "out": 95
+  },
+  {
+   "in": [
+    1,
+    0,
+    0
+   ],
+   "error": "ZeroDivisionError"
+  },
+  {
+   "in": [
+    0,
+    0,
+    0
+   ],
+   "error": "ZeroDivisionError"
+  },
+  {
+   "in": [
+    -1,
+    0,
+    3
+   ],
+   "out": -33
+  },
+  {
+   "in": [
+    1,
+    0,
+    -3
+   ],
+   "out": -33
+  },
+  {
+   "in": [
+    7,
+    0,
+    9
+   ],
+   "out": 78
+  },
+  {
+   "in": [
+    5,
+    1,
+    7
+   ],
+   "out": 79
+  }
+ ],
+ "compute": [
+  {
+   "done_when": null,
+   "events": [],
+   "ticks": [],
+   "out": null
+  },
+  {
+   "done_when": "",
+   "events": [],
+   "ticks": [],
+   "out": null
+  },
+  {
+   "done_when": " ; ; ",
+   "events": [],
+   "ticks": [],
+   "out": null
+  },
+  {
+   "done_when": "a; b",
+   "events": [],
+   "ticks": [],
+   "out": {
+    "pct": 0,
+    "n": 2,
+    "met": 0,
+    "moving": 0,
+    "met_points": [],
+    "last_activity": 0.0
+   }
+  },
+  {
+   "done_when": "1. PR merged 2. code committed 3. owner ruled 4. docs written",
+   "events": [
+    [
+     1,
+     100.0,
+     "pr",
+     "#1",
+     "MERGED"
+    ],
+    [
+     2,
+     110.0,
+     "commit",
+     "abc1234",
+     ""
+    ],
+    [
+     3,
+     120.0,
+     "owner",
+     "T01",
+     ""
+    ]
+   ],
+   "ticks": [],
+   "out": {
+    "pct": 75,
+    "n": 4,
+    "met": 3,
+    "moving": 0,
+    "met_points": [
+     1,
+     2,
+     3
+    ],
+    "last_activity": 120.0
+   }
+  },
+  {
+   "done_when": "code committed; tests committed",
+   "events": [
+    [
+     1,
+     100.0,
+     "commit",
+     "abc1234",
+     ""
+    ],
+    [
+     2,
+     105.0,
+     "commit",
+     "abc1234",
+     ""
+    ]
+   ],
+   "ticks": [],
+   "out": {
+    "pct": 75,
+    "n": 2,
+    "met": 1,
+    "moving": 1,
+    "met_points": [
+     1
+    ],
+    "last_activity": 105.0
+   }
+  },
+  {
+   "done_when": "pr merged; other merged",
+   "events": [
+    [
+     1,
+     100.0,
+     "pr",
+     "#1",
+     "OPEN"
+    ],
+    [
+     2,
+     101.0,
+     "pr",
+     "#2",
+     "merged"
+    ],
+    [
+     3,
+     102.0,
+     "pr",
+     "#3",
+     null
+    ]
+   ],
+   "ticks": [],
+   "out": {
+    "pct": 75,
+    "n": 2,
+    "met": 1,
+    "moving": 1,
+    "met_points": [
+     1
+    ],
+    "last_activity": 102.0
+   }
+  },
+  {
+   "done_when": "one; two; three",
+   "events": [
+    [
+     1,
+     250.0,
+     "commit",
+     "abc1234",
+     ""
+    ]
+   ],
+   "ticks": [
+    [
+     1,
+     200.0,
+     "sha abc1234"
+    ],
+    [
+     2,
+     150.0,
+     "no ref"
+    ],
+    [
+     5,
+     300.0,
+     "#9"
+    ]
+   ],
+   "out": {
+    "pct": 50,
+    "n": 3,
+    "met": 1,
+    "moving": 1,
+    "met_points": [
+     1
+    ],
+    "last_activity": 300.0
+   }
+  },
+  {
+   "done_when": "one; two",
+   "events": [
+    [
+     1,
+     150.0,
+     "commit",
+     "abc1234",
+     ""
+    ]
+   ],
+   "ticks": [
+    [
+     1,
+     200.0,
+     "run 123456"
+    ]
+   ],
+   "out": {
+    "pct": 50,
+    "n": 2,
+    "met": 1,
+    "moving": 0,
+    "met_points": [
+     1
+    ],
+    "last_activity": 200.0
+   }
+  },
+  {
+   "done_when": "merged; tests",
+   "events": [
+    [
+     1,
+     300.0,
+     "pr",
+     "#4",
+     "MERGED"
+    ]
+   ],
+   "ticks": [
+    [
+     1,
+     200.0,
+     "#4"
+    ],
+    [
+     2,
+     210.0,
+     "item: Ab1"
+    ]
+   ],
+   "out": {
+    "pct": 95,
+    "n": 2,
+    "met": 2,
+    "moving": 1,
+    "met_points": [
+     1,
+     2
+    ],
+    "last_activity": 300.0
+   }
+  },
+  {
+   "done_when": "merged; committed",
+   "events": [
+    [
+     1,
+     100.0,
+     "pr",
+     "#4",
+     "MERGED"
+    ],
+    [
+     2,
+     120.0,
+     "commit",
+     "abc1234",
+     ""
+    ]
+   ],
+   "ticks": [],
+   "out": {
+    "pct": 95,
+    "n": 2,
+    "met": 2,
+    "moving": 0,
+    "met_points": [
+     1,
+     2
+    ],
+    "last_activity": 120.0
+   }
+  },
+  {
+   "done_when": "x; y",
+   "events": [
+    [
+     1,
+     50.0,
+     "ledger",
+     "row",
+     ""
+    ],
+    [
+     2,
+     40.0,
+     "message",
+     "m",
+     ""
+    ]
+   ],
+   "ticks": [],
+   "out": {
+    "pct": 25,
+    "n": 2,
+    "met": 0,
+    "moving": 1,
+    "met_points": [],
+    "last_activity": 50.0
+   }
+  },
+  {
+   "done_when": "x; y",
+   "events": [],
+   "ticks": [
+    [
+     1,
+     0.0,
+     "T5b"
+    ],
+    [
+     2,
+     0.0,
+     "none"
+    ]
+   ],
+   "out": {
+    "pct": 50,
+    "n": 2,
+    "met": 1,
+    "moving": 0,
+    "met_points": [
+     1
+    ],
+    "last_activity": 0.0
+   }
+  },
+  {
+   "done_when": "first merged; second merged",
+   "events": [
+    [
+     1,
+     10.0,
+     "pr",
+     "#1",
+     "MERGED"
+    ],
+    [
+     2,
+     20.0,
+     "pr",
+     "#2",
+     "MERGED"
+    ],
+    [
+     3,
+     30.0,
+     "pr",
+     "#3",
+     "MERGED"
+    ]
+   ],
+   "ticks": [],
+   "out": {
+    "pct": 95,
+    "n": 2,
+    "met": 2,
+    "moving": 1,
+    "met_points": [
+     1,
+     2
+    ],
+    "last_activity": 30.0
+   }
+  },
+  {
+   "done_when": "1. merged 2. committed 3. owner answers 4. ruled 5. owner approves 6. tested",
+   "events": [
+    [
+     5,
+     10.0,
+     "owner",
+     "D1",
+     ""
+    ],
+    [
+     6,
+     11.0,
+     "owner",
+     "D2",
+     ""
+    ],
+    [
+     7,
+     12.0,
+     "owner",
+     "D1",
+     ""
+    ],
+    [
+     8,
+     13.0,
+     "commit",
+     "c1",
+     ""
+    ],
+    [
+     9,
+     14.0,
+     "pr",
+     "#9",
+     "MERGED"
+    ]
+   ],
+   "ticks": [
+    [
+     6,
+     9.0,
+     "deadbee1"
+    ]
+   ],
+   "out": {
+    "pct": 92,
+    "n": 6,
+    "met": 5,
+    "moving": 1,
+    "met_points": [
+     1,
+     2,
+     3,
+     4,
+     6
+    ],
+    "last_activity": 14.0
+   }
+  },
+  {
+   "done_when": "a; b; c",
+   "events": [
+    [
+     1,
+     5.0,
+     "owner",
+     "X",
+     ""
+    ]
+   ],
+   "ticks": [
+    [
+     3,
+     4.0,
+     "abcdef0"
+    ]
+   ],
+   "out": {
+    "pct": 50,
+    "n": 3,
+    "met": 1,
+    "moving": 1,
+    "met_points": [
+     3
+    ],
+    "last_activity": 5.0
+   }
+  },
+  {
+   "done_when": "only owner rules",
+   "events": [
+    [
+     1,
+     5.0,
+     "owner",
+     "X",
+     ""
+    ],
+    [
+     1,
+     6.0,
+     "commit",
+     "Y",
+     ""
+    ]
+   ],
+   "ticks": [],
+   "out": {
+    "pct": 95,
+    "n": 1,
+    "met": 1,
+    "moving": 0,
+    "met_points": [
+     1
+    ],
+    "last_activity": 6.0
+   }
+  },
+  {
+   "done_when": "a",
+   "events": [
+    [
+     1,
+     7.0,
+     "ledger",
+     "r",
+     ""
+    ]
+   ],
+   "ticks": [
+    [
+     1,
+     7.0,
+     "#1"
+    ]
+   ],
+   "out": {
+    "pct": 95,
+    "n": 1,
+    "met": 1,
+    "moving": 0,
+    "met_points": [
+     1
+    ],
+    "last_activity": 7.0
+   }
+  }
+ ]
+}

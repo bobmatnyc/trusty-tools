@@ -115,6 +115,8 @@ pub fn add(task: &mut Json, at: &str, text: &str, every: &str) -> Result<(usize,
     let every = parse_every(every)?.map(|(t, _)| t);
     let text = note(text)?;
     let every_json = every.clone().map_or(Json::Null, Json::from);
+    // #12294: `remind_n` is the highest number datg archived; a new number goes past it (2b2096bf06).
+    let remind_n = task.i("remind_n").unwrap_or(0);
     let rs = task.arr_or_insert("reminders");
     if let Some(i) = rs.iter().position(|r| {
         r.s("state") != "done"
@@ -129,7 +131,13 @@ pub fn add(task: &mut Json, at: &str, text: &str, every: &str) -> Result<(usize,
             "{tid} already has {MAX_PER_TASK} live reminders; finish one first"
         ));
     }
-    let n = rs.iter().filter_map(|r| r.i("n")).max().unwrap_or(0) + 1;
+    let n = rs
+        .iter()
+        .filter_map(|r| r.i("n"))
+        .max()
+        .unwrap_or(0)
+        .max(remind_n)
+        + 1;
     rs.push(obj([
         ("n", n.into()),
         ("at", at.into()),

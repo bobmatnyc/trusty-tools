@@ -10,7 +10,7 @@
 //! - the assistants root and the instance rule `ta list` applies
 //!   ([`assistants_root`], [`list_instances`], [`InstanceId`]);
 //! - the ask daemon's wire structs and socket path ([`AskRequest`],
-//!   [`AskReply`], [`PROTOCOL_VERSION`], [`socket_path_in`]);
+//!   [`AskReply`], [`PROTOCOL_VERSION`], [`FilesSession`], [`socket_path_in`]);
 //! - `ask` and `ask_route`, the #11748 ask client and
 //!   `POST /api/console/assistants/{id}/ask`, with the guards on every route;
 //! - `turns`, the tolerant tail read of `<home>/stores/ask-turns.jsonl`;
@@ -70,6 +70,70 @@ pub fn request_protocol(kind: Option<AskKind>) -> u32 {
         PROTOCOL_VERSION
     } else {
         MIN_PROTOCOL_VERSION
+    }
+}
+
+/// The version a request carrying `files_session` is sent at
+/// (`ask/daemon/mod.rs` `FILES_PROTOCOL_VERSION`, #12832 Dc4). An older
+/// daemon refuses it instead of saving into its default store.
+/// Test: `tests::the_mirrored_constants_match_the_source`.
+pub const FILES_PROTOCOL_VERSION: u32 = 4;
+
+/// The version the console sends a request at: [`FILES_PROTOCOL_VERSION`]
+/// with a files session, else [`request_protocol`] of no kind.
+/// Test: `tests::a_files_session_goes_at_version_4_and_a_bad_one_is_refused`.
+pub fn sent_protocol(files_session: Option<&FilesSession>) -> u32 {
+    if files_session.is_some() {
+        FILES_PROTOCOL_VERSION
+    } else {
+        request_protocol(None)
+    }
+}
+
+/// A UI thread id naming the file store an ask saves into
+/// (`ask/save_markdown.rs` `FilesSession`, #12832 Dc4).
+///
+/// Why: the chat thread must own the files its turn saves; a value that is
+/// not a thread id is refused at the console, never sent.
+/// What: `thr_` and 16 lower-case hex digits, the rule of `ta`'s
+/// `FilesSession::parse`; anything else is `Err`, and a serde error.
+/// Test: `tests::a_files_session_goes_at_version_4_and_a_bad_one_is_refused`,
+/// `tests::the_mirrored_constants_match_the_source`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct FilesSession(String);
+
+impl FilesSession {
+    /// `raw` when it is `thr_` and 16 lower-case hex digits.
+    ///
+    /// # Errors
+    ///
+    /// A message naming the rule `raw` broke.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let hex = raw.strip_prefix("thr_").unwrap_or_default();
+        if hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            Ok(Self(raw.to_owned()))
+        } else {
+            Err("thread_id is not a thread id (`thr_` and 16 lower-case hex digits)".into())
+        }
+    }
+
+    /// The id as a string slice.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for FilesSession {
+    type Error = String;
+    fn try_from(raw: String) -> Result<Self, String> {
+        Self::parse(&raw)
+    }
+}
+
+impl From<FilesSession> for String {
+    fn from(session: FilesSession) -> Self {
+        session.0
     }
 }
 
@@ -154,11 +218,22 @@ pub struct AskRequest {
     /// Test: `tests::a_request_without_a_usage_log_keeps_the_old_wire_shape`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<AskKind>,
+    /// #12832 Dc4: the chat thread whose file store this ask saves into; the
+    /// request then goes at [`FILES_PROTOCOL_VERSION`]. `None` is omitted
+    /// from the wire, so a request without one keeps its bytes.
+    /// Test: `tests::a_files_session_goes_at_version_4_and_a_bad_one_is_refused`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_session: Option<FilesSession>,
     /// The window-thread key of a plain ask (#12453); `None` is omitted from
     /// the wire. The console never sends trusty-assistants' `thread`.
     /// Test: `tests::the_wire_structs_match_the_source`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_key: Option<String>,
+    /// #12945: the UI family the browser reported, already checked by the
+    /// route; display only. `None` is omitted from the wire.
+    /// Test: `tests::the_wire_shapes_are_pinned`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_surface: Option<String>,
 }
 
 /// The daemon's one reply on a connection.
@@ -172,6 +247,11 @@ pub struct AskReply {
     /// The answer or the failure.
     #[serde(flatten)]
     pub outcome: ReplyOutcome,
+    /// #12832 Dc4: the names of the files this ask saved, in call order;
+    /// absent on the wire means none.
+    /// Test: `tests::a_files_session_goes_at_version_4_and_a_bad_one_is_refused`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 /// What one ask produced.

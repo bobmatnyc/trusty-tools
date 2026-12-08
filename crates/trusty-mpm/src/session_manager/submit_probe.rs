@@ -26,6 +26,7 @@
 use super::box_residual::{BoxResidual, box_residual};
 use super::manager::{ManagedError, ManagedTmuxDriver, SessionManager};
 use super::record::ManagedSessionId;
+use super::relay_gate::{RelayVerdict, SendOrigin, relay_verdict};
 use crate::core::sm::control::Submit;
 
 /// Number of trailing pane lines the submit probe inspects.
@@ -110,6 +111,9 @@ pub enum SubmitState {
     /// #10747: the input box already held text (a user draft or a stale
     /// paste placeholder) or could not be read, so nothing was typed.
     InputNotEmpty,
+    /// #12897: a relay into a PM session named no `Task: <id>` under
+    /// `[pm] task_ref_mode = "refuse"`; nothing was typed.
+    TaskIdMissing,
 }
 
 impl SubmitState {
@@ -122,6 +126,7 @@ impl SubmitState {
             Self::NotEchoed => "not_echoed",
             Self::NotEchoedUncleared => "not_echoed_uncleared",
             Self::InputNotEmpty => "input_not_empty",
+            Self::TaskIdMissing => "task_id_missing",
         }
     }
 
@@ -144,6 +149,7 @@ impl SubmitState {
                 "input_not_empty: the input box was not provably empty before typing; \
                  nothing was typed",
             ),
+            Self::TaskIdMissing => Some(crate::core::task_ref::RELAY_REFUSED_REASON),
             // #11798: the sender must not resend; a resend delivers twice.
             Self::Unverified => Some(
                 "unverified: submission could not be confirmed and the receiver may \
@@ -169,6 +175,7 @@ impl SubmitState {
                 | Self::NotEchoed
                 | Self::NotEchoedUncleared
                 | Self::InputNotEmpty
+                | Self::TaskIdMissing
         )
     }
 }
@@ -185,6 +192,9 @@ pub struct SubmitOutcome {
     pub state: SubmitState,
     /// What the last read after the failed clear saw in the box.
     pub residual: Option<BoxResidual>,
+    /// #12897: set when a relay with no `Task: <id>` was let through in warn
+    /// mode; the HTTP and MCP answers carry it as `warning`.
+    pub warning: Option<&'static str>,
 }
 
 impl From<SubmitState> for SubmitOutcome {
@@ -192,6 +202,7 @@ impl From<SubmitState> for SubmitOutcome {
         Self {
             state,
             residual: None,
+            warning: None,
         }
     }
 }
@@ -257,8 +268,12 @@ impl SessionManager {
         &self,
         id: &ManagedSessionId,
         text: &str,
+        origin: SendOrigin,
     ) -> Result<SubmitState, ManagedError> {
-        Ok(self.send_input_observed_outcome(id, text).await?.state)
+        Ok(self
+            .send_input_observed_outcome(id, text, origin)
+            .await?
+            .state)
     }
 
     /// [`Self::send_input_observed`], with the box text a failed clear left.
@@ -271,7 +286,38 @@ impl SessionManager {
     /// `send_input_observed_reports_a_truncated_prefix_left_in_the_box`,
     /// `send_input_observed_reports_unknown_text_when_the_box_read_fails`,
     /// `send_input_observed_never_presses_enter_on_a_busy_unechoed_pane`.
+    /// #12897: `origin` is mandatory; a [`SendOrigin::Relay`] into a Claude
+    /// Code record with no ledger `Task: <id>` is refused before any pane read
+    /// ([`SubmitState::TaskIdMissing`]) or let through with `warning` set, per
+    /// its mode ([`super::relay_gate::relay_verdict`]). Test:
+    /// `relay_refuse_mode_types_nothing`, `relay_warn_mode_delivers_with_a_warning`.
     pub async fn send_input_observed_outcome(
+        &self,
+        id: &ManagedSessionId,
+        text: &str,
+        origin: SendOrigin,
+    ) -> Result<SubmitOutcome, ManagedError> {
+        // #12897: the gate runs before any pane read or keystroke. A failed
+        // lookup is left to the send below, which answers it as before.
+        let verdict = match self.get(id).await {
+            Ok(record) => relay_verdict(origin, record.runtime, text),
+            Err(_) => RelayVerdict::Pass,
+        };
+        if verdict == RelayVerdict::Refuse {
+            tracing::warn!(session = %id, "session send: relay refused, no Task: <id> reference (#12897)");
+            return Ok(SubmitState::TaskIdMissing.into());
+        }
+        let mut outcome = self.send_observed_unchecked(id, text).await?;
+        if verdict == RelayVerdict::Warn {
+            tracing::warn!(session = %id, "session send: relay delivered with no Task: <id> reference (#12897)");
+            outcome.warning = Some(crate::core::task_ref::RELAY_WARNING);
+        }
+        Ok(outcome)
+    }
+
+    /// The observed send with no task-id gate; only
+    /// [`Self::send_input_observed_outcome`] calls it.
+    async fn send_observed_unchecked(
         &self,
         id: &ManagedSessionId,
         text: &str,
@@ -321,6 +367,7 @@ impl SessionManager {
                 return Ok(SubmitOutcome {
                     state: SubmitState::NotEchoedUncleared,
                     residual: Some(residual),
+                    warning: None,
                 });
             }
         }

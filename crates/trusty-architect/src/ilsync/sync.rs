@@ -13,14 +13,13 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::docs::{dumps, head, new_decision, new_task};
-use super::plan::{Parking, il_outcome, park_body, plan, plan_il_closes, plan_items, plan_mirror};
+use super::plan::{Parking, il_outcome, park_body, plan, plan_il_closes, plan_items};
 use super::plan::{plan_parking, plan_priority, plan_reminders};
-use super::run::{Cx, log_overwrites};
-use super::{Crash, acquire, cut, data, id_of, real_error, sv};
+use super::run::Cx;
+use super::{Crash, acquire, cut, real_error, sv};
 use crate::il::Json;
 use crate::il::json::obj;
 use crate::pystr::strip;
-use crate::tasks::track::steer;
 
 /// The parsed command line.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -35,6 +34,10 @@ pub struct Args {
     pub tasks_db: String,
     /// The store the lock is keyed on (`DASHBOARD_ROOT` or the default).
     pub lock_root: String,
+    /// `--only IL_ID`: mirror that one IL task onto its own items, nothing else (#12294).
+    pub only: Option<String>,
+    /// `--override-pm`: the IL figure replaces a held PM-event figure (#12294).
+    pub override_pm: bool,
 }
 
 /// `json.loads(stdout)['id']` of a create.
@@ -48,12 +51,12 @@ pub fn created_id(stdout: &str) -> Result<String, Crash> {
         .ok_or_else(|| Crash::new("KeyError", "'id'"))
 }
 
-fn line(out: &mut String, s: &str) {
+pub(super) fn line(out: &mut String, s: &str) {
     out.push_str(s);
     out.push('\n');
 }
 
-fn status(p: &super::run::Proc) -> String {
+pub(super) fn status(p: &super::run::Proc) -> String {
     if p.code == 0 {
         "ok".to_owned()
     } else {
@@ -62,7 +65,7 @@ fn status(p: &super::run::Proc) -> String {
 }
 
 /// `sorted(body)` / `[o[0] for o in over]` as Python prints a list of strings.
-fn str_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
+pub(super) fn str_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
     let shown: Vec<String> = names.map(crate::pystr::py_repr).collect();
     format!("[{}]", shown.join(", "))
 }
@@ -104,108 +107,6 @@ fn tokens(cx: &Cx<'_>, a: &Args, out: &mut String) -> bool {
     false
 }
 
-fn steer_items(items: &[Json]) -> Vec<steer::Item> {
-    items
-        .iter()
-        .map(|it| steer::Item {
-            id: id_of(it),
-            version: it.get("version").and_then(Json::as_i64).unwrap_or(0),
-            data: data(it).clone(),
-        })
-        .collect()
-}
-
-/// Why: an answered D/A that names a task becomes a line in that task's Steering log.
-/// What: `task_steer.sweep_answers(items, env, dry_run)` with the owner's
-/// name from config: per answer, re-list the items, append the entry pinned
-/// to the task item's version, then stamp the answered item once. A failure
-/// is printed to stderr and never fails the sync, as in the script.
-/// Test: `ilsync_goldens_replay_against_the_port` (`full-sync`, `write-failures`).
-fn steering(cx: &Cx<'_>, items: &[Json], dry: bool, out: &mut String, err: &mut String) {
-    let listed = steer_items(items);
-    for (iid, ver, r, text) in steer::plan_answers(&listed, &cx.owner) {
-        if steer::find_task(&listed, &r).is_none() {
-            continue;
-        }
-        if dry {
-            line(
-                out,
-                &format!("would log steering on {r}: {}", cut(&text, 80)),
-            );
-            continue;
-        }
-        let fresh = match cx.steer_db(&["list", "items"]) {
-            Err(e) => Err(e.to_string()),
-            Ok(p) if p.code != 0 => {
-                let why = if p.stderr.is_empty() {
-                    &p.stdout
-                } else {
-                    &p.stderr
-                };
-                Err(format!("RuntimeError: {}", cut(strip(why), 200)))
-            }
-            Ok(p) => match Json::parse(&p.stdout) {
-                Ok(Json::Arr(a)) => Ok(steer_items(&a)),
-                Ok(_) => Err("TypeError: the item list is not a list".to_owned()),
-                Err(e) => Err(format!("JSONDecodeError: {e}")),
-            },
-        };
-        let fresh = match fresh {
-            Ok(f) => f,
-            Err(e) => {
-                line(err, &format!("task_steer: sweep: {e}"));
-                break;
-            }
-        };
-        let ok = match steer::plan_append(&fresh, &r, &text, &cx.owner, &cx.now()) {
-            None => false,
-            Some(w) => {
-                let (v, body) = (w.if_version.to_string(), dumps(&w.patch));
-                match cx.steer_db(&[
-                    "update",
-                    "items",
-                    &w.id,
-                    "--json",
-                    &body,
-                    "--if-version",
-                    &v,
-                ]) {
-                    Err(e) => {
-                        line(err, &format!("task_steer: {e}"));
-                        false
-                    }
-                    Ok(p) => {
-                        if p.code != 0 {
-                            let why = if p.stderr.is_empty() {
-                                &p.stdout
-                            } else {
-                                &p.stderr
-                            };
-                            line(err, &format!("task_steer: {}", cut(strip(why), 200)));
-                        }
-                        p.code == 0
-                    }
-                }
-            }
-        };
-        if ok {
-            let stamp = dumps(&obj([("steer_logged_at", cx.now().into())]));
-            if let Err(e) = cx.steer_db(&[
-                "update",
-                "items",
-                &iid,
-                "--json",
-                &stamp,
-                "--if-version",
-                &ver.to_string(),
-            ]) {
-                line(err, &format!("task_steer: sweep: {e}"));
-                break;
-            }
-        }
-    }
-}
-
 /// Why: the whole run, in the script's order; see the module doc.
 /// What: `main(argv)` after parsing: returns the exit code; `out` / `err`
 /// receive stdout / stderr.
@@ -236,6 +137,10 @@ pub fn sync(cx: &Cx<'_>, a: &Args, out: &mut String, err: &mut String) -> Result
     };
     let mut il = cx.load_il(&a.il_project)?;
     let items = cx.dash_items()?;
+    // #12294: `--only`: one IL task onto its own items, before the token push and every other step.
+    if let Some(id) = a.only.as_deref().filter(|o| !o.is_empty()) {
+        return super::mirror::only(cx, a, &il, &items, id, out);
+    }
     if !dry && !a.tasks_db.is_empty() && tokens(cx, a, out) {
         il = cx.load_il(&a.il_project)?;
     }
@@ -341,7 +246,7 @@ pub fn sync(cx: &Cx<'_>, a: &Args, out: &mut String, err: &mut String) -> Result
         };
         line(out, &format!("create {tid}: {shown}"));
     }
-    steering(cx, &items, dry, out, err);
+    super::steering::steering(cx, &items, dry, out, err);
     for (iid, ver, t) in &closes {
         let o = t
             .get("outcome")
@@ -476,46 +381,7 @@ pub fn sync(cx: &Cx<'_>, a: &Args, out: &mut String, err: &mut String) -> Result
         errs += usize::from(p.code != 0);
         line(out, &format!("reopen {iid}: {}", status(&p)));
     }
-    for (iid, ver, body, over) in plan_mirror(&il, &items, cx.prefix)? {
-        // IL -> item, one direction: pct, note, remaining, tokens (a hand edit is overwritten and logged).
-        let ilid = items
-            .iter()
-            .find(|x| id_of(x) == iid)
-            .map(|x| {
-                let d = data(x);
-                match d.get("il").filter(|v| v.truthy()) {
-                    Some(v) => v.clone(),
-                    None => d.get("task").cloned().unwrap_or(Json::Null),
-                }
-            })
-            .unwrap_or_else(|| "".into());
-        let fields = str_list(over.iter().map(|o| o.0.as_str()));
-        if dry {
-            let mut keys: Vec<&str> = body.entries().iter().map(|(k, _)| k.as_str()).collect();
-            keys.sort_unstable();
-            let edit = if over.is_empty() {
-                String::new()
-            } else {
-                format!(" (overwrites hand edit {fields})")
-            };
-            line(
-                out,
-                &format!("would mirror {iid}: {}{edit}", str_list(keys.into_iter())),
-            );
-            continue;
-        }
-        let p = cx.mirror_write(&iid, ver, &body, &mut bumped, &il, 3)?;
-        errs += usize::from(p.code != 0);
-        if p.code == 0 {
-            log_overwrites(&iid, &ilid, &over, &cx.mirror_log, &cx.now())?;
-        }
-        let edit = if !over.is_empty() && p.code == 0 {
-            format!(" (overwrote hand edit {fields})")
-        } else {
-            String::new()
-        };
-        line(out, &format!("mirror {iid}: {}{edit}", status(&p)));
-    }
+    errs += super::mirror::run_mirror(cx, &il, &items, &mut bumped, dry, a.override_pm, out)?;
     if !unlinked.is_empty() {
         let shown: Vec<String> = unlinked
             .iter()

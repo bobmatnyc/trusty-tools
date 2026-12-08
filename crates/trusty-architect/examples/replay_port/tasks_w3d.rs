@@ -72,6 +72,8 @@ pub fn run(script: &str, rest: &[String], frozen: Option<i64>) -> Option<Outcome
     argv.extend(rest.iter().cloned());
     let env = |k: &str| std::env::var(k).ok();
     let mut stdin = std::io::stdin();
+    // #12294: a no-op, as in the binary — a replay starts no dashboard sync.
+    let mut sync = |_: &[String]| {};
     let mut deps = Deps {
         clock: &clock,
         env: &env,
@@ -79,6 +81,7 @@ pub fn run(script: &str, rest: &[String], frozen: Option<i64>) -> Option<Outcome
         home: std::env::var_os("HOME").map(Into::into),
         exe: None,
         stdin: &mut stdin,
+        sync: &mut sync,
     };
     let out = tasks_run(&argv, &mut deps);
     if built {

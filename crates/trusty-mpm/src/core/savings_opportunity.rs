@@ -357,7 +357,8 @@ fn prune_day_files(dir: &Path, keep: usize, remove: &dyn Fn(&Path) -> std::io::R
 }
 
 /// Whether `s` is shaped `YYYY-MM-DD`.
-fn is_day(s: &str) -> bool {
+// #12897: crate-visible so the turn ledger reader names day files the same way.
+pub(crate) fn is_day(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 10
         && b.iter().enumerate().all(|(i, c)| match i {

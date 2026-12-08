@@ -275,6 +275,8 @@ issue lifecycle: `Skill(skill="tm-ticketing")`, whose defaults a project-root
   findings, evidence and rationale go in an issue or PR comment. Name each
   session by the full UUID `tm session ls` prints — `session_send` rejects a
   short id prefix.
+- A relay into a PM session carries `Task: <id>`, an Intent Ledger id;
+  `[pm] task_ref_mode` warns in 2.0 and refuses later (#12897).
 - A completion claim owes the four-part report in
   `Skill(skill="tm-verification-protocols")`; in-flight responses answer the
   question. Every agent's **Improvement recommendations** block goes to the

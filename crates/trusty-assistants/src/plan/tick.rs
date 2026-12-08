@@ -73,7 +73,9 @@ impl Poster for DaemonPoster {
         text: &str,
         thread: &ThreadRef,
     ) -> Result<String, String> {
-        crate::ask::daemon::post_to_thread(None, assistant, text, thread, &self.launcher)
+        // #12453: a scheduled turn is not the owner's.
+        let origin = crate::ask::AskOrigin::Plan;
+        crate::ask::daemon::post_to_thread(None, assistant, text, thread, origin, &self.launcher)
             .await
             .map_err(|e| e.to_string())
     }

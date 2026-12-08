@@ -4,7 +4,7 @@ Run: python3 -I gen.py <architect checkout> <freeze sha> > golden.json
 Exports scripts/ at the freeze commit (freeze_source.py) and runs the frozen il_dashboard_sync.py through a small
 runner on synthetic worlds under one temp dir written as <W>. The runner:
 - pins `datetime.now` (il_dashboard_sync and task_steer) to NOW;
-- points the script's checkout constants (ROOT, IL_PROJECT, NEEDS_PROPOSAL, MIRROR_LOG) at <W>;
+- points the script's checkout constants (ROOT, IL_PROJECT, NEEDS_PROPOSAL, MIRROR_LOG, IL_SCHEDULE) at <W>;
 - swaps the two child scripts for shell stand-ins: `datg.py` -> <W>/datg.sh, `dashboard-db.py` -> <W>/db.sh. Each
   logs its argv (one line per argument) and DASHBOARD_ROOT to <W>/calls.log, then answers from the world's files
   (`show` cats the ledger file, `archive-show` greps archive.jsonl, `list items` cats <DASHBOARD_ROOT>/items.json,
@@ -12,7 +12,8 @@ runner on synthetic worlds under one temp dir written as <W>. The runner:
   <W>/db.conflicts holds how many updates answer a version conflict (exit 3) first;
 - passes the made-up ledger code PREFIX as the default of every `prefix` / `goal_prefix` parameter (PREFIXED), so
   `main` runs on it as the port runs with `Deps::prefix`; new_decision's literal default goal is written <DEFAULT_GOAL>;
-- drops the task id from the --help description, the port's one intended departure (#12294);
+- drops the task id from the --help description, the port's one intended departure (#12294); the recording also
+  drops the id tag that ends the `--only` help (ID_TAG);
 - replaces the identity values the port reads from config: the owner name in task_steer (the port's
   `owner_name`, here the made-up "Quinn") and PARKED_PROJECTS (the rig's `parked_projects`).
 Each case records the files it starts from, its environment and per run the argv, stdout, stderr, exit code and
@@ -37,7 +38,8 @@ SRC = freeze_source.extract(CHECKOUT, FREEZE)
 # new_decision's literal default goal, which no `goal_prefix` changes; the goldens write it as <DEFAULT_GOAL>.
 with open(os.path.join(SRC, "il_dashboard_sync.py"), encoding="utf-8") as _f:
     DEFAULT_GOAL = re.search(r'\(i\.get\("goal"\) or "([^"]+)"\)', _f.read()).group(1)
-RAN = ["il_dashboard_sync.py", "datg.py", "il_remind.py", "task_steer.py", "task_reconcile.py"]
+RAN = ["il_dashboard_sync.py", "datg.py", "il_remind.py", "task_steer.py", "task_reconcile.py", "pm_event.py",
+       "owner_item_check.py"]
 
 NOW = "2026-10-17T06:00:00+00:00"
 
@@ -76,15 +78,17 @@ mod.__doc__ = short + sep + rest  # the one departure: no task id in --help
 mod.ROOT = w
 mod.IL_PROJECT = os.path.join(w, "local", "il")
 mod.NEEDS_PROPOSAL = os.path.join(w, "inbox", "sweep-needs-proposal.json")
+if hasattr(mod, "IL_SCHEDULE"):  # 2b2096bf06: the PM sweep's session file, under the checkout
+    mod.IL_SCHEDULE = os.path.join(w, "local", "il-schedule.json")
 mod.MIRROR_LOG = os.environ.get("IL_SYNC_LOG") or os.path.join(w, "local", "cache", "il-sync-overwrites.jsonl")
 mod.PARKED_PROJECTS = {"acme/parked"}
 STUB = {mod.DATG: ["/bin/sh", w + "/datg.sh"], mod.DB: ["/bin/sh", w + "/db.sh"]}
 def run(cmd, env=None):
     return subprocess.run(STUB[cmd[0]] + cmd[1:], capture_output=True, text=True, env=env)
 mod.run = run
-def steer_db(args, env=None):
+def steer_db(args, env=None, stdin=None):  # 2b2096bf06: task_steer sends the patch on stdin
     return subprocess.run(["/bin/sh", w + "/db.sh", "--actor", "task-steer", *args], capture_output=True, text=True,
-                          timeout=60, env=env)
+                          timeout=60, env=env, input=stdin)
 task_steer._db = steer_db
 _pa, _ap = task_steer.plan_answers, task_steer.append; _owner = _pa([{"id": "x", "version": 1, "data": {"kind": "action", "task": "t", "answer": "a"}}])[0][3].split(" answered ", 1)[0]  # _owner: task_steer's own literal, from its output
 task_steer.plan_answers = lambda items: [(a, b, c, t.replace(_owner + " answered", "Quinn answered", 1)) for a, b, c, t in _pa(items)]
@@ -284,6 +288,30 @@ PM = ["--pm-root", "<W>/pms"]
 
 ONE_MIRROR = dumps([DASH[0]])
 
+# #12294: an open T item filed under an IL task by its `task` link only: no mirror, and its stale reminder clears.
+TASK_LINKED = dumps([it("T30", 2, kind="task", task="zq-T01", status="open", progress={"pct": 5}, title="Filed under",
+                        reminder={"at": "2026-10-10T00:00Z", "note": "stale", "state": "pending", "n": 1})])
+# #12294: a PM-event figure newer than the IL estimate (05:00) holds; T31's is older but above the IL pct (40).
+PM_HELD = dumps([
+    it("T10", 3, kind="task", il="zq-T01", status="open", remaining="old note", progress_at="2026-10-17T05:30:00Z",
+       progress={"pct": 30, "basis": "PM report", "estimated_at": "2026-10-17T05:30:00Z"}),
+    it("T31", 2, kind="task", il="zq-T01", status="open", progress_at="2026-10-17T04:00:00Z",
+       progress={"pct": 90, "basis": "PM nearly done", "estimated_at": "2026-10-17T04:00:00Z"}),
+])
+# #12294: the first PM_HELD mirror alone, its priority already the IL's P2, so the one db.conflicts answer
+# lands on the mirror write (mirror_write_with_pm's re-plan), not on a priority update.
+PM_HELD_ONE = dumps([dict(json.loads(PM_HELD)[0], data=dict(json.loads(PM_HELD)[0]["data"], priority=2))])
+# #12294: the schedule file names the session that owns a PM ledger; bad records are skipped.
+SCHEDULE = {"sessions": [{"name": "tm-sched-alpha", "state_path": "<W>/pms/acme/alpha/.trusty-mpm/datg/state.json"},
+                         {"name": "", "state_path": "<W>/pms/solo/.trusty-mpm/datg/state.json"}, "not a record"]}
+
+# #12294 (freeze 2b2096bf06): a PM title cut at an ellipsis, and fields holding a command outside a copy block.
+CUT_ALPHA = pm_state("al", [q("al-D01", "Pick the parser for the new widget fea…", esc="architect", opts=OPTS)])
+CMD_ALPHA = pm_state("al", [
+    q("al-D01", "Rotate the signing key", esc="architect", opts=OPTS, text="then run cargo --version and report"),
+    dict(q("al-A01", "Rotate: run tm --help first", esc="architect"), kind="action"),
+])
+
 CASES = [
     ("full-sync", {}, {}, [IL_ARGS]),
     ("full-sync-dry-run", {}, {}, [IL_ARGS + ["--dry-run"]]),
@@ -306,9 +334,27 @@ CASES = [
     ("pm-sweep-create-fails", dict(PM_FILES, **{"db-create.fail": ""}), {}, [IL_ARGS + PM]),
     ("pm-sweep-no-sessions-file", dict(PM_FILES, **{"tm/session-manager/sessions.json": "not json"}), {},
      [IL_ARGS + PM + ["--dry-run"]]),
+    # #12294 (freeze 2b2096bf06): one case per il_dashboard_sync change.
+    ("task-link-is-not-identity", {"oq/items.json": TASK_LINKED}, {}, [IL_ARGS]),
+    ("pm-figure-holds", {"oq/items.json": PM_HELD}, {}, [IL_ARGS, IL_ARGS + ["--override-pm"]]),
+    # #12294: one version conflict on a PM-held mirror; the re-plan must keep (or drop) override_pm as the first try did.
+    ("pm-figure-conflict", {"oq/items.json": PM_HELD_ONE, "db.conflicts": "1"}, {}, [IL_ARGS]),
+    ("pm-figure-conflict-override", {"oq/items.json": PM_HELD_ONE, "db.conflicts": "1"}, {},
+     [IL_ARGS + ["--override-pm"]]),
+    ("only-one-task", {}, {}, [IL_ARGS + ["--only", "zq-T01"], IL_ARGS + ["--only", "zq-T01", "--dry-run"]]),
+    ("only-write-fails", {"db-update.fail": ""}, {}, [IL_ARGS + ["--only", "zq-T01"]]),
+    ("pm-sweep-schedule", dict(PM_FILES, **{"local/il-schedule.json": json.dumps(SCHEDULE)}), {},
+     [IL_ARGS + PM + ["--dry-run"]]),
+    ("pm-sweep-cut-title", dict(PM_FILES, **{"pms/acme/alpha/.trusty-mpm/datg/state.json": dumps(CUT_ALPHA)}), {},
+     [IL_ARGS + PM]),
+    ("pm-sweep-inline-command", dict(PM_FILES, **{"pms/acme/alpha/.trusty-mpm/datg/state.json": dumps(CMD_ALPHA)}), {},
+     [IL_ARGS + PM]),
 ]
 
-CLI = [["-h"], ["--bogus"], ["--root"], ["extra"], ["--dry", "--il-project"]]
+CLI = [["-h"], ["--bogus"], ["--root"], ["extra"], ["--dry", "--il-project"], ["--only"]]
+
+# ", <id>@MMDD" before the closing bracket of the `--only` help: a comma, a space, an id, `@`, four digits.
+ID_TAG = re.compile(r", [a-z][a-z0-9]*-[A-Za-z][A-Za-z0-9]*@[0-9]{4}\)")
 
 W_LEN = 72  # every world path has this length, so text cut at 80/110/160 characters cuts the same way
 
@@ -352,7 +398,8 @@ def run(w, env, argv):
     e = {k: v.replace("<W>", w) for k, v in env.items() if v is not None}
     p = subprocess.run([sys.executable, "-I", "-c", RUNNER, SRC, NOW, w, PREFIX, ",".join(PREFIXED), *[a.replace("<W>", w) for a in argv]],
                        capture_output=True, text=True, env=e, cwd=w)
-    scrub = lambda s: s.replace(w, "<W>").replace(SRC, "<SRC>").replace(DEFAULT_GOAL, "<DEFAULT_GOAL>")  # noqa: E731
+    # #12294: the `--only` help ends with an internal task id tag; the recording drops it, the port's second departure.
+    scrub = lambda s: ID_TAG.sub(")", s.replace(w, "<W>").replace(SRC, "<SRC>").replace(DEFAULT_GOAL, "<DEFAULT_GOAL>"))  # noqa: E731
     return {"args": argv, "stdout": scrub(p.stdout), "stderr": scrub(p.stderr), "code": p.returncode,
             "files": scrubbed_walk(w, e, [a.replace("<W>", w) for a in argv])}
 

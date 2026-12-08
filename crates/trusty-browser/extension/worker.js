@@ -73,6 +73,14 @@ function loadedAssets() {
   const name = chrome.runtime.getManifest?.()?.version_name;
   return typeof name === "string" && name.includes("+") ? name.split("+").pop() : null;
 }
+// #12982: the stamp the broker sent in this link's acknowledgement or refusal, for the popup's `status`. A new
+//   hello, the broker closing the port, reconnect() and the worker's own drop() clear it, except that a refusal's
+//   stamp stays until the next hello; a malformed one is null.
+// Test: tests/js/assets_status.test.mjs `status carries the stamp of the acknowledgement and none after the port closes`,
+//   `a link the worker drops itself keeps no stamp`, `a new handshake drops the earlier stamp before its own
+//   acknowledgement`, `a refused handshake's stamp is kept until the next hello`.
+let expectedAssets = null;
+const keepAssets = stamp => { expectedAssets = typeof stamp === "string" && /^[0-9a-f]{16}$/.test(stamp) ? stamp : null; };
 // Why: Chrome keeps running the code it loaded, so republished assets need a reload (#11363).
 // What: when the broker reports another stamp, reloads the extension at most once per stamp. The guard is
 //   in storage.local, because the reload clears storage.session; the incarnation handoff, with the grant
@@ -128,6 +136,8 @@ async function connect() {
     function drop() {
       if (connection !== port) return;
       connection = null;
+      // #12982: Chrome fires no onDisconnect for a port the worker closes; only a refusal keeps its stamp.
+      if (phase !== "refused") keepAssets(null);
       void TrustyControlIndicator.clearAll();
       void TrustyEmulation.resetAll(); // #11371: no emulation outlives the broker link.
       lost();
@@ -139,6 +149,7 @@ async function connect() {
       void chrome.runtime.lastError;
       if (connection === port) {
         connection = null;
+        keepAssets(null); // #12982: a closed link expects nothing.
         void TrustyControlIndicator.clearAll();
         void TrustyEmulation.resetAll(); // #11371: no emulation outlives the broker link.
         lost();
@@ -155,6 +166,8 @@ async function connect() {
         // #11529: a refusal carries the published asset stamp; a worker that never gets an
         // acknowledgement still reloads when it runs other assets.
         if (msg?.ok === false && phase !== "active") {
+          keepAssets(msg.assets); // #12982
+          phase = "refused"; // #12982: drop() keeps this refusal's stamp until the next hello.
           await checkAssets(msg.assets);
           throw new Error("Pairing refused");
         }
@@ -180,6 +193,7 @@ async function connect() {
           await codes.acknowledged(msg.live, fresh);
           await report("Connected as " + enrollment.profile);
           settleReady(true);
+          keepAssets(msg.assets); // #12982
           await checkAssets(msg.assets);
           return;
         }
@@ -194,6 +208,7 @@ async function connect() {
         if (valid()) { void report(error.message); drop(); }
       }
     });
+    keepAssets(null); // #12982: a new handshake starts with no expected stamp.
     port.postMessage(hello);
   } catch (error) {
     void report(error.message);
@@ -207,6 +222,7 @@ async function connect() {
 function reconnect() {
   epoch++;
   settleReady(false);
+  keepAssets(null); // #12982: the dropped link's stamp goes with it.
   void TrustyControlIndicator.clearAll();
   void TrustyEmulation.resetAll(); // #11371: no emulation outlives the broker link.
   const port = connection;
@@ -266,7 +282,10 @@ chrome.runtime.onMessage.addListener((msg,sender,reply) => {
   if (sender.id !== chrome.runtime.id || sender.url !== origin + "/setup.html" || !codeTypes.includes(msg?.type)) return;
   // Owner ruling Dqw 2026-11-16: the broker's reason code reaches the popup.
   const reason = error => /^[a-z_]{1,40}$/.test(error.response?.reason ?? "") ? {reason:error.response.reason} : {};
-  storageReady.then(() => codes.setup(msg)).then(reply,error => reply({ok:false,error:error.message,...reason(error)}));
+  // #12982: `status` also carries the stamp the broker expects (null when unknown).
+  const answer = result => msg.type === "status" ? {...result, expected_assets:expectedAssets} : result;
+  storageReady.then(() => codes.setup(msg)).then(result => reply(answer(result)),
+    error => reply({ok:false,error:error.message,...reason(error)}));
   return true;
 });
 // #12437: each start retires what the removed per-site features left (per-site host permissions, the
