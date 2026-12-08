@@ -298,6 +298,9 @@ PM_HELD = dumps([
     it("T31", 2, kind="task", il="zq-T01", status="open", progress_at="2026-10-17T04:00:00Z",
        progress={"pct": 90, "basis": "PM nearly done", "estimated_at": "2026-10-17T04:00:00Z"}),
 ])
+# #12294: the first PM_HELD mirror alone, its priority already the IL's P2, so the one db.conflicts answer
+# lands on the mirror write (mirror_write_with_pm's re-plan), not on a priority update.
+PM_HELD_ONE = dumps([dict(json.loads(PM_HELD)[0], data=dict(json.loads(PM_HELD)[0]["data"], priority=2))])
 # #12294: the schedule file names the session that owns a PM ledger; bad records are skipped.
 SCHEDULE = {"sessions": [{"name": "tm-sched-alpha", "state_path": "<W>/pms/acme/alpha/.trusty-mpm/datg/state.json"},
                          {"name": "", "state_path": "<W>/pms/solo/.trusty-mpm/datg/state.json"}, "not a record"]}
@@ -334,6 +337,10 @@ CASES = [
     # #12294 (freeze 2b2096bf06): one case per il_dashboard_sync change.
     ("task-link-is-not-identity", {"oq/items.json": TASK_LINKED}, {}, [IL_ARGS]),
     ("pm-figure-holds", {"oq/items.json": PM_HELD}, {}, [IL_ARGS, IL_ARGS + ["--override-pm"]]),
+    # #12294: one version conflict on a PM-held mirror; the re-plan must keep (or drop) override_pm as the first try did.
+    ("pm-figure-conflict", {"oq/items.json": PM_HELD_ONE, "db.conflicts": "1"}, {}, [IL_ARGS]),
+    ("pm-figure-conflict-override", {"oq/items.json": PM_HELD_ONE, "db.conflicts": "1"}, {},
+     [IL_ARGS + ["--override-pm"]]),
     ("only-one-task", {}, {}, [IL_ARGS + ["--only", "zq-T01"], IL_ARGS + ["--only", "zq-T01", "--dry-run"]]),
     ("only-write-fails", {"db-update.fail": ""}, {}, [IL_ARGS + ["--only", "zq-T01"]]),
     ("pm-sweep-schedule", dict(PM_FILES, **{"local/il-schedule.json": json.dumps(SCHEDULE)}), {},
