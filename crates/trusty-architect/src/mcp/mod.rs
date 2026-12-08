@@ -27,9 +27,14 @@ pub mod cli;
 pub(crate) mod rpc;
 pub(crate) mod tools;
 pub(crate) mod verbs;
+mod verify;
+
+pub use verify::default_verifier;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod verify_tests;
 
 use std::path::{Path, PathBuf};
 
@@ -68,6 +73,9 @@ pub struct Deps<'a> {
     pub clock: &'a dyn Clock,
     /// `uuid.uuid4().hex[:8]`: the nonce of each queued message.
     pub nonce: &'a dyn Fn() -> std::io::Result<String>,
+    /// The handoff verifier's absolute path ([`default_verifier`] live); `None` fails every proof.
+    // #13006: injectable so tests run a stub; production never searches PATH.
+    pub verifier: Option<PathBuf>,
 }
 
 impl Deps<'_> {
