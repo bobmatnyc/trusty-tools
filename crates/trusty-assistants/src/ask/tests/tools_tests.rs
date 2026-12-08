@@ -381,6 +381,35 @@ fn the_system_prompt_says_a_handoff_is_not_doing_the_work() {
     }
 }
 
+/// Why: #12981 — asked for live train times, an assistant without a train
+/// tool answered from a web search and never said it had no train tool.
+/// What: the composed prompt of a home without skills carries the rule; in a
+/// home holding the Metro-North skill the rule comes before the skill's own
+/// instructions, so the skill is not overruled.
+/// Test: itself.
+#[test]
+fn the_system_prompt_says_when_it_has_no_tool() {
+    const RULE: &str = "When the user asks for something that needs a dedicated tool you do \
+         not have (for example live train times), say plainly 'I have no tool for that' before \
+         offering alternatives. A web search is not a substitute for live data.\n";
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let prompt = crate::ask::system_prompt(&home, "be brief");
+    assert!(prompt.contains(RULE), "{prompt}");
+
+    let unit = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../content/agents/trusty-agents/agents/izzie/skills/metro-north");
+    let dir = home.path().join("skills").join("metro-north");
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in ["skill.toml", "instructions.md"] {
+        std::fs::copy(unit.join(file), dir.join(file)).unwrap();
+    }
+    let prompt = crate::ask::system_prompt(&home, "be brief");
+    let rule = prompt.find(RULE).expect("rule");
+    let skill = prompt.find("Skill `metro-north`").expect("skill section");
+    assert!(rule < skill, "{prompt}");
+}
+
 #[tokio::test]
 async fn okg_search_finds_lines_under_the_okg_only() {
     let tmp = tempfile::tempdir().unwrap();

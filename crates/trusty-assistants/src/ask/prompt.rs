@@ -32,7 +32,11 @@ use crate::assistants::{AssistantHome, own_index_id};
 /// drafts are shown first and sent only after the owner's typed yes. #12860:
 /// a fact the user stated or corrected is credited to the conversation.
 /// #12945: it points at `about_me` for the assistant's own setup.
+/// #12981: asked for something that needs a tool it does not have, the
+/// assistant says plainly it has no tool for that; a web search is not live
+/// data.
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
+/// `tests::tools_tests::the_system_prompt_says_when_it_has_no_tool`,
 /// `tests::save_markdown_tests::the_system_prompt_says_when_to_save_markdown`,
 /// `tests::save_markdown_tests::the_prompt_and_tool_steer_to_two_short_saves`,
 /// `tests::source_labels_tests::the_system_prompt_credits_a_correction_to_the_conversation`,
@@ -205,6 +209,13 @@ fn prompt_offering(
          Name as a source only a document, file or URL a tool returned in this turn. A fact the \
          user stated or corrected in this conversation is credited to that message, never to a \
          document.\n",
+    );
+    // #12981: an assistant without the train skill answered from a web search
+    // and never said it lacked the tool; the rule binds only without the tool.
+    out.push_str(
+        "When the user asks for something that needs a dedicated tool you do not have (for \
+         example live train times), say plainly 'I have no tool for that' before offering \
+         alternatives. A web search is not a substitute for live data.\n",
     );
     // #12981: the instructions of this home's own skills; empty when none.
     out.push_str(&skills::skills_prompt(home));

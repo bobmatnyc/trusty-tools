@@ -206,10 +206,12 @@ const TIME_DATA_LEGEND: &str = "live = a realtime time from the MTA feed; \
 /// serve it later in the sequence and records that arrival; applies the
 /// optional line filter; sorts by departure time; truncates to `limit`.
 /// #12981: each time carries [`time_data`]'s marker and its feed delay; a
-/// stop the feed marks SKIPPED is never an origin or a destination.
+/// stop the feed marks SKIPPED is never an origin or a destination; the
+/// destination comes after the origin in travel order (`travels_after`).
 /// Test: `build_schedule_orders_filters_and_limits`,
 /// `build_schedule_requires_downstream_destination`,
-/// `each_time_carries_a_marker_true_to_the_feed`.
+/// `each_time_carries_a_marker_true_to_the_feed`,
+/// `an_inbound_trip_is_not_a_grand_central_to_stamford_departure`.
 pub fn build_schedule(
     feed: &Feed,
     from: &Station,
@@ -230,7 +232,9 @@ pub fn build_schedule(
 
         // Find the origin stop with a usable future time + its sequence.
         // #12981: a stop the feed marks SKIPPED is not served.
-        let origin = tu.stops.iter().find(|s| {
+        // #12981: keep the origin's list position; it is the travel order
+        // when the feed omits `stop_sequence`.
+        let origin = tu.stops.iter().enumerate().find(|&(_, s)| {
             s.stop_id.as_deref() == Some(from.stop_id)
                 && served(s)
                 && s.departure
@@ -238,7 +242,9 @@ pub fn build_schedule(
                     .map(|t| t >= now_epoch)
                     .unwrap_or(false)
         });
-        let Some(origin) = origin else { continue };
+        let Some((origin_pos, origin)) = origin else {
+            continue;
+        };
         let Some((depart_epoch, depart_delay)) = stop_time(origin, true) else {
             continue;
         };
@@ -246,13 +252,16 @@ pub fn build_schedule(
         // Optional downstream destination arrival (must come after origin).
         let arrive = match to {
             Some(dest) => {
-                let dest_stop = tu.stops.iter().find(|s| {
+                // #12981: a stop the train reached before the origin is no
+                // destination, so an inbound trip never answers an outbound ask.
+                let origin_at = (origin_pos, origin.stop_sequence);
+                let dest_stop = tu.stops.iter().enumerate().find(|&(pos, s)| {
                     s.stop_id.as_deref() == Some(dest.stop_id)
                         && served(s)
-                        && seq_after(origin.stop_sequence, s.stop_sequence)
+                        && travels_after(origin_at, (pos, s.stop_sequence))
                 });
                 match dest_stop {
-                    Some(d) => stop_time(d, false).map(|t| (t, d.relationship)),
+                    Some((_, d)) => stop_time(d, false).map(|t| (t, d.relationship)),
                     // Destination requested but this trip does not serve it.
                     None => continue,
                 }
@@ -308,13 +317,22 @@ pub fn build_schedule(
     })
 }
 
-/// True when `later` comes strictly after `earlier` in a trip's stop sequence.
-/// When either sequence is absent, assume ordering holds (feed still lists
-/// stops in travel order).
-fn seq_after(earlier: Option<u32>, later: Option<u32>) -> bool {
-    match (earlier, later) {
+/// True when the stop `later` comes strictly after the stop `earlier` in a
+/// trip's travel order; each stop is `(list position, stop_sequence)`.
+///
+/// Why: #12981 — the live MNR feed omits `stop_sequence` on every stop, and
+/// treating an absent sequence as "in order" paired an inbound trip's earlier
+/// stop as the arrival of an outbound ask.
+/// What: compares `stop_sequence` when both stops carry one; otherwise
+/// compares list positions, since the feed lists stops in travel order.
+/// Test: `an_inbound_trip_is_not_a_grand_central_to_stamford_departure`,
+/// `an_outbound_trip_is_not_a_stamford_to_grand_central_departure`,
+/// `a_destination_listed_before_the_origin_is_no_match_with_one_sequence_absent`.
+fn travels_after(earlier: (usize, Option<u32>), later: (usize, Option<u32>)) -> bool {
+    match (earlier.1, later.1) {
         (Some(e), Some(l)) => l > e,
-        _ => true,
+        // #12981: an absent sequence falls back to list position, never `true`.
+        _ => later.0 > earlier.0,
     }
 }
 
