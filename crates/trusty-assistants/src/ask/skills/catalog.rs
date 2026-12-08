@@ -5,8 +5,9 @@
 //! [`NATIVE_TOOLS`] map to code, and the mapping lives here, in the binary.
 //! What: [`build`] turns a manifest's tool names and `[config]` table into
 //! ask-registry tools, or one [`SkillError`] that disables the whole skill.
-//! The train tools implement `trusty_agents_common::ToolExecutor`; [`Common`]
-//! adapts them to the `trusty_code` trait the ask registry takes.
+//! The train tools and the sync check (#12986) implement
+//! `trusty_agents_common::ToolExecutor`; [`Common`] adapts them to the
+//! `trusty_code` trait the ask registry takes.
 //! Test: `super::tests::an_unknown_native_tool_disables_the_skill`,
 //! `super::tests::the_skill_config_reaches_the_tools`.
 
@@ -18,6 +19,7 @@ use serde_json::Value;
 use trusty_code::tools::{ToolExecutor, ToolResult};
 
 use super::SkillError;
+use crate::tools::granola_sync::{GranolaSyncConfig, GranolaSyncTool};
 use crate::tools::izzie::metro_north::{
     API_KEY_ENV, FeedSource, GetTrainAlertsTool, GetTrainScheduleTool,
 };
@@ -27,8 +29,11 @@ pub const TRAIN_SCHEDULE_TOOL: &str = "get_train_schedule";
 /// The alerts tool's name.
 pub const TRAIN_ALERTS_TOOL: &str = "get_train_alerts";
 
+/// The local sync check's name (#12986).
+pub const GRANOLA_SYNC_TOOL: &str = crate::tools::granola_sync::TOOL_NAME;
+
 /// Every native tool name a skill manifest may name; nothing else binds.
-pub const NATIVE_TOOLS: &[&str] = &[TRAIN_SCHEDULE_TOOL, TRAIN_ALERTS_TOOL];
+pub const NATIVE_TOOLS: &[&str] = &[TRAIN_SCHEDULE_TOOL, TRAIN_ALERTS_TOOL, GRANOLA_SYNC_TOOL];
 
 /// #12981: the only hosts a train skill's `feed_url` may name (port 443).
 const FEED_HOSTS: &[&str] = &["api-endpoint.mta.info"];
@@ -91,9 +96,12 @@ impl TrainFeedConfig {
 ///
 /// What: no names and no config is an instructions-only skill (no tools); a
 /// config with no tool, a name outside [`NATIVE_TOOLS`], or a config that
-/// fails [`TrainFeedConfig`] is an error, and no tool is returned.
+/// fails its tool family's config type is an error, and no tool is returned.
+/// [`GRANOLA_SYNC_TOOL`] is bound alone and reads [`GranolaSyncConfig`]; the
+/// train tools read [`TrainFeedConfig`].
 /// Test: `super::tests::an_unknown_native_tool_disables_the_skill`,
-/// `super::tests::an_unknown_key_disables_the_skill`.
+/// `super::tests::an_unknown_key_disables_the_skill`,
+/// `granola_skill_tests::a_bad_config_disables_the_whole_skill`.
 pub(super) fn build(
     names: &[String],
     config: &toml::Table,
@@ -108,6 +116,16 @@ pub(super) fn build(
         return Err(SkillError::Config(
             "a `[config]` table needs a native tool".into(),
         ));
+    }
+    // #12986: each tool family parses its own `[config]`, so a skill binds
+    // one family; the sync check reads only its own keys.
+    if names.iter().any(|n| n == GRANOLA_SYNC_TOOL) {
+        if names.len() != 1 {
+            return Err(SkillError::Config(format!(
+                "`{GRANOLA_SYNC_TOOL}` is bound alone, with no other tool"
+            )));
+        }
+        return Ok(vec![adapt(GranolaSyncTool::new(granola_config(config)?))]);
     }
     let source = train_source(config)?;
     names
@@ -128,6 +146,17 @@ pub(super) fn train_source(config: &toml::Table) -> Result<FeedSource, SkillErro
         .try_into()
         .map_err(|e| SkillError::Config(e.to_string()))?;
     train.source()
+}
+
+/// The checked [`GranolaSyncConfig`] a sync-check skill's `[config]` names.
+/// Test: `granola_skill_tests::a_bad_config_disables_the_whole_skill`.
+pub(super) fn granola_config(config: &toml::Table) -> Result<GranolaSyncConfig, SkillError> {
+    let parsed: GranolaSyncConfig = config
+        .clone()
+        .try_into()
+        .map_err(|e| SkillError::Config(e.to_string()))?;
+    let checked = parsed.validate();
+    checked.map_err(|e| SkillError::Config(e.to_string()))
 }
 
 /// `tool` as an ask-registry tool.
@@ -164,3 +193,7 @@ impl<T: trusty_agents_common::ToolExecutor + 'static> ToolExecutor for Common<T>
         }
     }
 }
+
+#[cfg(test)]
+#[path = "granola_skill_tests.rs"]
+mod granola_skill_tests;
