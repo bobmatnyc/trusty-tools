@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "argv": [
+    "add",
+    "aq-T2d",
+    "reopen",
+    "--by",
+    "x"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/owner-queue/items/D1d.json": "{\n \"kind\": \"decision\",\n \"status\": \"answered\",\n \"task\": \"aq-T0b\",\n \"answer\": \"ship it\",\n \"version\": 1\n}\n",
+    "local/owner-queue/items/T1a.json": "{\n \"kind\": \"task\",\n \"status\": \"open\",\n \"il\": \"aq-T0b\",\n \"title\": \"parser\",\n \"steer_requests\": [\n  {\n   \"text\": \"older\",\n   \"at\": \"2026-11-25T00:00:00Z\"\n  },\n  {\n   \"text\": \"go left\",\n   \"at\": \"2026-11-26T00:00:00Z\"\n  },\n  \"junk\"\n ],\n \"version\": 3\n}\n",
+    "local/owner-queue/items/T1b.json": "{\n \"kind\": \"task\",\n \"status\": \"running\",\n \"task\": \"aq-T1c\",\n \"title\": \"lexer\",\n \"version\": 1\n}\n",
+    "local/owner-queue/items/T1c.json": "{\n \"kind\": \"task\",\n \"status\": \"done\",\n \"il\": \"aq-T2d\",\n \"title\": \"closed\",\n \"version\": 2\n}\n"
+  },
+  "reads": [
+    "local/owner-queue/items/D1d.json",
+    "local/owner-queue/items/T1a.json",
+    "local/owner-queue/items/T1b.json",
+    "local/owner-queue/items/T1c.json"
+  ],
+  "stdout": "skipped\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

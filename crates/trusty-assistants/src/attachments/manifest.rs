@@ -31,6 +31,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -168,17 +169,19 @@ impl Manifest {
     /// both choose the unsuffixed name and one of them records a digest for
     /// bytes that are not there. Handing the caller a guard is what lets the
     /// section span those three steps instead of only the last.
-    /// What: opens (creating) the manifest and takes an `fs4` exclusive
+    /// What: opens (creating, never following a symlink) the manifest and takes an `fs4` exclusive
     /// advisory lock on it, the mechanism `crate::state_writer` uses. The lock
     /// is released when the guard drops, on every path including a panic.
     /// Test: `super::tests::store_tests::concurrent_same_name_uploads_keep_their_bytes`.
     pub fn lock(&self) -> Result<ManifestGuard, AttachmentError> {
         let path = self.path();
+        // #12832: a symlinked manifest is refused (ELOOP), never written through.
         let file = OpenOptions::new()
             .create(true)
             .read(true)
             .write(true)
             .truncate(false)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(&path)
             .map_err(|source| AttachmentError::Io {
                 path: path.clone(),

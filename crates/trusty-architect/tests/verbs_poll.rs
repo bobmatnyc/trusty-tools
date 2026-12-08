@@ -169,7 +169,7 @@ fn run_single_runs_one_cycle_and_saves() -> TestResult {
 #[test]
 fn poll_config_reads_the_shipped_names() -> TestResult {
     let root = Path::new("/arch");
-    let home = Path::new("/home/u");
+    let home = Path::new("/sample/home");
     let vars = |pairs: &'static [(&'static str, &'static str)]| {
         move |k: &str| {
             pairs
@@ -227,14 +227,15 @@ fn architect_inbox_dir_outranks_supervisor_inbox_dir() -> TestResult {
         "SUPERVISOR_INBOX_DIR" => Some("/s/inbox".to_owned()),
         _ => None,
     };
-    let c = verbs::poll_config(Path::new("/arch"), Path::new("/home/u"), &both)?;
+    let c = verbs::poll_config(Path::new("/arch"), Path::new("/sample/home"), &both)?;
     assert_eq!(c.inbox, Path::new("/q/inbox"));
     Ok(())
 }
 
 /// #9822: with `ARCHITECT_SESSION=tm-sup-x` the cycle watches neither the
 /// supervisor nor its poller, drops their events, and wakes only `tm-sup-x`,
-/// never a `tm-architect` pane that is also listed.
+/// never a `tm-architect` pane that is also listed (#12433: that pane is
+/// watched like any PM; no fixed name is skipped).
 #[test]
 fn a_configured_supervisor_is_skipped_and_the_only_pane_woken() -> TestResult {
     let env = Env::new(&[])?;
@@ -289,9 +290,9 @@ fn a_configured_supervisor_is_skipped_and_the_only_pane_woken() -> TestResult {
         "the control event alerts: {:?}",
         found.new
     );
-    // Only tm-a: tm-architect stays in SKIP_SESSIONS, and tm-sup-x and its
-    // poller are this config's skips.
-    assert_eq!(found.watched, 1, "{:?}", found.log);
+    // #12433: the skip set is env-derived only (tm-sup-x, its poller, the
+    // collector), so a `tm-architect` pane is an ordinary watched session.
+    assert_eq!(found.watched, 2, "tm-a and tm-architect: {:?}", found.log);
     assert!(
         found
             .new
@@ -358,7 +359,9 @@ fn a_bad_interval_is_a_usage_error() -> TestResult {
 #[test]
 fn configured_interval_reads_architect_json() -> TestResult {
     let dir = tempfile::tempdir()?;
-    let none = |_: &str| None;
+    // #12433: HOME is the temp dir, so the loader's install paths stay inside it.
+    let home = dir.path().display().to_string();
+    let none = |k: &str| (k == "HOME").then(|| home.clone());
     assert_eq!(verbs::configured_interval(dir.path(), &none)?, "60");
     fs::create_dir_all(dir.path().join("local"))?;
     let file = dir.path().join("local/architect.json");
@@ -380,9 +383,83 @@ fn configured_interval_reads_architect_json() -> TestResult {
         assert_eq!(err.exit_code(), 2, "{bad}: {err}");
     }
     let other = dir.path().join("other.json");
-    let named = |k: &str| (k == "ARCHITECT_CONFIG").then(|| other.display().to_string());
+    let named = |k: &str| match k {
+        "ARCHITECT_CONFIG" => Some(other.display().to_string()),
+        "HOME" => Some(home.clone()),
+        _ => None,
+    };
     assert!(verbs::configured_interval(dir.path(), &named).is_err());
     fs::write(&other, r#"{"poll_interval_s": 45}"#)?;
     assert_eq!(verbs::configured_interval(dir.path(), &named)?, "45");
+    Ok(())
+}
+
+/// Why: #12433: the bundled `architect-start.sh` reads the cadence through
+/// `architect_config.py`, which refuses the whole file when any key is bad;
+/// the poller's own reader checked only `poll_interval_s` and started anyway.
+/// What: a valid `poll_interval_s` beside a bad `dashboard_port`, a non-string
+/// `owner_name` or a bad `LOAD_FACTOR` is a usage error naming that key; an
+/// unknown key is still accepted.
+/// Test: this test.
+#[test]
+fn configured_interval_refuses_a_config_the_loader_refuses() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let home = dir.path().display().to_string();
+    let env = |k: &str| (k == "HOME").then(|| home.clone());
+    fs::create_dir_all(dir.path().join("local"))?;
+    let file = dir.path().join("local/architect.json");
+    for (body, key) in [
+        (
+            r#"{"poll_interval_s": 45, "dashboard_port": 0}"#,
+            "dashboard_port",
+        ),
+        (r#"{"poll_interval_s": 45, "owner_name": 5}"#, "owner_name"),
+        (
+            r#"{"poll_interval_s": 45, "caps": {"load_factor": 0}}"#,
+            "caps.load_factor",
+        ),
+    ] {
+        fs::write(&file, body)?;
+        let err = verbs::configured_interval(dir.path(), &env).expect_err(body);
+        assert_eq!(err.exit_code(), 2, "{body}: {err}");
+        assert!(err.to_string().contains(key), "{body}: {err}");
+    }
+    fs::write(&file, r#"{"poll_interval_s": 45, "later_key": 1}"#)?;
+    assert_eq!(verbs::configured_interval(dir.path(), &env)?, "45");
+    Ok(())
+}
+
+/// #12433: the poller skips the governor's env-derived set and no fixed name,
+/// with the environment unset and set.
+#[test]
+fn the_poller_skip_set_follows_the_environment() -> TestResult {
+    let unset = |_: &str| None;
+    let c = verbs::poll_config(Path::new("/arch"), Path::new("/sample/home"), &unset)?;
+    for s in [
+        "tm-architect",
+        "tm-architect-poll",
+        "tm-supervisor-collector",
+    ] {
+        assert!(c.skips(s), "{s} is skipped with the environment unset");
+    }
+    for s in ["tm-architect-ilio", "tm-architect-ilio-poll", "tm-a"] {
+        assert!(!c.skips(s), "{s} is not a skipped name");
+    }
+    let set = |k: &str| match k {
+        "ARCHITECT_SESSION" => Some("tm-sup-x".to_owned()),
+        "ARCHITECT_POLL_SESSION" => Some("tm-sup-poller".to_owned()),
+        _ => None,
+    };
+    let c = verbs::poll_config(Path::new("/arch"), Path::new("/sample/home"), &set)?;
+    assert_eq!(
+        (c.supervisor.as_str(), c.poll_session.as_str()),
+        ("tm-sup-x", "tm-sup-poller")
+    );
+    for s in ["tm-sup-x", "tm-sup-poller", "tm-supervisor-collector"] {
+        assert!(c.skips(s), "{s} is skipped with the environment set");
+    }
+    for s in ["tm-architect", "tm-architect-poll", "tm-sup-x-poll"] {
+        assert!(!c.skips(s), "{s} is not skipped once the names are set");
+    }
     Ok(())
 }

@@ -8,6 +8,7 @@
 //! The real transport is exercised in `crates/trusty-code/tests/mcp_loader_e2e.rs`.
 
 mod config_tests;
+mod mcp_json_tests;
 mod set_tests;
 mod spawn_tests;
 mod tool_tests;

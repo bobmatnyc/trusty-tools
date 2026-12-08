@@ -14,6 +14,8 @@ use trusty_architect::replay::{
 };
 use trusty_architect::replay::{Refusal, VERSION};
 
+mod exec_stub;
+
 const T: Duration = Duration::from_secs(30);
 
 /// `/<root>/<name>`, built at run time so the source holds no home-path
@@ -48,6 +50,8 @@ fn spec(program: PathBuf, argv: Vec<String>) -> RecordSpec {
         seeds: Vec::new(),
         sessions: Vec::new(),
         timeout: T,
+        fakes: BTreeMap::new(),
+        clock: None,
     }
 }
 
@@ -222,6 +226,25 @@ fn replay_of_an_unchanged_program_is_clean() {
     assert_eq!(replay(&rec, &target, &parent(), T).unwrap(), Vec::new());
 }
 
+/// #12030 P3a: bash names a `.sh` script by its path in an error line; the
+/// recorder scrubs the script's directory as `{PROG}`, and a replay of the
+/// same script reads it back the same way.
+#[test]
+fn record_scrubs_a_shell_scripts_own_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("fail.sh");
+    let body = "#!/bin/sh\nprintf '%s: oops\\n' \"$0\" >&2\nexit 4\n";
+    exec_stub::write_executable(&script, body).unwrap();
+    let s = spec(script.clone(), Vec::new());
+    let rec = record(&s, &parent()).unwrap();
+    assert_eq!(rec.stderr, "{PROG}/fail.sh: oops\n");
+    let target = Target {
+        program: script,
+        prefix: Vec::new(),
+    };
+    assert_eq!(replay(&rec, &target, &parent(), T).unwrap(), Vec::new());
+}
+
 /// Flips the byte at `at` to its neighbour, so the change is one byte.
 fn flip(s: &str, at: usize) -> String {
     let mut b = s.as_bytes().to_vec();
@@ -314,6 +337,8 @@ fn clean() -> Recording {
         stderr: String::new(),
         exit: 0,
         writes: BTreeMap::new(),
+        fakes: None,
+        clock: None,
     }
 }
 
@@ -520,6 +545,8 @@ fn replay_withholds_a_secret_line_whose_keyword_falls_outside_the_excerpt() {
         stderr: String::new(),
         exit: 0,
         writes: BTreeMap::new(),
+        fakes: None,
+        clock: None,
     };
     let target = Target {
         program: "/bin/sh".into(),

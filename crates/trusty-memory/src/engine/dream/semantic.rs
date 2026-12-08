@@ -18,6 +18,7 @@
 use super::concurrency::acquire_dream_permit_within;
 use super::config::DreamConfig;
 use super::helpers::char_safe_prefix;
+use crate::engine::excluded_rooms::ExcludedRoomIds;
 use crate::engine::palace::{Drawer, RoomType};
 use crate::engine::retrieval::PalaceHandle;
 use crate::engine::semantic_consolidation::{
@@ -313,8 +314,10 @@ impl SemanticPassOutcome {
 /// #9391: the returned [`SemanticPassOutcome`] says whether the pass may
 /// settle the palace; only the disabled-by-config and ran-to-completion paths
 /// may.
+/// #9389: drawers in the write-only rooms are left out of the snapshot.
 /// Test: `dream_cycle_semantic_consolidation_with_mock` (injected
 /// consolidator); `dream_cycle_semantic_consolidation_no_inference`;
+/// `the_idle_semantic_pass_never_reads_a_prompts_drawer`;
 /// `dream_semantic_no_provider_parks_without_local_fallback`;
 /// `dream_cycle_semantic_consolidation_invalid_model_disables_once`.
 pub(super) async fn semantic_consolidation_pass(
@@ -369,6 +372,8 @@ pub(super) async fn semantic_consolidation_pass(
         }
     };
 
+    // #9389: resolved before the drawer guard is taken (a redb read).
+    let excluded = ExcludedRoomIds::resolve(&handle.kg);
     // spec-001: exclude protected Task drawers from consolidation entirely so
     // they are never folded into a canonical summary or superseded.
     let snapshot: Vec<Drawer> = handle
@@ -376,6 +381,8 @@ pub(super) async fn semantic_consolidation_pass(
         .read()
         .iter()
         .filter(|d| !d.drawer_type.is_protected())
+        // #9389: write-only rooms are never consolidated.
+        .filter(|d| !excluded.contains(d.room_id))
         .cloned()
         .collect();
     if snapshot.is_empty() {
@@ -416,6 +423,8 @@ pub(super) async fn semantic_consolidation_pass(
 /// `created_at` is older than `max_age_days`, runs the consolidator over them,
 /// applies the result (canonical drawers + KG provenance), then evicts every
 /// superseded original via `handle.forget`. Returns the created/evicted counts.
+/// #9389: drawers in the write-only rooms are never selected, even when `room`
+/// names one.
 /// `max_age_days <= 0` is treated as an explicit guard value (no-op, zero
 /// counts): the contract is "consolidate facts *older* than N days", and a
 /// non-positive window selects no history rather than the whole room — without
@@ -437,6 +446,7 @@ pub(super) async fn semantic_consolidation_pass(
 /// `consolidate_scoped_no_inference_is_noop`,
 /// `consolidate_scoped_non_positive_age_is_noop`,
 /// `consolidate_scoped_invalid_model_returns_err` in `dream::tests`;
+/// `scoped_consolidation_never_reads_a_prompts_drawer`;
 /// `dream::concurrency_tests::an_interactive_dream_errors_when_the_dreamer_is_busy`.
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub(crate) async fn consolidate_scoped(
@@ -534,10 +544,13 @@ pub(super) async fn consolidate_scoped_within(
     // `max_age_days` is guaranteed positive here (the `<= 0` guard above
     // returned early), so the cutoff is strictly in the past.
     let cutoff = chrono::Utc::now() - chrono::Duration::days(max_age_days);
+    let excluded = ExcludedRoomIds::resolve(&handle.kg);
     let snapshot: Vec<Drawer> = handle
         .list_drawers(room, None, usize::MAX)
         .into_iter()
         .filter(|d| !d.drawer_type.is_protected())
+        // #9389: write-only rooms are never consolidated, even when named.
+        .filter(|d| !excluded.contains(d.room_id))
         .filter(|d| d.created_at <= cutoff)
         .collect();
     if snapshot.is_empty() {

@@ -223,3 +223,106 @@ fn a_sticky_failure_survives_later_records_and_old_records_parse() {
     std::fs::write(ingest_failure_path(&ledger), old).unwrap();
     assert!(!read_ingest_failure(&ledger).unwrap().unwrap().sticky);
 }
+
+/// #12212: a reader racing repeated sidecar writes never sees a torn file, and
+/// a failed write leaves no temp file behind.
+#[test]
+fn a_concurrent_reader_never_sees_a_torn_sidecar() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = WorktreeLedger::at(dir.path().join("worktrees.jsonl"));
+    record_ingest_failure(&ledger, "seed").unwrap();
+    let done = Arc::new(AtomicBool::new(false));
+    let reader = {
+        let (ledger, done) = (ledger.clone(), Arc::clone(&done));
+        std::thread::spawn(move || {
+            let mut torn = Vec::new();
+            while !done.load(Ordering::Relaxed) {
+                if let Err(e) = read_ingest_failure(&ledger) {
+                    torn.push(e);
+                }
+            }
+            torn
+        })
+    };
+    let error = "observe failed: ".repeat(256);
+    for _ in 0..2000 {
+        record_ingest_failure(&ledger, &error).unwrap();
+    }
+    done.store(true, Ordering::Relaxed);
+    let torn = reader.join().unwrap();
+    assert!(
+        torn.is_empty(),
+        "{} torn reads, first: {:?}",
+        torn.len(),
+        torn.first()
+    );
+    // A write that cannot land leaves only the target behind, no temp file.
+    let sidecar = ingest_failure_path(&ledger);
+    std::fs::remove_file(&sidecar).unwrap();
+    std::fs::create_dir(&sidecar).unwrap();
+    assert!(record_ingest_failure(&ledger, "blocked").is_err());
+    let mut names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    // #12408: the lock file beside the sidecar is expected; no temp file is.
+    assert_eq!(
+        names,
+        vec![
+            std::ffi::OsString::from(INGEST_FAILURE_FILE),
+            std::ffi::OsString::from("worktrees.ingest-failure.lock"),
+        ]
+    );
+}
+
+/// #12408: concurrent writers never lose a `failures` increment or `sticky`.
+#[test]
+fn concurrent_records_count_every_failure_and_keep_sticky() {
+    use std::sync::{Arc, Barrier};
+
+    const THREADS: usize = 32;
+    const ROUNDS: usize = 8;
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = WorktreeLedger::at(dir.path().join("worktrees.jsonl"));
+    for round in 0..ROUNDS {
+        clear_ingest_failure(&ledger).unwrap();
+        let barrier = Arc::new(Barrier::new(THREADS));
+        let writers: Vec<_> = (0..THREADS)
+            .map(|i| {
+                let (ledger, barrier) = (ledger.clone(), Arc::clone(&barrier));
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    // One sticky writer among plain ones: its flag must survive.
+                    if i == 0 {
+                        record_sticky_ingest_failure(&ledger, "bash")
+                    } else {
+                        record_ingest_failure(&ledger, "s2a")
+                    }
+                })
+            })
+            .collect();
+        for w in writers {
+            w.join().unwrap().unwrap();
+        }
+        let failure = read_ingest_failure(&ledger).unwrap().unwrap();
+        assert_eq!(
+            (failure.failures, failure.sticky),
+            (THREADS as u64, true),
+            "round {round}: {failure:?}"
+        );
+    }
+}
+
+/// #12408: a lock that cannot be taken fails the record; nothing is written.
+#[test]
+fn a_failure_record_refuses_to_write_when_the_lock_cannot_be_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = WorktreeLedger::at(dir.path().join("worktrees.jsonl"));
+    std::fs::create_dir(dir.path().join("worktrees.ingest-failure.lock")).unwrap();
+    assert!(record_ingest_failure(&ledger, "blocked").is_err());
+    assert_eq!(read_ingest_failure(&ledger), Ok(None));
+}

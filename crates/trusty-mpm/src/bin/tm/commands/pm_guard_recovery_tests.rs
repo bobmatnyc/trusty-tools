@@ -120,7 +120,12 @@ fn a_credential_plist_is_refused_under_failure() {
     );
     for payload in [read, grep] {
         assert!(!recovery_allows(&payload), "{payload}");
-        let deny = failure_verdict(&guard_policy::GUARD_TIMEOUT, "it stalled", Some(&payload));
+        let deny = failure_verdict(
+            &guard_policy::GUARD_TIMEOUT,
+            "it stalled",
+            Some(&payload),
+            FailMode::Closed,
+        );
         assert!(deny.is_some(), "refused under failure: {payload}");
     }
 }
@@ -155,7 +160,8 @@ fn a_failure_denies_a_write_and_allows_a_recovery_command() {
         "Write",
         json!({ "file_path": "/repo/a.md", "content": "x" }),
     );
-    let deny = failure_verdict(policy, "it panicked", Some(&write)).expect("a write is refused");
+    let deny = failure_verdict(policy, "it panicked", Some(&write), FailMode::Closed)
+        .expect("a write is refused");
     assert_eq!(deny["hookSpecificOutput"]["permissionDecision"], "deny");
     let reason = deny["hookSpecificOutput"]["permissionDecisionReason"]
         .as_str()
@@ -167,9 +173,42 @@ fn a_failure_denies_a_write_and_allows_a_recovery_command() {
     );
     assert!(reason.ends_with(&policy.tag()), "{reason}");
     assert_eq!(
-        failure_verdict(policy, "it panicked", Some(&bash("tm doctor"))),
+        failure_verdict(
+            policy,
+            "it panicked",
+            Some(&bash("tm doctor")),
+            FailMode::Closed
+        ),
         None
     );
     // A payload the guard never read gets no allowlist.
-    assert!(failure_verdict(policy, "it panicked", None).is_some());
+    assert!(failure_verdict(policy, "it panicked", None, FailMode::Closed).is_some());
+}
+
+/// 🔴 REGRESSION (#12435): a failed guard in a PM or agent session allows
+/// every call, a write included; only an Architect launch stamp keeps the
+/// #10641 refusal and its recovery allowlist.
+#[test]
+fn a_pm_or_agent_session_fails_open_12435() {
+    use std::ffi::OsStr;
+    let write = call(
+        "Write",
+        json!({ "file_path": "/repo/a.md", "content": "x" }),
+    );
+    for stamp in [None, Some("pm"), Some("")] {
+        let mode = FailMode::from_stamp(stamp.map(OsStr::new));
+        assert_eq!(mode, FailMode::Open, "{stamp:?}");
+        for policy in [&guard_policy::GUARD_TIMEOUT, &guard_policy::GUARD_FAILURE] {
+            assert_eq!(
+                failure_verdict(policy, "it stalled", Some(&write), mode),
+                None
+            );
+            assert_eq!(failure_verdict(policy, "it stalled", None, mode), None);
+        }
+    }
+    for stamp in ["architect", "supervisor"] {
+        let mode = FailMode::from_stamp(Some(OsStr::new(stamp)));
+        assert_eq!(mode, FailMode::Closed, "{stamp}");
+        assert!(failure_verdict(&guard_policy::GUARD_TIMEOUT, "x", Some(&write), mode).is_some());
+    }
 }

@@ -75,7 +75,8 @@ use crate::core::paths::FrameworkPaths;
 /// `prepare_session_stash_reflects_override`,
 /// `prepare_session_writes_the_compiled_prompt_before_returning`,
 /// `prepare_session_fails_when_the_compiled_prompt_cannot_be_written`,
-/// `prepare_session_refuses_when_the_instructions_cannot_be_built`.
+/// `prepare_session_refuses_when_the_instructions_cannot_be_built`,
+/// `prepare_session_writes_the_user_tier_under_claude_config_dir_12166`.
 pub fn prepare_session(fw: &FrameworkPaths, project_dir: &Path) -> Result<PrepReport, PrepError> {
     prepare_session_with_style(fw, project_dir, None)
 }
@@ -209,7 +210,17 @@ pub fn prepare_session_for_managed(
     repo_url: Option<&str>,
     session_id: &str,
 ) -> Result<PrepReport, PrepError> {
-    prepare_session_for_managed_from(fw, project_dir, project_dir, repo_url, session_id)
+    // #10025: no production caller; its tests pin `$HOME`, never the config dir.
+    let home = dirs::home_dir();
+    prepare_session_for_managed_from(
+        fw,
+        project_dir,
+        project_dir,
+        repo_url,
+        session_id,
+        home.as_deref(),
+        None,
+    )
 }
 
 /// [`prepare_session_for_managed`] composing from `session_dir`, the
@@ -218,15 +229,21 @@ pub fn prepare_session_for_managed(
 /// Why: a launch redirected to the managed checkout (ADR-0037) runs there,
 /// but that checkout can be stale; its content must come from the session's
 /// own checkout or the installed release, never the managed tree.
+/// #10025: the daemon names `home` and `claude_config_dir` from its state, so
+/// the user tier lands where `CLAUDE_CONFIG_DIR` points, as its repair does.
 /// What: content from the checkout enclosing `session_dir`, else the pinned
-/// release; every other step is [`prepare_session_for_managed`]'s.
-/// Test: `a_redirected_launch_composes_from_the_session_worktree`.
+/// release; every other step is [`prepare_session_for_managed`]'s, with the
+/// user tier under `claude_config_dir` when `Some`, else `<home>/.claude`.
+/// Test: `a_redirected_launch_composes_from_the_session_worktree`,
+/// `prepare_inproject_session_writes_the_user_tier_under_the_config_dir_10025`.
 pub fn prepare_session_for_managed_from(
     fw: &FrameworkPaths,
     project_dir: &Path,
     session_dir: &Path,
     repo_url: Option<&str>,
     session_id: &str,
+    home: Option<&Path>,
+    claude_config_dir: Option<&Path>,
 ) -> Result<PrepReport, PrepError> {
     let native = crate::core::output_style::claude_supports_native_output_style();
     prepare_session_inner(
@@ -238,7 +255,9 @@ pub fn prepare_session_for_managed_from(
         Some(session_id),
         HostInputs {
             content_dir: Some(session_dir),
-            ..HostInputs::with_home(dirs::home_dir().as_deref())
+            // #10025: the caller's config dir, never only `<home>/.claude`.
+            claude_config_dir,
+            ..HostInputs::with_home(home)
         },
     )
 }
@@ -254,14 +273,16 @@ pub fn prepare_session_for_managed_from(
 /// and the load silently finds nothing. Naming the correct layout ONCE, here,
 /// is what lets every isolated caller share it instead of each re-deriving it
 /// (and three of them getting it wrong independently).
-/// What: `FrameworkPaths::for_managed_workspace(project_dir)` — the deploy
-/// DESTINATION becomes `<project_dir>/.claude/{agents,skills}`, which the
-/// `project` and `local` tiers read, while every framework SOURCE path still
-/// resolves from the home-relative install root (#1931).
+/// What: `FrameworkPaths::for_managed_workspace_under(base, project_dir)` —
+/// the deploy DESTINATION becomes `<project_dir>/.claude/{agents,skills}`,
+/// which the `project` and `local` tiers read, while every framework SOURCE
+/// path still resolves from the install root under `base`, the config dir
+/// (#1931).
 /// Test: `isolated_layout_deploys_into_a_tier_the_spawn_reads`,
 /// `isolated_layout_keeps_framework_source_at_the_install_root`.
-pub(crate) fn isolated_framework_paths(project_dir: &Path) -> FrameworkPaths {
-    FrameworkPaths::for_managed_workspace(project_dir)
+pub(crate) fn isolated_framework_paths(base: &Path, project_dir: &Path) -> FrameworkPaths {
+    // #11821: the caller resolves `base` fail-closed; see `prepare_isolated_session_under`.
+    FrameworkPaths::for_managed_workspace_under(base, project_dir)
 }
 
 /// Prepare a session whose harness will be spawned with
@@ -296,22 +317,49 @@ pub fn prepare_isolated_session(
 /// keeps its framework source and user-global writes under a temp dir.
 /// What: resolves [`isolated_framework_paths`] for `project_dir` (the cwd the
 /// harness is spawned in) — under `home` when one is given — and runs the
-/// same pipeline [`prepare_session_with_repo_url`] does.
+/// same pipeline [`prepare_session_with_repo_url`] does. A malformed or
+/// unreadable `install.toml` refuses with [`PrepError::InstallPaths`] before
+/// any write; an absent one resolves the default config dir.
+/// #10025: the user tier is `CLAUDE_CONFIG_DIR` under the process home only;
+/// see [`super::user_tier::config_dir_for_home`].
 /// Test: `guided_fallback_prepares_the_session_in_the_worktree_not_the_base_clone`
-/// drives it under a temp home.
+/// drives it under a temp home; `isolated_prep_refuses_a_bad_install_toml_11821`.
 pub fn prepare_isolated_session_under(
     project_dir: &Path,
     repo_url: Option<&str>,
     home: Option<&Path>,
 ) -> Result<PrepReport, PrepError> {
-    let fw = match home {
-        // #11821 P3: the framework source under `home`'s configured config dir.
-        Some(home) => FrameworkPaths::for_managed_workspace_under(
-            crate::core::config_base::config_base_under(home),
-            project_dir,
-        ),
-        None => isolated_framework_paths(project_dir),
+    // #10025: `tm launch`, `tm connect`, `tm fleet init` and meta launch.
+    let config_dir = super::user_tier::config_dir_for_home(home);
+    prepare_isolated_session_in(project_dir, repo_url, home, config_dir.as_deref())
+}
+
+/// [`prepare_isolated_session_under`] with the user tier's config dir named (#10025).
+///
+/// Why: the isolated launch paths wrote the statusLine seed, trust seed and
+/// legacy-hook strip under `<home>/.claude` with `CLAUDE_CONFIG_DIR` set
+/// elsewhere. An argument lets a test name the dir without an env write.
+/// What: the same preparation, with `claude_config_dir` relocating the user
+/// tier off `home`; `None` keeps `<home>/.claude` and `<home>/.claude.json`.
+/// Test: `isolated_prep_writes_the_user_tier_under_the_config_dir_10025`.
+pub(super) fn prepare_isolated_session_in(
+    project_dir: &Path,
+    repo_url: Option<&str>,
+    home: Option<&Path>,
+    claude_config_dir: Option<&Path>,
+) -> Result<PrepReport, PrepError> {
+    // #11821: resolve the config dir fail-closed; the lenient readers fell
+    // back to `$HOME` on a bad `install.toml`. No home keeps its old base.
+    let base = match home {
+        Some(home) => crate::core::config_base::try_config_base_under(home)?,
+        None => match crate::core::config_base::try_config_base() {
+            Err(trusty_common::install_paths::InstallPathsError::NoHome) => {
+                FrameworkPaths::home_base()
+            }
+            resolved => resolved?,
+        },
     };
+    let fw = isolated_framework_paths(&base, project_dir);
     let native = crate::core::output_style::claude_supports_native_output_style();
     prepare_session_inner(
         &fw,
@@ -320,7 +368,11 @@ pub fn prepare_isolated_session_under(
         native,
         repo_url,
         None,
-        HostInputs::with_home(home),
+        HostInputs {
+            // #10025: the named config dir, never only `<home>/.claude`.
+            claude_config_dir,
+            ..HostInputs::with_home(home)
+        },
     )
 }
 
@@ -365,19 +417,27 @@ pub fn prepare_session_with_style(
 /// [`build_system_prompt_for_with_style_and_native`](crate::core::session_launch::build_system_prompt_for_with_style_and_native)
 /// using the supplied flag,
 /// so the stash always reflects the exact injected (or non-injected) launch prompt.
-/// Test: `prepare_session_stash_reflects_override`.
+/// The user tier follows `CLAUDE_CONFIG_DIR` when set, else `~/.claude` (#12166).
+/// Test: `prepare_session_stash_reflects_override`,
+/// `prepare_session_with_style_and_native_writes_the_user_tier_under_claude_config_dir_12166`,
+/// `prepare_session_keeps_the_home_user_tier_when_claude_config_dir_is_unset_12166`.
 pub fn prepare_session_with_style_and_native(
     fw: &FrameworkPaths,
     project_dir: &Path,
     explicit_style: Option<&str>,
     native_supported: bool,
 ) -> Result<PrepReport, PrepError> {
-    prepare_session_with_home(
+    let home = dirs::home_dir();
+    // #12166: `prepare_session` reaches here too; resolve the user tier from
+    // `CLAUDE_CONFIG_DIR` (process home only), as the isolated launch does.
+    let config_dir = super::user_tier::config_dir_for_home(home.as_deref());
+    prepare_session_with_home_in(
         fw,
         project_dir,
         explicit_style,
         native_supported,
-        dirs::home_dir().as_deref(),
+        home.as_deref(),
+        config_dir.as_deref(),
     )
 }
 
@@ -396,7 +456,7 @@ pub fn prepare_session_with_style_and_native(
 /// function with `dirs::home_dir()`. An absent or relative `home` declines the
 /// two user-global writes rather than guessing a location.
 /// Test: `prepare_session_does_not_seed_the_workspace_on_the_managed_path`,
-/// `global_hook_cleanup_reaches_the_real_home_under_an_overridden_root`.
+/// `global_hook_cleanup_never_writes_the_real_home_under_an_overridden_root_12077`.
 pub fn prepare_session_with_home(
     fw: &FrameworkPaths,
     project_dir: &Path,

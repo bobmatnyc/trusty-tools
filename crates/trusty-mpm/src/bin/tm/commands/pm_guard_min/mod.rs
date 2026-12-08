@@ -8,14 +8,21 @@
 //! recorded.
 //! What: [`pm_guard_shadow`] reads one `PreToolUse` payload and [`decide`]s
 //! it. A rule-1 hit, or any failure to reach a rule-1 answer (unreadable or
-//! oversized stdin, non-JSON, no tool name, no home dir, a panic), is a
-//! refusal: one JSON line is appended to `~/.trusty-mpm/guard/shadow.jsonl`
+//! oversized stdin, non-JSON, no tool name, no home dir, a panic in rule 1),
+//! is a refusal: one JSON line is appended to `~/.trusty-mpm/guard/shadow.jsonl`
 //! and the prefixed `permissionDecision: "deny"` is printed. Rules 2, 3 and 5
 //! ([`rules::observed`]; none for the Architect) only append the line and
 //! allow; a failure there allows. The old `--pm-guard` is untouched.
+//! #12420: rule 1 clears a `~/Library/LaunchAgents/com.trusty.*.plist` write
+//! for the bound Architect's main thread only ([`binding::Binding`]).
+//! #12505: GP-055 (#12199), a subagent's by-name `pkill`/`killall`, also
+//! enforces in every mode, with the full guard's own reason ([`name_kill`]).
+//! A panic in that name-kill check allows the call: guards fail permissive
+//! (owner ruling 12-02), as the full guard's floor does. See #12505.
 //! Test: `shadow_tests.rs`, `enforce_tests.rs`, `replay_tests.rs`,
 //! `tests/tm_hook_pm_guard_shadow_11431.rs`.
 
+mod binding;
 mod facts;
 mod paths;
 mod rules;
@@ -32,9 +39,14 @@ use trusty_mpm::core::config::MpmConfig;
 use trusty_mpm::core::guard_policy;
 use trusty_mpm::core::session_profile;
 
+use crate::commands::pm_guard_bash::kill_server::name_kill::{
+    PROCESS_NAME_KILL_RULE, evaluate_name_kill,
+};
+use crate::commands::pm_guard_fanout::caller_is_subagent;
 use crate::commands::pm_guard_response::build_pm_guard_deny_response;
 use crate::commands::pm_guard_trust_anchor::TRUST_ANCHOR_RULE;
 
+pub(crate) use binding::Binding;
 pub(crate) use rules::{GuardEnv, Hit};
 
 /// Largest Bash payload the parser runs on; a larger one is refused unjudged.
@@ -57,6 +69,9 @@ pub(crate) enum Outcome {
     Record(Value),
     /// Rule 1 fired, or its decision failed: record the line, print a deny.
     Refuse(Value),
+    /// #12505: GP-055 fired for a subagent: record `line`, print `reason`.
+    /// The reason names the command, so it is never written to the log.
+    RefuseNameKill { line: Value, reason: String },
 }
 
 /// The hook entry point; always exits 0, prints a deny only on a refusal.
@@ -79,18 +94,20 @@ pub(crate) fn pm_guard_shadow() {
         decide(read.then_some(&raw[..]), home.as_deref(), &live_env)
     }))
     .unwrap_or_else(|_| Outcome::Refuse(error_line("panic", &raw)));
-    let (line, refuse) = match outcome {
+    let (line, refusal) = match outcome {
         Outcome::Allow => return,
-        Outcome::Record(line) => (line, false),
-        Outcome::Refuse(line) => (line, true),
+        Outcome::Record(line) => (line, None),
+        Outcome::Refuse(line) => {
+            let reason = refusal_reason(&line);
+            (line, Some((TRUST_ANCHOR_RULE, reason)))
+        }
+        // #12505: labelled GP-055, as the full guard's floor deny is.
+        Outcome::RefuseNameKill { line, reason } => (line, Some((PROCESS_NAME_KILL_RULE, reason))),
     };
     // #10690: the deny goes out before the log write, so a log path that
     // stalls or fails can never turn a refusal into a timeout-allow.
-    if refuse {
-        let deny = build_pm_guard_deny_response(
-            guard_policy::for_rule(TRUST_ANCHOR_RULE),
-            &refusal_reason(&line),
-        );
+    if let Some((rule, reason)) = refusal {
+        let deny = build_pm_guard_deny_response(guard_policy::for_rule(rule), &reason);
         let mut out = std::io::stdout();
         let _ = writeln!(out, "{deny}");
         let _ = out.flush();
@@ -106,8 +123,32 @@ pub(crate) fn guarded(f: impl FnOnce()) {
 }
 
 /// The deny text for a refusal line: the anchor named, or the failure kind.
+///
+/// #12420: a trusty job plist refusal (`fact.architect_binding`) says only the
+/// bound Architect's main thread may write it, and which check this call failed.
+/// #8439: a `plutil` in-place rewrite (`fact.in_place`) is refused for every
+/// session, so it names `-o` instead.
+/// Test: `a_trusty_launch_agent_stays_refused_for_every_other_caller_12420`.
 fn refusal_reason(line: &Value) -> String {
-    match line["fact"]["target"].as_str() {
+    let fact = &line["fact"];
+    if let Some(target) = fact["target"].as_str() {
+        if fact["in_place"].is_string() {
+            return format!(
+                "rule 1 refuses `plutil` rewriting `{target}` in place, for every session: an \
+                 in-place edit truncated live launchd jobs (#8439). Write to a separate file \
+                 with `-o <file>`, then move it into place"
+            );
+        }
+        if let Some(why) = fact["architect_binding"].as_str() {
+            return format!(
+                "rule 1 (trust anchor) refuses this write to `{target}`: a trusty launchd job \
+                 runs outside the guard, so only the bound Architect session's main thread may \
+                 write it (#12420), and this call is not: {why}. Make the change from the \
+                 Architect session, or ask the operator"
+            );
+        }
+    }
+    match fact["target"].as_str() {
         Some(target) => format!(
             "rule 1 (trust anchor) refuses this write to `{target}`; a trust anchor decides \
              whether the guard runs. Ask the operator to make this change"
@@ -190,6 +231,15 @@ pub(crate) fn decide(
     if let Some(hit) = r1 {
         return Outcome::Refuse(line(hit, unparsed, true));
     }
+    // #12505: GP-055 enforces for a subagent in shadow mode, as rule 1 does.
+    if let Some(reason) = name_kill(tool, input, &payload) {
+        let hit = Hit {
+            rule: PROCESS_NAME_KILL_RULE,
+            fact: json!({ "policy": "GP-055" }),
+        };
+        let line = line(hit, unparsed, true);
+        return Outcome::RefuseNameKill { line, reason };
+    }
     let observed = facts.and_then(|f| {
         catch_unwind(AssertUnwindSafe(|| rules::observed(&f, &env)))
             .ok()
@@ -213,7 +263,31 @@ pub(crate) fn judge(
     match decide(Some(raw), Some(home), make_env) {
         Outcome::Allow => None,
         Outcome::Record(line) | Outcome::Refuse(line) => Some(line),
+        Outcome::RefuseNameKill { line, .. } => Some(line),
     }
+}
+
+/// The GP-055 refusal for a subagent's by-name kill, or `None` (#12505).
+///
+/// Why: the full `--pm-guard` refuses it as a floor (#12199), but a project
+/// that wires only the shadow hook let an agent's `pkill -f 'sleep 60'` end
+/// other sessions' wait loops (2026-12-02).
+/// What: a `Bash` call from a subagent ([`caller_is_subagent`]: a payload
+/// `agent_id` or the sub-agent env var), judged by the floor's own
+/// [`evaluate_name_kill`], so the reason is the full guard's. A main-session
+/// call is never judged. A panic in the judge allows (the rule fails
+/// permissive, ruling 12-02).
+/// Test: `shadow_refuses_a_subagent_pattern_kill_with_gp055_12505`,
+/// `a_subagent_name_kill_is_refused_with_the_floor_reason_12505`.
+fn name_kill(tool: &str, input: &Value, payload: &Value) -> Option<String> {
+    if tool != "Bash" || !caller_is_subagent(payload) {
+        return None;
+    }
+    let command = input["command"].as_str()?;
+    let session = payload["session_id"].as_str();
+    catch_unwind(AssertUnwindSafe(|| evaluate_name_kill(command, session)))
+        .ok()
+        .flatten()
 }
 
 /// One log line for a [`Hit`].
@@ -271,6 +345,8 @@ fn live_env(payload: &Value, home: &Path) -> GuardEnv {
         cwd,
         r5_allow: r5_allow(&home.join(ALLOW_PATH), session),
         architect: profile.is_architect(),
+        // #12420: the process-bound check, run only for a trusty job plist hit.
+        binding: Binding::live(payload),
     }
 }
 

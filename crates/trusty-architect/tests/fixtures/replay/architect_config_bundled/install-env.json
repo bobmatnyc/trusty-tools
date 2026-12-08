@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "argv": [
+    "{ROOT}/r"
+  ],
+  "stdin": "",
+  "env": {
+    "TRUSTY_MPM_CONFIG_DIR": "/opt/cfg",
+    "TRUSTY_MPM_WORKSPACE_ROOT": "/srv/work"
+  },
+  "files": {
+    "r/local/architect.json": "{\"schema_version\": 1, \"owner_name\": \"Sample Owner\"}\n"
+  },
+  "reads": [
+    "r/local/architect.json"
+  ],
+  "stdout": "default_path: {ROOT}/r/local/architect.json\ndefault_claude_config_dir: /opt/cfg/.trusty-tools/trusty-mpm/claude-config\npath: {ROOT}/r/local/architect.json\nowner_name: Sample Owner\nmemory_palace: \ndashboard_port: 7890\ntailnet_url: \nunknown: \nprojects_root: /srv/work\nclaude_config_dir: /opt/cfg/.trusty-tools/trusty-mpm/claude-config\npoll_interval_s: 60\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {}
+}

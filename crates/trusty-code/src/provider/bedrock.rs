@@ -160,7 +160,7 @@ mod tests {
     ///
     /// Why: `crate::llm::bedrock::cache` translates `build_request`'s cache
     /// markers into Bedrock's native `cachePoint` blocks, so
-    /// `agent_loop::prompt_cache_enabled` must now treat a Bedrock route the
+    /// `agent_loop::cache_placement` must now treat a Bedrock route the
     /// same as an `anthropic/*` OpenRouter slug.
     /// What: Assert `supports_prompt_caching()` is `true`.
     /// Test: this test.

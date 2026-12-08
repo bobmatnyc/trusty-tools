@@ -1,0 +1,1622 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a2e093f551036500d7933966097d25c001eccd39",
+  "scripts_tree": "fc0fade3ef3b9f709d8b0a21373fd9816cc2ae61",
+  "scripts": {
+   "brief_ids.py": "7c6c44b92136f1aa12be7e84fb17c5d00aa11422",
+   "brief_views.py": "a54263b8ef926228f2997598ce015c6705fb1284",
+   "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
+   "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
+   "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
+   "dashboard_harness.py": "8849d857e3e8a46258b746a3bf893bc3badf1758",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_mask.py": "30df0800e2b57662c2f1b03b3a87f7475644df6b",
+   "dashboard_pane.py": "29ad9fa818974f80e5115b66bf322dfb8974a468",
+   "dashboard_pane_tail.py": "041c7a6597e77b6b6084878f4c8286acea7c20f9",
+   "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "dashboard_tasks.py": "8b93cd1eeb0ce922bc489d2c6ee433ff417d007d",
+   "dashboard_viz.py": "3216d143d8f036a90b046a5388b1d05d6ab5665a",
+   "datg.py": "39f3a8344880f1f54cfb65ced7e915358f15de00",
+   "factory_tasks.py": "74c77b9af8ca80ecac2bd67eacf49a721a4ad2f5",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d75ab701b60e7f8f1d0709e477c7d5afec719fc0",
+   "il_timeline.py": "541007f3c44b12c998cf5f7ee9393196cd6dd67d",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "view": "briefs",
+ "cases": [
+  {
+   "name": "parse-variants",
+   "files": {
+    "b/plain.md": "# Plain title\n\nsome words here\n",
+    "b/front.md": "---\ntitle: x\n---\n<!-- brief-id: MB0a1f -->\n<!-- for-owner -->\n<!-- replaces: MB0001, B0002 MB0003 -->\n# MB0a1f: Fronted title  \n\nBody text with words.\n",
+    "b/h1id.md": "# B00ff:   Id in heading\nwords\n",
+    "b/blank-h1.md": "#\n\n  Next line title  \t\nmore\n",
+    "b/noh1.md": "no heading here\n## sub\n#nospace\n",
+    "b/crlf.md": "# CRLF title\r\nline two\rline three\r\n<!-- for-owner -->\r\n",
+    "b/late-marks.md": "filler 0\nfiller 1\nfiller 2\nfiller 3\nfiller 4\nfiller 5\nfiller 6\nfiller 7\n<!-- for-owner -->\n<!-- replaces: MB0009 -->\n",
+    "b/bad-utf8.md": {
+     "hex": "2320436166c30a776f72647320f09f9841edb080420ac3"
+    },
+    "b/unicode-ws.md": "# Em space title　\none two three\n",
+    "b/eof-space.md": "#  ",
+    "b/open-front.md": "---\nno close\n# Title after an open front\n",
+    "b/replaces-mixed.md": "<!-- replaces: xB0001 MB00ff -->\n<!--replaces:-->\n<!-- replaces: MB0002 --> trailing\n<!-- for-owner --> x\n<!--  REPLACES: MB0004 -->\n",
+    "b/marker-only.md": "<!-- brief-id: B1234 -->\nno heading\n",
+    "b/empty.md": "",
+    "b/dir.md": {
+     "dir": true
+    },
+    "b/locked.md": {
+     "repeat": "# x\n",
+     "count": 1,
+     "mode": 0
+    }
+   },
+   "call": {
+    "kind": "parse",
+    "paths": [
+     "$ROOT/b/plain.md",
+     "$ROOT/b/front.md",
+     "$ROOT/b/h1id.md",
+     "$ROOT/b/blank-h1.md",
+     "$ROOT/b/noh1.md",
+     "$ROOT/b/crlf.md",
+     "$ROOT/b/late-marks.md",
+     "$ROOT/b/bad-utf8.md",
+     "$ROOT/b/unicode-ws.md",
+     "$ROOT/b/eof-space.md",
+     "$ROOT/b/open-front.md",
+     "$ROOT/b/replaces-mixed.md",
+     "$ROOT/b/marker-only.md",
+     "$ROOT/b/empty.md",
+     "$ROOT/b/missing.md",
+     "$ROOT/b/dir.md",
+     "$ROOT/b/locked.md"
+    ]
+   },
+   "expect": "[{\"ok\": {\"title\": \"Plain title\", \"brief_id\": null, \"words\": 6, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Fronted title\", \"brief_id\": \"MB0a1f\", \"words\": 21, \"for_owner\": true, \"replaces\": [\"MB0001\", \"B0002\", \"MB0003\"]}}, {\"ok\": {\"title\": \"Id in heading\", \"brief_id\": \"B00ff\", \"words\": 6, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Next line title\", \"brief_id\": null, \"words\": 5, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": null, \"brief_id\": null, \"words\": 6, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"CRLF title\", \"brief_id\": null, \"words\": 10, \"for_owner\": true, \"replaces\": []}}, {\"ok\": {\"title\": null, \"brief_id\": null, \"words\": 23, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Caf\\ufffd\", \"brief_id\": null, \"words\": 5, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Em space title\", \"brief_id\": null, \"words\": 7, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \" \", \"brief_id\": null, \"words\": 1, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": \"Title after an open front\", \"brief_id\": null, \"words\": 9, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": null, \"brief_id\": null, \"words\": 19, \"for_owner\": false, \"replaces\": [\"MB00ff\"]}}, {\"ok\": {\"title\": null, \"brief_id\": \"B1234\", \"words\": 6, \"for_owner\": false, \"replaces\": []}}, {\"ok\": {\"title\": null, \"brief_id\": null, \"words\": 0, \"for_owner\": false, \"replaces\": []}}, {\"raised\": \"FileNotFoundError: [Errno 2] No such file or directory: '$ROOT/b/missing.md'\"}, {\"raised\": \"IsADirectoryError: [Errno 21] Is a directory: '$ROOT/b/dir.md'\"}, {\"raised\": \"PermissionError: [Errno 13] Permission denied: '$ROOT/b/locked.md'\"}]"
+  },
+  {
+   "name": "mark-replaced",
+   "files": {
+    "reg.jsonl": "{\"id\": \"MB0040\", \"for_owner\": true, \"replaces\": \"MB0041\"}\n{\"id\": \"B0050\", \"for_owner\": \"yes\"}\n{\"id\": 7}\n{\"path\": \"x\"}\n{\"id\": \"MB0042\", \"replaces\": {\"MB0012\": 1}}\n{\"id\": \"MB0011\", \"replaces\": [\"MB0012 junk\", 5, null]}\n{\"id\": \"not-an-id\", \"for_owner\": true}\n\n"
+   },
+   "call": {
+    "kind": "mark",
+    "rows": [
+     {
+      "project": "architect",
+      "path": "notes/briefs/new.md",
+      "title": "Newest",
+      "brief_id": "MB0010",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 300,
+      "for_owner": false,
+      "replaces": [
+       "MB0011"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/old.md",
+      "title": "Old",
+      "brief_id": "MB0011",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 200,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/mid.md",
+      "title": "Mid",
+      "brief_id": "MB0012",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 250,
+      "for_owner": false,
+      "replaces": [
+       "MB0011",
+       "MB0fff"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/c1.md",
+      "title": "Cycle one",
+      "brief_id": "MB0020",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 100,
+      "for_owner": false,
+      "replaces": [
+       "MB0021"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/c2.md",
+      "title": "Cycle two",
+      "brief_id": "MB0021",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 90,
+      "for_owner": false,
+      "replaces": [
+       "MB0020"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/noid.md",
+      "title": "No id",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 400,
+      "for_owner": false,
+      "replaces": [
+       "MB0010"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/self.md",
+      "title": "Self",
+      "brief_id": "MB0030",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 80,
+      "for_owner": false,
+      "replaces": [
+       "MB0030"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/2025-12-01-morning-brief.md",
+      "title": "T",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 70,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/reg.md",
+      "title": "Registry",
+      "brief_id": "MB0040",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 60,
+      "for_owner": false,
+      "replaces": [
+       "MB0041"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/reg2.md",
+      "title": "Registry two",
+      "brief_id": "MB0041",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 50,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/dict.md",
+      "title": "Dict replaces",
+      "brief_id": "MB0042",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 40,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "local/briefs/owner.md",
+      "title": "Owner flag yes-string",
+      "brief_id": "B0050",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 30,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/sub/linked.md",
+      "title": "Linked by path",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 20,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "beta",
+      "path": "notes/briefs/pinned.md",
+      "title": "Pinned",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 10,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-b.md",
+      "title": "Tie b",
+      "brief_id": "MB0060",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 5,
+      "for_owner": false,
+      "replaces": [
+       "MB0061"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-a.md",
+      "title": "Tie a",
+      "brief_id": "MB0062",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 5,
+      "for_owner": false,
+      "replaces": [
+       "MB0061"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-old.md",
+      "title": "Tie old",
+      "brief_id": "MB0061",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 1,
+      "for_owner": false,
+      "replaces": []
+     }
+    ],
+    "registry": "$ROOT/reg.jsonl"
+   },
+   "expect": "[{\"project\": \"architect\", \"path\": \"notes/briefs/new.md\", \"title\": \"Newest\", \"brief_id\": \"MB0010\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 300, \"for_owner\": false, \"replaces\": [\"MB0011\"]}, {\"project\": \"architect\", \"path\": \"notes/briefs/old.md\", \"title\": \"Old\", \"brief_id\": \"MB0011\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 200, \"for_owner\": false, \"replaces\": [\"MB0012\"], \"replaced_by\": {\"id\": \"MB0010\", \"project\": \"architect\", \"path\": \"notes/briefs/new.md\", \"title\": \"Newest\"}}, {\"project\": \"architect\", \"path\": \"notes/briefs/mid.md\", \"title\": \"Mid\", \"brief_id\": \"MB0012\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 250, \"for_owner\": false, \"replaces\": [\"MB0011\", \"MB0fff\"], \"replaced_by\": {\"id\": \"MB0011\", \"project\": \"architect\", \"path\": \"notes/briefs/old.md\", \"title\": \"Old\"}}, {\"project\": \"architect\", \"path\": \"notes/briefs/c1.md\", \"title\": \"Cycle one\", \"brief_id\": \"MB0020\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 100, \"for_owner\": false, \"replaces\": [\"MB0021\"]}, {\"project\": \"architect\", \"path\": \"notes/briefs/c2.md\", \"title\": \"Cycle two\", \"brief_id\": \"MB0021\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 90, \"for_owner\": false, \"replaces\": [\"MB0020\"], \"replaced_by\": {\"id\": \"MB0020\", \"project\": \"architect\", \"path\": \"notes/briefs/c1.md\", \"title\": \"Cycle one\"}}, {\"project\": \"architect\", \"path\": \"notes/briefs/noid.md\", \"title\": \"No id\", \"brief_id\": null, \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 400, \"for_owner\": false, \"replaces\": [\"MB0010\"]}, {\"project\": \"architect\", \"path\": \"notes/briefs/self.md\", \"title\": \"Self\", \"brief_id\": \"MB0030\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 80, \"for_owner\": false, \"replaces\": [\"MB0030\"]}, {\"project\": \"architect\", \"path\": \"notes/briefs/2025-12-01-morning-brief.md\", \"title\": \"T\", \"brief_id\": null, \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 70, \"for_owner\": true, \"replaces\": []}, {\"project\": \"architect\", \"path\": \"notes/briefs/reg.md\", \"title\": \"Registry\", \"brief_id\": \"MB0040\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 60, \"for_owner\": true, \"replaces\": [\"MB0041\"]}, {\"project\": \"architect\", \"path\": \"notes/briefs/reg2.md\", \"title\": \"Registry two\", \"brief_id\": \"MB0041\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 50, \"for_owner\": false, \"replaces\": [], \"replaced_by\": {\"id\": \"MB0040\", \"project\": \"architect\", \"path\": \"notes/briefs/reg.md\", \"title\": \"Registry\"}}, {\"project\": \"architect\", \"path\": \"notes/briefs/dict.md\", \"title\": \"Dict replaces\", \"brief_id\": \"MB0042\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 40, \"for_owner\": false, \"replaces\": [\"MB0012\"]}, {\"project\": \"architect\", \"path\": \"local/briefs/owner.md\", \"title\": \"Owner flag yes-string\", \"brief_id\": \"B0050\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 30, \"for_owner\": false, \"replaces\": []}, {\"project\": \"architect\", \"path\": \"notes/briefs/sub/linked.md\", \"title\": \"Linked by path\", \"brief_id\": null, \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 20, \"for_owner\": false, \"replaces\": []}, {\"project\": \"beta\", \"path\": \"notes/briefs/pinned.md\", \"title\": \"Pinned\", \"brief_id\": null, \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 10, \"for_owner\": false, \"replaces\": []}, {\"project\": \"architect\", \"path\": \"notes/briefs/tie-b.md\", \"title\": \"Tie b\", \"brief_id\": \"MB0060\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 5, \"for_owner\": false, \"replaces\": [\"MB0061\"]}, {\"project\": \"architect\", \"path\": \"notes/briefs/tie-a.md\", \"title\": \"Tie a\", \"brief_id\": \"MB0062\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 5, \"for_owner\": false, \"replaces\": [\"MB0061\"]}, {\"project\": \"architect\", \"path\": \"notes/briefs/tie-old.md\", \"title\": \"Tie old\", \"brief_id\": \"MB0061\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 1, \"for_owner\": false, \"replaces\": [], \"replaced_by\": {\"id\": \"MB0060\", \"project\": \"architect\", \"path\": \"notes/briefs/tie-b.md\", \"title\": \"Tie b\"}}]"
+  },
+  {
+   "name": "mark-for-you",
+   "files": {
+    "reg.jsonl": "{\"id\": \"MB0040\", \"for_owner\": true, \"replaces\": \"MB0041\"}\n{\"id\": \"B0050\", \"for_owner\": \"yes\"}\n{\"id\": 7}\n{\"path\": \"x\"}\n{\"id\": \"MB0042\", \"replaces\": {\"MB0012\": 1}}\n{\"id\": \"MB0011\", \"replaces\": [\"MB0012 junk\", 5, null]}\n{\"id\": \"not-an-id\", \"for_owner\": true}\n\n"
+   },
+   "call": {
+    "kind": "mark",
+    "rows": [
+     {
+      "project": "architect",
+      "path": "notes/briefs/new.md",
+      "title": "Newest",
+      "brief_id": "MB0010",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 300,
+      "for_owner": false,
+      "replaces": [
+       "MB0011"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/old.md",
+      "title": "Old",
+      "brief_id": "MB0011",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 200,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/mid.md",
+      "title": "Mid",
+      "brief_id": "MB0012",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 250,
+      "for_owner": false,
+      "replaces": [
+       "MB0011",
+       "MB0fff"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/c1.md",
+      "title": "Cycle one",
+      "brief_id": "MB0020",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 100,
+      "for_owner": false,
+      "replaces": [
+       "MB0021"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/c2.md",
+      "title": "Cycle two",
+      "brief_id": "MB0021",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 90,
+      "for_owner": false,
+      "replaces": [
+       "MB0020"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/noid.md",
+      "title": "No id",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 400,
+      "for_owner": false,
+      "replaces": [
+       "MB0010"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/self.md",
+      "title": "Self",
+      "brief_id": "MB0030",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 80,
+      "for_owner": false,
+      "replaces": [
+       "MB0030"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/2025-12-01-morning-brief.md",
+      "title": "T",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 70,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/reg.md",
+      "title": "Registry",
+      "brief_id": "MB0040",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 60,
+      "for_owner": false,
+      "replaces": [
+       "MB0041"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/reg2.md",
+      "title": "Registry two",
+      "brief_id": "MB0041",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 50,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/dict.md",
+      "title": "Dict replaces",
+      "brief_id": "MB0042",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 40,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "local/briefs/owner.md",
+      "title": "Owner flag yes-string",
+      "brief_id": "B0050",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 30,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/sub/linked.md",
+      "title": "Linked by path",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 20,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "beta",
+      "path": "notes/briefs/pinned.md",
+      "title": "Pinned",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 10,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-b.md",
+      "title": "Tie b",
+      "brief_id": "MB0060",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 5,
+      "for_owner": false,
+      "replaces": [
+       "MB0061"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-a.md",
+      "title": "Tie a",
+      "brief_id": "MB0062",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 5,
+      "for_owner": false,
+      "replaces": [
+       "MB0061"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-old.md",
+      "title": "Tie old",
+      "brief_id": "MB0061",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 1,
+      "for_owner": false,
+      "replaces": []
+     }
+    ],
+    "registry": "$ROOT/reg.jsonl",
+    "items": [
+     {
+      "title": "see MB0011 and briefs/2025-11-30-plan.md.",
+      "n": 3
+     },
+     {
+      "detail": "ref notes/briefs/sub/linked.md: done",
+      "list": [
+       "B0050"
+      ]
+     },
+     {
+      "title": "café MB0042x and (MB0021)"
+     }
+    ],
+    "pinned": [
+     [
+      "beta",
+      "notes/briefs/pinned.md"
+     ],
+     [
+      "architect",
+      "notes/briefs/old.md"
+     ]
+    ]
+   },
+   "expect": "[{\"project\": \"architect\", \"path\": \"notes/briefs/new.md\", \"title\": \"Newest\", \"brief_id\": \"MB0010\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 300, \"for_owner\": false, \"replaces\": [\"MB0011\"], \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/old.md\", \"title\": \"Old\", \"brief_id\": \"MB0011\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 200, \"for_owner\": false, \"replaces\": [\"MB0012\"], \"replaced_by\": {\"id\": \"MB0010\", \"project\": \"architect\", \"path\": \"notes/briefs/new.md\", \"title\": \"Newest\"}, \"for_you\": false, \"for_you_why\": \"pinned\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/mid.md\", \"title\": \"Mid\", \"brief_id\": \"MB0012\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 250, \"for_owner\": false, \"replaces\": [\"MB0011\", \"MB0fff\"], \"replaced_by\": {\"id\": \"MB0011\", \"project\": \"architect\", \"path\": \"notes/briefs/old.md\", \"title\": \"Old\"}, \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/c1.md\", \"title\": \"Cycle one\", \"brief_id\": \"MB0020\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 100, \"for_owner\": false, \"replaces\": [\"MB0021\"], \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/c2.md\", \"title\": \"Cycle two\", \"brief_id\": \"MB0021\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 90, \"for_owner\": false, \"replaces\": [\"MB0020\"], \"replaced_by\": {\"id\": \"MB0020\", \"project\": \"architect\", \"path\": \"notes/briefs/c1.md\", \"title\": \"Cycle one\"}, \"for_you\": false, \"for_you_why\": \"item\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/noid.md\", \"title\": \"No id\", \"brief_id\": null, \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 400, \"for_owner\": false, \"replaces\": [\"MB0010\"], \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/self.md\", \"title\": \"Self\", \"brief_id\": \"MB0030\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 80, \"for_owner\": false, \"replaces\": [\"MB0030\"], \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/2025-12-01-morning-brief.md\", \"title\": \"T\", \"brief_id\": null, \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 70, \"for_owner\": true, \"replaces\": [], \"for_you\": true, \"for_you_why\": \"owner\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/reg.md\", \"title\": \"Registry\", \"brief_id\": \"MB0040\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 60, \"for_owner\": true, \"replaces\": [\"MB0041\"], \"for_you\": true, \"for_you_why\": \"owner\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/reg2.md\", \"title\": \"Registry two\", \"brief_id\": \"MB0041\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 50, \"for_owner\": false, \"replaces\": [], \"replaced_by\": {\"id\": \"MB0040\", \"project\": \"architect\", \"path\": \"notes/briefs/reg.md\", \"title\": \"Registry\"}, \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/dict.md\", \"title\": \"Dict replaces\", \"brief_id\": \"MB0042\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 40, \"for_owner\": false, \"replaces\": [\"MB0012\"], \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"local/briefs/owner.md\", \"title\": \"Owner flag yes-string\", \"brief_id\": \"B0050\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 30, \"for_owner\": false, \"replaces\": [], \"for_you\": true, \"for_you_why\": \"item\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/sub/linked.md\", \"title\": \"Linked by path\", \"brief_id\": null, \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 20, \"for_owner\": false, \"replaces\": [], \"for_you\": true, \"for_you_why\": \"item\"}, {\"project\": \"beta\", \"path\": \"notes/briefs/pinned.md\", \"title\": \"Pinned\", \"brief_id\": null, \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 10, \"for_owner\": false, \"replaces\": [], \"for_you\": true, \"for_you_why\": \"pinned\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/tie-b.md\", \"title\": \"Tie b\", \"brief_id\": \"MB0060\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 5, \"for_owner\": false, \"replaces\": [\"MB0061\"], \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/tie-a.md\", \"title\": \"Tie a\", \"brief_id\": \"MB0062\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 5, \"for_owner\": false, \"replaces\": [\"MB0061\"], \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/tie-old.md\", \"title\": \"Tie old\", \"brief_id\": \"MB0061\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 1, \"for_owner\": false, \"replaces\": [], \"replaced_by\": {\"id\": \"MB0060\", \"project\": \"architect\", \"path\": \"notes/briefs/tie-b.md\", \"title\": \"Tie b\"}, \"for_you\": false, \"for_you_why\": \"\"}]"
+  },
+  {
+   "name": "mark-no-registry",
+   "files": {},
+   "call": {
+    "kind": "mark",
+    "rows": [
+     {
+      "project": "architect",
+      "path": "notes/briefs/new.md",
+      "title": "Newest",
+      "brief_id": "MB0010",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 300,
+      "for_owner": false,
+      "replaces": [
+       "MB0011"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/old.md",
+      "title": "Old",
+      "brief_id": "MB0011",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 200,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/mid.md",
+      "title": "Mid",
+      "brief_id": "MB0012",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 250,
+      "for_owner": false,
+      "replaces": [
+       "MB0011",
+       "MB0fff"
+      ]
+     }
+    ],
+    "registry": "$ROOT/reg.jsonl",
+    "items": [],
+    "pinned": []
+   },
+   "expect": "[{\"project\": \"architect\", \"path\": \"notes/briefs/new.md\", \"title\": \"Newest\", \"brief_id\": \"MB0010\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 300, \"for_owner\": false, \"replaces\": [\"MB0011\"], \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/old.md\", \"title\": \"Old\", \"brief_id\": \"MB0011\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 200, \"for_owner\": false, \"replaces\": [], \"replaced_by\": {\"id\": \"MB0010\", \"project\": \"architect\", \"path\": \"notes/briefs/new.md\", \"title\": \"Newest\"}, \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"notes/briefs/mid.md\", \"title\": \"Mid\", \"brief_id\": \"MB0012\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 250, \"for_owner\": false, \"replaces\": [\"MB0011\", \"MB0fff\"], \"for_you\": false, \"for_you_why\": \"\"}]"
+  },
+  {
+   "name": "mark-empty",
+   "files": {},
+   "call": {
+    "kind": "mark",
+    "rows": [],
+    "registry": "$ROOT/reg.jsonl"
+   },
+   "expect": "[]"
+  },
+  {
+   "name": "mark-registry-row-not-object",
+   "files": {
+    "reg.jsonl": "{\"id\": \"MB0001\"}\n5\n"
+   },
+   "call": {
+    "kind": "mark",
+    "rows": [
+     {
+      "project": "architect",
+      "path": "notes/briefs/new.md",
+      "title": "Newest",
+      "brief_id": "MB0010",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 300,
+      "for_owner": false,
+      "replaces": [
+       "MB0011"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/old.md",
+      "title": "Old",
+      "brief_id": "MB0011",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 200,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/mid.md",
+      "title": "Mid",
+      "brief_id": "MB0012",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 250,
+      "for_owner": false,
+      "replaces": [
+       "MB0011",
+       "MB0fff"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/c1.md",
+      "title": "Cycle one",
+      "brief_id": "MB0020",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 100,
+      "for_owner": false,
+      "replaces": [
+       "MB0021"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/c2.md",
+      "title": "Cycle two",
+      "brief_id": "MB0021",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 90,
+      "for_owner": false,
+      "replaces": [
+       "MB0020"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/noid.md",
+      "title": "No id",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 400,
+      "for_owner": false,
+      "replaces": [
+       "MB0010"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/self.md",
+      "title": "Self",
+      "brief_id": "MB0030",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 80,
+      "for_owner": false,
+      "replaces": [
+       "MB0030"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/2025-12-01-morning-brief.md",
+      "title": "T",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 70,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/reg.md",
+      "title": "Registry",
+      "brief_id": "MB0040",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 60,
+      "for_owner": false,
+      "replaces": [
+       "MB0041"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/reg2.md",
+      "title": "Registry two",
+      "brief_id": "MB0041",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 50,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/dict.md",
+      "title": "Dict replaces",
+      "brief_id": "MB0042",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 40,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "local/briefs/owner.md",
+      "title": "Owner flag yes-string",
+      "brief_id": "B0050",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 30,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/sub/linked.md",
+      "title": "Linked by path",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 20,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "beta",
+      "path": "notes/briefs/pinned.md",
+      "title": "Pinned",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 10,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-b.md",
+      "title": "Tie b",
+      "brief_id": "MB0060",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 5,
+      "for_owner": false,
+      "replaces": [
+       "MB0061"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-a.md",
+      "title": "Tie a",
+      "brief_id": "MB0062",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 5,
+      "for_owner": false,
+      "replaces": [
+       "MB0061"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-old.md",
+      "title": "Tie old",
+      "brief_id": "MB0061",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 1,
+      "for_owner": false,
+      "replaces": []
+     }
+    ],
+    "registry": "$ROOT/reg.jsonl"
+   },
+   "expect": {
+    "raised": "AttributeError: 'int' object has no attribute 'get'"
+   }
+  },
+  {
+   "name": "mark-registry-not-json",
+   "files": {
+    "reg.jsonl": "{bad\n"
+   },
+   "call": {
+    "kind": "mark",
+    "rows": [
+     {
+      "project": "architect",
+      "path": "notes/briefs/new.md",
+      "title": "Newest",
+      "brief_id": "MB0010",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 300,
+      "for_owner": false,
+      "replaces": [
+       "MB0011"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/old.md",
+      "title": "Old",
+      "brief_id": "MB0011",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 200,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/mid.md",
+      "title": "Mid",
+      "brief_id": "MB0012",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 250,
+      "for_owner": false,
+      "replaces": [
+       "MB0011",
+       "MB0fff"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/c1.md",
+      "title": "Cycle one",
+      "brief_id": "MB0020",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 100,
+      "for_owner": false,
+      "replaces": [
+       "MB0021"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/c2.md",
+      "title": "Cycle two",
+      "brief_id": "MB0021",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 90,
+      "for_owner": false,
+      "replaces": [
+       "MB0020"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/noid.md",
+      "title": "No id",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 400,
+      "for_owner": false,
+      "replaces": [
+       "MB0010"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/self.md",
+      "title": "Self",
+      "brief_id": "MB0030",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 80,
+      "for_owner": false,
+      "replaces": [
+       "MB0030"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/2025-12-01-morning-brief.md",
+      "title": "T",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 70,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/reg.md",
+      "title": "Registry",
+      "brief_id": "MB0040",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 60,
+      "for_owner": false,
+      "replaces": [
+       "MB0041"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/reg2.md",
+      "title": "Registry two",
+      "brief_id": "MB0041",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 50,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/dict.md",
+      "title": "Dict replaces",
+      "brief_id": "MB0042",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 40,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "local/briefs/owner.md",
+      "title": "Owner flag yes-string",
+      "brief_id": "B0050",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 30,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/sub/linked.md",
+      "title": "Linked by path",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 20,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "beta",
+      "path": "notes/briefs/pinned.md",
+      "title": "Pinned",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 10,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-b.md",
+      "title": "Tie b",
+      "brief_id": "MB0060",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 5,
+      "for_owner": false,
+      "replaces": [
+       "MB0061"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-a.md",
+      "title": "Tie a",
+      "brief_id": "MB0062",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 5,
+      "for_owner": false,
+      "replaces": [
+       "MB0061"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-old.md",
+      "title": "Tie old",
+      "brief_id": "MB0061",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 1,
+      "for_owner": false,
+      "replaces": []
+     }
+    ],
+    "registry": "$ROOT/reg.jsonl"
+   },
+   "expect": {
+    "raised": "JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+   }
+  },
+  {
+   "name": "mark-registry-replaces-int",
+   "files": {
+    "reg.jsonl": "{\"id\": \"MB0010\", \"replaces\": 5}\n"
+   },
+   "call": {
+    "kind": "mark",
+    "rows": [
+     {
+      "project": "architect",
+      "path": "notes/briefs/new.md",
+      "title": "Newest",
+      "brief_id": "MB0010",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 300,
+      "for_owner": false,
+      "replaces": [
+       "MB0011"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/old.md",
+      "title": "Old",
+      "brief_id": "MB0011",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 200,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/mid.md",
+      "title": "Mid",
+      "brief_id": "MB0012",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 250,
+      "for_owner": false,
+      "replaces": [
+       "MB0011",
+       "MB0fff"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/c1.md",
+      "title": "Cycle one",
+      "brief_id": "MB0020",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 100,
+      "for_owner": false,
+      "replaces": [
+       "MB0021"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/c2.md",
+      "title": "Cycle two",
+      "brief_id": "MB0021",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 90,
+      "for_owner": false,
+      "replaces": [
+       "MB0020"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/noid.md",
+      "title": "No id",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 400,
+      "for_owner": false,
+      "replaces": [
+       "MB0010"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/self.md",
+      "title": "Self",
+      "brief_id": "MB0030",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 80,
+      "for_owner": false,
+      "replaces": [
+       "MB0030"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/2025-12-01-morning-brief.md",
+      "title": "T",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 70,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/reg.md",
+      "title": "Registry",
+      "brief_id": "MB0040",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 60,
+      "for_owner": false,
+      "replaces": [
+       "MB0041"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/reg2.md",
+      "title": "Registry two",
+      "brief_id": "MB0041",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 50,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/dict.md",
+      "title": "Dict replaces",
+      "brief_id": "MB0042",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 40,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "local/briefs/owner.md",
+      "title": "Owner flag yes-string",
+      "brief_id": "B0050",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 30,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/sub/linked.md",
+      "title": "Linked by path",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 20,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "beta",
+      "path": "notes/briefs/pinned.md",
+      "title": "Pinned",
+      "brief_id": null,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 10,
+      "for_owner": false,
+      "replaces": []
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-b.md",
+      "title": "Tie b",
+      "brief_id": "MB0060",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 5,
+      "for_owner": false,
+      "replaces": [
+       "MB0061"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-a.md",
+      "title": "Tie a",
+      "brief_id": "MB0062",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 5,
+      "for_owner": false,
+      "replaces": [
+       "MB0061"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/tie-old.md",
+      "title": "Tie old",
+      "brief_id": "MB0061",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 1,
+      "for_owner": false,
+      "replaces": []
+     }
+    ],
+    "registry": "$ROOT/reg.jsonl"
+   },
+   "expect": {
+    "raised": "TypeError: 'int' object is not iterable"
+   }
+  },
+  {
+   "name": "mark-id-not-hex",
+   "files": {},
+   "call": {
+    "kind": "mark",
+    "rows": [
+     {
+      "project": "architect",
+      "path": "notes/briefs/x.md",
+      "title": "T",
+      "brief_id": "custom-id",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 1,
+      "for_owner": false,
+      "replaces": []
+     }
+    ],
+    "registry": "$ROOT/reg.jsonl"
+   },
+   "expect": {
+    "raised": "ValueError: invalid literal for int() with base 16: 'm-id'"
+   }
+  },
+  {
+   "name": "mark-id-int",
+   "files": {},
+   "call": {
+    "kind": "mark",
+    "rows": [
+     {
+      "project": "architect",
+      "path": "notes/briefs/x.md",
+      "title": "T",
+      "brief_id": 7,
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 1,
+      "for_owner": false,
+      "replaces": []
+     }
+    ],
+    "registry": "$ROOT/reg.jsonl"
+   },
+   "expect": {
+    "raised": "TypeError: 'int' object is not subscriptable"
+   }
+  },
+  {
+   "name": "mark-id-loose-hex",
+   "files": {},
+   "call": {
+    "kind": "mark",
+    "rows": [
+     {
+      "project": "architect",
+      "path": "notes/briefs/x.md",
+      "title": "T",
+      "brief_id": "id-0x1f",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 2,
+      "for_owner": false,
+      "replaces": [
+       "MB001f"
+      ]
+     },
+     {
+      "project": "architect",
+      "path": "notes/briefs/y.md",
+      "title": "T",
+      "brief_id": "MB001f",
+      "date": "2025-12-01",
+      "size": 10,
+      "words": 2,
+      "mtime": 1,
+      "for_owner": false,
+      "replaces": []
+     }
+    ],
+    "registry": "$ROOT/reg.jsonl"
+   },
+   "expect": "[{\"project\": \"architect\", \"path\": \"notes/briefs/x.md\", \"title\": \"T\", \"brief_id\": \"id-0x1f\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 2, \"for_owner\": false, \"replaces\": [\"MB001f\"]}, {\"project\": \"architect\", \"path\": \"notes/briefs/y.md\", \"title\": \"T\", \"brief_id\": \"MB001f\", \"date\": \"2025-12-01\", \"size\": 10, \"words\": 2, \"mtime\": 1, \"for_owner\": false, \"replaces\": [], \"replaced_by\": {\"id\": \"id-0x1f\", \"project\": \"architect\", \"path\": \"notes/briefs/x.md\", \"title\": \"T\"}}]"
+  },
+  {
+   "name": "mark-missing-mtime",
+   "files": {},
+   "call": {
+    "kind": "mark",
+    "rows": [
+     {
+      "project": "architect",
+      "path": "notes/briefs/x.md",
+      "brief_id": null
+     }
+    ],
+    "registry": "$ROOT/reg.jsonl"
+   },
+   "expect": {
+    "raised": "KeyError: 'mtime'"
+   }
+  },
+  {
+   "name": "mark-missing-path",
+   "files": {},
+   "call": {
+    "kind": "mark",
+    "rows": [
+     {
+      "project": "architect",
+      "brief_id": null,
+      "mtime": 1
+     }
+    ],
+    "registry": "$ROOT/reg.jsonl"
+   },
+   "expect": {
+    "raised": "KeyError: 'path'"
+   }
+  },
+  {
+   "name": "mark-row-not-object",
+   "files": {},
+   "call": {
+    "kind": "mark",
+    "rows": [
+     [
+      "not",
+      "a",
+      "row"
+     ]
+    ],
+    "registry": "$ROOT/reg.jsonl"
+   },
+   "expect": {
+    "raised": "AttributeError: 'list' object has no attribute 'get'"
+   }
+  },
+  {
+   "name": "roots",
+   "files": {
+    "arch/x": "x",
+    "archive/alpha/local/briefs/old.md": "x",
+    "beta/x": "x"
+   },
+   "call": {
+    "kind": "roots",
+    "archive": "$ROOT/archive",
+    "projects": [
+     [
+      "alpha",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ],
+     [
+      "empty",
+      ""
+     ]
+    ],
+    "queries": [
+     [
+      "alpha",
+      [
+       "local",
+       "briefs",
+       "x.md"
+      ]
+     ],
+     [
+      "alpha",
+      [
+       "docs",
+       "x.md"
+      ]
+     ],
+     [
+      "alpha",
+      [
+       "local"
+      ]
+     ],
+     [
+      "alpha",
+      [
+       "local",
+       "briefs"
+      ]
+     ],
+     [
+      "beta",
+      [
+       "local",
+       "briefs"
+      ]
+     ],
+     [
+      "empty",
+      [
+       "local",
+       "briefs"
+      ]
+     ],
+     [
+      "nope",
+      [
+       "docs"
+      ]
+     ]
+    ]
+   },
+   "expect": "[[\"$ROOT/arch\", \"$ROOT/archive/alpha\"], [\"$ROOT/arch\"], [\"$ROOT/arch\"], [\"$ROOT/arch\", \"$ROOT/archive/alpha\"], [\"$ROOT/beta\"], [], []]"
+  },
+  {
+   "name": "archived",
+   "files": {
+    "archive/alpha/local/briefs/a.md": "x",
+    "archive/alpha/local/briefs/sub/b.md": "x",
+    "archive/alpha/local/briefs/.hidden/c.md": "x",
+    "archive/alpha/local/briefs/notes.txt": "x",
+    "archive/alpha/local/briefs/link.md": {
+     "symlink": "$ROOT/archive/alpha/local/briefs/a.md"
+    },
+    "archive/alpha/local/briefs/dirlink": {
+     "symlink": "$ROOT/archive/alpha/local/briefs/sub"
+    },
+    "archive/alpha/local/briefs/dangling.md": {
+     "symlink": "$ROOT/nowhere.md"
+    },
+    "archive/alpha/local/briefs/deep/x/y.md": "x",
+    "archive/alpha/local/briefs/dir.md/z.md": "x",
+    "archive/alpha/docs/not-briefs.md": "x",
+    "archive/beta/local/briefs/z.md": "x"
+   },
+   "call": {
+    "kind": "archived",
+    "archive": "$ROOT/archive",
+    "projects": [
+     [
+      "alpha",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ],
+     [
+      "gamma",
+      "$ROOT/g"
+     ]
+    ]
+   },
+   "expect": "[[\"alpha\", [\"local\", \"briefs\", \"a.md\"], \"$ROOT/archive/alpha/local/briefs/a.md\"], [\"alpha\", [\"local\", \"briefs\", \"deep\", \"x\", \"y.md\"], \"$ROOT/archive/alpha/local/briefs/deep/x/y.md\"], [\"alpha\", [\"local\", \"briefs\", \"dir.md\", \"z.md\"], \"$ROOT/archive/alpha/local/briefs/dir.md/z.md\"], [\"alpha\", [\"local\", \"briefs\", \"sub\", \"b.md\"], \"$ROOT/archive/alpha/local/briefs/sub/b.md\"], [\"beta\", [\"local\", \"briefs\", \"z.md\"], \"$ROOT/archive/beta/local/briefs/z.md\"]]"
+  }
+ ]
+}

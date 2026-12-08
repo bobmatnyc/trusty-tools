@@ -28,6 +28,7 @@
 
 use super::{ChatEvent, ChatProvider, ChatUsage, SamplingParams, ToolDef};
 use crate::ChatMessage;
+use crate::bedrock_attempt::{ATTEMPT_TIMEOUT, is_attempt_timeout, stream_attempt_override};
 use crate::claude_temperature::accepts_temperature;
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
@@ -38,6 +39,7 @@ use aws_sdk_bedrockruntime::types::{
     ContentBlock, ContentBlockDelta, ConversationRole, InferenceConfiguration, Message,
     SystemContentBlock,
 };
+use std::time::Duration;
 use tokio::sync::mpsc::Sender;
 
 /// Default Bedrock model id when `TRUSTY_LLM_MODEL=bedrock/` is used without
@@ -146,6 +148,8 @@ pub struct BedrockProvider {
     /// the OpenRouter streaming path. Default (all-absent) reproduces this
     /// provider's pre-existing hardcoded `max_tokens(4096)` behaviour.
     sampling: SamplingParams,
+    /// #12677: per-attempt bound for `ConverseStream`; [`ATTEMPT_TIMEOUT`] outside tests.
+    stream_attempt_timeout: Duration,
 }
 
 impl BedrockProvider {
@@ -177,6 +181,7 @@ impl BedrockProvider {
             model: model.into(),
             region: region_str,
             sampling: SamplingParams::default(),
+            stream_attempt_timeout: ATTEMPT_TIMEOUT,
         })
     }
 
@@ -197,6 +202,7 @@ impl BedrockProvider {
             model: model.into(),
             region: region.into(),
             sampling: SamplingParams::default(),
+            stream_attempt_timeout: ATTEMPT_TIMEOUT,
         }
     }
 
@@ -312,14 +318,30 @@ impl ChatProvider for BedrockProvider {
             req = req.set_system(Some(system_blocks));
         }
 
-        let output = req.send().await.with_context(|| {
-            format!(
-                "AWS Bedrock ConverseStream request failed (model={}, region={}). \
+        // #12677: bound each stream attempt inside the SigV4 window, as `inference::bedrock` does.
+        let attempt_bound = stream_attempt_override(
+            self.client.config().timeout_config(),
+            self.stream_attempt_timeout,
+        );
+        let output = match req.customize().config_override(attempt_bound).send().await {
+            Ok(output) => output,
+            // #12677: a timed-out attempt is a timeout, not a credential problem.
+            Err(err) if is_attempt_timeout(&err) => {
+                return Err(anyhow::Error::new(err).context(format!(
+                    "AWS Bedrock ConverseStream timed out: no response within {:?} per attempt, \
+                     after the SDK's re-signed retries (model={}, region={})",
+                    self.stream_attempt_timeout, self.model, self.region
+                )));
+            }
+            Err(err) => {
+                return Err(anyhow::Error::new(err).context(format!(
+                    "AWS Bedrock ConverseStream request failed (model={}, region={}). \
                      Ensure AWS credentials are configured for Bedrock \
                      (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_PROFILE / IAM role).",
-                self.model, self.region
-            )
-        })?;
+                    self.model, self.region
+                )));
+            }
+        };
 
         let mut stream = output.stream;
         loop {
@@ -456,6 +478,11 @@ async fn handle_stream_event(
         }
     }
 }
+
+// #12677: the stalled-endpoint attempt-timeout tests.
+#[cfg(test)]
+#[path = "bedrock_attempt_timeout_tests.rs"]
+mod attempt_timeout_tests;
 
 #[cfg(test)]
 mod tests {

@@ -16,7 +16,7 @@
 //! template added later is covered automatically.
 //! Test: this module IS the test surface.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::agents::AgentConfig;
 
@@ -55,25 +55,32 @@ fn templates_dir() -> PathBuf {
 /// Why: reading the tree rather than naming files keeps the sweep tests honest
 /// as the roster changes.
 /// What: flat `<name>.toml` plus one level of directory packages
-/// (`<name>/agent.toml`), skipping `.bak` archives.
+/// (`<name>/agent.toml`), skipping `.bak` archives — the two forms the
+/// production roster reads (`AgentRegistry::load`, `discover_instances`).
 fn bundled_templates() -> Vec<(String, String)> {
-    fn collect(dir: &Path, prefix: &str, out: &mut Vec<(String, String)>) {
-        let entries = std::fs::read_dir(dir).expect("read the bundled agents dir");
-        for entry in entries {
-            let entry = entry.expect("dir entry");
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().to_string();
-            if path.is_dir() {
-                collect(&path, &format!("{prefix}{name}/"), out);
-            } else if name.ends_with(".toml") && !name.contains(".bak") {
-                let body = std::fs::read_to_string(&path).expect("read template");
-                out.push((format!("{prefix}{name}"), body));
-            }
-        }
-    }
-
+    let dir = templates_dir();
+    let entries = std::fs::read_dir(dir).expect("read the bundled agents dir");
     let mut out = Vec::new();
-    collect(&templates_dir(), "", &mut out);
+    for entry in entries {
+        let entry = entry.expect("dir entry");
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        // #12981: a package's only template is `agent.toml`; other TOML under
+        // it (`izzie/skills/metro-north/skill.toml`) is a skill manifest.
+        let (rel, file) = if path.is_dir() {
+            let file = path.join("agent.toml");
+            (format!("{name}/agent.toml"), file)
+        } else if name.ends_with(".toml") && !name.contains(".bak") {
+            (name, path)
+        } else {
+            continue;
+        };
+        if !file.is_file() {
+            continue;
+        }
+        let body = std::fs::read_to_string(&file).expect("read template");
+        out.push((rel, body));
+    }
     out.sort();
     assert!(
         out.len() >= CITED_UNPINNED_TEMPLATES.len(),

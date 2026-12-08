@@ -72,6 +72,37 @@ pub fn user_tier_config_dir(
     }
 }
 
+/// The user tier's config dir for a CLI launch under `home` (#10025).
+///
+/// Why: a CLI launch names its home, and production names the process home.
+/// `CLAUDE_CONFIG_DIR` belongs to that home only, so a sandbox or test home
+/// must never read it, the case [`user_tier_config_dir`] guards for the daemon.
+/// What: [`user_tier_config_dir`], with `home` pinned when it is not
+/// `dirs::home_dir()`; the process home (or none) reads `CLAUDE_CONFIG_DIR`.
+/// Test: `a_cli_home_reads_the_config_dir_only_as_the_process_home_10025`.
+pub(super) fn config_dir_for_home(home: Option<&Path>) -> Option<PathBuf> {
+    let process_home = dirs::home_dir();
+    let ambient = crate::core::session_record::claude_config_dir_override();
+    config_dir_for_home_in(home, process_home.as_deref(), ambient)
+}
+
+/// [`config_dir_for_home`] with the process home and `CLAUDE_CONFIG_DIR` passed in.
+///
+/// Why (#10025): `tm session start` resolves a sandbox home in the binary, and
+/// a test must name the "real" config dir without a process-global env write.
+/// What: `None` when `home` is `Some` and not `process_home`; otherwise `ambient`.
+/// Test: `a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025`.
+pub fn config_dir_for_home_in(
+    home: Option<&Path>,
+    process_home: Option<&Path>,
+    ambient: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match home {
+        Some(home) if process_home != Some(home) => None,
+        _ => ambient,
+    }
+}
+
 /// [`resolve`], declined unless the location is absolute.
 ///
 /// Why (#5544): a relative or absent base would send a user-global write beside
@@ -98,6 +129,18 @@ pub(super) fn resolve_for_write(
             None
         }
     }
+}
+
+/// The user-tier `settings.json` for `home` and `config_dir`, through
+/// [`resolve_for_write`] (#12077).
+///
+/// Why: the one-time `statusLine` strip must target the file the retired
+/// statusLine writer did, which resolved it exactly this way (#9846, #9999).
+/// What: `<config_dir>/settings.json` when `config_dir` is named, else
+/// `<home>/.claude/settings.json`; `None` when the location is unusable.
+/// Test: `a_relocated_user_tier_statusline_is_removed_once_12077`.
+pub fn user_settings_for_write(home: Option<&Path>, config_dir: Option<&Path>) -> Option<PathBuf> {
+    resolve_for_write(home, config_dir).map(|tier| tier.settings_json())
 }
 
 #[cfg(test)]
@@ -127,6 +170,8 @@ mod tests {
     /// #9999: a pinned home takes only the pinned config dir, never the
     /// ambient `CLAUDE_CONFIG_DIR` this test process may carry.
     #[test]
+    // #12312: reads CLAUDE_CONFIG_DIR, serialize with its writers
+    #[serial_test::serial]
     fn a_pinned_home_never_reads_the_ambient_config_dir() {
         let home = Path::new("/h");
         let cfg = Path::new("/cfg");
@@ -139,5 +184,17 @@ mod tests {
             user_tier_config_dir(None, Some(cfg)),
             crate::core::session_record::claude_config_dir_override()
         );
+    }
+
+    /// #10025: a sandbox or test home never reads the ambient
+    /// `CLAUDE_CONFIG_DIR`; the process home reads it, as the daemon does.
+    #[test]
+    #[serial_test::serial]
+    fn a_cli_home_reads_the_config_dir_only_as_the_process_home_10025() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        assert_eq!(config_dir_for_home(Some(temp.path())), None);
+        let ambient = crate::core::session_record::claude_config_dir_override();
+        assert_eq!(config_dir_for_home(dirs::home_dir().as_deref()), ambient);
+        assert_eq!(config_dir_for_home(None), ambient);
     }
 }

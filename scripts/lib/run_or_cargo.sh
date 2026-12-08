@@ -13,9 +13,12 @@
 #   (`cargo install`), running it directly takes no lock at all.
 #
 # What: run_or_cargo <bin-name> <crate> <cargo-bin-name> -- <args...>
-#   - <bin-name> is already on PATH: exec it directly with <args...>. Fastest
-#     path; takes no cargo lock. NOTE: this trusts whatever build put the
-#     binary on PATH — for a self-referential drift check (check_capabilities.sh
+#   - <bin-name> is already on PATH and the last word of its `--version`
+#     line equals crates/<crate>/Cargo.toml's version: exec it directly with
+#     <args...>. Fastest path; takes no cargo lock. A version mismatch, or a
+#     version either side cannot read, takes the cargo-run path below (#12219).
+#     NOTE: a matching version still trusts whatever build put the binary on
+#     PATH — for a self-referential drift check (check_capabilities.sh
 #     comparing committed output against the CURRENT source), an installed
 #     binary that predates this checkout's own changes can miss drift that a
 #     fresh build of the checkout itself would catch. Callers checking a
@@ -41,10 +44,10 @@
 #   command's own exit code, 1 with a named error line on timeout, or 2 when
 #   the install config dir cannot be resolved (nothing is built or created).
 #
-# Test: manual verification only (shell-only helper, no cargo target of its
-#   own); exercised indirectly by running check_sld.sh / check-version-parity.sh
-#   / check_capabilities.sh in a tree with sld-lint/publish-guard absent from
-#   PATH (their real state on a stock dev machine — see PR description).
+# Test: scripts/run_or_cargo_selftest.sh covers the PATH-versus-source choice
+#   (stale, matching and unreadable versions, #12219). The cargo-run fallback
+#   itself is exercised by running check_sld.sh / check-version-parity.sh /
+#   check_capabilities.sh with sld-lint/publish-guard absent from PATH.
 
 TRUSTY_RUN_OR_CARGO_TIMEOUT_SECS="${TRUSTY_RUN_OR_CARGO_TIMEOUT_SECS:-180}"
 # #11821: this file's directory, for install_paths.py.
@@ -82,6 +85,17 @@ _run_or_cargo_bash_timeout() {
   return "$rc"
 }
 
+# _run_or_cargo_source_version <crate> — prints the literal `[package]`
+# version from crates/<crate>/Cargo.toml, or nothing when the manifest is
+# missing or the version is not a literal (e.g. `version.workspace = true`).
+# #12219: run_or_cargo compares an installed binary against it.
+_run_or_cargo_source_version() {
+  local manifest="$_RUN_OR_CARGO_LIB/../../crates/$1/Cargo.toml"
+  [ -f "$manifest" ] || return 0
+  awk -F'"' '/^\[/ { pkg = ($0 == "[package]") }
+    pkg && /^version[[:space:]]*=[[:space:]]*"/ { print $2; exit }' "$manifest"
+}
+
 run_or_cargo() {
   local bin_name="$1" crate="$2" cargo_bin="$3"
   shift 3
@@ -89,8 +103,16 @@ run_or_cargo() {
 
   local installed
   if installed="$(command -v "$bin_name" 2>/dev/null)"; then
-    echo "run_or_cargo: using installed '${installed}' (PATH) — no cargo build lock taken" >&2
-    exec "$installed" "$@"
+    # #12219: exec the PATH binary only when its --version matches the crate's
+    # Cargo.toml version; a stale or unreadable one falls back to cargo run.
+    local have want
+    have="$("$installed" --version 2>/dev/null | awk 'NR == 1 { print $NF }')" || have=""
+    want="$(_run_or_cargo_source_version "$crate")"
+    if [ -n "$want" ] && [ "$have" = "$want" ]; then
+      echo "run_or_cargo: using installed '${installed}' ${have} (PATH) — no cargo build lock taken" >&2
+      exec "$installed" "$@"
+    fi
+    echo "run_or_cargo: installed '${installed}' is version '${have:-unknown}', source ${crate} is '${want:-unknown}'; using the source" >&2
   fi
 
   local target_dir="${TRUSTY_SCRIPTS_TARGET_DIR:-}"

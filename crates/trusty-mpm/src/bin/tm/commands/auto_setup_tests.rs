@@ -17,6 +17,7 @@ fn env_in(tmp: &Path, cargo: Option<PathBuf>) -> Env {
         cargo,
         config_dir: tmp.join("claude-config"),
         install_cwd,
+        tctl: None,
     }
 }
 
@@ -33,8 +34,8 @@ fn fake_cargo(tmp: &Path) -> PathBuf {
         log = log.display(),
         bin = bin.display()
     );
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // #12173: a write fd a sibling test's fork inherits made exec ETXTBSY.
+    trusty_common::exec_stub::write_executable(&path, script).unwrap();
     path
 }
 
@@ -94,8 +95,8 @@ fn cargo_install_failure_is_reported() {
 fn a_failed_cargo_install_of_a_published_server_is_missing() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("failing-cargo");
-    std::fs::write(&path, "#!/bin/sh\nexit 101\n").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // #12173: write via exec_stub so no write fd is open when cargo is exec'd.
+    trusty_common::exec_stub::write_executable(&path, "#!/bin/sh\nexit 101\n").unwrap();
     let env = env_in(tmp.path(), Some(path));
     let out = ensure(&env);
     let Install::Missing(why) = &out[0].install else {
@@ -270,8 +271,8 @@ fn a_hung_cargo_install_is_killed_at_the_deadline() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("hung-cargo");
     // `exec` so the sleep is the child itself: killing it leaves no orphan.
-    std::fs::write(&path, "#!/bin/sh\nexec sleep 20\n").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // #12173: write via exec_stub so no write fd is open when cargo is exec'd.
+    trusty_common::exec_stub::write_executable(&path, "#!/bin/sh\nexec sleep 20\n").unwrap();
     let mut env = env_in(tmp.path(), Some(path));
     env.install_timeout = Duration::from_secs(1);
     let start = Instant::now();
@@ -299,14 +300,15 @@ fn a_timeout_kills_the_whole_process_group() {
         "#!/bin/sh\nsleep 30 &\necho $! > '{}'\nwait\n",
         pidfile.display()
     );
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // #12173: write via exec_stub so no write fd is open when cargo is exec'd.
+    trusty_common::exec_stub::write_executable(&path, script).unwrap();
     let mut env = env_in(tmp.path(), Some(path));
-    env.install_timeout = Duration::from_secs(1);
+    // #12173: under load a 1 s deadline fired before the shell wrote the pid.
+    env.install_timeout = Duration::from_secs(5);
     let got = ensure_binary(&env, &SERVERS[0]);
     assert_eq!(
         got,
-        Install::Missing("cargo install timed out after 1 s".into())
+        Install::Missing("cargo install timed out after 5 s".into())
     );
     let pid: i32 = std::fs::read_to_string(&pidfile)
         .expect("fake cargo wrote the grandchild pid")
@@ -346,4 +348,236 @@ fn doctor_rows_leave_a_malformed_config_untouched() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(names.len(), 1, "no .corrupt sibling: {names:?}");
+}
+
+/// A fake `tctl` that logs its arguments and exits `code`; never the real one.
+fn fake_tctl(tmp: &Path, code: i32) -> PathBuf {
+    let path = tmp.join(format!("fake-tctl-{code}"));
+    let log = tmp.join("tctl.log");
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> '{}'\nexit {code}\n",
+        log.display()
+    );
+    // #12173: same ETXTBSY race as `fake_cargo`; this test execs both.
+    trusty_common::exec_stub::write_executable(&path, script).unwrap();
+    path
+}
+
+/// The outcome list `ensure` gives when this run's `cargo install` placed the
+/// browser.
+fn browser_installed() -> Vec<Outcome> {
+    vec![Outcome {
+        bin: "trusty-browser-mcp",
+        install: Install::Installed,
+        register: Register::Added,
+    }]
+}
+
+/// Why (#11587): `tm install` signs the browser binaries through `tctl sign`,
+/// and each binary's line follows tctl's exit code; only exit 0 is "signed",
+/// and exit 2 (tctl too old) and exit 3 (no identity) do not fail the run.
+/// What: with both binaries present, a fake tctl exiting 0, 3, 2 and 1 gives
+/// one line per binary each time; asserts the call is `sign trusty-browser
+/// --dir <cargo_bin>`, the wording and the `failed` flag per exit code.
+/// Test: This is the test.
+#[test]
+fn browser_signing_reports_each_binary_by_tctl_exit_code() {
+    for (code, want, failed) in [
+        (0, "signed with Developer ID", false),
+        (3, "NOT signed: no Developer ID Application identity", false),
+        (
+            2,
+            "NOT signed: this tctl has no `trusty-browser` sign target",
+            false,
+        ),
+        (1, "NOT signed: `tctl sign trusty-browser` failed", true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = env_in(tmp.path(), None);
+        for b in BROWSER_BINS {
+            std::fs::write(env.cargo_bin.join(b), "#!/bin/sh\n").unwrap();
+        }
+        env.tctl = Some(fake_tctl(tmp.path(), code));
+        let signing = sign_browser(&env, &browser_installed());
+        let lines = &signing.lines;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].starts_with("trusty-browser: "), "{lines:?}");
+        assert!(lines[1].starts_with("trusty-browser-mcp: "), "{lines:?}");
+        assert!(lines.iter().all(|l| l.contains(want)), "{code}: {lines:?}");
+        assert_eq!(signing.failed, failed, "exit {code}");
+        let log = std::fs::read_to_string(tmp.path().join("tctl.log")).unwrap();
+        assert_eq!(
+            log.trim(),
+            format!("sign trusty-browser --dir {}", env.cargo_bin.display())
+        );
+    }
+}
+
+/// Why (#11587): Fail-Open Check. No tctl is a NOT-signed warning line, not
+/// silence and not success, and not a failed run (a clean-config `tm install`
+/// exits 0); a browser that did not install signs nothing.
+/// What: no tctl gives a `NOT signed` line naming tctl and not `failed`; a
+/// `Missing` browser install, or no binary on disk, gives nothing and no tctl
+/// call.
+/// Test: This is the test.
+#[test]
+fn browser_signing_never_claims_signed_without_tctl_or_a_binary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), None);
+    std::fs::write(env.cargo_bin.join("trusty-browser-mcp"), "#!/bin/sh\n").unwrap();
+    let signing = sign_browser(&env, &browser_installed());
+    assert_eq!(signing.lines.len(), 1, "{signing:?}");
+    assert!(
+        signing.lines[0].contains("NOT signed: no `tctl` found"),
+        "{signing:?}"
+    );
+    assert!(!signing.failed, "{signing:?}");
+
+    env.tctl = Some(fake_tctl(tmp.path(), 0));
+    let missing = vec![Outcome {
+        bin: "trusty-browser-mcp",
+        install: Install::Missing("no `cargo` on PATH".into()),
+        register: Register::Skipped,
+    }];
+    assert_eq!(sign_browser(&env, &missing), BrowserSigning::default());
+    std::fs::remove_file(env.cargo_bin.join("trusty-browser-mcp")).unwrap();
+    assert_eq!(
+        sign_browser(&env, &browser_installed()),
+        BrowserSigning::default()
+    );
+    assert!(!tmp.path().join("tctl.log").exists(), "tctl must not run");
+}
+
+/// Why (#11587, code-critic on PR #12137): `tm install` re-signed the browser
+/// on every run, looking the identity up each time, though the binary had not
+/// changed.
+/// What: both browser binaries already in place (`ensure` reports `Present`);
+/// a full `run_with` with signing on succeeds, prints nothing for signing and
+/// never runs tctl.
+/// Test: This is the test.
+#[test]
+fn a_present_browser_is_not_signed_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), None);
+    place_bins(&env);
+    std::fs::write(env.cargo_bin.join("trusty-browser"), "#!/bin/sh\n").unwrap();
+    env.tctl = Some(fake_tctl(tmp.path(), 1));
+    let out = ensure(&env);
+    assert_eq!(out[0].install, Install::Present);
+    assert_eq!(sign_browser(&env, &out), BrowserSigning::default());
+    assert!(run_with(&env, true).is_ok());
+    assert!(!tmp.path().join("tctl.log").exists(), "tctl must not run");
+}
+
+/// Why (#11587, code-critic on PR #12137): `tm install` exited 0 when the
+/// browser it had just installed failed to sign.
+/// What: a fake cargo installs the browser and a fake tctl exits 1 (identity
+/// configured, sign failed): `run_with` is `Err`. The same run with no tctl,
+/// tctl exiting 2 (too old) or 3 (no identity), or signing off (not macOS)
+/// is `Ok`.
+/// Test: This is the test.
+#[test]
+fn a_failed_browser_sign_fails_the_run() {
+    let cases = [
+        (Some(1), true, true),
+        (None, true, false),
+        (Some(2), true, false),
+        (Some(3), true, false),
+        (Some(1), false, false),
+    ];
+    for (code, sign, fails) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+        env.tctl = code.map(|c| fake_tctl(tmp.path(), c));
+        let run = run_with(&env, sign);
+        assert_eq!(run.is_err(), fails, "exit {code:?}, sign {sign}: {run:?}");
+        if let Err(e) = run {
+            assert!(e.to_string().contains("not signed"), "{e}");
+        }
+    }
+}
+
+/// #12443: tctl's Architect setup reads the trusty-browser part of `tm install`
+/// and `tm fleet init` from this output, so the text is pinned here.
+/// What: the browser row prefix, its failed-build and failed-registration
+/// words, and the sign error `run_with` returns.
+/// Test: This is the test.
+#[test]
+fn tctl_matches_the_browser_failure_text() {
+    // #12443: tctl matches this text (`fleet_init_step.rs`, `BROWSER_ROW*`).
+    let rows = report_lines(&[Outcome {
+        bin: "trusty-browser-mcp",
+        install: Install::Missing("no `cargo` on PATH".into()),
+        register: Register::Skipped,
+    }]);
+    assert!(
+        rows[0].starts_with("trusty-browser-mcp: skipped: "),
+        "{rows:?}"
+    );
+    let rows = report_lines(&[Outcome {
+        bin: "trusty-browser-mcp",
+        install: Install::Present,
+        register: Register::Failed("denied".into()),
+    }]);
+    assert!(rows[0].starts_with("trusty-browser-mcp: "), "{rows:?}");
+    assert!(rows[0].contains("registration FAILED"), "{rows:?}");
+    let rows = report_lines(&browser_installed());
+    assert!(rows[0].starts_with("trusty-browser-mcp: "), "{rows:?}");
+    assert!(!rows[0].contains("skipped: "), "{rows:?}");
+    // #12443: tctl matches this text (`BROWSER_NOT_SIGNED`).
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+    env.tctl = Some(fake_tctl(tmp.path(), 1));
+    let err = run_with(&env, true).expect_err("a failed sign fails the run");
+    assert!(
+        err.to_string()
+            .contains("trusty-browser was installed but not signed"),
+        "{err}"
+    );
+}
+
+/// A real failed browser sign: fake cargo installs it, fake tctl exits 1.
+fn failed_sign_result(tmp: &Path) -> anyhow::Result<()> {
+    let mut env = env_in(tmp, Some(fake_cargo(tmp)));
+    env.tctl = Some(fake_tctl(tmp, 1));
+    run_with(&env, true)
+}
+
+/// Why (#12447): `tctl install` (#12443) reads the sign text as "only the
+/// browser is unsigned"; a hooks failure must never be hidden behind it.
+/// What: hooks wiring fails and the browser sign fails; the verdict is the
+/// hooks error and lacks `installed but not signed`.
+/// Test: This is the test.
+#[test]
+fn a_hooks_failure_is_reported_before_a_browser_sign_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let signing = failed_sign_result(tmp.path());
+    assert!(signing.is_err(), "the sign must fail for this test to bite");
+    let hooks = Err(anyhow::anyhow!("refusing to bake the ephemeral build path"));
+    let err = crate::commands::install::finish_install(hooks, signing)
+        .expect_err("a hooks failure must fail the install");
+    let text = format!("{err:#}");
+    assert!(text.contains("refusing to bake"), "{text}");
+    assert!(text.contains("hooks were not wired"), "{text}");
+    assert!(!text.contains("installed but not signed"), "{text}");
+}
+
+/// Why (#12447): the same guarantee for `tm fleet init`.
+/// What: a FAILED init step and a failed browser sign: the verdict is the
+/// init failure and lacks `installed but not signed`.
+/// Test: This is the test.
+#[test]
+fn a_failed_init_step_is_reported_before_a_browser_sign_failure() {
+    use crate::commands::fleet::{InitReport, Step, init_verdict};
+    let tmp = tempfile::tempdir().unwrap();
+    let signing = failed_sign_result(tmp.path());
+    assert!(signing.is_err(), "the sign must fail for this test to bite");
+    let report = InitReport {
+        steps: vec![Step::Failed("seed the Architect directory".to_owned())],
+        ..InitReport::default()
+    };
+    let err = init_verdict(&report, signing).expect_err("a failed step must fail init");
+    let text = format!("{err:#}");
+    assert!(text.contains("tm fleet init failed"), "{text}");
+    assert!(!text.contains("installed but not signed"), "{text}");
 }

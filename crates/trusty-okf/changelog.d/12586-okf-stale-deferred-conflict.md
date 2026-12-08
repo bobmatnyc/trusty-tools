@@ -1,0 +1,2 @@
+Fixed
+- A bundle handle opened while another writer's operation was in flight no longer refuses its own later writes (`put`, `verify`, `move_concept` and the other per-call writers) with `RecoveryPending` once that operation completed (#12586). After taking the bundle lock, the handle drops each pending mark whose operation the journal shows complete; an operation that is still incomplete keeps refusing writes to its paths.

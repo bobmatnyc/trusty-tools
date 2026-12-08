@@ -171,6 +171,9 @@ pub struct AppState {
     /// #11748: override for the ask-socket directory; `None` resolves it as
     /// `ta` does. Test: `tests/assistants_ask.rs` sets it on every case.
     pub(crate) assistants_data_dir: Option<Arc<PathBuf>>,
+    /// #12865: override for the `ta` binary the plan routes run; `None`
+    /// resolves it beside the console, then on `PATH`.
+    pub(crate) assistants_ta_bin: Option<Arc<PathBuf>>,
     /// #11748: the bounds every ask runs under.
     pub(crate) assistants_ask_limits: crate::assistants_uds::ask::AskLimits,
     /// #11748 review: one permit per in-flight ask.
@@ -301,6 +304,7 @@ impl AppState {
             analyze_socket: None,
             assistants_root: None,
             assistants_data_dir: None,
+            assistants_ta_bin: None,
             assistants_ask_limits: crate::assistants_uds::ask::AskLimits::default(),
             assistants_ask_permits: Arc::new(tokio::sync::Semaphore::new(
                 crate::assistants_uds::ask_route::MAX_CONCURRENT_ASKS,

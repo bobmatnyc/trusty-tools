@@ -1,0 +1,2 @@
+Fixed
+- The `gh` login probe behind the registry's `gh_user` check, the `gh auth status` and `gh api user` calls of per-project account enforcement, and the `gh auth token` fallback now kill their `gh` child when their bound expires. Each used to stop waiting on an abandoned thread and leave a hung `gh` running, one more per call. The child now runs in its own process group, which is killed and reaped at the bound; a timeout is still reported as a failure or an unknown answer, never as success, and every other result keeps its wording (#12964).

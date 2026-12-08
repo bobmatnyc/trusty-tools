@@ -1,0 +1,136 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a2e093f551036500d7933966097d25c001eccd39",
+  "scripts_tree": "fc0fade3ef3b9f709d8b0a21373fd9816cc2ae61",
+  "scripts": {
+   "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
+   "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06"
+  }
+ },
+ "view": "il",
+ "cases": [
+  {
+   "name": "main",
+   "files": {
+    "arch/.trusty-mpm/datg/state.json": "{\n \"v\": 7,\n \"code\": \"qa\",\n \"next\": {},\n \"session\": {\n  \"written_epoch\": 1764690000,\n  \"written_at\": \"2025-12-02T15:40Z\",\n  \"task\": \"qa-Tgm\",\n  \"next\": \"ship it\"\n },\n \"goals\": [\n  {\n   \"id\": \"qa-Ggz\",\n   \"rank\": 2,\n   \"title\": \"two\",\n   \"finish\": \"done when\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"qa-Ggy\",\n   \"title\": \"no rank\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"qa-Ggx\",\n   \"rank\": 1,\n   \"title\": \"caf\\u00e9 \\u2713\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"qa-Ggw\",\n   \"rank\": true,\n   \"title\": 5,\n   \"status\": null\n  },\n  \"not a goal\"\n ],\n \"items\": [\n  {\n   \"id\": \"qa-Dgz\",\n   \"kind\": \"D\",\n   \"status\": \"open\",\n   \"goal\": \"qa-Ggz\",\n   \"title\": \"pick one\",\n   \"opts\": [\n    {\n     \"l\": \"a\",\n     \"rec\": true\n    },\n    {\n     \"l\": \"b\",\n     \"rec\": 1\n    },\n    {\n     \"l\": \"\"\n    },\n    \"x\",\n    {\n     \"l\": \"LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL\"\n    }\n   ],\n   \"esc\": \"owner\"\n  },\n  {\n   \"id\": \"qa-Agy\",\n   \"kind\": \"A\",\n   \"status\": \"answered\",\n   \"title\": \"asked\",\n   \"answer\": \"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\",\n   \"esc\": 0,\n   \"detail\": \"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"\n  },\n  {\n   \"id\": \"qa-Agx\",\n   \"status\": \"done\"\n  },\n  7\n ],\n \"tasks\": [\n  {\n   \"id\": \"qa-Tgk\",\n   \"goal\": \"qa-Ggz\",\n   \"title\": \"first open\",\n   \"status\": \"open\",\n   \"to\": \"pm\"\n  },\n  {\n   \"id\": \"qa-Tgm\",\n   \"title\": \"named one\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"qa-Tgn\",\n   \"title\": \"running, see-{AR}-Tzz now\",\n   \"status\": \"running\"\n  },\n  {\n   \"id\": \"qa-Tgp\",\n   \"status\": \"done\"\n  },\n  null\n ]\n}",
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-arch\",\n   \"project\": \"$ROOT/arch\"\n  },\n  {\n   \"name\": \"tm-beta\",\n   \"project\": \"$ROOT/beta\",\n   \"code\": \"qb\"\n  },\n  {\n   \"name\": \"tm-gamma\",\n   \"project\": \"$ROOT/gamma\",\n   \"code\": 5\n  },\n  {\n   \"name\": \"\",\n   \"project\": \"$ROOT/x\"\n  },\n  \"junk\",\n  {\n   \"name\": \"tm-nop\"\n  }\n ]\n}",
+    "beta/.trusty-mpm/datg/state.json": "{\n \"v\": true,\n \"code\": \"\",\n \"next\": {},\n \"session\": {\n  \"written_at\": \"2025-11-29T08:00Z\"\n },\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"qb-Tgk\",\n   \"title\": \"run a\",\n   \"status\": \"running\"\n  },\n  {\n   \"id\": \"qb-Tgm\",\n   \"title\": \"run b\",\n   \"status\": \"running\"\n  }\n ]\n}",
+    "beta/.trusty-mpm/datg/pm-two/state.json": "{\n \"v\": 2,\n \"code\": \"qc\",\n \"next\": {},\n \"session\": \"not a dict\",\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"qc-Tgk\",\n   \"title\": \"only open\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"\",\n   \"title\": \"no id\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "beta/.trusty-mpm/datg/.hidden/state.json": "{\n \"v\": 2,\n \"code\": \"qc\",\n \"next\": {},\n \"session\": \"not a dict\",\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"qc-Tgk\",\n   \"title\": \"only open\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"\",\n   \"title\": \"no id\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "beta/.trusty-mpm/datg/empty/notes.txt": "x",
+    "delta/.trusty-mpm/datg/state.json": "{not json",
+    "zeta/.trusty-mpm/datg/state.json": "{\n \"v\": 2,\n \"code\": \"qc\",\n \"next\": {},\n \"session\": \"not a dict\",\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"qc-Tgk\",\n   \"title\": \"only open\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"\",\n   \"title\": \"no id\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "eps": {
+     "symlink": "$ROOT/zeta"
+    }
+   },
+   "call": {
+    "projects": {
+     "delta": "$ROOT/delta",
+     "beta": "$ROOT/beta",
+     "eps": "$ROOT/eps",
+     "zeta": "$ROOT/zeta"
+    },
+    "schedule": "$ROOT/sched.json",
+    "architect_il": "$ROOT/arch"
+   },
+   "expect": "{\"generated_at\": \"2025-12-02T18:26:40Z\", \"totals\": {\"sessions\": 6, \"errors\": 2, \"items_open\": 1, \"items_answered\": 1, \"tasks_open\": 6, \"tasks_running\": 3}, \"sessions\": [{\"session\": \"tm-arch\", \"code\": \"qa\", \"architect\": true, \"project\": \"$ROOT/arch\", \"state_path\": \"$ROOT/arch/.trusty-mpm/datg/state.json\", \"error\": null, \"v\": 7, \"written_at\": \"2025-12-02T15:40Z\", \"written_epoch\": 1764690000, \"age_s\": 10000, \"stale\": false, \"task\": \"qa-Tgm\", \"next\": \"ship it\", \"goals\": [{\"id\": \"qa-Ggw\", \"rank\": true, \"title\": \"5\", \"finish\": \"\", \"status\": \"\", \"session\": \"tm-arch\"}, {\"id\": \"qa-Ggx\", \"rank\": 1, \"title\": \"caf\\u00e9 \\u2713\", \"finish\": \"\", \"status\": \"open\", \"session\": \"tm-arch\"}, {\"id\": \"qa-Ggz\", \"rank\": 2, \"title\": \"two\", \"finish\": \"done when\", \"status\": \"open\", \"session\": \"tm-arch\"}, {\"id\": \"qa-Ggy\", \"rank\": null, \"title\": \"no rank\", \"finish\": \"\", \"status\": \"open\", \"session\": \"tm-arch\"}], \"items\": [{\"id\": \"qa-Dgz\", \"kind\": \"D\", \"status\": \"open\", \"goal\": \"qa-Ggz\", \"title\": \"pick one\", \"answer\": \"\", \"esc\": \"owner\", \"session\": \"tm-arch\", \"options\": [{\"label\": \"a\", \"desc\": \"\", \"recommended\": true}, {\"label\": \"b\", \"desc\": \"\", \"recommended\": false}, {\"label\": \"LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL\", \"desc\": \"\", \"recommended\": false}], \"detail\": \"\"}, {\"id\": \"qa-Agy\", \"kind\": \"A\", \"status\": \"answered\", \"goal\": \"\", \"title\": \"asked\", \"answer\": \"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\", \"esc\": null, \"session\": \"tm-arch\", \"options\": [], \"detail\": \"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"}], \"tasks\": [{\"id\": \"qa-Tgk\", \"goal\": \"qa-Ggz\", \"title\": \"first open\", \"status\": \"open\", \"to\": \"pm\", \"session\": \"tm-arch\"}, {\"id\": \"qa-Tgm\", \"goal\": \"\", \"title\": \"named one\", \"status\": \"open\", \"to\": \"\", \"session\": \"tm-arch\"}, {\"id\": \"qa-Tgn\", \"goal\": \"\", \"title\": \"running, see-{AR}-Tzz now\", \"status\": \"running\", \"to\": \"\", \"session\": \"tm-arch\"}], \"counts\": {\"goals\": 4, \"items_open\": 1, \"items_answered\": 1, \"tasks_open\": 2, \"tasks_running\": 1}}, {\"session\": \"delta\", \"code\": \"\", \"architect\": false, \"project\": \"$ROOT/delta\", \"state_path\": \"$ROOT/delta/.trusty-mpm/datg/state.json\", \"error\": \"state.json unreadable: JSONDecodeError\", \"v\": null, \"written_at\": \"\", \"written_epoch\": null, \"age_s\": null, \"stale\": false, \"task\": \"\", \"next\": \"\", \"goals\": [], \"items\": [], \"tasks\": [], \"counts\": {\"goals\": 0, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 0, \"tasks_running\": 0}}, {\"session\": \"eps\", \"code\": \"qc\", \"architect\": false, \"project\": \"$ROOT/eps\", \"state_path\": \"$ROOT/eps/.trusty-mpm/datg/state.json\", \"error\": null, \"v\": 2, \"written_at\": \"\", \"written_epoch\": null, \"age_s\": null, \"stale\": false, \"task\": \"\", \"next\": \"\", \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"qc-Tgk\", \"goal\": \"\", \"title\": \"only open\", \"status\": \"open\", \"to\": \"\", \"session\": \"eps\"}, {\"id\": \"\", \"goal\": \"\", \"title\": \"no id\", \"status\": \"open\", \"to\": \"\", \"session\": \"eps\"}], \"counts\": {\"goals\": 0, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 2, \"tasks_running\": 0}}, {\"session\": \"pm-two\", \"code\": \"qc\", \"architect\": false, \"project\": \"$ROOT/beta\", \"state_path\": \"$ROOT/beta/.trusty-mpm/datg/pm-two/state.json\", \"error\": null, \"v\": 2, \"written_at\": \"\", \"written_epoch\": null, \"age_s\": null, \"stale\": false, \"task\": \"\", \"next\": \"\", \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"qc-Tgk\", \"goal\": \"\", \"title\": \"only open\", \"status\": \"open\", \"to\": \"\", \"session\": \"pm-two\"}, {\"id\": \"\", \"goal\": \"\", \"title\": \"no id\", \"status\": \"open\", \"to\": \"\", \"session\": \"pm-two\"}], \"counts\": {\"goals\": 0, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 2, \"tasks_running\": 0}}, {\"session\": \"tm-beta\", \"code\": \"qb\", \"architect\": false, \"project\": \"$ROOT/beta\", \"state_path\": \"$ROOT/beta/.trusty-mpm/datg/state.json\", \"error\": null, \"v\": true, \"written_at\": \"2025-11-29T08:00Z\", \"written_epoch\": 1764403200, \"age_s\": 296800, \"stale\": true, \"task\": \"\", \"next\": \"\", \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"qb-Tgk\", \"goal\": \"\", \"title\": \"run a\", \"status\": \"running\", \"to\": \"\", \"session\": \"tm-beta\"}, {\"id\": \"qb-Tgm\", \"goal\": \"\", \"title\": \"run b\", \"status\": \"running\", \"to\": \"\", \"session\": \"tm-beta\"}], \"counts\": {\"goals\": 0, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 0, \"tasks_running\": 2}}, {\"session\": \"tm-gamma\", \"code\": \"\", \"architect\": false, \"project\": \"$ROOT/gamma\", \"state_path\": \"$ROOT/gamma/.trusty-mpm/datg/state.json\", \"error\": \"state.json missing\", \"v\": null, \"written_at\": \"\", \"written_epoch\": null, \"age_s\": null, \"stale\": false, \"task\": \"\", \"next\": \"\", \"goals\": [], \"items\": [], \"tasks\": [], \"counts\": {\"goals\": 0, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 0, \"tasks_running\": 0}}]}"
+  },
+  {
+   "name": "fleet-cards",
+   "files": {
+    "arch/.trusty-mpm/datg/state.json": "{\n \"v\": 7,\n \"code\": \"qa\",\n \"next\": {},\n \"session\": {\n  \"written_epoch\": 1764690000,\n  \"written_at\": \"2025-12-02T15:40Z\",\n  \"task\": \"qa-Tgm\",\n  \"next\": \"ship it\"\n },\n \"goals\": [\n  {\n   \"id\": \"qa-Ggz\",\n   \"rank\": 2,\n   \"title\": \"two\",\n   \"finish\": \"done when\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"qa-Ggy\",\n   \"title\": \"no rank\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"qa-Ggx\",\n   \"rank\": 1,\n   \"title\": \"caf\\u00e9 \\u2713\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"qa-Ggw\",\n   \"rank\": true,\n   \"title\": 5,\n   \"status\": null\n  },\n  \"not a goal\"\n ],\n \"items\": [\n  {\n   \"id\": \"qa-Dgz\",\n   \"kind\": \"D\",\n   \"status\": \"open\",\n   \"goal\": \"qa-Ggz\",\n   \"title\": \"pick one\",\n   \"opts\": [\n    {\n     \"l\": \"a\",\n     \"rec\": true\n    },\n    {\n     \"l\": \"b\",\n     \"rec\": 1\n    },\n    {\n     \"l\": \"\"\n    },\n    \"x\",\n    {\n     \"l\": \"LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL\"\n    }\n   ],\n   \"esc\": \"owner\"\n  },\n  {\n   \"id\": \"qa-Agy\",\n   \"kind\": \"A\",\n   \"status\": \"answered\",\n   \"title\": \"asked\",\n   \"answer\": \"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\",\n   \"esc\": 0,\n   \"detail\": \"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"\n  },\n  {\n   \"id\": \"qa-Agx\",\n   \"status\": \"done\"\n  },\n  7\n ],\n \"tasks\": [\n  {\n   \"id\": \"qa-Tgk\",\n   \"goal\": \"qa-Ggz\",\n   \"title\": \"first open\",\n   \"status\": \"open\",\n   \"to\": \"pm\"\n  },\n  {\n   \"id\": \"qa-Tgm\",\n   \"title\": \"named one\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"qa-Tgn\",\n   \"title\": \"running, see-{AR}-Tzz now\",\n   \"status\": \"running\"\n  },\n  {\n   \"id\": \"qa-Tgp\",\n   \"status\": \"done\"\n  },\n  null\n ]\n}",
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-arch\",\n   \"project\": \"$ROOT/arch\"\n  },\n  {\n   \"name\": \"tm-beta\",\n   \"project\": \"$ROOT/beta\",\n   \"code\": \"qb\"\n  },\n  {\n   \"name\": \"tm-gamma\",\n   \"project\": \"$ROOT/gamma\",\n   \"code\": 5\n  },\n  {\n   \"name\": \"\",\n   \"project\": \"$ROOT/x\"\n  },\n  \"junk\",\n  {\n   \"name\": \"tm-nop\"\n  }\n ]\n}",
+    "beta/.trusty-mpm/datg/state.json": "{\n \"v\": true,\n \"code\": \"\",\n \"next\": {},\n \"session\": {\n  \"written_at\": \"2025-11-29T08:00Z\"\n },\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"qb-Tgk\",\n   \"title\": \"run a\",\n   \"status\": \"running\"\n  },\n  {\n   \"id\": \"qb-Tgm\",\n   \"title\": \"run b\",\n   \"status\": \"running\"\n  }\n ]\n}",
+    "beta/.trusty-mpm/datg/pm-two/state.json": "{\n \"v\": 2,\n \"code\": \"qc\",\n \"next\": {},\n \"session\": \"not a dict\",\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"qc-Tgk\",\n   \"title\": \"only open\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"\",\n   \"title\": \"no id\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "beta/.trusty-mpm/datg/.hidden/state.json": "{\n \"v\": 2,\n \"code\": \"qc\",\n \"next\": {},\n \"session\": \"not a dict\",\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"qc-Tgk\",\n   \"title\": \"only open\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"\",\n   \"title\": \"no id\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "beta/.trusty-mpm/datg/empty/notes.txt": "x",
+    "delta/.trusty-mpm/datg/state.json": "{not json",
+    "zeta/.trusty-mpm/datg/state.json": "{\n \"v\": 2,\n \"code\": \"qc\",\n \"next\": {},\n \"session\": \"not a dict\",\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"qc-Tgk\",\n   \"title\": \"only open\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"\",\n   \"title\": \"no id\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "eps": {
+     "symlink": "$ROOT/zeta"
+    }
+   },
+   "call": {
+    "projects": {
+     "delta": "$ROOT/delta",
+     "beta": "$ROOT/beta",
+     "eps": "$ROOT/eps",
+     "zeta": "$ROOT/zeta"
+    },
+    "schedule": "$ROOT/sched.json",
+    "architect_il": "$ROOT/arch",
+    "names": {
+     "tm-arch": {},
+     "pm-two": {},
+     "tm-pm-two-03": {},
+     "tm-delta": {},
+     "tm-zeta": {},
+     "unknown": {},
+     "tm-beta": {
+      "alive": true
+     }
+    }
+   },
+   "expect": "{\"tm-arch\": {\"code\": \"qa\", \"task\": {\"id\": \"qa-Tgm\", \"title\": \"named one\", \"status\": \"open\", \"ar\": \"\"}, \"more\": 2}, \"pm-two\": {\"code\": \"qc\", \"task\": {\"id\": \"qc-Tgk\", \"title\": \"only open\", \"status\": \"open\", \"ar\": \"\"}, \"more\": 0}, \"tm-pm-two-03\": {\"code\": \"qc\", \"task\": {\"id\": \"qc-Tgk\", \"title\": \"only open\", \"status\": \"open\", \"ar\": \"\"}, \"more\": 0}, \"tm-beta\": {\"code\": \"qb\", \"task\": {\"id\": \"qb-Tgm\", \"title\": \"run b\", \"status\": \"running\", \"ar\": \"\"}, \"more\": 1}}"
+  },
+  {
+   "name": "failures",
+   "files": {
+    "arch/README": "x",
+    "big/.trusty-mpm/datg/state.json": {
+     "repeat": " ",
+     "count": 2097153
+    },
+    "shape/.trusty-mpm/datg/state.json": "{\n \"goals\": {},\n \"items\": [],\n \"tasks\": []\n}",
+    "bin/.trusty-mpm/datg/state.json": {
+     "hex": "7b22ff"
+    },
+    "dir/.trusty-mpm/datg/state.json/x": "x"
+   },
+   "call": {
+    "projects": {
+     "big": "$ROOT/big",
+     "shape": "$ROOT/shape",
+     "bin": "$ROOT/bin",
+     "dir": "$ROOT/dir"
+    },
+    "schedule": "$ROOT/missing.json",
+    "architect_il": "$ROOT/arch",
+    "architect_session_env": "tm-boss"
+   },
+   "expect": "{\"generated_at\": \"2025-12-02T18:26:40Z\", \"totals\": {\"sessions\": 5, \"errors\": 5, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 0, \"tasks_running\": 0}, \"sessions\": [{\"session\": \"tm-boss\", \"code\": \"\", \"architect\": true, \"project\": \"$ROOT/arch\", \"state_path\": \"$ROOT/arch/.trusty-mpm/datg/state.json\", \"error\": \"state.json missing\", \"v\": null, \"written_at\": \"\", \"written_epoch\": null, \"age_s\": null, \"stale\": false, \"task\": \"\", \"next\": \"\", \"goals\": [], \"items\": [], \"tasks\": [], \"counts\": {\"goals\": 0, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 0, \"tasks_running\": 0}}, {\"session\": \"big\", \"code\": \"\", \"architect\": false, \"project\": \"$ROOT/big\", \"state_path\": \"$ROOT/big/.trusty-mpm/datg/state.json\", \"error\": \"state.json too large\", \"v\": null, \"written_at\": \"\", \"written_epoch\": null, \"age_s\": null, \"stale\": false, \"task\": \"\", \"next\": \"\", \"goals\": [], \"items\": [], \"tasks\": [], \"counts\": {\"goals\": 0, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 0, \"tasks_running\": 0}}, {\"session\": \"bin\", \"code\": \"\", \"architect\": false, \"project\": \"$ROOT/bin\", \"state_path\": \"$ROOT/bin/.trusty-mpm/datg/state.json\", \"error\": \"state.json unreadable: UnicodeDecodeError\", \"v\": null, \"written_at\": \"\", \"written_epoch\": null, \"age_s\": null, \"stale\": false, \"task\": \"\", \"next\": \"\", \"goals\": [], \"items\": [], \"tasks\": [], \"counts\": {\"goals\": 0, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 0, \"tasks_running\": 0}}, {\"session\": \"dir\", \"code\": \"\", \"architect\": false, \"project\": \"$ROOT/dir\", \"state_path\": \"$ROOT/dir/.trusty-mpm/datg/state.json\", \"error\": \"state.json unreadable: IsADirectoryError\", \"v\": null, \"written_at\": \"\", \"written_epoch\": null, \"age_s\": null, \"stale\": false, \"task\": \"\", \"next\": \"\", \"goals\": [], \"items\": [], \"tasks\": [], \"counts\": {\"goals\": 0, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 0, \"tasks_running\": 0}}, {\"session\": \"shape\", \"code\": \"\", \"architect\": false, \"project\": \"$ROOT/shape\", \"state_path\": \"$ROOT/shape/.trusty-mpm/datg/state.json\", \"error\": \"state.json has a bad shape\", \"v\": null, \"written_at\": \"\", \"written_epoch\": null, \"age_s\": null, \"stale\": false, \"task\": \"\", \"next\": \"\", \"goals\": [], \"items\": [], \"tasks\": [], \"counts\": {\"goals\": 0, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 0, \"tasks_running\": 0}}]}"
+  },
+  {
+   "name": "empty-schedule",
+   "files": {
+    "sched.json": "{\n \"sessions\": []\n}"
+   },
+   "call": {
+    "projects": {},
+    "schedule": "$ROOT/sched.json",
+    "architect_il": null
+   },
+   "expect": "{\"generated_at\": \"2025-12-02T18:26:40Z\", \"totals\": {\"sessions\": 0, \"errors\": 0, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 0, \"tasks_running\": 0}, \"sessions\": []}"
+  },
+  {
+   "name": "corrupt-schedule",
+   "files": {
+    "sched.json": "[1,",
+    "p/.trusty-mpm/datg/state.json": "{\n \"v\": 2,\n \"code\": \"qc\",\n \"next\": {},\n \"session\": \"not a dict\",\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"qc-Tgk\",\n   \"title\": \"only open\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"\",\n   \"title\": \"no id\",\n   \"status\": \"open\"\n  }\n ]\n}"
+   },
+   "call": {
+    "projects": {
+     "p": "$ROOT/p"
+    },
+    "schedule": "$ROOT/sched.json",
+    "architect_il": ""
+   },
+   "expect": "{\"generated_at\": \"2025-12-02T18:26:40Z\", \"totals\": {\"sessions\": 1, \"errors\": 0, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 2, \"tasks_running\": 0}, \"sessions\": [{\"session\": \"p\", \"code\": \"qc\", \"architect\": false, \"project\": \"$ROOT/p\", \"state_path\": \"$ROOT/p/.trusty-mpm/datg/state.json\", \"error\": null, \"v\": 2, \"written_at\": \"\", \"written_epoch\": null, \"age_s\": null, \"stale\": false, \"task\": \"\", \"next\": \"\", \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"qc-Tgk\", \"goal\": \"\", \"title\": \"only open\", \"status\": \"open\", \"to\": \"\", \"session\": \"p\"}, {\"id\": \"\", \"goal\": \"\", \"title\": \"no id\", \"status\": \"open\", \"to\": \"\", \"session\": \"p\"}], \"counts\": {\"goals\": 0, \"items_open\": 0, \"items_answered\": 0, \"tasks_open\": 2, \"tasks_running\": 0}}]}"
+  }
+ ]
+}

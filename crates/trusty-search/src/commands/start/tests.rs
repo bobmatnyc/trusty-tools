@@ -2537,3 +2537,8 @@ fn lock_holder_is_stale_only_when_the_image_postdates_its_start() {
         LockHolder::HealthyPeer
     );
 }
+
+// #12582: the graceful python embedder re-arms after a fall back to ort. A
+// child of this module so it reuses the private fakes above.
+#[path = "tests_12582.rs"]
+mod tests_12582;

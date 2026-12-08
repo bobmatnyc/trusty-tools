@@ -61,7 +61,7 @@ describe('install commands are grounded in the repository', () => {
 		const body = source.match(/pub fn stable_set\(\) -> Vec<StableMember> \{([\s\S]*?)\n\}/);
 		expect(body, 'stable_set() not found in stable_set.rs').not.toBeNull();
 		const declared = [...body![1].matchAll(/StableMember::new\("([^"]+)"/g)].map((m) => m[1]);
-		expect(declared.length).toBe(9);
+		expect(declared.length).toBe(11);
 		expect(STABLE_SET).toEqual(declared);
 	});
 
@@ -136,6 +136,7 @@ describe('top navigation', () => {
 		expect(currentNavHref('/docs/roadmap')).toBe('/docs/roadmap');
 		expect(currentNavHref('/docs/roadmap/trusty-mpm')).toBe('/docs/roadmap');
 		expect(currentNavHref('/whats-new')).toBe('/whats-new');
+		expect(currentNavHref('/tutorials')).toBe('/tutorials');
 		// A prefix that is not a whole path segment owns nothing.
 		expect(currentNavHref('/docsearch')).toBeUndefined();
 		expect(currentNavHref('/tools/trusty-search')).toBeUndefined();

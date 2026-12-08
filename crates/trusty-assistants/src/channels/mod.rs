@@ -30,6 +30,8 @@
 //! `channel_dispatch_failure_is_counted_per_binding`,
 //! `gworkspace_adapter_addresses_sender_and_label_targets`.
 
+// #12453 M25: each assistant's own accounts table, in its channels file.
+pub mod accounts;
 // #7427: adapter model for two-way channel connectors (epic #7425 item b).
 pub(crate) mod credentials;
 mod gworkspace;
@@ -41,6 +43,8 @@ pub(crate) mod dispatch;
 // live `PUT /api/channels` deleted an unrelated comment block with the legacy
 // `[[listeners]]` table it sat above.
 pub(crate) mod document;
+// #12453 M24: mail event turns; S1 the direct-message classifier, S2 the turn text.
+pub(crate) mod mail_poll;
 pub mod migrate;
 pub mod model;
 mod registry;

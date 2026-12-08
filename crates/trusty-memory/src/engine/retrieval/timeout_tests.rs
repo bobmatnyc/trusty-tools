@@ -6,22 +6,23 @@
 //! we cannot be confident the wrappers are on the right await points.
 //! What: Two flavours of test:
 //!   1. `timeout_fires_on_embedder_init_with_tiny_limit` — sets
-//!      `TRUSTY_EMBEDDER_INIT_TIMEOUT_SECS=0` (instant expiry) and
-//!      calls `shared_embedder()`, which *would* cold-init a real ONNX
+//!      `TRUSTY_EMBEDDER_INIT_TIMEOUT_SECS=0` (instant expiry) and runs
+//!      `shared_embedder()`'s init — `init_in` bounded by
+//!      `embedder_init_timeout()` around a real `FastEmbedder::new()` — on a
+//!      test-owned empty cell. The init *would* cold-init a real ONNX
 //!      session (potentially blocking for minutes on CoreML). Instead it
 //!      must return an explicit timeout error within milliseconds.
 //!   2. `remember_succeeds_with_mock_embedder` — seeds the shared cell with
 //!      `MockEmbedder` (no ONNX download) and performs a full `remember`
 //!      round-trip, asserting success with normal timeouts.
 //!
-//! WARNING: test (1) mutates a process-wide `OnceCell`. Because the cell can
-//! only be set once, the two tests must not run concurrently and the timeout
-//! test must run with an UNINITIALIZED cell. Rust's test harness does not
-//! guarantee test isolation between `#[tokio::test]` tests in the same binary,
-//! so each test is annotated `#[ignore]` and driven individually:
+//! Test (1) never touches the process-wide `SHARED_EMBEDDER`, so the mock
+//! seeding done by other tests in the same binary cannot pre-fill its cell
+//! (#12358). It stays `#[ignore]` because the abandoned init starts a real
+//! `FastEmbedder` load:
 //!
 //!   cargo test -p trusty-memory \
-//!     retrieval::timeout_tests::timeout_fires_on_embedder_init_with_tiny_limit \
+//!     retrieval::timeout_tests::tests::timeout_fires_on_embedder_init_with_tiny_limit \
 //!     -- --include-ignored
 //!
 //! The `remember_succeeds_with_mock_embedder` test runs in the normal suite
@@ -31,30 +32,47 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::engine::embed::{Embedder, FastEmbedder};
     use crate::engine::palace::{Palace, PalaceId};
-    use crate::engine::retrieval::{PalaceHandle, shared_embedder};
+    use crate::engine::retrieval::PalaceHandle;
+    use crate::engine::retrieval::embedder::init_in;
+    use crate::engine::timeouts;
+    use anyhow::Context;
+    use std::sync::Arc;
     use tempfile::tempdir;
+    use tokio::sync::OnceCell;
 
-    /// Why: Verify that `shared_embedder()` returns an explicit error (not a
-    /// hang) when the init ceiling is set to 0 seconds. This is the primary
-    /// regression guard for issue #906 on the embedder-init path.
-    /// What: Sets `TRUSTY_EMBEDDER_INIT_TIMEOUT_SECS=0` so the timeout fires
-    /// immediately, then calls `shared_embedder()` and asserts the result is
-    /// an `Err` containing the timeout message.
-    /// Test: itself. Marked `#[ignore]` because it mutates the process-wide
-    /// `SHARED_EMBEDDER` cell — run with `--include-ignored` in isolation.
+    /// Why: Verify that `shared_embedder()`'s init returns an explicit error
+    /// (not a hang) when the init ceiling is set to 0 seconds. This is the
+    /// primary regression guard for issue #906 on the embedder-init path.
+    /// What: Sets `TRUSTY_EMBEDDER_INIT_TIMEOUT_SECS=0`, then runs the same
+    /// init `shared_embedder()` runs — `init_in`, `embedder_init_timeout()`,
+    /// `FastEmbedder::new()` — on a local empty cell, and asserts an `Err`
+    /// containing the timeout message.
+    /// Test: itself. Marked `#[ignore]` because the abandoned init starts a
+    /// real `FastEmbedder` load — run with `--include-ignored`.
     #[tokio::test]
-    #[ignore = "mutates process-wide OnceCell; run in isolation with --include-ignored"]
+    #[ignore = "starts a real FastEmbedder load; run with --include-ignored"]
     async fn timeout_fires_on_embedder_init_with_tiny_limit() {
         // #5937: the default-value readers in `timeouts.rs` hold this lock.
         // #9271: the lib target's one env lock, now trusty-memory's.
         let _env = crate::env_test_lock::env_test_lock().lock().await;
+        // #12358: a test-owned cell, not `SHARED_EMBEDDER` — earlier tests in
+        // the same binary seed the process-wide cell with the mock, which
+        // turned `shared_embedder()` into a cache hit that never timed out.
+        let cell: OnceCell<Arc<dyn Embedder + Send + Sync>> = OnceCell::const_new();
         // Force a 0-second timeout so the init times out before it can succeed.
         // SAFETY: serialised by `env_test_lock`, held above for the whole test.
         unsafe {
             std::env::set_var("TRUSTY_EMBEDDER_INIT_TIMEOUT_SECS", "0");
         }
-        let result = shared_embedder().await;
+        let result = init_in(&cell, timeouts::embedder_init_timeout(), || async {
+            let e = FastEmbedder::new()
+                .await
+                .context("init shared FastEmbedder")?;
+            Ok::<Arc<dyn Embedder + Send + Sync>, anyhow::Error>(Arc::new(e))
+        })
+        .await;
         unsafe {
             std::env::remove_var("TRUSTY_EMBEDDER_INIT_TIMEOUT_SECS");
         }
@@ -62,7 +80,7 @@ mod tests {
         // satisfy, so we match instead.
         let err = match result {
             Err(e) => e,
-            Ok(_) => panic!("shared_embedder() must return Err when init times out, got Ok"),
+            Ok(_) => panic!("the embedder init must return Err when it times out, got Ok"),
         };
         assert!(
             matches!(err, crate::engine::EngineError::Embed(_)),

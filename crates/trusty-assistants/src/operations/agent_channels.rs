@@ -235,7 +235,10 @@ pub(crate) async fn load_at_with(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => "[]".into(),
         Err(e) => return Err(internal(e)),
     };
-    let stored: Vec<Binding> = serde_json::from_str(&raw).map_err(internal)?;
+    // #12453 M25: the file is a bare array, or an object with an accounts table.
+    let stored = crate::channels::accounts::parse_file(&raw)
+        .map_err(internal)?
+        .bindings;
     let mut bindings = Vec::with_capacity(stored.len());
     for binding in stored {
         if binding.target.is_empty()
@@ -293,7 +296,10 @@ async fn stored_bindings(dirs: &[PathBuf], name: &str) -> Result<Vec<Binding>, E
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(internal(e)),
     };
-    serde_json::from_str(&raw).map_err(internal)
+    // #12453 M25: as `load_at_with`, either file shape.
+    crate::channels::accounts::parse_file(&raw)
+        .map(|file| file.bindings)
+        .map_err(internal)
 }
 
 /// The STORED overlay records that resolve against no declared global (#8187).
@@ -349,8 +355,16 @@ pub(crate) async fn read(name: &str) -> Result<Value, Error> {
         .map(|binding| binding.id)
         .collect();
     let listeners = agent_listeners::read(name).await?;
+    // #12453 M25: each bound account's sign-in state; never a credential.
+    let accounts = crate::channels::accounts::accounts_view(
+        crate::channels::accounts::parse_file(&raw)
+            .map_err(internal)?
+            .accounts
+            .as_deref(),
+        &crate::channels::accounts::HostProbe,
+    );
     Ok(
-        json!({"agent":name,"revision":revision(&raw),"bindings":bindings,"inert_overlays":inert,"providers":crate::channels::providers_json(),"listeners":listeners,"status":crate::channels::status::status_json(name)}),
+        json!({"agent":name,"revision":revision(&raw),"bindings":bindings,"accounts":accounts,"inert_overlays":inert,"providers":crate::channels::providers_json(),"listeners":listeners,"status":crate::channels::status::status_json(name)}),
     )
 }
 /// Replace one assistant's stored bindings, under compare-and-swap.
@@ -410,7 +424,12 @@ async fn write_at(dirs: &[PathBuf], name: &str, update: Update) -> Result<(usize
             to_write.push(overlay.clone());
         }
     }
-    let bytes = serde_json::to_vec_pretty(&to_write).map_err(internal)?;
+    // #12453 M25: the owner's accounts table is carried through a bindings save.
+    let accounts = crate::channels::accounts::parse_file(&raw)
+        .map_err(internal)?
+        .accounts;
+    let bytes =
+        crate::channels::accounts::render_file(&to_write, accounts.as_deref()).map_err(internal)?;
     agent_listeners::atomic_write(&path, &bytes)
         .await
         .map_err(internal)?;
@@ -857,6 +876,10 @@ mod round_trip_tests;
 #[cfg(test)]
 #[path = "agent_channels/inert_overlay_tests.rs"]
 mod inert_overlay_tests;
+
+#[cfg(test)]
+#[path = "agent_channels/accounts_carry_tests.rs"]
+mod accounts_carry_tests;
 
 #[cfg(test)]
 mod stale_send_tests {

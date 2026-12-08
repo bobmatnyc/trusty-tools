@@ -841,6 +841,11 @@ impl VectorStore for UsearchStore {
     }
 
     async fn search(&self, query: &[f32], top_k: usize) -> Result<Vec<VectorHit>> {
+        // #12271: vectors from another model or dimension rank noise; lexical
+        // and KG recall still run while a rebuild replaces them.
+        if self.identity_blocked() {
+            return Ok(Vec::new());
+        }
         let inner = self.inner.clone();
         let query = query.to_vec();
         // #9487: joined within the op budget; a tripped store spawns nothing.
@@ -947,6 +952,9 @@ fn migrate_legacy_usearch_if_present(
     let _ = MIGRATED_SUFFIX;
     Ok(())
 }
+
+// #12271: identity check, block and whole-palace replacement.
+mod identity;
 
 #[cfg(test)]
 mod tests;

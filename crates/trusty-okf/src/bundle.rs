@@ -176,12 +176,21 @@ impl Bundle {
     /// The lock for one write: `None` when this handle already holds it.
     ///
     /// #10746 S5 (§4.4): a lock is per open file, so a handle that holds it
-    /// never takes it twice. Test: `lock_prevents_lost_log_and_registry_updates`.
-    pub(crate) fn write_lock(&self) -> Result<Option<lock::BundleLock>, OkfError> {
-        match self.held {
-            Some(_) => Ok(None),
-            None => lock::BundleLock::acquire(&self.root).map(Some),
+    /// never takes it twice. Test: `lock_prevents_lost_log_and_registry_updates`,
+    /// `a_handle_opened_mid_op_writes_once_the_op_completes`.
+    pub(crate) fn write_lock(&mut self) -> Result<Option<lock::BundleLock>, OkfError> {
+        if self.held.is_some() {
+            return Ok(None);
         }
+        let lock = lock::BundleLock::acquire(&self.root)?;
+        // #12586: `open` without the lock marks a live writer's in-flight op
+        // as pending; under the lock, an op the journal shows complete no
+        // longer refuses this handle's writes.
+        if !self.conflicts.is_empty() {
+            let (_, done) = recover::read_ops(self)?;
+            self.conflicts.retain(|(op, _)| !done.contains(op));
+        }
+        Ok(Some(lock))
     }
 
     /// Recover under the lock, or report `recovery_deferred` when another

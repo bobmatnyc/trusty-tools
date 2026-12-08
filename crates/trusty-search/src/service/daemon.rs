@@ -8,7 +8,12 @@
 //!    data-local dir. If the lock is held, `run_daemon` returns
 //!    [`DaemonError::AlreadyRunning`] and `main` exits 1. The exact
 //!    invariant, and the only sanctioned unlink of the lockfile, live in
-//!    `daemon_lock.rs` (#8760).
+//!    `daemon_lock.rs` (#8760). The lock follows the data dir, not the
+//!    socket: a second daemon on a different socket but the same data dir is
+//!    refused. On the production data dir, a start on any socket but
+//!    `<data dir>/trusty-search.sock` is refused before it takes the lock
+//!    (#12840, `start_socket_gate`); the holder records its socket in
+//!    `daemon.socket`.
 //!
 //! 2. **One door.** The daemon serves its Unix socket only (#9214,
 //!    ADR-0032). It binds no TCP listener and publishes no HTTP address; it
@@ -646,6 +651,18 @@ pub async fn run_daemon(
     let rpc = socket::bind(&rpc_socket)
         .await
         .map_err(|e| DaemonError::Server(format!("{e:#}")))?;
+
+    // #12840: name the socket we serve, so a refused starter can report it.
+    if let Some(dir) = lock_path.parent() {
+        let pid = std::process::id();
+        if let Err(e) = crate::service::start_socket_gate::write_socket_record(dir, pid, &rpc.path)
+        {
+            tracing::warn!(
+                "could not record the served socket in {}: {e}",
+                dir.display()
+            );
+        }
+    }
 
     // #9214: no HTTP address exists to announce; withdraw an older build's.
     // A stale entry it cannot remove is warned, never fatal.

@@ -14,6 +14,7 @@ fn test_env(_: &Value, home: &Path) -> GuardEnv {
         cwd: home.to_path_buf(),
         r5_allow: Vec::new(),
         architect: false,
+        binding: Binding::unbound(),
     }
 }
 

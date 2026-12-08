@@ -762,6 +762,10 @@ pub struct ManagedSpawnRequest {
     /// non-forcing caller.
     #[serde(skip_serializing_if = "is_false")]
     pub force_new: bool,
+    /// #12077: this client's Claude Code sandbox opt-in (`TM_CLAUDE_SANDBOX=1`).
+    /// Omitted when `false`, so a default request is byte-identical to before.
+    #[serde(skip_serializing_if = "is_false")]
+    pub claude_sandbox: bool,
 }
 
 /// Whether a bool is `false` — the `skip_serializing_if` predicate that omits a
@@ -865,6 +869,8 @@ pub struct ManagedAdoptResponse {
 pub struct ManagedSendInputRequest {
     /// Text to inject into the session's tmux pane.
     pub text: String,
+    /// #12897: `relay` or `owner`; the daemon checks only a relay.
+    pub origin: crate::client::command::SendAs,
 }
 
 /// Response body for `POST /api/v1/sessions/managed/{id}/send`.
@@ -879,6 +885,9 @@ pub struct ManagedSendInputResponse {
     /// tmux session name the text was sent to.
     #[serde(default)]
     pub tmux_name: String,
+    /// #12897: set when a relay with no `Task: <id>` was sent in warn mode.
+    #[serde(default)]
+    pub warning: Option<String>,
 }
 
 /// Request body for `POST /api/v1/sessions/managed/{id}/answer`.

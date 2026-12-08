@@ -264,6 +264,197 @@ fn confirm_accepts_symlinked_root() {
 }
 
 // ---------------------------------------------------------------------------
+// Worktree sessions (#12771)
+// ---------------------------------------------------------------------------
+
+/// Hand-build the files `git worktree add` writes for a worktree at `wt`
+/// whose repository's common dir is `common` (`<main>/.git` for a real repo):
+/// the worktree's `.git` FILE pointing at `<common>/worktrees/<name>`, and that
+/// admin directory's `commondir` pointing back at `common`.
+fn link_worktree(common: &Path, wt: &Path) {
+    let name = wt.file_name().expect("worktree has a name");
+    let admin = common.join("worktrees").join(name);
+    fs::create_dir_all(&admin).expect("create admin dir");
+    fs::write(admin.join("commondir"), "../..\n").expect("write commondir");
+    fs::create_dir_all(wt).expect("create worktree dir");
+    fs::write(wt.join(".git"), format!("gitdir: {}\n", admin.display())).expect("write .git");
+}
+
+fn entry_at(id: &str, root: &Path) -> DaemonIndex {
+    DaemonIndex {
+        id: id.to_string(),
+        root_path: Some(root.to_path_buf()),
+    }
+}
+
+/// The verdict for a session whose working directory is `cwd`.
+fn verdict_for(cwd: &Path, entries: &[DaemonIndex]) -> Confirmation {
+    let c = derive_cwd_candidate(cwd).expect("a worktree directory yields a candidate");
+    confirm_candidate(&c, entries)
+}
+
+/// Why (#12771): the reported layout — tm's worktrees live under
+/// `<main>/.claude/worktrees/`. The worktree's `.git` file stops the root walk
+/// there, no index is rooted at it, and the session was left unpinned while its
+/// main checkout's index was in the same list. Against `origin/main` this is
+/// `NotServed`.
+#[test]
+fn worktree_nested_in_its_main_checkout_resolves_the_main_index() {
+    let base = scratch("12771-nested");
+    let main = base.join("proj");
+    git_init(&main);
+    let wt = main.join(".claude").join("worktrees").join("agent-x");
+    link_worktree(&main.join(".git"), &wt);
+
+    let verdict = verdict_for(&wt, &[entry_at("proj", &main)]);
+    let _ = fs::remove_dir_all(&base);
+    assert_eq!(
+        verdict,
+        Confirmation::ServedByAnotherId {
+            index_id: "proj".into()
+        },
+        "a nested worktree with no index of its own answers with its main checkout's"
+    );
+}
+
+/// Why (#12771): a sibling worktree (`git worktree add ../proj-wt`) is not
+/// below the main checkout, so no ancestor or prefix rule reaches it; only the
+/// `.git` pointer does. Against `origin/main` this is `NotServed`.
+#[test]
+fn worktree_beside_its_main_checkout_resolves_the_main_index() {
+    let base = scratch("12771-sibling");
+    let main = base.join("proj");
+    git_init(&main);
+    let wt = base.join("proj-wt");
+    link_worktree(&main.join(".git"), &wt);
+
+    let verdict = verdict_for(&wt, &[entry_at("proj", &main)]);
+    let _ = fs::remove_dir_all(&base);
+    assert_eq!(
+        verdict,
+        Confirmation::ServedByAnotherId {
+            index_id: "proj".into()
+        },
+        "a sibling worktree answers with its main checkout's index"
+    );
+}
+
+/// Why (#12771): a session usually starts deep inside the tree; the root walk
+/// must land on the worktree root before the redirect is applied.
+#[test]
+fn worktree_subdirectory_resolves_the_main_index() {
+    let base = scratch("12771-deep");
+    let main = base.join("proj");
+    git_init(&main);
+    let wt = main.join(".claude").join("worktrees").join("agent-y");
+    link_worktree(&main.join(".git"), &wt);
+    let deep = wt.join("crates").join("a").join("src");
+    fs::create_dir_all(&deep).expect("create deep dir");
+
+    let verdict = verdict_for(&deep, &[entry_at("proj", &main)]);
+    let _ = fs::remove_dir_all(&base);
+    assert_eq!(
+        verdict,
+        Confirmation::ServedByAnotherId {
+            index_id: "proj".into()
+        }
+    );
+}
+
+/// Why (#12771 decision 2, #6864): a worktree registered as its own index keeps
+/// it, under its derived id or under any other id rooted at it.
+#[test]
+fn worktree_with_its_own_index_keeps_it() {
+    let base = scratch("12771-own");
+    let main = base.join("proj");
+    git_init(&main);
+    let wt = base.join("proj-wt");
+    link_worktree(&main.join(".git"), &wt);
+
+    let by_id = verdict_for(&wt, &[entry_at("proj", &main), entry_at("proj-wt", &wt)]);
+    let by_root = verdict_for(&wt, &[entry_at("proj", &main), entry_at("wt-index", &wt)]);
+    let _ = fs::remove_dir_all(&base);
+    assert_eq!(by_id, Confirmation::Confirmed);
+    assert_eq!(
+        by_root,
+        Confirmation::ServedByAnotherId {
+            index_id: "wt-index".into()
+        },
+        "the index rooted at the worktree wins over the main checkout's"
+    );
+}
+
+/// Why (#12771): a submodule carries the same `.git` FILE but its admin dir has
+/// no `commondir`; it is its own project and must not take the outer index.
+#[test]
+fn submodule_shaped_dot_git_is_not_redirected() {
+    let base = scratch("12771-submodule");
+    let main = base.join("proj");
+    git_init(&main);
+    let admin = main.join(".git").join("modules").join("sub");
+    fs::create_dir_all(&admin).expect("create modules dir");
+    let sub = main.join("sub");
+    fs::create_dir_all(&sub).expect("create submodule dir");
+    fs::write(sub.join(".git"), format!("gitdir: {}\n", admin.display())).expect("write .git");
+
+    let verdict = verdict_for(&sub, &[entry_at("proj", &main)]);
+    let _ = fs::remove_dir_all(&base);
+    assert_eq!(verdict, Confirmation::NotServed);
+}
+
+/// Why (#12771 decision 6): a `gitdir:` naming a deleted main checkout cannot be
+/// followed, and the answer is exactly today's — no fallback to the index that
+/// was registered there.
+#[test]
+fn worktree_of_a_deleted_main_checkout_keeps_todays_answer() {
+    let base = scratch("12771-stale");
+    let main = base.join("proj");
+    git_init(&main);
+    let wt = base.join("proj-wt");
+    link_worktree(&main.join(".git"), &wt);
+    fs::remove_dir_all(&main).expect("delete the main checkout");
+
+    let verdict = verdict_for(&wt, &[entry_at("proj", &main)]);
+    let _ = fs::remove_dir_all(&base);
+    assert_eq!(verdict, Confirmation::NotServed);
+}
+
+/// Why (#12771 decision 7): a worktree whose main checkout has no index is
+/// unpinned, exactly as a session in the main checkout would be.
+#[test]
+fn worktree_of_an_unindexed_main_checkout_is_unpinned() {
+    let base = scratch("12771-unindexed");
+    let main = base.join("proj");
+    git_init(&main);
+    let wt = base.join("proj-wt");
+    link_worktree(&main.join(".git"), &wt);
+    let elsewhere = base.join("other");
+
+    let c = derive_cwd_candidate(&wt).expect("candidate");
+    let verdict = confirm_candidate(&c, &[entry_at("other", &elsewhere)]);
+    let _ = fs::remove_dir_all(&base);
+    assert_eq!(verdict, Confirmation::NotServed);
+    assert!(decide_auto_pin(&c, verdict).choice().is_none());
+}
+
+/// Why (#12771 decision 4): only a common dir named `.git` names a main
+/// checkout. tm's `.base` layout is not redirected, even with an index rooted
+/// at the common dir's parent.
+#[test]
+fn worktree_with_a_base_common_dir_is_not_redirected() {
+    let base = scratch("12771-dotbase");
+    let holder = base.join("proj");
+    let common = holder.join(".base");
+    fs::create_dir_all(&common).expect("create .base");
+    let wt = base.join("proj-wt");
+    link_worktree(&common, &wt);
+
+    let verdict = verdict_for(&wt, &[entry_at("proj", &holder)]);
+    let _ = fs::remove_dir_all(&base);
+    assert_eq!(verdict, Confirmation::NotServed);
+}
+
+// ---------------------------------------------------------------------------
 // Decision + reporting
 // ---------------------------------------------------------------------------
 

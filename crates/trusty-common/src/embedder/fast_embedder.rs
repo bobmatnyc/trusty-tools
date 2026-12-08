@@ -897,6 +897,11 @@ impl super::types::Embedder for FastEmbedder {
         self.provider
     }
 
+    // #12271: the model that actually loaded, after any fallback.
+    fn identity(&self) -> Option<super::EmbedderIdentity> {
+        Some(super::fastembed_identity(self.model_name, self.dim))
+    }
+
     // #9275: the truncation length `text_init_options` configures.
     fn input_window(&self) -> Option<usize> {
         Some(FASTEMBED_MAX_LENGTH)

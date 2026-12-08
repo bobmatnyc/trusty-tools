@@ -87,13 +87,34 @@ impl Default for SystemQuitter {
 impl Quitter for SystemQuitter {
     /// Run the script; see [`QuitOutcome`] for the two good endings.
     ///
-    /// What: exit 0 is `Accepted`; a non-zero exit is an error (bundle id
-    /// mismatch, no app at the pid, or the app declined). A run still going
-    /// at the deadline is killed; it is `Pending` when stderr carried
+    /// What: [`SystemQuitter::quit_when`] with a gate that is always open, so
+    /// the deadline is `timeout` of wall clock.
+    /// Test: `system_quitter_timeout_before_check_is_an_error`,
+    /// `fake_osascript_spawns_while_siblings_fork`.
+    fn quit(&self, pid: u32, bundle_id: &str) -> Result<QuitOutcome, String> {
+        self.quit_when(pid, bundle_id, || true)
+    }
+}
+
+impl SystemQuitter {
+    /// [`Quitter::quit`] with a gate on the deadline.
+    ///
+    /// Why: a test of the timeout rule must not depend on how fast the host
+    /// schedules a child process (#11990).
+    /// What: the deadline is reached once `timeout` has elapsed AND `gate()`
+    /// answers true; [`Quitter::quit`] passes an open gate. Exit 0 is
+    /// `Accepted`; a non-zero exit is an error (bundle id mismatch, no app at
+    /// the pid, or the app declined). A run still going at the deadline is
+    /// killed and reaped; it is `Pending` when stderr carried
     /// [`CHECKED_MARK`] (quit already sent) and an error otherwise.
     /// Test: `system_quitter_timeout_after_check_is_pending`,
     /// `system_quitter_timeout_before_check_is_an_error`.
-    fn quit(&self, pid: u32, bundle_id: &str) -> Result<QuitOutcome, String> {
+    pub fn quit_when(
+        &self,
+        pid: u32,
+        bundle_id: &str,
+        gate: impl Fn() -> bool,
+    ) -> Result<QuitOutcome, String> {
         let start = Instant::now();
         // Arguments go through argv, never into the script text.
         let mut child = Command::new(&self.program)
@@ -122,7 +143,8 @@ impl Quitter for SystemQuitter {
         let status = loop {
             match child.try_wait().map_err(|e| format!("osascript: {e}"))? {
                 Some(status) => break Some(status),
-                None if start.elapsed() >= self.timeout => {
+                // #11990: the gate lets a test hold the deadline until its child reaches a point.
+                None if start.elapsed() >= self.timeout && gate() => {
                     let _ = child.kill();
                     let _ = child.wait();
                     break None;

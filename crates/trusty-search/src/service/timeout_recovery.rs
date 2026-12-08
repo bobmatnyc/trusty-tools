@@ -178,6 +178,11 @@ pub async fn recover_timed_out_indexes(
             continue;
         }
 
+        // #12810: the warm-boot restore that timed out may still be running
+        // detached; a retry now would open the same corpus a second time.
+        if state.cold_store.is_restore_in_flight(&id) {
+            continue;
+        }
         let so_far = attempts.get(&id).map(|v| *v).unwrap_or(0);
         match classify_recovery(so_far, MAX_RECOVERY_ATTEMPTS) {
             RecoveryAction::GiveUp => {
@@ -265,6 +270,8 @@ pub fn spawn_timeout_recovery_ticker(state: Arc<SearchAppState>) {
             let Some(state) = weak.upgrade() else {
                 break;
             };
+            // #12365: also rescan probe-skipped roots.toml roots that now answer.
+            crate::service::skipped_root_recovery::recover_skipped_roots(&state).await;
             let tally = recover_timed_out_indexes(&state, &attempts).await;
             if tally != RecoveryTally::default() {
                 tracing::info!(

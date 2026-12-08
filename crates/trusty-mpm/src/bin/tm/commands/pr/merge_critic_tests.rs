@@ -54,6 +54,8 @@ impl CriticGh {
                 (VERDICT_READ.to_string(), read),
                 ("pr view".to_string(), ok(&view.to_string())),
                 ("pr merge".to_string(), ok("")),
+                // #12404: no other PR waits for the base.
+                ("pr list".to_string(), ok("[]")),
             ],
             seen: RefCell::new(Vec::new()),
         }
@@ -86,6 +88,7 @@ fn args() -> PrMergeArgs {
         no_cleanup: false,
         allow_failing: Vec::new(),
         allow_no_checks: false,
+        allow_single_merge: false,
         repo: Some("o/r".to_string()),
     }
 }

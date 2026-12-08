@@ -1,0 +1,2 @@
+Fixed
+- A `serve` session started in a linked git worktree with no index of its own now pins the index rooted at the worktree's main checkout, for a worktree nested under the checkout or beside it, from any directory inside it. A worktree with its own registered index keeps it. A submodule, a worktree whose common dir is not named `.git`, and a worktree whose main checkout is gone resolve as before. `search_health` reports the same index as `cwd_root_match` (#12771).

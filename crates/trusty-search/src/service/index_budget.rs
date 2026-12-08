@@ -173,6 +173,32 @@ impl IndexBudget {
         }
         Ok(())
     }
+
+    /// Refuse an index of `files` files and `bytes` total bytes.
+    ///
+    /// Why (#12159): the watcher adds one file at a time, so it measures the
+    /// index's running totals rather than a walked file list.
+    /// What: the same two ceilings and the same inclusive boundary as
+    /// [`Self::check`]; the file count is checked first.
+    /// Test: `check_totals_is_inclusive_at_both_limits`.
+    pub fn check_totals(&self, files: usize, bytes: u64) -> Result<(), BudgetExceeded> {
+        if let Some(limit) = self.max_files {
+            if files > limit {
+                return Err(BudgetExceeded::FileCount {
+                    found: files,
+                    limit,
+                });
+            }
+        }
+        match self.max_total_bytes {
+            Some(limit) if bytes > limit => Err(BudgetExceeded::TotalBytes {
+                found: bytes,
+                files_scanned: files,
+                limit,
+            }),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// Map a resolved ceiling of `0` onto "uncapped".
@@ -344,6 +370,24 @@ mod tests {
 
     /// The cap is inclusive: exactly-at-the-limit indexes, one over refuses.
     /// Both dimensions share the same `>` comparison, so both are pinned here.
+    /// #12159: the watcher's running-total form keeps the walk's boundary.
+    #[test]
+    fn check_totals_is_inclusive_at_both_limits() {
+        let b = IndexBudget {
+            max_files: Some(4),
+            max_total_bytes: Some(100),
+        };
+        assert_eq!(b.check_totals(4, 100), Ok(()));
+        assert_eq!(
+            b.check_totals(5, 10),
+            Err(BudgetExceeded::FileCount { found: 5, limit: 4 })
+        );
+        assert!(matches!(
+            b.check_totals(2, 101),
+            Err(BudgetExceeded::TotalBytes { limit: 100, .. })
+        ));
+    }
+
     #[test]
     fn check_is_inclusive_at_the_boundary() {
         let dir = tempfile::tempdir().expect("tempdir");

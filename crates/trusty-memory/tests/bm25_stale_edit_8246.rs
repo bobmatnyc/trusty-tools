@@ -68,7 +68,8 @@ async fn corpus_hits(lane: &Bm25Lane, palace: &str, token: &str, expect_hits: bo
 /// the palace covered, edits the drawer's body in place without touching BM25,
 /// re-runs the backfill, and asserts the corpus moved to the new text.
 /// Test: this test itself.
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_in_place_edit_is_re_indexed_by_the_next_backfill() {
     // The write path embeds; the mock keeps that off the ONNX download path.
     trusty_memory::engine::retrieval::seed_shared_embedder_with_mock();
@@ -206,7 +207,7 @@ fn near_duplicate(tail: &str) -> String {
 /// merged and queued the palace, and that afterwards both drawers' unique
 /// tokens find the surviving drawer in the corpus.
 /// Test: this test itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_dream_merge_is_re_indexed_by_the_next_repair_pass() {
     trusty_memory::engine::retrieval::seed_shared_embedder_with_mock();
     let tmp = tempfile::tempdir().expect("tempdir");

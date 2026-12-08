@@ -592,3 +592,44 @@ async fn a_query_that_outlasts_the_deadline_reports_the_same_refusal_on_both_tra
 
     drop(blocked);
 }
+
+/// Why: `search_similar` is vector-only — a seed embed then an HNSW lookup. An
+/// embedder-mismatched index (#10664 ruling D3b) must not serve neighbours
+/// from another model's vectors on either transport.
+/// What: block the planted index's gate; the core and the socket both refuse
+/// with the 503 `vector_lane_blocked` body, which carries the block.
+/// Test: this function IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn search_similar_refuses_a_vector_blocked_index() {
+    use crate::core::embedder_identity::EmbedderIdentity;
+
+    let (state, rpc) = fixture().await;
+    let handle = state.registry.get(&IndexId::new(INDEX)).expect("planted");
+    handle.indexer.read().await.vector_gate.block(
+        EmbedderIdentity::new("other-model", DIM, false),
+        EmbedderIdentity::new("mock", DIM, false),
+    );
+    let req = serde_json::json!({ "file": "src/auth.rs", "function": TERM, "top_k": 3 });
+
+    let (status, body) = search_similar_report(&state, INDEX, params(req.clone()))
+        .await
+        .expect_err("a blocked index has no similar-code lane");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["error"], "vector_lane_blocked", "{body}");
+    assert_eq!(body["vector_lane"], "disabled", "{body}");
+    assert_eq!(body["vector_lane_block"]["reason"], "embedder_mismatch");
+    assert_eq!(
+        body["retryable"], true,
+        "a queued rebuild clears it: {body}"
+    );
+
+    let err = rpc_err(
+        &rpc,
+        queries::METHOD_SIMILAR,
+        serde_json::json!({ "index_id": INDEX, "body": req }),
+    )
+    .await;
+    assert_eq!(err.code, CODE_UNAVAILABLE, "{err}");
+    assert_eq!(err.data.as_ref().map(|d| &d["error"]), Some(&body["error"]));
+}

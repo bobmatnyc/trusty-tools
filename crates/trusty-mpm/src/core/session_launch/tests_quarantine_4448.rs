@@ -88,7 +88,7 @@ fn git(project: &std::path::Path, args: &[&str]) {
 #[serial_test::serial]
 fn prepare_session_quarantines_a_shadowing_workspace_agent() {
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = managed_fixture(tmp_home.path(), project);
@@ -146,7 +146,7 @@ fn prepare_session_quarantines_a_shadowing_workspace_agent() {
 #[serial_test::serial]
 fn prepare_session_never_quarantines_the_operator_home_agents_tier() {
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = managed_fixture(tmp_home.path(), project);
@@ -186,7 +186,7 @@ fn prepare_session_never_quarantines_the_operator_home_agents_tier() {
 #[serial_test::serial]
 fn prepare_session_never_quarantines_a_git_tracked_workspace_agent() {
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = managed_fixture(tmp_home.path(), project);
@@ -217,7 +217,7 @@ fn prepare_session_never_quarantines_a_git_tracked_workspace_agent() {
 #[serial_test::serial]
 fn prepare_session_never_quarantines_a_claude_mpm_workspace_agent() {
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = managed_fixture(tmp_home.path(), project);
@@ -239,7 +239,7 @@ fn prepare_session_never_quarantines_a_claude_mpm_workspace_agent() {
 #[serial_test::serial]
 fn prepare_session_leaves_a_clean_project_clean() {
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = managed_fixture(tmp_home.path(), project);
@@ -262,7 +262,7 @@ fn prepare_session_leaves_a_clean_project_clean() {
 #[serial_test::serial]
 fn prepare_session_reports_a_quarantined_agent_as_a_launch_notice() {
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = managed_fixture(tmp_home.path(), project);
@@ -295,7 +295,7 @@ fn prepare_session_reports_a_quarantined_agent_as_a_launch_notice() {
 #[serial_test::serial]
 fn prepare_session_on_a_clean_project_reports_no_asset_notice() {
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = managed_fixture(tmp_home.path(), project);
@@ -316,7 +316,7 @@ fn prepare_session_on_a_clean_project_reports_no_asset_notice() {
 #[serial_test::serial]
 fn prepare_session_reports_a_same_stem_duplicate() {
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = managed_fixture(tmp_home.path(), project);

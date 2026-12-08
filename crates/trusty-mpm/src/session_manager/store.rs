@@ -17,7 +17,7 @@ use tracing::{debug, warn};
 
 use super::decision::keep_newer_decision;
 use super::json_file;
-use super::record::{ManagedSessionId, SessionRecord};
+use super::record::{ManagedSessionId, ManagedSessionState, SessionRecord};
 use super::store_integrity::{StoreIntegrity, validate};
 
 /// Keep a stored parent link against a copy that carries none (#10476).
@@ -181,6 +181,13 @@ pub struct SessionStore {
     /// What: `Some` from the moment a reload fails until one succeeds.
     /// Test: `store_records_and_clears_a_reload_failure`.
     degradation: Option<StoreDegradation>,
+    /// #12019: the `last_activity_at` stamp of each record's live in-place
+    /// reactivate attempt, keyed like `data.sessions`. In memory only: a
+    /// rollback runs in the daemon that marked. Cleared whenever the record is
+    /// written in a state other than `Active` ([`Self::put`]).
+    /// Test: `revert_reactivation_rolls_back_after_a_pending_decision_restamp_12019`,
+    /// `revert_reactivation_never_undoes_a_later_reactivate_12019`.
+    reactivate_attempts: HashMap<String, chrono::DateTime<chrono::Utc>>,
 }
 
 impl SessionStore {
@@ -202,6 +209,7 @@ impl SessionStore {
             last_sig,
             tmp_path,
             degradation: None,
+            reactivate_attempts: HashMap::new(),
         })
     }
 
@@ -342,6 +350,12 @@ impl SessionStore {
                 return Err(e);
             }
         };
+        // #12019: an attempt survives a reload only on a record still Active.
+        self.reactivate_attempts.retain(|key, _| {
+            data.sessions
+                .get(key)
+                .is_some_and(|r| r.state == ManagedSessionState::Active)
+        });
         self.data = data;
         self.last_sig = sig;
         self.degradation = None;
@@ -409,7 +423,7 @@ impl SessionStore {
         let key = record.id.to_string();
         keep_newer_decision(&mut record, self.data.sessions.get(&key));
         keep_parent_link(&mut record, self.data.sessions.get(&key));
-        self.data.sessions.insert(key, record);
+        self.put(key, record);
         self.save().await
     }
 
@@ -432,7 +446,7 @@ impl SessionStore {
     ) -> Result<(), StoreError> {
         self.reload_if_changed().await?;
         let key = record.id.to_string();
-        let prior = self.data.sessions.insert(key.clone(), record);
+        let prior = self.put(key.clone(), record);
         let saved = self.save().await;
         if saved.is_err() {
             match prior {
@@ -462,7 +476,7 @@ impl SessionStore {
             let key = record.id.to_string();
             keep_newer_decision(&mut record, self.data.sessions.get(&key)); // #9841
             keep_parent_link(&mut record, self.data.sessions.get(&key));
-            self.data.sessions.insert(key, record);
+            self.put(key, record);
         }
         self.save().await
     }
@@ -549,6 +563,38 @@ impl SessionStore {
             .ok_or(StoreError::NotFound(key))
     }
 
+    /// Insert `record` under `key`; a record leaving `Active` ends its
+    /// reactivate attempt (#12019).
+    fn put(&mut self, key: String, record: SessionRecord) -> Option<SessionRecord> {
+        if record.state != ManagedSessionState::Active {
+            self.reactivate_attempts.remove(&key);
+        }
+        self.data.sessions.insert(key, record)
+    }
+
+    /// Record `marked` as its session's live in-place reactivate attempt
+    /// (#12019).
+    ///
+    /// Why: a rollback must tell its own attempt from a later one, and
+    /// `last_activity_at` alone cannot: a rename or a decision restamps it
+    /// while the attempt is still live.
+    /// What: keys `marked.last_activity_at` by id. [`Self::put`] drops it
+    /// when the record is next written off `Active`.
+    /// Test: `revert_reactivation_rolls_back_after_a_pending_decision_restamp_12019`.
+    pub(crate) fn begin_reactivate_attempt(&mut self, marked: &SessionRecord) {
+        if let Some(stamp) = marked.last_activity_at {
+            self.reactivate_attempts
+                .insert(marked.id.to_string(), stamp);
+        }
+    }
+
+    /// Whether `marked` is still its session's live reactivate attempt (#12019).
+    pub(crate) fn is_live_reactivate_attempt(&self, marked: &SessionRecord) -> bool {
+        marked.last_activity_at.is_some()
+            && self.reactivate_attempts.get(&marked.id.to_string())
+                == marked.last_activity_at.as_ref()
+    }
+
     /// Remove a session record from the store and persist.
     ///
     /// Why: fully dead sessions that have been pruned should not accumulate in
@@ -613,6 +659,7 @@ mod tests {
             terminal_at: None,
             stop_cause: None,
             kind: Default::default(),
+            claude_sandbox: false,
         }
     }
 

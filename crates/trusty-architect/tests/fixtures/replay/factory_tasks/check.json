@@ -1,0 +1,40 @@
+{
+  "version": 3,
+  "argv": [
+    "check"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-11-27T07:00:00Z\", \"kind\": \"done\", \"session\": \"mcp:pm-alpha\", \"text\": \"summary: factory run, 3 issues closed and 1 raised\\nmore\"}\n{\"ts\": \"2026-11-27T08:00:00Z\", \"kind\": \"done\", \"session\": \"pm-alpha\", \"text\": \"deploy summary\"}\n{\"ts\": \"2026-11-26T07:00:00Z\", \"kind\": \"done\", \"sender\": \"pm-delta\", \"text\": \"Factory run done. Next line.\"}\n{\"ts\": \"2026-11-27T09:00:00Z\", \"kind\": \"progress\", \"session\": \"pm-gamma\", \"text\": \"factory run half way\"}\nnot json pm-alpha\n",
+    "local/cache/shadow/dashboard-writes.jsonl": "{\"op\":\"update\",\"coll\":\"items\",\"id\":\"T0a\",\"if_version\":1,\"data\":{}}\n",
+    "local/owner-queue/goals/G01.json": "{\n \"kind\": \"factory\",\n \"lifecycle\": \"active\",\n \"sessions\": [\n  \"pm-alpha\",\n  \"pm-beta\",\n  \"pm-gamma\",\n  \"pm-eps\"\n ],\n \"version\": 1\n}\n",
+    "local/owner-queue/goals/G02.json": "{\n \"kind\": \"factory\",\n \"lifecycle\": \"done\",\n \"sessions\": [\n  \"pm-zeta\"\n ],\n \"version\": 1\n}\n",
+    "local/owner-queue/items/T1a.json": "{\n \"kind\": \"task\",\n \"status\": \"open\",\n \"title\": \"pm-alpha: no run reported yet\",\n \"factory\": {\n  \"session\": \"pm-alpha\",\n  \"actions\": [\n   \"review issues\"\n  ],\n  \"cadence\": \"daily\",\n  \"last_run_at\": \"2026-11-25T06:00:00Z\",\n  \"next_due\": \"2026-11-26T06:00:00Z\",\n  \"state\": \"moving\"\n },\n \"progress\": {\n  \"pct\": 100\n },\n \"version\": 4\n}\n",
+    "local/owner-queue/items/T1b.json": "{\n \"kind\": \"task\",\n \"status\": \"open\",\n \"title\": \"gamma run\",\n \"factory\": {\n  \"session\": \"pm-gamma\",\n  \"actions\": [\n   \"review issues\"\n  ],\n  \"cadence\": \"12h\",\n  \"last_run_at\": null,\n  \"next_due\": \"2026-11-27T10:30:00Z\"\n },\n \"version\": 2\n}\n",
+    "local/owner-queue/items/T1c.json": "{\n \"kind\": \"task\",\n \"status\": \"done\",\n \"title\": \"old\",\n \"version\": 1\n}\n",
+    "local/owner-queue/sessions/S01.json": "{\n \"name\": \"pm-beta\",\n \"status\": \"Parked: waiting\",\n \"version\": 1\n}\n",
+    "local/owner-queue/sessions/S02.json": "{\n \"name\": \"pm-eps\",\n \"status\": \"Exited: moved\",\n \"goal\": \"G01 factory\",\n \"version\": 1\n}\n",
+    "local/owner-queue/sessions/S03.json": "{\n \"name\": \"pm-gamma\",\n \"status\": \"Active\",\n \"version\": 1\n}\n",
+    "local/rig.json": "{\n \"factory_sessions\": [\n  \"pm-delta\",\n  \"pm-alpha\"\n ]\n}\n"
+  },
+  "reads": [
+    "inbox/pm-messages.jsonl",
+    "local/owner-queue/items/T1a.json",
+    "local/owner-queue/items/T1b.json",
+    "local/owner-queue/items/T1c.json",
+    "local/owner-queue/sessions/S01.json",
+    "local/owner-queue/sessions/S02.json",
+    "local/owner-queue/sessions/S03.json",
+    "local/rig.json"
+  ],
+  "stdout": "overdue T1b pm-gamma due 2026-11-27T10:30:00Z\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {
+    "local/cache/shadow/dashboard-writes.jsonl": "{\"op\":\"update\",\"coll\":\"items\",\"id\":\"T0a\",\"if_version\":1,\"data\":{}}\n{\"op\":\"update\",\"coll\":\"items\",\"id\":\"T1a\",\"if_version\":4,\"data\":{\"progress_at\":\"2026-11-27T13:00:00Z\",\"title\":\"factory run, 3 issues closed and 1 raised\",\"factory\":{\"session\":\"pm-alpha\",\"actions\":[\"review issues\"],\"cadence\":\"daily\",\"last_run_at\":\"2026-11-27T07:00:00Z\",\"next_due\":\"2026-11-28T07:00:00Z\",\"state\":\"moving\"},\"updated\":\"2026-11-27T13:00:00Z\"}}\n{\"op\":\"update\",\"coll\":\"items\",\"id\":\"T1b\",\"if_version\":2,\"data\":{\"progress\":{\"pct\":0,\"estimated_at\":\"2026-11-27T13:00:00Z\",\"confidence\":\"high\",\"basis\":\"no factory run reported yet\"},\"factory\":{\"session\":\"pm-gamma\",\"actions\":[\"review issues\"],\"cadence\":\"12h\",\"last_run_at\":null,\"next_due\":\"2026-11-27T10:30:00Z\",\"state\":\"waiting\"},\"updated\":\"2026-11-27T13:00:00Z\"}}\n"
+  },
+  "clock": 1795784400
+}

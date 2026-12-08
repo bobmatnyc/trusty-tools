@@ -91,6 +91,13 @@ pub struct BaseClient {
     user_token: Option<String>,
     /// API root every method path is appended to. Defaults to [`SLACK_API_BASE`].
     base_url: String,
+    /// #12453: whether the read tools add per-message permalinks
+    /// (`slack-mcp serve --permalinks`). Off unless the flag is passed.
+    permalinks: bool,
+    /// #12453: the workspace URL from `auth.test`, fetched once on first use.
+    /// Read only by the feature-gated read handlers.
+    #[cfg_attr(not(feature = "unrouted-slack-mcp"), allow(dead_code))]
+    workspace_url: tokio::sync::OnceCell<String>,
 }
 
 impl BaseClient {
@@ -116,6 +123,8 @@ impl BaseClient {
             token,
             user_token,
             base_url: SLACK_API_BASE.to_string(),
+            permalinks: false,
+            workspace_url: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -148,6 +157,8 @@ impl BaseClient {
             token,
             user_token,
             base_url: base_url.into(),
+            permalinks: false,
+            workspace_url: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -159,6 +170,31 @@ impl BaseClient {
     /// Test: `tests/client_http.rs::base_client_new_resolves_env_token`.
     pub fn has_token(&self) -> bool {
         self.token.is_some()
+    }
+
+    /// Turn on per-message permalinks for the read tools.
+    ///
+    /// Why: #12453 — an ask instance cites every Slack message it reads. Other
+    /// consumers keep the old output and make no extra `auth.test` call.
+    /// What: sets the flag the read handlers check before adding a
+    /// `permalink` to each message; `false` (the default) leaves reads as before.
+    /// Test: `tests/permalinks_http.rs::read_channel_adds_permalinks_when_enabled`.
+    #[must_use]
+    pub fn with_permalinks(mut self, on: bool) -> Self {
+        self.permalinks = on;
+        self
+    }
+
+    /// Whether the read tools add permalinks.
+    /// Test: `tests/permalinks_http.rs::read_channel_output_unchanged_without_the_flag`.
+    pub fn permalinks(&self) -> bool {
+        self.permalinks
+    }
+
+    /// The cell caching the workspace URL from `auth.test` (#12453).
+    #[cfg_attr(not(feature = "unrouted-slack-mcp"), allow(dead_code))]
+    pub(crate) fn workspace_url_cell(&self) -> &tokio::sync::OnceCell<String> {
+        &self.workspace_url
     }
 
     /// Whether a user token was resolved (a user-scope search call can be

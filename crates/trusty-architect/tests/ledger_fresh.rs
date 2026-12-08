@@ -163,6 +163,70 @@ fn a_stale_write_and_a_read_error_are_never_ok() -> R {
 }
 
 #[test]
+fn a_non_object_item_makes_the_gate_unreadable() -> R {
+    // #12298: `datg.py ready` exits 1 with a traceback here; the gate answers 2, never ready.
+    let tmp = tempfile::tempdir()?;
+    assert_eq!(ready(&fixtures().join("pm-small"), None, None, 0.0).code, 0);
+    for list in ["goals", "tasks"] {
+        // pm-small holds three items in each list: index 0 is first, 2 is middle, 3 is last.
+        for (at, bad) in [(0, json!("x")), (2, Value::Null), (3, json!(7))] {
+            let dir = copy(tmp.path(), "pm-small", &format!("{list}-{at}"))?;
+            edit_state(&dir, move |st| {
+                if let Some(a) = st[list].as_array_mut() {
+                    a.insert(at, bad);
+                }
+            })?;
+            let r = ready(&dir, None, None, 0.0);
+            assert_eq!(r.code, 2, "{list}[{at}]: {r:?}");
+            let want = format!(
+                "the Intent Ledger cannot be read (state.json {list}[{at}] is not an object)"
+            );
+            assert_eq!(r.reasons, [want], "{list}[{at}]");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_gate_reads_owed_none_by_truthiness() -> R {
+    // #12298: `ready` takes the owed rule from `unmet`: only a truthy `owed_none` replaces `owed`.
+    let tmp = tempfile::tempdir()?;
+    let table = [
+        (json!(false), 1),
+        (Value::Null, 1),
+        (json!(0), 1),
+        (json!(0.0), 1),
+        (json!(""), 1),
+        (json!([]), 1),
+        (json!({}), 1),
+        (json!(true), 0),
+        (json!(1), 0),
+        (json!("yes"), 0),
+        (json!([0]), 0),
+    ];
+    for (i, (owed_none, want)) in table.into_iter().enumerate() {
+        let shown = owed_none.to_string();
+        let dir = copy(tmp.path(), "pm-small", &format!("owed-none-{i}"))?;
+        edit_state(&dir, move |st| {
+            if let Some(ses) = st["session"].as_object_mut() {
+                ses.remove("owed");
+                ses.insert("owed_none".to_owned(), owed_none);
+            }
+        })?;
+        let r = ready(&dir, None, None, 0.0);
+        assert_eq!(r.code, want, "owed_none={shown}: {r:?}");
+        if want == 1 {
+            assert_eq!(
+                r.reasons,
+                ["what is owed is not recorded"],
+                "owed_none={shown}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn state_dir_picks_the_named_session_only_when_it_holds_a_state() -> R {
     let tmp = tempfile::tempdir()?;
     let base = tmp.path().join(".trusty-mpm/datg");

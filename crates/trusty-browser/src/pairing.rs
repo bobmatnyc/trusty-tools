@@ -42,6 +42,11 @@ impl From<rusqlite::Error> for Fault {
 
 impl From<crate::vault::VaultError> for Fault {
     fn from(e: crate::vault::VaultError) -> Fault {
+        // #12110: every socket handler reaches the vault through here; a stalled
+        // Keychain read is logged, then answered as the socket's usual failure.
+        if e.is_keychain_stall() {
+            eprintln!("trusty-browser: {e}");
+        }
         Fault::Internal(e.to_string())
     }
 }

@@ -208,6 +208,7 @@ pub(crate) fn request_for_entry_with(
             name,
             repo,
             checkout,
+            ..
         } => (*name == entry.name || *repo == entry.repo_url)
             .then(|| (name.clone(), repo.clone(), checkout.clone())),
         Target::Cwd(_) | Target::Other => None,

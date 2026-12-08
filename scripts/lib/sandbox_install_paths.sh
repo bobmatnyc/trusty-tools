@@ -19,6 +19,8 @@
 #   name only paths inside <dir>. python3 runs only in those two cases, so a
 #   launch without the options and without the file is unchanged.
 #   sip_write writes install.toml only when an option was given.
+#     sip_config_dir NAME SANDBOX   after sip_write; sets SIP_CONFIG_DIR to the
+#                                   config dir the daemon resolves (#11793)
 # Test: scripts/sandbox_install_paths_selftest.sh.
 # Portability: bash 3.2 (macOS) and bash 5 (Linux).
 
@@ -63,4 +65,13 @@ sip_write() {
   sip_args
   python3 -I "$SIP_LIB" write --home "$sandbox/home" "${SIP_WORDS[@]}" \
     || { echo "$name: refused: cannot write <dir>/home/.trusty-tools/install.toml" >&2; return 1; }
+}
+
+# #11793: the config dir the daemon resolves under HOME=<dir>/home, so a
+# launcher can install files where the daemon reads them.
+sip_config_dir() {
+  local name="$1" sandbox="$2"
+  # shellcheck disable=SC2034  # read by the sourcing launcher
+  SIP_CONFIG_DIR="$(python3 -I "$SIP_LIB" config-dir --home "$sandbox/home")" \
+    || { echo "$name: refused: cannot resolve the config dir from <dir>/home/.trusty-tools/install.toml" >&2; return 1; }
 }

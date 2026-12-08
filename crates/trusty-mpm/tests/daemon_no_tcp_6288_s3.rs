@@ -277,6 +277,43 @@ fn a_busy_addr_flag_is_ignored_and_logged_once() {
     drop(busy);
 }
 
+/// #12267: a daemon started the way the launchd plist starts it, `--addr
+/// 127.0.0.1:7880`, keeps running, and its lock file still carries the `addr`
+/// key a 1.15.x `tm` requires to parse it.
+///
+/// Why: a 2.0.x that rejected `--addr` would exit non-zero and launchd would
+/// restart-loop it; one that dropped the key would break a rollback to 1.15.x.
+/// `read_lock_at` defaults a missing `addr`, so the raw text is what is checked.
+/// Test: this function IS the test.
+#[test]
+fn a_launchd_style_addr_flag_keeps_the_daemon_up_and_the_lock_keeps_addr() {
+    let sandbox = Sandbox::new();
+    let log = sandbox.home.join("daemon.stderr");
+    let mut daemon = Daemon(sandbox.spawn(&["--addr", "127.0.0.1:7880"], &log));
+    wait_healthy(&mut daemon.0, &sandbox.socket(), &log);
+
+    // Past launchd's own throttle window: still the same live process.
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(
+        daemon.0.try_wait().expect("try_wait").is_none(),
+        "the daemon must keep running with --addr\nstderr:\n{}",
+        read(&log)
+    );
+    assert!(
+        socket_healthy(&sandbox.socket()),
+        "still answers on its socket"
+    );
+
+    let body = read(&sandbox.lock());
+    assert!(
+        body.lines().any(|l| l == r#"addr = """#),
+        "the lock must keep a top-level, empty `addr` key:\n{body}"
+    );
+    let lock =
+        trusty_mpm::core::daemon_identity::read_lock_at(&sandbox.lock()).expect("the lock parses");
+    assert_eq!(lock.pid, daemon.0.id(), "the lock names this daemon");
+}
+
 /// F1: a second daemon on the same sandbox refuses to start and exits non-zero,
 /// and the first daemon's lock is left as it was.
 ///

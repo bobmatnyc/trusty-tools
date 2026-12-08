@@ -5,14 +5,17 @@
 //! swaps the program name only.
 //! What: [`run_ilio`] runs `table`, `parse`, `check`, `expand`, `relay`, `apply`
 //! and `collapse` against `$ILIO_PROJECT` (the ledger project directory) and
-//! `$ILIO_DIR` (R library, `epoch.json`). `check` exits 1 with
-//! `IL-REJECT ...` on stdout; a refused write exits 2 as `ilio: <msg>`. `record`
-//! is not ported. `apply` writes the ledger only (see `apply.rs`).
+//! `$ILIO_DIR` (R library, `epoch.json`). `check` and `apply` exit 1 with
+//! `IL-REJECT ...` on stdout for a grammar or planning refusal (#12294); a write
+//! the ledger refuses exits 2 as `ilio: <msg>`. `record`
+//! is not ported. `apply` writes the ledger only (see `apply.rs`). #12502: an
+//! accepted `check` or `apply` prints its `IL-WARN LONG` lines on stderr.
 //! Test: `tests/il_ilio.rs`.
 
-use super::apply::apply_block;
+use super::apply::{apply_block, plan, problem_line};
 use super::check::check;
 use super::collapse::collapse;
+use super::warn::{log_warnings, warn_all};
 use super::{Lib, expand, fit_rows, parse_block, relay_text, table_rows};
 use crate::il::args::Spec;
 use crate::il::cli::{Cx, parse_args};
@@ -140,7 +143,10 @@ fn stdin_verb(
             Ok(0)
         }
         "check" => {
-            let err = check(text, st, lib);
+            let err = refusal(cx, text, st, lib)?;
+            if err.is_none() {
+                warn(cx, "check", text);
+            }
             cx.out.println(err.as_deref().unwrap_or("OK"));
             Ok(i32::from(err.is_some()))
         }
@@ -149,7 +155,7 @@ fn stdin_verb(
             Ok(0)
         }
         _ => {
-            if let Some(err) = check(text, st, lib) {
+            if let Some(err) = refusal(cx, text, st, lib)? {
                 cx.out.println(&err);
                 return Ok(1);
             }
@@ -157,8 +163,49 @@ fn stdin_verb(
             let mut ctx = cx.ctx();
             let msg = apply_block(ledger, &mut ctx, text, &who, no_dash)?;
             cx.out.println(&msg);
+            warn(cx, "apply", text);
             cx.flush_warnings(&ctx, "datg");
             Ok(0)
         }
+    }
+}
+
+/// Why: `check` and `apply` print every line `apply` would refuse as
+/// `IL-REJECT <code> <field>: <detail>` on stdout and exit 1 (`check_all`, #12294).
+/// What: the first grammar reject ([`check`]); else each planning problem
+/// ([`plan`] on the read snapshot, the dashboard arm off), one line each; else `None`.
+/// Test: `check_matches_python_on_more_blocks`, `apply_matches_python_on_more_blocks`.
+fn refusal(cx: &Cx, text: &str, st: &Json, lib: &Lib) -> IlResult<Option<String>> {
+    if let Some(err) = check(text, st, lib) {
+        return Ok(Some(err));
+    }
+    let who = cx.env.get("ILIO_WHO").unwrap_or("tm-architect");
+    let p = plan(text, st, who, cx.ctx().epoch(), true)?;
+    let lines: Vec<String> = p.problems.iter().map(problem_line).collect();
+    Ok((!lines.is_empty()).then(|| lines.join("\n")))
+}
+
+/// Why: an accepted 241-400 character line warns, never refuses (#12502).
+/// What: ilio `warn(verb, text)`: each `IL-WARN LONG` line on stderr, and one
+/// `warn` row per line in `$ILIO_DIR/metrics.jsonl` (`ILIO_SESSION`, default
+/// `tm-architect`); a failed write prints `ilio: warning not logged: <e>`.
+/// With no `$ILIO_DIR` no row is written.
+/// Test: `ilio_check_warns_on_a_long_line_and_refuses_over_400`.
+fn warn(cx: &mut Cx, verb: &str, text: &str) {
+    let lines = warn_all(text);
+    for ln in &lines {
+        cx.out.eprintln(ln);
+    }
+    let Some(dir) = cx.env.get("ILIO_DIR").map(PathBuf::from) else {
+        return;
+    };
+    let session = cx
+        .env
+        .get("ILIO_SESSION")
+        .unwrap_or("tm-architect")
+        .to_owned();
+    let now = cx.clock.now_unix();
+    if let Err(e) = log_warnings(&dir, verb, &session, &lines, text, now) {
+        cx.out.eprintln(&format!("ilio: warning not logged: {e}"));
     }
 }

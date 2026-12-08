@@ -221,11 +221,17 @@ impl<'a> Writer<'a> {
         let only_prune = matches!(req.ops.as_slice(), [Op::Prune(_)]);
         if dry_run || (only_prune && gone.is_empty()) {
             let archived = gone.iter().map(|a| archived_id(a).to_owned()).collect();
+            // #12622: a prune that frees nothing says why, in `warnings`.
+            let warnings = if gone.is_empty() {
+                vec![nothing_to_prune(&st)]
+            } else {
+                Vec::new()
+            };
             return Ok(BatchResponse {
                 v: st.v,
                 events: Vec::new(),
                 archived,
-                warnings: Vec::new(),
+                warnings,
             });
         }
         let commit = Commit {
@@ -298,7 +304,8 @@ impl Commit<'_> {
             text = st.to_json()?;
             if size_verdict(self.old, text.len() as u64) == SizeVerdict::Refuse {
                 return Err(bad(format!(
-                    "state.json would be {} B (> {SIZE_REFUSE} B bar); largest: {}; close or shorten items",
+                    // #12622: name the next step, not only the state.
+                    "state.json would be {} B (> {SIZE_REFUSE} B bar); largest: {}; close <id> the finished ones, then prune, or shorten items",
                     text.len(),
                     largest(&st)
                 )));
@@ -450,6 +457,19 @@ fn ts_unix(ts: &str) -> Option<f64> {
 }
 
 /// The three largest records, as the prototype's `_largest` names them.
+/// Why: a store full of open records frees nothing on `prune`, and a bare
+/// "nothing to prune" left the session stuck at the cap (#12622).
+/// What: the count of items and tasks left, the three largest records and
+/// the next step.
+/// Test: `ledger_writer_prune_of_nothing_names_the_open_records`.
+fn nothing_to_prune(st: &State) -> String {
+    let open = st.items.len() + st.tasks.len();
+    format!(
+        "nothing to prune: {open} open items and tasks; largest: {}; close <id> to free space",
+        largest(st)
+    )
+}
+
 fn largest(st: &State) -> String {
     let size = |o: Result<String, serde_json::Error>| o.map_or(0, |t| t.len());
     let mut objs: Vec<(usize, &str)> = st

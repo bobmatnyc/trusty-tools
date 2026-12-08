@@ -265,6 +265,9 @@ const RAW_BIN_BUDGET: &[(&str, usize)] = &[
     // #8980: a SessionEnd stales only for the `claude` above `tm hook`, so a
     // fake `claude` shell runs `tm` by path; the isolation goes on it.
     ("tests/tm_hook_session_end_8980.rs", 1),
+    // #12715: the MCP launch record is keyed by the `claude` above `tm hook`,
+    // so a fake `claude` shell runs `tm` by path; the isolation goes on it.
+    ("tests/tm_hook_mcp_drift_12715.rs", 1),
     // #9621: the `#[ignore]`d Keychain proof needs a fake `claude` above
     // `tm secrets exec`, so that shell runs `tm` by path; the isolation goes
     // on the shell.
@@ -276,6 +279,9 @@ const RAW_BIN_BUDGET: &[(&str, usize)] = &[
     // #10571: `scripts/sandbox_daemon.sh --bin` takes the binary's path; the
     // isolation goes on the script, which starts the daemon under `env -i`.
     ("tests/architect_turn_active_chain_10571.rs", 1),
+    // #12308: the shim line typed into a tmux pane names the binary by path;
+    // the isolation goes on the tmux server, whose environment the pane inherits.
+    ("tests/architect_binder_killed_12308.rs", 1),
 ];
 
 /// `crates/trusty-mpm/tests`.

@@ -25,7 +25,7 @@ use crate::error::SelfCtxError;
 use crate::self_ctx::{USAGE_TAIL_START, tail_last_assistant_usage, usage_tokens};
 
 /// True when `pid` names a live process (`os.kill(pid, 0)`; EPERM is alive).
-fn pid_alive(pid: i64) -> bool {
+pub(crate) fn pid_alive(pid: i64) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return false;
     };

@@ -395,3 +395,65 @@ fn new_session_cwd_a_cursor_session_outside_the_registry_adds_no_row() {
         }
     }
 }
+
+// ── #12216: the picker hides automatically registered rows ──
+
+/// A registry row carrying `registered_via: origin`.
+fn project_via(name: &str, repo_url: &str, origin: &str) -> Project {
+    serde_json::from_value(serde_json::json!({
+        "name": name,
+        "repo_url": repo_url,
+        "default_branch": "main",
+        "registered_via": origin,
+    }))
+    .expect("project fixture")
+}
+
+/// One row of every origin, none of them the cwd repo.
+fn mixed_registry() -> Vec<Project> {
+    vec![
+        project("legacy", "https://github.com/acme/legacy"),
+        project_via("explicit", "https://github.com/acme/explicit", "explicit"),
+        project_via("seeded", "https://github.com/acme/seeded", "config"),
+        project_via("stray", "https://github.com/acme/stray", "auto"),
+    ]
+}
+
+/// AC 2 and AC 3 (#12216): an `auto` row that is not the cwd repo is omitted;
+/// legacy, explicit and config rows are all still offered, with or without a
+/// cwd repo.
+#[test]
+fn new_session_hides_an_auto_row_that_is_not_the_cwd_12216() {
+    for cwd in [Some(design_system()), None] {
+        let targets = new_session::targets_from_with(&mixed_registry(), &[], checkout_of);
+        let flow = NewSessionFlow::new(targets).preselected(cwd.clone(), None);
+        let rows = flow.rows().join("\n");
+        assert!(!rows.contains("acme/stray"), "cwd {cwd:?}:\n{rows}");
+        for kept in ["acme/legacy", "acme/explicit", "acme/seeded"] {
+            assert!(rows.contains(kept), "cwd {cwd:?} lost {kept}:\n{rows}");
+        }
+    }
+}
+
+/// AC 3 (#12216): the cwd repo is offered and preselected even when its row is
+/// `auto`, and it is offered once, as the registered row.
+#[test]
+fn new_session_offers_and_preselects_an_auto_cwd_row_12216() {
+    let mut projects = mixed_registry();
+    projects.push(project_via(
+        "design-system",
+        "https://github.com/acme/design-system",
+        "auto",
+    ));
+    let targets = new_session::targets_from_with(&projects, &[], checkout_of);
+    let cursor = session("acme/explicit");
+    let flow = NewSessionFlow::new(targets).preselected(Some(design_system()), Some(&cursor));
+    assert_eq!(highlighted(&flow), "▸ acme/design-system · cwd");
+    let rows = flow.rows();
+    let cwd_rows = rows
+        .iter()
+        .filter(|r| r.contains("acme/design-system"))
+        .count();
+    assert_eq!(cwd_rows, 1, "{rows:?}");
+    assert!(!rows.join("\n").contains("acme/stray"), "{rows:?}");
+}

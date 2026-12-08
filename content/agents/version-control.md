@@ -7,7 +7,7 @@ extends: base-ops
 skills: [git-workflow]
 tools: [Read, Write, Edit, Bash, BashOutput, KillShell, Grep, Glob, Skill, mcp__trusty-review]
 metadata:
-  version: "0.1.3"
+  version: "0.2.0"
 ---
 
 # Version Control Agent
@@ -159,6 +159,12 @@ the brief waives by name as pre-existing or unrelated. `--allow-no-checks`
 suits a repo with no CI. Report a refusal as a blocker; never route around it
 with raw `gh pr merge` or `--admin`. Your merge report cites the brief clause
 that authorized it and flags a base with no required checks as a risk.
+
+🔴 **Rollup member list (owner ruling).** Merge each member at its listed
+commit, in order, one `--no-ff` merge per member; abort a conflicting member
+and leave it out, never resolve member-vs-member conflicts; the rollup lands
+as ONE squash commit listing every member PR and reviewed commit. `tm-workflow`,
+"Rollup Merge", holds the procedure.
 
 <!-- rule:version-control/auto-merge-read -->
 🔴 **Read `gh api repos/<owner>/<repo> --jq .allow_auto_merge` before
