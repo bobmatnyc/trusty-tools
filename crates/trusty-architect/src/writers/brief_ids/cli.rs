@@ -170,8 +170,14 @@ fn find(want_raw: &str, paths: &Paths) -> Outcome {
             Err(e) => return fail(e),
         };
         let same = id.to_lowercase() == want;
-        let by_number =
-            !same && id_like(want_raw, false) && id_like(id, false) && number(id) == number(&want);
+        // #12294: the freeze reads `number(args.id)`, the id as typed; a bad id is a traceback.
+        let by_number = !same
+            && id_like(want_raw, false)
+            && id_like(id, false)
+            && match (number(id), number(want_raw)) {
+                (Ok(x), Ok(y)) => x == y,
+                (Err(e), _) | (_, Err(e)) => return fail(e),
+            };
         if (same || by_number) && hit.is_none() {
             hit = Some(r);
         }

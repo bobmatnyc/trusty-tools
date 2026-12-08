@@ -8,7 +8,8 @@
 //! Rust upper-cases it.
 //! Test: `brief_text_rules_match_python` and the `brief-id` recordings.
 
-use super::id_like;
+// #12294: MARKER_RE and H1_ID_RE take ANY_ID (B hex, MB or MR base 34) at 2b2096bf06.
+use super::grammar::is_any_id;
 use crate::pystr::{is_digit, is_space, lstrip, strip};
 
 /// `_split_front(text)`: the YAML frontmatter block (or `""`) and the rest.
@@ -28,7 +29,7 @@ fn marker(line: &str) -> Option<&str> {
     let rest = rest.strip_prefix("brief-id:")?.trim_start_matches(is_space);
     let len = if rest.starts_with('M') { 6 } else { 5 };
     let id = rest.get(..len)?;
-    if !id_like(id, false) || id.ends_with('\n') {
+    if !is_any_id(id) || id.ends_with('\n') {
         return None;
     }
     let tail = rest[len..]
@@ -71,7 +72,7 @@ fn h1_index(lines: &[&str]) -> Option<usize> {
 pub(crate) fn drop_id(h: &str) -> &str {
     let len = if h.starts_with('M') { 6 } else { 5 };
     let Some(id) = h.get(..len) else { return h };
-    if !id_like(id, false) || id.ends_with('\n') {
+    if !is_any_id(id) || id.ends_with('\n') {
         return h;
     }
     match h[len..].strip_prefix(':') {

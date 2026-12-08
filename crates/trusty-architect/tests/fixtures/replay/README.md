@@ -219,6 +219,12 @@ sample names only.
   frontmatter, no H1, a marker the registry lacks or has, a path the
   registry knows, a fenced H1, CRLF), `find`, `list`, `check` and the
   argparse paths.
+  #12294: `next-empty`, `next-mixed`, `dashes-before-command`, `assign-new`,
+  `assign-no-h1` and `assign-fence` (the runs that allocate an id) were
+  re-recorded at the Architect freeze `2b2096bf06` with the updated
+  `driver.py`; the others stay at the P1e recording until the C2 CLI slice
+  re-records them. The same freeze re-recorded `dashboard_ids/functions.json`
+  and `floor.json`, whose only change is the brief id `brief_next` prints.
 
 Not recorded: a run that ends in a traceback (a missing state or brief
 file, a bad registry line, ids exhausted past `MBffff`, a table whose lists
