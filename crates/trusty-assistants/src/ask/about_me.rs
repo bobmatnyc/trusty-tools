@@ -30,6 +30,7 @@ use super::config::{
 };
 use super::conflicts::CONFLICTS_TOOL_NAME;
 use super::gw_scope::SharedBinding;
+use super::invite::COPY_TOOL_NAME;
 use super::mail::SEND_EMAIL_TOOL_NAME;
 use super::okg_search::OKG_SEARCH_TOOL_NAME;
 use super::owner_turns::{AskOrigin, AskTurn};
@@ -460,6 +461,8 @@ fn listed_class(name: &str) -> Option<&'static str> {
     match name {
         PROPOSE_HANDOFF_TOOL_NAME => Some("proposes"),
         SEND_EMAIL_TOOL_NAME => Some("sends_after_approval"),
+        // #12974: the private invite copy writes only after the owner's yes.
+        COPY_TOOL_NAME => Some("writes_after_approval"),
         CALENDAR_TOOL_NAME | TASKS_TOOL_NAME | SAVE_MARKDOWN_TOOL_NAME => Some("write"),
         // #12453 F1: every read is named; the default below is deny.
         ABOUT_ME_TOOL_NAME

@@ -87,6 +87,8 @@ pub mod handoff_claims;
 pub mod live_state;
 // #12453: the approval-gated `send_email` tool.
 pub mod mail;
+// #12974: rescheduled-invite reads and the approval-gated private copy.
+pub mod invite;
 // #12453: per-instance `[mcp]` scope for the ask engine.
 pub mod mcp_scope;
 // #12832: query terms and document titles over the OKG.

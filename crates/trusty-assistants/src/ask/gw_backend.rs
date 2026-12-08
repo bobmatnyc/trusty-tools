@@ -251,7 +251,8 @@ pub trait CalendarBackend: Send + Sync {
 pub struct LiveCalendar;
 
 /// Build a client over the user token store, or fail. Never a default path.
-fn user_client() -> Result<BaseClient, BackendError> {
+/// #12974: crate-visible so the invite backend shares the store rule.
+pub(crate) fn user_client() -> Result<BaseClient, BackendError> {
     let home = dirs::home_dir().ok_or(BackendError::Client)?;
     let store = home.join(".gworkspace-mcp").join("tokens.json");
     BaseClient::with_storage(TokenStorage::with_path(store)).map_err(|_| BackendError::Client)
@@ -281,8 +282,8 @@ pub fn rejected_status(value: &Value) -> Option<u16> {
     Some(u16::try_from(status).unwrap_or(0))
 }
 
-/// `value`, or the refusal it carries.
-fn accepted(value: Value) -> Result<Value, BackendError> {
+/// `value`, or the refusal it carries. #12974: shared with the invite backend.
+pub(crate) fn accepted(value: Value) -> Result<Value, BackendError> {
     match rejected_status(&value) {
         Some(status) => Err(BackendError::Rejected(status)),
         None => Ok(value),

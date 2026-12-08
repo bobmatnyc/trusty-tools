@@ -12,6 +12,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
+use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
 use crate::ask::okg_search::OkgSearchTool;
 use crate::ask::propose_handoff::ProposeHandoffTool;
 use crate::ask::tools::{
@@ -177,11 +178,14 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
 /// The ask registry's native tools, sorted. See #12453: the conflict tool is
 /// registered; `workspace_edit` is not. #12921: the own calendar and task
 /// tools are not, with no `[grants]` row (`write_grants_tests`). #12832:
-/// `save_markdown` is.
+/// `save_markdown` is. #12974: both invite tools are.
 const ASK_NATIVE_TOOLS: &[&str] = &[
     // #12945: the read-only `about_me`, registered inside the gate.
     ABOUT_ME_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
+    // #12974: the invite read and its approval-gated private copy.
+    COPY_TOOL_NAME,
+    FIND_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
     // #12832 crit 7: the read of a saved file, offered beside `save_markdown`.
