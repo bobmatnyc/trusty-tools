@@ -173,7 +173,7 @@ fn read_header(entry: &Value) -> Option<(&str, &str)> {
 
 /// The first skip rule that matches, in the order [`classify`] documents.
 fn first_rule(shape: &Shape<'_>) -> Option<SkipReason> {
-    let has_label = |wanted: &str| shape.labels.iter().any(|label| *label == wanted);
+    let has_label = |wanted: &str| shape.labels.contains(&wanted);
     let has_header = |wanted: &str| {
         shape
             .headers

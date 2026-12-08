@@ -227,7 +227,7 @@ async fn the_read_only_set_is_derived_from_the_tool_class() {
     let mut mixed = ToolRegistry::new();
     let extra = ["mcp__trusty-search__search", "a_later_read_tool"];
     for name in NEVER_ON_EVENT.iter().chain(READS).chain(&extra) {
-        mixed.register(Arc::new(Named(*name)));
+        mixed.register(Arc::new(Named(name)));
     }
     let all = tool_names(&mixed);
     let expected: Vec<String> = all.iter().filter(|n| is_read_class(n)).cloned().collect();
@@ -319,7 +319,10 @@ async fn listed_mcp_and_skill_reads_survive_an_event_turn() {
     for tool in [TRAIN_ALERTS_TOOL, TRAIN_SCHEDULE_TOOL] {
         assert!(names.iter().any(|n| n == tool), "{tool}: {names:?}");
     }
-    assert!(!names.iter().any(|n| n == SEND_EMAIL_TOOL_NAME), "{names:?}");
+    assert!(
+        !names.iter().any(|n| n == SEND_EMAIL_TOOL_NAME),
+        "{names:?}"
+    );
 }
 
 /// #12453 F2: `web_search` is not registered on an event or unknown-origin
