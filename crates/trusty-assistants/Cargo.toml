@@ -41,7 +41,7 @@ trusty-mcp = { workspace = true, features = ["config"] }  # JSON-RPC / MCP primi
 # #10662: `memory::embed` imports `embedder::retry_transient_init`, first in
 # trusty-common 0.67.5. The workspace entry admits `^0.67`, so this crate states
 # its own floor, as trusty-memory does. The dev-dependency below matches it.
-trusty-common = { path = "../trusty-common", version = "0.71.0", features = ["credentials", "stdio-mcp-client", "config-cli", "uds", "memory-rpc", "redb-open", "log-drain"] }  # `redb-open` (#5063): named explicitly, because `memory::redb_recovery` uses it directly. `log-drain` (#6537): the `[log_drain]` config section `crate::log_drain` resolves. `config-cli` (#2405): the shared `config` credential verbs.
+trusty-common = { path = "../trusty-common", version = "0.71.0", features = ["credentials", "stdio-mcp-client", "config-cli", "uds", "memory-rpc", "redb-open", "log-drain", "presence-local"] }  # `redb-open` (#5063): named explicitly, because `memory::redb_recovery` uses it directly. `log-drain` (#6537): the `[log_drain]` config section `crate::log_drain` resolves. `config-cli` (#2405): the shared `config` credential verbs. `presence-local` (#13004): the Touch ID / password check `ta approve --yes` runs; it adds no crate on Linux.
 # Why (issue #226): trusty-agents only links `trusty_memory::MemoryMcpService` for
 #      in-process `rpc.discover` merging; it does not need the axum HTTP/SSE
 #      surface. Setting
@@ -98,6 +98,8 @@ fs4 = "1.0"
 regex = "1"
 dirs = "5"
 sha2 = "0.10"
+# #13004: HMAC-SHA256 seal of the approval proof; the workspace pin trusty-mpm uses.
+hmac = { workspace = true }
 tempfile = "3"
 serde_yaml = { workspace = true }
 toml_edit = "0.22"
@@ -127,6 +129,14 @@ unicode-width = { workspace = true }
 #      reachable declaratively via a Python skill. This `install_plugins` mechanism remains available for any
 #      future private launcher.
 trusty-agents-common = { path = "../trusty-agents-common", version = "0.11" }
+
+# #13004: the approval key lives in the login Keychain item
+# `trusty-assistants.architect-proxy`. macOS only; trusty-common's
+# `KeyringStore` is fixed to the `trusty-tools` service, so the crate is
+# reached directly, pinned apple-native only as trusty-mpm's grant key pins it
+# (the workspace entry's `sync-secret-service` pulls libdbus-sys).
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
 
 # [patch.crates-io] moved to workspace root Cargo.toml (Cargo requires
 # [patch] tables to live in the workspace root; see #460 for context).

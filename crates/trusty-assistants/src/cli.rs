@@ -346,13 +346,21 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
 /// [`crate::handoff::approvals::approve_step`] with the same clients as
 /// `ta handoff`. Without `--yes` it prints the proposal and exits 0; with it,
 /// prints the report as one JSON line. Every refusal or failure is an error
-/// with a non-zero exit.
+/// with a non-zero exit. #13004: `--yes` first passes the presence gate —
+/// Touch ID or the password on this Mac, the process's account as the
+/// approver, the login Keychain key, the OS nonce source and the system
+/// clock; the escaped prompt text
+/// ([`crate::handoff::approval_gate::prompt_text`]) goes to stderr. Off
+/// macOS, or over SSH, the gate refuses and nothing is approved.
 /// Test: `approve_without_yes_shows_the_proposal_and_dispatches_nothing`,
 /// `approve_dispatches_the_proposal_once` (in `handoff::tests::approval_tests`),
+/// `the_system_gate_refuses_off_macos` (in `handoff::tests::proof_tests`),
 /// `verbs_route`.
 async fn run_approve(rest: &[String]) -> Result<()> {
+    use crate::handoff::approval_gate::{KeychainKeys, PresenceGate, process_owner};
     use crate::handoff::approvals::{ApproveStep, approve_step};
     use crate::handoff::architect::ARCHITECT_MCP_PROGRAM;
+    use crate::handoff::proof::UrandomNonces;
     use crate::handoff::{Clients, StdioArchitect, StdioTm, UdsTc};
     let yes = rest.iter().any(|a| a == "--yes");
     let words: Vec<&String> = rest.iter().filter(|a| *a != "--yes").collect();
@@ -369,7 +377,20 @@ async fn run_approve(rest: &[String]) -> Result<()> {
         tc: &tc,
         architect: &architect,
     };
-    match approve_step(&home, key, yes, clients).await? {
+    // #13004: the real presence check, account, Keychain key, nonces and clock.
+    let env = |name: &str| std::env::var_os(name);
+    let clock = || chrono::Utc::now().timestamp();
+    let show = |line: &str| eprintln!("{line}");
+    let gate = PresenceGate {
+        presence: &trusty_common::presence_local::LocalAuthenticator,
+        owner: &process_owner,
+        keys: &KeychainKeys,
+        nonces: &UrandomNonces,
+        env: &env,
+        clock: &clock,
+        show: &show,
+    };
+    match approve_step(&home, key, yes, clients, &gate).await? {
         ApproveStep::Review(text) => print!("{text}"),
         ApproveStep::Dispatched(report) => {
             if report.replayed {
