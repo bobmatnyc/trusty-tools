@@ -747,6 +747,70 @@
    }
   },
   {
+   "name": "transcript-path-list",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}"
+   },
+   "payload": {
+    "transcript_path": [
+     1
+    ]
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "TypeError: expected str, bytes or os.PathLike object, not list"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}",
+    "state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "transcript-path-dict",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}"
+   },
+   "payload": {
+    "transcript_path": {
+     "a": 1
+    }
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "TypeError: expected str, bytes or os.PathLike object, not dict"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}",
+    "state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "transcript-path-float",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}"
+   },
+   "payload": {
+    "transcript_path": 1.5
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "TypeError: expected str, bytes or os.PathLike object, not float"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}",
+    "state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
    "name": "read-only-turn",
    "files": {
     "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
@@ -1473,7 +1537,7 @@
    "now": 1796256000,
    "session": null,
    "result": {
-    "error": "IsADirectoryError: [Errno 21] Is a directory: '{tmp}/proj/.trusty-mpm/datg/stamp.json.tmp.46878' -> '{tmp}/proj/.trusty-mpm/datg/stamp.json'"
+    "error": "IsADirectoryError: [Errno 21] Is a directory: '{tmp}/proj/.trusty-mpm/datg/stamp.json.tmp.57941' -> '{tmp}/proj/.trusty-mpm/datg/stamp.json'"
    },
    "stderr": "",
    "after": {

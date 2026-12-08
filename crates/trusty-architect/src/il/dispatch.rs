@@ -267,7 +267,8 @@ fn goal_in(prompt: &str, code: &str) -> Option<String> {
 }
 
 /// Python `a < b` for the JSON values a goal `rank` holds.
-fn py_lt(a: &Json, b: &Json) -> PyResult<bool> {
+// #12298: crate-visible for `il::hook_remind`'s reminder sort.
+pub(crate) fn py_lt(a: &Json, b: &Json) -> PyResult<bool> {
     let num = |v: &Json| match v {
         Json::Int(n) => Some(*n as f64),
         Json::Float(f) => Some(*f),

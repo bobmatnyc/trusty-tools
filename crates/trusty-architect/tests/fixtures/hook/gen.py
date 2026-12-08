@@ -136,7 +136,27 @@ CASES = [
     case("start-empty-ledger", {STATE: state(goals=[], items=[], tasks=[])}, ev("SessionStart")),
     case("start-ledger", {STATE: state()}, ev("SessionStart")),
     case("start-reminders-due", {STATE: state(tasks=REMIND)}, ev("SessionStart")),
-    case("start-per-pm-session", {DATG + "/pm-a/state.json": state()}, ev("SessionStart"),
+    # #12298: a raise in the reminders block drops the REMINDERS line; a done task keeps the digest out of it.
+    case("start-reminder-without-n", {STATE: state(tasks=[task("zq-T01", status="done", reminders=[
+        {"at": "2026-12-02T09:00Z", "every": None, "note": "no number", "state": "fired"}])])}, ev("SessionStart")),
+    case("start-reminder-bad-at", {STATE: state(tasks=[task("zq-T01", status="done", reminders=[
+        {"n": 1, "at": "2026-12-02T09:00Z", "every": None, "note": "fired and fine", "state": "fired"},
+        {"n": 2, "at": "tomorrow", "every": None, "note": "unparsed time", "state": "pending"}])])},
+         ev("SessionStart")),
+    case("start-task-without-id", {STATE: state(tasks=[{"goal": "zq-G01", "status": "done", "title": "x", "reminders": [
+        {"n": 1, "at": "2026-12-02T09:00Z", "every": None, "note": "no task id", "state": "fired"}]}])},
+         ev("SessionStart")),
+    case("start-reminder-sort-raises", {STATE: state(tasks=[task("zq-T01", status="done", reminders=[
+        {"n": 1, "at": 5, "every": None, "note": "int time", "state": "fired"},
+        {"n": 2, "at": "2026-12-02T09:00Z", "every": None, "note": "str time", "state": "fired"}])])},
+         ev("SessionStart")),
+    # #12298: the digest raises (a live reminder without `note`); `dig = rl`, with no newline.
+    case("start-digest-raises", {STATE: state(tasks=[task("zq-T01", reminders=[
+        {"n": 1, "at": "2026-12-09T10:00Z", "every": None, "state": "pending"}])])}, ev("SessionStart")),
+    case("start-digest-raises-after-reminders", {STATE: state(tasks=[task("zq-T01", reminders=[
+        {"n": 1, "at": "2026-12-02T09:00Z", "every": None, "note": "due", "state": "fired"},
+        {"n": 2, "at": "2026-12-09T10:00Z", "every": None, "state": "pending"}])])}, ev("SessionStart")),
+    case("start-per-pm-session",{DATG + "/pm-a/state.json": state()}, ev("SessionStart"),
          env={**PROJ, "DATG_SESSION": "pm-a"}),
     case("start-env-session-without-directory", {STATE: state()}, ev("SessionStart"),
          env={**PROJ, "DATG_SESSION": "pm-b"}),

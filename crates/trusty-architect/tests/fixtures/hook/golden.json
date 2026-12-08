@@ -73,6 +73,114 @@
    "misses": []
   },
   {
+   "name": "start-reminder-without-n",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\", \"reminders\": [{\"at\": \"2026-12-02T09:00Z\", \"every\": null, \"note\": \"no number\", \"state\": \"fired\"}]}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\", \"reminders\": [{\"at\": \"2026-12-02T09:00Z\", \"every\": null, \"note\": \"no number\", \"state\": \"fired\"}]}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-reminder-bad-at",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-12-02T09:00Z\", \"every\": null, \"note\": \"fired and fine\", \"state\": \"fired\"}, {\"n\": 2, \"at\": \"tomorrow\", \"every\": null, \"note\": \"unparsed time\", \"state\": \"pending\"}]}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-12-02T09:00Z\", \"every\": null, \"note\": \"fired and fine\", \"state\": \"fired\"}, {\"n\": 2, \"at\": \"tomorrow\", \"every\": null, \"note\": \"unparsed time\", \"state\": \"pending\"}]}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-task-without-id",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"x\", \"reminders\": [{\"n\": 1, \"at\": \"2026-12-02T09:00Z\", \"every\": null, \"note\": \"no task id\", \"state\": \"fired\"}]}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"x\", \"reminders\": [{\"n\": 1, \"at\": \"2026-12-02T09:00Z\", \"every\": null, \"note\": \"no task id\", \"state\": \"fired\"}]}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-reminder-sort-raises",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\", \"reminders\": [{\"n\": 1, \"at\": 5, \"every\": null, \"note\": \"int time\", \"state\": \"fired\"}, {\"n\": 2, \"at\": \"2026-12-02T09:00Z\", \"every\": null, \"note\": \"str time\", \"state\": \"fired\"}]}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nIL DIGEST zq (zq) v3 written_at=never IL=STALE\\nSESSION\\n  none recorded\\n  owed: NOT RECORDED\\nGOALS\\n  zq-G01 r1 goal zq-G01\\nITEMS (open/answered)\\n  zq-D01 [open] item zq-D01\\n  zq-A02 [answered] item zq-A02\\nRECENT\\nPOINTERS\\n  archive: {tmp}/proj/.trusty-mpm/datg/archive.jsonl\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\", \"reminders\": [{\"n\": 1, \"at\": 5, \"every\": null, \"note\": \"int time\", \"state\": \"fired\"}, {\"n\": 2, \"at\": \"2026-12-02T09:00Z\", \"every\": null, \"note\": \"str time\", \"state\": \"fired\"}]}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-digest-raises",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-12-09T10:00Z\", \"every\": null, \"state\": \"pending\"}]}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-12-09T10:00Z\", \"every\": null, \"state\": \"pending\"}]}]}"
+   },
+   "misses": []
+  },
+  {
+   "name": "start-digest-raises-after-reminders",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-12-02T09:00Z\", \"every\": null, \"note\": \"due\", \"state\": \"fired\"}, {\"n\": 2, \"at\": \"2026-12-09T10:00Z\", \"every\": null, \"state\": \"pending\"}]}]}"
+   },
+   "stdin": "{\"hook_event_name\": \"SessionStart\"}",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "{tmp}/proj"
+   },
+   "task_ref_mode": null,
+   "cwd": null,
+   "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"DATG rules (state: .trusty-mpm/datg/state.json). Only writer: one `python3 {checkout}/scripts/datg.py <verb>` call at the end of EVERY turn. 1) Every Agent dispatch prompt starts 'Task: zq-Txx@MMDD' (an open task; a subagent carries its parent's id; the goal is read from the ledger; unplanned work stacks on a task or waits). 2) Handbacks end 'Task: <id>@MMDD | done: <x> | est: <x> | remaining: <x> | pct: <n>', above it Goals, Open D/A, Next. 3) Owner questions are D, owner actions are A (options, recommendation first); cite ids. 4) Before dispatch: does it serve the top goal? If not, record a D 'drift:'. 5) Unsettled D/A: set esc=architect and SendMessage tm-architect. 6) Relayed answer: write it in, act, close with a verified outcome. Never change goal ranks. No secret values. TOP zq-G01 goal zq-G01; OPEN zq-D01; ANSWERED zq-A02\\nREMINDERS DUE, act on them this turn; <OWNER> acks with `ack <id>`: zq-T01#1 due\"}}",
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-12-02T09:00Z\", \"every\": null, \"note\": \"due\", \"state\": \"fired\"}, {\"n\": 2, \"at\": \"2026-12-09T10:00Z\", \"every\": null, \"state\": \"pending\"}]}]}"
+   },
+   "misses": []
+  },
+  {
    "name": "start-per-pm-session",
    "files": {
     "proj/.trusty-mpm/datg/pm-a/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"done\", \"rank\": 2}], \"items\": [{\"id\": \"zq-D01\", \"kind\": \"question\", \"status\": \"open\", \"goal\": \"zq-G01\", \"title\": \"item zq-D01\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}, {\"id\": \"zq-A02\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"zq-G01\", \"title\": \"item zq-A02\", \"opts\": [], \"answer\": \"\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}"

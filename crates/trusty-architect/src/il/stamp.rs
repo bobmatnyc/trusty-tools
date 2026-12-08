@@ -430,16 +430,27 @@ fn os_text(e: &IlError, path: &Path) -> String {
 /// `ctx.warnings` as `log write failed (<OSError>)` and the stamp is still written.
 ///
 /// # Errors
-/// A [`PyErr`] on a transcript or stamp value of the wrong shape (before the
-/// lock when it is in the transcript); `Il` for the lock, `state.json`, or the
+/// A [`PyErr`] on a `transcript_path`, transcript or stamp value of the wrong
+/// shape (before the lock when it is the path or the transcript); `Il` for the lock, `state.json`, or the
 /// `stamp.json` write, which leaves the old stamp and no temp file.
 /// Test: `stamp_golden_replays_against_the_port`,
 /// `stamp_write_failure_keeps_the_old_stamp_and_leaves_no_temp`.
 pub fn stamp_turn(ledger: &Ledger, payload: &Json, ctx: &mut Ctx) -> Result<Json, StampError> {
     let tools = match dget(payload, "transcript_path")?.filter(|p| p.truthy()) {
         Some(Json::Str(p)) => turn_tools(Path::new(p), TAIL_BYTES)?,
-        // #12298: Python `open()`s a non-str path (an int is a descriptor); the port reads none.
-        _ => None,
+        // #12298: Python `open()`s an int (or bool) as a file descriptor; the port reads none.
+        None | Some(Json::Int(_) | Json::Bool(_)) => None,
+        // #12298: `open()` raises on any other truthy path, before the lock; nothing is written.
+        Some(other) => {
+            return Err(PyErr {
+                kind: "TypeError",
+                msg: format!(
+                    "expected str, bytes or os.PathLike object, not {}",
+                    type_of(other)
+                ),
+            }
+            .into());
+        }
     }
     .unwrap_or_default();
     let (changed, ours) = turn_effect(&tools)?;

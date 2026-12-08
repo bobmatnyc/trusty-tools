@@ -151,6 +151,13 @@ STAMP_TURN = [
     stamp_case("no-transcript", {STATE: state()}, {}),
     stamp_case("transcript-empty-path", {STATE: state()}, {"transcript_path": ""}),
     stamp_case("transcript-missing", {STATE: state()}, P),
+    # #12298: `open()` raises TypeError on these before the lock; the stamp below must stay as it is.
+    stamp_case("transcript-path-list", {STATE: state(v=4), STAMP: '{"v": 3, "stale_turns": 2, "changed_epoch": 100}'},
+               {"transcript_path": [1]}),
+    stamp_case("transcript-path-dict", {STATE: state(v=4), STAMP: '{"v": 3, "stale_turns": 2, "changed_epoch": 100}'},
+               {"transcript_path": {"a": 1}}),
+    stamp_case("transcript-path-float", {STATE: state(v=4), STAMP: '{"v": 3, "stale_turns": 2, "changed_epoch": 100}'},
+               {"transcript_path": 1.5}),
     stamp_case("read-only-turn", {STATE: state(), T: LS}, P),
     stamp_case("edit-first-stale", {STATE: state(), T: EDIT}, P),
     stamp_case("edit-with-session", {STATE: state(), T: EDIT}, P, session="pm-a"),

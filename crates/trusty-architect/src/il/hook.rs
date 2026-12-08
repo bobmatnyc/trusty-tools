@@ -35,16 +35,15 @@ use std::time::Duration;
 use super::dispatch::{check_dispatch, index, items, str_of, task_problem, top_goal, type_of};
 use super::error::IlError;
 use super::guards::{PyErr, PyResult};
+use super::hook_remind::{digest_raises, footer};
 use super::json::{Json, obj};
 use super::ledger::Ledger;
 use super::ops::Ctx;
-use super::remind::listing;
 use super::stamp::{StampError, log_hook_warning, stamp_turn};
 use super::store::{Paths, Where, load_state, per_pm_session_with, resolve_with};
 use crate::architect_config::Env;
 use crate::clock::Clock;
 use crate::hooks::datg_start::RULES;
-use crate::hooks::pending_dedupe::short;
 use crate::pyjson_load::{PyValue, loads};
 use crate::pyval::{dumps_compact, from_json, get, to_json, truthy};
 use crate::tasks::track::tag_mode::read_mode;
@@ -55,10 +54,6 @@ pub const HOOK_LOCK_WAIT: Duration = Duration::from_millis(500);
 
 /// `build_digest`'s default token budget.
 const DIGEST_TOKENS: i64 = 3000;
-/// `il_remind.FOOTER_MAX`.
-const FOOTER_MAX: usize = 5;
-/// `il_remind.FOOTER_NOTE`, cut by `msg_limits.short`.
-const FOOTER_NOTE: usize = 120;
 
 /// What [`run_hook`] reads besides stdin.
 pub struct HookEnv<'a> {
@@ -194,29 +189,6 @@ fn document(event: &str, pairs: &[(&str, &str)]) -> Json {
     obj([("hookSpecificOutput", inner)])
 }
 
-/// `il_remind.footer_line(il_remind.unacked(st, now))` after its `Reminders (ack): `
-/// label: at most [`FOOTER_MAX`] `<task>#<n> <note>` (note folded and cut at a
-/// word to [`FOOTER_NOTE`]) joined by ` · `, then `+N more`; `None` for none.
-fn reminders(st: &Json, now: f64) -> Option<String> {
-    let rows = listing(st, now.floor() as i64, true, false);
-    if rows.is_empty() {
-        return None;
-    }
-    let mut parts: Vec<String> = rows
-        .iter()
-        .take(FOOTER_MAX)
-        .map(|x| {
-            let n = x.get("n").map_or_else(|| "None".to_owned(), Json::py_str);
-            let note = short(&PyValue::Str(x.s("note").to_owned()), FOOTER_NOTE);
-            format!("{}#{n} {note}", x.s("task"))
-        })
-        .collect();
-    if rows.len() > FOOTER_MAX {
-        parts.push(format!("+{} more", rows.len() - FOOTER_MAX));
-    }
-    Some(parts.join(" \u{b7} "))
-}
-
 /// The SessionStart `additionalContext`.
 fn session_start(st: &Json, site: &Site<'_>, hx: &HookEnv<'_>) -> Result<String, HookFault> {
     let mut py = hx
@@ -233,19 +205,26 @@ fn session_start(st: &Json, site: &Site<'_>, hx: &HookEnv<'_>) -> Result<String,
     let text = RULES.replace("{code}", st.s("code")).replace("{py}", &py);
     let s = summary(st)?;
     let now = hx.clock.now_unix();
-    let rl = reminders(st, now).map_or_else(String::new, |rest| {
-        // #12599: the owner's name is the caller's, never a literal.
-        format!(
-            "\nREMINDERS DUE, act on them this turn; {} acks with `ack <id>`: {rest}",
-            hx.owner_name
-        )
-    });
+    // #12298: any raise in the Python's reminders block is `rl = ""` (the line dropped).
+    let rl = footer(st, now)
+        .filter(|rest| !rest.is_empty())
+        .map_or_else(String::new, |rest| {
+            // #12599: the owner's name is the caller's, never a literal.
+            format!(
+                "\nREMINDERS DUE, act on them this turn; {} acks with `ack <id>`: {rest}",
+                hx.owner_name
+            )
+        });
     // `_digest_sections`: `per_pm_session(project) or DATG_SESSION or code`.
     let name = pm
         .or_else(|| (hx.env)("DATG_SESSION").filter(|v| !v.is_empty()))
         .unwrap_or_else(|| st.s("code").to_owned());
-    let dig = super::build_digest(&site.ledger.paths, &name, st, DIGEST_TOKENS, now);
     let sep = if s.is_empty() { "" } else { " " };
+    // #12298: a raising digest is `dig = rl`: no newline and no digest.
+    if digest_raises(st) {
+        return Ok(format!("{text}{sep}{s}{rl}"));
+    }
+    let dig = super::build_digest(&site.ledger.paths, &name, st, DIGEST_TOKENS, now);
     Ok(format!("{text}{sep}{s}{rl}\n{dig}"))
 }
 
