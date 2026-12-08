@@ -118,13 +118,17 @@ async fn grep_endpoint_bad_regex_is_400() {
 #[serial_test::parallel]
 async fn grep_endpoint_reads_windows_1252_pascal_sources() {
     let (state, _id, tmp) = stage_grep_index(&[
-        ("src/INET.PAS", "placeholder\n"),
+        ("src/PROJECT.PAS", "placeholder\n"),
         ("src/Old.dfm", "placeholder\n"),
         ("src/other.rs", "placeholder\n"),
     ])
     .await;
     let root = tmp.path().join("src");
-    std::fs::write(root.join("INET.PAS"), b"unit Inet;\n// caf\xE9 Connect\n").unwrap();
+    std::fs::write(
+        root.join("PROJECT.PAS"),
+        b"unit Project;\n// caf\xE9 Connect\n",
+    )
+    .unwrap();
     std::fs::write(root.join("Old.dfm"), b"\xFF\x0A\x00TPF0 Connect\x00").unwrap();
     std::fs::write(root.join("other.rs"), b"// caf\xE9 Connect\n").unwrap();
 
@@ -132,7 +136,7 @@ async fn grep_endpoint_reads_windows_1252_pascal_sources() {
         .await
         .expect("200");
     assert_eq!(resp.total, 1, "{:?}", resp.matches);
-    assert_eq!(resp.matches[0].file, "src/INET.PAS");
+    assert_eq!(resp.matches[0].file, "src/PROJECT.PAS");
     assert_eq!(resp.matches[0].line, 2);
     assert_eq!(resp.matches[0].text, "// caf\u{E9} Connect");
 }

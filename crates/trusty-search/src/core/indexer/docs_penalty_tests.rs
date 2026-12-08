@@ -32,7 +32,7 @@ fn test_code_mode_allows_source_extensions() {
         "app.rb",
         "Component.fs",
         "src/Unit1.pas",
-        "INET.DPR",
+        "PROJECT.DPR",
         "Package.dpk",
         "defs.inc",
     ] {
@@ -285,7 +285,7 @@ fn test_sql_allowed_in_code_and_data() {
 fn test_pascal_sources_rank_as_source() {
     // Why: Delphi sources must rank like any other language; the `.dfm` form
     // is not source and stays out of code mode.
-    for path in &["src/Unit1.pas", "INET.DPR", "Pkg.dpk", "defs.inc"] {
+    for path in &["src/Unit1.pas", "PROJECT.DPR", "Pkg.dpk", "defs.inc"] {
         assert_eq!(
             doc_score_penalty(path, SearchMode::Code),
             (1.0, None),

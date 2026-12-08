@@ -2384,14 +2384,14 @@ mod tests {
     }
 
     /// Delphi / Object Pascal sources and forms enter the walk whatever the
-    /// extension's case (`INET.DPR` occurs in real trees).
+    /// extension's case.
     #[test]
     fn test_walker_includes_pascal_sources_any_case() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let root = tmp.path();
         let expected = [
             "Unit1.pas",
-            "INET.DPR",
+            "PROJECT.DPR",
             "Pkg.dpk",
             "defs.INC",
             "Main.dfm",

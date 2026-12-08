@@ -5,8 +5,8 @@
 //! refused them and they never reached the index or `grep`. A `.dfm` form can
 //! also be a binary resource stream, which has no text to index.
 //! What: [`decode`] turns a Pascal-family file's bytes into indexable text:
-//! UTF-8 as-is, anything else decoded as Windows-1252, and a binary form as
-//! empty text so it yields no chunks. Chunking stays the plain sliding window;
+//! UTF-16 with a BOM, UTF-8 as-is, anything else decoded as Windows-1252, and
+//! a binary `.dfm` form as empty text so it yields no chunks. Chunking stays the plain sliding window;
 //! there is no Pascal grammar.
 //! Test: the `tests` module below; `pascal_sources_are_read_as_text`
 //! covers the read path the reindex, watcher and grep share.
@@ -37,7 +37,8 @@ const RESOURCE_HEADER: [u8; 3] = [0xFF, 0x0A, 0x00];
 /// Whether `bytes` is a binary form or other binary content, not text.
 ///
 /// What: `true` for a resource header, a `TPF0` signature, or any NUL byte.
-/// A text-form `.dfm` starts with `object`/`inherited` and has no NUL.
+/// A text-form `.dfm` starts with `object`/`inherited` and has no NUL. Only
+/// [`decode`] of a `.dfm` consults this; a source file is never dropped.
 /// Test: `binary_forms_are_detected`.
 pub fn is_binary_form(bytes: &[u8]) -> bool {
     bytes.starts_with(&RESOURCE_HEADER)
@@ -47,12 +48,19 @@ pub fn is_binary_form(bytes: &[u8]) -> bool {
 
 /// Decode a Pascal-family file's bytes to text for indexing and grep.
 ///
-/// What: binary content becomes the empty string; valid UTF-8 (a leading BOM
-/// stripped) is returned unchanged; anything else is decoded as Windows-1252,
-/// which maps every byte, so this never fails.
-/// Test: `utf8_is_kept`, `cp1252_is_decoded`, `binary_forms_decode_to_nothing`.
-pub fn decode(bytes: Vec<u8>) -> String {
-    if is_binary_form(&bytes) {
+/// What: a UTF-16 LE/BE byte-order mark decodes the rest as UTF-16. Otherwise
+/// a binary `.dfm` form (`ext` is the extension, any case) becomes the empty
+/// string; valid UTF-8 (a leading BOM stripped) is returned unchanged; anything
+/// else is decoded as Windows-1252, which maps every byte, so this never fails.
+/// A source file (`.pas`, `.dpr`, `.dpk`, `.inc`) is never emptied, even with a
+/// stray NUL (#13035 review).
+/// Test: `utf8_is_kept`, `cp1252_is_decoded`, `binary_forms_decode_to_nothing`,
+/// `utf16_with_bom_is_decoded`, `a_source_with_a_nul_keeps_its_text`.
+pub fn decode(ext: &str, bytes: Vec<u8>) -> String {
+    if let Some(text) = decode_utf16_bom(&bytes) {
+        return text;
+    }
+    if ext.eq_ignore_ascii_case("dfm") && is_binary_form(&bytes) {
         return String::new();
     }
     match String::from_utf8(bytes) {
@@ -62,6 +70,27 @@ pub fn decode(bytes: Vec<u8>) -> String {
         },
         Err(err) => decode_cp1252(err.as_bytes()),
     }
+}
+
+/// Decode `bytes` as UTF-16 when it opens with a LE (`FF FE`) or BE (`FE FF`)
+/// byte-order mark; `None` without one. Bad units and an odd trailing byte
+/// become U+FFFD.
+fn decode_utf16_bom(bytes: &[u8]) -> Option<String> {
+    let (rest, little_endian) = match bytes {
+        [0xFF, 0xFE, rest @ ..] => (rest, true),
+        [0xFE, 0xFF, rest @ ..] => (rest, false),
+        _ => return None,
+    };
+    let units = rest.chunks(2).map(|pair| match (pair, little_endian) {
+        ([lo, hi], true) | ([hi, lo], false) => u16::from_le_bytes([*lo, *hi]),
+        // An odd trailing byte: not a whole code unit.
+        _ => 0xFFFD,
+    });
+    Some(
+        char::decode_utf16(units)
+            .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+    )
 }
 
 /// Map each byte through Windows-1252.
@@ -93,9 +122,9 @@ mod tests {
     #[test]
     fn utf8_is_kept() {
         let src = "unit Main;\n// café\n".as_bytes().to_vec();
-        assert_eq!(decode(src), "unit Main;\n// café\n");
+        assert_eq!(decode("pas", src), "unit Main;\n// café\n");
         let bom = b"\xEF\xBB\xBFunit A;".to_vec();
-        assert_eq!(decode(bom), "unit A;");
+        assert_eq!(decode("pas", bom), "unit A;");
     }
 
     #[test]
@@ -103,9 +132,40 @@ mod tests {
         // 0xE9 = e-acute, 0x80 = euro sign, 0x93/0x94 = curly double quotes.
         let src = b"// caf\xE9 \x80 \x93q\x94\nprocedure Go;".to_vec();
         assert_eq!(
-            decode(src),
+            decode("pas", src),
             "// caf\u{E9} \u{20AC} \u{201C}q\u{201D}\nprocedure Go;"
         );
+    }
+
+    /// UTF-16 text is full of NUL bytes; with a BOM it decodes for every
+    /// Pascal extension, forms included.
+    #[test]
+    fn utf16_with_bom_is_decoded() {
+        let text = "unit Gr\u{FC}\u{DF}e;\r\nend.";
+        let mut le = vec![0xFF, 0xFE];
+        let mut be = vec![0xFE, 0xFF];
+        for unit in text.encode_utf16() {
+            le.extend_from_slice(&unit.to_le_bytes());
+            be.extend_from_slice(&unit.to_be_bytes());
+        }
+        for ext in ["pas", "INC", "dfm"] {
+            assert_eq!(decode(ext, le.clone()), text, "LE {ext}");
+            assert_eq!(decode(ext, be.clone()), text, "BE {ext}");
+        }
+    }
+
+    /// A source file with a stray NUL keeps its text; only a `.dfm` drops.
+    #[test]
+    fn a_source_with_a_nul_keeps_its_text() {
+        let src = b"unit A;\n\x00procedure Go;\n".to_vec();
+        for ext in ["pas", "DPR", "dpk", "inc"] {
+            assert_eq!(
+                decode(ext, src.clone()),
+                "unit A;\n\0procedure Go;\n",
+                "{ext}"
+            );
+        }
+        assert_eq!(decode("dfm", src), "");
     }
 
     #[test]
@@ -119,7 +179,10 @@ mod tests {
 
     #[test]
     fn binary_forms_decode_to_nothing() {
-        assert_eq!(decode(b"\xFF\x0A\x00TFORM1\x00\x30\x10".to_vec()), "");
-        assert_eq!(decode(b"TPF0\x06TForm1\x05Form1".to_vec()), "");
+        assert_eq!(
+            decode("dfm", b"\xFF\x0A\x00TFORM1\x00\x30\x10".to_vec()),
+            ""
+        );
+        assert_eq!(decode("DFM", b"TPF0\x06TForm1\x05Form1".to_vec()), "");
     }
 }

@@ -267,12 +267,11 @@ pub async fn read_content_with_cap(path: &Path, cap: u64) -> Result<String, Stri
 /// through [`pascal::decode`]; every other file is `read_to_string` unchanged.
 /// Test: `pascal_sources_are_read_as_text`.
 pub async fn read_text(path: &Path) -> std::io::Result<String> {
-    let is_pascal = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(pascal::is_pascal_ext);
-    if is_pascal {
-        return tokio::fs::read(path).await.map(pascal::decode);
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if pascal::is_pascal_ext(ext) {
+        return tokio::fs::read(path)
+            .await
+            .map(|bytes| pascal::decode(ext, bytes));
     }
     tokio::fs::read_to_string(path).await
 }
@@ -451,7 +450,10 @@ mod tests {
             std::fs::write(&p, bytes).unwrap();
             p
         };
-        let ansi = write("INET.DPR", b"program Inet;\n// caf\xE9 \x80\nbegin\nend.\n");
+        let ansi = write(
+            "PROJECT.DPR",
+            b"program Project;\n// caf\xE9 \x80\nbegin\nend.\n",
+        );
         let utf8 = write("Unit1.pas", "unit Unit1;\n// café\nend.\n".as_bytes());
         let text_form = write(
             "Main.dfm",
@@ -465,8 +467,8 @@ mod tests {
 
         let text = read_content(&ansi).await.expect("cp1252 .DPR must read");
         assert!(text.contains("caf\u{E9} \u{20AC}"), "{text}");
-        let (chunks, _) = crate::core::chunker::chunk_ast("INET.DPR", &text);
-        assert!(chunks.iter().any(|c| c.content.contains("program Inet")));
+        let (chunks, _) = crate::core::chunker::chunk_ast("PROJECT.DPR", &text);
+        assert!(chunks.iter().any(|c| c.content.contains("program Project")));
 
         let text = read_content(&utf8).await.expect("utf-8 .pas must read");
         assert!(text.contains("caf\u{E9}"), "{text}");
