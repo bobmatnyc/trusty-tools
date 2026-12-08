@@ -23,6 +23,7 @@ use golden_source::source_problems;
 use serde_json::{Value, json};
 use trusty_architect::FakeClock;
 use trusty_architect::il::hook::{HOOK_LOCK_WAIT, HookEnv, run_hook};
+use trusty_architect::install_paths::config_dir;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -89,9 +90,11 @@ fn replay(c: &Value, now: f64) -> Result<Value, Box<dyn std::error::Error>> {
     lay_out(tmp, &c["files"])?;
     let home = tmp.join("home");
     if let Some(mode) = c["task_ref_mode"].as_str() {
-        fs::create_dir_all(home.join(".trusty-mpm"))?;
+        let config = config_dir(&home, &|_: &str| None)?.path;
+        let mpm = config.join(".trusty-mpm");
+        fs::create_dir_all(&mpm)?;
         fs::write(
-            home.join(".trusty-mpm/config.toml"),
+            mpm.join("config.toml"),
             format!("[pm]\ntask_ref_mode = \"{mode}\"\n"),
         )?;
     }

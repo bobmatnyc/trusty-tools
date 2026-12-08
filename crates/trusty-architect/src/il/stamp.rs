@@ -494,7 +494,7 @@ mod tests {
             "x && git  push",
             "gh pr create",
             "cargo publish",
-            "tmux send-keys -t a",
+            "tmux send-keys -t =a",
             "rm x",
             "a;mv b c",
             "a |  rm x",

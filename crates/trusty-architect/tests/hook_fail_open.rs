@@ -27,6 +27,7 @@ use il_support::{fixture, project_with, run_at};
 use trusty_architect::FakeClock;
 use trusty_architect::il::hook::{HOOK_LOCK_WAIT, HookEnv, HookFault, HookOut, run_hook};
 use trusty_architect::il::{Env, IlError};
+use trusty_architect::install_paths::config_dir;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -79,9 +80,11 @@ fn hook(proj: &Path, home: &Path, extra: &[(&str, &str)], wait: Duration, stdin:
 
 /// tm's `config.toml` under `home` with `[pm] task_ref_mode = mode`.
 fn set_mode(home: &Path, mode: &str) -> R {
-    fs::create_dir_all(home.join(".trusty-mpm"))?;
+    let config = config_dir(home, &|_: &str| None)?.path;
+    let mpm = config.join(".trusty-mpm");
+    fs::create_dir_all(&mpm)?;
     fs::write(
-        home.join(".trusty-mpm/config.toml"),
+        mpm.join("config.toml"),
         format!("[pm]\ntask_ref_mode = \"{mode}\"\n"),
     )?;
     Ok(())
