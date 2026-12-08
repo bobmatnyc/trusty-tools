@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::approval_gate::{GateError, PresenceGate, shown};
+use super::approval_gate::{GateError, PresenceGate, needs_escape, shown};
 use super::architect::{self, ArchitectEnvelope, HandoffOrigin};
 use super::ledger::{JsonlRecord, LockedJsonl, now};
 use super::proof::{ApprovalProof, Binding};
@@ -552,6 +552,32 @@ pub fn shown_error(error: anyhow::Error) -> anyhow::Error {
         out = out.context(outer);
     }
     out
+}
+
+/// `report` as the one JSON line `ta approve --yes` and `ta handoff` print.
+///
+/// Why: #13006 — serde_json leaves bidirectional and other invisible
+/// characters raw, so a key could reorder or hide text on the terminal.
+/// What: `serde_json::to_string`, then every character [`needs_escape`] names
+/// written as JSON `\uXXXX` escapes (a surrogate pair above U+FFFF). The JSON
+/// decodes to the same values; ASCII-only output is byte-identical.
+/// Test: `super::tests::approval_tests::a_report_json_escapes_a_bidi_key`,
+/// `super::tests::approval_tests::an_ascii_report_json_is_unchanged`,
+/// `super::tests::approval_tests::a_report_json_escapes_above_u_ffff_as_a_surrogate_pair`.
+pub fn report_json(report: &HandoffReport) -> serde_json::Result<String> {
+    let json = serde_json::to_string(report)?;
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if needs_escape(c) {
+            let mut units = [0u16; 2];
+            for unit in c.encode_utf16(&mut units) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    Ok(out)
 }
 
 /// `result` with its error, if any, passed through [`shown_error`].

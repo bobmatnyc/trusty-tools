@@ -346,7 +346,8 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
         architect: &architect,
     };
     let report = handoff(&home, &args, clients).await?;
-    println!("{}", serde_json::to_string(&report)?);
+    // #13006: escape invisible characters in the key with JSON escapes.
+    println!("{}", crate::handoff::report_json(&report)?);
     Ok(())
 }
 
@@ -411,7 +412,8 @@ async fn run_approve(rest: &[String]) -> Result<()> {
                 // #13006: the key is escaped before it reaches the terminal.
                 eprintln!("{}", replayed_notice(key));
             }
-            println!("{}", serde_json::to_string(&report)?);
+            // #13006: escape invisible characters in the key with JSON escapes.
+            println!("{}", crate::handoff::report_json(&report)?);
         }
     }
     Ok(())

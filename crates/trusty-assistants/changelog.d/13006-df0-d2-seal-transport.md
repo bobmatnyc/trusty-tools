@@ -31,5 +31,7 @@ Security
   without `--yes` (task escaped line by line) and the `--yes` notice for a key
   already sent. Control, bidirectional and other invisible characters show
   as escapes such as `\u{1b}`. Error messages from `ta approve` and
-  `ta handoff` are escaped the same way on the terminal. The stored, sealed
-  and dispatched text, and the JSON output, are unchanged.
+  `ta handoff` are escaped the same way on the terminal. Their one-line JSON
+  reports write those characters as JSON `\uXXXX` escapes, so the JSON
+  decodes to the same values and ASCII-only output is unchanged. The stored,
+  sealed and dispatched text is unchanged.

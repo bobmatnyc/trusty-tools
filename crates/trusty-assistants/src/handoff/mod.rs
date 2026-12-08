@@ -50,7 +50,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use approvals::shown_result;
+pub use approvals::{report_json, shown_result};
 pub use architect::{ArchitectClient, StdioArchitect};
 pub use clients::{CallError, StdioTm, TcClient, TmClient, TmSessionState, UdsTc};
 pub use ledger::{LEDGER_FILE, Ledger, LedgerEntry, LedgerRecord, Outcome, TmSessionUse};

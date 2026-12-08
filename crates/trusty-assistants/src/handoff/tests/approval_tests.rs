@@ -2,7 +2,7 @@
 
 use super::super::approvals::{
     ApprovalError, Approvals, ApproveStep, Decision, approve, approve_step, propose,
-    replayed_notice, shown_error, task_hash,
+    replayed_notice, report_json, shown_error, task_hash,
 };
 use super::super::{Clients, HandoffReport, Ledger, Target, TmSessionUse};
 use super::{FakeArchitect, FakeTc, FakeTm, Seen, TestGate, home};
@@ -384,4 +384,48 @@ fn an_error_line_escapes_a_bidi_key() {
         "{line:?}"
     );
     assert_eq!(ApprovalError::UnknownProposal { key }.to_string(), raw);
+}
+
+/// A tm report carrying `key`.
+fn report_with_key(key: &str) -> HandoffReport {
+    HandoffReport {
+        key: key.to_string(),
+        target: Target::Tm,
+        handle: "session-1".to_string(),
+        tm_session: None,
+        replayed: false,
+    }
+}
+
+/// Why: #13006 — the printed report held a raw bidirectional key.
+/// Test: itself.
+#[test]
+fn a_report_json_escapes_a_bidi_key() {
+    let key = "k\u{202E}x";
+    let json = report_json(&report_with_key(key)).expect("json");
+    assert!(!json.contains('\u{202E}'), "{json:?}");
+    assert!(json.contains("k\\u202ex"), "{json:?}");
+    let value: serde_json::Value = serde_json::from_str(&json).expect("decode");
+    assert_eq!(value["key"], key);
+}
+
+/// Why: #13006 — an ASCII-only report prints exactly as before.
+/// Test: itself.
+#[test]
+fn an_ascii_report_json_is_unchanged() {
+    let report = report_with_key("k-1");
+    let plain = serde_json::to_string(&report).expect("plain");
+    assert_eq!(report_json(&report).expect("json"), plain);
+}
+
+/// Why: #13006 — a character above U+FFFF is escaped as a surrogate pair.
+/// Test: itself.
+#[test]
+fn a_report_json_escapes_above_u_ffff_as_a_surrogate_pair() {
+    let key = "k\u{E0001}x";
+    let json = report_json(&report_with_key(key)).expect("json");
+    assert!(!json.contains('\u{E0001}'), "{json:?}");
+    assert!(json.contains("k\\udb40\\udc01x"), "{json:?}");
+    let value: serde_json::Value = serde_json::from_str(&json).expect("decode");
+    assert_eq!(value["key"], key);
 }

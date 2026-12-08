@@ -200,20 +200,21 @@ pub fn prompt_text(key: &str, request: &str) -> String {
     let mut content = request.lines().map(str::trim).filter(|l| !l.is_empty());
     let first = content.next();
     let more_lines = content.count();
-    let mut shown = String::new();
+    // #13006: not `shown`, which would shadow the function of that name.
+    let mut head = String::new();
     let (mut width, mut cut) = (0usize, 0usize);
     for c in first.unwrap_or_default().chars() {
         let piece = visible(c);
         let len = piece.chars().count();
         if cut == 0 && width + len <= SHOWN_LINE_CHARS {
-            shown.push_str(&piece);
+            head.push_str(&piece);
             width += len;
         } else {
             cut += 1;
         }
     }
     if first.is_none() {
-        shown.push_str("(the request is blank)");
+        head.push_str("(the request is blank)");
     }
     let mut missing = Vec::new();
     if cut > 0 {
@@ -223,7 +224,7 @@ pub fn prompt_text(key: &str, request: &str) -> String {
         missing.push(format!("{more_lines} more line{}", plural(more_lines)));
     }
     let key = shown(key);
-    let mut text = format!("approve request `{key}`: {shown}");
+    let mut text = format!("approve request `{key}`: {head}");
     if !missing.is_empty() {
         text.push_str(&format!(" [NOT ALL SHOWN: {}]", missing.join(", ")));
     }
@@ -258,7 +259,7 @@ fn visible(c: char) -> String {
 /// interlinear annotation controls, and every [`is_default_ignorable`]
 /// character (bidirectional controls, zero-width characters, tags and the
 /// rest that render as nothing).
-fn needs_escape(c: char) -> bool {
+pub(crate) fn needs_escape(c: char) -> bool {
     // #13004: anything that renders as nothing would hide text from the owner.
     c.is_control()
         || matches!(c, '\u{2028}'..='\u{2029}' | '\u{FFF9}'..='\u{FFFB}')
