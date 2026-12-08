@@ -27,7 +27,8 @@
 //! W3d3 (#12471) adds the structured `il` block ([`tag_block`] over
 //! [`mask_shapes`]), the `task_pulse.py` read verbs ([`pulse_views`]) and
 //! the `task-steer`, `task-reconcile`, `goal-reconcile` and `work-driver`
-//! verbs.
+//! verbs. The #12294 re-sync adds the `task_progress.py` points rule
+//! ([`points`]) beside the step rule.
 //! Test: `tests/tasks_track_parity.rs`, `tests/tasks_track_part2.rs`,
 //! `tests/tasks_track_ingest.rs`, `tests/tasks_track_cli.rs`,
 //! `tests/tasks_w3d2.rs` and the `tests/tasks_w3d2_*.rs` files.
@@ -58,6 +59,7 @@ pub mod item_fields;
 mod ledger_files; // the file side of `token_ledger`
 pub mod mask_shapes; // #12471: W3d3 b
 pub mod movement;
+pub mod points; // #12294: C1, the task_progress points rule
 pub mod progress;
 pub mod progress_run;
 pub mod pulse; // #12293: W3d2

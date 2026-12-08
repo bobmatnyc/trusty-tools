@@ -1,0 +1,2 @@
+Added
+- `tasks::track::points` ports the points rule of `task_progress.py` at the Architect freeze `2b2096bf06` (#12294, PR C1): `split_points`, `point_kind`, `evidence_ref`, `pct_of` and `compute`. A task's `done_when` is split into points; a point is met by a tick whose note cites evidence or by one merged pull request, commit or owner event of the task's own id; the figure is `round(100 * (met + 0.5 * moving) / n)`, halves up, at most 95. The task-progress pass does not use it yet; it still runs the step rule.
