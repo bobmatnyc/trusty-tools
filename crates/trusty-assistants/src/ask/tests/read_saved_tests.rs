@@ -18,7 +18,7 @@ use crate::ask::read_saved::{
 };
 use crate::ask::save_markdown::ASSISTANT_WRITTEN;
 use crate::ask::threads::thread_id;
-use crate::ask::{AskEngine, Origin, SAVE_MARKDOWN_TOOL_NAME, ThreadRef};
+use crate::ask::{AskEngine, FilesSession, Origin, SAVE_MARKDOWN_TOOL_NAME, ThreadRef};
 use crate::assistants::AssistantHome;
 use crate::attachments::AttachmentStore;
 use crate::handoff::architect::ask_thread_id;
@@ -27,11 +27,12 @@ use crate::untrusted::SAVED_FILE_FENCE;
 const ARTICLE: &str = "# River article\n\nThe river runs past the mill.\n";
 const EDIT: &str = "The owner added this line by hand.";
 
-fn thread() -> ThreadRef {
-    ThreadRef {
-        origin: Origin::Owner,
-        key: "river-1".into(),
-    }
+/// The UI thread both turns run in. #12832: a later turn continues a thread
+/// through its files session; a `ThreadRef` key names one turn's text only.
+const SESSION: &str = "thr_00000000000000a7";
+
+fn files() -> Option<FilesSession> {
+    Some(FilesSession::parse(SESSION).expect("valid session"))
 }
 
 /// Turn 1 of the thread: the model saves `article.md`. Returns its path.
@@ -45,11 +46,11 @@ async fn save_article(tmp: &tempfile::TempDir, home: &AssistantHome) -> PathBuf 
     ]));
     AskEngine::new(home.clone(), llm)
         .with_mcp_config(empty_servers(tmp))
-        .with_thread(Some(thread()))
+        .with_files_session(files())
         .ask("write an article about the river")
         .await
         .unwrap();
-    let session = thread_id(Origin::Owner, "river-1");
+    let session = SESSION.to_string();
     let rows = AttachmentStore::for_home(home).list(&session).unwrap();
     assert_eq!(rows.len(), 1, "{rows:?}");
     rows[0].stored_path.clone()
@@ -59,7 +60,7 @@ async fn save_article(tmp: &tempfile::TempDir, home: &AssistantHome) -> PathBuf 
 async fn revise(tmp: &tempfile::TempDir, home: &AssistantHome, llm: Arc<Scripted>) -> String {
     AskEngine::new(home.clone(), llm)
         .with_mcp_config(empty_servers(tmp))
-        .with_thread(Some(thread()))
+        .with_files_session(files())
         .ask("revise the article: make it shorter")
         .await
         .unwrap()
@@ -237,7 +238,7 @@ async fn a_revision_reusing_the_reread_article_saves() {
     revise(&tmp, &home, llm.clone()).await;
 
     assert!(fenced(&first_request_tools(&llm)[0]).is_some_and(|t| t.contains(EDIT)));
-    let session = thread_id(Origin::Owner, "river-1");
+    let session = SESSION.to_string();
     let rows = AttachmentStore::for_home(&home).list(&session).unwrap();
     assert_eq!(rows.len(), 2, "{rows:?}");
     let saved = std::fs::read_to_string(&rows[1].stored_path).unwrap();
@@ -338,7 +339,7 @@ async fn a_failing_read_tool_gives_the_note() {
     let home = instance(&tmp);
     let path = save_article(&tmp, &home).await;
     std::fs::write(&path, format!("{ARTICLE}\n{EDIT}\n")).unwrap();
-    let session = thread_id(Origin::Owner, "river-1");
+    let session = SESSION.to_string();
     let bound = Duration::from_secs(10);
 
     let mut failing = ToolRegistry::new();
@@ -444,7 +445,7 @@ async fn an_edited_file_reaches_the_model_and_the_save_byte_exact() {
     let start = tools[0].rfind(&open).expect("open") + open.len();
     let end = tools[0].rfind(&close).expect("close");
     assert_eq!(&tools[0][start..end], MARKDOWN);
-    let session = thread_id(Origin::Owner, "river-1");
+    let session = SESSION.to_string();
     let rows = AttachmentStore::for_home(&home).list(&session).unwrap();
     let saved = std::fs::read_to_string(&rows[1].stored_path).unwrap();
     // `save_markdown` prefixes its provenance line; the body is the file's bytes.
@@ -469,7 +470,7 @@ fn a_line_holding_the_closing_tag_cannot_close_the_fence() {
 async fn an_uploaded_row_with_a_hostile_name_is_never_listed_or_reread() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let session = thread_id(Origin::Owner, "river-1");
+    let session = SESSION.to_string();
     let hostile = "article`\u{202E}x.md";
     let row = AttachmentStore::for_home(&home)
         .store(&session, hostile, Some("text/markdown"), b"# Up\n")
@@ -520,7 +521,7 @@ async fn a_reread_article_saved_back_keeps_one_provenance_line() {
     revise(&tmp, &home, llm.clone()).await;
 
     assert!(fenced(&first_request_tools(&llm)[0]).is_some_and(|t| t.contains(&edited)));
-    let session = thread_id(Origin::Owner, "river-1");
+    let session = SESSION.to_string();
     let rows = AttachmentStore::for_home(&home).list(&session).unwrap();
     let saved = std::fs::read_to_string(&rows[1].stored_path).unwrap();
     assert_eq!(saved, edited);
