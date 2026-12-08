@@ -4,7 +4,7 @@ Run: python3 -I gen.py <architect checkout> <freeze sha> > golden.json
 Exports scripts/ at the freeze commit (freeze_source.py) and runs the frozen il_dashboard_sync.py through a small
 runner on synthetic worlds under one temp dir written as <W>. The runner:
 - pins `datetime.now` (il_dashboard_sync and task_steer) to NOW;
-- points the script's checkout constants (ROOT, IL_PROJECT, NEEDS_PROPOSAL, MIRROR_LOG) at <W>;
+- points the script's checkout constants (ROOT, IL_PROJECT, NEEDS_PROPOSAL, MIRROR_LOG, IL_SCHEDULE) at <W>;
 - swaps the two child scripts for shell stand-ins: `datg.py` -> <W>/datg.sh, `dashboard-db.py` -> <W>/db.sh. Each
   logs its argv (one line per argument) and DASHBOARD_ROOT to <W>/calls.log, then answers from the world's files
   (`show` cats the ledger file, `archive-show` greps archive.jsonl, `list items` cats <DASHBOARD_ROOT>/items.json,
@@ -37,7 +37,8 @@ SRC = freeze_source.extract(CHECKOUT, FREEZE)
 # new_decision's literal default goal, which no `goal_prefix` changes; the goldens write it as <DEFAULT_GOAL>.
 with open(os.path.join(SRC, "il_dashboard_sync.py"), encoding="utf-8") as _f:
     DEFAULT_GOAL = re.search(r'\(i\.get\("goal"\) or "([^"]+)"\)', _f.read()).group(1)
-RAN = ["il_dashboard_sync.py", "datg.py", "il_remind.py", "task_steer.py", "task_reconcile.py"]
+RAN = ["il_dashboard_sync.py", "datg.py", "il_remind.py", "task_steer.py", "task_reconcile.py", "pm_event.py",
+       "owner_item_check.py"]
 
 NOW = "2026-10-17T06:00:00+00:00"
 
@@ -76,15 +77,17 @@ mod.__doc__ = short + sep + rest  # the one departure: no task id in --help
 mod.ROOT = w
 mod.IL_PROJECT = os.path.join(w, "local", "il")
 mod.NEEDS_PROPOSAL = os.path.join(w, "inbox", "sweep-needs-proposal.json")
+if hasattr(mod, "IL_SCHEDULE"):  # 2b2096bf06: the PM sweep's session file, under the checkout
+    mod.IL_SCHEDULE = os.path.join(w, "local", "il-schedule.json")
 mod.MIRROR_LOG = os.environ.get("IL_SYNC_LOG") or os.path.join(w, "local", "cache", "il-sync-overwrites.jsonl")
 mod.PARKED_PROJECTS = {"acme/parked"}
 STUB = {mod.DATG: ["/bin/sh", w + "/datg.sh"], mod.DB: ["/bin/sh", w + "/db.sh"]}
 def run(cmd, env=None):
     return subprocess.run(STUB[cmd[0]] + cmd[1:], capture_output=True, text=True, env=env)
 mod.run = run
-def steer_db(args, env=None):
+def steer_db(args, env=None, stdin=None):  # 2b2096bf06: task_steer sends the patch on stdin
     return subprocess.run(["/bin/sh", w + "/db.sh", "--actor", "task-steer", *args], capture_output=True, text=True,
-                          timeout=60, env=env)
+                          timeout=60, env=env, input=stdin)
 task_steer._db = steer_db
 _pa, _ap = task_steer.plan_answers, task_steer.append; _owner = _pa([{"id": "x", "version": 1, "data": {"kind": "action", "task": "t", "answer": "a"}}])[0][3].split(" answered ", 1)[0]  # _owner: task_steer's own literal, from its output
 task_steer.plan_answers = lambda items: [(a, b, c, t.replace(_owner + " answered", "Quinn answered", 1)) for a, b, c, t in _pa(items)]
@@ -284,6 +287,20 @@ PM = ["--pm-root", "<W>/pms"]
 
 ONE_MIRROR = dumps([DASH[0]])
 
+# #12294: an open T item filed under an IL task by its `task` link only: no mirror, and its stale reminder clears.
+TASK_LINKED = dumps([it("T30", 2, kind="task", task="zq-T01", status="open", progress={"pct": 5}, title="Filed under",
+                        reminder={"at": "2026-10-10T00:00Z", "note": "stale", "state": "pending", "n": 1})])
+# #12294: a PM-event figure newer than the IL estimate (05:00) holds; T31's is older but above the IL pct (40).
+PM_HELD = dumps([
+    it("T10", 3, kind="task", il="zq-T01", status="open", remaining="old note", progress_at="2026-10-17T05:30:00Z",
+       progress={"pct": 30, "basis": "PM report", "estimated_at": "2026-10-17T05:30:00Z"}),
+    it("T31", 2, kind="task", il="zq-T01", status="open", progress_at="2026-10-17T04:00:00Z",
+       progress={"pct": 90, "basis": "PM nearly done", "estimated_at": "2026-10-17T04:00:00Z"}),
+])
+# #12294: the schedule file names the session that owns a PM ledger; bad records are skipped.
+SCHEDULE = {"sessions": [{"name": "tm-sched-alpha", "state_path": "<W>/pms/acme/alpha/.trusty-mpm/datg/state.json"},
+                         {"name": "", "state_path": "<W>/pms/solo/.trusty-mpm/datg/state.json"}, "not a record"]}
+
 CASES = [
     ("full-sync", {}, {}, [IL_ARGS]),
     ("full-sync-dry-run", {}, {}, [IL_ARGS + ["--dry-run"]]),
@@ -306,9 +323,16 @@ CASES = [
     ("pm-sweep-create-fails", dict(PM_FILES, **{"db-create.fail": ""}), {}, [IL_ARGS + PM]),
     ("pm-sweep-no-sessions-file", dict(PM_FILES, **{"tm/session-manager/sessions.json": "not json"}), {},
      [IL_ARGS + PM + ["--dry-run"]]),
+    # #12294 (freeze 2b2096bf06): one case per il_dashboard_sync change.
+    ("task-link-is-not-identity", {"oq/items.json": TASK_LINKED}, {}, [IL_ARGS]),
+    ("pm-figure-holds", {"oq/items.json": PM_HELD}, {}, [IL_ARGS, IL_ARGS + ["--override-pm"]]),
+    ("only-one-task", {}, {}, [IL_ARGS + ["--only", "zq-T01"], IL_ARGS + ["--only", "zq-T01", "--dry-run"]]),
+    ("only-write-fails", {"db-update.fail": ""}, {}, [IL_ARGS + ["--only", "zq-T01"]]),
+    ("pm-sweep-schedule", dict(PM_FILES, **{"local/il-schedule.json": json.dumps(SCHEDULE)}), {},
+     [IL_ARGS + PM + ["--dry-run"]]),
 ]
 
-CLI = [["-h"], ["--bogus"], ["--root"], ["extra"], ["--dry", "--il-project"]]
+CLI = [["-h"], ["--bogus"], ["--root"], ["extra"], ["--dry", "--il-project"], ["--only"]]
 
 W_LEN = 72  # every world path has this length, so text cut at 80/110/160 characters cuts the same way
 
