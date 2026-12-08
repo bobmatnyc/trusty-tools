@@ -10,7 +10,8 @@
 //! [`save_markdown::settle_files`] and then [`artifact_claims::checked_with`]
 //! under [`save_markdown::NO_FILE_SAVED`], so a failed save shows one notice
 //! that never denies the tool; any other turn gets [`artifact_claims::checked`]
-//! alone, as on main.
+//! alone, as on main. #12832 crit 10: a thread turn then gets
+//! [`writing_flow::settled`] over its own saves in [`AskEngine::file_session`].
 //! Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`,
 //! `super::tests::thread_tests::a_provider_error_ends_the_turn_failed_never_done`.
 
@@ -24,7 +25,7 @@ use super::live_state::ToolCallRecord;
 use super::{
     AskEngine, AskError, AskLimits, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, ThreadStore,
     approval, artifact_claims, live_state, owner_turns, replay_window, save_markdown, threads,
-    turn_for, turn_prompt_in, writing,
+    turn_for, turn_prompt_in, writing, writing_flow,
 };
 use crate::assistants::AssistantHome;
 
@@ -106,6 +107,10 @@ impl AskEngine {
                 let answer = writing::settle(&answer, &text, &turn.calls, &self.home).await;
                 // #12832, #12841: as in a plain ask.
                 let answer = settle_saves(&answer, &self.home, &turn.calls);
+                // #12832 crit 10: as in a plain ask.
+                let session = self.file_session();
+                let answer =
+                    writing_flow::settled(&answer, &text, &turn.calls, &self.home, &session);
                 // See #12453: an unread pending action fails the turn.
                 let saved = save_markdown::saved_names(&turn.calls);
                 self.with_pending_action(answer, pending_turn)
