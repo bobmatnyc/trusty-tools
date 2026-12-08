@@ -38,6 +38,8 @@ mod mcp_scope_tests;
 // #12655: MCP startup before the first model request.
 mod mcp_startup_tests;
 mod recall_tests;
+// #12881: a relayed task's status comes only from the source.
+mod relayed_status_tests;
 // #12518: the per-request usage log.
 mod request_usage_tests;
 // #12832 crit 7: `read_saved_markdown` and the reread of an edited article.
