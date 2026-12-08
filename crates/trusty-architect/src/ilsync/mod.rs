@@ -35,6 +35,7 @@
 pub mod cli;
 pub mod docs;
 mod mirror; // #12294: run_mirror and --only, out of sync.rs
+mod owner_uncut; // #12294: owner_item_check.uncut and the PM-doc alerts (2b2096bf06)
 pub mod plan;
 pub mod pm;
 mod pm_event; // #12294: pm_event.pm_held only

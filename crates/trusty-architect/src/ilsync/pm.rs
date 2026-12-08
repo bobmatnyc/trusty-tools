@@ -359,7 +359,7 @@ pub fn pm_sweep(
     dry_run: bool,
     out: &mut String,
 ) -> Result<Swept, super::Crash> {
-    use super::docs::{dumps, new_pm_decision};
+    use super::docs::{dumps, new_pm_decision_with_alerts};
     let now = cx.clock.now_unix();
     let sessions = tm_sessions(cx.env);
     // #12294: the schedule file names a ledger's session first.
@@ -430,7 +430,13 @@ pub fn pm_sweep(
         };
         for (i, why) in pm_candidates(&pm, items, now, &times, Some(&s.rel)) {
             let id = i.get("id").map_or_else(String::new, Json::py_str);
-            let Some(body) = new_pm_decision(&i, &session, &s.rel)? else {
+            let mut alerts = Vec::new();
+            let body = new_pm_decision_with_alerts(&i, &session, &s.rel, &mut alerts)?;
+            // #12294: a cut title or a refused field is reported, as at 2b2096bf06.
+            for a in &alerts {
+                out.push_str(&format!("pm-sweep ALERT {} {a}\n", s.rel));
+            }
+            let Some(body) = body else {
                 needs.push(id);
                 continue;
             };

@@ -301,6 +301,13 @@ PM_HELD = dumps([
 SCHEDULE = {"sessions": [{"name": "tm-sched-alpha", "state_path": "<W>/pms/acme/alpha/.trusty-mpm/datg/state.json"},
                          {"name": "", "state_path": "<W>/pms/solo/.trusty-mpm/datg/state.json"}, "not a record"]}
 
+# #12294 (freeze 2b2096bf06): a PM title cut at an ellipsis, and fields holding a command outside a copy block.
+CUT_ALPHA = pm_state("al", [q("al-D01", "Pick the parser for the new widget fea…", esc="architect", opts=OPTS)])
+CMD_ALPHA = pm_state("al", [
+    q("al-D01", "Rotate the signing key", esc="architect", opts=OPTS, text="then run cargo --version and report"),
+    dict(q("al-A01", "Rotate: run tm --help first", esc="architect"), kind="action"),
+])
+
 CASES = [
     ("full-sync", {}, {}, [IL_ARGS]),
     ("full-sync-dry-run", {}, {}, [IL_ARGS + ["--dry-run"]]),
@@ -330,6 +337,10 @@ CASES = [
     ("only-write-fails", {"db-update.fail": ""}, {}, [IL_ARGS + ["--only", "zq-T01"]]),
     ("pm-sweep-schedule", dict(PM_FILES, **{"local/il-schedule.json": json.dumps(SCHEDULE)}), {},
      [IL_ARGS + PM + ["--dry-run"]]),
+    ("pm-sweep-cut-title", dict(PM_FILES, **{"pms/acme/alpha/.trusty-mpm/datg/state.json": dumps(CUT_ALPHA)}), {},
+     [IL_ARGS + PM]),
+    ("pm-sweep-inline-command", dict(PM_FILES, **{"pms/acme/alpha/.trusty-mpm/datg/state.json": dumps(CMD_ALPHA)}), {},
+     [IL_ARGS + PM]),
 ]
 
 CLI = [["-h"], ["--bogus"], ["--root"], ["extra"], ["--dry", "--il-project"], ["--only"]]
