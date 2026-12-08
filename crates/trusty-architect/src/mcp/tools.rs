@@ -27,6 +27,7 @@ use std::time::Duration;
 use super::{
     Deps, Fault, MAX_STATUS_BYTES, MAX_TEXT, MAX_WAIT, NOT_OWNER, POLL_SECS, STATUS_TIMEOUT,
     has_ctrl, id_ok, sender_ok,
+    verify::{Claim, MALFORMED, verdict},
 };
 use crate::classify::alerts::iso;
 use crate::inbox::cursor::{Inbox, text_lines};
@@ -108,7 +109,9 @@ fn bare(os_text: &str) -> &str {
 
 /// Why: `tool_send(args)` with `queue_message`; the only write an outside agent can cause.
 /// What: as the module doc says; the refusals are checked in the script's order.
-/// Test: the `serve-send-*` recordings.
+/// A send with `proof` gets one `proof` verdict field from [`super::verify`].
+/// Test: the `serve-send-*` recordings, `send_proof_ok_is_recorded`,
+/// `send_without_proof_queues_todays_bytes`.
 ///
 /// # Errors
 /// [`ToolFail`]: a refusal, an `OSError` on the queue write, or an unhashable kind.
@@ -154,6 +157,21 @@ pub fn send(
         Some(PyValue::Bool(b)) => *b,
         Some(_) => return Err(refused("urgent must be a boolean")),
     };
+    // #13006: one verify run per proof-carrying send; a failed verdict still queues.
+    let proof = match get(args, "proof") {
+        None => None,
+        Some(PyValue::Str(p)) => {
+            let claim = Claim {
+                proof: p,
+                text: body,
+                sender,
+                kind,
+                urgent,
+            };
+            Some(verdict(d.verifier.as_deref(), &claim))
+        }
+        Some(_) => Some(MALFORMED.to_owned()),
+    };
     let ts = iso(d.clock.now_unix());
     let nonce = (d.nonce)().map_err(|e| ToolFail::Os(py_os_error(&e, None)))?;
     let mut msg = vec![
@@ -167,6 +185,9 @@ pub fn send(
     ];
     if urgent {
         msg.push(("urgent", text("yes")));
+    }
+    if let Some(v) = &proof {
+        msg.push(("proof", text(v)));
     }
     let line = append(&inbox.path("pm-messages.jsonl"), &dict(msg)).map_err(ToolFail::Os)?;
     let mid: String = crate::sha1::sha1_hex(line.as_bytes())

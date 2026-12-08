@@ -93,6 +93,19 @@ pub(crate) fn run_bounded_input(
     run_inner(cmd, input, timeout, false)
 }
 
+/// [`run_bounded_group`] with `input` written to the child's stdin.
+/// Test: `send_proof_timeout_fails_closed_and_kills_the_child`.
+pub(crate) fn run_bounded_group_input(
+    mut cmd: Command,
+    input: Vec<u8>,
+    timeout: Duration,
+) -> Result<Finished, RunFailure> {
+    use std::os::unix::process::CommandExt;
+    // #13006: the handoff verifier gets its claim on stdin and a group kill.
+    cmd.process_group(0);
+    run_inner(cmd, Some(input), timeout, true)
+}
+
 fn run_inner(
     mut cmd: Command,
     input: Option<Vec<u8>>,
