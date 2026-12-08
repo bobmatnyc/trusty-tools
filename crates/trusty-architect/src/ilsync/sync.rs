@@ -375,16 +375,11 @@ pub fn sync(cx: &Cx<'_>, a: &Args, out: &mut String, err: &mut String) -> Result
     }
     for (iid, ver, body, over) in plan_mirror(&il, &items, cx.prefix)? {
         // IL -> item, one direction: pct, note, remaining, tokens (a hand edit is overwritten and logged).
+        // #12294: the logged IL id is the item's own `il` (no `task` fallback).
         let ilid = items
             .iter()
             .find(|x| id_of(x) == iid)
-            .map(|x| {
-                let d = data(x);
-                match d.get("il").filter(|v| v.truthy()) {
-                    Some(v) => v.clone(),
-                    None => d.get("task").cloned().unwrap_or(Json::Null),
-                }
-            })
+            .map(|x| data(x).get("il").cloned().unwrap_or(Json::Null))
             .unwrap_or_else(|| "".into());
         let fields = str_list(over.iter().map(|o| o.0.as_str()));
         if dry {

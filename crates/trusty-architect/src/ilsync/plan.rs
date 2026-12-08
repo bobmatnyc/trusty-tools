@@ -4,7 +4,8 @@
 //! without a store; only the archive lookups reach outside, through the
 //! `archived` callback (the script's `archived_task` / `archived_item`).
 //! What: one function per script planner, in its order and with its key
-//! rules (an item's `il`, else its `task`, names its IL task). Items are the
+//! rules (an item's `il`, else its `task`, names its IL task; #12294: the
+//! mirror, reminder and progress plans read `il` only). Items are the
 //! `{id, version, data}` objects `dashboard-db list items` prints.
 //! Test: `tests/ilsync_ported.rs`, `tests/ilsync_parity.rs`.
 
@@ -12,7 +13,7 @@ use std::collections::HashSet;
 
 use super::{
     CLOSED_DASH, Crash, Live, OPEN, OPEN_OR_PARKED, data, id_of, is_in, iso_epoch, live_tasks,
-    py_eq, py_eq_opt, py_int, ref_of, sv, truthy, ver_of,
+    own_il, py_eq, py_eq_opt, py_int, ref_of, sv, truthy, ver_of,
 };
 use crate::il::Json;
 use crate::il::json::obj;
@@ -212,17 +213,19 @@ pub fn il_outcome(it: &Json) -> String {
     )
 }
 
-/// The `(item, data, IL task)` of each task item in `statuses` whose IL task is live.
+/// The `(item, data, IL task)` of each task item in `statuses` whose IL task,
+/// named by `key` ([`ref_of`] or [`own_il`]), is live.
 fn task_pairs<'a>(
     live: &Live<'a>,
     items: &'a [Json],
     statuses: &[&str],
+    key: fn(&Json) -> Option<&str>,
 ) -> Vec<(&'a Json, &'a Json, &'a Json)> {
     items
         .iter()
         .filter_map(|it| {
             let d = data(it);
-            let t = ref_of(d).and_then(|r| live.get(r))?;
+            let t = key(d).and_then(|r| live.get(r))?;
             (sv(d, "kind") == Some("task") && is_in(d, "status", statuses)).then_some((it, d, t))
         })
         .collect()
@@ -230,8 +233,9 @@ fn task_pairs<'a>(
 
 /// Why: an open task item shows its IL task's next reminder.
 /// What: `plan_reminders(il, items)`: `(id, version, value or None)` where
-/// the item's `reminder` differs from `il_remind.dashboard_field(task)`.
-/// Test: `ilsync_goldens_replay_against_the_port` (`full-sync`).
+/// the item's `reminder` differs from `il_remind.dashboard_field(task)`; an
+/// open task item whose own `il` names no live task wants `None`.
+/// Test: `ilsync_goldens_replay_against_the_port` (`full-sync`, `task-link-is-not-identity`).
 ///
 /// # Errors
 /// A reminder the script cannot read.
@@ -242,8 +246,16 @@ pub fn plan_reminders(
 ) -> Result<Vec<(String, i64, Option<Json>)>, Crash> {
     let live = live_tasks(il, prefix);
     let mut out = Vec::new();
-    for (it, d, t) in task_pairs(&live, items, &OPEN) {
-        let want = super::docs::reminder_field(t)?;
+    // #12294: own `il` only: an item filed under a parent via `task` gets no copy.
+    for it in items {
+        let d = data(it);
+        if sv(d, "kind") != Some("task") || !is_in(d, "status", &OPEN) {
+            continue;
+        }
+        let want = match own_il(d).and_then(|r| live.get(r)) {
+            Some(t) => super::docs::reminder_field(t)?,
+            None => None,
+        };
         let have = d.get("reminder").filter(|v| v.truthy());
         if !py_eq_opt(have, want.as_ref()) {
             out.push((id_of(it), ver_of(it)?, want));
@@ -266,7 +278,8 @@ pub type ProgressWrite = (String, i64, Json, Json);
 pub fn plan_progress(il: &Json, items: &[Json], prefix: &str) -> Result<Vec<ProgressWrite>, Crash> {
     let live = live_tasks(il, prefix);
     let mut out = Vec::new();
-    for (it, d, t) in task_pairs(&live, items, &OPEN) {
+    // #12294: own `il` only (ar-Ta5@1122).
+    for (it, d, t) in task_pairs(&live, items, &OPEN, own_il) {
         let Some(pct) = t.opt("pct") else { continue };
         let (want, have) = (
             iso_epoch(t.get("progress_at")),
@@ -408,7 +421,7 @@ pub type Priorities = (Vec<(String, i64, String, Json)>, Vec<(String, i64, i64)>
 pub fn plan_priority(il: &Json, items: &[Json], prefix: &str) -> Result<Priorities, Crash> {
     let live = live_tasks(il, prefix);
     let (mut backs, mut mirrors) = (Vec::new(), Vec::new());
-    for (it, d, t) in task_pairs(&live, items, &OPEN_OR_PARKED) {
+    for (it, d, t) in task_pairs(&live, items, &OPEN_OR_PARKED, ref_of) {
         let have = d.get("priority");
         if sv(d, "priority_by") == Some("owner") && valid_priority(have) {
             if !py_eq_opt(t.get("priority"), have) {
@@ -453,7 +466,8 @@ fn edited(have: Option<&Json>) -> bool {
 pub fn plan_mirror(il: &Json, items: &[Json], prefix: &str) -> Result<Vec<Mirror>, Crash> {
     let live = live_tasks(il, prefix);
     let mut out = Vec::new();
-    for (it, d, t) in task_pairs(&live, items, &OPEN) {
+    // #12294: own `il` only; a parent `task` link is never identity (ar-Ta5@1122).
+    for (it, d, t) in task_pairs(&live, items, &OPEN, own_il) {
         let orig = match d.get("progress") {
             Some(p @ Json::Obj(_)) => p.clone(),
             _ => Json::Obj(Vec::new()),
