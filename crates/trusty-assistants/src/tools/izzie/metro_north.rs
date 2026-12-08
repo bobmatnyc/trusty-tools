@@ -32,7 +32,12 @@ use crate::tools::traits::{ToolExecutor, ToolResult};
 
 /// Default keyless MNR GTFS-Realtime feed (overridable via env). The feed
 /// carries trip updates AND service alerts, so both tools read the same URL.
-const DEFAULT_FEED_URL: &str = "https://api-endpoint.mta.info/Dataservice/mnrtrpke.pb";
+/// #12679: the old `Dataservice/mnrtrpke.pb` path answers HTTP 403; `%2F` is
+/// part of this path and is sent as written.
+/// Test: `default_feed_url_is_the_mtagtfsfeeds_path_sent_as_written`,
+/// `ask::skills::tests::the_repo_skill_unit_loads_with_the_real_loader`.
+pub(crate) const DEFAULT_FEED_URL: &str =
+    "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/mnr%2Fgtfs-mnr";
 const FEED_URL_ENV: &str = "IZZIE_MNR_GTFS_RT_URL";
 const API_KEY_ENV: &str = "MTA_API_KEY";
 

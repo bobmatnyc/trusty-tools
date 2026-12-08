@@ -20,7 +20,7 @@ use crate::ask::okg_search::OKG_SEARCH_TOOL_NAME;
 use crate::ask::tools::build_registry;
 use crate::ask::{ABOUT_ME_TOOL_NAME, system_prompt};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
-use crate::tools::izzie::metro_north::{GetTrainScheduleTool, feed_request};
+use crate::tools::izzie::metro_north::{DEFAULT_FEED_URL, GetTrainScheduleTool, feed_request};
 
 /// A text only the shipped instructions carry.
 const SKILL_TEXT: &str = "Metro-North trains";
@@ -232,6 +232,11 @@ fn the_repo_skill_unit_loads_with_the_real_loader() {
     let tools: Vec<&str> = skill.tools.iter().map(|t| t.name()).collect();
     assert_eq!(tools, vec![TRAIN_SCHEDULE_TOOL, TRAIN_ALERTS_TOOL]);
     assert!(skill.instructions.contains(SKILL_TEXT));
+    // #12679: the shipped unit reads the same feed as the tools' default.
+    let text = std::fs::read_to_string(repo_skill().join(MANIFEST_FILE)).expect(manifest);
+    let manifest: toml::Table = toml::from_str(&text).expect("toml");
+    let config = manifest["config"].as_table().expect("[config]");
+    assert_eq!(train_source(config).expect("config").url, DEFAULT_FEED_URL);
 }
 
 /// The skill's `feed_url` and `api_key_env` NAME are what the tool requests

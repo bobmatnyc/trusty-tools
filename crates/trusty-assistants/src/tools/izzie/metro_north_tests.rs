@@ -317,6 +317,23 @@ fn feed_request_uses_the_configured_url_and_key_variable() {
     assert!(none.headers().get("x-api-key").is_none());
 }
 
+/// #12679: the default feed is the `mtagtfsfeeds` path, and the request
+/// carries it unchanged: `%2F` is neither decoded to `/` nor re-encoded.
+#[test]
+fn default_feed_url_is_the_mtagtfsfeeds_path_sent_as_written() {
+    let expected = "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/mnr%2Fgtfs-mnr";
+    assert_eq!(DEFAULT_FEED_URL, expected);
+    let source = FeedSource {
+        url: DEFAULT_FEED_URL.to_string(),
+        api_key_env: None,
+    };
+    let req = feed_request(&reqwest::Client::new(), &source, |_| None)
+        .build()
+        .unwrap();
+    assert_eq!(req.url().as_str(), expected);
+    assert_eq!(req.url().path(), "/Dataservice/mtagtfsfeeds/mnr%2Fgtfs-mnr");
+}
+
 /// #12981: an HTTP 403 is a feed failure naming the status, not "no trains".
 #[test]
 fn a_forbidden_feed_is_reported_as_a_feed_failure() {
