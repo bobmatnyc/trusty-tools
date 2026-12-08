@@ -105,7 +105,9 @@ pub(super) fn build(
         if config.is_empty() {
             return Ok(Vec::new());
         }
-        return Err(SkillError::Config("a `[config]` table needs a native tool".into()));
+        return Err(SkillError::Config(
+            "a `[config]` table needs a native tool".into(),
+        ));
     }
     let source = train_source(config)?;
     names

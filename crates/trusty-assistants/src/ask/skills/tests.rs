@@ -55,8 +55,11 @@ fn write_skill(home: &AssistantHome, name: &str, manifest: &str) {
     let dir = home.path().join(SKILLS_DIR).join(name);
     std::fs::create_dir_all(&dir).expect("skill dir");
     std::fs::write(dir.join(MANIFEST_FILE), manifest).expect("manifest");
-    std::fs::write(dir.join(INSTRUCTIONS_FILE), format!("{SKILL_TEXT} via {name}.\n"))
-        .expect("instructions");
+    std::fs::write(
+        dir.join(INSTRUCTIONS_FILE),
+        format!("{SKILL_TEXT} via {name}.\n"),
+    )
+    .expect("instructions");
 }
 
 /// The production ask registry for `home`.
@@ -91,8 +94,14 @@ async fn assert_no_train_skill(home: &AssistantHome, case: &str) {
     for tool in [TRAIN_SCHEDULE_TOOL, TRAIN_ALERTS_TOOL] {
         assert!(!names.iter().any(|n| n == tool), "{case}: {names:?}");
     }
-    assert!(names.iter().any(|n| n == OKG_SEARCH_TOOL_NAME), "{case}: {names:?}");
-    assert!(names.iter().any(|n| n == ABOUT_ME_TOOL_NAME), "{case}: {names:?}");
+    assert!(
+        names.iter().any(|n| n == OKG_SEARCH_TOOL_NAME),
+        "{case}: {names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n == ABOUT_ME_TOOL_NAME),
+        "{case}: {names:?}"
+    );
     let listed = about_me(&registry).await;
     assert!(!listed.contains("get_train"), "{case}: {listed}");
     let prompt = system_prompt(home, "be brief");
@@ -124,7 +133,11 @@ async fn a_home_with_the_skill_gets_the_train_tools() {
 
     let refused = registry.dispatch(TRAIN_SCHEDULE_TOOL, json!({})).await;
     assert!(refused.is_error());
-    assert!(refused.content().contains("missing required argument `from`"));
+    assert!(
+        refused
+            .content()
+            .contains("missing required argument `from`")
+    );
 }
 
 /// Criterion 4: no `skills/` directory, and an empty one, give no train tool
@@ -149,7 +162,11 @@ async fn a_malformed_manifest_disables_only_that_skill() {
     let dir = install_repo_skill(&home);
     let broken = "name = \"metro-north\"\nnative_tools = [";
     std::fs::write(dir.join(MANIFEST_FILE), broken).unwrap();
-    write_skill(&home, "notes", "name = \"notes\"\ndescription = \"plain\"\n");
+    write_skill(
+        &home,
+        "notes",
+        "name = \"notes\"\ndescription = \"plain\"\n",
+    );
 
     let skills = Skills::load(&home);
     assert_eq!(skills.loaded.len(), 1);
@@ -161,7 +178,10 @@ async fn a_malformed_manifest_disables_only_that_skill() {
 
     let registry = registry(&home);
     let names = names(&registry);
-    assert!(!names.iter().any(|n| n.starts_with("get_train")), "{names:?}");
+    assert!(
+        !names.iter().any(|n| n.starts_with("get_train")),
+        "{names:?}"
+    );
     assert!(names.iter().any(|n| n == OKG_SEARCH_TOOL_NAME), "{names:?}");
     let prompt = system_prompt(&home, "be brief");
     assert!(prompt.contains("Skill `notes`"));
@@ -200,10 +220,22 @@ async fn an_unknown_native_tool_disables_the_skill() {
 #[tokio::test]
 async fn an_unknown_key_disables_the_skill() {
     let cases = [
-        ("top-level key", "native_tools =", "run_anything = true\nnative_tools ="),
-        ("config key", "[config]", "[config]\nfeed_urll = \"https://x.test/\""),
+        (
+            "top-level key",
+            "native_tools =",
+            "run_anything = true\nnative_tools =",
+        ),
+        (
+            "config key",
+            "[config]",
+            "[config]\nfeed_urll = \"https://x.test/\"",
+        ),
         ("http url", "feed_url = \"https://", "feed_url = \"http://"),
-        ("key value", "api_key_env = \"MTA_API_KEY\"", "api_key_env = \"sk-live-x\""),
+        (
+            "key value",
+            "api_key_env = \"MTA_API_KEY\"",
+            "api_key_env = \"sk-live-x\"",
+        ),
     ];
     for (case, from, to) in cases {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -279,10 +311,26 @@ async fn a_feed_host_or_key_variable_outside_the_allowlist_disables_the_skill() 
         ("loopback", url, "https://127.0.0.1/feed"),
         ("link-local metadata", url, "https://169.254.169.254/latest"),
         ("another host", url, "https://feeds.example.com/mnr"),
-        ("allowed host as a prefix", url, "https://api-endpoint.mta.info.example.com/mnr"),
-        ("user info", url, "https://api-endpoint.mta.info@example.com/mnr"),
-        ("another port", url, "https://api-endpoint.mta.info:8443/mnr"),
-        ("another key variable", key, "api_key_env = \"ANTHROPIC_API_KEY\""),
+        (
+            "allowed host as a prefix",
+            url,
+            "https://api-endpoint.mta.info.example.com/mnr",
+        ),
+        (
+            "user info",
+            url,
+            "https://api-endpoint.mta.info@example.com/mnr",
+        ),
+        (
+            "another port",
+            url,
+            "https://api-endpoint.mta.info:8443/mnr",
+        ),
+        (
+            "another key variable",
+            key,
+            "api_key_env = \"ANTHROPIC_API_KEY\"",
+        ),
     ];
     for (case, from, to) in cases {
         let tmp = tempfile::tempdir().expect("tempdir");

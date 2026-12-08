@@ -273,7 +273,12 @@ fn each_time_carries_a_marker_true_to_the_feed() {
     // (b) NO_DATA origin -> scheduled.
     assert_eq!(deps[2]["depart_data"], "scheduled");
     assert_eq!(deps[2]["arrive_data"], "live");
-    assert!(out["time_data"].as_str().unwrap().contains("no realtime data"));
+    assert!(
+        out["time_data"]
+            .as_str()
+            .unwrap()
+            .contains("no realtime data")
+    );
 
     assert_eq!(time_data(None), "live");
     assert_eq!(time_data(Some(StopRelationship::Scheduled)), "live");
@@ -363,7 +368,10 @@ async fn serve(app: axum::Router) -> String {
 fn only_a_same_origin_https_redirect_is_followed() {
     let url = |s: &str| reqwest::Url::parse(s).expect("url");
     let from = url("https://api-endpoint.mta.info/feed");
-    assert!(same_https_origin(&from, &url("https://api-endpoint.mta.info/moved")));
+    assert!(same_https_origin(
+        &from,
+        &url("https://api-endpoint.mta.info/moved")
+    ));
     for to in [
         "http://api-endpoint.mta.info/moved",
         "https://feeds.example.com/moved",
@@ -415,7 +423,11 @@ async fn a_redirect_to_another_origin_is_not_followed_with_the_key() {
         "{result:?}"
     );
     let failure = feed_failure(&result.expect_err("302"));
-    assert!(failure.content().contains("HTTP 302"), "{}", failure.content());
+    assert!(
+        failure.content().contains("HTTP 302"),
+        "{}",
+        failure.content()
+    );
     let seen = keys.lock().expect("log");
     assert!(seen.iter().all(Option::is_none), "{seen:?}");
 }
