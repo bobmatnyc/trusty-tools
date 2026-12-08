@@ -57,7 +57,8 @@ fn reason_ok(r: &str) -> bool {
 /// Test: `send_proof_ok_is_recorded`, `send_proof_fail_reason_is_recorded`,
 /// `send_proof_missing_binary_fails_closed`, `send_proof_timeout_fails_closed_and_kills_the_child`,
 /// `send_proof_unknown_exit_fails_closed`, `send_proof_unparseable_output_fails_closed`,
-/// `send_proof_relative_verifier_fails_closed`.
+/// `send_proof_relative_verifier_fails_closed`,
+/// `send_proof_descendant_holding_stdout_is_bounded_and_killed`.
 pub(crate) fn verdict(verifier: Option<&Path>, c: &Claim<'_>) -> String {
     // #13006: a relative path would resolve against the cwd; refuse it.
     let Some(bin) = verifier.filter(|p| p.is_absolute()) else {
@@ -77,7 +78,8 @@ pub(crate) fn verdict(verifier: Option<&Path>, c: &Claim<'_>) -> String {
     };
     let mut cmd = Command::new(bin);
     cmd.args(["handoff", "verify"]);
-    // The child leads its own group, so the 5 s kill reaches a grandchild too.
+    // The child leads its own group, so the 5 s kill reaches a grandchild too;
+    // #13006: the group is also killed when the child exits first.
     match run_bounded_group_input(cmd, bytes, VERIFY_TIMEOUT) {
         Ok(f) => read_verdict(&f),
         Err(_) => UNAVAILABLE.to_owned(),

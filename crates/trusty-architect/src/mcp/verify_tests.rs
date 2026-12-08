@@ -130,17 +130,62 @@ fn send_proof_timeout_fails_closed_and_kills_the_child() {
     let v = send_with(dir.path(), Some(ta), PROOF);
     assert!(start.elapsed() < Duration::from_secs(10), "bounded at 5 s");
     assert_eq!(v["proof"], UNAVAILABLE);
-    let gc: i32 = std::fs::read_to_string(dir.path().join("gc"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
+    assert_gone(read_pid(dir.path()));
+}
+
+/// The pid the stub wrote to `gc`.
+fn read_pid(dir: &Path) -> i32 {
+    let s = std::fs::read_to_string(dir.join("gc")).unwrap();
+    s.trim().parse().unwrap()
+}
+
+/// Whether `pid` has stopped running. A zombie counts as stopped: a killed
+/// orphan stays a zombie under a PID 1 that does not reap.
+#[cfg(target_os = "linux")]
+fn stopped(pid: i32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return true;
+    };
+    // The state is the first field after the parenthesised command name.
+    let state = stat
+        .rsplit_once(')')
+        .map_or("", |(_, rest)| rest.trim_start());
+    state.starts_with('Z') || state.starts_with('X')
+}
+
+/// Whether `pid` has stopped running; launchd reaps orphans on macOS.
+#[cfg(not(target_os = "linux"))]
+fn stopped(pid: i32) -> bool {
     // SAFETY: signal 0 only probes whether the pid exists.
-    while unsafe { libc::kill(gc, 0) } == 0 {
-        assert!(Instant::now() < deadline, "grandchild {gc} still running");
+    unsafe { libc::kill(pid, 0) != 0 }
+}
+
+/// Waits up to 3 s for `pid` to stop; fails the test otherwise.
+fn assert_gone(pid: i32) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !stopped(pid) {
+        assert!(Instant::now() < deadline, "descendant {pid} still running");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// #13006: a verifier that exits 0 with `ok` but leaves `sleep 30` holding
+/// its stdout. Proof is `ok`: the verdict reads the verifier's own exit and
+/// output, and the group kill closes the pipe so that output is read to EOF.
+#[test]
+fn send_proof_descendant_holding_stdout_is_bounded_and_killed() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().display();
+    let ta = stub(
+        dir.path(),
+        &format!("sleep 30 & echo $! > '{d}/gc'\necho ok"),
+    );
+    let start = Instant::now();
+    let v = send_with(dir.path(), Some(ta), PROOF);
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(10), "bounded, took {took:?}");
+    assert_eq!(v["proof"], "ok");
+    assert_gone(read_pid(dir.path()));
 }
 
 #[test]
