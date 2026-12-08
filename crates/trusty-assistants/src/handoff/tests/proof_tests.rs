@@ -3,13 +3,13 @@
 
 use trusty_common::presence_local::PresenceOutcome;
 
-use super::super::approval_gate::GateError;
+use super::super::approval_gate::{GateError, account_name, prompt_text};
 use super::super::approvals::{ApprovalError, ApprovalRecord, Approvals, approve, propose};
 use super::super::proof::{
     AUDIENCE, ApprovalProof, Claims, MAX_CLOCK_SKEW_SECS, METHOD_LOCAL, Nonce, NonceSource,
     PROOF_LIFETIME_SECS, ProofError, ProofKey, TIER_0, UrandomNonces, VerifyError, seal, verify,
 };
-use super::super::{Clients, HandoffReport, Ledger, Target};
+use super::super::{CallError, Clients, HandoffReport, Ledger, Target};
 use super::{FakeArchitect, FakeTc, FakeTm, NOW, TEST_KEY, TestGate, home};
 use crate::assistants::AssistantHome;
 
@@ -191,6 +191,9 @@ fn a_proof_issued_beyond_the_skew_is_rejected() {
 }
 
 /// Why: the key, nonce and seal never reach a log line through `Debug`.
+/// #13004: a derived `Debug` prints the bytes as a decimal list
+/// (`ProofKey([7, 7, ...])`), so each secret is looked for in decimal and in
+/// hex; restoring `#[derive(Debug)]` on `ProofKey` or `Nonce` fails here.
 /// Test: itself.
 #[test]
 fn debug_output_never_prints_the_secrets() {
@@ -198,7 +201,11 @@ fn debug_output_never_prints_the_secrets() {
     let shown = format!("{proof:?} {:?} {:?}", key(), Nonce::from_bytes([9; 32]));
     assert!(!shown.contains(&proof.nonce), "{shown}");
     assert!(!shown.contains(&proof.seal), "{shown}");
-    assert!(!shown.contains("0707"), "{shown}");
+    for byte in [7u8, 9] {
+        for spelled in [format!("{byte}, {byte}"), format!("{byte:02x}{byte:02x}")] {
+            assert!(!shown.contains(&spelled), "{spelled} in {shown}");
+        }
+    }
 }
 
 /// Why: criteria 1 and 2 — after Granted the gate shows the key and the
@@ -209,7 +216,9 @@ fn debug_output_never_prints_the_secrets() {
 fn a_granted_gate_shows_the_request_and_seals_a_verifiable_proof() {
     let gate = TestGate::granted();
     let proof = try_seal(&gate).expect("seal");
-    let line = "approve request `k`: add a retry to the fetcher".to_string();
+    // #13004: BODY's second line is counted, not dropped silently.
+    let line =
+        "approve request `k`: add a retry to the fetcher [NOT ALL SHOWN: 1 more line]".to_string();
     assert_eq!(gate.shown(), vec![line.clone()]);
     assert_eq!(gate.asked(), vec![line]);
     assert_eq!(
@@ -256,11 +265,19 @@ fn ssh_and_every_non_granted_result_seal_nothing() {
 /// Test: itself.
 #[test]
 fn a_key_or_nonce_failure_seals_nothing() {
-    let no_user = TestGate::granted();
-    no_user.set_var("USER", None);
-    let err = try_seal(&no_user).expect_err("no user");
-    assert_eq!(err, GateError::NoOwner);
-    assert!(no_user.asked().is_empty());
+    // #13004: the owner comes from the account lookup; its failure, or an
+    // empty name, seals nothing and asks nothing.
+    let mut no_owner = TestGate::granted();
+    no_owner.owner = Box::new(|| Err("uid 501 has no account".to_string()));
+    let err = try_seal(&no_owner).expect_err("no owner");
+    assert_eq!(err, GateError::NoOwner("uid 501 has no account".into()));
+    assert!(err.to_string().ends_with("nothing was approved"), "{err}");
+    assert!(no_owner.asked().is_empty());
+    let mut blank = TestGate::granted();
+    blank.owner = Box::new(|| Ok(String::new()));
+    let err = try_seal(&blank).expect_err("blank owner");
+    assert!(matches!(err, GateError::NoOwner(_)), "{err:?}");
+    assert!(blank.asked().is_empty());
 
     let mut locked = TestGate::granted();
     locked.keys.fail = true;
@@ -305,11 +322,14 @@ fn the_system_gate_refuses_off_macos() {
 
     use super::super::approval_gate::{KeySource, KeychainKeys, PresenceGate};
 
-    let env = |name: &str| (name == "USER").then(|| OsString::from("owner"));
+    let env = |_: &str| None::<OsString>;
+    // #13004: an injected account, so the test does not depend on the runner's.
+    let owner = || Ok::<_, String>("owner".to_string());
     let clock = || NOW;
     let show = |_: &str| {};
     let gate = PresenceGate {
         presence: &trusty_common::presence_local::LocalAuthenticator,
+        owner: &owner,
         keys: &KeychainKeys,
         nonces: &UrandomNonces,
         env: &env,
@@ -363,10 +383,18 @@ async fn approve_records_a_verifiable_proof_on_the_decision() {
         .expect("approve");
     assert_eq!(architect.seen().len(), 1);
     let records = decided(&home);
-    let [ApprovalRecord::Decided { proof: Some(proof), .. }] = records.as_slice() else {
+    let [
+        ApprovalRecord::Decided {
+            proof: Some(proof), ..
+        },
+    ] = records.as_slice()
+    else {
         panic!("no single decided line with a proof: {records:?}");
     };
-    assert_eq!((proof.key.as_str(), proof.assistant.as_str()), ("k", "izzie"));
+    assert_eq!(
+        (proof.key.as_str(), proof.assistant.as_str()),
+        ("k", "izzie")
+    );
     assert_eq!(verify(&key(), proof, BODY, NOW), Ok(()));
 }
 
@@ -404,4 +432,211 @@ async fn a_refused_gate_records_and_sends_nothing() {
         assert!(decided(&home).is_empty(), "recorded without a proof");
         assert!(!Ledger::path_for(&home).exists());
     }
+}
+
+/// Why: #13004 — the approver is the process's account; a caller's `USER`
+/// changes nothing. Fails if `sub` is read from `USER` again.
+/// Test: itself.
+#[test]
+fn the_approver_is_the_process_account_not_user() {
+    let gate = TestGate::granted();
+    gate.set_var("USER", Some("someone-else"));
+    assert_eq!(try_seal(&gate).expect("seal").sub, "owner");
+
+    let mut alice = TestGate::granted();
+    alice.owner = Box::new(|| Ok("alice".to_string()));
+    alice.set_var("USER", Some("owner"));
+    assert_eq!(try_seal(&alice).expect("seal").sub, "alice");
+}
+
+/// Why: #13004 — the account lookup resolves a uid every system has and
+/// refuses a uid with no account, without reading the runner's own account.
+/// Test: itself.
+#[test]
+fn uid_0_resolves_to_root_and_an_unassigned_uid_fails() {
+    assert_eq!(account_name(0), Ok("root".to_string()));
+    let err = account_name(4_123_456_789).expect_err("unassigned uid");
+    assert!(err.contains("4123456789"), "{err}");
+}
+
+/// Why: #13004 — no C0 or C1 control, bidirectional control or zero-width
+/// character in the request or the key reaches the terminal or the dialog;
+/// each is shown as an escape. The seal still covers the raw request, and the
+/// stderr line and the dialog text are the same string.
+/// Test: itself.
+#[test]
+fn the_prompt_escapes_every_control_and_bidi_character() {
+    let mut hostile: Vec<char> = (0u32..0x20)
+        .chain(0x7f..0xa0)
+        .filter_map(char::from_u32)
+        .collect();
+    hostile.extend([
+        '\u{061C}', '\u{200B}', '\u{200E}', '\u{200F}', '\u{2028}', '\u{2029}', '\u{202A}',
+        '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}',
+        '\u{2069}', '\u{FEFF}',
+    ]);
+    for c in hostile {
+        let text = prompt_text(&format!("k{c}"), &format!("ok{c}rm -rf"));
+        assert!(!text.contains(c), "{c:?} passed through: {text:?}");
+        assert!(!text.chars().any(char::is_control), "{text:?}");
+        if c != '\n' {
+            assert!(text.contains("rm -rf"), "{c:?}: {text:?}");
+        }
+    }
+    assert_eq!(
+        prompt_text("k", "\u{1b}[2Kfake"),
+        "approve request `k`: \\u{1b}[2Kfake"
+    );
+    assert_eq!(
+        prompt_text("k", "safe\rEVIL"),
+        "approve request `k`: safe\\rEVIL"
+    );
+
+    let request = "ok\u{1b}]0;x\u{7}\u{202E}evil";
+    let gate = TestGate::granted();
+    let proof = gate.gate().seal("izzie", "k", request).expect("seal");
+    let text = prompt_text("k", request);
+    assert_eq!(gate.shown(), vec![text.clone()]);
+    assert_eq!(gate.asked(), vec![text.clone()]);
+    assert_eq!(verify(&key(), &proof, request, NOW), Ok(()));
+    assert_eq!(
+        verify(&key(), &proof, &text, NOW),
+        Err(VerifyError::BodyMismatch)
+    );
+}
+
+/// Why: #13004 — a request whose first line is empty or whitespace shows its
+/// first line with content, never a blank; an all-blank request says so.
+/// Test: itself.
+#[test]
+fn a_blank_first_line_shows_the_first_line_with_content() {
+    assert_eq!(
+        prompt_text("k", "\n   \t\n  delete the fetcher  \n"),
+        "approve request `k`: delete the fetcher"
+    );
+    assert_eq!(
+        prompt_text("k", " \n\t\n"),
+        "approve request `k`: (the request is blank)"
+    );
+}
+
+/// Why: #13004 — when the request holds more than is shown (a longer line,
+/// more lines), the shown text counts what was left out; an escape is never
+/// split by the cut.
+/// Test: itself.
+#[test]
+fn a_long_or_multi_line_request_says_what_is_not_shown() {
+    let long = "x".repeat(300);
+    let shown = "x".repeat(120);
+    assert_eq!(
+        prompt_text("k", &long),
+        format!("approve request `k`: {shown} [NOT ALL SHOWN: 180 more characters on this line]")
+    );
+    assert_eq!(
+        prompt_text("k", &format!("{long}\nsecond\n\nthird")),
+        format!(
+            "approve request `k`: {shown} [NOT ALL SHOWN: 180 more characters on this line, \
+             2 more lines]"
+        )
+    );
+    let exact = "y".repeat(120);
+    assert_eq!(
+        prompt_text("k", &exact),
+        format!("approve request `k`: {exact}")
+    );
+    let edge = "y".repeat(119);
+    assert_eq!(
+        prompt_text("k", &format!("{edge}\u{1b}z")),
+        format!("approve request `k`: {edge} [NOT ALL SHOWN: 2 more characters on this line]")
+    );
+}
+
+/// Why: owner ruling — one approval is one presence check, with no cached or
+/// reused grant. Fails if the gate prompts twice for one approval.
+/// Test: itself.
+#[tokio::test]
+async fn one_approval_checks_presence_exactly_once() {
+    let (_root, home) = home();
+    propose(&home, Target::Architect, Some("k"), BODY)
+        .await
+        .expect("propose");
+    let (architect, gate) = (FakeArchitect::default(), TestGate::granted());
+    approve_with(&home, &architect, &gate)
+        .await
+        .expect("approve");
+    assert_eq!(gate.asked().len(), 1, "{:?}", gate.asked());
+    assert_eq!(architect.seen().len(), 1);
+}
+
+/// Why: owner ruling — a replay of an already-dispatched key and an
+/// already-decided proposal dispatch nothing, so they ask for no presence.
+/// Fails if either early return moves behind the gate.
+/// Test: itself.
+#[tokio::test]
+async fn a_replayed_or_decided_proposal_never_checks_presence() {
+    let (_sent_root, sent_home) = home();
+    let (_lost_root, lost_home) = home();
+    propose(&sent_home, Target::Architect, Some("k"), BODY)
+        .await
+        .expect("propose");
+    let architect = FakeArchitect::default();
+    approve_with(&sent_home, &architect, &TestGate::granted())
+        .await
+        .expect("first");
+    let replay = TestGate::granted();
+    let again = approve_with(&sent_home, &architect, &replay)
+        .await
+        .expect("replay");
+    assert!(again.replayed);
+    assert!(replay.asked().is_empty(), "{:?}", replay.asked());
+    assert_eq!(architect.seen().len(), 1);
+
+    propose(&lost_home, Target::Architect, Some("k"), BODY)
+        .await
+        .expect("propose");
+    let path = Approvals::path_for(&lost_home);
+    let mut raw = std::fs::read_to_string(&path).expect("read");
+    raw.push_str(
+        "{\"kind\":\"decided\",\"v\":1,\"key\":\"k\",\"at\":\"t\",\
+         \"result\":{\"outcome\":\"outcome_unknown\",\"error\":\"lost\"}}\n",
+    );
+    std::fs::write(&path, raw).expect("decide");
+    let decided_gate = TestGate::granted();
+    let err = approve_with(&lost_home, &architect, &decided_gate)
+        .await
+        .expect_err("already decided");
+    assert!(
+        matches!(err, ApprovalError::AlreadyDecided { .. }),
+        "{err:?}"
+    );
+    assert!(
+        decided_gate.asked().is_empty(),
+        "{:?}",
+        decided_gate.asked()
+    );
+}
+
+/// Why: owner ruling — a retry after a `failed` decision is a new approval
+/// and asks for presence again. Fails if the retry reuses the first grant.
+/// Test: itself.
+#[tokio::test]
+async fn a_retry_after_a_failed_send_checks_presence_again() {
+    let (_root, home) = home();
+    propose(&home, Target::Architect, Some("k"), BODY)
+        .await
+        .expect("propose");
+    let architect = FakeArchitect::default();
+    architect.fail_next(CallError::NotSent("inbox unwritable".into()));
+    let first = TestGate::granted();
+    approve_with(&home, &architect, &first)
+        .await
+        .expect_err("send failed");
+    assert_eq!(first.asked().len(), 1, "{:?}", first.asked());
+    let retry = TestGate::granted();
+    let report = approve_with(&home, &architect, &retry)
+        .await
+        .expect("retry");
+    assert!(!report.replayed);
+    assert_eq!(retry.asked().len(), 1, "{:?}", retry.asked());
+    assert_eq!(architect.seen().len(), 2);
 }

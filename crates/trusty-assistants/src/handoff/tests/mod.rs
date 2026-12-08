@@ -66,9 +66,11 @@ impl KeySource for FakeKeys {
 }
 
 /// Everything a [`PresenceGate`] borrows, owned, with no real prompt,
-/// Keychain, SSH reading or clock.
+/// account lookup, Keychain, SSH reading or clock.
 pub(super) struct TestGate {
     pub presence: FakePresence,
+    /// #13004: the approver's account, in place of the passwd lookup.
+    pub owner: Box<dyn Fn() -> Result<String, String> + Sync>,
     pub keys: FakeKeys,
     pub nonces: Box<dyn NonceSource + Sync>,
     vars: Arc<Mutex<HashMap<String, String>>>,
@@ -79,12 +81,11 @@ pub(super) struct TestGate {
 }
 
 impl TestGate {
-    /// A gate whose presence check answers `outcome`; `USER=owner`, no SSH,
-    /// the clock at [`NOW`], the real nonce source.
+    /// A gate whose presence check answers `outcome`; the account `owner`,
+    /// no environment variable set, the clock at [`NOW`], the real nonce
+    /// source.
     pub fn new(outcome: PresenceOutcome) -> Self {
-        let mut initial = HashMap::new();
-        initial.insert("USER".to_string(), "owner".to_string());
-        let vars = Arc::new(Mutex::new(initial));
+        let vars = Arc::new(Mutex::new(HashMap::<String, String>::new()));
         let read = Arc::clone(&vars);
         let shown = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&shown);
@@ -93,6 +94,7 @@ impl TestGate {
                 outcome,
                 asked: Mutex::new(Vec::new()),
             },
+            owner: Box::new(|| Ok("owner".to_string())),
             keys: FakeKeys { fail: false },
             nonces: Box::new(UrandomNonces),
             vars,
@@ -125,6 +127,7 @@ impl TestGate {
     pub fn gate(&self) -> PresenceGate<'_> {
         PresenceGate {
             presence: &self.presence,
+            owner: &*self.owner,
             keys: &self.keys,
             nonces: &*self.nonces,
             env: &*self.env,

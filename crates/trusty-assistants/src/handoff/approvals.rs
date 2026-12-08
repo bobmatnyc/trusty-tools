@@ -374,8 +374,13 @@ pub async fn propose(
 /// #13004: just before the dispatch, `gate` must seal a proof over the
 /// proposal's task; any [`GateError`] is [`ApprovalError::NotApproved`] with
 /// nothing sent or recorded. The proof is written on the `decided` line.
+/// One approval asks for presence once; a replay or a decided proposal
+/// returns before the gate and asks none.
 /// Test: `super::tests::approval_tests::approve_dispatches_the_proposal_once`,
 /// `super::tests::proof_tests::approve_records_a_verifiable_proof_on_the_decision`,
+/// `super::tests::proof_tests::one_approval_checks_presence_exactly_once`,
+/// `super::tests::proof_tests::a_replayed_or_decided_proposal_never_checks_presence`,
+/// `super::tests::proof_tests::a_retry_after_a_failed_send_checks_presence_again`,
 /// `super::tests::proof_tests::a_refused_gate_records_and_sends_nothing`,
 /// `super::tests::approval_tests::a_tm_proposal_dispatches_to_tm_on_approve`,
 /// `super::tests::approval_tests::a_changed_task_hash_is_refused_at_approve`,
@@ -509,7 +514,9 @@ pub async fn approve_step(
     gate: &PresenceGate<'_>,
 ) -> Result<ApproveStep, ApprovalError> {
     if yes {
-        return Ok(ApproveStep::Dispatched(approve(home, key, clients, gate).await?));
+        return Ok(ApproveStep::Dispatched(
+            approve(home, key, clients, gate).await?,
+        ));
     }
     let key = validate_key(key)?;
     let approvals = Approvals::open(&Approvals::path_for(home)).await?;

@@ -347,15 +347,17 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
 /// `ta handoff`. Without `--yes` it prints the proposal and exits 0; with it,
 /// prints the report as one JSON line. Every refusal or failure is an error
 /// with a non-zero exit. #13004: `--yes` first passes the presence gate —
-/// Touch ID or the password on this Mac, the login Keychain key, the OS
-/// nonce source and the system clock; the request line goes to stderr. Off
+/// Touch ID or the password on this Mac, the process's account as the
+/// approver, the login Keychain key, the OS nonce source and the system
+/// clock; the escaped prompt text
+/// ([`crate::handoff::approval_gate::prompt_text`]) goes to stderr. Off
 /// macOS, or over SSH, the gate refuses and nothing is approved.
 /// Test: `approve_without_yes_shows_the_proposal_and_dispatches_nothing`,
 /// `approve_dispatches_the_proposal_once` (in `handoff::tests::approval_tests`),
 /// `the_system_gate_refuses_off_macos` (in `handoff::tests::proof_tests`),
 /// `verbs_route`.
 async fn run_approve(rest: &[String]) -> Result<()> {
-    use crate::handoff::approval_gate::{KeychainKeys, PresenceGate};
+    use crate::handoff::approval_gate::{KeychainKeys, PresenceGate, process_owner};
     use crate::handoff::approvals::{ApproveStep, approve_step};
     use crate::handoff::architect::ARCHITECT_MCP_PROGRAM;
     use crate::handoff::proof::UrandomNonces;
@@ -375,12 +377,13 @@ async fn run_approve(rest: &[String]) -> Result<()> {
         tc: &tc,
         architect: &architect,
     };
-    // #13004: the real presence check, Keychain key, nonces and clock.
+    // #13004: the real presence check, account, Keychain key, nonces and clock.
     let env = |name: &str| std::env::var_os(name);
     let clock = || chrono::Utc::now().timestamp();
     let show = |line: &str| eprintln!("{line}");
     let gate = PresenceGate {
         presence: &trusty_common::presence_local::LocalAuthenticator,
+        owner: &process_owner,
         keys: &KeychainKeys,
         nonces: &UrandomNonces,
         env: &env,

@@ -4,11 +4,12 @@
 //! or the password, and a result other than Granted approves nothing. A
 //! proof is sealed only after a Granted result, so no code path mints one
 //! without the owner at this Mac.
-//! What: [`PresenceGate::seal`] refuses an SSH session, shows the request key
-//! and first line, asks the [`Authenticator`], then reads the key, draws a
-//! nonce and seals a [`ApprovalProof`]. Each step's failure is a
-//! [`GateError`] and nothing is sealed. Presence, key, nonce, environment
-//! and clock are all seams, so no test prompts or touches the Keychain.
+//! What: [`PresenceGate::seal`] refuses an SSH session, resolves the
+//! approver from the process's uid, shows [`prompt_text`], asks the
+//! [`Authenticator`], then reads the key, draws a nonce and seals a
+//! [`ApprovalProof`]. Each step's failure is a [`GateError`] and nothing is
+//! sealed. Presence, owner, key, nonce, environment and clock are all seams,
+//! so no test prompts, reads the account database or touches the Keychain.
 //! [`KeychainKeys`] reads (making on first use) the login Keychain item
 //! [`KEYCHAIN_SERVICE`] / [`KEYCHAIN_ACCOUNT`]; off macOS it refuses.
 //! Test: `super::tests::proof_tests` — the gate tests.
@@ -26,8 +27,11 @@ pub const KEYCHAIN_SERVICE: &str = "trusty-assistants.architect-proxy";
 /// The Keychain account of the approval key.
 pub const KEYCHAIN_ACCOUNT: &str = "request-hmac-v1";
 
-/// The longest first line the prompt shows, in characters.
+/// The most request characters the prompt shows.
 const SHOWN_LINE_CHARS: usize = 120;
+
+/// The largest passwd buffer [`account_name`] tries, in bytes.
+const MAX_PASSWD_BUF: usize = 1 << 20;
 
 /// Why a gate sealed nothing. Every message ends "nothing was approved".
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -41,9 +45,10 @@ pub enum GateError {
     /// The prompt was cancelled, failed or timed out.
     #[error("presence declined: {0}; nothing was approved")]
     Declined(String),
-    /// `USER` is unset or empty, so the proof would name no owner.
-    #[error("the owner's login name is unknown (USER is unset); nothing was approved")]
-    NoOwner,
+    /// The process's uid resolves to no account name, so the proof would
+    /// name no owner.
+    #[error("the approver's account could not be resolved: {0}; nothing was approved")]
+    NoOwner(String),
     /// The approval key could not be read or made.
     #[error("the approval key could not be read: {0}; nothing was approved")]
     Key(String),
@@ -70,17 +75,19 @@ impl KeySource for KeychainKeys {
         let fresh = ProofKey::from_bytes(proof::random_bytes()?);
         keychain::set(fresh.as_bytes())?;
         // Read back, so a key that did not land seals nothing.
-        keychain::get()?
-            .ok_or_else(|| GateError::Key("the new key did not persist".into()))
+        keychain::get()?.ok_or_else(|| GateError::Key("the new key did not persist".into()))
     }
 }
 
-/// The presence check, key, nonce, environment and clock one approval uses.
+/// The presence check, owner, key, nonce, environment and clock one
+/// approval uses.
 pub struct PresenceGate<'a> {
     pub presence: &'a (dyn Authenticator + Sync),
+    /// The approver's account name, or why it is unknown ([`process_owner`]).
+    pub owner: &'a (dyn Fn() -> Result<String, String> + Sync),
     pub keys: &'a (dyn KeySource + Sync),
     pub nonces: &'a (dyn NonceSource + Sync),
-    /// Reads one environment variable (`SSH_*`, `USER`).
+    /// Reads one environment variable (`SSH_*`).
     pub env: &'a (dyn Fn(&str) -> Option<OsString> + Sync),
     /// Unix seconds now.
     pub clock: &'a (dyn Fn() -> i64 + Sync),
@@ -94,14 +101,15 @@ impl PresenceGate<'_> {
     /// Why: criteria 1 and 2 of #13004 — a proof exists only after Granted;
     /// SSH and every other presence result seal nothing.
     /// What, in order, stopping at the first failure: an SSH session is
-    /// [`GateError::Ssh`]; an empty `USER` is [`GateError::NoOwner`]; shows
-    /// `approve request `<key>`: <first line>` and asks the authenticator
-    /// with the same text (`Declined` and `Unavailable` map to their
-    /// variants); reads the key; draws a nonce; seals with `iat` from the
-    /// clock. The body hashed is `request` verbatim.
+    /// [`GateError::Ssh`]; an owner that does not resolve, or resolves empty,
+    /// is [`GateError::NoOwner`]; shows [`prompt_text`] and asks the
+    /// authenticator with the same text (`Declined` and `Unavailable` map to
+    /// their variants); reads the key; draws a nonce; seals with `iat` from
+    /// the clock. The body hashed is `request` verbatim, not the shown text.
     /// Test: `super::tests::proof_tests::a_granted_gate_shows_the_request_and_seals_a_verifiable_proof`,
     /// `super::tests::proof_tests::ssh_and_every_non_granted_result_seal_nothing`,
     /// `super::tests::proof_tests::a_key_or_nonce_failure_seals_nothing`,
+    /// `super::tests::proof_tests::the_approver_is_the_process_account_not_user`,
     /// `super::tests::proof_tests::two_seals_of_one_request_differ`.
     pub fn seal(
         &self,
@@ -112,18 +120,12 @@ impl PresenceGate<'_> {
         if let Some(why) = headless_reason(self.env) {
             return Err(GateError::Ssh(why.to_string()));
         }
-        let sub = (self.env)("USER")
-            .and_then(|v| v.into_string().ok())
-            .filter(|v| !v.is_empty())
-            .ok_or(GateError::NoOwner)?;
-        let first: String = request
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .chars()
-            .take(SHOWN_LINE_CHARS)
-            .collect();
-        let reason = format!("approve request `{key}`: {first}");
+        // #13004: the approver is the process's account, never `USER`.
+        let sub = (self.owner)().map_err(GateError::NoOwner)?;
+        if sub.is_empty() {
+            return Err(GateError::NoOwner("the account name is empty".into()));
+        }
+        let reason = prompt_text(key, request);
         (self.show)(&reason);
         match self.presence.authenticate(&reason) {
             PresenceOutcome::Granted => {}
@@ -140,6 +142,142 @@ impl PresenceGate<'_> {
             nonce: &nonce,
         };
         Ok(proof::seal(&secret, claims, request)?)
+    }
+}
+
+/// The one text shown on stderr and in the presence dialog for `request`.
+///
+/// Why: #13004 — the owner approves what this text says, so the request must
+/// not redraw the terminal, hide behind a blank line, or lose its tail
+/// without saying so.
+/// What: ``approve request `<key>`: <line>``. `<line>` is the first line of
+/// `request` holding non-whitespace, trimmed, with every character
+/// `needs_escape` names written as an escape (`\t`, `\r`, `\u{1b}`), and
+/// cut on a character boundary at `SHOWN_LINE_CHARS`. When the line was
+/// cut, or other non-blank lines follow, a `[NOT ALL SHOWN: ...]` suffix
+/// counts the characters and lines left out. A blank request shows
+/// `(the request is blank)`. The key is escaped the same way.
+/// Test: `super::tests::proof_tests::the_prompt_escapes_every_control_and_bidi_character`,
+/// `super::tests::proof_tests::a_blank_first_line_shows_the_first_line_with_content`,
+/// `super::tests::proof_tests::a_long_or_multi_line_request_says_what_is_not_shown`.
+pub fn prompt_text(key: &str, request: &str) -> String {
+    let mut content = request.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = content.next();
+    let more_lines = content.count();
+    let mut shown = String::new();
+    let (mut width, mut cut) = (0usize, 0usize);
+    for c in first.unwrap_or_default().chars() {
+        let piece = visible(c);
+        let len = piece.chars().count();
+        if cut == 0 && width + len <= SHOWN_LINE_CHARS {
+            shown.push_str(&piece);
+            width += len;
+        } else {
+            cut += 1;
+        }
+    }
+    if first.is_none() {
+        shown.push_str("(the request is blank)");
+    }
+    let mut missing = Vec::new();
+    if cut > 0 {
+        missing.push(format!("{cut} more character{} on this line", plural(cut)));
+    }
+    if more_lines > 0 {
+        missing.push(format!("{more_lines} more line{}", plural(more_lines)));
+    }
+    let key: String = key.chars().map(visible).collect();
+    let mut text = format!("approve request `{key}`: {shown}");
+    if !missing.is_empty() {
+        text.push_str(&format!(" [NOT ALL SHOWN: {}]", missing.join(", ")));
+    }
+    text
+}
+
+/// `c` as shown: itself, or an escape when [`needs_escape`] names it.
+fn visible(c: char) -> String {
+    match c {
+        '\t' => "\\t".to_string(),
+        '\r' => "\\r".to_string(),
+        '\n' => "\\n".to_string(),
+        c if needs_escape(c) => c.escape_unicode().to_string(),
+        c => c.to_string(),
+    }
+}
+
+/// C0 and C1 controls and DEL, the Unicode bidirectional controls, the line
+/// and paragraph separators, and the zero-width characters.
+fn needs_escape(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061C}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
+/// `"s"` unless `n` is 1.
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+/// The account name of this process's effective uid.
+///
+/// Why: #13004 — `USER` is whatever the caller set, so a proof naming it
+/// names whoever the caller chose; the uid is what the kernel says runs `ta`.
+/// What: `geteuid`, then [`account_name`].
+/// Test: `super::tests::proof_tests::uid_0_resolves_to_root_and_an_unassigned_uid_fails`.
+pub fn process_owner() -> Result<String, String> {
+    // SAFETY: geteuid(2) takes no arguments, touches no memory and cannot fail.
+    let uid = unsafe { libc::geteuid() };
+    account_name(uid)
+}
+
+/// The passwd database's account name for `uid`.
+///
+/// What: `getpwuid_r`, doubling the buffer on `ERANGE` up to
+/// `MAX_PASSWD_BUF`. An error code, no entry, or a name that is not UTF-8
+/// is an `Err` naming the uid.
+/// Test: `super::tests::proof_tests::uid_0_resolves_to_root_and_an_unassigned_uid_fails`.
+pub fn account_name(uid: libc::uid_t) -> Result<String, String> {
+    let mut buf: Vec<libc::c_char> = vec![0; 1024];
+    loop {
+        let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: `entry` is writable storage for one `passwd`, `buf` is
+        // `buf.len()` writable bytes, and `found` is a writable pointer slot;
+        // all three outlive the call.
+        let rc = unsafe {
+            libc::getpwuid_r(
+                uid,
+                entry.as_mut_ptr(),
+                buf.as_mut_ptr(),
+                buf.len(),
+                &mut found,
+            )
+        };
+        if rc == libc::ERANGE && buf.len() < MAX_PASSWD_BUF {
+            buf.resize(buf.len() * 2, 0);
+            continue;
+        }
+        if rc != 0 {
+            let why = std::io::Error::from_raw_os_error(rc);
+            return Err(format!("uid {uid}: {why}"));
+        }
+        if found.is_null() {
+            return Err(format!("uid {uid} has no account"));
+        }
+        // SAFETY: a zero return with a non-null `found` means `found` points
+        // at the filled-in `entry`, whose `pw_name` is a NUL-terminated string
+        // inside `buf`; both are alive and unmodified for this borrow.
+        let name = unsafe { std::ffi::CStr::from_ptr((*found).pw_name) };
+        return name
+            .to_str()
+            .map(str::to_owned)
+            .map_err(|_| format!("uid {uid}: the account name is not UTF-8"));
     }
 }
 
