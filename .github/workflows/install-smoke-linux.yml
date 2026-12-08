@@ -3,9 +3,11 @@
 # WHY: #12875 was a public `install.sh` run that exited 2 on a clean Linux
 #   host and went unseen, because no CI job ran the public install there.
 #
-# WHAT: runs the repo-root `install.sh` (the file served at the public
-#   raw.githubusercontent.com URL) with TRUSTY_YES=1 inside a clean
-#   `debian:stable` container, and asserts exit status 0.
+# WHAT: runs the checked-out repo-root `install.sh` (`sh ./install.sh`) with
+#   TRUSTY_YES=1 inside a clean `debian:stable` container, and asserts exit
+#   status 0. On main that file equals the public one; a dispatch from a
+#   branch tests that branch's copy. The piped `curl ... | sh` no-tty path is
+#   not exercised.
 #
 # RELEASE LAG: install.sh downloads RELEASED binaries, not the checkout's
 #   crates. Until a trusty-installer release carries the #12875 fix, this job
@@ -27,8 +29,10 @@
 #   git lets actions/checkout clone instead of using its tarball fallback.
 #   Missing claude, rtk and cargo are expected warnings, not failures.
 #
-# No secrets are used. GITHUB_TOKEN is not passed into the install step, so
-#   install.sh uses the unauthenticated release API (60/hr per runner IP).
+# No secrets are used. GITHUB_TOKEN is not passed into the install step, and
+#   the checkout step sets persist-credentials: false so the token is not left
+#   in .git/config either. install.sh uses the unauthenticated release API
+#   (60/hr per runner IP).
 #
 # TRIGGER: workflow_dispatch only, until a trusty-installer release carrying
 #   the #12875 fix is green under a manual dispatch. A follow-up then adds
@@ -64,6 +68,8 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Run public install.sh and assert exit 0
         env:
