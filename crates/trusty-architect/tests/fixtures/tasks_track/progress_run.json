@@ -1,0 +1,823 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc",
+   "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "9eb23d192a4f1244fc739edad8d406907883145d",
+   "dashboard_tasks.py": "0889953e67efdf02e47aae0cdff75db5fb67e9cd",
+   "datg.py": "e43212e509d767af466e7585fd2d827bf264a67d",
+   "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
+   "factory_tasks.py": "3583014b8c732656ddcbae2071eb1f261a18acfe",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",
+   "il_timeline.py": "541007f3c44b12c998cf5f7ee9393196cd6dd67d",
+   "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
+   "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce",
+   "pm_event.py": "b9eb808127804df1b8374a6f56696a010931a76a",
+   "task_progress.py": "c60a1973b729954df4cc5237684613d0c6b26727",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e",
+   "track_events.py": "efa7be3ed24744d3e4ad50d4446eca7afb265bd3"
+  }
+ },
+ "now": 1795180000.0,
+ "mt": 1795100000,
+ "ledger": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"T\": \"06\"}, \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"aq-T0b\", \"status\": \"open\", \"title\": \"aq-T0b\", \"goal\": \"aq-G01\", \"pct\": 10, \"done_when\": \"1. PR merged 2. code committed 3. docs written\", \"progress_at\": \"2026-11-20T07:33:20Z\"}, {\"id\": \"aq-T1c\", \"status\": \"running\", \"title\": \"aq-T1c\", \"goal\": \"aq-G01\", \"done_when\": \"tests pass; owner ruled\"}, {\"id\": \"aq-T2d\", \"status\": \"done\", \"title\": \"aq-T2d\", \"goal\": \"aq-G01\", \"pct\": 5, \"done_when\": \"x; y\"}, {\"id\": \"aq-T3e\", \"status\": \"open\", \"title\": \"aq-T3e\", \"goal\": \"aq-G01\", \"pct\": 40}, {\"id\": \"aq-T4f\", \"status\": \"open\", \"title\": \"aq-T4f\", \"goal\": \"aq-G01\", \"pct\": 50, \"done_when\": \"a; b\", \"progress_at\": \"2026-11-20T08:56:40Z\"}, {\"id\": \"aq-T5g\", \"status\": \"open\", \"title\": \"aq-T5g\", \"goal\": \"aq-G01\", \"pct\": 0, \"done_when\": \"only ticks; second\", \"progress_at\": \"2026-11-20T12:50:00Z\"}]}",
+ "dash": {
+  "items/i0.json": "{\"il\": \"aq-T0b\", \"status\": \"open\", \"steps\": [{\"id\": \"x1\"}, {\"id\": \"x2\"}, {\"id\": \"x3\"}]}",
+  "step_progress/i0.json": "{\"steps\": {\"x3\": {\"done\": true, \"done_at\": \"2026-11-20T09:00:00Z\", \"note\": \"docs at #12\"}, \"s2\": {\"done\": false}}}",
+  "items/i4.json": "{\"il\": \"aq-T4f\", \"status\": \"open\", \"progress\": {\"basis\": \"PM report\", \"pct\": 60, \"estimated_at\": \"2026-11-20T12:00:00Z\"}}",
+  "items/i5.json": "{\"il\": \"aq-T5g\", \"status\": \"running\"}",
+  "step_progress/i5.json": "{\"steps\": {\"1\": {\"done\": true, \"done_at\": \"2026-11-20T10:00:00\", \"note\": \"run 1234567\"}, \"s2\": {\"done\": true, \"note\": \"no evidence\"}}}",
+  "items/i6.json": "{\"il\": \"aq-T5g\", \"status\": \"open\"}",
+  "step_progress/i6.json": "{not json",
+  "step_progress/orphan.json": "{\"steps\": {\"2\": {\"done\": true, \"note\": \"#5\"}}}",
+  "step_progress/readme.txt": "not a doc",
+  "items/i7.json": "{\"il\": \"aq-T5g\", \"status\": \"done\"}",
+  "step_progress/i7.json": "{\"steps\": {\"2\": {\"done\": true, \"note\": \"#6\"}}}"
+ },
+ "sql": [
+  "CREATE TABLE events (eid INTEGER PRIMARY KEY, ts REAL NOT NULL, ingested REAL NOT NULL, kind TEXT NOT NULL, real INTEGER NOT NULL, task TEXT, msg_id TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '', src TEXT NOT NULL)",
+  "INSERT INTO events (eid, ts, ingested, kind, real, task, msg_id, ref, src) VALUES (1, 1795170000.0, 1795170000.0, 'pr', 1, 'aq-T0b', 'MERGED', '#7', 'test'), (2, 1795170100.0, 1795170100.0, 'commit', 1, 'aq-T0b@1120', '', 'abc1234', 'test'), (3, 1795171000.0, 1795171000.0, 'commit', 1, 'aq-T0b', '', 'abc1234', 'test'), (4, 1795172000.0, 1795172000.0, 'owner', 1, 'aq-T1c', '', 'aq-D01', 'test'), (5, 1795173000.0, 1795173000.0, 'commit', 1, 'aq-T1c', '', 'bcd2345', 'test'), (6, 1795174000.0, 1795174000.0, 'commit', 1, 'aq-T4f', '', 'cde3456', 'test'), (7, 1795175000.0, 1795175000.0, 'commit', 1, 'aq-T0bx', '', 'def4567', 'test')"
+ ],
+ "cases": [
+  {
+   "name": "missing-state",
+   "state_file": null,
+   "broken_db": false,
+   "runs": [
+    {
+     "dry": false,
+     "only": null,
+     "override_pm": false,
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\naq-T1c: - -> 75 (met 1/2, moving)\naq-T5g: 0 -> 50 (met 1/2)\n",
+     "stderr": "",
+     "run": {
+      "skipped": false,
+      "results": {
+       "aq-T0b": [
+        10,
+        95,
+        3,
+        3,
+        1,
+        [
+         1,
+         2,
+         3
+        ],
+        1795171000.0
+       ],
+       "aq-T1c": [
+        null,
+        75,
+        1,
+        2,
+        1,
+        [
+         2
+        ],
+        1795173000.0
+       ],
+       "aq-T5g": [
+        0,
+        50,
+        1,
+        2,
+        0,
+        [
+         1
+        ],
+        1795168800.0
+       ]
+      }
+     },
+     "syncs": [
+      [
+       "--pm-sweep"
+      ]
+     ],
+     "ledger": [
+      [
+       "aq-T0b",
+       95,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T1c",
+       75,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T2d",
+       5,
+       null
+      ],
+      [
+       "aq-T3e",
+       40,
+       null
+      ],
+      [
+       "aq-T4f",
+       50,
+       "2026-11-20T08:56:40Z"
+      ],
+      [
+       "aq-T5g",
+       50,
+       "2026-11-20T13:06:40Z"
+      ]
+     ],
+     "state": "{\"cursor\": \"7|1795100000|845570aaf127\", \"last_run\": 1795180000.0}"
+    }
+   ]
+  },
+  {
+   "name": "pm-held-override",
+   "state_file": null,
+   "broken_db": false,
+   "runs": [
+    {
+     "dry": false,
+     "only": null,
+     "override_pm": true,
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\naq-T1c: - -> 75 (met 1/2, moving)\naq-T4f: 50 -> 25 (met 0/2, moving)\naq-T5g: 0 -> 50 (met 1/2)\n",
+     "stderr": "",
+     "run": {
+      "skipped": false,
+      "results": {
+       "aq-T0b": [
+        10,
+        95,
+        3,
+        3,
+        1,
+        [
+         1,
+         2,
+         3
+        ],
+        1795171000.0
+       ],
+       "aq-T1c": [
+        null,
+        75,
+        1,
+        2,
+        1,
+        [
+         2
+        ],
+        1795173000.0
+       ],
+       "aq-T4f": [
+        50,
+        25,
+        0,
+        2,
+        1,
+        [],
+        1795174000.0
+       ],
+       "aq-T5g": [
+        0,
+        50,
+        1,
+        2,
+        0,
+        [
+         1
+        ],
+        1795168800.0
+       ]
+      }
+     },
+     "syncs": [
+      [
+       "--pm-sweep"
+      ]
+     ],
+     "ledger": [
+      [
+       "aq-T0b",
+       95,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T1c",
+       75,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T2d",
+       5,
+       null
+      ],
+      [
+       "aq-T3e",
+       40,
+       null
+      ],
+      [
+       "aq-T4f",
+       25,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T5g",
+       50,
+       "2026-11-20T13:06:40Z"
+      ]
+     ],
+     "state": "{\"cursor\": \"7|1795100000|845570aaf127\", \"last_run\": 1795180000.0}"
+    }
+   ]
+  },
+  {
+   "name": "cursor-unchanged-skips",
+   "state_file": null,
+   "broken_db": false,
+   "runs": [
+    {
+     "dry": false,
+     "only": null,
+     "override_pm": false,
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\naq-T1c: - -> 75 (met 1/2, moving)\naq-T5g: 0 -> 50 (met 1/2)\n",
+     "stderr": "",
+     "run": {
+      "skipped": false,
+      "results": {
+       "aq-T0b": [
+        10,
+        95,
+        3,
+        3,
+        1,
+        [
+         1,
+         2,
+         3
+        ],
+        1795171000.0
+       ],
+       "aq-T1c": [
+        null,
+        75,
+        1,
+        2,
+        1,
+        [
+         2
+        ],
+        1795173000.0
+       ],
+       "aq-T5g": [
+        0,
+        50,
+        1,
+        2,
+        0,
+        [
+         1
+        ],
+        1795168800.0
+       ]
+      }
+     },
+     "syncs": [
+      [
+       "--pm-sweep"
+      ]
+     ],
+     "ledger": [
+      [
+       "aq-T0b",
+       95,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T1c",
+       75,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T2d",
+       5,
+       null
+      ],
+      [
+       "aq-T3e",
+       40,
+       null
+      ],
+      [
+       "aq-T4f",
+       50,
+       "2026-11-20T08:56:40Z"
+      ],
+      [
+       "aq-T5g",
+       50,
+       "2026-11-20T13:06:40Z"
+      ]
+     ],
+     "state": "{\"cursor\": \"7|1795100000|845570aaf127\", \"last_run\": 1795180000.0}"
+    },
+    {
+     "dry": false,
+     "only": null,
+     "override_pm": false,
+     "rc": 0,
+     "stdout": "",
+     "stderr": "",
+     "run": {
+      "skipped": true,
+      "results": {}
+     },
+     "syncs": [],
+     "ledger": [
+      [
+       "aq-T0b",
+       95,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T1c",
+       75,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T2d",
+       5,
+       null
+      ],
+      [
+       "aq-T3e",
+       40,
+       null
+      ],
+      [
+       "aq-T4f",
+       50,
+       "2026-11-20T08:56:40Z"
+      ],
+      [
+       "aq-T5g",
+       50,
+       "2026-11-20T13:06:40Z"
+      ]
+     ],
+     "state": "{\"cursor\": \"7|1795100000|845570aaf127\", \"last_run\": 1795180000.0}"
+    }
+   ]
+  },
+  {
+   "name": "dry-run",
+   "state_file": null,
+   "broken_db": false,
+   "runs": [
+    {
+     "dry": true,
+     "only": null,
+     "override_pm": false,
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\naq-T1c: - -> 75 (met 1/2, moving)\naq-T5g: 0 -> 50 (met 1/2)\ntask_progress (dry-run): tasks=3 would_change=3\n",
+     "stderr": "",
+     "run": {
+      "skipped": false,
+      "results": {
+       "aq-T0b": [
+        10,
+        95,
+        3,
+        3,
+        1,
+        [
+         1,
+         2,
+         3
+        ],
+        1795171000.0
+       ],
+       "aq-T1c": [
+        null,
+        75,
+        1,
+        2,
+        1,
+        [
+         2
+        ],
+        1795173000.0
+       ],
+       "aq-T5g": [
+        0,
+        50,
+        1,
+        2,
+        0,
+        [
+         1
+        ],
+        1795168800.0
+       ]
+      }
+     },
+     "syncs": [],
+     "ledger": [
+      [
+       "aq-T0b",
+       10,
+       "2026-11-20T07:33:20Z"
+      ],
+      [
+       "aq-T1c",
+       null,
+       null
+      ],
+      [
+       "aq-T2d",
+       5,
+       null
+      ],
+      [
+       "aq-T3e",
+       40,
+       null
+      ],
+      [
+       "aq-T4f",
+       50,
+       "2026-11-20T08:56:40Z"
+      ],
+      [
+       "aq-T5g",
+       0,
+       "2026-11-20T12:50:00Z"
+      ]
+     ],
+     "state": null
+    }
+   ]
+  },
+  {
+   "name": "malformed-state",
+   "state_file": "{not json",
+   "broken_db": false,
+   "runs": [
+    {
+     "dry": false,
+     "only": null,
+     "override_pm": false,
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\naq-T1c: - -> 75 (met 1/2, moving)\naq-T5g: 0 -> 50 (met 1/2)\n",
+     "stderr": "",
+     "run": {
+      "skipped": false,
+      "results": {
+       "aq-T0b": [
+        10,
+        95,
+        3,
+        3,
+        1,
+        [
+         1,
+         2,
+         3
+        ],
+        1795171000.0
+       ],
+       "aq-T1c": [
+        null,
+        75,
+        1,
+        2,
+        1,
+        [
+         2
+        ],
+        1795173000.0
+       ],
+       "aq-T5g": [
+        0,
+        50,
+        1,
+        2,
+        0,
+        [
+         1
+        ],
+        1795168800.0
+       ]
+      }
+     },
+     "syncs": [
+      [
+       "--pm-sweep"
+      ]
+     ],
+     "ledger": [
+      [
+       "aq-T0b",
+       95,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T1c",
+       75,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T2d",
+       5,
+       null
+      ],
+      [
+       "aq-T3e",
+       40,
+       null
+      ],
+      [
+       "aq-T4f",
+       50,
+       "2026-11-20T08:56:40Z"
+      ],
+      [
+       "aq-T5g",
+       50,
+       "2026-11-20T13:06:40Z"
+      ]
+     ],
+     "state": "{\"cursor\": \"7|1795100000|845570aaf127\", \"last_run\": 1795180000.0}"
+    }
+   ]
+  },
+  {
+   "name": "state-not-object",
+   "state_file": "[1]",
+   "broken_db": false,
+   "runs": [
+    {
+     "dry": false,
+     "only": null,
+     "override_pm": false,
+     "rc": 0,
+     "stdout": "",
+     "stderr": "task_progress: AttributeError: 'list' object has no attribute 'get'\n",
+     "run": null,
+     "syncs": [],
+     "ledger": [
+      [
+       "aq-T0b",
+       10,
+       "2026-11-20T07:33:20Z"
+      ],
+      [
+       "aq-T1c",
+       null,
+       null
+      ],
+      [
+       "aq-T2d",
+       5,
+       null
+      ],
+      [
+       "aq-T3e",
+       40,
+       null
+      ],
+      [
+       "aq-T4f",
+       50,
+       "2026-11-20T08:56:40Z"
+      ],
+      [
+       "aq-T5g",
+       0,
+       "2026-11-20T12:50:00Z"
+      ]
+     ],
+     "state": "[1]"
+    }
+   ]
+  },
+  {
+   "name": "only-task",
+   "state_file": null,
+   "broken_db": false,
+   "runs": [
+    {
+     "dry": false,
+     "only": "aq-T0b",
+     "override_pm": false,
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 95 (met 3/3, moving)\n",
+     "stderr": "",
+     "run": {
+      "skipped": false,
+      "results": {
+       "aq-T0b": [
+        10,
+        95,
+        3,
+        3,
+        1,
+        [
+         1,
+         2,
+         3
+        ],
+        1795171000.0
+       ]
+      }
+     },
+     "syncs": [
+      [
+       "--only",
+       "aq-T0b"
+      ]
+     ],
+     "ledger": [
+      [
+       "aq-T0b",
+       95,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T1c",
+       null,
+       null
+      ],
+      [
+       "aq-T2d",
+       5,
+       null
+      ],
+      [
+       "aq-T3e",
+       40,
+       null
+      ],
+      [
+       "aq-T4f",
+       50,
+       "2026-11-20T08:56:40Z"
+      ],
+      [
+       "aq-T5g",
+       0,
+       "2026-11-20T12:50:00Z"
+      ]
+     ],
+     "state": null
+    }
+   ]
+  },
+  {
+   "name": "unreadable-db",
+   "state_file": null,
+   "broken_db": true,
+   "runs": [
+    {
+     "dry": false,
+     "only": null,
+     "override_pm": false,
+     "rc": 0,
+     "stdout": "aq-T0b: 10 -> 33 (met 1/3)\naq-T1c: - -> 0 (met 0/2)\naq-T5g: 0 -> 50 (met 1/2)\n",
+     "stderr": "",
+     "run": {
+      "skipped": false,
+      "results": {
+       "aq-T0b": [
+        10,
+        33,
+        1,
+        3,
+        0,
+        [
+         3
+        ],
+        1795165200.0
+       ],
+       "aq-T1c": [
+        null,
+        0,
+        0,
+        2,
+        0,
+        [],
+        0.0
+       ],
+       "aq-T5g": [
+        0,
+        50,
+        1,
+        2,
+        0,
+        [
+         1
+        ],
+        1795168800.0
+       ]
+      }
+     },
+     "syncs": [
+      [
+       "--pm-sweep"
+      ]
+     ],
+     "ledger": [
+      [
+       "aq-T0b",
+       33,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T1c",
+       0,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T2d",
+       5,
+       null
+      ],
+      [
+       "aq-T3e",
+       40,
+       null
+      ],
+      [
+       "aq-T4f",
+       50,
+       "2026-11-20T08:56:40Z"
+      ],
+      [
+       "aq-T5g",
+       50,
+       "2026-11-20T13:06:40Z"
+      ]
+     ],
+     "state": "{\"cursor\": \"0|1795100000|845570aaf127\", \"last_run\": 1795180000.0}"
+    },
+    {
+     "dry": false,
+     "only": null,
+     "override_pm": false,
+     "rc": 0,
+     "stdout": "",
+     "stderr": "",
+     "run": {
+      "skipped": true,
+      "results": {}
+     },
+     "syncs": [],
+     "ledger": [
+      [
+       "aq-T0b",
+       33,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T1c",
+       0,
+       "2026-11-20T13:06:40Z"
+      ],
+      [
+       "aq-T2d",
+       5,
+       null
+      ],
+      [
+       "aq-T3e",
+       40,
+       null
+      ],
+      [
+       "aq-T4f",
+       50,
+       "2026-11-20T08:56:40Z"
+      ],
+      [
+       "aq-T5g",
+       50,
+       "2026-11-20T13:06:40Z"
+      ]
+     ],
+     "state": "{\"cursor\": \"0|1795100000|845570aaf127\", \"last_run\": 1795180000.0}"
+    }
+   ]
+  }
+ ]
+}

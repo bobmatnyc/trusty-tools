@@ -1,8 +1,8 @@
 //! `trusty-architect-tasks`: the script entry points of #12292 (W3d1).
 //!
-//! The progress stdout was printed by Python 3 running `task_progress.run`
-//! on `tests/fixtures/tasks_track/w3d1b_progress.json` with
-//! `--since 2026-11-20T11:00:00` and no prior state. The other tests hold
+//! The progress stdout is the `missing-state` case of
+//! `tests/fixtures/tasks_track/progress_run.json`, printed by the frozen
+//! `task_progress.py` `main` (#12294; `--since` is ignored until C1b). The other tests hold
 //! the guard of #12292 item 3: no verb writes outside the trial store.
 //! `sqlite3` comes from the host; `gh` is a stub on `PATH`.
 
@@ -11,9 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::Value;
-
-const PROGRESS_STDOUT: &str =
-    "aq-T0b: 10 -> 22 (3 events)\naq-T1c: - -> 42 (2 events)\naq-T3e: 95 -> 95 (2 events)\n";
 
 fn fixture(name: &str) -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -31,16 +28,15 @@ fn w(path: &Path, text: &str) {
 fn world(root: &Path) -> PathBuf {
     let co = root.join("checkout");
     w(&co.join("ARCHITECT.md"), "# test checkout\n");
-    let f = fixture("w3d1b_progress.json");
-    for (rel, text) in f["files"].as_object().expect("files") {
-        let text = text.as_str().expect("text");
-        match rel.as_str() {
-            "il/.trusty-mpm/datg/state.json" | "il/.trusty-mpm/datg/log.jsonl" => {
-                w(&co.join("local").join(rel), text);
-            }
-            r if r.starts_with("inbox/") => w(&co.join(r), text),
-            _ => {}
-        }
+    // #12294: the points-rule world (ledger, dashboard root, events).
+    let f = fixture("progress_run.json");
+    w(
+        &co.join("local/il/.trusty-mpm/datg/state.json"),
+        f["ledger"].as_str().expect("ledger"),
+    );
+    let dash = co.join("local/owner-queue");
+    for (rel, text) in f["dash"].as_object().expect("dash") {
+        w(&dash.join(rel), text.as_str().expect("text"));
     }
     let db = co.join("local/cache/tasks.db");
     std::fs::create_dir_all(co.join("local/cache")).expect("mkdir");
@@ -178,7 +174,17 @@ fn cli_task_progress_prints_the_script_lines() {
         &["task-progress", "--since", "2026-11-20T11:00:00"],
     );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), PROGRESS_STDOUT);
+    let f = fixture("progress_run.json");
+    let case = f["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .find(|c| c["name"] == "missing-state")
+        .expect("missing-state");
+    assert_eq!(
+        text(&out.stdout),
+        case["runs"][0]["stdout"].as_str().expect("stdout")
+    );
     let st = tasks(&root, &co, &["track-gh", "--dry-run"]);
     assert_eq!(text(&st.stdout), "track_gh: repos=1 new_rows=0 errors=1\n");
     assert!(

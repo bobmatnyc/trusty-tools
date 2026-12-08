@@ -24,8 +24,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::progress::py_epoch;
-use super::progress_run::{self, Sources};
+use super::progress_run::{self, Inputs, RunArgs};
 use super::shadow::ShadowRoot;
 use super::token_ledger::TokenLedger;
 use super::track_gh::{Status, sweep, write_status};
@@ -180,7 +179,7 @@ fn task_progress(
     shadow: &ShadowRoot,
     deps: &Deps<'_>,
 ) -> Outcome {
-    let (mut since, mut dry) = (None, false);
+    let mut dry = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -188,7 +187,7 @@ fn task_progress(
             "--dry-run" => dry = true,
             "--no-sync" => {} // #12292: no il_dashboard_sync is ever started.
             _ => match value(args, &mut i, "--since") {
-                Some(Ok(v)) => since = Some(v),
+                Some(Ok(_)) => {} // #12294: removed in slice C1b
                 Some(Err(e)) => return usage_error(PROGRESS_USAGE, "task_progress.py", &e),
                 None => {
                     let msg = format!("unrecognized arguments: {}", args[i..].join(" "));
@@ -198,11 +197,6 @@ fn task_progress(
         }
         i += 1;
     }
-    let since = match since.as_deref() {
-        Some("today") => Some(local_midnight(deps.clock.now_unix())),
-        Some(s) => py_epoch(s),
-        None => None,
-    };
     let env = |k: &str| (deps.env)(k);
     let live = crate::il::resolve(&crate::il::Where {
         project: checkout.join("local").join("il"),
@@ -215,26 +209,24 @@ fn task_progress(
         .map_err(|e| format!("DatgError: {e}"))
         .and_then(|live| {
             seed_ledger(shadow, &live.state)?;
-            let src = Sources {
-                repo: checkout.to_path_buf(),
-                inbox: checkout.join("inbox"),
-                il_log: live.log,
+            // #12294: the points rule reads tasks.db events and the dashboard root.
+            let inputs = Inputs {
                 tasks_db: checkout.join("local").join("cache").join("tasks.db"),
+                dashboard_root: env("DASHBOARD_ROOT")
+                    .filter(|r| !r.is_empty())
+                    .map_or_else(|| checkout.join("local").join("owner-queue"), Into::into),
+            };
+            let args = RunArgs {
+                dry,
+                only: None,
+                override_pm: false,
             };
             let session = env("DATG_SESSION").unwrap_or_default();
-            progress_run::run(shadow, &src, since, dry, deps.clock, &session)
+            progress_run::run(shadow, &inputs, &args, deps.clock, &session)
+                .map_err(|e| e.to_string())
         });
     match res {
-        Ok(moved) => {
-            let out: String = moved
-                .iter()
-                .map(|(tid, (old, new, n))| {
-                    let old = old.map_or_else(|| "-".to_owned(), |o| o.to_string());
-                    format!("{tid}: {old} -> {new} ({n} events)\n")
-                })
-                .collect();
-            outcome(out, String::new(), 0)
-        }
+        Ok(res) => outcome(progress_run::report(&res, dry), String::new(), 0),
         // The script never breaks the poller or a commit: exit 0.
         Err(e) => outcome(String::new(), format!("task_progress: {e}\n"), 0),
     }
@@ -262,19 +254,6 @@ pub(crate) fn seed_ledger(shadow: &ShadowRoot, live_state: &Path) -> Result<(), 
         let _ = std::fs::remove_file(&tmp);
         format!("OSError: {e}")
     })
-}
-
-/// `time.mktime(localtime()[:3] + (0, 0, 0, 0, 0, -1))`.
-fn local_midnight(now: f64) -> f64 {
-    use chrono::{Local, TimeZone as _};
-    let today = Local
-        .timestamp_opt(now.floor() as i64, 0)
-        .single()
-        .map(|d| d.date_naive());
-    today
-        .and_then(|d| d.and_hms_opt(0, 0, 0))
-        .and_then(|m| Local.from_local_datetime(&m).earliest())
-        .map_or(now, |m| m.timestamp() as f64)
 }
 
 const TOKENS_USAGE: &str = "usage: task_tokens.py [-h] {scan,report} ...";

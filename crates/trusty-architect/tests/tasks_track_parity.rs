@@ -5,15 +5,14 @@
 //! `task_progress.py`, `task_tokens.py`, `task_tag.py`, `track_events.py`,
 //! `track_gh.py`) on the same synthetic fixtures; no real task text.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
 
 use serde_json::{Value, json};
 use trusty_architect::tasks::track::shadow::ShadowRoot;
 use trusty_architect::tasks::track::{
-    budget, events, events::Event, iso, movement, progress, progress::ProgressEvent, tag, tokens,
-    track_events, track_gh,
+    budget, events, events::Event, iso, movement, tag, tokens, track_events, track_gh,
 };
 
 /// `parse_ledger`'s answer.
@@ -26,19 +25,6 @@ fn tmp(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("temp dir");
     d
-}
-
-fn set(ids: &[&str]) -> BTreeSet<String> {
-    ids.iter().map(|s| (*s).to_owned()).collect()
-}
-
-fn pe(ts: f64, id: &str, task: &str, pct: Option<i64>) -> ProgressEvent {
-    ProgressEvent {
-        ts,
-        id: id.to_owned(),
-        task: task.to_owned(),
-        pct,
-    }
 }
 
 #[test]
@@ -228,160 +214,6 @@ fn append_log_matches_python_bytes() {
         "\n"
     );
     assert_eq!(std::fs::read_to_string(&p).expect("read"), want);
-}
-
-#[test]
-fn progress_rules_match_python() {
-    let steps: Vec<i64> = [
-        None,
-        Some(0),
-        Some(10),
-        Some(50),
-        Some(85),
-        Some(89),
-        Some(90),
-        Some(95),
-    ]
-    .into_iter()
-    .map(progress::step)
-    .collect();
-    assert_eq!(steps, [4, 4, 14, 52, 86, 90, 90, 95]);
-    let ex = [
-        (None, 5, 5),
-        (Some(40), 30, 40),
-        (Some(40), 120, 99),
-        (Some(10), 99, 99),
-    ];
-    for (cur, n, want) in ex {
-        assert_eq!(progress::explicit(cur, n), want);
-    }
-    let mut pcts = BTreeMap::from([("aq-T0b".to_owned(), None), ("aq-T1c".to_owned(), Some(40))]);
-    let mut seen = BTreeMap::from([("git:x:aq-T1c".to_owned(), 1.0)]);
-    let ev = [
-        pe(3.0, "msg:a:aq-T0b", "aq-T0b", None),
-        pe(1.0, "git:x:aq-T1c", "aq-T1c", None),
-        pe(2.0, "msg:b:aq-T1c", "aq-T1c", Some(95)),
-        pe(2.0, "msg:a2:aq-T0b", "aq-T0b", Some(30)),
-        pe(4.0, "msg:z:zz-T00", "zz-T00", None),
-    ];
-    let res = progress::apply_events(&mut pcts, &ev, &mut seen);
-    assert_eq!(
-        res,
-        BTreeMap::from([
-            ("aq-T0b".to_owned(), (None, 33, 2)),
-            ("aq-T1c".to_owned(), (Some(40), 95, 1))
-        ])
-    );
-    assert_eq!(
-        pcts,
-        BTreeMap::from([
-            ("aq-T0b".to_owned(), Some(33)),
-            ("aq-T1c".to_owned(), Some(95))
-        ])
-    );
-    let seen: Vec<(String, f64)> = seen.into_iter().collect();
-    assert_eq!(
-        seen,
-        [
-            ("git:x:aq-T1c".to_owned(), 1.0),
-            ("msg:a2:aq-T0b".to_owned(), 2.0),
-            ("msg:a:aq-T0b".to_owned(), 3.0),
-            ("msg:b:aq-T1c".to_owned(), 2.0),
-        ]
-    );
-}
-
-#[test]
-fn line_events_match_python() {
-    let txt = "Task: aq-T0b@1120 | done: x | pct: 45\nalso aq-T1c and xy-T12345 and aq-T0b@1121x\npct: 77 aq-T1c\nzz-Tab";
-    let got = progress::line_events("msg", "k1", 5.0, txt, &set(&["aq-T0b", "aq-T1c", "zz-Tab"]));
-    assert_eq!(
-        got,
-        [
-            pe(5.0, "msg:k1:aq-T0b", "aq-T0b", Some(45)),
-            pe(5.0, "msg:k1:aq-T1c", "aq-T1c", Some(77)),
-            pe(5.0, "msg:k1:zz-Tab", "zz-Tab", None),
-        ]
-    );
-    let txt2 = "fix: a_aq-T0b, (aq-T0b) Task: ab-Tzz9@1234 pct:7 pct: 1234 pct:\t12";
-    let got = progress::line_events("git", "s", 1.0, txt2, &set(&["aq-T0b", "ab-Tzz9"]));
-    assert_eq!(
-        got,
-        [
-            pe(1.0, "git:s:aq-T0b", "aq-T0b", Some(7)),
-            pe(1.0, "git:s:ab-Tzz9", "ab-Tzz9", Some(7))
-        ]
-    );
-}
-
-#[test]
-fn inbox_and_ilio_events_match_python() {
-    let d = tmp("inbox");
-    let inbox = d.join("inbox");
-    std::fs::create_dir_all(&inbox).expect("inbox");
-    // The bytes Python's `json.dumps` wrote: a line with no id is keyed by
-    // the sha1 of its raw text, so the spacing and key order matter.
-    let mcp = concat!(
-        r#"{"id": "m1", "ts": "2026-11-20T10:00:00Z", "text": "Task: aq-T0b@1120 | done: a | pct: 30"}"#,
-        "\n",
-        r#"{"ts": "2026-11-20 11:00:00.5", "text": "aq-T0b again"}"#,
-        "\r\n",
-        "not json\n",
-        r#"{"id": 7, "ts": "2026-11-19T00:00:00", "text": "aq-T0b old"}"#,
-        "\n"
-    );
-    std::fs::write(inbox.join("mcp-messages.jsonl"), mcp).expect("write");
-    let pm = r#"{"ts": "2026-11-21T00:00:00", "text": "aq-T1c pct: 12"}"#;
-    std::fs::write(inbox.join("pm-messages.jsonl"), pm).expect("write");
-    let since = progress::py_epoch("2026-11-20T00:00:00").expect("since");
-    let tids = set(&["aq-T0b", "aq-T1c"]);
-    assert_eq!(
-        progress::inbox_events(since, &tids, &inbox),
-        [
-            pe(1_795_168_800.0, "msg:m1:aq-T0b", "aq-T0b", Some(30)),
-            pe(1_795_172_400.0, "msg:3ae2092d16be:aq-T0b", "aq-T0b", None),
-            pe(
-                1_795_219_200.0,
-                "msg:e48371ed3aa6:aq-T1c",
-                "aq-T1c",
-                Some(12)
-            ),
-        ]
-    );
-    let rows = [
-        json!({"ev": "update", "id": "aq-T0b", "t": "2026-11-20T10:15Z", "note": "did x"}),
-        json!({"ev": "update", "id": "aq-T0b", "t": "2026-11-20T10:16:30Z", "note": "commit abc"}),
-        json!({"ev": "update", "id": "aq-T0b", "t": "2026-11-20T10:17Z", "note": "pulse"}),
-        json!({"ev": "open", "id": "aq-T0b", "t": "2026-11-20T10:18Z", "note": "x"}),
-        json!({"ev": "update", "id": "aq-T1c", "t": "2026-11-20T10:19Z", "note": null}),
-        json!({"ev": "update", "id": "aq-T1c", "t": "2026-11-19T10:19Z", "note": "old"}),
-    ];
-    let log = d.join("log.jsonl");
-    std::fs::write(
-        &log,
-        rows.iter()
-            .map(|r| r.to_string() + "\n")
-            .collect::<String>(),
-    )
-    .expect("write");
-    assert_eq!(
-        progress::ilio_events(since, &tids, &log),
-        [
-            pe(
-                1_795_169_700.0,
-                "ilio:2026-11-20T10:15Z:aq-T0b:b504bc",
-                "aq-T0b",
-                None
-            ),
-            pe(
-                1_795_169_940.0,
-                "ilio:2026-11-20T10:19Z:aq-T1c:6eef66",
-                "aq-T1c",
-                None
-            ),
-        ]
-    );
-    assert!(progress::ilio_events(since, &tids, &d.join("absent.jsonl")).is_empty());
 }
 
 #[test]

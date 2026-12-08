@@ -1,271 +1,284 @@
-//! `task_progress.run`: one progress pass, and its state file.
+//! `task_progress.run` on the points rule (freeze 2b2096bf06): one pass over
+//! the live IL tasks.
 //!
-//! Why: the poller moves every open IL task's percent once a minute from its
-//! tagged output (aq-T79); the pass must count each event once across runs.
-//! What: [`load_state`] / [`save_state`] (`task-progress.json`: `last_run`
-//! and the `seen` event ids), and [`run`]: the live tasks of the ledger, the
-//! events of [`Sources`] since the last run minus an hour, [`apply_events`],
-//! then one `pulse` op per moved task through [`Ledger::write_ops`] and the
-//! state saved. Both writers take their paths from a [`ShadowRoot`] only:
-//! the ledger is `<shadow>/il` and the state `<shadow>/task-progress.json`,
-//! so nothing reaches the live ledger before the poller flip (#12292 item 3).
-//! A read that fails (other than an absent file) fails the run before any
-//! write, so `last_run` never moves past events it could not read.
-//! Test: `progress_run_matches_python`, `progress_run_fails_closed_on_a_bad_source`,
-//! `progress_state_corrupt_fails_closed`.
-// #12292: W3d1, the task_progress pulse.
+//! Why: a task's figure must come from its own recorded evidence, the same
+//! way every time (ar-Ta5@1122), and the poller runs the pass every minute.
+//! What: [`run`] (Python lines 195-229) and [`report`], the lines the
+//! script's `main` prints (lines 254-260). The ledger is the trial ledger
+//! `<shadow>/il` and the state `<shadow>/task-progress.json`, so nothing
+//! reaches the live ledger before the poller flip (#12292 item 3); the
+//! events database and the dashboard root are read only. `main`'s
+//! `il_dashboard_sync` spawn is not ported (#12292).
+//! Test: `progress_run_goldens_replay_against_the_port`,
+//! `progress_run_report_matches_main` (tests/tasks_track_progress_run.rs).
+// #12294: C1, the step rule (`seen` ids, git/inbox/ilio/tx sources) is retired.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
-use super::git_tx::{git_events, try_tx_events};
-use super::progress::{ProgressEvent, apply_events, ilio_events, inbox_events};
+use super::pm_event::pm_held;
+use super::points::{PointsError, Progress, compute};
+use super::progress_inputs::{
+    cursor_of, is_live, iso, iso_epoch, load_state, load_ticks, pm_figures, py_type, save_state,
+};
 use super::shadow::ShadowRoot;
+use super::track_events::task_events;
 use crate::Clock;
 use crate::il::json::{Json, obj};
 use crate::il::store::load_state as load_ledger;
-use crate::il::{Ctx, Ledger, Paths};
-use crate::pyjson_load::{PyValue, loads};
+use crate::il::{Ctx, IlError, Ledger, Paths};
 
-/// Seen event ids are kept this long.
-pub const SEEN_KEEP_S: f64 = 4.0 * 86400.0;
-/// A run re-reads this much before its last run.
-pub const OVERLAP_S: f64 = 3600.0;
-/// `datg.ACTIVE`.
-const ACTIVE: [&str; 2] = ["open", "running"];
-
-/// What a run reads: all of it read-only, all of it injected.
-#[derive(Debug, Clone)]
-pub struct Sources {
-    /// The checkout `git log` runs in.
-    pub repo: PathBuf,
-    /// The inbox holding `mcp-messages.jsonl` and `pm-messages.jsonl`.
-    pub inbox: PathBuf,
-    /// The IL `log.jsonl` the `ilio` events come from.
-    pub il_log: PathBuf,
-    /// `tasks.db`, read for the `msgs` table.
-    pub tasks_db: PathBuf,
+/// A failure where the script raises; `main` prints `task_progress: <this>`
+/// and exits 0.
+#[derive(Debug, thiserror::Error)]
+pub enum ProgressRunError {
+    /// The ledger refused a read or write (`datg.DatgError`).
+    #[error("DatgError: {0}")]
+    Datg(String),
+    /// A file step failed.
+    #[error("OSError: {0}")]
+    Os(String),
+    /// `<type>.<attr>` on a value of the wrong type.
+    #[error("AttributeError: '{0}' object has no attribute '{1}'")]
+    Attribute(&'static str, &'static str),
+    /// A `TypeError` the script raises.
+    #[error("TypeError: {0}")]
+    Type(String),
+    /// A live task with no `id`.
+    #[error("KeyError: 'id'")]
+    NoId,
+    /// A figure outside `i64` (the script's integers do not overflow).
+    #[error("OverflowError: {0}")]
+    Points(#[from] PointsError),
+    /// `pm_held` raised.
+    #[error("{0}")]
+    Pm(String),
 }
 
-/// The state file: `last_run` and `{event id: ts}` in insertion order.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct State {
-    /// Epoch seconds of the last run, 0 for none.
-    pub last_run: f64,
-    /// Seen event ids, in the order the script's dict keeps them.
-    pub seen: Vec<(String, f64)>,
-}
-
-/// One task's move: `(old, new, events applied)`.
-pub type Moved = (Option<i64>, i64, usize);
-
-fn num(v: &PyValue) -> Option<f64> {
-    match v {
-        PyValue::Int(crate::pyjson_load::PyInt::Small(i)) => Some(*i as f64),
-        PyValue::Float(f) => Some(*f),
-        _ => None,
-    }
-}
-
-/// `load_state(path)`: an absent file is the empty state.
-///
-/// # Errors
-/// An unreadable, malformed or misshapen file. The script reset to the empty
-/// state, which re-applies four days of events; the port refuses instead.
-// #12292 item 5: a corrupt state never resets the seen ids.
-pub fn load_state(path: &Path) -> Result<State, String> {
-    let text = match std::fs::read(path) {
-        Ok(b) => String::from_utf8(b).map_err(|e| format!("ValueError: {e}"))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(State::default()),
-        Err(e) => return Err(format!("OSError: {e}")),
-    };
-    let v = loads(&text).map_err(|e| format!("ValueError: {}", e.py_str()))?;
-    let PyValue::Dict(top) = &v else {
-        return Err("TypeError: state is not an object".to_owned());
-    };
-    let field = |k: &str| top.iter().find(|(key, _)| key == k).map(|(_, v)| v);
-    let last_run = field("last_run")
-        .and_then(num)
-        .ok_or_else(|| "KeyError: 'last_run'".to_owned())?;
-    let Some(PyValue::Dict(seen)) = field("seen") else {
-        return Err("KeyError: 'seen'".to_owned());
-    };
-    let seen = seen
-        .iter()
-        .map(|(k, v)| num(v).map(|t| (k.clone(), t)))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| "TypeError: a seen time is not a number".to_owned())?;
-    Ok(State { last_run, seen })
-}
-
-/// `repr(float)` for the JSON numbers the state holds.
-fn float(x: f64) -> String {
-    serde_json::to_string(&x).unwrap_or_else(|_| "NaN".to_owned())
-}
-
-/// `json.dump(st)`: `{"last_run": f, "seen": {...}}`, Python separators.
-pub fn state_json(st: &State) -> String {
-    let seen: Vec<String> = st
-        .seen
-        .iter()
-        .map(|(k, t)| {
-            let key = crate::pyjson::to_python_json(k, true).unwrap_or_default();
-            format!("{key}: {}", float(*t))
-        })
-        .collect();
-    format!(
-        "{{\"last_run\": {}, \"seen\": {{{}}}}}",
-        float(st.last_run),
-        seen.join(", ")
-    )
-}
-
-/// `save_state(st, path)` into the trial store: temp file, then rename.
-///
-/// # Errors
-/// The failed step's text.
-pub fn save_state(st: &State, shadow: &ShadowRoot) -> Result<(), String> {
-    let path = shadow.progress_state();
-    std::fs::create_dir_all(shadow.dir()).map_err(|e| format!("OSError: {e}"))?;
-    let tmp = PathBuf::from(format!("{}.{}.tmp", path.display(), std::process::id()));
-    std::fs::write(&tmp, state_json(st)).map_err(|e| format!("OSError: {e}"))?;
-    std::fs::rename(&tmp, &path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("OSError: {e}")
-    })
-}
-
-/// An absent file is fine; any other open failure is the run's failure.
-fn readable(path: &Path) -> Result<(), String> {
-    match std::fs::File::open(path) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("OSError: {}: {e}", path.display())),
-    }
-}
-
-/// A task's `pct`: `int(pct or 0)` keeps `None` apart from 0.
-fn pct_of(t: &Json) -> Result<Option<i64>, String> {
-    match t.get("pct") {
-        None | Some(Json::Null) => Ok(None),
-        Some(v) => match (v.as_i64(), v.as_str().map(str::trim)) {
-            (Some(n), _) => Ok(Some(n)),
-            (None, Some("")) => Ok(None),
-            (None, Some(s)) => s
-                .parse()
-                .map(Some)
-                .map_err(|_| format!("ValueError: pct {s:?}")),
-            _ if !v.truthy() => Ok(None),
-            _ => Err("TypeError: pct".to_owned()),
-        },
-    }
-}
-
-/// `datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")`.
-fn stamp(now: f64) -> String {
-    chrono::DateTime::from_timestamp(now.floor() as i64, 0)
-        .map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string())
-        .unwrap_or_default()
-}
-
-/// Why: `task_progress.run(since, dry)`, the poller's pass.
-/// What: see the module doc. `since` overrides the default window; a dry
-/// run reads and computes only. `env_session` is `$DATG_SESSION`.
-/// Test: `progress_run_matches_python`, `progress_run_fails_closed_on_a_bad_source`.
-///
-/// # Errors
-/// `"<Type>: <message>"` as the script's `main` prints it: the ledger
-/// (`DatgError`), a source or the state (`OSError`, `ValueError`), `git`.
-pub fn run(
-    shadow: &ShadowRoot,
-    src: &Sources,
-    since: Option<f64>,
-    dry: bool,
-    clock: &dyn Clock,
-    env_session: &str,
-) -> Result<BTreeMap<String, Moved>, String> {
-    let now = clock.now_unix();
-    let st = load_state(&shadow.progress_state())?;
-    let since = since.unwrap_or(if st.last_run != 0.0 {
-        st.last_run - OVERLAP_S
-    } else {
-        now - 86400.0
-    });
-    let ledger = Ledger::new(Paths::at(shadow.progress_il()));
-    let dst = load_ledger(&ledger.paths).map_err(|e| datg_err(&e))?;
-    let mut pcts: BTreeMap<String, Option<i64>> = BTreeMap::new();
-    for t in dst.arr("tasks") {
-        if ACTIVE.contains(&t.s("status")) && !t.s("id").is_empty() {
-            pcts.insert(t.s("id").to_owned(), pct_of(t)?);
+impl From<IlError> for ProgressRunError {
+    fn from(e: IlError) -> Self {
+        match e {
+            IlError::Io { .. } => Self::Os(e.to_string()),
+            _ => Self::Datg(e.to_string()),
         }
     }
-    let live: BTreeSet<String> = pcts.keys().cloned().collect();
-    for f in ["mcp-messages.jsonl", "pm-messages.jsonl"] {
-        readable(&src.inbox.join(f))?;
+}
+
+/// The paths a run reads and never writes.
+#[derive(Debug, Clone)]
+pub struct Inputs {
+    /// `tasks.db`, read for the `events` table.
+    pub tasks_db: PathBuf,
+    /// The dashboard root: `items/` and `step_progress/`.
+    pub dashboard_root: PathBuf,
+}
+
+/// The script's `run` arguments other than the paths and `now`.
+#[derive(Debug, Clone, Default)]
+pub struct RunArgs {
+    /// `dry`: compute every live task, write nothing, ignore the cursor.
+    pub dry: bool,
+    /// `only`: compute this one task, ignore the cursor.
+    pub only: Option<String>,
+    /// `override_pm`: move a task even when its dashboard item holds a newer PM figure.
+    pub override_pm: bool,
+}
+
+/// One result row: `(old pct, new pct, info)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Moved {
+    /// The ledger's `pct` as stored (`Json::Null` when absent).
+    pub old: Json,
+    /// The new figure.
+    pub new: i64,
+    /// The points-rule figure.
+    pub info: Progress,
+}
+
+/// `run`'s `(results, skipped)`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RunResult {
+    /// By task id: the tasks whose figure or progress time changed (every
+    /// task with points in a dry run).
+    pub results: BTreeMap<String, Moved>,
+    /// A full run found its cursor unchanged and did nothing.
+    pub skipped: bool,
+}
+
+/// Python `old != new` for a stored `pct` against an int.
+fn differs(old: &Json, new: i64) -> bool {
+    match old {
+        Json::Int(n) => *n != new,
+        Json::Float(f) => *f != new as f64,
+        Json::Bool(b) => i64::from(*b) != new,
+        _ => true,
     }
-    readable(&src.il_log)?;
-    let mut events: Vec<ProgressEvent> = git_events(since, &live, &src.repo)?;
-    events.extend(inbox_events(since, &live, &src.inbox));
-    events.extend(ilio_events(since, &live, &src.il_log));
-    events.extend(
-        try_tx_events(since, &live, &src.tasks_db).map_err(|e| format!("OperationalError: {e}"))?,
-    );
-    let mut seen: BTreeMap<String, f64> = st.seen.iter().cloned().collect();
-    let res = apply_events(&mut pcts, &events, &mut seen);
-    if !dry {
-        let at = stamp(now);
-        let ops: Vec<Json> = res
+}
+
+/// `t["id"]`.
+fn id_of(t: &Json) -> Result<String, ProgressRunError> {
+    t.get("id").map(Json::py_str).ok_or(ProgressRunError::NoId)
+}
+
+/// `(done_when or "").strip()`'s argument: a non-string raises.
+fn done_when(t: &Json) -> Result<&str, ProgressRunError> {
+    match t.get("done_when").filter(|v| v.truthy()) {
+        None => Ok(""),
+        Some(Json::Str(s)) => Ok(s),
+        Some(other) => Err(ProgressRunError::Attribute(py_type(other), "strip")),
+    }
+}
+
+/// Why: the poller's pass, and the backfill preview (`dry`).
+/// What: Python `run` (lines 195-229). The live tasks (`open`/`running`, or
+/// only `args.only`); a full run (no `only`, not dry) returns `skipped` at
+/// once when [`cursor_of`] equals the saved cursor. Per task with points,
+/// unless [`pm_held`] keeps the PM's figure (`override_pm` skips that check):
+/// a result when the figure or the activity time moved (always in a dry
+/// run), and one `pulse` op (`pct` as text, `progress_at` now when the figure
+/// changed, else the activity time). Not dry: the ops through
+/// [`Ledger::write_ops`], then the state saved after a full run.
+/// Test: `progress_run_goldens_replay_against_the_port`.
+///
+/// # Errors
+/// [`ProgressRunError`] where the script raises: the ledger, a malformed
+/// ticks item or state file, the state write.
+pub fn run(
+    shadow: &ShadowRoot,
+    inputs: &Inputs,
+    args: &RunArgs,
+    clock: &dyn Clock,
+    env_session: &str,
+) -> Result<RunResult, ProgressRunError> {
+    let now = clock.now_unix();
+    let root = &inputs.dashboard_root;
+    let ledger = Ledger::new(Paths::at(shadow.progress_il()));
+    let dst = load_ledger(&ledger.paths)?;
+    let mut live: Vec<(String, &Json)> = Vec::new();
+    for t in dst.arr("tasks") {
+        if !is_live(t.get("status")) {
+            continue;
+        }
+        let id = id_of(t)?;
+        if args.only.as_ref().is_none_or(|o| *o == id) {
+            live.push((id, t));
+        }
+    }
+    let mut cur = None;
+    if args.only.is_none() && !args.dry {
+        let pairs: Vec<(String, Json)> = live
             .iter()
-            .map(|(tid, (_, new, _))| {
-                obj([
-                    ("op", "pulse".into()),
-                    ("id", tid.as_str().into()),
-                    ("pct", new.to_string().into()),
-                    ("progress_at", at.as_str().into()),
-                ])
+            .map(|(id, t)| {
+                (
+                    id.clone(),
+                    t.get("done_when").cloned().unwrap_or(Json::Null),
+                )
             })
             .collect();
+        let c = cursor_of(&inputs.tasks_db, root, &pairs);
+        let st = load_state(&shadow.progress_state());
+        if !matches!(st, Json::Obj(_)) {
+            return Err(ProgressRunError::Attribute(py_type(&st), "get"));
+        }
+        if st.get("cursor").and_then(Json::as_str) == Some(c.as_str()) {
+            return Ok(RunResult {
+                results: BTreeMap::new(),
+                skipped: true,
+            });
+        }
+        cur = Some(c);
+    }
+    let ids: Vec<String> = live.iter().map(|(id, _)| id.clone()).collect();
+    let evs = task_events(&inputs.tasks_db, &ids);
+    let figures = if args.override_pm {
+        BTreeMap::new()
+    } else {
+        pm_figures(root)
+    };
+    let (mut res, mut ops) = (BTreeMap::new(), Vec::new());
+    for (id, t) in &live {
+        let ticks = load_ticks(root, id)?;
+        let events = evs.get(id).map_or(&[][..], Vec::as_slice);
+        let Some(info) = compute(done_when(t)?, events, &ticks)? else {
+            continue;
+        };
+        let since = iso_epoch(t.get("progress_at"));
+        let fig = figures.get(id).unwrap_or(&Json::Null);
+        if pm_held(fig, since, Some(&Json::Int(info.pct)))
+            .map_err(|e| ProgressRunError::Pm(e.to_string()))?
+        {
+            continue;
+        }
+        let old = t.get("pct").cloned().unwrap_or(Json::Null);
+        let have_at = since.unwrap_or(0.0);
+        let changed = differs(&old, info.pct);
+        let moved = changed || info.last_activity > have_at;
+        if moved {
+            let at = iso(if changed { now } else { info.last_activity });
+            ops.push(obj([
+                ("op", "pulse".into()),
+                ("id", id.as_str().into()),
+                ("pct", info.pct.to_string().as_str().into()),
+                ("progress_at", at.as_str().into()),
+            ]));
+        }
+        if moved || args.dry {
+            let new = info.pct;
+            res.insert(id.clone(), Moved { old, new, info });
+        }
+    }
+    if !args.dry {
         if !ops.is_empty() {
             let mut ctx = Ctx {
                 clock,
                 env_session: env_session.to_owned(),
                 warnings: Vec::new(),
             };
-            ledger.write_ops(&mut ctx, &ops).map_err(|e| datg_err(&e))?;
+            ledger.write_ops(&mut ctx, &ops)?;
         }
-        save_state(&next_state(&st, &seen, now), shadow)?;
+        if let Some(cur) = cur {
+            // #12294: matches the Python; a failed read saves a 0 cursor (reported to the Architect)
+            save_state(shadow, &cur, now)?;
+        }
     }
-    Ok(res)
+    Ok(RunResult {
+        results: res,
+        skipped: false,
+    })
 }
 
-/// The saved state: the loaded ids in their order, then the new ones in the
-/// order `apply_events` met them (by time, then id), minus those past
-/// [`SEEN_KEEP_S`].
-fn next_state(st: &State, seen: &BTreeMap<String, f64>, now: f64) -> State {
-    let old: BTreeSet<&str> = st.seen.iter().map(|(k, _)| k.as_str()).collect();
-    let mut fresh: Vec<(String, f64)> = seen
-        .iter()
-        .filter(|(k, _)| !old.contains(k.as_str()))
-        .map(|(k, t)| (k.clone(), *t))
-        .collect();
-    fresh.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-    let keep = now - SEEN_KEEP_S;
-    State {
-        last_run: now,
-        seen: st
-            .seen
-            .iter()
-            .cloned()
-            .chain(fresh)
-            .filter(|(_, t)| *t > keep)
-            .collect(),
+/// Why: the poller log and the backfill preview read these lines.
+/// What: `main`'s stdout after a successful `run` (lines 254-260): nothing
+/// when skipped; else `id: old -> new (met m/n[, moving])` per result in id
+/// order (`-` for no old figure), and in a dry run the summary
+/// `task_progress (dry-run): tasks=N would_change=M`.
+/// Test: `progress_run_report_matches_main`.
+pub fn report(res: &RunResult, dry: bool) -> String {
+    if res.skipped {
+        return String::new();
     }
-}
-
-/// `DatgError: <msg>`, or `OSError` for a failed file step.
-fn datg_err(e: &crate::il::IlError) -> String {
-    match e {
-        crate::il::IlError::Io { .. } => format!("OSError: {e}"),
-        _ => format!("DatgError: {e}"),
+    let mut out = String::new();
+    for (tid, m) in &res.results {
+        let old = match &m.old {
+            Json::Null => "-".to_owned(),
+            v => v.py_str(),
+        };
+        let moving = if m.info.moving != 0 { ", moving" } else { "" };
+        out.push_str(&format!(
+            "{tid}: {old} -> {} (met {}/{}{moving})\n",
+            m.new, m.info.met, m.info.n
+        ));
     }
+    if dry {
+        let diff = res
+            .results
+            .values()
+            .filter(|m| differs(&m.old, m.new))
+            .count();
+        out.push_str(&format!(
+            "task_progress (dry-run): tasks={} would_change={diff}\n",
+            res.results.len()
+        ));
+    }
+    out
 }

@@ -11,7 +11,6 @@
 
 use std::collections::HashSet;
 
-use super::pm_event::pm_held;
 use super::{
     CLOSED_DASH, Crash, Live, OPEN, OPEN_OR_PARKED, data, id_of, is_in, iso_epoch, live_tasks,
     own_il, py_eq, py_eq_opt, py_int, ref_of, sv, truthy, ver_of,
@@ -19,6 +18,7 @@ use super::{
 use crate::il::Json;
 use crate::il::json::obj;
 use crate::pystr::strip;
+use crate::tasks::track::pm_event::pm_held;
 
 /// `(item id, version, IL entry)`: a dashboard item to mark done.
 pub type Close = (String, i64, Json);
