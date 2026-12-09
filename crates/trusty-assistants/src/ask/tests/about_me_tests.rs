@@ -156,7 +156,9 @@ async fn about_me_reports_the_asks_model_and_turn() {
     assert_eq!(out["model"]["provider"], "bedrock");
     assert_eq!(out["limits"]["max_turns"], 40);
     assert_eq!(out["limits"]["rate_limit"], "none");
-    assert_eq!(out["palace"]["own"], "izzie");
+    // #12453 M47: the derived palace the memory tools use too.
+    let own = crate::assistants::derived_palace("izzie");
+    assert_eq!(out["palace"]["own"], own.as_str());
     assert!(out["build"]["version"].is_string(), "{out}");
     assert!(out["connectors"]["mcp_servers"].is_array(), "{out}");
     let turn = &out["turn"];

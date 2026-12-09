@@ -188,28 +188,54 @@ fn binding_for(
 /// two readers disagreeing about what a binding says is how a recall reaches a
 /// palace its owner never writes to.
 pub(crate) fn load_stores(dirs: &[PathBuf], agent: &str) -> Option<StoresConfig> {
+    let raw = std::fs::read_to_string(stores_path(dirs, agent)?).ok()?;
+    Some(parse_stores(&raw).unwrap_or_default())
+}
+
+/// [`load_stores`] that refuses an `agent.toml` it cannot read or parse.
+///
+/// Why: #12453 M47 — the ask path picks a palace from the binding, so a
+/// malformed file read as "no bindings" sends a bound assistant to its
+/// derived palace. What: `Ok(None)` when no file exists, `Err` when one
+/// exists but does not read or parse.
+/// Test: `crate::ask::tests::memory_write_tests::a_malformed_agent_toml_refuses_the_own_palace`.
+pub(crate) fn load_stores_strict(
+    dirs: &[PathBuf],
+    agent: &str,
+) -> Result<Option<StoresConfig>, String> {
+    let Some(path) = stores_path(dirs, agent) else {
+        return Ok(None);
+    };
+    std::fs::read_to_string(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|raw| parse_stores(&raw).map_err(|e| e.to_string()))
+        .map(Some)
+        .map_err(|e| format!("agent config {} does not parse: {e}", path.display()))
+}
+
+/// The `agent.toml` (package) or `<agent>.toml` (flat) file for `agent`.
+fn stores_path(dirs: &[PathBuf], agent: &str) -> Option<PathBuf> {
     if agent.is_empty() || agent.contains(['/', '\\']) || agent == "." || agent == ".." {
         return None;
     }
-    let path = dirs.iter().find_map(|dir| {
+    dirs.iter().find_map(|dir| {
         let package = dir.join(agent).join("agent.toml");
         if package.is_file() {
             return Some(package);
         }
         let flat = dir.join(format!("{agent}.toml"));
         flat.is_file().then_some(flat)
-    })?;
-    let raw = std::fs::read_to_string(path).ok()?;
+    })
+}
+
+/// The `[[stores]]` table of an agent config's text.
+fn parse_stores(raw: &str) -> Result<StoresConfig, toml::de::Error> {
     #[derive(serde::Deserialize)]
     struct Partial {
         #[serde(default)]
         stores: StoresConfig,
     }
-    Some(
-        toml::from_str::<Partial>(&raw)
-            .map(|p| p.stores)
-            .unwrap_or_default(),
-    )
+    toml::from_str::<Partial>(raw).map(|p| p.stores)
 }
 
 /// Every agent name discoverable in `dirs`, package or flat form.

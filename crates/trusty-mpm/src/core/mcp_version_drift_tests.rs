@@ -13,12 +13,18 @@ const EVENT: &str = "UserPromptSubmit";
 
 /// Write an executable `trusty-fake-mcp` printing `body` for `--version`.
 fn install(bin_dir: &Path, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
     let path = bin_dir.join("trusty-fake-mcp");
     // Replace by rename, as `cargo install` does, so the old inode is untouched.
     let tmp = bin_dir.join(".trusty-fake-mcp.new");
-    std::fs::write(&tmp, format!("#!/bin/sh\n{body}\n")).expect("write script");
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    // See #10248: no write fd in this process, so the exec below cannot ETXTBSY.
+    trusty_common::exec_stub::write_executable(&tmp, format!("#!/bin/sh\n{body}\n"))
+        .expect("write script");
+    // #13073: macOS assesses a new executable on its first exec; queued behind
+    // parallel tests that took over the probe's 1.5 s budget. Pay it here.
+    std::process::Command::new(&tmp)
+        .arg("--version")
+        .output()
+        .expect("warm the stub");
     std::fs::rename(&tmp, &path).expect("rename");
     path
 }
