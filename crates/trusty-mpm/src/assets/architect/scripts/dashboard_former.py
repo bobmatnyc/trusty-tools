@@ -28,7 +28,7 @@ ARCHITECT = os.environ.get("ARCHITECT_SESSION") or "tm-architect"   # infrastruc
 RESTART = "running at restart, not recovered"
 _TEXT = {"running_at_restart": RESTART, "ended_earlier": "ended earlier", "unknown": "unknown"}
 _stat, _open = os.stat, open    # seams for the failure-arm tests
-_LOGGED = set()                 # reasons already on stderr: the 4 s cache would repeat a standing failure forever
+_LOGGED = set()                 # reasons already on stderr: the 15 s cache would repeat a standing failure forever
 _memo = {}                      # path -> ((size, mtime_ns), {tmux name: [record]} or None)
 
 

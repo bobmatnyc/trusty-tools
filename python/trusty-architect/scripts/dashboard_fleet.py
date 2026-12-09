@@ -216,7 +216,7 @@ def parse_worktrees(text):
     return rows
 
 
-_WT_LOGGED = set()   # (session, reason) already on stderr: the 4 s cache would repeat a standing failure forever
+_WT_LOGGED = set()   # (session, reason) already on stderr: the 15 s cache would repeat a standing failure forever
 
 
 def _wt_log(name, reason):

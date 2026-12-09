@@ -56,12 +56,14 @@ SHIM = r"""<script>
     try { if (window.__stashDrafts) window.__stashDrafts(); } catch (_) {}
     location.reload();
   }
-  /* A tab left open with no API response (or a throttled background tab) never sees the new rev. Also check on a 60 s timer and when the tab becomes visible; skip while a text input or textarea holds text, and retry on the next tick. */
+  /* A tab left open with no API response (or a throttled background tab) never sees the new rev. Also check on a 60 s timer and when the tab becomes visible; skip while a draft is typed, and retry on the next tick. */
+  /* A draft: the page's own test (window.__hasDraft: a visible field of an open form or expanded row) when it defines one, else text in a form field. Search and filter boxes never count, so a saved filter cannot hold the reload. */
   function hasDraft() {
+    if (typeof window !== "undefined" && typeof window.__hasDraft === "function") { try { return !!window.__hasDraft(); } catch (_) { return false; } }
     if (typeof document === "undefined" || !document.querySelectorAll) return false;
-    return Array.prototype.some.call(document.querySelectorAll("input, textarea"), function (el) {
+    return Array.prototype.some.call(document.querySelectorAll("form input, form textarea"), function (el) {
       var t = (el.type || "").toLowerCase();
-      return (el.tagName === "TEXTAREA" || t === "" || t === "text" || t === "search" || t === "url" || t === "email" || t === "password") && String(el.value || "").trim() !== "";
+      return (el.tagName === "TEXTAREA" || t === "" || t === "text" || t === "url" || t === "email" || t === "password") && !/(^q-|find$|filter$)/.test(el.id || "") && String(el.value || "").trim() !== "";
     });
   }
   function revPoll() {

@@ -94,6 +94,32 @@ eval(require("fs").readFileSync(process.argv[1], "utf8"));
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), [0, 1])   # no reload over a draft; one reload once it is empty
 
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_shim_reloads_when_only_a_filter_box_holds_text(self):
+        status, body = self.call("GET", "/")
+        shim = re.search(r"<script>(.*?)</script>", body.decode(), re.S).group(1)
+        js = r"""
+let reloads = 0;
+const filters = [{ tagName: "INPUT", type: "search", className: "pf-input", value: "decisions" }, { tagName: "INPUT", type: "text", id: "pj-find", value: "acme" }];
+global.window = { __stashDrafts() {} };
+global.location = { reload() { reloads++; } };
+global.document = { hidden: false, addEventListener() {}, removeEventListener() {}, querySelectorAll: (s) => (s.indexOf("form") >= 0 ? [] : filters) };
+global.fetch = async () => ({ ok: true, status: 200, headers: { get: (k) => (k === "X-Page-Rev" ? "ffffffffffffffff" : null) }, json: async () => ({ rev: "r", docs: [] }) });
+eval(require("fs").readFileSync(process.argv[1], "utf8"));
+(async () => {
+  const db = await window.claude.use("db");
+  await db.collection("items").get();
+  console.log(JSON.stringify(reloads));
+  process.exit(0);
+})();"""
+        base = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"shim-filter-{os.getpid()}.js")
+        with open(base, "w") as f:
+            f.write(shim)
+        self.addCleanup(os.unlink, base)
+        r = subprocess.run(["node", "-e", js, base], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), 1)   # a saved filter is not a draft: the reload still fires
+
 
 class TestPageStashesDrafts(unittest.TestCase):
     def test_page_stashes_and_restores_drafts_across_a_reload(self):

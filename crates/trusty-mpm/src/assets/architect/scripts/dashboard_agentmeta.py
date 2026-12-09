@@ -23,7 +23,7 @@ META_MAX = 16 * 1024    # bytes read from one meta file; a bigger file is not re
 META_KEEP = 512         # cached meta files; the cache is cleared when it grows past this
 META_ROWS = 400         # agent worktrees looked up in one snapshot
 _stat, _open = os.stat, open   # seams for the failure-arm tests
-_LOGGED = set()                # reasons already on stderr: the 4 s cache would repeat a standing failure forever
+_LOGGED = set()                # reasons already on stderr: the 15 s cache would repeat a standing failure forever
 _memo = {}                     # path -> ((size, mtime_ns), details dict or None)
 
 
