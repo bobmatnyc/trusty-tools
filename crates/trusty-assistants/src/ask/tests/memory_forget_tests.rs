@@ -1,0 +1,240 @@
+//! A forget that matches several drawers asks before it deletes (#13152).
+//!
+//! Why: on "Forget my test marker" the model called `memory_forget` twice in
+//! one turn and deleted two drawers without asking which one was meant.
+//! What: real asks through [`AskEngine`] with a scripted model against the
+//! `uds_mock` slot daemon, as in `memory_write_tests`: a turn that forgets
+//! one drawer deletes it, a turn that forgets several deletes none and asks,
+//! and the owner's yes then forgets every listed drawer.
+//! Test: this module IS the test surface.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+
+use super::memory_write_tests::{home, rows};
+use super::{Scripted, empty_servers, text, tool_call};
+use crate::ask::memory_read::own_palace_of;
+use crate::ask::memory_write::TEST_SOCKET;
+use crate::ask::{AskEngine, AskOrigin};
+use crate::assistants::AssistantHome;
+use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
+
+/// The current marker and an older one, as in the live report.
+const CURRENT: &str = "Test marker is CEDAR-OTTER-1209-B";
+const OLDER: &str = "Test marker is AMBER-WREN-1209";
+
+/// One owner-channel ask of `home` asking `question`, whose model makes each
+/// of `calls`. Returns the tool results, in call order, and the answer.
+async fn ask(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    question: &str,
+    socket: &Path,
+    calls: &[(&str, Value)],
+) -> (Vec<String>, String) {
+    let mut script: Vec<_> = calls
+        .iter()
+        .map(|(name, args)| tool_call(name, args.clone()))
+        .collect();
+    script.push(text("Done, I forgot it."));
+    let llm = Arc::new(Scripted::new(script));
+    let engine = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(tmp))
+        .with_origin(Some(AskOrigin::Cli));
+    let answer = TEST_SOCKET
+        .scope(socket.to_path_buf(), engine.ask(question))
+        .await
+        .expect("the ask answers");
+    let results = llm
+        .requests()
+        .last()
+        .map(|r| {
+            r.messages
+                .iter()
+                .filter(|m| m.role == "tool")
+                .filter_map(|m| m.content.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    (results, answer)
+}
+
+/// Store `texts` in `home`'s palace; returns their drawer ids, in order.
+async fn store(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    socket: &Path,
+    drawers: &Drawers,
+    texts: &[&str],
+) -> Vec<String> {
+    let calls: Vec<_> = texts
+        .iter()
+        .map(|t| ("memory_remember", json!({ "text": t })))
+        .collect();
+    ask(tmp, home, "remember these", socket, &calls).await;
+    let rows = drawers.lock().expect("lock");
+    texts
+        .iter()
+        .map(|t| {
+            rows.iter()
+                .find(|r| r.3 == *t)
+                .map(|r| r.1.clone())
+                .expect("stored")
+        })
+        .collect()
+}
+
+/// The pending action id the answer shows.
+fn pending_id(answer: &str) -> String {
+    let rest = answer
+        .split("Pending action ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no pending action in: {answer}"));
+    rest.split_whitespace().next().expect("an id").to_string()
+}
+
+/// Why: #13152 — the live failure. On one singular request the model forgets
+/// the current marker and then the older one, one id per call. Nothing is
+/// deleted on that turn; the answer lists both drawers and asks which one.
+#[tokio::test]
+async fn two_forgets_in_one_turn_delete_nothing_and_list_both() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+
+    let (_, answer) = ask(
+        &tmp,
+        &a,
+        "Forget my test marker",
+        daemon.socket(),
+        &[
+            ("memory_forget", json!({"drawer_id": ids[0]})),
+            ("memory_forget", json!({"drawer_id": ids[1]})),
+        ],
+    )
+    .await;
+
+    assert_eq!(
+        rows(&drawers),
+        vec![(own.clone(), CURRENT.into()), (own, OLDER.into())],
+        "nothing is deleted on that turn"
+    );
+    assert!(answer.contains("Nothing was forgotten"), "{answer}");
+    for (id, text) in ids.iter().zip([CURRENT, OLDER]) {
+        assert!(answer.contains(id.as_str()), "{answer}");
+        assert!(answer.contains(text), "{answer}");
+    }
+    assert!(answer.contains("Pending action "), "{answer}");
+}
+
+/// Why: #13152 — a forget that names one drawer deletes it, as before, and
+/// the answer states what the engine deleted, whatever the model says. The
+/// other marker in the palace is untouched.
+#[tokio::test]
+async fn one_forget_deletes_that_drawer_and_the_answer_says_so() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+
+    let (_, answer) = ask(
+        &tmp,
+        &a,
+        "Forget the CEDAR-OTTER marker",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_id": ids[0]}))],
+    )
+    .await;
+
+    assert_eq!(rows(&drawers), vec![(own, OLDER.into())]);
+    assert!(
+        answer.contains(&format!("Forgot drawer {}", ids[0])),
+        "{answer}"
+    );
+    assert!(!answer.contains("Pending action"), "{answer}");
+}
+
+/// Why: #13152 — the owner can still forget several drawers: a forget naming
+/// both deletes nothing and asks; after the owner's yes, one call with the
+/// listed drawers and the approval id forgets both. A call with the id but
+/// another set is refused first and deletes nothing.
+#[tokio::test]
+async fn the_owners_yes_forgets_every_listed_drawer() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+
+    let (_, asked) = ask(
+        &tmp,
+        &a,
+        "Forget both test markers",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_ids": ids}))],
+    )
+    .await;
+    assert_eq!(rows(&drawers).len(), 2, "{asked}");
+    let approval = pending_id(&asked);
+
+    let (results, _) = ask(
+        &tmp,
+        &a,
+        "yes",
+        daemon.socket(),
+        &[
+            (
+                "memory_forget",
+                json!({"drawer_ids": [ids[0]], "approval_id": approval}),
+            ),
+            (
+                "memory_forget",
+                json!({"drawer_ids": ids, "approval_id": approval}),
+            ),
+        ],
+    )
+    .await;
+
+    assert!(results[0].contains("refused"), "{results:?}");
+    assert!(results[1].contains("deleted"), "{results:?}");
+    assert!(rows(&drawers).is_empty(), "{:?} in {own}", rows(&drawers));
+}
+
+/// Why: #13152 fail-open check — a queued forget whose delete fails when the
+/// turn ends (here a drawer of another assistant, which the own palace does
+/// not hold) must not read as done: the answer says it was not forgotten,
+/// and the other assistant's fact survives.
+#[tokio::test]
+async fn a_queued_forget_that_fails_says_so_in_the_answer() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let b = home(&tmp, "home-b");
+    let palace_a = own_palace_of(&a).expect("palace a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &["A's fact"]).await;
+
+    let (_, answer) = ask(
+        &tmp,
+        &b,
+        "Forget that fact",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_id": ids[0]}))],
+    )
+    .await;
+
+    assert_eq!(rows(&drawers), vec![(palace_a, "A's fact".into())]);
+    assert!(
+        answer.contains(&format!("Drawer {} was not forgotten", ids[0])),
+        "{answer}"
+    );
+    assert!(answer.contains("refused"), "{answer}");
+}

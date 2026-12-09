@@ -29,7 +29,7 @@ use crate::tools::assistant_memory::{execute_in_palace, own_palace_schema};
 pub const MEMORY_REMEMBER_TOOL_NAME: &str = "memory_remember";
 /// Lists the own palace's drawers with their ids.
 pub const MEMORY_LIST_TOOL_NAME: &str = "memory_list";
-/// Deletes one own drawer by id.
+/// Forgets own drawers by id; settled when the turn ends (#13152).
 pub const MEMORY_FORGET_TOOL_NAME: &str = "memory_forget";
 
 /// The memory tools an owner-channel ask registers.
@@ -47,7 +47,7 @@ tokio::task_local! {
 
 /// The trusty-memory daemon socket: the derived one; under test, the
 /// [`TEST_SOCKET`] scope or a path no daemon serves.
-fn socket() -> PathBuf {
+pub(super) fn socket() -> PathBuf {
     #[cfg(test)]
     {
         TEST_SOCKET
@@ -105,12 +105,16 @@ pub(crate) fn write_palace_in(
 
 /// Register [`MEMORY_WRITE_TOOLS`] for `assistant`, held to `own`.
 /// Test: `super::tests::memory_write_tests::an_owner_channel_turn_remembers_corrects_and_lists_the_new_value`.
-pub(crate) fn register(registry: &mut ToolRegistry, assistant: &str, own: Result<String, String>) {
+pub(crate) fn register(
+    registry: &mut ToolRegistry,
+    home: &AssistantHome,
+    own: Result<String, String>,
+) {
     let own = Arc::new(own);
     for name in MEMORY_WRITE_TOOLS {
         registry.register(Arc::new(OwnMemoryTool {
             name: (*name).to_string(),
-            assistant: assistant.to_string(),
+            home: home.clone(),
             own: Arc::clone(&own),
         }));
     }
@@ -119,7 +123,8 @@ pub(crate) fn register(registry: &mut ToolRegistry, assistant: &str, own: Result
 /// One memory operation in the asking instance's own palace.
 pub struct OwnMemoryTool {
     name: String,
-    assistant: String,
+    /// The asking instance's home; its id is the assistant (#13152).
+    home: AssistantHome,
     /// The own palace, or why it could not be resolved.
     own: Arc<Result<String, String>>,
 }
@@ -131,6 +136,10 @@ impl ToolExecutor for OwnMemoryTool {
     }
 
     fn schema(&self) -> Value {
+        // #13152: forget takes a set and an approval id, and only queues.
+        if self.name == MEMORY_FORGET_TOOL_NAME {
+            return super::memory_forget::schema();
+        }
         own_palace_schema(&self.name)
     }
 
@@ -154,8 +163,13 @@ impl ToolExecutor for OwnMemoryTool {
                 ));
             }
         };
+        let assistant = self.home.id().as_str();
+        // #13152: a forget is queued; the turn's end decides what is deleted.
+        if self.name == MEMORY_FORGET_TOOL_NAME {
+            return super::memory_forget::execute(&self.home, assistant, own, args).await;
+        }
         // The daemon helper answers in the agent loop's result type.
-        match execute_in_palace(&socket(), &self.assistant, own, &self.name, args).await {
+        match execute_in_palace(&socket(), assistant, own, &self.name, args).await {
             trusty_agents_common::ToolResult::Success(text) => ToolResult::ok(text),
             trusty_agents_common::ToolResult::Error { message, .. } => ToolResult::err(message),
         }

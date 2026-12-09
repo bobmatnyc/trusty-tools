@@ -28,7 +28,7 @@ use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
 const SLOT: &str = "person:daughter/name";
 
 /// A provisioned home for instance `id` under `tmp`.
-fn home(tmp: &tempfile::TempDir, id: &str) -> AssistantHome {
+pub(super) fn home(tmp: &tempfile::TempDir, id: &str) -> AssistantHome {
     // The policy store refuses a symlinked path, such as macOS `/var`.
     let home = AssistantHome::under(
         tmp.path()
@@ -94,7 +94,7 @@ async fn ask(
 }
 
 /// `(palace, text)` of every drawer the daemon holds.
-fn rows(drawers: &Drawers) -> Vec<(String, String)> {
+pub(super) fn rows(drawers: &Drawers) -> Vec<(String, String)> {
     drawers
         .lock()
         .expect("lock")
@@ -295,7 +295,9 @@ async fn another_assistants_palace_is_refused() {
         results[0].contains("unexpected property 'palace'"),
         "{results:?}"
     );
-    assert!(results[1].contains("refused"), "{results:?}");
+    // #13152: the forget is queued; its refusal at the turn's end is
+    // `memory_forget_tests::a_queued_forget_that_fails_says_so_in_the_answer`.
+    assert!(results[1].contains("queued"), "{results:?}");
     assert!(!results[2].contains("A's fact"), "{results:?}");
     assert_eq!(rows(&drawers), vec![(palace_a, "A's fact".into())]);
 }
@@ -303,7 +305,8 @@ async fn another_assistants_palace_is_refused() {
 /// Why: #13138 — an assistant forgets its own fact: after `memory_forget` by
 /// the drawer id it was stored as, neither the ask's `memory_list` nor a
 /// recall in its own palace returns it. The recall before the forget is the
-/// control that it was there.
+/// control that it was there. #13152: the forget is deleted when its turn
+/// ends, so the list runs in the next turn.
 #[tokio::test]
 async fn an_assistant_forgets_its_own_fact_and_recall_no_longer_returns_it() {
     use crate::tools::assistant_memory::execute_in_palace;
@@ -340,15 +343,20 @@ async fn an_assistant_forgets_its_own_fact_and_recall_no_longer_returns_it() {
         cli,
         false,
         daemon.socket(),
-        &[
-            ("memory_forget", json!({"drawer_id": drawer})),
-            ("memory_list", json!({})),
-        ],
+        &[("memory_forget", json!({"drawer_id": drawer}))],
     )
     .await;
-    assert_eq!(results.len(), 2, "{results:?}");
-    assert!(results[0].contains("deleted"), "{results:?}");
-    assert!(!results[1].contains("Parking spot is B12"), "{results:?}");
+    assert!(results[0].contains("queued"), "{results:?}");
+    let (_, listed) = ask(
+        &tmp,
+        &a,
+        cli,
+        false,
+        daemon.socket(),
+        &[("memory_list", json!({}))],
+    )
+    .await;
+    assert!(!listed[0].contains("Parking spot is B12"), "{listed:?}");
     assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
     let after = recall().await;
     assert!(!after.contains("Parking spot is B12"), "{after}");
