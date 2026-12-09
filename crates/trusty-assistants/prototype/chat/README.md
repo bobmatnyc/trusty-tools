@@ -120,6 +120,17 @@ Four actions sit inside the same chat screen:
   "No scheduled plans" only for a verified empty list; otherwise "Scheduled
   plans unavailable" with the reason behind a closed toggle. There is no file
   fallback: only `ta` computes a next run and a cadence.
+- **Schedule confirm card** (#13112). When an owner turn's final answer holds
+  one fenced `schedule` JSON block (`{instruction, rule, title?}`, the
+  console's rule shape), a card under the answer shows the instruction, the
+  schedule in plain words, `Times are in <browser zone>`, "Drafts only, never
+  sends" when the instruction mentions mail or messages, and Create and
+  Dismiss. Create posts `{instruction, rule, title?, tz}` to `POST /api/plans`
+  with the browser's zone; a 400 shows `ta`'s message in the card, and success
+  names the new plan's id. A block that does not parse shows a short note; a
+  request for several days a week is refused with a note. A thread whose
+  origin is not `owner` or `branch`, or a turn naming another origin, gets no
+  card. The rules repeat the console page's `lib/scheduleBlock.js`.
 - **Turn activity.** While a turn is in flight the tools row shows its state,
   each set by one step of the real request: `waiting` (turn posted, no reply
   bytes), `working` (stream open, or a tool step whose content stays hidden),
@@ -980,6 +991,7 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /api/briefs/<id>` | the stored brief; 404 for another assistant's brief |
 | `GET /api/tasks` | console mode: the console's `GET /api/console/assistants/<id>/handoffs` 200 answer passed through with `"source": "console"` (`ok` with `tasks` and optional `skipped`, `incomplete`, `unavailable`); a bad 200 body is `{"state": "unavailable", "reason"}`. A non-200 or refused connection reads the ledger when an assistants dir is set (`"source": "ledger"`, `ok` with `tasks`, `skipped`, `truncated`, or `incomplete`), else is unavailable. Mock mode: always unavailable |
 | `GET /api/plans` | console mode: the console's `GET /api/console/assistants/<id>/plans` list as `{"state": "ok", "source": "console", "plans": [{"id", "title", "cadence", "tz", "state", "next_run_local"}]}`, the title cut to 60; a non-200 (503 when the console finds no `ta`), a refused connection or a bad body is `{"state": "unavailable", "reason"}`. Mock mode: always unavailable |
+| `POST /api/plans` `{"instruction", "rule", "title"?, "tz"}` | #13112, the schedule card's Create: the body, with no other field, to the console's `POST /api/console/assistants/<id>/plans`; `201` with the console's `{"plan"}`. A missing or blank `tz` or `instruction`, a non-object `rule` or any other field is `400` with no console call; a console `4xx` keeps its status and `error` text (`400` is `ta`'s message), any other failure is `502`. Mock mode: `503` |
 | `GET /assistants/<id>/briefs/<brief id>` | an HTML page showing that assistant's stored brief |
 | `GET /api/docs/roots` | `{"roots": [{"id", "name"}]}`; empty without `--doc-root`. Not per assistant |
 | `GET /api/docs/list?root=<id>&path=<rel>` | `{"root", "path", "entries": [{"name", "dir", "size"}]}`, folders first, no dotfiles; 400 or 403 on a refusal (see "Document roots") |

@@ -302,6 +302,19 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .trow .tsub { display: block; font-family: var(--trusty-mono); font-size: 11px; color: var(--trusty-text-muted); }
 /* issue 12453: a project shows its formal title and, under it, its home folder. */
 .ppath { display: block; font-family: var(--trusty-mono); font-size: 11px; font-weight: 400; color: var(--trusty-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* issue 13112: the schedule confirm card under an owner answer; the plan is made only on Create. */
+.sched { margin: var(--trusty-space-2) 0 0; padding: var(--trusty-space-2) var(--trusty-space-3); border: 1px solid var(--trusty-border); border-left: 3px solid var(--trusty-accent); border-radius: var(--trusty-radius); background: var(--trusty-surface-raised); max-width: 100%; box-sizing: border-box; }
+.sched p { margin: 0 0 var(--trusty-space-1); overflow-wrap: anywhere; }
+.sched-label, .sched-zone { font-family: var(--trusty-mono); font-size: 12px; color: var(--trusty-text-muted); }
+.sched-instruction { white-space: pre-wrap; }
+.sched-when { font-weight: 600; }
+.sched-drafts { font-size: 13px; color: var(--trusty-warning); }
+.sched-error { font-size: 13px; color: var(--trusty-danger); }
+.sched-actions { display: flex; flex-wrap: wrap; gap: var(--trusty-space-2); margin-top: var(--trusty-space-1); }
+.sched-actions button { font: inherit; padding: var(--trusty-space-1) var(--trusty-space-3); border: 1px solid var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); background: var(--trusty-card-bg); color: var(--trusty-text-primary); cursor: pointer; }
+.sched-actions .sched-create { background: var(--trusty-accent); border-color: var(--trusty-accent); color: var(--trusty-card-bg); }
+.sched-actions button:disabled { opacity: 0.6; cursor: default; }
+.sched-note { margin: var(--trusty-space-2) 0 0; font-size: 13px; font-style: italic; color: var(--trusty-text-muted); }
 /* issue 12453 (MB183c): at 820 px and below a tab shows its icon only; its name stays for assistive tech. */
 @media (max-width: 820px) {
   .ab-tab { padding: 0 4px; }
@@ -312,6 +325,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   #mode { display: none; }
   #ab-name { font-size: 15px; }
   .ev.owner { max-width: 92%; }
+  .sched-actions button { flex: 1 1 0; min-height: 40px; }
 }
 </style>
 </head>
@@ -712,6 +726,131 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     }
     box.append(head, main);
     return box;
+  }
+
+  // See #13112 slice 4: one ```schedule JSON block in an owner turn's final answer becomes a confirm card. Create
+  // posts {instruction, rule, title?, tz} to POST <prefix>/plans with the browser's zone; nothing is made without
+  // the click. The rules repeat ui-assistants lib/scheduleBlock.js; change both together. Fails closed: a thread
+  // whose origin is not owner or branch, a plan_ thread, or a turn naming another origin gets no card.
+  const SCHED_RULES = { once: ["at"], every: ["secs"], hourly: [], daily: ["at"], weekly: ["weekday", "at"], monthly: ["day", "at"] };
+  const SCHED_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  const SCHED_DAY = new Map(SCHED_DAYS.flatMap((d) => [[d.slice(0, 3).toLowerCase(), d], [d.toLowerCase(), d]]));
+  const SCHED_OPEN = /^ {0,3}```[ \t]*schedule[ \t]*\r?$/, SCHED_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const SCHED_NOT_UNDERSTOOD = "Schedule not understood; no task was proposed.";
+  const SCHED_MULTI_DAY = "Several days a week cannot be scheduled yet: a weekly task runs on one weekday. Ask for one day, or a daily task.";
+  const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  function scheduleAllowed(info, tid, turn) {
+    if (!info || info.id !== tid || !["owner", "branch"].includes(info.origin) || String(tid).startsWith("plan_")) return false;
+    return !(isObj(turn) && ownValue(turn, "origin") !== undefined && turn.origin !== "owner");
+  }
+  function schedDateTime(at) {
+    const m = typeof at === "string" && /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d$/.exec(at);
+    const d = m && new Date(Date.UTC(+m[1], m[2] - 1, +m[3]));
+    return !!d && d.getUTCFullYear() === +m[1] && d.getUTCMonth() === m[2] - 1 && d.getUTCDate() === +m[3];
+  }
+  function schedRule(r) {
+    if (!isObj(r) || typeof r.kind !== "string" || !ownValue(SCHED_RULES, r.kind)) return null;
+    const keys = SCHED_RULES[r.kind];
+    if (Object.keys(r).some((k) => k !== "kind" && !keys.includes(k)) || keys.some((k) => ownValue(r, k) === undefined)) return null;
+    const timeOk = r.kind === "hourly" || r.kind === "every" || r.kind === "once" || SCHED_TIME.test(r.at);
+    if (!timeOk) return null;
+    if (r.kind === "once") return schedDateTime(r.at) ? { kind: "once", at: r.at } : null;
+    if (r.kind === "every") return Number.isInteger(r.secs) && r.secs >= 60 && r.secs % 60 === 0 ? { kind: "every", secs: r.secs } : null;
+    if (r.kind === "hourly") return { kind: "hourly" };
+    if (r.kind === "daily") return { kind: "daily", at: r.at };
+    if (r.kind === "weekly") return typeof r.weekday === "string" && SCHED_DAY.has(r.weekday.trim().toLowerCase()) ? { kind: "weekly", weekday: r.weekday.trim(), at: r.at } : null;
+    return Number.isInteger(r.day) && r.day >= 1 && r.day <= 31 ? { kind: "monthly", day: r.day, at: r.at } : null;
+  }
+  function schedMultiDay(b) {
+    const r = b.rule;
+    if (isObj(r) && (Array.isArray(r.weekday) || ownValue(r, "weekdays") !== undefined || ownValue(r, "days") !== undefined)) return true;
+    if (isObj(r) && typeof r.kind === "string" && /^(weekdays|weekends?|workdays?)$/i.test(r.kind)) return true;
+    if (isObj(r) && typeof r.weekday === "string" && (/[,&/+]|\band\b|-/.test(r.weekday) || /^(weekdays?|weekends?)$/i.test(r.weekday.trim()))) return true;
+    const words = (typeof b.instruction === "string" ? b.instruction : "") + "\n" + (typeof b.title === "string" ? b.title : "");
+    if (/\b(every weekday|weekdays|weekends?|business days?|workdays?|work days)\b/i.test(words)) return true;
+    return SCHED_DAYS.filter((d) => new RegExp("\\b" + d + "s?\\b", "i").test(words)).length > 1;
+  }
+  // null: no block; else { ok, plan } or { ok: false, reason }.
+  function parseSchedule(text) {
+    const lines = String(text).split("\n"), fences = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (!SCHED_OPEN.test(lines[i])) continue;
+      let end = -1;
+      for (let j = i + 1; j < lines.length; j++) if (FENCE_CLOSE.test(lines[j])) { end = j; break; }
+      fences.push(end < 0 ? null : lines.slice(i + 1, end).join("\n"));
+      if (end < 0) break;
+      i = end;
+    }
+    if (!fences.length) return null;
+    const bad = { ok: false, reason: SCHED_NOT_UNDERSTOOD };
+    if (fences.length > 1 || fences[0] === null) return bad;
+    let b;
+    try { b = JSON.parse(fences[0]); } catch (e) { return bad; }
+    if (!isObj(b)) return bad;
+    if (schedMultiDay(b)) return { ok: false, reason: SCHED_MULTI_DAY };
+    if (Object.keys(b).some((k) => !["instruction", "rule", "title"].includes(k))) return bad;
+    const instruction = typeof b.instruction === "string" ? b.instruction.trim() : "", rule = schedRule(b.rule);
+    if (!instruction || instruction.length > 2000 || !rule) return bad;
+    const plan = { instruction, rule };
+    if (ownValue(b, "title") !== undefined && b.title !== null) {
+      if (typeof b.title !== "string" || b.title.length > 200 || /[\r\n]/.test(b.title)) return bad;
+      if (b.title.trim()) plan.title = b.title.trim();
+    }
+    return { ok: true, plan };
+  }
+  function describeRule(r) {
+    const nth = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"));
+    if (r.kind === "once") return "Once, on " + r.at.slice(0, 10) + " at " + r.at.slice(11);
+    if (r.kind === "every") {
+      if (r.secs % 3600 === 0) return r.secs === 3600 ? "Every hour" : "Every " + r.secs / 3600 + " hours";
+      return r.secs === 60 ? "Every minute" : "Every " + r.secs / 60 + " minutes";
+    }
+    if (r.kind === "hourly") return "Every hour, on the hour";
+    if (r.kind === "daily") return "Every day at " + r.at;
+    if (r.kind === "weekly") return "Every " + SCHED_DAY.get(r.weekday.toLowerCase()) + " at " + r.at;
+    return "On the " + nth(r.day) + " of every month at " + r.at;
+  }
+  const mentionsMessages = (s) => /\b(e-?mails?|e-?mailing|mail\w*|messag\w*|send\w*|texts?|texting|slack\w*)\b/i.test(String(s));
+  const schedOf = new WeakMap(); // a reply's entry -> its card or note, so a redraw replaces it
+  function placeSchedule(aid, tid, ev, text, turn) {
+    const old = schedOf.get(ev);
+    if (old) { old.remove(); schedOf.delete(ev); }
+    if (!scheduleAllowed(view(aid).threadInfo, tid, turn)) return;
+    const s = parseSchedule(text);
+    if (!s) return;
+    const box = el("div", s.ok ? "sched" : "sched-note");
+    schedOf.set(ev, box);
+    (ev.extra || ev).append(box);
+    if (!s.ok) { box.setAttribute("role", "note"); box.textContent = s.reason; return; }
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone, plan = s.plan;
+    box.setAttribute("role", "group"); box.setAttribute("aria-label", "Proposed scheduled task");
+    const line = (cls, t) => { const p = el("p", cls); p.textContent = t; box.append(p); return p; };
+    line("sched-label", "Proposed scheduled task" + (plan.title ? " · " + plan.title : ""));
+    line("sched-instruction", plan.instruction);
+    line("sched-when", describeRule(plan.rule));
+    line("sched-zone", "Times are in " + zone);
+    if (mentionsMessages(plan.instruction)) line("sched-drafts", "Drafts only, never sends");
+    const err = line("sched-error", ""), row = el("div", "sched-actions");
+    err.hidden = true; err.setAttribute("role", "alert");
+    const create = el("button", "sched-create"), dismiss = el("button", "sched-dismiss");
+    create.type = dismiss.type = "button"; create.textContent = "Create"; dismiss.textContent = "Dismiss";
+    dismiss.onclick = () => { box.remove(); schedOf.delete(ev); };
+    create.onclick = async () => {
+      const body = { instruction: plan.instruction, rule: plan.rule, tz: zone };
+      if (plan.title) body.title = plan.title;
+      create.disabled = dismiss.disabled = true; create.textContent = "Creating…"; err.hidden = true;
+      try {
+        const d = await api(aid, "/api/plans", body);
+        row.remove(); err.remove();
+        const done = line("sched-done", "Scheduled task created: " + String(d && d.plan && d.plan.id || "unknown"));
+        done.setAttribute("role", "status");
+      } catch (e) {
+        err.textContent = e.message; err.hidden = false;
+        create.disabled = dismiss.disabled = false; create.textContent = "Create";
+      }
+    };
+    row.append(create, dismiss);
+    box.append(row);
   }
 
   // #12453 Part F: an assistant's request, built only from the request the server stored on the turn
@@ -1324,6 +1463,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (turn.state === "failed") failureIn(a.bubble, "failed: " + (turn.error || "backend failure"));
     if (turn.state === "interrupted") interruptedIn(a.bubble); // #12984
     if (turn.viz && drawViz(a.ev, turn.viz) && typeof turn.viz.text === "string") renderReply(a.bubble, turn.viz.text);
+    if (turn.state === "done") placeSchedule(aid, tid, a.ev, savedText(turn), turn); // #13112: the final answer only
     if (turn.reply) { addCopyButton(aid, a.ev, a.bubble); addClipButton(aid, a.ev, a.bubble, turn.turn_id); }
     addBranchButton(aid, tid, a.ev, turn.turn_id, "reply"); // #12616: every assistant turn, failed ones too
   }
@@ -2057,7 +2197,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       act("finished");
       // #12453: the streamed text is rendered once the turn ends. The viz draw that replaces the text is
       // queued before this, so the render reads the text that stays.
-      setTimeout(() => renderReply(bubble, bubble.textContent), 0);
+      setTimeout(() => {
+        const answer = bubble.textContent; // the text since the last tool step: the final answer
+        renderReply(bubble, answer);
+        placeSchedule(turnOwner.get(turnId), turnThread, ev, answer); // #13112: the final answer only
+      }, 0);
       addCopyButton(turnOwner.get(turnId), ev, bubble);
       addClipButton(turnOwner.get(turnId), ev, bubble, turnId);
       finish("turn " + turnId + " complete");

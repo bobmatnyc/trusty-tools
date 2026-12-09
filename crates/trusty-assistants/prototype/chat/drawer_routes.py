@@ -10,7 +10,8 @@ same-origin HTML page showing one stored brief of that assistant (escaped
 text, Foundry styles). ``serve_api`` answers, for an already resolved
 assistant, ``GET /api/briefs`` (``{"briefs": [{id, title, source, url}]}``,
 newest first), ``GET /api/briefs/<id>`` (the brief), ``GET /api/tasks`` and
-``GET /api/plans`` (#12865, ``plans_state``).
+``GET /api/plans`` (#12865, ``plans_state``). ``serve_post`` answers
+``POST /api/plans``, the schedule confirm card's create (#13112, ``plan_body``).
 ``tasks_state`` asks the console's handoffs route in console mode and passes
 a well-formed 200 answer through (``"source": "console"``). When the route does
 not answer 200 and an assistants dir is set, it reads that assistant's
@@ -33,7 +34,7 @@ from typing import Any, Optional
 
 import design_assets
 import handoff_ledger
-from console_backend import BackendError, ConsoleBackend
+from console_backend import BackendError, ConsoleBackend, ConsoleStatus
 from workspace import WorkspaceError
 
 BRIEF_ID = r"brief_[0-9a-f]{16}"
@@ -46,6 +47,7 @@ MAX_TITLE = 60
 MAX_REASON = 200
 PLAN_FIELDS = ("id", "title", "cadence", "tz", "state")  # #12865: next_run_local is a string or null
 MAX_PLANS = 200
+PLAN_BODY_KEYS = ("instruction", "rule", "title", "tz")  # #13112: the confirm card's create body, never `monitor`
 OUTCOMES = ("pending", "dispatched", "failed", "outcome_unknown")  # the page shows any other as "status unavailable"
 
 
@@ -180,6 +182,65 @@ def plans_state(backend: Optional[ConsoleBackend], aid: str) -> dict[str, Any]:
         row = {k: p[k][:MAX_TITLE] if k == "title" else p[k] for k in PLAN_FIELDS}
         out.append({**row, "next_run_local": local})
     return {"state": "ok", "source": "console", "plans": out}
+
+
+def plan_body(body: Any) -> dict[str, Any]:
+    """The create body the page's confirm card may send, or ``ValueError`` (#13112).
+
+    Why: the card creates a plan only from the owner's click, with the browser's
+    zone; the proxy passes nothing else to the console.
+    What: a JSON object with only ``PLAN_BODY_KEYS``: a non-blank ``instruction``,
+    a ``rule`` object (the console and ``ta`` validate its fields), a non-blank
+    ``tz`` and an optional string ``title``. Returns those keys, nothing added.
+    Test: ``test_plan_create.PlanCreateTests``.
+    """
+    if not isinstance(body, dict):
+        raise ValueError("expected a JSON object")
+    extra = sorted(set(body) - set(PLAN_BODY_KEYS))
+    if extra:
+        raise ValueError(f"unexpected field {extra[0]!r}: expected instruction, rule, title, tz")
+    if not isinstance(body.get("instruction"), str) or not body["instruction"].strip():
+        raise ValueError("instruction must be non-blank text")
+    if not isinstance(body.get("rule"), dict):
+        raise ValueError("rule must be an object")
+    if not isinstance(body.get("tz"), str) or not body["tz"].strip():
+        raise ValueError("tz must name the browser's time zone")
+    if "title" in body and not isinstance(body["title"], str):
+        raise ValueError("title must be text")
+    return {k: body[k] for k in PLAN_BODY_KEYS if k in body}
+
+
+def serve_post(handler: Any, assistant: Any, path: str) -> bool:
+    """``POST /api/plans``: one plan through the console's create route (#13112); False for another path.
+
+    What: ``plan_body`` checks the body (400 with its reason). Mock mode answers
+    503. A console answer outside 2xx keeps a 4xx status and the console's own
+    ``error`` text (a 400 is ``ta``'s message); anything else is 502. Success is
+    201 with the console's ``{"plan"}``. ``server.do_POST`` checks ``Origin`` first.
+    Test: ``test_plan_create.PlanCreateTests``.
+    """
+    if path != "/api/plans":
+        return False
+    raw = handler._read_json()
+    try:
+        body = plan_body(raw)
+    except ValueError as e:
+        handler._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
+        return True
+    backend = handler.server.backend
+    if backend is None:
+        handler._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "mock stream (tests only): no plan store"})
+        return True
+    try:
+        created = backend.create_plan(body, assistant.id)
+    except ConsoleStatus as e:
+        status = e.status if 400 <= e.status < 500 else HTTPStatus.BAD_GATEWAY
+        handler._json(status, {"error": e.error or str(e)})
+    except BackendError as e:
+        handler._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
+    else:
+        handler._json(HTTPStatus.CREATED, created)
+    return True
 
 
 def serve_api(handler: Any, assistant: Any, path: str) -> bool:

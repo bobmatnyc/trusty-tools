@@ -18,13 +18,17 @@
    * local day and each turn shows its local time of day (`lib/day.js`): when
    * it was asked, with the answer time in the tooltip labelled "answered".
    * A finished scheduled run (`origin: "scheduled"`) carries the text label
-   * "Sent by scheduled task".
+   * "Sent by scheduled task". Slice 4: an owner turn whose answer carries
+   * one ```schedule block shows a confirm card under it (`ScheduleCard`);
+   * a scheduled or plan-thread turn never does (`scheduleAllowed`).
    * Test: `src/App.test.js`, `src/Plans.test.js`.
    */
   import { onMount } from 'svelte';
   import Plans from './Plans.svelte';
+  import ScheduleCard from './ScheduleCard.svelte';
   import { createApi, errorLines } from './lib/api.js';
   import { dayRows } from './lib/day.js';
+  import { parseSchedule, scheduleAllowed } from './lib/scheduleBlock.js';
 
   const VIEWS = [
     ['ask', 'Ask'],
@@ -58,6 +62,10 @@
   const rows = $derived(history ? dayRows(history.turns) : []);
   /** The tooltip: the shown time, plus the answer time labelled when both exist. */
   const timeTitle = (row) => (row.when === row.turn.at ? row.turn.at : `asked ${row.when}, answered ${row.turn.at}`);
+  // See #13112: only an owner turn's final answer is read; the exclusion runs first.
+  const scheduleOf = (turn) => (scheduleAllowed(turn) ? parseSchedule(turn.answer) : null);
+  // The answer of this page's own ask is an owner turn.
+  const askSchedule = $derived(askAnswer ? parseSchedule(askAnswer.answer) : null);
 
   onMount(async () => {
     try {
@@ -217,6 +225,7 @@
                       <li class="day-sep text-xs text-muted" role="separator" data-testid="day-sep">{row.sep}</li>
                     {:else}
                     {@const turn = row.turn}
+                    {@const schedule = scheduleOf(turn)}
                     <li class="turn" data-testid="turn">
                       <time class="turn-at text-mono text-xs text-muted" datetime={row.when} title={timeTitle(row)} data-testid="turn-time">{row.time}</time>
                       {#if turn.origin === 'scheduled'}
@@ -224,6 +233,7 @@
                       {/if}
                       <div class="turn-q"><span class="who text-mono">Q</span><p class="text" data-testid="turn-question">{turn.question}</p></div>
                       <div class="turn-a"><span class="who text-mono">A</span><p class="text" data-testid="turn-answer">{turn.answer}</p></div>
+                      {#if schedule}<ScheduleCard {api} instance={history.id} {schedule} />{/if}
                     </li>
                     {/if}
                   {/each}
@@ -258,6 +268,7 @@
                 <p class="text">{askAnswer.question}</p>
                 <p class="text-mono text-xs mt-3">A</p>
                 <p class="text">{askAnswer.answer}</p>
+                {#if askSchedule}<ScheduleCard {api} instance={selected} schedule={askSchedule} />{/if}
               </div>
             {/if}
             {#if askError}

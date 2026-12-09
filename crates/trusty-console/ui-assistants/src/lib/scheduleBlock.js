@@ -1,0 +1,227 @@
+/*
+ * Why: #13112 slice 4 — the owner asks an assistant to schedule something and
+ * the answer proposes the task in one fenced ```schedule JSON block. The page
+ * turns that block into a confirm card; nothing is created without a click.
+ * What: `scheduleAllowed(turn)` is the fail-closed exclusion: no card on a
+ * scheduled run (`origin` other than `owner` when the turn carries the field)
+ * or on a plan thread (`thread_key` starting `plan_`). `parseSchedule(text)`
+ * finds the ```schedule fences in an answer: `null` for none, else
+ * `{ ok: true, plan }` with `plan = { instruction, rule, title? }` in the
+ * shape of the console's create body (`plans_cli.rs` `CreateBody`), or
+ * `{ ok: false, refused, reason }` for a block that does not parse or
+ * validate (`refused` is true for a multi-day request). `describeRule` says
+ * the rule in plain words; `mentionsMessages` says whether the instruction
+ * touches mail or messages to other people. The block never sets a zone.
+ * Test: `src/lib/scheduleBlock.test.js`, `src/App.test.js` ("schedule card").
+ */
+
+const FENCE_OPEN = /^ {0,3}```[ \t]*schedule[ \t]*\r?$/;
+const FENCE_CLOSE = /^ {0,3}```[ \t]*\r?$/;
+const AT_TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const AT_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d)$/;
+const MAX_INSTRUCTION = 2000;
+const MAX_TITLE = 200;
+
+const DAYS = [
+  ['mon', 'Monday'],
+  ['tue', 'Tuesday'],
+  ['wed', 'Wednesday'],
+  ['thu', 'Thursday'],
+  ['fri', 'Friday'],
+  ['sat', 'Saturday'],
+  ['sun', 'Sunday'],
+];
+const DAY_NAME = new Map(DAYS.flatMap(([short, full]) => [[short, full], [full.toLowerCase(), full]]));
+
+/** Keys each rule kind takes besides `kind`, as `plans_cli.rs` `RuleBody` does. */
+const RULE_KEYS = {
+  once: ['at'],
+  every: ['secs'],
+  hourly: [],
+  daily: ['at'],
+  weekly: ['weekday', 'at'],
+  monthly: ['day', 'at'],
+};
+
+/** What a block that does not parse or validate shows. */
+export const NOT_UNDERSTOOD = 'Schedule not understood; no task was proposed.';
+
+/** What a multi-day request shows: `weekly` takes one weekday. */
+export const MULTI_DAY = 'Several days a week cannot be scheduled yet: a weekly task runs on one weekday. Ask for one day, or a daily task.';
+
+/** What a card adds when the instruction touches mail or messages. */
+export const DRAFTS_ONLY = 'Drafts only, never sends';
+
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * Whether an answer on `turn` may carry a schedule card. Fails closed.
+ * @param {Record<string, unknown>} turn
+ */
+export function scheduleAllowed(turn) {
+  if (!isObject(turn)) return false;
+  // See #13112: a turn that names its origin must name the owner; absent means an owner ask.
+  if (own(turn, 'origin') && turn.origin !== 'owner') return false;
+  if (own(turn, 'thread_key')) {
+    const key = turn.thread_key;
+    if (key !== null && key !== undefined && typeof key !== 'string') return false;
+    if (typeof key === 'string' && key.startsWith('plan_')) return false;
+  }
+  return true;
+}
+
+/** The bodies of every closed ```schedule fence in `text`. */
+function scheduleFences(text) {
+  const lines = String(text).split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!FENCE_OPEN.test(lines[i])) continue;
+    let end = -1;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      if (FENCE_CLOSE.test(lines[j])) {
+        end = j;
+        break;
+      }
+    }
+    // An unclosed fence still counts, so it shows the not-understood note.
+    out.push(end < 0 ? null : lines.slice(i + 1, end).join('\n'));
+    if (end < 0) break;
+    i = end;
+  }
+  return out;
+}
+
+/** The weekday names an instruction mentions, deduplicated. */
+function weekdaysIn(text) {
+  const found = new Set();
+  for (const [, full] of DAYS) {
+    if (new RegExp(`\\b${full}s?\\b`, 'i').test(text)) found.add(full);
+  }
+  return found;
+}
+
+/** Whether the block asks for more than one day a week. */
+function multiDay(block) {
+  const rule = block.rule;
+  if (isObject(rule)) {
+    if (Array.isArray(rule.weekday) || own(rule, 'weekdays') || own(rule, 'days')) return true;
+    if (typeof rule.kind === 'string' && /^(weekdays|weekends?|workdays?)$/i.test(rule.kind)) return true;
+    if (typeof rule.weekday === 'string' && (/[,&/+]|\band\b|-/.test(rule.weekday) || /^(weekdays?|weekends?)$/i.test(rule.weekday.trim()))) return true;
+  }
+  const words = `${typeof block.instruction === 'string' ? block.instruction : ''}\n${typeof block.title === 'string' ? block.title : ''}`;
+  if (/\b(every weekday|weekdays|weekends?|business days?|workdays?|work days)\b/i.test(words)) return true;
+  return weekdaysIn(words).size > 1;
+}
+
+function validTime(at) {
+  return typeof at === 'string' && AT_TIME.test(at);
+}
+
+function validDateTime(at) {
+  const m = typeof at === 'string' ? AT_DATE_TIME.exec(at) : null;
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d;
+}
+
+/** The rule in the route's shape, or null when it does not validate. */
+function checkRule(rule) {
+  if (!isObject(rule) || typeof rule.kind !== 'string' || !own(RULE_KEYS, rule.kind)) return null;
+  const keys = RULE_KEYS[rule.kind];
+  if (Object.keys(rule).some((k) => k !== 'kind' && !keys.includes(k))) return null;
+  if (keys.some((k) => !own(rule, k))) return null;
+  switch (rule.kind) {
+    case 'once':
+      return validDateTime(rule.at) ? { kind: 'once', at: rule.at } : null;
+    case 'every':
+      return Number.isInteger(rule.secs) && rule.secs >= 60 && rule.secs % 60 === 0 ? { kind: 'every', secs: rule.secs } : null;
+    case 'hourly':
+      return { kind: 'hourly' };
+    case 'daily':
+      return validTime(rule.at) ? { kind: 'daily', at: rule.at } : null;
+    case 'weekly': {
+      const day = typeof rule.weekday === 'string' ? rule.weekday.trim().toLowerCase() : '';
+      return DAY_NAME.has(day) && validTime(rule.at) ? { kind: 'weekly', weekday: rule.weekday.trim(), at: rule.at } : null;
+    }
+    default:
+      return Number.isInteger(rule.day) && rule.day >= 1 && rule.day <= 31 && validTime(rule.at)
+        ? { kind: 'monthly', day: rule.day, at: rule.at }
+        : null;
+  }
+}
+
+const notUnderstood = () => ({ ok: false, refused: false, reason: NOT_UNDERSTOOD });
+
+/**
+ * The schedule an answer proposes.
+ * @param {unknown} text  the final answer text of one turn
+ * @returns {null | {ok: true, plan: {instruction: string, rule: object, title?: string}} | {ok: false, refused: boolean, reason: string}}
+ */
+export function parseSchedule(text) {
+  if (typeof text !== 'string') return null;
+  const fences = scheduleFences(text);
+  if (fences.length === 0) return null;
+  // One block per answer; two or an unclosed one is not understood.
+  if (fences.length > 1 || fences[0] === null) return notUnderstood();
+  let block;
+  try {
+    block = JSON.parse(fences[0]);
+  } catch {
+    return notUnderstood();
+  }
+  if (!isObject(block)) return notUnderstood();
+  if (multiDay(block)) return { ok: false, refused: true, reason: MULTI_DAY };
+  if (Object.keys(block).some((k) => !['instruction', 'rule', 'title'].includes(k))) return notUnderstood();
+  const instruction = typeof block.instruction === 'string' ? block.instruction.trim() : '';
+  if (instruction === '' || instruction.length > MAX_INSTRUCTION) return notUnderstood();
+  const rule = checkRule(block.rule);
+  if (!rule) return notUnderstood();
+  const plan = { instruction, rule };
+  if (own(block, 'title') && block.title !== null) {
+    if (typeof block.title !== 'string' || block.title.length > MAX_TITLE || /[\r\n]/.test(block.title)) return notUnderstood();
+    if (block.title.trim() !== '') plan.title = block.title.trim();
+  }
+  return { ok: true, plan };
+}
+
+const ORDINAL = (n) => {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  return `${n}${{ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th'}`;
+};
+
+/** The rule in plain words, in the zone the card names. */
+export function describeRule(rule) {
+  switch (rule.kind) {
+    case 'once':
+      return `Once, on ${rule.at.slice(0, 10)} at ${rule.at.slice(11)}`;
+    case 'every': {
+      if (rule.secs % 3600 === 0) {
+        const h = rule.secs / 3600;
+        return h === 1 ? 'Every hour' : `Every ${h} hours`;
+      }
+      const m = rule.secs / 60;
+      return m === 1 ? 'Every minute' : `Every ${m} minutes`;
+    }
+    case 'hourly':
+      return 'Every hour, on the hour';
+    case 'daily':
+      return `Every day at ${rule.at}`;
+    case 'weekly':
+      return `Every ${DAY_NAME.get(rule.weekday.toLowerCase())} at ${rule.at}`;
+    default:
+      return `On the ${ORDINAL(rule.day)} of every month at ${rule.at}`;
+  }
+}
+
+/** Whether the instruction touches mail or messages to other people. */
+export function mentionsMessages(instruction) {
+  return /\b(e-?mails?|e-?mailing|mail\w*|messag\w*|send\w*|texts?|texting|slack\w*)\b/i.test(String(instruction));
+}
+
+/** The browser's IANA zone; the plan's zone always comes from here. */
+export function browserZone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}

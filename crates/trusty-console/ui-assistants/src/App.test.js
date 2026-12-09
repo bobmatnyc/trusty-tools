@@ -3,7 +3,8 @@ import { flushSync, mount, unmount } from 'svelte';
 import App from './App.svelte';
 import { BUSY_TEXT, createApi } from './lib/api.js';
 import { dayLabel, timeOfDay, toDate } from './lib/day.js';
-import { fakeConsole, turnsBody } from './lib/fake.js';
+import { DAILY_BLOCK, fakeConsole, scheduleAnswer, turnsBody } from './lib/fake.js';
+import { MULTI_DAY, NOT_UNDERSTOOD } from './lib/scheduleBlock.js';
 
 let target;
 let app;
@@ -246,5 +247,87 @@ describe('day separators', () => {
     submit();
     await settle();
     expect(kinds()).toEqual(['sep:Today', 'turn:q', 'turn:later']);
+  });
+});
+
+// See #13112 slice 4: a ```schedule block in an owner answer becomes a confirm card.
+describe('schedule card', () => {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const block = scheduleAnswer(DAILY_BLOCK);
+  const turnWith = (extra) => ({ at: '2026-11-20T10:00:00Z', question: 'q', answer: block, ...extra });
+  const cardIn = (row) => row.querySelector('[data-testid="schedule-card"]');
+  const creates = (fake) => fake.calls.filter((c) => c.route === 'plan-create');
+
+  // The one exclusion proof: the same valid block on a plan turn gives no card and no create.
+  test('the same block on a scheduled or plan-thread turn gives no card and no createPlan; an owner turn does', async () => {
+    const turns = [
+      turnWith({ origin: 'scheduled' }),
+      turnWith({ thread_key: 'plan_morning_mail' }),
+      turnWith({ origin: 'mystery' }),
+      turnWith({ question: 'owner asks' }),
+    ];
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns })] });
+    const rows = all('turn');
+    expect(rows).toHaveLength(4);
+    expect(rows.map((r) => cardIn(r) !== null)).toEqual([false, false, false, true]);
+    expect(all('schedule-note')).toHaveLength(0);
+    all('schedule-create').forEach((b) => b.click());
+    await settle();
+    expect(creates(fake)).toHaveLength(1);
+    expect(creates(fake)[0].body.instruction).toBe(DAILY_BLOCK.instruction);
+  });
+
+  test('an asked answer shows the card; Create posts only the plan fields with the browser zone', async () => {
+    const fake = await open({ ask: ({ id }) => [200, { instance: id, answer: scheduleAnswer(DAILY_BLOCK) }] });
+    type('every morning at 8, summarize my unread email');
+    submit();
+    await settle();
+    expect(q('schedule-instruction').textContent).toBe('Summarize my unread email');
+    expect(q('schedule-when').textContent).toBe('Every day at 08:00');
+    expect(q('schedule-zone').textContent).toBe(`Times are in ${zone}`);
+    expect(q('schedule-drafts').textContent).toBe('Drafts only, never sends');
+    expect(creates(fake)).toHaveLength(0);
+    q('schedule-create').click();
+    await settle();
+    expect(creates(fake)).toHaveLength(1);
+    expect(creates(fake)[0].body).toEqual({ instruction: DAILY_BLOCK.instruction, rule: DAILY_BLOCK.rule, title: 'Morning mail', tz: zone });
+    expect(q('schedule-created').textContent).toBe('Scheduled task created: new1');
+    expect(q('schedule-create')).toBeNull();
+  });
+
+  test('an instruction with no messages shows no drafts note', async () => {
+    const quiet = { instruction: 'Check the build', rule: { kind: 'hourly' } };
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: scheduleAnswer(quiet) })] })] });
+    expect(q('schedule-card')).not.toBeNull();
+    expect(q('schedule-drafts')).toBeNull();
+  });
+
+  test('a 400 shows the CLI message inline and Create stays', async () => {
+    const fake = await open({
+      turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })],
+      'plan-create': () => [400, { error: 'unknown time zone `Mars/Base`' }],
+    });
+    q('schedule-create').click();
+    await settle();
+    expect(creates(fake)).toHaveLength(1);
+    expect(q('schedule-error').textContent).toContain('unknown time zone `Mars/Base`');
+    expect(q('schedule-create')).not.toBeNull();
+    expect(q('schedule-created')).toBeNull();
+  });
+
+  test('Dismiss hides the card and creates nothing', async () => {
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })] });
+    q('schedule-dismiss').click();
+    flushSync();
+    expect(q('schedule-card')).toBeNull();
+    expect(creates(fake)).toHaveLength(0);
+  });
+
+  test('a multi-day request and a broken block show a note and no card', async () => {
+    const multi = scheduleAnswer({ instruction: 'Check mail every weekday', rule: { kind: 'daily', at: '08:00' } });
+    const broken = scheduleAnswer('{"instruction": "x", "rule": ');
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: multi }), turnWith({ answer: broken })] })] });
+    expect(q('schedule-card')).toBeNull();
+    expect(texts('schedule-note')).toEqual([MULTI_DAY, NOT_UNDERSTOOD]);
   });
 });
