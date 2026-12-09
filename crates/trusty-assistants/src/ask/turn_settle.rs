@@ -21,6 +21,7 @@ use std::sync::atomic::AtomicBool;
 
 use trusty_code::agent_loop::Transcript;
 
+use super::ask_timing::{self, AskClock};
 use super::live_state::ToolCallRecord;
 use super::{
     AskEngine, AskError, AskLimits, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, ThreadStore,
@@ -74,6 +75,7 @@ impl AskEngine {
     /// `tests::thread_tests::an_architect_turn_carries_the_instruction_block`,
     /// `tests::thread_tests::a_failed_turn_is_rerun_on_the_same_file`,
     /// `tests::thread_tests::a_lost_failed_write_is_recovered_as_an_orphan`.
+    #[allow(clippy::too_many_arguments)] // #12453 M48: the ask clock.
     pub(super) async fn ask_thread(
         &self,
         thread: &ThreadRef,
@@ -82,7 +84,11 @@ impl AskEngine {
         project_root: &Path,
         limits: AskLimits,
         cancel: Arc<AtomicBool>,
+        clock: &Arc<AskClock>,
     ) -> Result<(String, Vec<String>), AskError> {
+        // #12453 M48: the thread history read is this path's pre-model memory read.
+        clock.mark(ask_timing::PHASE_MEMORY_RECALL_START, "source=thread");
+        let recall_started = clock.elapsed_ms();
         let store = ThreadStore::for_home(&self.home);
         let open = match store.begin(thread, question, self.open_turns)? {
             threads::Begin::Answered(reply) => return Ok((reply, Vec::new())),
@@ -90,6 +96,11 @@ impl AskEngine {
         };
         let history = open.history();
         let window = replay_window(&history, limits.max_replay_turns, limits.max_replay_chars);
+        let took = clock.elapsed_ms().saturating_sub(recall_started);
+        clock.mark(
+            ask_timing::PHASE_MEMORY_RECALL_DONE,
+            &format!("source=thread took_ms={took}"),
+        );
         // #12453 M24: the prompt offers only what this origin's registry holds.
         // #12453 F3: the thread's origin scopes it too, as it does the registry.
         let mut system = turn_prompt_in(&self.home, instructions, self.origin, Some(thread.origin));
@@ -98,7 +109,7 @@ impl AskEngine {
         // #12453: the open turn is already in the thread file.
         let ask_turn = turn_for(self.home.id(), Some(thread), None, &text, self.origin);
         let pending_turn = ask_turn.clone();
-        let run = self.run_turns(&system, window, &text, project_root, limits, cancel);
+        let run = self.run_turns(&system, window, &text, project_root, limits, cancel, clock);
         let settled = match owner_turns::in_turn(ask_turn, run).await {
             Ok((answer, turn)) => {
                 // #12830: as in a plain ask.

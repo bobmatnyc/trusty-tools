@@ -69,7 +69,8 @@ def clean_name(raw: str) -> Optional[str]:
     return name if len(name) <= MAX_NAME else name[: MAX_NAME - 1].rstrip() + "…"
 
 
-def _name_of(line: str) -> Optional[str]:
+def name_of(line: str) -> Optional[str]:
+    """The name a ``thread-name:`` line carries (``""`` when empty); None when ``line`` is not a name line."""
     m = _LINE_RE.match(line)
     return None if m is None else (clean_name(m.group(1)) or "")
 
@@ -111,7 +112,7 @@ class NameFilter:
             self._owed, self._dropped = 0, False
 
     def _end_line(self, line: str, out: list[str]) -> None:
-        name = None if self._open else _name_of(line)
+        name = None if self._open else name_of(line)
         if name is None:
             self._show(line, out)
             self._owed += 1
@@ -135,7 +136,7 @@ class NameFilter:
     def finish(self) -> tuple[str, Optional[str]]:
         out: list[str] = []
         if self._held or not self._open:
-            name = None if self._open else _name_of(self._held)
+            name = None if self._open else name_of(self._held)
             if name is None:
                 self._show(self._held, out)
             else:

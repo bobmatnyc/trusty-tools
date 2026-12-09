@@ -36,7 +36,8 @@
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/design/fonts/ibm-plex-mono-400.woff2') format('woff2'); }
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 500; font-display: swap; src: url('/design/fonts/ibm-plex-mono-500.woff2') format('woff2'); }
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 600; font-display: swap; src: url('/design/fonts/ibm-plex-mono-600.woff2') format('woff2'); }
-html, body { height: 100%; }
+/* issue 12453: the page never scrolls; #events and #threads-list scroll inside themselves. */
+html, body { height: 100%; overflow: hidden; }
 /* issue 12453 reading layout: one background, no frames; --side is the page's side gutter. The column
    that the answers, the user pills and the composer share is the window less the two gutters (MB183c). */
 :root { --side: 32px; }
@@ -78,8 +79,17 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .muted { font-size: 13px; color: var(--trusty-text-muted); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--trusty-text-muted); margin-right: var(--trusty-space-1); }
 .dot.on { background: var(--trusty-success); }
-#events { flex: 1; overflow-y: auto; padding: var(--trusty-space-4) var(--side); -webkit-overflow-scrolling: touch; }
+#events { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--trusty-space-4) var(--side); -webkit-overflow-scrolling: touch; }
 .thread { min-width: 0; }
+/* issue 12453: a thin scroll bar, drawn whenever a pane overflows, as the native app shows it. Styling the WebKit bar
+   makes Chrome and Safari draw it always, not as a macOS overlay bar that hides at rest. Firefox takes the
+   standard properties; they sit behind @supports so Chrome, which would let them override these, never sees them. */
+#events::-webkit-scrollbar, #threads-list::-webkit-scrollbar { width: 8px; }
+#events::-webkit-scrollbar-track, #threads-list::-webkit-scrollbar-track { background: transparent; }
+#events::-webkit-scrollbar-thumb, #threads-list::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--trusty-text-muted) 60%, transparent); border-radius: 4px; }
+@supports (-moz-appearance: none) {
+  #events, #threads-list { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--trusty-text-muted) 60%, transparent) transparent; }
+}
 .ev { margin: 0 0 40px; display: flex; flex-direction: column; }
 .ev .meta { font-size: 12px; color: var(--trusty-text-muted); margin-bottom: 2px; }
 .bubble { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -258,7 +268,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .ts-bar #threads-assistant { width: auto; max-width: 12rem; padding: 4px 8px; }
 .ts-tabs { display: flex; gap: var(--trusty-space-2); padding: var(--trusty-space-2) var(--trusty-space-4) 0; }
 .ts-tabs button[aria-selected="true"] { border-color: var(--trusty-accent); color: var(--trusty-accent); }
-#threads-list { flex: 1; overflow-y: auto; padding: var(--trusty-space-2) var(--trusty-space-4); max-width: 820px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+#threads-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--trusty-space-2) var(--trusty-space-4); max-width: 820px; width: 100%; margin: 0 auto; box-sizing: border-box; }
 #threads-list h3 { font-family: var(--trusty-display); font-size: 13px; margin: var(--trusty-space-3) 0 var(--trusty-space-1); }
 #threads-list ul { list-style: none; margin: 0; padding-left: 0; }
 #threads-list ul ul { padding-left: var(--trusty-space-4); border-left: 1.5px solid var(--trusty-border); }
@@ -470,11 +480,36 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const at = raw.startsWith(PENDING_HEADER) ? 0 : nl < 0 ? -1 : nl + 1;
     return at < 0 ? [raw, ""] : [raw.slice(0, at), raw.slice(at)];
   }
+  // #12453: the same line rule as thread_names.py (_LINE_RE). The server strips the name line on every path;
+  // this drops one a reply still holds, so it never draws. Text with no name line comes back unchanged.
+  const NAME_LINE_RE = /^\s*(?:[-+]\s+|>\s*)*[*_`]{0,3}thread-name[*_`]{0,3}:[*_`]{0,3}\s*(.*?)\s*$/i;
+  function hideNames(s) {
+    const lines = s.split("\n"), kept = lines.filter((l) => !NAME_LINE_RE.test(l));
+    return kept.length === lines.length ? s : kept.join("\n").replace(/\s+$/, "");
+  }
+  // #12453: the same rule as pending_action.split_block_name: a name line outside the block's backtick fences
+  // (after the block, or after a header the model wrote) is dropped; fenced lines and the header stay as stored.
+  const FENCE_LINE_RE = /^`{3,}$/;
+  function hideBlockNames(block) {
+    const lines = block.split("\n"), kept = [];
+    let fence = null;
+    for (const l of lines) {
+      if (fence === null) {
+        if (kept.length && NAME_LINE_RE.test(l)) continue;
+        if (FENCE_LINE_RE.test(l)) fence = l;
+      } else if (l === fence) fence = null;
+      kept.push(l);
+    }
+    if (kept.length === lines.length) return block;
+    while (fence === null && kept.length && !kept[kept.length - 1].trim()) kept.pop();
+    return kept.join("\n");
+  }
   // #12453: every reply draw (history, the stream's end, a viz takeaway) comes through here; the block is text in a pre.
   function renderReply(bubble, text) {
     const raw = String(text);
-    bubble.rawText = raw;
-    const [head, block] = splitPending(raw);
+    const [rawHead, rawBlock] = splitPending(raw);
+    const head = hideNames(rawHead), block = hideBlockNames(rawBlock); // #12453: fenced block text stays as stored (#12453)
+    bubble.rawText = head === rawHead && block === rawBlock ? raw : block ? (head.trim() ? head.replace(/\s+$/, "") + "\n\n" + block : block) : head;
     const parts = replyParts(head), rq = reqOf.get(bubble), n = parts.length;
     // #12453: a stored request's form takes the place of the reply's closing ta-request fence.
     const formAt = rq && n >= 3 && parts[n - 2].lang === "ta-request" && !parts[n - 1].trim() ? n - 2 : -1;

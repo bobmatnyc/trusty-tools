@@ -26,7 +26,7 @@ before ``done`` when that save fails.
 its text ends with as ``request`` (``owner_requests.finished``). A failed
 live ask whose ``failed`` save also fails sends one ``failure`` event whose
 error carries both the ask error and the save error.
-Test: ``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_transcript.WorkRecordTests``,
+Test: ``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_name_hidden.MockTableTests``, ``test_transcript.WorkRecordTests``,
 ``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``.
 
 All custom prototype code will be ported to Tauri and Rust.
@@ -152,6 +152,8 @@ def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
     def show_head(text: str) -> None:
         nonlocal shown
         text, found = viz.extract(text)
+        if found is not None and isinstance(found.get("text"), str):  # #12453: a table takeaway drops the name line too
+            found = {**found, "text": thread_names.split_name(found["text"])[0]}
         shown = shown or found
         send(names.feed(text))
 
