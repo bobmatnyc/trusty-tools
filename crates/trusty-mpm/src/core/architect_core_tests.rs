@@ -101,10 +101,10 @@ fn both_surfaces_carry_the_simplicity_principle_10929() {
     }
 }
 
-/// Why: #13060 — the owner made "mechanical work runs through code" a core
-/// principle of the Architect and every agent, beside simplicity.
-/// What: `core.md` and `BASE-AGENT.md` each carry the approved rule once, and
-/// the Architect core names it as its 32nd member.
+/// Why: #13060 makes "Mechanical work runs through code" a core principle on
+/// both surfaces, beside simplicity.
+/// What: `core.md` and `BASE-AGENT.md` each carry the rule once, and the
+/// Architect core names it as its 32nd member.
 /// Test: this test.
 #[test]
 fn both_surfaces_carry_the_mechanical_work_principle_13060() {
