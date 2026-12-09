@@ -1,0 +1,2 @@
+Added
+- An index can now opt in to file extensions beyond the built-in source list with `extra_extensions` (for example `["sql"]`): set it on `POST /indexes` / `search.index.create`, in the index's `indexes.toml` entry, or in `trusty-search.yaml`. The walk, the watcher, `trusty-search add` and reindex all admit the listed extensions; the `extensions` narrowing list, name skips and size caps still apply. An index without the setting is unchanged ([#12936](https://github.com/bobmatnyc/trusty-tools/issues/12936))

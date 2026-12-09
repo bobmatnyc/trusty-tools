@@ -379,6 +379,7 @@ pub(crate) async fn patch_index_config_report(
             .unwrap_or_else(|| existing.include_paths.clone()),
         exclude_globs,
         extensions,
+        extra_extensions: existing.extra_extensions.clone(),
         domain_terms: existing.domain_terms.clone(),
         include_docs,
         respect_gitignore,
@@ -731,8 +732,9 @@ fn sanitize_dirs(v: Vec<String>) -> Vec<String> {
 /// Why: callers write `.rs` or `rs` interchangeably; the walker matches on the
 /// bare extension.
 /// What: trims, strips a leading `.`, drops empties.
-/// Test: covered by `patch_updates_only_supplied_fields`.
-fn sanitize_extensions(v: Vec<String>) -> Vec<String> {
+/// Test: covered by `patch_updates_only_supplied_fields` and, for the
+/// `extra_extensions` create field (#12936), `create_index_stores_extra_extensions`.
+pub(super) fn sanitize_extensions(v: Vec<String>) -> Vec<String> {
     v.into_iter()
         .map(|e| e.trim().trim_start_matches('.').to_string())
         .filter(|e| !e.is_empty())

@@ -769,6 +769,37 @@ async fn a_single_file_is_sent_as_file_put() {
     assert!(err.contains("unknown index"), "{err}");
 }
 
+/// #12936: a YAML `extra_extensions` list reaches `search.index.create`, and
+/// an index config without one sends no such field.
+#[tokio::test]
+#[serial_test::parallel]
+async fn create_params_carries_extra_extensions_from_yaml() {
+    let daemon = mock_daemon(|_, params| {
+        assert_eq!(params["extra_extensions"], json!(["sql"]), "{params}");
+        Ok(json!({ "id": "sql", "created": true }))
+    })
+    .await;
+    let idx = crate::core::repo_config::IndexConfig {
+        extra_extensions: vec!["sql".into()],
+        ..Default::default()
+    };
+    let filters = crate::commands::index::filters_from_index_config(&idx);
+    let got = register_on(
+        &daemon.client,
+        "sql",
+        std::path::Path::new("/repos/sql"),
+        &filters,
+    )
+    .await;
+    assert_eq!(
+        got.expect("success must not fail"),
+        RegisterOutcome::Registered { created: true }
+    );
+
+    let off = crate::commands::index::filters_from_index_config(&Default::default());
+    assert!(off.extra_extensions.is_empty());
+}
+
 /// #11655: configured size caps reach `search.index.create`; unset ones are
 /// omitted so the daemon defaults hold.
 #[tokio::test]

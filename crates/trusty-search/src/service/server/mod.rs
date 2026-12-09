@@ -254,6 +254,9 @@ mod tests_contrib_graph;
 mod tests_denylist;
 #[cfg(test)]
 mod tests_grep;
+// #12936: `extra_extensions` on create, and search/grep over an admitted file.
+#[cfg(test)]
+mod tests_extra_extensions_12936;
 // #7674: the grep `glob` parameter must select the same files for two
 // sibling directories, and a glob that selects none must say so.
 #[cfg(test)]

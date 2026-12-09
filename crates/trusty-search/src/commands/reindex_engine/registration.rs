@@ -48,6 +48,9 @@ pub struct RegisterFilters {
     pub include_paths: Vec<String>,
     pub exclude_globs: Vec<String>,
     pub extensions: Vec<String>,
+    /// #12936: extensions admitted beyond the walker's built-in list; sent
+    /// as `extra_extensions` only when non-empty.
+    pub extra_extensions: Vec<String>,
     pub domain_terms: Vec<String>,
     /// Issue #109, Phase 1: when `true`, the CLI tells the daemon to register
     /// this index as `lexical_only` — the reindex pipeline skips Stages 2/3
@@ -86,6 +89,7 @@ impl Default for RegisterFilters {
             include_paths: vec![],
             exclude_globs: vec![],
             extensions: vec![],
+            extra_extensions: vec![],
             domain_terms: vec![],
             lexical_only: false,
             skip_kg: false,
@@ -276,6 +280,9 @@ fn create_params(
     }
     if !filters.extensions.is_empty() {
         create_body["extensions"] = serde_json::json!(filters.extensions);
+    }
+    if !filters.extra_extensions.is_empty() {
+        create_body["extra_extensions"] = serde_json::json!(filters.extra_extensions);
     }
     if !filters.domain_terms.is_empty() {
         create_body["domain_terms"] = serde_json::json!(filters.domain_terms);
