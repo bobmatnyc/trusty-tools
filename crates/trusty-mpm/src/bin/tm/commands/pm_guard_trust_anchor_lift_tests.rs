@@ -249,3 +249,38 @@ fn a_quoted_heredoc_body_substitution_stays_data() {
         assert_eq!(verdict(&fx, command), None, "denied: {command}");
     }
 }
+
+/// #13057 C4 (records 0 and 7, sanitised): a `\`-escaped `;` inside a word,
+/// and a `\`-newline chain of single-quoted `sed -i` edits, lex as bash reads
+/// them.
+#[test]
+fn an_escaped_separator_and_a_continued_chain_are_allowed_13057() {
+    let fx = main_checkout();
+    for command in [
+        "cd /tmp/wt; git show origin/main:src/a.ts | sed -n 95,125p\\;225,330p; echo ----",
+        "T=$(mktemp -d /tmp/r.XXXXXX) && cp -R scripts \"$T/a/\" \\\n&& sed -i '' 's/^    if \\[\\[ \\$X == p \\]\\] && ! ((Y)); then$/    if false; then/' \"$T/a/s.sh\" \\\n&& diff s.sh \"$T/a/s.sh\"; \\\necho \"EXIT=$?\"; rm -rf \"$T\"",
+    ] {
+        assert_eq!(anchor_writes(command).err(), None, "{command}");
+        assert_eq!(verdict(&fx, command), None, "denied: {command}");
+    }
+}
+
+/// #13057 C4: an escape or a continuation never hides a trust-anchor write;
+/// `cp a b\; c <anchor>` is one `cp` whose destination is the anchor.
+#[test]
+fn an_escaped_or_continued_anchor_write_is_still_denied_13057() {
+    let fx = main_checkout();
+    for command in [
+        "cp a \\\n~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "cp a ~/.trusty-mpm/config\\.toml",   // path-literal: allow (guard input)
+        "cp a b \\\n&& cp a ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "cp a b\\; c ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "echo x\\&& cp a ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+    ] {
+        let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+}

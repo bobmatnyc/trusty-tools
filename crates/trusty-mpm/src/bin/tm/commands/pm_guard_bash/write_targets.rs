@@ -28,6 +28,9 @@
 //! so its prose apostrophe inside `$( … )` is still refused; and with a quoted
 //! body's terminator blanked, an unquoted body in the same command is cut into
 //! segments, which can only read more writes.
+//! #13057: the write readers keep a `\`-escaped `;`, `&` or `|` inside its
+//! word ([`segments_past_escapes`]) and join a segment's trailing
+//! `\`-newline before trimming it.
 //! Test: `write_targets_*` below; end to end in `pm_guard_write_boundary`'s
 //! `denies_a_tee_write_in_a_main_checkout` and its siblings.
 
@@ -161,10 +164,20 @@ fn targets_at<T>(
         }
     }
     let mut out = Vec::new();
-    for raw in split_shell_segments_raw(&outer) {
+    // #13057: the write readers keep a `\`-escaped `;`, `&` or `|` in its word.
+    let segments = if writes {
+        segments_past_escapes(&outer)
+    } else {
+        split_shell_segments_raw(&outer)
+    };
+    for raw in segments {
         // #12419: bash removes a `\`-newline before it splits words.
-        let joined = writes.then(|| continuation::joined(raw.trim())).flatten();
-        let segment = joined.as_deref().unwrap_or(raw.trim());
+        // #13057: join before trimming, so a segment that ends in `\`-newline
+        // (`cp a b \`, newline, `&& …`) loses the pair rather than keeping a
+        // lone `\` no tokenizer reads.
+        let joined = writes.then(|| continuation::joined(raw)).flatten();
+        let joined = joined.as_deref().map(str::trim);
+        let segment = joined.unwrap_or(raw.trim());
         out.extend(per_segment(segment)?);
         match shell_lex::wrapped_command(segment) {
             shell_lex::WrappedCommand::Inner(inner) => {
@@ -183,6 +196,46 @@ fn targets_at<T>(
         out.extend(targets_at(&body, depth + 1, per_segment, writes, judged)?);
     }
     Ok(out)
+}
+
+/// `command`'s segments, each one cut at a `\`-escaped `;`, `&` or `|` joined
+/// to the segment after it (#13057).
+///
+/// Why: bash reads `sed -n 1p\;5p` as one `sed` word `1p;5p`. The segment
+/// splitter cut it at the `;`, and the `sed -n 1p\` it left would not lex, so
+/// the write readers refused the command as an unlexable verb.
+/// What: when the quotes balance, a segment that ends in an odd run of `\`
+/// and was cut at a one-byte `;`, `&` or `|` runs on through the next
+/// segment. A two-byte cut (`\&&`, `\||`) is left alone: bash ends the word
+/// at the escaped byte and reads the second as an operator. Only the write
+/// readers join; every other rule keeps the splitter's reading.
+/// Test: `an_escaped_separator_is_one_word_13057`,
+/// `an_escaped_separator_and_a_continued_chain_are_allowed_13057`.
+fn segments_past_escapes(command: &str) -> Vec<&str> {
+    let raw = split_shell_segments_raw(command);
+    if !command.contains('\\') || !shell_lex::QuoteScan::new(command).balanced {
+        return raw;
+    }
+    let bytes = command.as_bytes();
+    let base = command.as_ptr() as usize;
+    let span = |s: &str| {
+        let at = s.as_ptr() as usize - base;
+        (at, at + s.len())
+    };
+    let mut out: Vec<&str> = Vec::with_capacity(raw.len());
+    let mut open: Option<usize> = None;
+    for (n, seg) in raw.iter().enumerate() {
+        let (start, end) = span(seg);
+        let from = open.take().unwrap_or(start);
+        let escaped = seg.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1;
+        let one_byte_cut = raw.get(n + 1).is_some_and(|next| span(next).0 == end + 1);
+        if escaped && one_byte_cut && bytes.get(end).is_some_and(|b| b";&|".contains(b)) {
+            open = Some(from);
+            continue;
+        }
+        out.push(&command[from..end]);
+    }
+    out
 }
 
 /// `command` with each quoted-delimiter here-document data body blanked.
@@ -1004,5 +1057,25 @@ mod tests {
         assert!(found.contains(&"src/lib.rs".to_string()), "{found:?}");
         println!("n={n} nest judged {judged} texts");
         assert!(judged <= 8 * n, "n={n} nest judged {judged} texts");
+    }
+
+    /// #13057: a `\`-escaped one-byte `;`, `&` or `|` stays in its word; an
+    /// even `\` run, a two-byte operator and a quoted `\` still cut.
+    #[test]
+    fn an_escaped_separator_is_one_word_13057() {
+        for whole in [
+            "sed -n 95,125p\\;225,330p f.ts",
+            "echo a \\& b \\| c",
+            "find . -exec cp a b \\;",
+        ] {
+            assert_eq!(segments_past_escapes(whole), [whole], "{whole:?}");
+        }
+        for (command, cut) in [
+            ("echo a\\\\; b", vec!["echo a\\\\", " b"]),
+            ("echo 'a\\'; b", vec!["echo 'a\\'", " b"]),
+            ("echo x\\&& cp a b", vec!["echo x\\", " cp a b"]),
+        ] {
+            assert_eq!(segments_past_escapes(command), cut, "{command:?}");
+        }
     }
 }
