@@ -33,7 +33,7 @@ fn stamp(root: &Path) -> PathBuf {
 }
 
 /// Every `calls-octo.log.<date>` file under `root`'s shim root, sorted.
-fn call_logs(root: &Path) -> Vec<PathBuf> {
+pub(super) fn call_logs(root: &Path) -> Vec<PathBuf> {
     let mut logs: Vec<PathBuf> = std::fs::read_dir(root.join("gh-shim"))
         .expect("shim root")
         .map(|e| e.expect("entry").path())
@@ -51,7 +51,7 @@ fn call_logs(root: &Path) -> Vec<PathBuf> {
 /// whose `auth token` prints [`SENTINEL`], whose `api rate_limit` runs
 /// `lookup` and whose every other call appends `ran <args>` to `<root>/ran`
 /// and runs `call`.
-fn session(root: &Path, config: &str, lookup: &str, call: &str) -> PathBuf {
+pub(super) fn session(root: &Path, config: &str, lookup: &str, call: &str) -> PathBuf {
     let real = root.join(format!("bin-{config}")).join("gh");
     let ran = root.join("ran");
     let body = format!(
@@ -267,6 +267,8 @@ fn a_corrupt_stamp_fails_closed_for_600_seconds_from_its_mtime() {
         ("garbage", "not-an-epoch", 0o600),
         ("empty", "", 0o600),
         ("past the 600 s bound", far.as_str(), 0o600),
+        // #13083 critic: 20 digits overflow `-gt`/`-lt`; it must not allow GraphQL.
+        ("overflow", "99999999999999999999", 0o600),
         ("unreadable", "1", 0o000),
     ] {
         let tmp = tempfile::tempdir().expect("tempdir");

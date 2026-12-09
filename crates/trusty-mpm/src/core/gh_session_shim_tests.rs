@@ -1445,3 +1445,8 @@ fn reap_falls_back_to_the_forked_pid_when_child_is_unset() {
 #[cfg(unix)]
 #[path = "gh_shim_cooldown_tests.rs"]
 mod gh_shim_cooldown_tests;
+
+// #13083: the unbuffered (tty, `--watch`, failed `mktemp`) gh child's signals.
+#[cfg(unix)]
+#[path = "gh_shim_direct_tests.rs"]
+mod gh_shim_direct_tests;
