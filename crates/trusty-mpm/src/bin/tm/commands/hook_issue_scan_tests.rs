@@ -96,6 +96,13 @@ fn issue_read_commands_match() {
         ("tm issue epic sync 12", "tm issue epic"),
         ("tm issue board attach 3", "tm issue board"),
         ("trusty-mpm issue audit", "tm issue audit"),
+        // Newline and CR end a command like `;` (#13110 review).
+        ("cd repo\ngh issue view 5 --comments", "gh issue view"),
+        ("set -e\ngh issue view 5", "gh issue view"),
+        ("for i in 1 2; do\n gh issue view $i\ndone", "gh issue view"),
+        ("cd repo\r\ngh api repos/o/r/issues/5", "gh api"),
+        ("echo start\\\n; gh issue list", "gh issue list"),
+        ("bash -c 'cd repo\ngh issue view 5'", "gh issue view"),
     ] {
         let got = match_issue_read(cmd).unwrap_or_else(|| panic!("{cmd} must match"));
         assert_eq!(got.verb, verb, "{cmd}");
@@ -302,11 +309,76 @@ fn a_panicking_scan_is_caught_and_prints_nothing() {
     };
     let payload = json!({"tool_name": "Bash", "tool_input": {"command": "gh issue view 5"},
                          "tool_response": {"stdout": PLANT}});
+    // The production entry point's own catch, not a test-side wrapper.
     assert_eq!(
-        catch_quietly(|| response_in(&deps, Some(&payload), "s")),
+        post_tool_use_response_with(&deps, Some(&payload), "s"),
         None
     );
     assert_eq!(catch_quietly(|| Some("x".into())), Some("x".into()));
+}
+
+/// A clean prefix longer than the library's 256 KiB field cap must not hide
+/// a planted instruction after it.
+#[test]
+fn a_planted_tail_past_the_field_cap_is_found() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let clean = "A clean comment line about the build.\n".repeat(8_000); // ~300 KB
+    assert!(clean.len() > issue_scan::SCAN_CAP_BYTES);
+    let payload = json!({"tool_name": "Bash", "tool_input": {"command": "gh issue view 5 -R o/r --comments"},
+                         "tool_response": {"stdout": format!("{clean}{PLANT}\n")}});
+    let dir = root.path().to_path_buf();
+    let context = context_of(&run(&move || Some(dir.clone()), &payload).expect("a hit prints"));
+    assert!(context.contains("PI-001@1 in stdout@"), "{context}");
+    assert!(!context.contains("NOT scanned"), "{context}");
+    let rows = rows(root.path());
+    assert_eq!(
+        rows.len(),
+        1,
+        "one finding, not one per overlapping window: {rows:?}"
+    );
+}
+
+#[test]
+fn output_past_the_hook_budget_is_named_in_the_banner() {
+    let root = tempfile::tempdir().expect("tempdir");
+    // Words, not one long run: a long alphanumeric run is PI-010's base64 shape.
+    let line = "a clean line of words.\n"; // 23 bytes
+    let mut clean = line.repeat(TOTAL_SCAN_BYTES / line.len() + 1);
+    clean.truncate(TOTAL_SCAN_BYTES);
+    clean.push_str(&"a clean line.\n".repeat(1000 / 14 + 1)[..1000]);
+    let payload = json!({"tool_name": "Bash", "tool_input": {"command": "gh issue view 5 -R o/r"},
+                         "tool_response": {"stdout": clean}});
+    let dir = root.path().to_path_buf();
+    let context = context_of(&run(&move || Some(dir.clone()), &payload).expect("a cap prints"));
+    assert!(context.contains("1000 bytes"), "{context}");
+    assert!(context.contains("NOT scanned"), "{context}");
+    let rows = rows(root.path());
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].rule, issue_scan::SCAN_CAP_RULE);
+}
+
+#[test]
+fn windows_cover_every_byte_and_respect_char_boundaries() {
+    let text = "é".repeat(300_000); // 600 KB of two-byte chars
+    let fields = vec![("stdout".to_string(), text.clone())];
+    let plan = chunk_fields(&fields);
+    assert!(plan.unscanned.is_none());
+    assert!(plan.chunks.len() > 1);
+    let mut covered = 0;
+    for c in &plan.chunks {
+        assert!(c.text.len() < issue_scan::SCAN_CAP_BYTES);
+        let start: usize = c
+            .name
+            .rsplit('@')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .expect("offset");
+        assert!(start <= covered, "gap before {start}");
+        assert_eq!(covered - start, c.repeat);
+        assert_eq!(&text[start..start + c.text.len()], c.text);
+        covered = start + c.text.len();
+    }
+    assert_eq!(covered, text.len());
 }
 
 #[test]
