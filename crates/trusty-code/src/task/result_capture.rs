@@ -83,7 +83,7 @@ pub(super) fn build_task_result(
 /// error can quote an access key id (`Credential=AKIA…`) or an ARN account id.
 /// What: masks ARN account ids, then every secret-shaped word.
 /// Test: `tests::a_reported_error_masks_key_ids_and_account_ids`.
-fn redact_error(error: &str) -> String {
+pub(crate) fn redact_error(error: &str) -> String {
     let masked = trusty_common::inference::bedrock::arn::mask_account_ids(error);
     trusty_common::catchup::secret_scrub::scrub_secret_like(&masked).into_owned()
 }

@@ -1338,7 +1338,11 @@ async fn pair_reset_clears_pairing() {
 }
 
 #[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn doctor_endpoint_returns_report() {
+    let _env = crate::daemon::doctor::hang_tests::HermeticDoctorEnv::enter();
     // `GET /api/v1/doctor` returns a twenty-two-check report (#1840 added the
     // worktrees check; DOC-28 R4(a) added the output_style check; A2
     // (tm-skills-portfolio epic) added the skill_source check;
@@ -1383,6 +1387,8 @@ async fn doctor_endpoint_returns_report() {
         "skill_unmanaged",
         // #6586: a bundled skill an older binary left at a project's own tier.
         "skill_project_tier",
+        // #10184: git skill sources and their freshness.
+        "skill_sources",
         "legacy_sources",
         "legacy_overrides",
         // #8453: the resolved session profile, or why it fell back to PM.
@@ -1483,6 +1489,8 @@ async fn doctor_endpoint_returns_report() {
         "tmux_priority",
         // #8926: trusty-* TCP listeners against the ADR-0032 allowlist.
         "tcp_listeners",
+        // #12849: the trusty-console launchd job.
+        "console_launchd",
         // #6529: pseudo-terminal headroom — a session leak exhausts it and the
         // next spawn fails with a bare ENXIO.
         "pty_headroom",

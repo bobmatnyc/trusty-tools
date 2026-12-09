@@ -15,7 +15,11 @@ use super::{
     AskDaemonError, BUSY_LINE, Bound, EngineFactory, READY_LINE, ServeOptions, data_dir,
     instance_socket_in, resolve_home,
 };
-use crate::ask::AskEngine;
+use crate::ask::{AskEngine, SharedMcp};
+
+// #12655: MCP startup runs before `ready`, so it must fit the client's wait.
+const _: () =
+    assert!(trusty_code::mcp::spawn::HANDSHAKE_TIMEOUT.as_secs() < super::START_BUDGET.as_secs());
 
 /// Run the ask daemon for `raw_id` until it is idle or signalled.
 ///
@@ -24,15 +28,18 @@ use crate::ask::AskEngine;
 /// an error before the bind, so the exit is non-zero and the reason is on
 /// stderr, the instance log when spawned); install SIGTERM/SIGINT
 /// handlers; bind the instance socket ([`super::bind`]). `busy` on stdout
-/// means another daemon serves it, and this one exits 0. Otherwise print
-/// `ready`, point stdout at `/dev/null`, and serve. The spawner holds the
+/// means another daemon serves it, and this one exits 0. Otherwise start the
+/// MCP servers every ask shares (#12655; each is bounded by the 10 s
+/// handshake, inside the client's 15 s start budget), print `ready`, point
+/// stdout at `/dev/null`, and serve. The spawner holds the
 /// daemon's stdin; its EOF is the release the idle exit waits for, so a
 /// daemon run by hand from a terminal stays until that terminal closes stdin
 /// or sends a signal. Lifecycle lines go to stderr, the instance log when
 /// spawned. A bind failure is an error before `ready`, which the client
 /// reports with the log path.
 /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle`,
-/// `a_second_ask_reuses_the_running_daemon`, `stopped_stays_stopped` (`tests/ask_daemon.rs`).
+/// `a_second_ask_reuses_the_running_daemon`, `stopped_stays_stopped` (`tests/ask_daemon.rs`);
+/// the shared MCP set is `engines_sharing_the_set_spawn_each_server_once`.
 pub async fn run_daemon(raw_id: &str) -> Result<(), AskDaemonError> {
     init_tracing();
     let home = resolve_home(None, raw_id)?;
@@ -63,21 +70,37 @@ pub async fn run_daemon(raw_id: &str) -> Result<(), AskDaemonError> {
         }
         Bound::Serving(daemon) => daemon,
     };
+    // #12655: one MCP set per daemon, started before `ready` so the cold
+    // start is paid once and never by an ask; every engine shares it.
+    let mcp = SharedMcp::default();
+    let factory: EngineFactory = {
+        let home = home.clone();
+        let mcp = mcp.clone();
+        Arc::new(move || {
+            AskEngine::production(home.clone()).map(|e| e.with_shared_mcp(mcp.clone()))
+        })
+    };
+    match factory() {
+        Ok(engine) => engine.start_mcp().await,
+        Err(e) => {
+            tracing::warn!(error = %e, "ask daemon: no engine; MCP servers start with the first ask")
+        }
+    }
+    // #12655: the live check reads t(ready) from the instance log.
+    let ready_ms = epoch_ms();
     announce(READY_LINE)?;
     silence_stdout();
     let pid = std::process::id();
+    log_line(&ready_log_line(&id, pid, ready_ms));
     log_line(&format!(
         "ask daemon `{id}`: serving {} as pid {pid}",
         socket.display()
     ));
 
-    let factory: EngineFactory = {
-        let home = home.clone();
-        Arc::new(move || AskEngine::production(home.clone()))
-    };
     let options = ServeOptions {
         health_socket,
         own_uid: trusty_common::uds::self_uid(),
+        mcp,
     };
     let shutdown = async move {
         tokio::select! {
@@ -92,6 +115,26 @@ pub async fn run_daemon(raw_id: &str) -> Result<(), AskDaemonError> {
         "ask daemon `{id}`: pid {pid} exited ({summary:?})"
     ));
     Ok(())
+}
+
+/// Milliseconds since the Unix epoch; 0 on a clock before it.
+fn epoch_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis())
+}
+
+/// The instance-log line stamped when the daemon printed `ready`.
+///
+/// Why: #12655 — the `ta ask` client reads the stdout `ready` line, so a live
+/// check cannot see when it came; this separate stderr line carries the time
+/// and leaves the stdout contract unchanged.
+/// What: ``ask daemon `<id>`: ready at <epoch ms> ms, pid <pid>``. It holds
+/// none of `: serving `, ` as pid `, `: pid ` or ` exited (`, the substrings
+/// the launchers and `tests/ask_daemon.rs` parse.
+/// Test: `tests::the_ready_log_line_carries_epoch_ms_and_pid`.
+pub(super) fn ready_log_line(id: &str, pid: u32, ready_ms: u128) -> String {
+    format!("ask daemon `{id}`: ready at {ready_ms} ms, pid {pid}")
 }
 
 /// Append one lifecycle line to stderr in a single write, so lines from
@@ -143,11 +186,44 @@ fn stdin_closed() -> impl std::future::Future<Output = ()> {
 /// Log to stderr at `info`, or at `RUST_LOG`, without colour codes: stderr
 /// is the instance log file when the daemon was spawned.
 fn init_tracing() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
     let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
+        // #12654: AWS targets held at warn, see `log_filter`.
+        .with_env_filter(log_filter(std::env::var("RUST_LOG").ok().as_deref()))
         .with_writer(std::io::stderr)
         .with_ansi(false)
         .try_init();
+}
+
+/// Target prefix held at `warn` unless `RUST_LOG` names exactly it. A
+/// directive target matches by string prefix, so `aws` covers `aws_config`,
+/// `aws_credential_types`, `aws_sdk_*`, `aws_smithy_*` and `aws_sigv4`.
+const AWS_LOG_GUARD: &str = "aws";
+
+/// The ask daemon's log filter: `RUST_LOG` over `info`, AWS held at `warn`.
+///
+/// Why: #12654 — `aws_config::profile::credentials` logs the access key ID
+/// at INFO when the Bedrock adapter builds its credential chain, and the
+/// `info` default wrote it to the instance log. Same class as #8948.
+/// What: `rust_log` when it parses, else `info`; then `aws=warn` unless a
+/// static directive's target is exactly `aws`. The most specific target
+/// wins, so an operator's `aws_config=info` opens only that target.
+/// Test: `aws_credential_info_stays_out_of_the_ask_daemon_log`,
+/// `an_explicit_aws_directive_is_honoured_and_a_bad_rust_log_keeps_the_guard`.
+pub(super) fn log_filter(rust_log: Option<&str>) -> tracing_subscriber::EnvFilter {
+    use tracing_subscriber::EnvFilter;
+    let base = rust_log
+        .filter(|s| EnvFilter::try_new(s).is_ok())
+        .unwrap_or("info");
+    // #12654: a span-scoped `aws[..]` directive does not replace the guard.
+    let named = base
+        .split(',')
+        .filter(|d| !d.contains('['))
+        .filter_map(|d| d.split('=').next())
+        .any(|target| target == AWS_LOG_GUARD);
+    if named {
+        return EnvFilter::new(base);
+    }
+    // `base` was validated above and the guard is a literal, so
+    // `EnvFilter::new` drops no directive.
+    EnvFilter::new(format!("{base},{AWS_LOG_GUARD}=warn"))
 }

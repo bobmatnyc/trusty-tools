@@ -61,19 +61,13 @@ use crate::session::{SessionRegistry, SessionStatus, TaskResult, TaskResultStatu
 use crate::skills::{FsSkillResolver, format_skill_catalog, locate_skills_dir};
 use crate::task::result_capture;
 use crate::tools::{
-    AgentOutput, AgentRunner, BashTool, ClearGoalTool, DelegateToAgentTool, EditTool,
-    FinishTaskTool, GlobTool, GrepTool, ListDirTool, ReadFileTool, RecallSessionTool, RunContext,
-    SetGoalTool, SkillResolver, TodoWriteTool, ToolRegistry, TrustySearchTool, UseSkillTool,
-    WriteFileTool, WriteFilesTool,
+    AgentRunner, BashTool, ClearGoalTool, DelegateToAgentTool, EditTool, FinishTaskTool, GlobTool,
+    GrepTool, ListDirTool, ReadFileTool, RecallSessionTool, RunContext, SetGoalTool, SkillResolver,
+    TodoWriteTool, ToolRegistry, TrustySearchTool, UseSkillTool, WriteFileTool, WriteFilesTool,
 };
 
 use super::sink::SessionToolEventSink;
 use super::todo_store::SessionTodoStore;
-
-/// Default bash timeout for the engineer's tools, in seconds (mirrors
-/// `run_task::ENGINEER_BASH_TIMEOUT_SECS` — not exported, so duplicated as a
-/// small constant rather than restructuring that module's visibility).
-const ENGINEER_BASH_TIMEOUT_SECS: u64 = 120;
 
 /// Hardcoded delegated engineer agent name, matching the `run_task`/fixture
 /// convention used across this crate (`<agents_dir>/python-engineer.md`).
@@ -105,6 +99,9 @@ pub struct TaskRunParams {
     pub binding: ProjectBinding,
     pub agents_dir: PathBuf,
     pub model_override: Option<String>,
+    /// (#12518) Backend for the delegated agents, from `task.run`'s
+    /// `provider_override` (see `run_task::pinning::pin_delegates`).
+    pub engineer_provider: Option<crate::provider::RouteProvider>,
     /// (#8030) Per-run override for the TOP-LEVEL agent's own model, carried
     /// from `task.run`'s `pm_model` field (which the CLI's `--pm-model` flag
     /// and `TCODE_PM_MODEL` feed). `None` leaves
@@ -390,7 +387,12 @@ async fn run_and_record(
         delegator: (!params.no_delegate).then(|| pm_config.agent.name.clone()),
     };
 
-    let project_context = load_project_context(&work_root);
+    // #12707: instruction-file warnings go to the session event log.
+    let loaded = load_project_context(&work_root);
+    for warning in &loaded.warnings {
+        let _ = registry.record_log(&session_id, "warn", warning);
+    }
+    let project_context = loaded.render();
     // #8030: the top-level agent's model, with `task.run`'s `pm_model`
     // (`--pm-model`/`TCODE_PM_MODEL`) ahead of its front matter.
     let pm_model = resolve_model_with_override(&pm_config, params.pm_model.as_deref());
@@ -554,7 +556,8 @@ async fn run_and_record(
 
     let mut pm_loop_config = AgentLoopConfig {
         model: pm_model.clone(),
-        max_tokens: resolve_max_tokens(&pm_config),
+        // #12738: per-route default; Bedrock turns get an agent-turn limit.
+        max_tokens: resolve_max_tokens(&pm_config, &pm_model),
         mode: params.mode,
         timeout_secs: deadline_secs,
         // #2308: model-aware compaction threshold — see
@@ -804,7 +807,13 @@ fn build_engineer_runner(
     if let Some(catalog) = skills_catalog {
         runner = runner.with_skills_catalog(catalog);
     }
-    apply_engineer_model_override(Arc::new(runner), params)
+    // #12518: the model pin, or the provider alone routing each delegate.
+    crate::run_task::pin_delegates(
+        Arc::new(runner),
+        &params.agents_dir,
+        params.model_override.as_deref(),
+        params.engineer_provider,
+    )
 }
 
 /// The prompt-context strings (plus the skill resolver the `use_skill` tool
@@ -923,6 +932,10 @@ fn project_tool_factory(
         mode: params.mode,
         skill_resolver,
         mcp: tokio::sync::OnceCell::new(),
+        // #12707: a long run deadline lifts the delegate's bash default.
+        bash_timeout: crate::run_task::delegate_bash_timeout(resolve_deadline_secs(
+            params.deadline_secs,
+        )),
     }
 }
 
@@ -949,6 +962,9 @@ struct ProjectToolFactory {
     /// run and shared by every delegation's registry. Mirrors
     /// `run_task::ProjectToolFactory`'s field, which is private to that module.
     mcp: tokio::sync::OnceCell<crate::mcp::McpToolSet>,
+    /// #12707: `bash`'s default timeout, from
+    /// `run_task::delegate_bash_timeout` over the run deadline.
+    bash_timeout: Duration,
 }
 
 #[async_trait]
@@ -995,7 +1011,7 @@ impl RegistryFactory for ProjectToolFactory {
         }
         reg.register(Arc::new(BashTool::new(
             Some(self.project.clone()),
-            Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS),
+            self.bash_timeout,
         )));
         reg.register(Arc::new(FinishTaskTool::new()));
         // #2152: mirrors the PM's own conditional `use_skill` registration —
@@ -1006,51 +1022,6 @@ impl RegistryFactory for ProjectToolFactory {
             reg.register(Arc::new(UseSkillTool::new(Arc::clone(resolver))));
         }
         Arc::new(reg)
-    }
-}
-
-/// Apply the per-run engineer-model override, if any (mirrors
-/// `run_task::apply_engineer_model_override` / `ModelPinningRunner`, both
-/// private to that module).
-fn apply_engineer_model_override(
-    runner: Arc<dyn AgentRunner>,
-    params: &TaskRunParams,
-) -> Arc<dyn AgentRunner> {
-    match &params.model_override {
-        Some(model) => Arc::new(ModelPinningRunner {
-            inner: runner,
-            model: model.clone(),
-        }),
-        None => runner,
-    }
-}
-
-/// An `AgentRunner` decorator pinning a fixed model for every delegation
-/// (mirrors `run_task::ModelPinningRunner`).
-struct ModelPinningRunner {
-    inner: Arc<dyn AgentRunner>,
-    model: String,
-}
-
-#[async_trait]
-impl AgentRunner for ModelPinningRunner {
-    async fn run(&self, agent_name: &str, task: &str) -> anyhow::Result<AgentOutput> {
-        let ctx = RunContext {
-            model: Some(self.model.clone()),
-            ..Default::default()
-        };
-        self.inner.run_with_context(agent_name, task, &ctx).await
-    }
-
-    async fn run_with_context(
-        &self,
-        agent_name: &str,
-        task: &str,
-        ctx: &RunContext,
-    ) -> anyhow::Result<AgentOutput> {
-        let mut ctx = ctx.clone();
-        ctx.model = Some(self.model.clone());
-        self.inner.run_with_context(agent_name, task, &ctx).await
     }
 }
 

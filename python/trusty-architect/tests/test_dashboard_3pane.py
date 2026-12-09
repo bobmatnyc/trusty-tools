@@ -14,7 +14,7 @@ class TestThreePane(unittest.TestCase):
 
     def test_every_section_belongs_to_a_nav_category(self):
         cats = re.findall(r'<details class="sec" id="(sec-[a-z]+)"[^>]*data-cat="([a-z]+)"', SRC)
-        self.assertEqual({c for _, c in cats}, {"decisions", "questions", "asks", "tasks", "goals", "sessions", "accounts", "visualize", "secrets", "projects", "cliprofiles"})   # secrets: the owner 2026-10-24; projects: the owner 2026-10-27; cliprofiles: the owner 2026-10-28
+        self.assertEqual({c for _, c in cats}, {"decisions", "questions", "asks", "tasks", "goals", "sessions", "accounts", "visualize", "secrets", "projects", "cliprofiles", "worktrees"})   # secrets: the owner 2026-10-24; projects: the owner 2026-10-27; cliprofiles: the owner 2026-10-28
         nav = re.search(r"const NAV = \[(.*?)\n  \];", SRC, re.S).group(1)
         for key in ("decisions", "questions", "asks", "tasks", "goals", "sessions"):
             self.assertIn('key: "%s"' % key, nav)

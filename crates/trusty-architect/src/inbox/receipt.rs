@@ -40,7 +40,8 @@ fn class(e: &io::Error) -> &'static str {
 }
 
 /// Python's `f"{type(e).__name__}: {e}"` for an OS error, with the file name the call carried.
-fn py_os_error(e: &io::Error, filename: Option<&Path>) -> String {
+// #12300: shared with the MCP bridge's `_append`.
+pub(crate) fn py_os_error(e: &io::Error, filename: Option<&Path>) -> String {
     let Some(errno) = e.raw_os_error() else {
         return format!("OSError: {e}");
     };
@@ -55,7 +56,7 @@ fn py_os_error(e: &io::Error, filename: Option<&Path>) -> String {
 }
 
 /// `os.makedirs(name, exist_ok=True)`: the error and the path whose `mkdir` failed.
-fn makedirs(name: &Path) -> Result<(), (io::Error, PathBuf)> {
+pub(crate) fn makedirs(name: &Path) -> Result<(), (io::Error, PathBuf)> {
     if let Some(head) = name.parent().filter(|h| !h.as_os_str().is_empty())
         && name.file_name().is_some()
         && !head.exists()

@@ -125,6 +125,12 @@ pub(super) const ARCHITECT_ROWS: &[(&str, &str, &str)] = &[
         ARCHITECT_SET,
         "com.trusty.trusty-architect-level-lint",
     ),
+    // #12300 W4c: the MCP bridge (architect-mcp.py port).
+    (
+        "trusty-architect-mcp",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-mcp",
+    ),
     // #12287 W2g: the project_lifecycle port.
     (
         "trusty-architect-project-lifecycle",

@@ -1,8 +1,8 @@
 //! `trusty-architect-tasks`: the script entry points of #12292 (W3d1).
 //!
-//! The progress stdout was printed by Python 3 running `task_progress.run`
-//! on `tests/fixtures/tasks_track/w3d1b_progress.json` with
-//! `--since 2026-11-20T11:00:00` and no prior state. The other tests hold
+//! The progress stdout is the `missing-state` case of
+//! `tests/fixtures/tasks_track/progress_run.json`, printed by the frozen
+//! `task_progress.py` `main` (#12294; `--no-sync`: no sync is started). The other tests hold
 //! the guard of #12292 item 3: no verb writes outside the trial store.
 //! `sqlite3` comes from the host; `gh` is a stub on `PATH`.
 
@@ -11,9 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::Value;
-
-const PROGRESS_STDOUT: &str =
-    "aq-T0b: 10 -> 22 (3 events)\naq-T1c: - -> 42 (2 events)\naq-T3e: 95 -> 95 (2 events)\n";
 
 fn fixture(name: &str) -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -31,16 +28,15 @@ fn w(path: &Path, text: &str) {
 fn world(root: &Path) -> PathBuf {
     let co = root.join("checkout");
     w(&co.join("ARCHITECT.md"), "# test checkout\n");
-    let f = fixture("w3d1b_progress.json");
-    for (rel, text) in f["files"].as_object().expect("files") {
-        let text = text.as_str().expect("text");
-        match rel.as_str() {
-            "il/.trusty-mpm/datg/state.json" | "il/.trusty-mpm/datg/log.jsonl" => {
-                w(&co.join("local").join(rel), text);
-            }
-            r if r.starts_with("inbox/") => w(&co.join(r), text),
-            _ => {}
-        }
+    // #12294: the points-rule world (ledger, dashboard root, events).
+    let f = fixture("progress_run.json");
+    w(
+        &co.join("local/il/.trusty-mpm/datg/state.json"),
+        f["ledger"].as_str().expect("ledger"),
+    );
+    let dash = co.join("local/owner-queue");
+    for (rel, text) in f["dash"].as_object().expect("dash") {
+        w(&dash.join(rel), text.as_str().expect("text"));
     }
     let db = co.join("local/cache/tasks.db");
     std::fs::create_dir_all(co.join("local/cache")).expect("mkdir");
@@ -129,7 +125,7 @@ fn cli_writes_only_under_the_shadow_dir() {
     tree(&root, &shadow, &mut before);
     let transcript = root.join("home/.claude/projects/p1/s1.jsonl");
     let runs: [&[&str]; 6] = [
-        &["task-progress", "--since", "2026-11-20T11:00:00"],
+        &["task-progress", "--no-sync"],
         &["task-tokens", "scan"],
         &["task-tokens", "report", "--days", "30"],
         &["track-gh"],
@@ -172,13 +168,19 @@ fn cli_task_progress_prints_the_script_lines() {
     let tmp = tempfile::tempdir().expect("tmp");
     let root = std::fs::canonicalize(tmp.path()).expect("realpath");
     let co = world(&root);
-    let out = tasks(
-        &root,
-        &co,
-        &["task-progress", "--since", "2026-11-20T11:00:00"],
-    );
+    let out = tasks(&root, &co, &["task-progress", "--no-sync"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), PROGRESS_STDOUT);
+    let f = fixture("progress_run.json");
+    let case = f["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .find(|c| c["name"] == "missing-state")
+        .expect("missing-state");
+    assert_eq!(
+        text(&out.stdout),
+        case["runs"][0]["stdout"].as_str().expect("stdout")
+    );
     let st = tasks(&root, &co, &["track-gh", "--dry-run"]);
     assert_eq!(text(&st.stdout), "track_gh: repos=1 new_rows=0 errors=1\n");
     assert!(
@@ -189,7 +191,29 @@ fn cli_task_progress_prints_the_script_lines() {
     let ing = tasks(&root, &co, &["task-ingest", "--stats"]);
     assert_eq!(
         text(&ing.stdout),
-        "{\"msgs\": 0, \"files\": 0, \"tokens\": 0, \"unverified\": {\"msgs\": 0, \"tokens\": 0}, \"missing\": {\"msgs\": 0, \"tokens\": 0}, \"mismatch\": {\"msgs\": 0, \"tokens\": 0}}\n"
+        "{\"msgs\": 0, \"files\": 0, \"tokens\": 0, \"pm_events\": {}, \"unverified\": {\"msgs\": 0, \"tokens\": 0}, \"missing\": {\"msgs\": 0, \"tokens\": 0}, \"mismatch\": {\"msgs\": 0, \"tokens\": 0}}\n"
+    );
+}
+
+/// `task_ingest.py --stats` at freeze `2b2096bf06`, `PM_EVENTS` unset,
+/// printed these lines on the same rows (#12294).
+#[test]
+fn cli_ingest_stats_count_pm_events_as_python() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    let first = tasks(&root, &co, &["task-ingest", "--stats"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let db = co.join("local/cache/shadow/tasks.db");
+    rows(
+        &db,
+        "INSERT INTO pm_events VALUES('m2','aq-T1c',NULL,40,'stale',1.0),('m1','aq-T1c','T5a',40,'applied',1.0),('m3','aq-T2d','T5b',50,'applied',2.0);",
+    );
+    let st = tasks(&root, &co, &["task-ingest", "--stats"]);
+    assert_eq!(st.status.code(), Some(0), "{}", text(&st.stderr));
+    assert_eq!(
+        text(&st.stdout),
+        "{\"msgs\": 0, \"files\": 0, \"tokens\": 0, \"pm_events\": {\"applied\": 2, \"stale\": 1}, \"unverified\": {\"msgs\": 0, \"tokens\": 0}, \"missing\": {\"msgs\": 0, \"tokens\": 0}, \"mismatch\": {\"msgs\": 0, \"tokens\": 0}}\n"
     );
 }
 
@@ -241,6 +265,8 @@ fn cli_usage_errors_exit_2() {
     for args in [
         &["bogus"][..],
         &["task-progress", "--bogus"],
+        &["task-progress", "--since", "2026-11-20T11:00:00"],
+        &["task-progress", "--task"],
         &["task-tokens"],
         &["task-tokens", "report", "--top", "x"],
         &["track-gh", "--repo"],
@@ -266,6 +292,67 @@ fn the_binary_refuses_outside_a_checkout() {
         0,
         "nothing written"
     );
+}
+
+/// Why: no live-writer switch before the poller flip (#12292 item 3): the
+/// binary must not start `il_dashboard_sync` in the shadow phase (#12294).
+/// What: a `python3` stub first on `PATH` (and as `ARCHITECT_PYTHON`) that
+/// would record any start; `task-progress --task` and a full run that moves
+/// tasks, both runs that would sync, exit 0 and the stub never runs within
+/// three seconds.
+/// Test: `the_binary_starts_no_dashboard_sync`.
+#[test]
+fn the_binary_starts_no_dashboard_sync() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    let marker = root.join("sync-started");
+    w(
+        &co.join("scripts/il_dashboard_sync.py"),
+        "raise SystemExit(0)\n",
+    );
+    let stub = root.join("bin/python3");
+    w(
+        &stub,
+        &format!("#!/bin/sh\necho \"$@\" >> '{}'\n", marker.display()),
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let path = format!(
+        "{}:{}",
+        root.join("bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    for args in [
+        &["task-progress", "--task", "aq-T0b"][..],
+        &["task-progress"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_trusty-architect-tasks"))
+            .args(args)
+            .current_dir(&co)
+            .env_clear()
+            .env("PATH", &path)
+            .env("HOME", root.join("home"))
+            .env("ARCHITECT_PYTHON", &stub)
+            .output()
+            .expect("run the binary");
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        assert!(
+            !text(&out.stdout).is_empty(),
+            "{args:?}: a run that would sync"
+        );
+    }
+    for _ in 0..30 {
+        assert!(
+            !marker.exists(),
+            "a sync was started: {:?}",
+            std::fs::read_to_string(&marker)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 /// One assistant message stamped now, so it sits inside every window.
@@ -441,6 +528,80 @@ fn cli_sweep_reports_a_failing_file_and_ingests_the_rest() {
         rows(&db, "SELECT msg_id FROM msgs"),
         vec![serde_json::json!({"msg_id": "b1"})]
     );
+}
+
+#[test]
+fn cli_sweep_prints_progress_on_stderr_only() {
+    // #12497: a sweep printed nothing until it ended, minutes later on a
+    // cold store; it now prints the file count and progress on stderr.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    let projects = root.join("sweep");
+    let n = 60;
+    for i in 0..n {
+        let id = format!("m{i:02}");
+        w(
+            &projects.join(format!("p1/{id}.jsonl")),
+            &message(&id, "claude-x"),
+        );
+    }
+    let projects_arg = projects.to_str().expect("utf8");
+    let out = tasks(
+        &root,
+        &co,
+        &["task-ingest", "--sweep", "--projects", projects_arg],
+    );
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert_eq!(text(&out.stdout), "", "stdout is the script's: empty");
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(
+        lines.first().copied(),
+        Some("task_ingest: sweep start, 60 fresh files"),
+        "{err}"
+    );
+    // #12658: a line is due every 50 files or every 5 s, whichever comes
+    // first, so N varies with speed. 60 files > 50 guarantees one N < 60.
+    let mid = |l: &&str| {
+        l.strip_prefix("task_ingest: sweep ")
+            .and_then(|r| r.split_once("/60 files, "))
+            .and_then(|(n, _)| n.parse::<usize>().ok())
+            .is_some_and(|n| 0 < n && n < 60)
+    };
+    assert!(lines.iter().any(mid), "{err}");
+    let last = lines.last().copied().unwrap_or_default();
+    assert!(
+        last.starts_with("task_ingest: sweep 60/60 files, 60 rows, ") && last.ends_with('s'),
+        "{err}"
+    );
+    assert_eq!(
+        rows(
+            &co.join("local/cache/shadow/tasks.db"),
+            "SELECT msg_id FROM msgs"
+        )
+        .len(),
+        n
+    );
+}
+
+#[test]
+fn cli_sweep_with_no_fresh_files_prints_nothing() {
+    // #12497: an empty sweep writes no start line; the poller runs one every 60 s.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    let projects = root.join("sweep");
+    std::fs::create_dir_all(projects.join("p1")).expect("mkdir");
+    let projects_arg = projects.to_str().expect("utf8");
+    let out = tasks(
+        &root,
+        &co,
+        &["task-ingest", "--sweep", "--projects", projects_arg],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "", "no progress for an empty sweep");
+    assert_eq!(text(&out.stdout), "", "stdout is the script's: empty");
 }
 
 #[test]

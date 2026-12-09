@@ -1,9 +1,10 @@
 // Connect state in the worker (#11239, docs/activation-codes.md): the worker grant table, the optional
-// https://*/* permission, the per-profile pairing and the popup's one-click Connect and Disconnect. The worker
+// host permissions (Connect's reach), the per-profile pairing and the popup's one-click Connect and Disconnect. The worker
 // loads this file with importScripts; top-level code touches no `chrome` API.
 globalThis.TrustyCodes = deps => {
   const {bootstrap, identity, reconnect, online} = deps;
-  const ALL_HTTPS = {origins:["https://*/*"]};
+  // #12619: Connect's reach is every optional host pattern the manifest declares (https and loopback http).
+  const reach = () => ({origins:chrome.runtime.getManifest().optional_host_permissions ?? []});
   // The one wait before Connect retries after a fresh pair (owner ruling Dqw 2026-11-16).
   const PAIR_RETRY_MS = 750;
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -22,9 +23,9 @@ globalThis.TrustyCodes = deps => {
     return object((await chrome.storage.session.get("grants")).grants);
   }
   async function dropPermission() {
-    try { await chrome.permissions.remove(ALL_HTTPS); } catch { /* The next signal removes it. */ }
+    try { await chrome.permissions.remove(reach()); } catch { /* The next signal removes it. */ }
   }
-  // Why: https://*/* must not outlive the profile's last code or grant, and must not end before it.
+  // Why: the host reach must not outlive the profile's last code or grant, and must not end before it.
   // What: applies `edit` to the stored {grant: {scope, tab}} table and sets the badge. Only with `none` (the
   //   broker reported that the profile holds nothing live) does it remove the permission, and then only when
   //   the table is empty and no connect is in flight; a failed table write still removes it.
@@ -244,7 +245,7 @@ globalThis.TrustyCodes = deps => {
   // #12437: an upgraded profile kept the per-site host permission and the removed site enrollment's state.
   // Why: Connect grants the whole profile, so nothing site-scoped from an earlier build may outlive an upgrade.
   // What: removes every host permission the manifest does not declare (its host_permissions and
-  //   optional_host_permissions, so https://*/* stays), every `site-*` registered script (#11239) and the
+  //   optional_host_permissions, so Connect's reach stays), every `site-*` registered script (#11239) and the
   //   dead workflow `pending` record. Each step runs alone; a failure goes to console.error, never a throw,
   //   so the worker always starts. A clean profile changes nothing, so it runs at every worker start.
   // Test: tests/js/grants.test.mjs `an upgrade revokes the old per-site grants and clears their state`,

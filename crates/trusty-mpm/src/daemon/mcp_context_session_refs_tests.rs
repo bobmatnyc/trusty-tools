@@ -276,6 +276,10 @@ async fn a_public_origin_skips_the_publish() {
 /// pushed blob carries `~` for the home directory and the ref's user segment
 /// is the hashed id, never the raw `git config user.name`.
 /// Test: itself.
+// #10429: the test and `publish_session_ref_as` each read `$HOME` through
+// `dirs::home_dir()`; a `#[serial]` test that repoints it between the two
+// reads leaves the path unredacted. `#[serial]` keeps both reads equal.
+#[serial_test::serial]
 #[tokio::test]
 async fn a_private_origin_publishes_a_redacted_ref() {
     let fx = Remote::new();

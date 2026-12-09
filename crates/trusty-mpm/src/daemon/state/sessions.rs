@@ -332,6 +332,8 @@ impl DaemonState {
     /// is a no-op; an unexpected removal error is logged, not propagated.
     pub fn remove_session(&self, id: SessionId) -> Option<Session> {
         self.memory.remove(&id);
+        // #9879: an explicitly removed headless run leaves no mark behind.
+        self.session_claudes.forget_finished_headless(id);
         if let Err(e) = self.pid_registry().unregister(&id.0.to_string()) {
             tracing::warn!(session_id = %id.0, "pid-registry: unregister failed: {e}");
         }

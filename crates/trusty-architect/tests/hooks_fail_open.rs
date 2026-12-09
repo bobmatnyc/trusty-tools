@@ -387,7 +387,7 @@ fn run_stop(d: &Path, stdin: &[u8], shadow: &Path, extra: &[(&str, &str)]) -> Ou
         env: &env,
         cwd: d,
         checkout: &d.join("checkout"),
-        shadow,
+        dir: shadow,
         now: 1_790_000_000.5,
         pane_session: &|_| None,
         apply: &apply,

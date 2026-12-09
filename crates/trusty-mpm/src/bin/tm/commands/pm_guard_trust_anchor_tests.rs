@@ -310,7 +310,7 @@ fn reads_and_other_writes_stay_allowed() {
         "echo x > notes.md",
         "sed -i 's/a.*/b/' a.txt",
         "sed -i '' -e 's/[0-9]/x/' a.txt",
-        "echo x > \"$SP/out.log\"",
+        "SP=/tmp/sp; echo x > \"$SP/out.log\"",
     ] {
         assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
     }
@@ -933,14 +933,14 @@ fn a_variable_file_name_deny_names_the_token_and_a_passing_form() {
     let fx = fixture();
     assert_names_token_and_passing_form(
         &fx,
-        "cp a.txt $OUT/$f.grant",
+        "OUT=/tmp/o; cp a.txt $OUT/$f.grant",
         "$f",
         "$OUT/$f.grant",
         "$OUT/file1",
     );
     assert_names_token_and_passing_form(
         &fx,
-        "cp a.txt $OUT/${f}.grant",
+        "OUT=/tmp/o; cp a.txt $OUT/${f}.grant",
         "${f}",
         "$OUT/${f}.grant",
         "$OUT/file1",
@@ -953,7 +953,7 @@ fn a_variable_with_a_suffix_deny_names_the_token_and_a_passing_form() {
     let fx = fixture();
     assert_names_token_and_passing_form(
         &fx,
-        "grep -r key src > $OUT/$f.architect",
+        "OUT=/tmp/o; grep -r key src > $OUT/$f.architect",
         "$f",
         "$OUT/$f.architect",
         "$OUT/file1",
@@ -966,7 +966,7 @@ fn a_command_substitution_deny_names_the_token_and_a_passing_form() {
     let fx = fixture();
     assert_names_token_and_passing_form(
         &fx,
-        "date > $OUT/$(date +%s).grant",
+        "OUT=/tmp/o; date > $OUT/$(date +%s).grant",
         "$(date +%s)",
         "$OUT/$(date +%s).grant",
         "$OUT/file1",
@@ -998,7 +998,7 @@ fn a_json_suffix_with_live_records_shows_a_form_that_passes() {
     let fx = fixture();
     arm(&fx);
     assert_eq!(
-        shown_form_passes(&fx, "echo x > $OUT/$f.json", "$OUT/$f.json"),
+        shown_form_passes(&fx, "OUT=/tmp/o; echo x > $OUT/$f.json", "$OUT/$f.json"),
         "$OUT/file1"
     );
     // #12419: after a `cd` the directory is unknown, so the name decides.
@@ -1013,7 +1013,17 @@ fn a_json_suffix_with_live_records_shows_a_form_that_passes() {
 fn a_protected_extension_suffix_shows_a_form_that_passes() {
     let fx = fixture();
     assert_eq!(
-        shown_form_passes(&fx, "cp a.txt $OUT/$f.grant", "$OUT/$f.grant"),
+        shown_form_passes(&fx, "OUT=/tmp/o; cp a.txt $OUT/$f.grant", "$OUT/$f.grant"),
         "$OUT/file1"
     );
+}
+
+/// #12322 (ruling A): when the directory is a variable the command never
+/// assigns, the deny shows no form under it, since that form is refused too.
+#[test]
+fn an_unassigned_directory_deny_shows_no_variable_form_12322() {
+    let fx = fixture();
+    let reason = pm_bash(&fx, "cp a.txt $OUT/$f.grant").expect("denied");
+    assert!(!reason.contains("`$OUT/file1`"), "{reason}");
+    assert!(reason.contains("not a trust-anchor name"), "{reason}");
 }

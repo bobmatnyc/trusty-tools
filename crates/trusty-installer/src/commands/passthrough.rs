@@ -1,44 +1,104 @@
-//! Generic passthrough: `tctl <tool> <verb> [args]`.
+//! Unsupported member passthrough: `tctl <member> <verb> [args]`.
 //!
-//! Why: The passthrough is the substrate of the entire DOC-5 dispatch engine
-//! (§2). It allows any member verb to be forwarded without a controller
-//! release, satisfying the "zero tool-specific logic" requirement (spec §83 /
-//! DOC-5 §2.2). First-class commands are sugar over this passthrough.
+//! Why: DOC-5 §2 planned a generic passthrough that forwards any member verb.
+//! It was never built, yet `tctl <member> doctor` answered "not yet
+//! implemented" and its form was advertised in `--help` (#12476). The form is
+//! now hidden from `--help`; a caller who still types it is told the command
+//! that does the job.
 //!
-//! What: Phase-0 stub that validates the `args` slice has at least two tokens
-//! (member id + verb) and returns a structured `NotYetImplemented` result.
-//! Phase-1 will load the manifest, validate the member id and verb against
-//! `verbs[]` (from `<binary> version --json`), then spawn the binary with the
-//! forwarded args and DOC-5 §4.2 `--json` flag.
+//! What: [`run`] prints a refusal that names the member binary itself and the
+//! controller's own checks (`tctl doctor --self-check`, `tctl stack doctor`),
+//! and returns [`EXIT_NOT_IMPLEMENTED`]. Nothing is forwarded.
 //!
-//! Test: `every_stub_path_returns_not_implemented`;
-//! `health_passthrough_stub_exits_non_zero` (tests/passthrough_stub_exit.rs).
+//! Test: `refusal_names_the_member_binary_and_tctl_checks`,
+//! `every_path_exits_non_zero`; `health_passthrough_stub_exits_non_zero`
+//! (tests/passthrough_stub_exit.rs).
 
-use crate::output;
+use serde::Serialize;
 
-/// Exit code for a passthrough that is not implemented yet.
+/// Exit code for the unsupported passthrough.
 // #10585: a stub that exits 0 reads as a passing check to install validation.
 pub const EXIT_NOT_IMPLEMENTED: i32 = 2;
 
-/// Handle the generic passthrough `tctl <tool> <verb> [args]`.
+/// The `--json` form of the refusal.
+#[derive(Debug, Serialize)]
+struct Refusal {
+    command: String,
+    status: &'static str,
+    message: String,
+    use_instead: Vec<String>,
+}
+
+/// The commands that do what `tctl <member> <verb> [args]` asked for.
 ///
-/// Why: Phase-0 entry point that confirms the passthrough slot is wired in the
-/// dispatcher, without letting a caller mistake the stub for success (#10585).
+/// Why: a refusal is only useful when it names the command to run (#12476).
+/// What: `<member> <verb> [args]` run directly, then the controller's
+/// self-check and stack doctor for `<member>`. With no member, placeholders.
+/// Test: `refusal_names_the_member_binary_and_tctl_checks`.
+fn use_instead(args: &[String]) -> Vec<String> {
+    let member = args.first().map_or("<member>", String::as_str);
+    let direct = if args.len() < 2 {
+        format!("{member} <verb>")
+    } else {
+        args.join(" ")
+    };
+    vec![
+        direct,
+        format!("tctl doctor --self-check {member}"),
+        format!("tctl stack doctor {member}"),
+    ]
+}
+
+/// The one-line human refusal for `args`.
 ///
-/// What: `args[0]` is the member id; `args[1]` is the verb; remaining tokens
-/// are forwarded as-is. In Phase 0 every call prints the stub result and
-/// returns [`EXIT_NOT_IMPLEMENTED`] for the process exit code.
+/// Why: shared by [`run`] and its tests so both read the same text.
+/// What: names the refused form and every command from [`use_instead`].
+/// Test: `refusal_names_the_member_binary_and_tctl_checks`.
+pub fn refusal_message(args: &[String]) -> String {
+    let typed = if args.is_empty() {
+        "tctl <member> <verb>".to_owned()
+    } else {
+        format!("tctl {}", args.join(" "))
+    };
+    let alternatives = use_instead(args)
+        .iter()
+        .map(|c| format!("`{c}`"))
+        .collect::<Vec<_>>()
+        .join(", or ");
+    format!(
+        "`{typed}`: tctl does not forward member commands (not implemented). \
+         Run {alternatives}."
+    )
+}
+
+/// Handle `tctl <member> <verb> [args]`.
 ///
-/// Test: `every_stub_path_returns_not_implemented`.
+/// Why: clap's `external_subcommand` still routes an unknown first token here;
+/// the caller must get a non-zero exit and the real command, never a silent
+/// success (#10585, #12476).
+///
+/// What: prints [`refusal_message`] on stderr, or a JSON object on stdout with
+/// `--json`, and returns [`EXIT_NOT_IMPLEMENTED`].
+///
+/// Test: `every_path_exits_non_zero`,
+/// `health_passthrough_stub_exits_non_zero`.
 pub fn run(args: &[String], json: bool) -> i32 {
-    if args.len() < 2 {
-        output::print_not_yet_implemented("passthrough (usage: tctl <tool> <verb> [args])", json);
-        return EXIT_NOT_IMPLEMENTED;
+    // #12476: name the real command instead of a Phase-0 "not yet implemented".
+    let message = refusal_message(args);
+    if json {
+        let refusal = Refusal {
+            command: args.join(" "),
+            status: "unsupported",
+            message,
+            use_instead: use_instead(args),
+        };
+        match serde_json::to_string_pretty(&refusal) {
+            Ok(s) => println!("{s}"),
+            Err(e) => eprintln!("tctl: failed to render JSON: {e}"),
+        }
+    } else {
+        eprintln!("{message}");
     }
-    let tool = &args[0];
-    let verb = &args[1];
-    let label = format!("{tool} {verb} (passthrough)");
-    output::print_not_yet_implemented(&label, json);
     EXIT_NOT_IMPLEMENTED
 }
 
@@ -46,12 +106,35 @@ pub fn run(args: &[String], json: bool) -> i32 {
 mod tests {
     use super::*;
 
+    fn argv(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// Why: #12476 — the refusal must name the command that does the job.
+    /// What: `tctl trusty-memory doctor` names `trusty-memory doctor` and both
+    /// tctl checks for that member.
+    /// Test: This is the test.
     #[test]
-    fn every_stub_path_returns_not_implemented() {
-        let two = ["trusty-search".to_owned(), "doctor".to_owned()];
-        assert_eq!(run(&two, false), EXIT_NOT_IMPLEMENTED);
-        assert_eq!(run(&two, true), EXIT_NOT_IMPLEMENTED);
-        assert_eq!(run(&[], false), EXIT_NOT_IMPLEMENTED);
+    fn refusal_names_the_member_binary_and_tctl_checks() {
+        let msg = refusal_message(&argv(&["trusty-memory", "doctor"]));
+        assert!(msg.contains("`trusty-memory doctor`"), "{msg}");
+        assert!(
+            msg.contains("`tctl doctor --self-check trusty-memory`"),
+            "{msg}"
+        );
+        assert!(msg.contains("`tctl stack doctor trusty-memory`"), "{msg}");
+        assert!(!msg.contains("Phase 0"), "{msg}");
+    }
+
+    /// Why: #10585 — no path through the refusal may exit 0.
+    /// What: two-token, one-token and empty argv, human and JSON.
+    /// Test: This is the test.
+    #[test]
+    fn every_path_exits_non_zero() {
+        for args in [argv(&["trusty-search", "doctor"]), argv(&["x"]), argv(&[])] {
+            assert_eq!(run(&args, false), EXIT_NOT_IMPLEMENTED);
+            assert_eq!(run(&args, true), EXIT_NOT_IMPLEMENTED);
+        }
         assert_ne!(EXIT_NOT_IMPLEMENTED, 0);
     }
 }

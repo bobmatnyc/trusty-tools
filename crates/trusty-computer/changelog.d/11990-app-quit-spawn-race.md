@@ -1,0 +1,2 @@
+Fixed
+- The `app_quit` tests write their fake `osascript` through `trusty_common::exec_stub::write_executable`, so a sibling test's fork can no longer make its exec fail with `ETXTBSY`; every assertion on a `SystemQuitter` quit result in `system_quitter_timeout_before_check_is_an_error` and `system_quitter_timeout_after_check_is_pending` now prints the returned result in its failure message (#11990).

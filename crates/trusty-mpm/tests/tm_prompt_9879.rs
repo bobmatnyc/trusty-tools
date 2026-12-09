@@ -306,6 +306,31 @@ fn a_supervisor_project_is_refused_before_claude_starts() {
     assert!(s.argv().is_empty(), "claude was started");
 }
 
+/// #12077 part A: an opted-in `tm prompt` started from a pane on another tmux
+/// server is refused naming the workspace server, and `claude` never starts,
+/// even with `TM_WORKSPACE_TMUX=1`, which cannot move a direct child.
+#[test]
+fn an_opted_in_prompt_from_another_tmux_server_is_refused_12077() {
+    let s = Scratch::new("success");
+    let other = format!(
+        "{},4242,0",
+        s.root.join("tmux-other").join("default").display()
+    );
+    let env = [
+        ("TM_CLAUDE_SANDBOX", Path::new("1")),
+        ("TM_WORKSPACE_TMUX", Path::new("1")),
+        ("TMUX", Path::new(&other)),
+    ];
+    let (child, _daemon) = s.start(&["--timeout-secs", "120", "ping"], "", &env);
+    let out = child.wait_with_output().expect("wait tm");
+    assert_failed_without_result(&out, 1, "a pane on another tmux server");
+    let stderr = text(&out.stderr);
+    let server = trusty_mpm::session_manager::launch_server::server_name_for(&s.project);
+    assert!(stderr.contains(&server), "names {server}: {stderr}");
+    assert!(stderr.contains("$TMUX"), "{stderr}");
+    assert!(s.argv().is_empty(), "claude was started");
+}
+
 /// Signal `tm` once its fake `claude` is running; assert the run ends with
 /// `code`, prints nothing, and leaves neither the child nor the prompt file.
 fn assert_signal_ends_the_run(signal: &str, code: i32) {

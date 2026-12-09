@@ -1502,3 +1502,77 @@ async fn task_run_refused_managed_mint_never_binds_a_workstream() {
         "a refused mint must not bind the workstream: {bound:?}"
     );
 }
+
+// ── #12518: `task.run`'s provider fields ───────────────────────────────────
+
+/// Why (#12518): the provider sits beside each model on `task.run`.
+/// What: `pm_provider`/`provider_override` parse to the typed provider, and an
+/// omitted field is `None` (pre-#12518 bodies keep parsing).
+/// Test: this test.
+#[test]
+fn task_run_params_parse_providers() {
+    let p: TaskRunRequestParams = serde_json::from_value(json!({
+        "task_description": "say hi",
+        "pm_model": "us.moonshotai.kimi-k3",
+        "pm_provider": "bedrock",
+        "provider_override": "openrouter",
+    }))
+    .expect("body with providers parses");
+    assert_eq!(p.pm_provider, Some(crate::provider::RouteProvider::Bedrock));
+    assert_eq!(
+        p.provider_override,
+        Some(crate::provider::RouteProvider::OpenRouter)
+    );
+    let bare: TaskRunRequestParams =
+        serde_json::from_value(json!({"task_description": "say hi"})).expect("minimal body");
+    assert!(bare.pm_provider.is_none() && bare.provider_override.is_none());
+}
+
+/// Why (#12518): an unknown provider must be a clear error before a session
+/// is minted, never a silent OpenRouter fallback.
+/// What: `pm_provider: "azure"` is `invalid_params` naming the provider.
+/// Test: this test.
+#[tokio::test]
+async fn task_run_rejects_an_unknown_provider() {
+    let registry = Arc::new(SessionRegistry::new());
+    let agents = agents_dir();
+    let project = tempfile::tempdir().expect("project tempdir");
+    let err = task_run(
+        Arc::clone(&registry),
+        json!({"task_description": "say hi", "pm_provider": "azure"}),
+        ProjectBinding::resolve(Some(project.path().to_path_buf())).expect("tempdir must bind"),
+        agents.path().to_path_buf(),
+        crate::workstreams::test_shared_store().await,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, -32602, "{err:?}");
+    assert!(err.message.contains("unknown provider `azure`"), "{err:?}");
+}
+
+/// Why (#12518): a provider for an agent that does not load must fail the
+/// call, never pin `DEFAULT_MODEL` to that provider and run.
+/// What: `pm_provider: bedrock` for a missing agent is `invalid_params`
+/// naming the agent, before any session is minted.
+/// Test: this test.
+#[tokio::test]
+async fn task_run_rejects_a_provider_for_an_agent_that_does_not_load() {
+    let registry = Arc::new(SessionRegistry::new());
+    let agents = agents_dir();
+    let project = tempfile::tempdir().expect("project tempdir");
+    let err = task_run(
+        Arc::clone(&registry),
+        json!({
+            "task_description": "say hi",
+            "agent_name": "no-such-agent-12518",
+            "pm_provider": "bedrock",
+        }),
+        ProjectBinding::resolve(Some(project.path().to_path_buf())).expect("tempdir must bind"),
+        agents.path().to_path_buf(),
+        crate::workstreams::test_shared_store().await,
+    )
+    .await
+    .expect_err("a provider for an unloadable agent must fail the call");
+    assert_eq!(err.code, -32602, "{err:?}");
+    assert!(err.message.contains("no-such-agent-12518"), "{err:?}");
+}

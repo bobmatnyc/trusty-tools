@@ -52,7 +52,10 @@ BLOCKS = [
     blk(GOOD + ["est: a\x1bb"]), blk(GOOD + ["est: a\x85b"]), blk(GOOD[:4] + ["next: " + "n" * 235]), blk(GOOD[:4] + ["next: " + "n" * 234]),
     blk(GOOD[:2] + ["done: " + "d" * 201] + GOOD[3:]), blk(GOOD[:2] + ["done: " + "d" * 200] + GOOD[3:]),
     blk(["goal: zyx-T01"] + GOOD[1:]), blk(["goal: z-G01"] + GOOD[1:]), blk(["goal: zyxabcdef-G01"] + GOOD[1:]),
-    blk(["goal: zyx-G0g"] + GOOD[1:]), blk(["goal: Zyx-G01"] + GOOD[1:]), blk(["goal: 9yx-G01"] + GOOD[1:]),
+    blk(["goal: zyx-G0o"] + GOOD[1:]), blk(["goal: Zyx-G01"] + GOOD[1:]), blk(["goal: 9yx-G01"] + GOOD[1:]),
+    # #11135: base-34 block ids are taken (0g, zz); o and l stay refused.
+    blk(["goal: zyx-G0g"] + GOOD[1:]), blk(GOOD[:1] + ["task: zyx-Tzz@1120"] + GOOD[2:]),
+    blk(["goal: zyx-Gl1"] + GOOD[1:]), blk(GOOD + ["open: zyx-D0m zyx-A0o"]),
     blk(GOOD[:1] + ["task: zyx-T0b"] + GOOD[2:]), blk(GOOD[:1] + ["task: zyx-T0b@112"] + GOOD[2:]),
     blk(GOOD[:1] + ["task: zyx-T0b@١١٢٠"] + GOOD[2:]), blk(GOOD[:1] + ["task: zyx-G0b@1120"] + GOOD[2:]),
     blk(GOOD[:1] + ["task: zyx-T0b@1120@1"] + GOOD[2:]),
@@ -73,6 +76,7 @@ BLOCKS = [
 HANDBACK = [
     ["prose\nTask: T93 | pct: 40"], ["prose\n" + blk(GOOD)[0] + "\nTask: T93 | pct: 40"],
     ["```il\nunclosed\nTask: T93 | pct: 40"], [""], ["Task: T93 | pct: 40\nlater"],
+    ["prose\n" + blk(GOOD[:1] + ["task: zyx-T0g@1120"] + GOOD[2:])[0]],   # #11135: a base-34 task id
 ]
 
 

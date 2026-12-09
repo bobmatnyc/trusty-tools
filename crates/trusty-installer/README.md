@@ -97,9 +97,10 @@ there exits non-zero with `tm content update` as the remedy.
 
 Other supported surfaces include `start`, `stop`, `config`, `config keys`,
 `port`, `doctor`, `ui`, `self-update`, and macOS `sign`. Run `tctl <command>
---help` for the authoritative flags. Generic `<tool> <verb>` passthrough is
-still a compatibility stub and must not be treated as a completed dispatch
-path.
+--help` for the authoritative flags. tctl does not forward member commands:
+`tctl <member> <verb>` exits 2 and names the command to run instead, such as
+`<member> doctor` or `tctl doctor --self-check <member>`. `tctl version`
+reports the stack release, `STACK_VERSION` in `src/commands/stable_set.rs`.
 
 ## Configuration and output
 
@@ -113,10 +114,6 @@ On first use, the installer can migrate the former
 non-destructive.
 
 The behavior contract is [SPEC-INSTALLER-01](../../docs/specs/SPEC-INSTALLER-01.md).
-The rename and CLI-contract decisions are recorded in
-[ADR-0013](../../docs/adr/0013-rename-trusty-controller-to-trusty-installer.md),
-[ADR-0007](../../docs/adr/0007-tool-contract-versioning-and-verb-model.md), and
-[ADR-0008](../../docs/adr/0008-project-identity-convention.md).
 
 ## Development
 

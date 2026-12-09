@@ -100,7 +100,7 @@ pub(super) fn collect_units(command: &str, depth: usize, out: &mut Vec<String>) 
 }
 
 /// The bodies of the outermost `$(…)` and backtick spans of `text`.
-fn substitutions(text: &str) -> Vec<String> {
+pub(super) fn substitutions(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;

@@ -10,14 +10,13 @@
   ],
   "stdin": "",
   "env": {
-    "TASK_TAG_MODE": "refuse",
     "TZ": "UTC"
   },
   "files": {
-    "local/architect.json": "{\"owner_name\": \"Owner\"}\n"
+    ".trusty-mpm/config.toml": "[pm]\ntask_ref_mode = \"refuse\"\n"
   },
   "reads": [
-    "local/architect.json"
+    ".trusty-mpm/config.toml"
   ],
   "stdout": "",
   "stderr": "",

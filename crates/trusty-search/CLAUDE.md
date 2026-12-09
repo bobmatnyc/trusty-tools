@@ -1385,7 +1385,7 @@ this table is generated from it, not maintained by hand.
 | `add_root` | `index_id`, `roots` | Add one or more directory trees to an existing index, so one index covers several roots. |
 | `chat` | `index_id`, `api_key?`, `history?`, `message?`, `model?`, `question?`, `top_k?` | Ask a natural-language question about the indexed codebase. |
 | `console_metrics` | — | Return a ConsoleMetricsReport with daemon health and index aggregate statistics (index_count, warm_boot_degraded, index list with… |
-| `create_index` | `id`, `root_path`, `exclude_globs?`, `follow_links?`, `office_file_max_bytes?`, `source_file_max_bytes?` | Register a new (empty) index. |
+| `create_index` | `id`, `root_path`, `exclude_globs?`, `extra_extensions?`, `follow_links?`, `office_file_max_bytes?`, `source_file_max_bytes?` | Register a new (empty) index. |
 | `delete_index` | `index_id`, `delete_data?` | Delete a registered index and all its on-disk data. |
 | `embed_missing` | `index_id`, `dry_run?` | Embed only the chunks of an index that have no vector, then settle its semantic stage. |
 | `ensure_project` | `project_key`, `name`, `root`, `exclude?`, `profile?` | Find or create the one index of a trusty-mpm project and pin it for its group. |
@@ -1534,6 +1534,17 @@ network failure or timeout (low disk, `TRUSTY_UV_FETCH=0` with no uv, a
 failed local step; #9971) — is terminal: the
 first one ends the bootstrap, the daemon stays on ort for its lifetime and
 `embedder_bootstrap` reports `"failed"`, with `last_error` naming the cause.
+After python serves, a sidecar whose supervisor gives up
+(`TRUSTY_EMBEDDERD_MAX_RESTARTS`) is swapped back to ort with
+`embedder_bootstrap: "fell_back_to_ort"`, and python is re-armed on the same
+backoff (#12582): `python_bootstrap.next_retry_at` says when, `last_error`
+why, and `active` / `intended` which backend serves and which is wanted. The
+backoff continues across deaths rather than restarting, so a python that
+keeps dying is retried at most every 30 minutes; a python that served at
+least 30 minutes before dying starts again at the 2-minute step. A re-arm
+never ends on a permanent failure (a missing launcher, say): python has run
+in this daemon before, so the daemon stays on `fell_back_to_ort` with
+`last_error` set and tries again at the next step.
 Each attempt looks up the launcher before any venv work, so a missing
 launcher creates no venv and downloads nothing (#9468). Each attempt's budget (N x `TRUSTY_EMBEDDERD_STARTUP_TIMEOUT_SECS`,
 capped at 3x) is also the supervisor's spawn timeout, and only the first
@@ -1639,7 +1650,7 @@ representative host in each row is one point on a line, not a bucket.
 |------|-----------|-------------------|-------------------|----------------|------------------------|---------------------|
 | **Degraded** (#6820) | < 16 GB | 500 | 50 000 | 75 000 | 2 | 64 |
 | Medium | 16–31 GB | 1 000 | 100 000 | 150 000 | 8 | 128 |
-| Large | 32–63 GB | 10 000 | 200 000 | 300 000 | 12 | 256 |
+| Large | 32–63 GB | 10 000 | 400 000 | 300 000 | 12 | 256 |
 | XLarge | ≥ 64 GB | 20 000 | 400 000 | 500 000 | 16 | 512 |
 
 🔴 **The `MAX_RESIDENT_INDEXES` column is new in #6821 and it is the one cap

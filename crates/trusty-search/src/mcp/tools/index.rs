@@ -351,6 +351,11 @@ pub(super) async fn dispatch_index_tool(
             if let Some(globs) = string_array(args, "exclude_globs") {
                 body["exclude_globs"] = Value::Array(globs);
             }
+            // #12936: forwarded so an MCP create can admit e.g. `.sql`; the
+            // daemon reports `extra_extensions_applied: false` on a re-registration.
+            if let Some(exts) = string_array(args, "extra_extensions") {
+                body["extra_extensions"] = Value::Array(exts);
+            }
             // #11903: forward the #11655 size caps verbatim. The daemon's
             // `search.index.create` validates them (`invalid_size_cap`) and
             // reports `size_caps_applied: false` on a re-registration, so this

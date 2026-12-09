@@ -32,10 +32,9 @@ use crate::disk::size_index::DirSize;
 use crate::disk::survey::GroupBy;
 use crate::disk::survey_run::{self, DiskProbes, run};
 use crate::session_manager::worktree_ownership::AgentWorktreeOwner;
-use crate::session_manager::worktree_reclaim::{
-    BranchPrState, PrIndex, pr_state_for_branch_within,
-};
-use crate::session_manager::worktree_reclaim_gh::GH_TIMEOUT;
+use crate::session_manager::worktree_pr_rest::recent_rest_index;
+use crate::session_manager::worktree_reclaim::{BranchPrState, PrIndex};
+use crate::session_manager::worktree_reclaim_budget::RECLAIM_INDEX_TIMEOUT;
 use crate::session_manager::worktree_registry::ScannedWorktree;
 use crate::session_manager::worktree_safety::inspect_dirt;
 
@@ -319,65 +318,45 @@ fn measure_within_budget(
 
 /// The pull-request state of one scanned worktree's branch.
 ///
-/// Why: named rather than inlined so the truncation fallback is stated once.
-/// The bulk index cannot reach a branch older than its window, and on this
-/// repository that is nearly every worktree the dashboard is about — so an
-/// unresolved branch is retried with a targeted lookup, exactly as the reclaim
-/// survey does. Without it the view would render `review` for worktrees whose
-/// pull requests merged months ago.
-///
-/// What `left` does (#6929): it is the survey's remaining wall clock, and it
-/// bounds BOTH calls rather than each of them separately. `GH_TIMEOUT` is a
-/// fixed ten seconds, and this function can spend it twice, so a worktree the
-/// loop admitted with a millisecond left used to run twenty seconds past the
-/// survey's deadline — past the console's thirty-second transport too, which
-/// is why the Disk view answered 502 with no survey rather than a truncated
-/// one. The fallback is skipped outright when the first call consumed the
-/// budget: the bulk index's own answer (`Unknown` or `LookupFailed`) stands,
-/// and both block, so skipping it can only be conservative.
-/// Test: `a_budgeted_survey_answers_within_its_budget` covers the contract in
-/// `survey_run`; this wiring is exercised by `dispatch_disk_survey_tool`.
+/// Why: named rather than inlined so the lookup is stated once. #12640: the
+/// branch is read from its repository's one REST listing; a branch that
+/// listing does not answer is never asked about on its own, so a refused or
+/// failed listing costs one call, not one per worktree.
+/// What: the listing for `scanned.registry_root`, cached per root for the
+/// survey and shared with the reclaim survey for `INDEX_MAX_AGE`. `left` is
+/// the survey's remaining wall clock (#6929) and bounds the listing, so the
+/// Disk view answers inside its budget; a listing cut short answers `Unknown`
+/// for a branch it did not reach, and `Unknown` blocks.
+/// Test: `n_branches_in_one_repo_cost_one_listing_plus_its_pages_12640`
+/// covers the listing; this wiring is exercised by `dispatch_disk_survey_tool`.
 fn pr_for(
     indexes: &RefCell<BTreeMap<PathBuf, PrIndex>>,
     scanned: &ScannedWorktree,
     left: Option<Duration>,
 ) -> BranchPrState {
-    // A local deadline, so the SECOND call is bounded by what the first one
-    // left rather than by the same figure over again.
     let until = left.map(|l| Instant::now() + l);
     let mut cache = indexes.borrow_mut();
     let index = cache
         .entry(scanned.registry_root.clone())
-        .or_insert_with(|| PrIndex::from_gh_within(&scanned.registry_root, gh_budget(until)));
-    let pr = index.state_for(scanned.branch.as_deref());
-    if matches!(
-        pr,
-        BranchPrState::Unknown | BranchPrState::LookupFailed { .. }
-    ) && !index.is_complete()
-        && let Some(branch) = scanned.branch.as_deref()
-    {
-        let budget = gh_budget(until);
-        if !budget.is_zero() {
-            return pr_state_for_branch_within(&scanned.registry_root, branch, budget);
-        }
-    }
-    pr
+        .or_insert_with(|| recent_rest_index(&scanned.registry_root, gh_budget(until)));
+    index.state_for(scanned.branch.as_deref())
 }
 
-/// How long a `gh` call may run, given the survey's own deadline.
+/// How long the listing may run, given the survey's own deadline.
 ///
-/// What: the time left, capped at [`GH_TIMEOUT`]; [`GH_TIMEOUT`] when the
-/// survey has no deadline; and `Duration::ZERO` when it has none left, which
-/// the caller reads as "do not start this call".
+/// What: the time left, capped at [`RECLAIM_INDEX_TIMEOUT`];
+/// [`RECLAIM_INDEX_TIMEOUT`] when the survey has no deadline; and
+/// `Duration::ZERO` when it has none left, which the listing reads as "send
+/// no page".
 /// Test: `gh_budget_never_exceeds_the_fixed_ceiling`,
 /// `gh_budget_is_zero_once_the_survey_deadline_has_passed`.
 fn gh_budget(until: Option<Instant>) -> Duration {
     match until {
-        None => GH_TIMEOUT,
+        None => RECLAIM_INDEX_TIMEOUT,
         Some(d) => d
             .checked_duration_since(Instant::now())
             .unwrap_or(Duration::ZERO)
-            .min(GH_TIMEOUT),
+            .min(RECLAIM_INDEX_TIMEOUT),
     }
 }
 
@@ -391,9 +370,9 @@ mod tests {
 
     #[test]
     fn gh_budget_never_exceeds_the_fixed_ceiling() {
-        let generous = Instant::now() + GH_TIMEOUT * 10;
-        assert_eq!(gh_budget(Some(generous)), GH_TIMEOUT);
-        assert_eq!(gh_budget(None), GH_TIMEOUT);
+        let generous = Instant::now() + RECLAIM_INDEX_TIMEOUT * 10;
+        assert_eq!(gh_budget(Some(generous)), RECLAIM_INDEX_TIMEOUT);
+        assert_eq!(gh_budget(None), RECLAIM_INDEX_TIMEOUT);
     }
 
     #[test]

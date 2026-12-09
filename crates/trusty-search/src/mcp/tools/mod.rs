@@ -448,6 +448,9 @@ mod tests_lane;
 mod tests_lexical_args;
 #[cfg(test)]
 mod tests_size_caps_11903;
+// #12936: `create_index` forwards `extra_extensions` to the daemon.
+#[cfg(test)]
+mod tests_extra_extensions_12936;
 // Issue #138: tools/list completeness and per-lane dispatch validation.
 #[cfg(test)]
 mod tests_tools_list;

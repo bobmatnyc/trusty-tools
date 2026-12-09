@@ -662,7 +662,10 @@ async fn get_transcript(
     _ctx: ConnectionContext,
 ) -> Result<Value, RpcError> {
     let p: SessionIdParams = parse(params, "session.get_transcript")?;
-    Ok(json!(registry.get_transcript(&p.session_id)?))
+    let mut record = json!(registry.get_transcript(&p.session_id)?);
+    // #12518: this process's overrides and dropped forced markers.
+    record["request_overrides"] = crate::provider::request_overrides::report_json();
+    Ok(record)
 }
 
 /// `session.set_goal`/`session.clear_goal`/`session.get_goals` (#2350),

@@ -95,6 +95,34 @@ fn log_of(data_dir: &Path, name: &str) -> String {
     std::fs::read_to_string(data_dir.join(name)).unwrap_or_default()
 }
 
+/// Wait until `child` logs that it is standing by, then a few retry gaps more.
+///
+/// Why (#12754): a fixed 1.5 s sleep sent SIGTERM before a loaded standby
+/// reached its wait loop. A SIGTERM after `early_stop::arm` but before the
+/// loop first polls its stop future is latched for `run_daemon` and never
+/// ends the standby, so it ran past the 15 s exit bound (`exit: None`).
+/// What: polls `<data_dir>/<log>` for "standing by" (written just before that
+/// first poll) up to [`BOOT`], stopping early if the child exits, then waits
+/// three 200 ms retry gaps so the poll has run. `Err` carries the log, so the
+/// caller can reap its processes before it fails.
+fn wait_standing_by(data_dir: &Path, log: &str, child: &mut Child) -> Result<(), String> {
+    let deadline = Instant::now() + BOOT;
+    while !log_of(data_dir, log).contains("standing by") {
+        if let Some(st) = child.try_wait().expect("poll standby") {
+            return Err(format!("standby exited {st:?}: {}", log_of(data_dir, log)));
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "no standby within {BOOT:?}: {}",
+                log_of(data_dir, log)
+            ));
+        }
+        std::thread::sleep(POLL);
+    }
+    std::thread::sleep(Duration::from_millis(600));
+    Ok(())
+}
+
 /// Why: the core of #10358 - stand by, take over, stop cleanly.
 /// What: a standby stays alive across many retry ticks behind a healthy holder,
 /// serves after the holder is SIGTERMed, then exits 0 on its own SIGTERM.
@@ -154,7 +182,14 @@ async fn sigterm_while_standing_by_exits_zero_and_leaves_the_holder() {
     let mut holder = spawn_start(dir, "holder.log", false);
     wait_up(dir).await;
     let mut standby = spawn_start(dir, "standby.log", true);
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // #12754: SIGTERM only once the standby is in its wait loop.
+    if let Err(why) = wait_standing_by(dir, "standby.log", &mut standby) {
+        for child in [&mut standby, &mut holder] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        panic!("{why}");
+    }
     term(standby.id());
     let end = wait_exit(&mut standby, Duration::from_secs(15));
     let holder_up = client(dir).is_up().await;

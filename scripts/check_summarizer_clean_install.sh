@@ -3,7 +3,8 @@
 # check_summarizer_clean_install.sh — a clean-HOME install of trusty-summarizer
 # from a locally built release archive (#12262, #12470).
 #
-# Why: 2.0.0 ships trusty-summarizer as a prebuilt archive holding the CLI and
+# Why: the trusty-mpm 2.0.0 release ships trusty-summarizer (crate 0.2.0, tag
+#   `trusty-summarizer-v0.2.0`) as a prebuilt archive holding the CLI and
 #   its converter worker `trusty-summarizer-convert`. After a fresh install
 #   `trusty-summarizer --version` must run from PATH and a PDF and a .docx must
 #   convert with no extra step. Before a tag exists, only a local archive can

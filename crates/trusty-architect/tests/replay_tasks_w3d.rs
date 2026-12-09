@@ -50,23 +50,27 @@ fn replay_all(script: &str) -> Vec<String> {
 
 #[test]
 fn task_tag_recordings_replay_clean_against_the_port() {
-    // Failure path: a refused task-assign relay (exit 3), by env and by file,
-    // and a voice marker naming someone other than the configured owner.
+    // Failure paths (#12897): a refused task-assign relay (exit 3) under
+    // `[pm] task_ref_mode = "refuse"`, a dashboard id, and the text that no
+    // longer exempts (`URGENT`, a voice marker); a malformed config and each
+    // removed setting are named and give warn.
     assert_eq!(
         replay_all("task_tag"),
         [
             "has-tag-dash.json",
             "has-tag-il.json",
             "has-tag-none.json",
-            "relay-bad-mode-file.json",
+            "relay-bad-config.json",
+            "relay-dash-id.json",
             "relay-no-task.json",
             "relay-other-kind.json",
-            "relay-refuse-env.json",
-            "relay-refuse-file.json",
+            "relay-owner.json",
+            "relay-refuse-config.json",
+            "relay-removed-env.json",
+            "relay-removed-file.json",
             "relay-tagged.json",
             "relay-urgent-text.json",
             "relay-urgent.json",
-            "relay-voice-other-name.json",
             "relay-voice.json",
             "relay-warn-appends.json",
             "relay-warn.json",
@@ -76,7 +80,8 @@ fn task_tag_recordings_replay_clean_against_the_port() {
 
 #[test]
 fn task_steer_recordings_replay_clean_against_the_port() {
-    // Failure paths: an unknown id, a closed task, a `--by` with no value.
+    // Failure paths: an unknown id, a closed task, a `--by` with no value,
+    // and (#12294, freeze 2b2096bf06) a refused update that names the task.
     assert_eq!(
         replay_all("task_steer"),
         [
@@ -89,6 +94,7 @@ fn task_steer_recordings_replay_clean_against_the_port() {
             "add-long-text.json",
             "add-repeat-newest.json",
             "add-unknown-id.json",
+            "add-write-refused.json",
             "by-without-value.json",
             "too-few-args.json",
         ]

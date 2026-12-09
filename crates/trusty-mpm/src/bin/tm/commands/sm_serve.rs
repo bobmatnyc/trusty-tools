@@ -14,6 +14,10 @@
 //! Test: dispatch behaviour is covered by `daemon::sm_stdio::tests`; this thin
 //! wiring is exercised at runtime via `tm sm serve --stdio`.
 
+/// The error `tm sm` gives with neither a message nor a subcommand.
+pub(crate) const SM_USAGE: &str =
+    "provide a message (`tm sm <message>`) or a subcommand (`tm sm serve --stdio`)";
+
 use anyhow::{Result, bail};
 
 use crate::cli::CoordinatorAction;

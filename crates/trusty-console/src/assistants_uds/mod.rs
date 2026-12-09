@@ -10,10 +10,12 @@
 //! - the assistants root and the instance rule `ta list` applies
 //!   ([`assistants_root`], [`list_instances`], [`InstanceId`]);
 //! - the ask daemon's wire structs and socket path ([`AskRequest`],
-//!   [`AskReply`], [`PROTOCOL_VERSION`], [`socket_path_in`]);
+//!   [`AskReply`], [`PROTOCOL_VERSION`], [`FilesSession`], [`socket_path_in`]);
 //! - `ask` and `ask_route`, the #11748 ask client and
 //!   `POST /api/console/assistants/{id}/ask`, with the guards on every route;
 //! - `turns`, the tolerant tail read of `<home>/stores/ask-turns.jsonl`;
+//! - `handoffs`, the tolerant fold of `<home>/stores/handoffs.jsonl` (#12453);
+//! - `plans` and `plans_cli`, the plan routes that run `ta plan` (#12865);
 //! - `routes`, the two `GET /api/console/assistants…` handlers.
 //!
 //! Test: `tests.rs` (rules and contract) and `tests/assistants_routes.rs`
@@ -21,6 +23,13 @@
 
 pub mod ask;
 pub mod ask_route;
+// #12453: `GET /api/console/assistants/{id}/handoffs`.
+pub mod handoffs;
+// #12453: which asks the console forwards as the owner's.
+pub mod owner_origin;
+// #12865: the plan routes, run through `ta plan`.
+pub mod plans;
+pub mod plans_cli;
 pub mod routes;
 pub mod turns;
 
@@ -28,6 +37,10 @@ pub mod turns;
 mod ask_tests;
 #[cfg(all(test, unix))]
 mod gate_tests;
+#[cfg(all(test, unix))]
+mod owner_origin_tests;
+#[cfg(all(test, unix))]
+mod plans_tests;
 #[cfg(test)]
 mod tests;
 
@@ -41,10 +54,119 @@ use serde::{Deserialize, Serialize};
 // Literals, not imports (ruling Df0). `tests::the_mirrored_constants_match_the_source`
 // reads each declaration back out of trusty-assistants and fails when one moves.
 
-/// The ask wire protocol version. Mirrors
+/// The newest ask wire protocol version. Mirrors
 /// `crates/trusty-assistants/src/ask/daemon/mod.rs` `PROTOCOL_VERSION`.
 /// Test: `tests::the_mirrored_constants_match_the_source`.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// The oldest version a daemon accepts, and the one a request without a kind
+/// is sent at (`ask/daemon/mod.rs` `MIN_PROTOCOL_VERSION`, #12453).
+/// Test: `tests::the_mirrored_constants_match_the_source`.
+pub const MIN_PROTOCOL_VERSION: u32 = 1;
+
+/// The version a request carrying `kind` is sent at
+/// (`ask/daemon/mod.rs` `request_protocol`). The console sends no kind, so its
+/// requests go at [`MIN_PROTOCOL_VERSION`] and any daemon build answers them.
+/// Test: `tests::the_mirrored_constants_match_the_source`,
+/// `tests::the_wire_shapes_are_pinned`.
+pub fn request_protocol(kind: Option<AskKind>) -> u32 {
+    if kind.is_some() {
+        PROTOCOL_VERSION
+    } else {
+        MIN_PROTOCOL_VERSION
+    }
+}
+
+/// The version a request carrying `files_session` is sent at
+/// (`ask/daemon/mod.rs` `FILES_PROTOCOL_VERSION`, #12832 Dc4). An older
+/// daemon refuses it instead of saving into its default store.
+/// Test: `tests::the_mirrored_constants_match_the_source`.
+pub const FILES_PROTOCOL_VERSION: u32 = 4;
+
+/// The version the console sends a request at: [`FILES_PROTOCOL_VERSION`]
+/// with a files session, else [`request_protocol`] of no kind.
+/// Test: `tests::a_files_session_goes_at_version_4_and_a_bad_one_is_refused`.
+pub fn sent_protocol(files_session: Option<&FilesSession>) -> u32 {
+    if files_session.is_some() {
+        FILES_PROTOCOL_VERSION
+    } else {
+        request_protocol(None)
+    }
+}
+
+/// A UI thread id naming the file store an ask saves into
+/// (`ask/save_markdown.rs` `FilesSession`, #12832 Dc4).
+///
+/// Why: the chat thread must own the files its turn saves; a value that is
+/// not a thread id is refused at the console, never sent.
+/// What: `thr_` and 16 lower-case hex digits, the rule of `ta`'s
+/// `FilesSession::parse`; anything else is `Err`, and a serde error.
+/// Test: `tests::a_files_session_goes_at_version_4_and_a_bad_one_is_refused`,
+/// `tests::the_mirrored_constants_match_the_source`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct FilesSession(String);
+
+impl FilesSession {
+    /// `raw` when it is `thr_` and 16 lower-case hex digits.
+    ///
+    /// # Errors
+    ///
+    /// A message naming the rule `raw` broke.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let hex = raw.strip_prefix("thr_").unwrap_or_default();
+        if hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            Ok(Self(raw.to_owned()))
+        } else {
+            Err("thread_id is not a thread id (`thr_` and 16 lower-case hex digits)".into())
+        }
+    }
+
+    /// The id as a string slice.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for FilesSession {
+    type Error = String;
+    fn try_from(raw: String) -> Result<Self, String> {
+        Self::parse(&raw)
+    }
+}
+
+impl From<FilesSession> for String {
+    fn from(session: FilesSession) -> Self {
+        session.0
+    }
+}
+
+/// Which model an ask runs on (`ask/config.rs` `AskKind`, #12453). The
+/// console never sets one; mirrored so a request with a kind still parses.
+/// Test: `tests::the_wire_structs_match_the_source`, `tests::the_wire_shapes_are_pinned`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AskKind {
+    /// An everyday question.
+    #[default]
+    Ask,
+    /// A brief.
+    Brief,
+}
+
+/// The entry point an ask names (`ask/owner_turns.rs` `AskOrigin`, #12453).
+///
+/// Why: #12453 — the console sends an origin only for the configured owner
+/// on the tailnet; it mirrors the one value it may send.
+/// What: only `cli`, which trusty-assistants' `AskOrigin::is_owner_channel`
+/// accepts. The console never sends any other value; no origin is the default.
+/// Test: `tests::the_wire_structs_match_the_source`, `tests::the_wire_shapes_are_pinned`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskOrigin {
+    /// The owner channel.
+    Cli,
+}
 
 /// The assistants-root override `ta` reads first (`assistants/home.rs`).
 /// Test: `tests::the_mirrored_constants_match_the_source`.
@@ -123,23 +245,61 @@ const MAX_ID_LEN: usize = 64;
 /// Test: `tests::the_wire_shapes_are_pinned`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskRequest {
-    /// The sender's [`PROTOCOL_VERSION`].
+    /// The sender's version: [`request_protocol`] of `kind`.
     pub protocol: u32,
     /// The question, as typed.
     pub question: String,
+    /// Where the daemon logs this ask's usage (trusty-assistants #12518).
+    /// The console never sets it; `None` is omitted from the wire, so an
+    /// older daemon gets the same request bytes.
+    /// Test: `tests::a_request_without_a_usage_log_keeps_the_old_wire_shape`.
+    // #12633: mirror `AskRequest.usage_log`, optional both ways.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_log: Option<PathBuf>,
+    /// The kind of ask (#12453). The console never sets it; `None` is omitted
+    /// from the wire and the request goes at [`MIN_PROTOCOL_VERSION`].
+    /// Test: `tests::a_request_without_a_usage_log_keeps_the_old_wire_shape`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<AskKind>,
+    /// #12832 Dc4: the chat thread whose file store this ask saves into; the
+    /// request then goes at [`FILES_PROTOCOL_VERSION`]. `None` is omitted
+    /// from the wire, so a request without one keeps its bytes.
+    /// Test: `tests::a_files_session_goes_at_version_4_and_a_bad_one_is_refused`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_session: Option<FilesSession>,
+    /// The window-thread key of a plain ask (#12453); `None` is omitted from
+    /// the wire. The console never sends trusty-assistants' `thread`.
+    /// Test: `tests::the_wire_structs_match_the_source`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_key: Option<String>,
+    /// #12945: the UI family the browser reported, already checked by the
+    /// route; display only. `None` is omitted from the wire.
+    /// Test: `tests::the_wire_shapes_are_pinned`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_surface: Option<String>,
+    /// #12453: the owner origin, set only by `owner_origin::ask_origin`; `None`
+    /// (every loopback and non-owner ask) is omitted from the wire.
+    /// Test: `tests::the_wire_shapes_are_pinned`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<AskOrigin>,
 }
 
 /// The daemon's one reply on a connection.
 /// Test: `tests::the_wire_shapes_are_pinned`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskReply {
-    /// The daemon's [`PROTOCOL_VERSION`].
+    /// The request's version, echoed; [`PROTOCOL_VERSION`] on a refusal.
     pub protocol: u32,
     /// The daemon's process id.
     pub daemon_pid: u32,
     /// The answer or the failure.
     #[serde(flatten)]
     pub outcome: ReplyOutcome,
+    /// #12832 Dc4: the names of the files this ask saved, in call order;
+    /// absent on the wire means none.
+    /// Test: `tests::a_files_session_goes_at_version_4_and_a_bad_one_is_refused`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 /// What one ask produced.

@@ -42,6 +42,7 @@ use crate::agent_loop::Transcript;
 use crate::binding::ProjectBinding;
 use crate::events::{
     ContextBudgetSnapshot, Event, IndexReadinessSnapshot, SearchAuditRecord, SessionEventEnvelope,
+    TurnStamp,
 };
 use crate::jsonrpc::{NotifySender, RpcError};
 use crate::mode::HarnessMode;
@@ -284,6 +285,9 @@ struct Execution {
     /// handle was never attached" — two states that otherwise look identical
     /// (`handle: None`) and mean opposite things.
     confirming: bool,
+    /// #12453 (I1): this run's turn id and start, stamped on every envelope
+    /// recorded while it is tracked.
+    turn: TurnStamp,
 }
 
 /// The daemon-owned session registry (Axiom 4).
@@ -648,7 +652,10 @@ impl SessionRegistry {
     /// session was resumable (`is_resumable`), transitions it back to
     /// `Running` and publishes `Event::SessionStatusChanged` — matching the
     /// transition every other status change in this module publishes.
+    /// #12453 (I1): also mints the run's [`TurnStamp`]; `record` stamps it on
+    /// every envelope until `finish_execution` clears the slot.
     /// Test: `registry_tests::begin_execution_rejects_second_overlapping_run`,
+    /// `registry_tests::envelopes_inside_a_run_carry_its_turn_stamp`,
     /// `registry_tests::begin_execution_rejects_terminal_session`,
     /// `registry_tests::begin_execution_unknown_session_errors`,
     /// `registry_tests::begin_execution_resumes_a_finished_session`,
@@ -682,6 +689,10 @@ impl SessionRegistry {
                 cancel: Arc::clone(&cancel),
                 handle: None,
                 confirming: false,
+                turn: TurnStamp {
+                    turn_id: Uuid::new_v4().to_string(),
+                    started_at: Utc::now(),
+                },
             });
             (cancel, resumed)
         };
@@ -983,7 +994,10 @@ impl SessionRegistry {
                 return;
             };
             entry.seq += 1;
-            let envelope = SessionEventEnvelope::new(id.to_string(), entry.seq, Utc::now(), event);
+            let mut envelope =
+                SessionEventEnvelope::new(id.to_string(), entry.seq, Utc::now(), event);
+            // #12453 (I1): an event recorded during a run carries its turn.
+            envelope.turn = entry.execution.as_ref().map(|e| e.turn.clone());
             if entry.ring.len() >= self.ring_capacity {
                 entry.ring.pop_front();
             }

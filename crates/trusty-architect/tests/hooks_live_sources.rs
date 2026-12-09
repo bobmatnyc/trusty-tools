@@ -17,6 +17,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use trusty_architect::FakeClock;
 use trusty_architect::hooks::cli::{self, Deps, Printed, shadow_dir};
+use trusty_architect::hooks::live_writes::SystemEffects;
 
 const OWNER: &str = "Ann";
 const BIN: &str = env!("CARGO_BIN_EXE_trusty-architect-hooks");
@@ -104,6 +105,7 @@ fn run_step(wd: &World, vars: &[(String, String)], d: &Value, now: f64) -> Print
         checkout: Some(&wd.w),
         clock: Arc::new(FakeClock::new(now)),
         pane_session: &|_| None,
+        effects: &SystemEffects,
     };
     cli::run(
         &["pending-hook-dedupe".to_owned()],

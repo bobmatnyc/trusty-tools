@@ -250,6 +250,8 @@ fn relays(block: &Value, ts: &str) -> Vec<(String, String, &'static str)> {
 }
 
 /// `RELAY_SH.finditer`: `scripts/relay\.sh\s+(\S+)\s+"((?:[^"\\]|\\.)*)"`.
+/// #12897: plus leading `--no-task` / `--owner` flags, skipped before the
+/// session (`relay_sh_flags_are_never_the_session` in `tests/chat_parity.rs`).
 fn relay_sh(cmd: &str) -> Vec<(String, String)> {
     let c = chars(cmd);
     let (mut out, mut i) = (Vec::new(), 0);
@@ -266,11 +268,21 @@ fn relay_sh(cmd: &str) -> Vec<(String, String)> {
         if !sp(&mut j) {
             continue;
         }
-        let t0 = j;
-        while c.get(j).is_some_and(|x| !is_space(*x)) {
-            j += 1;
+        // #12897: relay.sh's leading flags are never the session name.
+        let mut to;
+        loop {
+            let t0 = j;
+            while c.get(j).is_some_and(|x| !is_space(*x)) {
+                j += 1;
+            }
+            to = st(&c[t0..j]);
+            if !matches!(to.as_str(), "--no-task" | "--owner") {
+                break;
+            }
+            if !sp(&mut j) {
+                break;
+            }
         }
-        let to = st(&c[t0..j]);
         if !sp(&mut j) || c.get(j) != Some(&'"') {
             continue;
         }

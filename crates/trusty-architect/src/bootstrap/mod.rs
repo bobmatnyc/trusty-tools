@@ -38,6 +38,10 @@
 //!   file as it was;
 //! - init, doctor, architect-start: the checkout is the one at or above the
 //!   working directory (the scripts use their own location); none refuses;
+//! - init, doctor, architect-start: each `tmux` call is bounded by
+//!   [`crate::tmux::TMUX_TIMEOUT`] and doctor's `datg acts` read by hydrate's
+//!   8 s bound; an overrun reads as tmux not running or a `FAIL` line (the
+//!   scripts wait forever);
 //! - init, doctor: the supervisor grant is read from `<config dir>/.trusty-mpm/
 //!   config.toml` ([`grant_config`]), so `TRUSTY_MPM_CONFIG_DIR` and
 //!   `install.toml` move it as they move tm's (the scripts read under `$HOME`).
@@ -80,7 +84,8 @@ pub(crate) struct ChildError {
 /// What: runs `argv` with exactly `environ`, in `cwd` when given; `timeout`
 /// bounds it as `subprocess.run(timeout=...)` does, `None` waits as a shell
 /// does. A child that cannot start or overruns is a [`ChildError`].
-/// Test: `hydrate_goldens_replay_against_the_port`, `start_fails_when_the_poller_does_not_start`.
+/// Test: `hydrate_goldens_replay_against_the_port`, `start_fails_when_the_poller_does_not_start`,
+/// `run_child_times_out_and_reaps_the_child`, `run_child_names_a_child_that_cannot_start`.
 pub(crate) fn run_child(
     argv: &[String],
     cwd: Option<&Path>,
@@ -196,7 +201,8 @@ pub(crate) fn grep_qs(file: &Path, pattern: &str) -> bool {
 /// relative env value, a broken `install.toml`; traced at debug level), which
 /// the callers read as "no grant". With neither override the path is
 /// `$HOME/.trusty-mpm/config.toml`, the scripts' path.
-/// Test: `grant_config_is_the_scripts_path_and_follows_the_config_dir`.
+/// Test: `grant_config_is_the_scripts_path_and_follows_the_config_dir`,
+/// `grant_config_is_none_when_the_config_dir_does_not_resolve`.
 pub(crate) fn grant_config(env: &dyn Fn(&str) -> Option<String>) -> Option<std::path::PathBuf> {
     let base = env("HOME")?;
     match crate::install_paths::config_dir(Path::new(&base), env) {
@@ -208,16 +214,106 @@ pub(crate) fn grant_config(env: &dyn Fn(&str) -> Option<String>) -> Option<std::
     }
 }
 
-/// `tmux ARGS` with the scripts' environment; `None` when tmux cannot run.
+/// Why: a hung tmux server must not hang `init`, `doctor` or `architect-start`.
+/// What: `tmux ARGS` with the scripts' environment, bounded by
+/// [`crate::tmux::TMUX_TIMEOUT`]; `None` when tmux cannot run or overruns.
+/// Test: `doctor_bounds_a_hung_tmux_and_datg`.
 pub(crate) fn tmux(environ: &[(String, String)], args: &[&str]) -> Option<Ran> {
     let mut argv = vec!["tmux".to_owned()];
     argv.extend(args.iter().map(|a| (*a).to_owned()));
-    run_child(&argv, None, environ, None).ok()
+    // #12290: bounded like every other tmux call in the crate (the scripts wait forever).
+    run_child(&argv, None, environ, Some(crate::tmux::TMUX_TIMEOUT)).ok()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::grant_config;
+    use super::{grant_config, run_child};
+    use std::time::{Duration, Instant};
+
+    fn path_env() -> Vec<(String, String)> {
+        vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned())]
+    }
+
+    /// Why: #12290: `run_child`'s timeout arm had no test.
+    /// What: a stub that writes its pid and execs `sleep 30`, bounded at 300 ms:
+    /// `TimeoutExpired` comes back no sooner than the bound, and the pid is gone
+    /// (reaped: an unreaped zombie still answers `kill(pid, 0)`).
+    /// Test: this test.
+    #[test]
+    fn run_child_times_out_and_reaps_the_child() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let pid_file = dir.path().join("pid");
+        let script = format!("echo $$ > '{}'; exec sleep 30", pid_file.display());
+        let argv = ["/bin/sh".to_owned(), "-c".to_owned(), script];
+        let timeout = Duration::from_millis(300);
+        let start = Instant::now();
+        let result = run_child(&argv, None, &path_env(), Some(timeout));
+        let elapsed = start.elapsed();
+        let err = match result {
+            Err(e) => e,
+            Ok(r) => return Err(format!("the child finished: {r:?}").into()),
+        };
+        assert_eq!(err.class, "TimeoutExpired", "{err:?}");
+        assert!(err.text.starts_with("timed out after "), "{err:?}");
+        assert!(elapsed >= timeout, "returned before the bound: {elapsed:?}");
+        // See #12290: wall-clock upper bound is a hang guard; host load stretched 2s
+        assert!(elapsed < timeout + Duration::from_secs(10), "{elapsed:?}");
+        // The child is reaped, so the file holds its final content.
+        let text = std::fs::read_to_string(&pid_file)?;
+        let pid: i32 = text.trim().parse()?;
+        // SAFETY: signal 0 only probes; a reaped pid is ESRCH.
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        assert!(!alive, "child {pid} was left running or unreaped");
+        Ok(())
+    }
+
+    /// Why: #12290: a missing binary or an empty argv must be a `ChildError`, never a panic.
+    /// What: a path that does not exist, unbounded and bounded, is
+    /// `FileNotFoundError` with Python's text; an empty argv is `IndexError`.
+    /// Test: this test.
+    #[test]
+    fn run_child_names_a_child_that_cannot_start() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("no-such-binary");
+        let missing = missing.to_string_lossy().into_owned();
+        for timeout in [None, Some(Duration::from_secs(5))] {
+            let err = run_child(std::slice::from_ref(&missing), None, &path_env(), timeout)
+                .expect_err("a missing binary cannot start");
+            assert_eq!(err.class, "FileNotFoundError", "{timeout:?}");
+            assert_eq!(
+                err.text,
+                format!("[Errno 2] No such file or directory: '{missing}'"),
+                "{timeout:?}"
+            );
+        }
+        let err = run_child(&[], None, &path_env(), None).expect_err("an empty argv");
+        assert_eq!(
+            (err.class, err.text.as_str()),
+            ("IndexError", "list index out of range")
+        );
+    }
+
+    /// Why: #12290 (PR #12428 note): the `Err` arm of `grant_config` had no test.
+    /// What: a relative `TRUSTY_MPM_CONFIG_DIR`, then a broken `install.toml`
+    /// under `HOME`: both resolve to no grant file, which the callers read as
+    /// "no grant".
+    /// Test: this test.
+    #[test]
+    fn grant_config_is_none_when_the_config_dir_does_not_resolve() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = tmp.path().to_string_lossy().into_owned();
+        let relative = |k: &str| match k {
+            "HOME" => Some(base.clone()),
+            "TRUSTY_MPM_CONFIG_DIR" => Some("rel/dir".to_owned()),
+            _ => None,
+        };
+        assert_eq!(grant_config(&relative), None);
+        let file = crate::install_paths::install_file_path(tmp.path());
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&file, "config_dir = \"/x\nnot toml\n").expect("write install.toml");
+        let home_only = |k: &str| (k == "HOME").then(|| base.clone());
+        assert_eq!(grant_config(&home_only), None);
+    }
 
     #[test]
     fn grant_config_is_the_scripts_path_and_follows_the_config_dir() {

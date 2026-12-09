@@ -50,6 +50,7 @@ fn params(agents: &TempDir, project: &TempDir, session_id: &str) -> TaskRunParam
             .expect("tempdir must bind"),
         agents_dir: agents.path().to_path_buf(),
         model_override: None,
+        engineer_provider: None,
         mode: crate::mode::HarnessMode::default(),
         deadline_secs: None,
         no_delegate: false,
@@ -142,6 +143,7 @@ fn resolve_engineer_model_falls_back_to_embedded_when_disk_config_missing() {
             .expect("tempdir must bind"),
         agents_dir: empty_agents.path().to_path_buf(),
         model_override: None,
+        engineer_provider: None,
         mode: crate::mode::HarnessMode::default(),
         deadline_secs: None,
         no_delegate: false,
@@ -282,6 +284,30 @@ fn daily_driver_skills_catalog_some_when_skills_exist() {
     assert_eq!(resolver.resolve("demo").as_deref(), Some("full body"));
 }
 
+/// #12707 (T6): the daemon path's factory takes `bash`'s default timeout from
+/// a run deadline above 120 s, read off the registered tool's schema.
+/// Test: this test.
+#[tokio::test]
+async fn project_tool_factory_bash_default_follows_a_long_deadline() {
+    let agents = tempfile::tempdir().expect("agents tempdir");
+    let project = tempfile::tempdir().expect("project tempdir");
+    let p = TaskRunParams {
+        deadline_secs: Some(1800),
+        ..params(&agents, &project, "bash-deadline")
+    };
+    let registry = project_tool_factory(&p, project.path(), None)
+        .build(
+            &crate::agents::AgentConfig::default(),
+            &RunContext::default(),
+        )
+        .await;
+    let schema = registry.schema_for("bash").expect("bash registered");
+    assert!(
+        schema.to_string().contains("default of 1740 s"),
+        "registered bash must default to 1740 s: {schema}"
+    );
+}
+
 /// `ProjectToolFactory::build` threads the run's resolved `HarnessMode` onto
 /// the engineer's `EditTool` (#2073) — under `HarnessMode::Parity`, the
 /// dispatched `edit` call must prefer a supplied unified-diff payload even
@@ -300,6 +326,7 @@ async fn project_tool_factory_threads_parity_mode_into_edit_tool() {
         mode: crate::mode::HarnessMode::Parity,
         skill_resolver: None,
         mcp: tokio::sync::OnceCell::new(),
+        bash_timeout: std::time::Duration::from_secs(120),
     };
     let agent = crate::agents::AgentConfig::default();
     let ctx = crate::tools::RunContext {
@@ -342,17 +369,25 @@ async fn engineer_registry_reads_embedded_agent_skill_pointers() {
         mode: crate::mode::HarnessMode::DailyDriver,
         skill_resolver: None,
         mcp: tokio::sync::OnceCell::new(),
+        bash_timeout: std::time::Duration::from_secs(120),
     };
     let registry = factory.build(&agent, &RunContext::default()).await;
+    // #12707: other roster agents point at more skills; check the ones
+    // rust-engineer's chain carries (the 5 BASE pointers).
+    let mut checked = 0;
     for (relative, content) in crate::agents::skill_refs::tests::test_refs().iter() {
         let pointer = user_skill_refs_dir().join(relative).display().to_string();
-        assert!(agent.system_prompt.content.contains(&pointer), "{pointer}");
+        if !agent.system_prompt.content.contains(&pointer) {
+            continue;
+        }
+        checked += 1;
         let out = registry
             .dispatch("read_file", serde_json::json!({ "path": pointer }))
             .await;
         assert!(!out.is_error(), "{pointer}: {}", out.content());
         assert_eq!(out.content(), content);
     }
+    assert!(checked >= 5, "rust-engineer carries the BASE pointers");
 }
 
 /// #2152: `ProjectToolFactory::build` registers `use_skill` when a skill
@@ -395,6 +430,7 @@ async fn engineer_registry_includes_use_skill_when_catalog_present() {
         mode: crate::mode::HarnessMode::DailyDriver,
         skill_resolver: Some(resolver),
         mcp: tokio::sync::OnceCell::new(),
+        bash_timeout: std::time::Duration::from_secs(120),
     };
     let registry = with_resolver
         .build(
@@ -412,6 +448,7 @@ async fn engineer_registry_includes_use_skill_when_catalog_present() {
         mode: crate::mode::HarnessMode::DailyDriver,
         skill_resolver: None,
         mcp: tokio::sync::OnceCell::new(),
+        bash_timeout: std::time::Duration::from_secs(120),
     };
     let registry = without_resolver
         .build(

@@ -112,6 +112,10 @@ pub mod store_integrity;
 // #5699: the post-send submit probe — what a pane read can actually establish
 // about a `session_send` that tmux accepted.
 pub mod submit_probe;
+// #12897: the task-id gate on relays, keyed by a mandatory send origin.
+pub mod relay_gate;
+// #12236: the box text a failed clear left, reported by `session_send`.
+pub mod box_residual;
 pub mod task_inject;
 pub mod workspace_guard;
 // #6497: the explicit ownership transfer for a tree whose owner is provably
@@ -134,6 +138,12 @@ pub(crate) mod worktree_nested;
 // #12339: the reap and the orphan sweep keep a worktree whose branch has an
 // open PR, or whose PR state cannot be read.
 pub(crate) mod worktree_open_pr_gate;
+// #12640: the gate's GitHub budget — one listing per repository, a cache, and
+// a stop on a rate-limit refusal.
+pub(crate) mod worktree_open_pr_budget;
+// #12640: the reclaim survey's one REST pull-request listing per repository,
+// stopped at the first refusal.
+pub(crate) mod worktree_pr_rest;
 // #7771, #8301: the session-safe ownership rule prune and `tm pr cleanup` share.
 pub(crate) mod worktree_owner_gate;
 pub(crate) mod worktree_ownership;
@@ -388,11 +398,13 @@ pub use architect_register::{
     ArchitectRegistration, BindingVerifier, RegisterError, RegisteredSession, RegistrationReport,
 };
 pub use blocked_prompt::BlockedPrompt;
+pub use box_residual::BoxResidual;
 pub use decision::{AnswerClaim, AnswerOutcome, Claim, DecisionAnswer, DecisionId};
 pub use injection_status::InjectionStatus;
 pub use manager::{ManagedError, ManagedTmuxDriver, ReconcileReport, SessionManager};
 pub use prune::{MAX_EPHEMERAL_AGE_HOURS, PruneAction, PruneFilter, PruneOutcome, PrunedSession};
 pub use record::{ManagedSessionId, ManagedSessionState, RecordError, SessionRecord, StopCause};
+pub use relay_gate::SendOrigin;
 pub use retention::{
     RetentionDebounce, RetentionOutcome, RetentionVerdict, TERMINAL_RECORD_RETENTION_DAYS,
     retention_verdict,
@@ -403,7 +415,7 @@ pub use session_kind::SessionKind;
 pub use slots::{NumberedSlot, SlotRegistry};
 pub use stop::StopReport;
 pub use store::{SessionStore, StoreDegradation, StoreError};
-pub use submit_probe::{SubmitState, classify_submit};
+pub use submit_probe::{SubmitOutcome, SubmitState, classify_submit};
 pub use task_inject::should_inject_task;
 pub use worktree_claude_registry::host_claude_config_roots;
 pub use worktree_safety::{DirtyWorktree, DirtyWorktreePolicy};

@@ -7,18 +7,28 @@
 //! What: `MetricsCache` is the read/write handle (Arc<RwLock<Option<…>>>).
 //! `start` spawns a background task that calls `McpServiceHandle::poll_metrics`
 //! every `interval` seconds and writes the result into the cache. On failure
-//! the previous cached value is retained and a warning is logged.
+//! the previous cached value is retained; #12849: failures back off
+//! exponentially ([`POLL_BACKOFF_CAP`]) and log WARN once per failing run.
 //! Test: `test_metrics_cache_initialises_empty` and
-//! `test_metrics_cache_overwrite` in this module.
+//! `test_metrics_cache_overwrite` in this module;
+//! `poller_backs_off_and_warns_once_for_a_failing_service_12849`.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::RwLock;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 use trusty_common::console_metrics::ConsoleMetricsReport;
 
-use crate::mcp_handle::McpServiceHandle;
+use crate::mcp_handle::{McpHandleError, McpServiceHandle};
+use crate::retry::{FailureEdge, PollBackoff, warn_or_debug};
+
+/// The longest a failing service waits between polls (#12849).
+///
+/// Why: long enough that a service stuck behind a 30 s call timeout is not
+/// re-asked every 15 s, short enough that a recovered service reappears on the
+/// dashboard within two minutes.
+pub const POLL_BACKOFF_CAP: Duration = Duration::from_secs(120);
 
 // ─── cache ───────────────────────────────────────────────────────────────────
 
@@ -78,29 +88,34 @@ impl MetricsCache {
 
 // ─── background task ────────────────────────────────────────────────────────
 
+/// Run one poll and write the report into `cache` on success.
+///
+/// What: returns the handle's error unlogged, so the loop chooses the level.
+/// Test: `poller_backs_off_and_warns_once_for_a_failing_service_12849`.
+async fn try_poll(handle: &McpServiceHandle, cache: &MetricsCache) -> Result<(), McpHandleError> {
+    let report = handle.poll_metrics().await?;
+    debug!(
+        service_id = %report.service_id,
+        status = ?report.status,
+        "metrics_poller: poll succeeded"
+    );
+    cache.set(report).await;
+    Ok(())
+}
+
 /// Run one poll cycle against `handle` and update `cache` on success.
 ///
 /// Why: Extracted so the loop body is easy to reason about in isolation.
-/// What: Calls `handle.poll_metrics()`. On success writes to cache and logs
-/// `debug!`. On failure retains the previous cache value and logs `warn!`.
+/// What: [`try_poll`]; a failure keeps the previous cache value and logs at
+/// DEBUG, because the background loop owns the WARN for that service (#12849).
 /// Test: Covered by end-to-end smoke test (no live binary available in unit tests).
 ///
 // #6360: `pub(crate)` so a completed delete can refresh the roster it changed
 // immediately, instead of leaving the dashboard on a cache written up to one
 // poll interval ago. See `routes::deletes::refresh_metrics`.
 pub(crate) async fn poll_once(handle: &McpServiceHandle, cache: &MetricsCache) {
-    match handle.poll_metrics().await {
-        Ok(report) => {
-            debug!(
-                service_id = %report.service_id,
-                status = ?report.status,
-                "metrics_poller: poll succeeded"
-            );
-            cache.set(report).await;
-        }
-        Err(e) => {
-            warn!(error = %e, "metrics_poller: poll failed — retaining previous cache");
-        }
+    if let Err(e) = try_poll(handle, cache).await {
+        debug!(service = handle.binary(), error = %e, "metrics_poller: one-off poll failed");
     }
 }
 
@@ -111,21 +126,42 @@ pub(crate) async fn poll_once(handle: &McpServiceHandle, cache: &MetricsCache) {
 /// Accepts `Arc<McpServiceHandle>` so the caller (lib.rs::run_serve) can share
 /// the same handle with on-demand routes (e.g. the analyze visualize route)
 /// without starting a second child process for the same binary.
-/// What: Spawns a tokio task that immediately calls `poll_once`, then repeats
-/// every `interval`. The spawned task logs `error!` if the loop ever exits
-/// (panic-safe: the outer `tokio::spawn` will not propagate the panic to the
-/// caller).
-/// Test: Not tested directly (requires a live binary); the cache and handle
-/// logic are tested in their respective modules.
+/// What: Spawns a tokio task that polls immediately, then waits `interval`
+/// after a success. #12849: after a failure it waits on [`PollBackoff`]
+/// (`interval` doubling to [`POLL_BACKOFF_CAP`]); the first failure of a run
+/// logs WARN, repeats log DEBUG, and the success that ends the run logs INFO.
+/// Test: `poller_backs_off_and_warns_once_for_a_failing_service_12849`; the
+/// schedule itself is `poll_backoff_doubles_to_the_cap_and_resets_on_success_12849`.
 pub fn start(handle: Arc<McpServiceHandle>, cache: MetricsCache, interval: Duration) {
     tokio::spawn(async move {
         info!(
             "metrics_poller: starting (interval={}s)",
             interval.as_secs()
         );
+        let mut pace = PollBackoff::new(interval, POLL_BACKOFF_CAP);
+        let edge = FailureEdge::default();
+        let service = handle.binary().to_owned();
         loop {
-            poll_once(&handle, &cache).await;
-            tokio::time::sleep(interval).await;
+            let delay = match try_poll(&handle, &cache).await {
+                Ok(()) => {
+                    if edge.recover() {
+                        info!(service = %service, "metrics_poller: poll recovered");
+                    }
+                    pace.after_success()
+                }
+                Err(e) => {
+                    let delay = pace.after_failure();
+                    warn_or_debug!(
+                        edge.fail(),
+                        service = %service,
+                        error = %e,
+                        next_poll_secs = delay.as_secs_f32(),
+                        "metrics_poller: poll failed — retaining previous cache, backing off"
+                    );
+                    delay
+                }
+            };
+            tokio::time::sleep(delay).await;
         }
     });
 }

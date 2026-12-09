@@ -869,6 +869,8 @@ pub struct ManagedAdoptResponse {
 pub struct ManagedSendInputRequest {
     /// Text to inject into the session's tmux pane.
     pub text: String,
+    /// #12897: `relay` or `owner`; the daemon checks only a relay.
+    pub origin: crate::client::command::SendAs,
 }
 
 /// Response body for `POST /api/v1/sessions/managed/{id}/send`.
@@ -883,6 +885,9 @@ pub struct ManagedSendInputResponse {
     /// tmux session name the text was sent to.
     #[serde(default)]
     pub tmux_name: String,
+    /// #12897: set when a relay with no `Task: <id>` was sent in warn mode.
+    #[serde(default)]
+    pub warning: Option<String>,
 }
 
 /// Request body for `POST /api/v1/sessions/managed/{id}/answer`.

@@ -31,6 +31,8 @@ pub mod daemon;
 pub mod engine;
 pub mod engine_run;
 pub mod fresh;
+// #12294: `id_headroom.verdict`, the `ids_headroom` artifact check.
+pub mod headroom;
 pub mod logger;
 pub mod parity;
 pub mod parity_join;

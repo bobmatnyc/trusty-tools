@@ -1156,6 +1156,37 @@ async fn begin_execution_resumes_a_finished_session() {
     );
 }
 
+/// #12453 (I1): every envelope recorded during a run carries that run's turn
+/// stamp, envelopes outside a run carry none, and each run mints a new id.
+#[tokio::test]
+async fn envelopes_inside_a_run_carry_its_turn_stamp() {
+    let registry = SessionRegistry::new();
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+
+    registry.begin_execution(&session.id).unwrap();
+    registry.send(&session.id, "during").unwrap();
+    registry.finish_execution(&session.id);
+    registry.send(&session.id, "after").unwrap();
+    registry.begin_execution(&session.id).unwrap();
+    registry.send(&session.id, "second").unwrap();
+
+    let replay = registry.replay(&session.id).unwrap();
+    let turn_of = |wanted: &str| {
+        replay
+            .iter()
+            .find(|e| matches!(&e.event, Event::SessionInput { input, .. } if input == wanted))
+            .expect("input recorded")
+            .turn
+            .clone()
+    };
+    assert_eq!(replay[0].turn, None, "SessionStarted precedes any run");
+    let first = turn_of("during").expect("in-run envelope is stamped");
+    assert_eq!(turn_of("after"), None, "no run, no stamp");
+    let second = turn_of("second").expect("in-run envelope is stamped");
+    assert_ne!(first.turn_id, second.turn_id);
+    assert!(second.started_at >= first.started_at);
+}
+
 /// (#3888) A session whose call landed in `TurnCapExceeded` (this call's
 /// `AgentLoopConfig::max_turns` budget ran out, not a real failure) must be
 /// resumable via `begin_execution` exactly like a `Finished` session —

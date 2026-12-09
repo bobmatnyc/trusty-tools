@@ -1407,19 +1407,20 @@ dependencies = [
 
 [[package]]
 name = "calamine"
-version = "0.38.0"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f431b67cba6122a1f7d26b7adafc71bbdf07026095fe811f5efc025d8748e1d8"
+checksum = "9398389a38765d5f346e2c6fff6515d2b222b3d1578c1177bc2222e9e5f17710"
 dependencies = [
  "atoi_simd",
  "byteorder",
+ "cfb 0.16.0",
  "codepage",
  "encoding_rs",
  "fast-float2",
  "log",
  "quick-xml 0.42.0",
  "serde",
- "zip 9.0.5",
+ "zip 9.4.1",
 ]
 
 [[package]]
@@ -1645,6 +1646,17 @@ dependencies = [
  "byteorder",
  "fnv",
  "uuid",
+]
+
+[[package]]
+name = "cfb"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fef29b910ef2b9dbecc60168d1568d643c633b0518af970c17e83bd5f6e2c94f"
+dependencies = [
+ "fnv",
+ "uuid",
+ "web-time",
 ]
 
 [[package]]
@@ -5174,7 +5186,7 @@ version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a588916bfdfd92e71cacef98a63d9b1f0d74d6599980d11894290e7ddefffcf7"
 dependencies = [
- "cfb",
+ "cfb 0.7.3",
 ]
 
 [[package]]
@@ -9299,10 +9311,11 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.150"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
  "indexmap 2.14.0",
  "itoa",
  "memchr",
@@ -11414,7 +11427,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-agents-common"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11500,7 +11513,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-architect"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -11534,9 +11547,12 @@ dependencies = [
  "flate2",
  "fs4 1.1.0",
  "futures",
+ "hmac 0.12.1",
  "indexmap 2.14.0",
+ "keyring",
  "libc",
  "mime_guess",
+ "ratatui",
  "redb 4.3.0",
  "regex",
  "reqwest 0.12.28",
@@ -11563,6 +11579,8 @@ dependencies = [
  "trusty-memory",
  "trusty-okf",
  "trusty-search",
+ "trusty-websearch",
+ "unicode-width",
  "usearch",
  "uuid",
  "walkdir",
@@ -11570,7 +11588,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-browser"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -11596,7 +11614,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-channels"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -11625,7 +11643,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-code"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11681,7 +11699,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-code-tui"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11689,13 +11707,14 @@ dependencies = [
  "ratatui",
  "serde",
  "serde_json",
+ "thiserror 1.0.69",
  "tokio",
  "tracing",
 ]
 
 [[package]]
 name = "trusty-common"
-version = "0.70.13"
+version = "0.71.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11706,6 +11725,7 @@ dependencies = [
  "aws-types",
  "axum",
  "base64 0.22.1",
+ "block2",
  "bytes",
  "candle-core 0.8.4",
  "candle-nn 0.8.4",
@@ -11731,6 +11751,7 @@ dependencies = [
  "keyring",
  "libc",
  "lru 0.16.4",
+ "objc2",
  "object_store",
  "ort",
  "parking_lot",
@@ -11816,7 +11837,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-console"
-version = "0.14.3"
+version = "0.14.4"
 dependencies = [
  "anyhow",
  "axum",
@@ -11883,17 +11904,17 @@ name = "trusty-delegation-guard"
 version = "0.1.0"
 dependencies = [
  "hex",
- "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "thiserror 1.0.69",
+ "trusty-common",
  "uuid",
 ]
 
 [[package]]
 name = "trusty-embedderd"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -11911,7 +11932,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-embedderd-py"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -11949,7 +11970,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-gworkspace"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -11975,7 +11996,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-installer"
-version = "0.17.6"
+version = "0.17.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -12003,7 +12024,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-mcp"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -12070,13 +12091,12 @@ dependencies = [
 
 [[package]]
 name = "trusty-mpm"
-version = "1.15.1"
+version = "1.16.2"
 dependencies = [
  "anyhow",
  "async-trait",
  "axum",
  "base64 0.22.1",
- "block2",
  "chrono",
  "clap",
  "colored 2.2.0",
@@ -12098,7 +12118,6 @@ dependencies = [
  "lru 0.16.4",
  "nix 0.29.0",
  "notify",
- "objc2",
  "parking_lot",
  "ratatui",
  "regex",
@@ -12231,7 +12250,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-search"
-version = "1.2.0"
+version = "1.2.3"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -12321,13 +12340,14 @@ dependencies = [
  "uuid",
  "walkdir",
  "which 6.0.3",
- "zip 9.0.5",
+ "zip 9.4.1",
 ]
 
 [[package]]
 name = "trusty-secrets"
 version = "0.9.4"
 dependencies = [
+ "core-foundation 0.10.1",
  "dirs 5.0.1",
  "fd-lock",
  "keyring",
@@ -12446,6 +12466,12 @@ name = "typed-path"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8e28f89b80c87b8fb0cf04ab448d5dd0dd0ade2f8891bae878de66a75a28600e"
+
+[[package]]
+name = "typed-path"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
 
 [[package]]
 name = "typeid"
@@ -14443,21 +14469,24 @@ dependencies = [
  "crc32fast",
  "indexmap 2.14.0",
  "memchr",
- "typed-path",
+ "typed-path 0.12.3",
 ]
 
 [[package]]
 name = "zip"
-version = "9.0.5"
+version = "9.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e04976da629d3b04204ba8105b396a193af8ad2583b2c79bfb3ab8af580a11e"
+checksum = "23f17fbc870bfac28c6228aed7d6e6df352e26bf7015c4313727e16a7a01ce5e"
 dependencies = [
  "crc32fast",
  "flate2",
+ "getrandom 0.4.2",
  "indexmap 2.14.0",
+ "libc",
  "memchr",
  "nix 0.31.3",
- "typed-path",
+ "typed-path 0.13.0",
+ "windows-sys 0.61.2",
  "zopfli",
 ]
 

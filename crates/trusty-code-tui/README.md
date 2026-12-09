@@ -4,9 +4,8 @@ A library used by trusty-code for `tcode tui`: the engine-agnostic terminal-UI s
 
 Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
 
-The engine-agnostic terminal-UI seam behind trusty-code's `tcode tui`. It was
-also shared with the `tagent` REPL until #11632 cut that REPL and renamed the
-crate to trusty-assistants.
+The engine-agnostic terminal-UI seam behind trusty-code's `tcode tui`. only
+trusty-code uses it.
 
 Both products need the same ratatui event loop, widgets, and line editing.
 Forking one for the other would duplicate that code and let the two drift, so
@@ -37,8 +36,7 @@ tagent migration window — see the comment in `Cargo.toml`.
 
 ## Design
 
-DOC-50 (`docs/specs/DOC-50-tcode-tui-claude-code-clone.md`) §2.2 and §5, epic
-[#3411](https://github.com/bobmatnyc/trusty-tools/issues/3411).
+DOC-50 (`docs/specs/DOC-50-tcode-tui-claude-code-clone.md`) §2.2 and §5.
 
 ## License
 

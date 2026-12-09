@@ -127,6 +127,8 @@ mod tm_hook_pm_guard_false_positives;
 mod tm_hook_pm_guard_stale_copy_10574;
 // #11353: GP-051 on the live `Agent` dispatch path.
 mod tm_hook_pm_guard_fable_11353;
+// #12897: GP-057, the PM dispatch's `Task:` line, in both modes.
+mod tm_hook_pm_guard_task_ref_12897;
 // #10033: `tm fleet relaunch` denied for every hooked session, under each bypass.
 mod tm_hook_pm_guard_fleet_relaunch_10033;
 mod tm_hook_pm_guard_head_switch;
@@ -172,6 +174,12 @@ mod tm_hook_session_start_taint_8433;
 mod tm_hook_standing_rules_10960;
 // #11398: the PM's per-turn `Task: <id>@<MMDD>` stamp from datg.
 mod tm_hook_turn_task_11398;
+// #12897: per-turn rows written by the hooks, read back by `tm turns`.
+mod tm_turn_ledger_12897;
+// #12715: a trusty-* MCP server older than its installed binary gets a notice.
+mod tm_hook_mcp_drift_12715;
+// #9389: the human-prompt capture exits 0 with the daemon down.
+mod tm_hook_capture_prompt_9389;
 // #10575: the warn-only completion-evidence Stop check.
 mod tm_hook_completion_evidence_10575;
 // #11431: the shadow minimal pm-guard never blocks.

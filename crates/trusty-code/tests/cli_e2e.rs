@@ -188,6 +188,77 @@ fn run_task_json_carries_turns_usage_cost_and_transcript() {
     );
 }
 
+/// Why (#12518): a typo in a Stage 1 override must fail the run, not run it
+/// on the defaults and let it be counted.
+/// What: `run-task` with an unreadable `TCODE_CACHE_PLACEMENT`, then an
+/// unreadable `TCODE_CONTEXT_WINDOW`, exits non-zero and names the variable
+/// and the value on stderr. Before the fix both ran to exit 0.
+/// Test: this test.
+#[test]
+fn run_task_fails_on_an_unreadable_override() {
+    let project = project_with_agents();
+    for (var, value) in [
+        ("TCODE_CACHE_PLACEMENT", "system,"),
+        ("TCODE_CONTEXT_WINDOW", "1_000_000"),
+    ] {
+        let output = support::tcode_command()
+            .args(["run-task", "pm", "say hi", "--project"])
+            .arg(project.path())
+            .arg("--json")
+            .env("TCODE_MOCK_LLM", "echo")
+            .env(var, value)
+            .output()
+            .expect("spawn tcode run-task");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "{var}={value:?} must fail the run; stdout: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(
+            stderr.contains(var) && stderr.contains(value),
+            "stderr must name {var} and {value:?}: {stderr}"
+        );
+    }
+}
+
+/// Why (#12518): a Stage 1 result must say which overrides it ran under.
+/// What: `run-task --json` under a forced placement and the 1M window
+/// carries `request_overrides` with both, the default beta flag and an
+/// empty dropped-marker list (the mock model is not a Bedrock route).
+/// Test: this test.
+#[test]
+fn run_task_json_reports_the_effective_overrides() {
+    let project = project_with_agents();
+    let output = support::tcode_command()
+        .args(["run-task", "pm", "say hi", "--project"])
+        .arg(project.path())
+        .arg("--json")
+        .env("TCODE_MOCK_LLM", "echo")
+        .env("TCODE_CACHE_PLACEMENT", "tools+system")
+        .env("TCODE_CONTEXT_WINDOW", "1m")
+        .output()
+        .expect("spawn tcode run-task --json");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|e| panic!("stdout must be valid JSON: {e}: {stdout}"));
+    assert_eq!(
+        parsed["request_overrides"],
+        serde_json::json!({
+            "cache_placement": "system,tools",
+            "context_window_1m": true,
+            "bedrock_1m_beta": "context-1m-2025-08-07",
+            "forced_markers_dropped": [],
+        }),
+        "{stdout}"
+    );
+}
+
 /// Run `tcode run-task ... --json`, optionally with `--mode`, a
 /// `.claude/settings.json`, and/or `TRUSTY_CODE_MODE`, returning the
 /// resolved `mode` string from the parsed JSON response.

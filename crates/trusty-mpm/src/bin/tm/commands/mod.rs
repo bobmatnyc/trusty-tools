@@ -124,6 +124,8 @@ pub(crate) mod doctor_local;
 pub(crate) mod doctor_orphan;
 // #4948: the `tm doctor --fix` driver — dry-run by default, `--yes` to write.
 pub(crate) mod doctor_repair;
+// #12500: the `hook-interpreter` row's bounded settings walk.
+pub(crate) mod doctor_settings_walk;
 pub(crate) mod doctor_stale;
 // #9007: live records of unbound sessions waiting for the age-based stale.
 pub(crate) mod doctor_unbound_delegations;
@@ -132,6 +134,8 @@ pub(crate) mod first_run;
 pub(crate) mod env_file;
 // #8378 PR-C: `tm content install|update|status`.
 pub(crate) mod content;
+// #12739: `tm archive run`.
+pub(crate) mod archive;
 // #8939 fix round: `tm env`'s no-follow file access and its guard grant.
 pub(crate) mod env_file_fs;
 pub(crate) mod env_file_grant;
@@ -212,9 +216,11 @@ pub(crate) mod managed_render;
 pub(crate) mod managed_root;
 pub(crate) mod managed_route;
 pub(crate) mod managed_workspace;
+// #10184: `tm skills source|sync`.
 pub(crate) mod manager;
 pub(crate) mod mcp;
 pub(crate) mod memory;
+pub(crate) mod skill_sources;
 // #8782: the per-project prune-worktrees preview and its scope checks.
 pub(crate) mod prune_preview;
 // #7619: the streamed prune-worktrees reader.
@@ -286,6 +292,8 @@ pub(crate) mod pm_guard_enter_worktree;
 // #11353: the Fable cap on the live dispatch path.
 pub(crate) mod pm_guard_fable;
 pub(crate) mod pm_guard_fanout;
+// #12897: GP-057, the PM dispatch's `Task: <id>` line.
+pub(crate) mod pm_guard_task_ref;
 // #8878: the hard floor (D8) and the Architect exemption (D4 remainder, D5).
 pub(crate) mod pm_guard_floor;
 // #8625: no tool call reads a kuzu-memory store, the import venv or its temp export.
@@ -416,6 +424,13 @@ pub(crate) mod completion_evidence_hook;
 pub(crate) mod pm_guard_stale_copy;
 // #11398: `tm hook --turn-task`, the PM's per-turn task stamp.
 pub(crate) mod turn_task_hook;
+// #12897: the per-turn ledger's hook writers and the `tm turns` reader.
+pub(crate) mod turn_ledger_hook;
+pub(crate) mod turns_cli;
+// #12715: stale trusty-* MCP server record, prompt notice and doctor rows.
+pub(crate) mod mcp_drift_hook;
+// #9389: `tm hook --capture-prompt`.
+pub(crate) mod prompt_capture_hook;
 // #11431: `tm hook --pm-guard-shadow`, the minimal fact-based guard, log-only.
 pub(crate) mod pm_guard_min;
 // #8025: `tm status`'s daemon line, derived from the SAME `/health` probe

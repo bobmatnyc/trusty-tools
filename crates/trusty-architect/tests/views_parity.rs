@@ -4,8 +4,10 @@
 //! `dashboard_alerts.py`, `dashboard_projects.py` (slice 1),
 //! `dashboard_viz.py`, `dashboard_tasks.py` and `factory_tasks.window_pct`
 //! (slice 2), `dashboard_pane.py`, `dashboard_pane_tail.py` and
-//! `dashboard_tasks.activity` (slice 3); the server sends their JSON text as
-//! is, so the text must match byte for byte.
+//! `dashboard_tasks.activity` (slice 3), `brief_views.py` and
+//! `dashboard_media.py` (slice 4), `dashboard_feed.py` and `board_feed.py`
+//! (slice 5, #12299); the server sends their JSON text as is,
+//! so the text must match byte for byte.
 //! What: each case of `tests/fixtures/views/golden_<view>.json` (recorded by
 //! `gen.py` from the freeze) is written into a fresh temp root, the Rust view
 //! runs with the same fakes (clock, tmux, registry, lifecycle, home, store,
@@ -13,7 +15,7 @@
 //! answer (with the root written `$ROOT`) must equal the recorded `expect`;
 //! a recorded `raised` must be the same `ViewsError`. Each case also proves
 //! the view wrote nothing: the tree's paths, sizes, modes and mtimes are
-//! unchanged.
+//! unchanged (a media `store` case writes, and records what it left).
 //! Test: this file.
 
 use std::cell::RefCell;
@@ -25,7 +27,8 @@ use std::sync::Arc;
 
 use trusty_architect::dashboard::views::ViewsError;
 use trusty_architect::dashboard::views::{
-    activity, alerts, archctx, il, pane, pane_tail, projects, tasks, viz,
+    activity, alerts, archctx, board, board_gh, briefs, feed, feed_store, il, media, media_ids,
+    pane, pane_tail, projects, tasks, viz,
 };
 use trusty_architect::il::Json;
 use trusty_architect::lifecycle::Row;
@@ -89,6 +92,11 @@ fn materialize(root: &str, files: &Json) {
             s => s.s("repeat").repeat(count(s)).into_bytes(),
         };
         std::fs::write(&p, data).expect("write");
+        if let Some(m) = spec.i("mtime") {
+            let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(m.unsigned_abs());
+            let f = std::fs::File::options().write(true).open(&p).expect("open");
+            f.set_modified(t).expect("mtime");
+        }
         if let Some(mode) = spec.i("mode") {
             let mode = u32::try_from(mode).expect("mode");
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).expect("chmod");
@@ -225,6 +233,12 @@ fn run(view: &str, c: &Json) -> Result<String, ViewsError> {
         "tasks" => run_tasks(c),
         "pane" => run_pane(c),
         "activity" => run_activity(c),
+        "briefs" => run_briefs(c),
+        "media" => run_media(c),
+        // #12299: W4b slice 5.
+        "feed" => run_feed(c),
+        "feed_store" => run_feed_store(c),
+        "board" => run_board(c),
         other => panic!("unknown view {other}"),
     }
 }
@@ -247,8 +261,39 @@ fn check(view: &str) {
     check_kind(view, None);
 }
 
+/// Whether `viz`'s `enc` and `_enc_name` encode every character of `path` alike.
+// #12294: `enc` keeps `_` and `_enc_name` makes it `-` (`viz_dirs.rs` `enc`,
+// `enc_name`, as `dashboard_viz.py`), so `decode` never finds a root holding `_`.
+fn decodable(path: &Path) -> bool {
+    path.to_string_lossy()
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-'))
+}
+
+/// A temp dir under `preferred`, or under `/tmp` when `preferred`'s real path is not [`decodable`].
+// #12294: a gate job's temp dir may hold `_` (its job id); the result must not depend on it.
+fn clean_tempdir(preferred: &Path) -> tempfile::TempDir {
+    for base in [preferred, Path::new("/tmp")] {
+        let Ok(dir) = tempfile::tempdir_in(base) else {
+            continue;
+        };
+        if std::fs::canonicalize(dir.path()).is_ok_and(|p| decodable(&p)) {
+            return dir;
+        }
+    }
+    panic!(
+        "no decodable temp dir under {} or /tmp",
+        preferred.display()
+    );
+}
+
 /// Runs the cases of `view` whose `call.kind` is `kind` (every case for `None`).
 fn check_kind(view: &str, kind: Option<&str>) {
+    check_kind_in(view, kind, &std::env::temp_dir());
+}
+
+/// [`check_kind`] with each case's root made by [`clean_tempdir`] under `preferred`.
+fn check_kind_in(view: &str, kind: Option<&str>, preferred: &Path) {
     let g = golden(view);
     assert_eq!(g.s("view"), view);
     let cases: Vec<&Json> = g
@@ -260,7 +305,7 @@ fn check_kind(view: &str, kind: Option<&str>) {
     let mut failed = Vec::new();
     for case in cases {
         let name = case.s("name");
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = clean_tempdir(preferred);
         let base = std::fs::canonicalize(dir.path()).expect("canonical root");
         let base_len = base.to_string_lossy().chars().count();
         assert!(base_len + 2 <= ROOT_LEN, "temp root too long to pad");
@@ -270,12 +315,15 @@ fn check_kind(view: &str, kind: Option<&str>) {
         let root_s = root.to_string_lossy().into_owned();
         materialize(&root_s, case.get("files").expect("files"));
         let before = snapshot(&root);
-        let got = run(view, &expand_json(case.get("call").expect("call"), &root_s));
-        assert_eq!(
-            before,
-            snapshot(&root),
-            "{view}/{name}: the view changed the tree"
-        );
+        let call = expand_json(case.get("call").expect("call"), &root_s);
+        let got = run(view, &call);
+        if call.s("kind") != "store" {
+            assert_eq!(
+                before,
+                snapshot(&root),
+                "{view}/{name}: the view changed the tree"
+            );
+        }
         let want = case.get("expect").expect("expect");
         let ok = match (&got, want.get("raised")) {
             (Err(e), Some(r)) => shrink(&e.to_string(), &root_s) == r.as_str().unwrap_or_default(),
@@ -320,6 +368,19 @@ fn projects_matches_python_goldens() {
 #[test]
 fn viz_matches_python_goldens() {
     check_kind("viz", Some("build"));
+}
+
+/// Why: the viz goldens failed on a gate host whose temp dir path held `_`.
+/// What: the same comparison with a job temp dir named `job_temp`; each case
+/// root lands where `decode` can walk it, so the goldens still hold.
+/// Test: this test.
+#[test]
+fn viz_goldens_hold_under_a_temp_dir_with_an_underscore() {
+    // #12294: a root under `job_temp` itself fails `decode` for every path row.
+    let outer = tempfile::tempdir().expect("tempdir");
+    let job = outer.path().join("job_temp");
+    std::fs::create_dir(&job).expect("job temp dir");
+    check_kind_in("viz", Some("build"), &job);
 }
 
 #[test]
@@ -812,4 +873,480 @@ fn run_activity(c: &Json) -> Result<String, ViewsError> {
         })
         .collect();
     activity::activity(&items, num(c.get("now")), Path::new(c.s("db")))
+}
+
+// ---------------------------------------------------------------- slice 4
+
+#[test]
+fn briefs_matches_python_goldens() {
+    check("briefs");
+}
+
+#[test]
+fn media_matches_python_goldens() {
+    check_kind("media", Some("resolve"));
+    check_kind("media", Some("list"));
+}
+
+#[test]
+fn media_ids_matches_python_goldens() {
+    check_kind("media", Some("store"));
+}
+
+#[test]
+fn slice4_goldens_record_the_frozen_source() {
+    for (view, script) in [
+        ("briefs", "brief_views.py"),
+        ("briefs", "brief_ids.py"),
+        ("media", "dashboard_media.py"),
+        ("media", "brief_views.py"),
+        ("media", "dashboard_store.py"),
+    ] {
+        let g = golden(view);
+        let src = g.get("source").expect("source");
+        assert_eq!(src.s("repo"), "architect");
+        assert_eq!(src.s("commit").len(), 40, "{view}: full freeze sha");
+        assert!(
+            src.get("scripts").and_then(|x| x.get(script)).is_some(),
+            "{view}: {script} recorded"
+        );
+    }
+}
+
+/// A string as Python's `json.dumps` writes it (`ensure_ascii=True`).
+fn py_jstr(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
+            c => {
+                let mut buf = [0u16; 2];
+                for u in c.encode_utf16(&mut buf) {
+                    out.push_str(&format!("\\u{u:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn py_list(items: &[String]) -> String {
+    format!("[{}]", items.join(", "))
+}
+
+fn raised_json(e: &ViewsError) -> String {
+    format!("{{\"raised\": {}}}", py_jstr(&e.to_string()))
+}
+
+fn strs(j: &Json) -> Vec<String> {
+    j.as_arr()
+        .unwrap_or_default()
+        .iter()
+        .map(|x| x.as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+fn projects_of(c: &Json) -> Vec<(String, String)> {
+    c.arr("projects")
+        .iter()
+        .map(|p| {
+            let v = strs(p);
+            (v[0].clone(), v[1].clone())
+        })
+        .collect()
+}
+
+/// gen_slice4.DENIED.
+fn deny(segs: &[String], name: &str) -> bool {
+    segs.iter()
+        .any(|x| x.starts_with('.') || x == "node_modules" || x == "target")
+        || name.to_lowercase().contains("secret")
+}
+
+fn run_briefs(c: &Json) -> Result<String, ViewsError> {
+    match c.s("kind") {
+        "parse" => Ok(py_list(
+            &c.arr("paths")
+                .iter()
+                .map(
+                    |p| match briefs::parse_brief_json(p.as_str().unwrap_or_default()) {
+                        Ok(t) => format!("{{\"ok\": {t}}}"),
+                        Err(e) => raised_json(&e),
+                    },
+                )
+                .collect::<Vec<_>>(),
+        )),
+        "mark" => {
+            let rows = c.get("rows").map_or_else(|| "[]".into(), Json::dump);
+            let items = c.get("items").map(Json::dump);
+            let pinned = c.get("pinned").map_or_else(|| "[]".into(), Json::dump);
+            let for_you = items.as_deref().map(|i| (i, pinned.as_str()));
+            briefs::mark_briefs(&rows, c.s("registry"), for_you)
+        }
+        "roots" => {
+            let projects = projects_of(c);
+            Ok(py_list(
+                &c.arr("queries")
+                    .iter()
+                    .map(|q| {
+                        let a = q.as_arr().unwrap_or_default();
+                        let roots = briefs::project_roots(
+                            &projects,
+                            a[0].as_str().unwrap_or_default(),
+                            &strs(&a[1]),
+                            c.s("archive"),
+                        );
+                        py_list(&roots.iter().map(|r| py_jstr(r)).collect::<Vec<_>>())
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+        }
+        _ => {
+            let mut got = briefs::archived_files(&projects_of(c), c.s("archive"));
+            got.sort();
+            Ok(py_list(
+                &got.iter()
+                    .map(|(p, segs, real)| {
+                        let segs: Vec<String> = segs.iter().map(|s| py_jstr(s)).collect();
+                        format!("[{}, {}, {}]", py_jstr(p), py_list(&segs), py_jstr(real))
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+        }
+    }
+}
+
+/// Every file path under `root`, dot names left out, as gen_slice4._tree lists them.
+fn tree(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).expect("readdir") {
+            let p = e.expect("entry").path();
+            let name = p.file_name().expect("name").to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            if std::fs::metadata(&p).is_ok_and(|m| m.is_dir()) {
+                if !std::fs::symlink_metadata(&p)
+                    .expect("lstat")
+                    .file_type()
+                    .is_symlink()
+                {
+                    stack.push(p);
+                }
+            } else {
+                let rel = p.strip_prefix(root).expect("under root");
+                out.push(rel.to_string_lossy().into_owned());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn run_media(c: &Json) -> Result<String, ViewsError> {
+    let projects = projects_of(c);
+    let archive = c.s("archive");
+    let briefs_json = c.get("briefs").map_or_else(|| "[]".into(), Json::dump);
+    let types = strs(c.get("types").unwrap_or(&Json::Null));
+    let types: Vec<&str> = types.iter().map(String::as_str).collect();
+    match c.s("kind") {
+        "resolve" => Ok(py_list(
+            &c.arr("queries")
+                .iter()
+                .map(|q| {
+                    let a = q.as_arr().unwrap_or_default();
+                    let md = matches!(a[2], Json::Bool(true));
+                    let p = a[0].as_str().unwrap_or_default();
+                    media::resolve_media(&projects, p, &strs(&a[1]), &deny, md, archive)
+                        .map_or_else(|| "null".to_owned(), |r| py_jstr(&r))
+                })
+                .collect::<Vec<_>>(),
+        )),
+        "list" => media::media_rows(None, &projects, &types, &deny, &briefs_json, archive),
+        _ => {
+            let root = archive
+                .strip_suffix("/archive")
+                .expect("archive under root");
+            let store = if c.get("no_store").is_some_and(Json::truthy) {
+                None
+            } else {
+                let clock = Arc::new(trusty_architect::FakeClock::new(NOW));
+                Some(media_ids::MediaStore::open(
+                    &format!("{root}/oq"),
+                    "dir",
+                    "views-test",
+                    clock,
+                )?)
+            };
+            let got = match c.s("op") {
+                "rows" => media::media_rows(
+                    store.as_ref(),
+                    &projects,
+                    &types,
+                    &deny,
+                    &briefs_json,
+                    archive,
+                ),
+                "brief_rows" => {
+                    media::brief_rows(store.as_ref(), &projects, &briefs_json, &deny, archive)
+                }
+                _ => media_ids::archive_media(
+                    store.as_ref().expect("archive needs a store"),
+                    &projects,
+                    c.s("id"),
+                    &deny,
+                    archive,
+                    &|| "20251202T182640Z".to_owned(),
+                ),
+            };
+            let result = got.unwrap_or_else(|e| raised_json(&e));
+            let docs = match &store {
+                Some(s) => s.media_docs_json()?,
+                None => "[]".to_owned(),
+            };
+            let files: Vec<String> = tree(Path::new(root)).iter().map(|f| py_jstr(f)).collect();
+            Ok(format!(
+                "{{\"result\": {result}, \"docs\": {docs}, \"tree\": {}}}",
+                py_list(&files)
+            ))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- slice 5 (#12299)
+
+#[test]
+fn feed_matches_python_goldens() {
+    check("feed");
+}
+
+#[test]
+fn feed_store_matches_python_goldens() {
+    check("feed_store");
+}
+
+#[test]
+fn board_matches_python_goldens() {
+    check("board");
+}
+
+#[test]
+fn slice5_goldens_record_the_frozen_source() {
+    for (view, script) in [
+        ("feed", "dashboard_feed.py"),
+        // #12299: gen_slice5.SOURCE_KEYS records this blob under a key gitleaks does not read as a credential.
+        ("feed", "token_watch.py#blob"),
+        ("feed_store", "dashboard_feed.py"),
+        ("feed_store", "dashboard_store.py"),
+        ("board", "board_feed.py"),
+        ("board", "user_state.py"),
+    ] {
+        let g = golden(view);
+        let src = g.get("source").expect("source");
+        assert_eq!(src.s("repo"), "architect");
+        // #12299: the slice 5 freeze (Architect checkout HEAD at port time).
+        assert_eq!(
+            src.s("commit"),
+            "13d320864616d09fdef923f4016adfd5647ba0f8",
+            "{view}"
+        );
+        assert!(
+            src.get("scripts").and_then(|x| x.get(script)).is_some(),
+            "{view}: {script} recorded"
+        );
+    }
+}
+
+/// gen_slice5.call_feed: `build_feed` on the case's inputs.
+fn run_feed(c: &Json) -> Result<String, ViewsError> {
+    let inp = feed::FeedInputs {
+        now: NOW,
+        bases: strs(c.get("bases").unwrap_or(&Json::Null)),
+        names: c
+            .arr("names")
+            .iter()
+            .map(|p| {
+                let v = strs(p);
+                (v[0].clone(), v[1].clone())
+            })
+            .collect(),
+        state_path: c.s("state").to_owned(),
+        hourly_path: c.s("hourly").to_owned(),
+        live: c
+            .get("live")
+            .filter(|v| !matches!(v, Json::Null))
+            .map(Json::dump),
+    };
+    feed::build_feed_json(&inp)
+}
+
+/// The dir store at `<root>/oq` with the golden clock and no environment.
+fn feed_store_at(root: &str, actor: Option<&str>) -> Result<feed_store::FeedStore, ViewsError> {
+    let clock = Arc::new(trusty_architect::FakeClock::new(NOW));
+    feed_store::FeedStore::open(
+        &format!("{root}/oq"),
+        actor,
+        &|_| None,
+        Path::new("/"),
+        PathBuf::new(),
+        clock,
+    )
+}
+
+/// gen_slice5._docs5: the accounts, sessions and meta documents.
+fn docs5(st: &mut feed_store::FeedStore, colls: &[&str]) -> Vec<String> {
+    colls
+        .iter()
+        .map(|c| st.docs_json(c).unwrap_or_else(|e| raised_json(&e)))
+        .collect()
+}
+
+/// gen_slice5.call_feed_store.
+fn run_feed_store(c: &Json) -> Result<String, ViewsError> {
+    let root = c.s("root").to_owned();
+    let mut st = feed_store_at(&root, Some("poller"))?;
+    let result = match c.s("op") {
+        "latest" => {
+            feed_store::latest_accounts_json(c.s("ledger")).unwrap_or_else(|e| raised_json(&e))
+        }
+        "accounts" => {
+            let acc = c.get("accounts").map_or_else(|| "{}".into(), Json::dump);
+            match feed_store::write_accounts_json(&mut st, &acc) {
+                Ok(w) => py_list(&w.iter().map(|s| py_jstr(s)).collect::<Vec<_>>()),
+                Err(e) => raised_json(&e),
+            }
+        }
+        _ => feed_store::apply_feed_json(
+            &c.get("feed").map_or_else(|| "{}".into(), Json::dump),
+            &mut st,
+        )?,
+    };
+    let stderr = st.take_stderr();
+    let d = docs5(&mut st, &["accounts", "sessions", "meta"]);
+    let files: Vec<String> = tree(Path::new(&root)).iter().map(|f| py_jstr(f)).collect();
+    Ok(format!(
+        "{{\"result\": {result}, \"docs\": {{\"accounts\": {}, \"sessions\": {}, \"meta\": {}}}, \"tree\": {}, \"stderr\": {}}}",
+        d[0],
+        d[1],
+        d[2],
+        py_list(&files),
+        py_jstr(&stderr)
+    ))
+}
+
+/// gen_slice5.call_board's fake runner: the first answer whose `match`
+/// strings all occur in the joined argv; every call recorded, cut to 60
+/// characters per argument.
+struct FakeGh {
+    answers: Vec<Json>,
+    calls: RefCell<Vec<Vec<String>>>,
+}
+
+impl board_gh::GhRunner for FakeGh {
+    fn run(&self, argv: &[String], _cfg: &str) -> Result<board_gh::GhReply, board_gh::Fail> {
+        self.calls
+            .borrow_mut()
+            .push(argv.iter().map(|a| a.chars().take(60).collect()).collect());
+        let joined = argv.join(" ");
+        let hit = self.answers.iter().find(|a| {
+            strs(a.get("match").unwrap_or(&Json::Null))
+                .iter()
+                .all(|m| joined.contains(m.as_str()))
+        });
+        match hit {
+            Some(a) if a.get("raise").is_some_and(Json::truthy) => Err(board_gh::Fail::Runtime(
+                "FileNotFoundError: [Errno 2] No such file or directory: 'gh'".into(),
+            )),
+            Some(a) => Ok(board_gh::GhReply {
+                code: i32::try_from(a.i("code").unwrap_or(0)).unwrap_or(1),
+                stdout: a
+                    .get("stdout")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                stderr: a
+                    .get("stderr")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            }),
+            None => Ok(board_gh::GhReply {
+                code: 1,
+                stdout: String::new(),
+                stderr: "no fake answer\n".into(),
+            }),
+        }
+    }
+}
+
+/// A rig board from the golden's board dict.
+fn rig_board(b: &Json) -> trusty_architect::architect_config::RigBoard {
+    trusty_architect::architect_config::RigBoard {
+        key: b.s("key").to_owned(),
+        owner: b.s("owner").to_owned(),
+        kind: b
+            .get("kind")
+            .and_then(Json::as_str)
+            .unwrap_or("organization")
+            .to_owned(),
+        number: b.i("number").unwrap_or(0),
+        gh_config: b.s("gh_config").to_owned(),
+        url: b.s("url").to_owned(),
+        sessions: strs(b.get("sessions").unwrap_or(&Json::Null)),
+        min_interval_s: b.i("min_interval_s").unwrap_or(0),
+    }
+}
+
+/// gen_slice5.call_board.
+fn run_board(c: &Json) -> Result<String, ViewsError> {
+    let root = c.s("root").to_owned();
+    let boards: Vec<_> = c.arr("boards").iter().map(rig_board).collect();
+    let gh = FakeGh {
+        answers: c.arr("gh").to_vec(),
+        calls: RefCell::new(Vec::new()),
+    };
+    let open = |actor: Option<&str>| feed_store_at(&root, actor);
+    let r = board::BoardRun {
+        now: NOW,
+        state_path: c.s("state"),
+        boards: &boards,
+        force: c.get("force").is_some_and(Json::truthy),
+        dry_run: c.get("dry_run").is_some_and(Json::truthy),
+        user_state: c
+            .get("user_state")
+            .and_then(Json::as_str)
+            .map(str::to_owned),
+        floor: c.i("floor").unwrap_or(board::BUDGET_FLOOR),
+        gh: &gh,
+        open: &open,
+        last_cost: std::cell::Cell::new(0),
+    };
+    let mut log = String::new();
+    let result = board::run(&r, &mut log).map_or_else(|e| raised_json(&e), |o| o.to_json());
+    let state =
+        std::fs::read_to_string(c.s("state")).map_or_else(|_| "null".to_owned(), |t| py_jstr(&t));
+    let mut st = feed_store_at(&root, None)?;
+    let docs = st.docs_json("sessions").unwrap_or_else(|e| raised_json(&e));
+    let calls: Vec<String> = gh
+        .calls
+        .borrow()
+        .iter()
+        .map(|a| py_list(&a.iter().map(|x| py_jstr(x)).collect::<Vec<_>>()))
+        .collect();
+    Ok(format!(
+        "{{\"log\": {}, \"result\": {result}, \"state\": {state}, \"docs\": {docs}, \"calls\": {}, \"last_cost\": {}}}",
+        py_jstr(&log),
+        py_list(&calls),
+        r.last_cost.get()
+    ))
 }

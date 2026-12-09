@@ -31,6 +31,7 @@
 //! `tests/d5r_shadow.rs`, `tests/p1b_ported.rs`, `tests/parity_p1b.rs`.
 
 mod architect;
+pub mod auto_sleep; // #12301: the sleep-timer port, unwired until the poller flip.
 mod band;
 pub(crate) mod box_text;
 mod completion;

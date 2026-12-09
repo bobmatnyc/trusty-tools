@@ -189,7 +189,7 @@ $R replay $D/stale-tasks/*.json -- <target>/debug/examples/replay_port stale-tas
 
 ## state-archive, aliases and brief-id (#12028 P1e)
 
-Eighty-six runs of the frozen Python reference, recorded on 2026-11-27 and
+Ninety-seven runs of the frozen Python reference, recorded on 2026-11-27 and
 replayed in `tests/replay_writers.rs` against `examples/replay_port.rs`. These
 scripts write files, so each recording's `writes` holds the bytes the run
 wrote, and a clean replay proves them. Every input is a sample built with
@@ -211,7 +211,7 @@ sample names only.
   host given `--github`, the check refusal, a `KeyError` that prints the
   help, a bad table, a `.tmp` path that is a directory) and the argparse
   paths.
-- `brief-id/`: `driver.py`, twenty-six recordings with `--clock 1795784400`.
+- `brief-id/`: `driver.py`, thirty-seven recordings with `--clock 1795784400`.
   `brief_ids.py` takes `REPO` from its own location, outside a sandbox; the
   driver points the module paths and the function defaults bound at import
   at the working directory and runs `brief-id.py` unchanged. Recorded:
@@ -219,6 +219,19 @@ sample names only.
   frontmatter, no H1, a marker the registry lacks or has, a path the
   registry knows, a fenced H1, CRLF), `find`, `list`, `check` and the
   argparse paths.
+  #12294: `next-empty`, `next-mixed`, `dashes-before-command`, `assign-new`,
+  `assign-no-h1` and `assign-fence` (the runs that allocate an id) were
+  re-recorded at the Architect freeze `2b2096bf06` with the updated
+  `driver.py`. The C2 CLI slice re-recorded `help`, `help-assign` and
+  `bad-arg-assign-path` at the same freeze; every other P1e recording
+  replays unchanged against it. The C2 CLI slice added eleven freeze runs:
+  `help-next`, `next --request` (empty, past `MR000z`), `assign --request
+  --link` (linked, a link id the registry lacks, two brief ids), a brief
+  marker given `--request`, a registry line that is not JSON (a caught
+  `ValueError`: the message alone, exit 1), `find` printing the `request:`
+  or `brief:` link, and `list` with `\t-> ID`. The same freeze re-recorded
+  `dashboard_ids/functions.json` and `floor.json`, whose only change is the
+  brief id `brief_next` prints.
 
 Not recorded: a run that ends in a traceback (a missing state or brief
 file, a bad registry line, ids exhausted past `MBffff`, a table whose lists
@@ -867,6 +880,11 @@ recorded on 2026-11-28 with `--clock 1795784400` and replayed in
 `tests/replay_dashboard_db.rs` against `examples/replay_port.rs
 dashboard-db`, which runs the port's command line (`dashboard::pydb::run`).
 Every store, queue, ledger and config is synthetic (sample names only).
+`footer-reminders.json` and `footer-reminders-json.json` were re-recorded
+from the freeze `2b2096bf06` scripts (#12294): `il_remind.footer_line` now
+cuts a note with `msg_limits.short` at 120 characters, so the 82-character
+sample note shows whole; only `stdout` changed. Recorded the same way as
+below, with `P/scripts` taken from the `2b2096bf06` scripts directory.
 
 `dashboard-db/driver.py` is copied beside `dashboard-db.py` and the modules
 it imports as `ddb_driver.py`. It points the script's checkout at the
@@ -1200,7 +1218,7 @@ $R replay $D/*.json -- <target>/debug/trusty-architect-statusline-tee
 
 ## task_pulse, task_tag, task_steer, task_reconcile, factory_tasks, work_driver and goal_reconcile (#12471 item e)
 
-The #12293 AC1 replay clause: eighty-five runs of the W3d2 and W3d3 task
+The #12293 AC1 replay clause: eighty-six runs of the W3d2 and W3d3 task
 scripts, replayed in `tests/replay_tasks_w3d.rs` against
 `examples/replay_port/tasks_w3d.rs`, which runs each script's
 `trusty-architect-tasks` verb. `gen_tasks_w3d.py` holds every case and
@@ -1218,19 +1236,27 @@ compliance misses, the push state, the consolidation marker and the trial
 ledger. `task_reconcile` builds `tasks.db` from `tasks.sql` and removes it
 after the run, on both sides. `work_driver.py` has no `main()`; its driver
 runs `step()` on the port's `--cycle FILE` surface. A traceback is printed
-as the one line the port prints. The frozen `task_tag.py` names one person
-in its voice-relay marker; the port reads the name from the Architect
-config's `owner_name`, so every `task_tag` case seeds `local/architect.json`
-with the synthetic name `Owner`, and the `task_tag` driver builds the marker
-from that config.
+as the one line the port prints. Since #12897 `task_tag.py` and the port
+read the relay mode from `[pm] task_ref_mode` in tm's config.toml under the
+sandbox `HOME` (`.trusty-mpm/config.toml`), name a removed `TASK_TAG_MODE` or
+`local/task-mode`, and exempt a relay by flag only. The `task_tag` cases
+were rewritten by hand to that rule, not recorded: the #12897 build ran
+nothing on its host. A recording round against the bundled `task_tag.py`
+replaces them.
 
 The five differences the first recording round found (#12471) are fixed in
 the port and recorded: `add-long-text` (1300 characters of steering text),
-`relay-voice` and `relay-voice-other-name` (only the configured owner's
-marker counts), `seed-dry-run-ids` (a dry run names one next id for every
+`relay-voice` (since #12897, a voice marker exempts nothing), `seed-dry-run-ids` (a dry run names one next id for every
 session), `usage-no-cmd` (the usage wraps as argparse does), and
 `seed-dry-run-no-log` and `signals-dry-run-no-log` (a dry run creates no
 trial log).
+
+#12294 re-recorded `task_steer` against the freeze 2b2096bf06 export: the
+script sends the patch on stdin (`--json -`), so its driver reads it there,
+and a refused update prints `task_steer: steering line not written for
+<ref>: ...`. The driver refuses a trial-log write it cannot make as
+dashboard-db refuses (exit 2, one line); `add-write-refused` records it. The
+other eleven recordings did not change.
 
 Not recorded:
 
@@ -1238,11 +1264,83 @@ Not recorded:
   token that a recording refuses, so every steering case passes `--by`.
 - `factory_tasks.py` with an unknown command (argparse's `invalid choice`)
   and `-h`: the port's text differs (#12471 follow-ups).
-- A `task_tag` config that does not load.
+- A tm config.toml that cannot be read (a directory in its place); `tests/tasks_w3d2_tag.rs` covers it.
 
 Regenerate (never inside the live checkout):
 
 ```sh
 git -C <architect> archive <sha> scripts | tar -x -C $TMP
 python3 -I -B tests/fixtures/replay/gen_tasks_w3d.py $TMP/scripts <target>/debug/trusty-architect-replay [script...]
+```
+
+## dashboard_feed and board_feed (#12299 W4b slice 5)
+
+The #12032 replay criterion, carried into #12299: twenty-eight runs of the
+frozen `dashboard_feed.py` (15) and `board_feed.py` (13), replayed in
+`tests/replay_feeds.rs` against `examples/replay_port/tasks_w3d.rs`, which
+runs the `trusty-architect-tasks dashboard-feed` and `board-feed` verbs.
+`gen_feeds.py` holds every case and records them. The Python reference is
+the Architect checkout at `13d320864616d09fdef923f4016adfd5647ba0f8`,
+exported with `git archive` to a temp directory. All runs use
+`--clock 1795784400`. Every input is synthetic: `pm-` session names, `s-`
+session ids, `owner-a`/`org-b` boards on `host.example.com`, example.com
+accounts; every `gh` call is a fake whose graphql argv is built from the
+frozen `board_feed.items_query`.
+
+Each script runs through the `driver.py` in its directory. A driver points
+the script's checkout at the sandbox root and its default write paths
+(`--out`, `--state`, `--store-root`) at the trial store
+`local/cache/shadow`, where the port writes (#12292 item 3); the
+`board_feed` driver takes `BOARDS` from the rig table's `boards` key, as
+the port does. A `dashboard_feed` traceback is printed as its last line.
+Seeded transcripts carry the copy time as their mtime, later than the
+frozen clock, so every unfinished subagent reads as active on both sides.
+
+Not recorded: a write path outside the trial store (the port refuses it
+with exit 2; `tests/tasks_feeds_cli.rs`), a rig table that does not load
+(the port prints `board_feed: ERROR ConfigError: ...`), and a `gh` timeout.
+
+Regenerate (never inside the live checkout):
+
+```sh
+git -C <architect> archive <sha> scripts | tar -x -C $TMP
+python3 -I -B tests/fixtures/replay/gen_feeds.py $TMP/scripts <target>/debug/trusty-architect-replay [script...]
+```
+
+## architect_mcp (#12300 W4c)
+
+Fifty-two runs of `architect-mcp.py` at the Architect freeze `0fbbc81eed`
+(the script is unchanged since), with `pm_intake.py`, `pm_cursor.py` and
+`task_tag.py` beside it, recorded with `--clock 1795784400` and replayed in
+`tests/replay_architect_mcp.rs` against `examples/replay_port.rs
+architect_mcp`. `driver.py` (copied beside the frozen modules as
+`am_driver.py`) puts the checkout at the sandbox root, counts the uuid4
+nonces (`00000001`, `00000002`, ...) and points the status commands at the
+stand-ins `datg` and `dashboard-db`, which the `serve-status-*` recordings
+declare as fakes. `seeds.py` builds every inbox and stdin file; every
+sender, text and id is made up, and no name has the `tm-` session shape
+(the pane-pointer line is pinned by a unit test instead).
+
+- `serve-*`: JSON-RPC sessions on stdin. `serve-malformed` is the
+  malformed-request recording: undecodable JSON, blank lines, non-objects, a
+  wrong `jsonrpc`, a non-string method, a notification, unknown methods and
+  tools, non-object arguments, odd ids (`1e400`, a big integer, `NaN`,
+  `-0.0`, a repeated key) and trailing data. The others cover the send
+  refusals, a queue that exists, an inbox that is a file, a body store that
+  is a directory, the reply reads (with and without a wait), and the status
+  commands (ok and failing, truncated at 8 KB inside a character, missing).
+- `reply-*`, `show-*`, `list-*`, `ack-*`: the Architect-side verbs.
+- `help*`, `bad-arg-*`: the argparse paths.
+
+Not recorded: a run that ends in a traceback (see the README's MCP bridge
+departures), and a status command whose output is not UTF-8 (a fake's
+answer is a JSON string); `src/mcp/tests.rs` covers both.
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay/architect_mcp
+python3 -I $D/seeds.py $S          # $S: a scratch directory
+cp $D/driver.py $P/am_driver.py    # $P: the frozen modules, under a path with no symlink
+$R record --clock 1795784400 --out $D/serve-malformed.json --stdin-file $S/stdin/malformed.jsonl -- $P/am_driver.py serve
+$R record --clock 1795784400 --out $D/list-all.json --seed $S/full/inbox=inbox -- $P/am_driver.py list
+$R replay $D/*.json -- <target>/debug/examples/replay_port architect_mcp
 ```

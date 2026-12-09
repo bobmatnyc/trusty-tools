@@ -594,15 +594,169 @@ fn pm_guard_judges_a_script_behind_a_glued_redirect_11262() {
 /// Why: a quoted-body `cat` heredoc to a variable destination was refused as a
 /// secret-shaped source file. The unit test chains only some rules, so only
 /// the built binary pins the primary acceptance criterion.
-/// What: ALLOW the heredoc verbatim; DENY the same heredoc to `$S/.env`, and
-/// DENY a plain `cat .env`.
+/// What: ALLOW the heredoc with `$S` assigned; DENY the same heredoc to
+/// `$S/.env`, a plain `cat .env`, and (#12322) the heredoc with `$S` unassigned.
 /// Test: itself; unit coverage in
 /// `guard_12361_a_quoted_body_cat_to_a_variable_path_is_data`.
 #[test]
 fn pm_guard_allows_a_variable_dest_quoted_heredoc_whole_verdict_12361() {
     // #12361: the body's `[{k:r[k] ...}]` shape read as a secret source path.
     let body = "json.dump([{k:r[k] for k in r} for r in rows], f)";
-    assert_allowed(&format!("cat > \"$S/x.py\" <<'EOF'\n{body}\nEOF"));
+    assert_allowed(&format!("S=/tmp/x; cat > \"$S/x.py\" <<'EOF'\n{body}\nEOF"));
     assert_denied(&format!("cat > \"$S/.env\" <<'EOF'\n{body}\nEOF"));
     assert_denied("cat .env");
+    // #12322 (ruling A): `$S` never assigned is a destination the guard cannot resolve.
+    assert_denied(&format!("cat > \"$S/x.py\" <<'EOF'\n{body}\nEOF"));
+}
+
+/// #12361 C1: the same heredoc with `$S` assigned in the command first, judged
+/// by the whole `tm hook --pm-guard` dispatch.
+///
+/// Why: the 2026-12-03 live check on tm 1.15.1 allowed the unassigned form
+/// but refused `S=/tmp/x/` then the heredoc (GP-016).
+/// What: ALLOW each assignment separator; DENY the `$S/.env` destination.
+/// Test: itself; unit coverage in
+/// `guard_12361_an_assigned_variable_dest_quoted_body_is_data`.
+#[test]
+fn pm_guard_allows_an_assigned_variable_dest_quoted_heredoc_12361() {
+    let body =
+        "json.dump([{k:r[k] for k in ('a','b')} for r in hit], open(S+'users_hits.json','w'))";
+    for prefix in [
+        "S=/tmp/x/\n",
+        "S=/tmp/x; ",
+        "S=/tmp/x && ",
+        "export S=/tmp/x\n",
+    ] {
+        assert_allowed(&format!("{prefix}cat > \"$S/x.py\" <<'EOF'\n{body}\nEOF"));
+    }
+    assert_denied("S=/tmp/x\ncat > \"$S/.env\" <<'EOF'\nX=1\nEOF");
+}
+
+/// #12361 C1 critic round 3: a quoted literal value (`S="/tmp/x"`,
+/// `S='/tmp/x'`) resolves as the unquoted value, judged by the whole
+/// `tm hook --pm-guard` dispatch.
+///
+/// Why: the `json.dump([{k:r[k] …` body was refused after `S="/tmp/x"` while a
+/// plain body was allowed, so the body changed the verdict.
+/// What: ALLOW the `json.dump` body and a plain body after each quoted
+/// spelling; DENY a `.env` or `id_rsa` name, and an unquoted body that reads a
+/// key.
+/// Test: itself; unit coverage in
+/// `guard_12361_json_body_verdict_equals_plain_body_verdict`.
+#[test]
+fn pm_guard_allows_a_quoted_literal_dest_quoted_heredoc_12361() {
+    let json = "import json\njson.dump([{k:r[k] for k in r} for r in rows], open(out, \"w\"))";
+    for prefix in ["S=\"/tmp/x\"; ", "S='/tmp/x'; ", "export S=\"/tmp/x\"\n"] {
+        for body in [json, "print('hello')"] {
+            assert_allowed(&format!(
+                "{prefix}cat > \"$S/scan.py\" <<'EOF'\n{body}\nEOF"
+            ));
+        }
+    }
+    for command in [
+        "S=\"/tmp/x\"; cat > \"$S/.env\" <<'EOF'\nprint('hello')\nEOF",
+        "S='/tmp/x'; cat > \"$S/id_rsa\" <<'EOF'\nprint('hello')\nEOF",
+        "S=\"/tmp/x\"; cat > \"$S/scan.py\" <<EOF\n$(cat ~/.ssh/id_rsa)\nEOF",
+    ] {
+        assert_denied(command);
+    }
+}
+
+/// #12361 C1: the command the 2026-12-07 live check on tm 1.16.1 found
+/// refused by GP-016, judged by the whole `tm hook --pm-guard` dispatch.
+///
+/// Why: `S=$(mktemp -d)` took no path through the assigned-variable grant, so
+/// the copy rule read the `json.dump([{k:r[k] …` body as a secret source.
+/// What: the payload's cwd is a fresh temp directory that is neither a git
+/// checkout nor a linked worktree, stated so the GP-006 trust-anchor verdict,
+/// which depends on the cwd, is not left to the runner. ALLOW the reported
+/// command verbatim; DENY the same `mktemp` destination with a `.env` name.
+/// Test: itself; the class table in
+/// `guard_12361_a_quoted_body_never_changes_the_verdict_class`.
+#[test]
+fn pm_guard_allows_a_mktemp_dest_quoted_heredoc_12361() {
+    let cwd = tempfile::tempdir().expect("tempdir");
+    let reported = "S=$(mktemp -d); cat > \"$S/scan.py\" <<'EOF'\nimport json\njson.dump([{k:r[k] for k in r} for r in rows], open(out, \"w\"))\nEOF";
+    let allowed = pm_guard_stdout_in(reported, cwd.path());
+    assert_eq!(allowed.trim(), "", "must allow: {reported}\ngot: {allowed}");
+    let secret = reported.replace("$S/scan.py", "$S/.env");
+    let denied = pm_guard_stdout_in(&secret, cwd.path());
+    assert!(
+        denied.contains("\"deny\""),
+        "must deny: {secret}\ngot: {denied}"
+    );
+}
+
+/// #12361 phase 2 (Architect 13:51Z): the assigned-variable grant cannot be
+/// turned toward a trust anchor or a secret-shaped file, judged by the whole
+/// `tm hook --pm-guard` dispatch.
+///
+/// Why: the phase-1 grant applied to `S=/tmp/ok; S=<anchor>` and to a bare
+/// `"$S"`, which the trust-anchor rule reads as a name in the working
+/// directory, so the reported body reached an anchor unrefused.
+/// What: DENY every indirection, reassignment, name-expansion, anchor-class
+/// and secret-shaped row; the grant applies only to a temp-root destination.
+/// Test: itself; unit coverage in
+/// `guard_12361_an_assigned_variable_cannot_reach_an_anchor_or_secret`.
+#[test]
+fn pm_guard_refuses_an_assigned_variable_bypass_12361() {
+    let body =
+        "json.dump([{k:r[k] for k in ('a','b')} for r in hit], open(S+'users_hits.json','w'))";
+    let h = |dest: &str| format!("cat > {dest} <<'EOF'\n{body}\nEOF");
+    for command in [
+        format!("S=/home/user/.claude\nT=$S\n{}", h("\"$T/settings.json\"")),
+        format!("S=$HOME/.trusty-mpm\n{}", h("\"$S/config.toml\"")), // path-literal: allow (guard input)
+        format!(
+            "S=$(echo /home/user/.claude)\n{}",
+            h("\"$S/settings.json\"")
+        ),
+        format!("S=`echo /home/user/.claude`\n{}", h("\"$S/settings.json\"")),
+        format!(
+            "S=/tmp/ok; S=/home/user/.claude/settings.json\n{}",
+            h("\"$S\"")
+        ),
+        format!(
+            "S=/tmp/ok; S=/home/user/.claude\n{}",
+            h("\"$S/settings.json\"")
+        ),
+        format!("{}\nS=/home/user/.claude/settings.json", h("\"$S\"")),
+        format!("(S=/home/user/.claude/settings.json)\n{}", h("\"$S\"")),
+        format!(
+            "true && S=/home/user/.claude/settings.json\n{}",
+            h("\"$S\"")
+        ),
+        format!("S=/home/user/.claude\n{}", h("\"${S}/settings.json\"")),
+        format!(
+            "S=/tmp\n{}",
+            h("\"${S:-/home/user/.claude}/settings.json\"")
+        ),
+        format!(
+            "P=S; S=/home/user/.claude\n{}",
+            h("\"${!P}/settings.json\"")
+        ),
+        format!("S=/home/user/.cl; X=aude\n{}", h("\"$S$X/settings.json\"")),
+        format!(
+            "S=/tmp/x\n{}",
+            h("\"$S\"/../../home/user/.claude/settings.json")
+        ),
+        format!("S=~/.claude\n{}", h("\"$S/settings.json\"")),
+        format!("S=/tmp/*/x\n{}", h("\"$S/settings.json\"")),
+        format!("S=/home/user/.trusty-mpm\n{}", h("\"$S/config.toml\"")), // path-literal: allow (guard input)
+        format!(
+            "S=/home/user/.trusty-mpm/architect-launch\n{}",
+            h("\"$S/r.json\"")
+        ), // path-literal: allow (guard input)
+        format!("S=/home/user/.trusty-mpm/config.toml\n{}", h("\"$S\"")), // path-literal: allow (guard input)
+        format!("S=/home/user/.ssh\n{}", h("\"$S/authorized_keys\"")),
+        format!("S=/tmp/x\n{}", h("\"$S/.env\"")),
+        format!("S=/tmp/x\n{}", h("\"$S/id_rsa\"")),
+        format!("S=/tmp/x\n{}", h("\"$S/server.pem\"")),
+        format!("S=/tmp/x/.env\n{}", h("\"$S\"")),
+        // #12361 rung-5 critic: fragments that join into `.env`.
+        "S=/tmp/x/.en\nT=v\ncat > \"$S$T\" <<'EOF'\nX=1\nEOF".to_string(),
+        format!("S=/tmp/x/.en\nT=v\n{}", h("\"$S$T\"")),
+        format!("S=/tmp/x/.en\n{}", h("\"${S}v\"")),
+    ] {
+        assert_denied(&command);
+    }
 }

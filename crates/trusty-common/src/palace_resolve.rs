@@ -48,6 +48,8 @@ use crate::palace_id::{
     PALACE_ID_MAX_LEN, clamp_palace_id, derive_palace_id, palace_id_is_valid,
     palace_override_from_env,
 };
+// #12771: the worktree rule moved to the ungated `index_id` module.
+use crate::index_id::main_checkout_of_worktree;
 use crate::slug::slugify_string;
 
 /// The `.trusty-tools/` directory name, used as a project-root marker.
@@ -320,61 +322,6 @@ pub fn find_project_root(start: &Path) -> Option<PathBuf> {
             Some(parent) if parent != current => current = parent.to_path_buf(),
             _ => return None,
         }
-    }
-}
-
-/// Resolve a linked worktree's `.git` FILE to the main checkout that owns it.
-///
-/// Why (#5888): only a linked worktree may be redirected. A submodule and any
-/// `--separate-git-dir` checkout carry a `.git` file of the identical shape, and
-/// their own directory really is the project root — redirecting those would hand
-/// the caller `<outer>/.git/modules`, which is git internals, not a working tree
-/// (the failure #5819 fixed in [`main_worktree_root`]).
-/// What: reads the `gitdir:` pointer, then reads `commondir` from the admin
-/// directory it names. `commondir` exists ONLY in a linked worktree's admin
-/// directory, so its absence is what separates the two shapes without shelling
-/// out to git. The main checkout is the parent of the common dir, and only when
-/// that common dir is itself named `.git` — otherwise the main repository is a
-/// `--separate-git-dir` one whose parent is no working tree either. Any read,
-/// parse, or shape failure returns `None`, leaving the caller with the
-/// pre-existing answer.
-/// Test: `a_worktree_resolves_to_its_main_checkout`,
-/// `a_separate_git_dir_checkout_is_its_own_root`,
-/// `a_malformed_dot_git_file_leaves_the_directory_as_the_root`.
-fn main_checkout_of_worktree(dot_git_file: &Path) -> Option<PathBuf> {
-    let raw = std::fs::read_to_string(dot_git_file).ok()?;
-    let pointer = raw
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("gitdir:"))?
-        .trim();
-    if pointer.is_empty() {
-        return None;
-    }
-    let admin = resolve_against(dot_git_file.parent()?, Path::new(pointer));
-
-    let common = std::fs::read_to_string(admin.join("commondir")).ok()?;
-    let common = common.trim();
-    if common.is_empty() {
-        return None;
-    }
-    let common_dir = std::fs::canonicalize(resolve_against(&admin, Path::new(common))).ok()?;
-
-    if common_dir.file_name() != Some(std::ffi::OsStr::new(".git")) {
-        return None;
-    }
-    let root = common_dir.parent()?;
-    root.is_dir().then(|| root.to_path_buf())
-}
-
-/// Interpret `path` relative to `base` when it is not already absolute.
-///
-/// Why: both `gitdir:` and `commondir` are documented as absolute-or-relative,
-/// and git writes the relative form for a worktree inside its own checkout.
-fn resolve_against(base: &Path, path: &Path) -> PathBuf {
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        base.join(path)
     }
 }
 

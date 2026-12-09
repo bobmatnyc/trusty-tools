@@ -149,7 +149,13 @@ async fn dbatg_cli_falls_back_in_process_when_the_daemon_is_down() {
     let out = offline(&root, own, &["batch"], r#"[{"op":"update","id":"th-D01","answer":"a"},{"op":"close","id":"th-D01","outcome":"done"}]"#).await;
     assert_eq!(out.stdout, "th-D01, th-D01\n");
     let out = offline(&root, own, &["prune"], "").await;
-    assert_eq!(out.stdout, "nothing to prune\n");
+    // #12622: prune names its reason; the byte size is left unpinned.
+    let p = &out.stdout;
+    assert!(
+        p.starts_with("nothing to prune: 0 open items and tasks; largest: th-G01 (")
+            && p.ends_with(" B); close <id> to free space\n"),
+        "{p:?}"
+    );
     let out = offline(&root, own, &["show", "--brief"], "").await;
     assert_eq!(out.stdout, "TOP th-G01 lorem\n");
     let out = offline(

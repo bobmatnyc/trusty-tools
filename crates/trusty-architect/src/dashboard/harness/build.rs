@@ -22,6 +22,7 @@ use super::status::{
     architect_state, collect_messages, factory_sessions, map_state, session_status, session_tasks,
 };
 use super::text::one_line;
+use super::timing::{Stage, StageTimer};
 use super::{ACTIVITY_S, HarnessState, WINDOW_S};
 use crate::pyjson_load::{PyInt, PyValue};
 use crate::pyval::{get, py_str, truthy};
@@ -80,16 +81,40 @@ fn str_key(v: Option<&PyValue>) -> Option<&str> {
     }
 }
 
-/// `build(...)`: the snapshot dict.
+/// `build(...)`: the snapshot dict, untimed. #12718: the server calls
+/// [`build_timed`]; this entry stays for the Python-parity tests.
 ///
 /// # Errors
 /// `architect_ctx` failed.
+#[cfg(test)]
 pub(crate) fn build(st: &HarnessState, inp: &Input<'_>) -> Result<PyValue, String> {
+    build_timed(st, inp, &mut StageTimer::wall())
+}
+
+/// Why: #12718 — the server logs where a rebuild's time went.
+/// What: [`build`], adding the inbox reads, `name_dirs`, the agent scan, the
+/// docs scan (when it runs) and `architect_ctx` to `t`; the snapshot is the
+/// same as [`build`]'s.
+/// Test: `harness_timing_names_every_stage_once`,
+/// `harness_timing_fast_build_skips_docs`.
+///
+/// # Errors
+/// `architect_ctx` failed.
+pub(crate) fn build_timed(
+    st: &HarnessState,
+    inp: &Input<'_>,
+    t: &mut StageTimer<'_>,
+) -> Result<PyValue, String> {
     let now = inp.now;
     let null = PyValue::Null;
     let empty = PyValue::Dict(Vec::new());
-    let live = read_json(&inp.inbox.join("dashboard-live.json"));
-    let feed = read_json(&inp.inbox.join("dashboard-feed.json"));
+    // #12718: each stage below is timed in place; nothing else changes.
+    let (live, feed) = t.time(Stage::Inbox, || {
+        (
+            read_json(&inp.inbox.join("dashboard-live.json")),
+            read_json(&inp.inbox.join("dashboard-feed.json")),
+        )
+    });
     let live_ok = live.as_ref().is_some_and(truthy);
     let fsess = feed
         .as_ref()
@@ -130,7 +155,7 @@ pub(crate) fn build(st: &HarnessState, inp: &Input<'_>) -> Result<PyValue, Strin
         .filter(|i| get(i, "blocks_session").is_some_and(truthy))
         .filter_map(|i| str_key(get(i, "session")))
         .collect();
-    let (mut msgs, msrc) = collect_messages(inp.inbox, now);
+    let (mut msgs, msrc) = t.time(Stage::Inbox, || collect_messages(inp.inbox, now));
     sources.extend(msrc);
     let mut last_kind: HashMap<String, String> = HashMap::new();
     for (_, m) in &msgs {
@@ -141,7 +166,11 @@ pub(crate) fn build(st: &HarnessState, inp: &Input<'_>) -> Result<PyValue, Strin
             );
         }
     }
-    let ev_rows = tail_json(&inp.inbox.join("events.jsonl"), 512 * 1024).unwrap_or_default();
+    let ev_rows = t
+        .time(Stage::Inbox, || {
+            tail_json(&inp.inbox.join("events.jsonl"), 512 * 1024)
+        })
+        .unwrap_or_default();
     let mut cwds = session_cwds(&ev_rows, inp.project_cwds);
     let sids = session_sids(&ev_rows);
     set(
@@ -165,16 +194,19 @@ pub(crate) fn build(st: &HarnessState, inp: &Input<'_>) -> Result<PyValue, Strin
         .cloned()
         .collect();
     let taken: Vec<String> = cwds.iter().map(|(d, _)| d.clone()).collect();
-    for (d, ss) in name_dirs(inp.projects_dir, &unplaced, &taken) {
+    let named = t.time(Stage::NameDirs, || {
+        name_dirs(inp.projects_dir, &unplaced, &taken)
+    });
+    for (d, ss) in named {
         for x in ss {
             push(&mut cwds, d.clone(), x);
         }
     }
     let dirs: Vec<String> = cwds.iter().map(|(d, _)| d.clone()).collect();
-    let agents_by_dir = {
+    let agents_by_dir = t.time(Stage::Agents, || {
         let mut cache = st.agents.lock().unwrap_or_else(|p| p.into_inner());
         collect_agents(&mut cache, inp.projects_dir, &dirs, now)
-    };
+    });
     let have_dir = inp.projects_dir.is_dir();
     set(
         &mut sources,
@@ -218,19 +250,28 @@ pub(crate) fn build(st: &HarnessState, inp: &Input<'_>) -> Result<PyValue, Strin
     {
         dir_owner.push((a.clone(), "tm-architect".into()));
     }
-    let (doc_rows, sends) = if have_dir && !inp.fast {
+    let doc_rows = if have_dir && !inp.fast {
         let scan = DocScan {
             dir_owner: &dir_owner,
             roots: inp.roots,
             architect_dir: arch_dir.as_deref(),
             names: &names,
         };
-        let mut ds = st.docs.lock().unwrap_or_else(|p| p.into_inner());
-        ds.collect(inp.projects_dir, &scan, now)
+        // #12718: skip the scan while another build still holds it, rather
+        // than queue behind it.
+        match st.docs.try_lock() {
+            Ok(mut ds) => Some(t.time(Stage::Docs, || ds.collect(inp.projects_dir, &scan, now))),
+            Err(std::sync::TryLockError::Poisoned(p)) => Some(t.time(Stage::Docs, || {
+                p.into_inner().collect(inp.projects_dir, &scan, now)
+            })),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
     } else {
-        (Vec::new(), Vec::new())
+        Some((Vec::new(), Vec::new()))
     };
-    let docs_src = if inp.fast {
+    let scanned = doc_rows.is_some();
+    let (doc_rows, sends) = doc_rows.unwrap_or_default();
+    let docs_src = if inp.fast || !scanned {
         "pending"
     } else if !doc_rows.is_empty() {
         "ok"
@@ -327,7 +368,9 @@ pub(crate) fn build(st: &HarnessState, inp: &Input<'_>) -> Result<PyValue, Strin
         ];
         sessions.push(PyValue::Dict(row));
     }
-    let arch = (inp.architect_ctx)(inp.projects_dir, arch_root)?;
+    let arch = t.time(Stage::ArchCtx, || {
+        (inp.architect_ctx)(inp.projects_dir, arch_root)
+    })?;
     let mut arch = match arch {
         PyValue::Dict(p) => p,
         other => {

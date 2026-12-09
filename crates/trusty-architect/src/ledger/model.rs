@@ -22,8 +22,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::ids::{Code, LedgerId, Prefix, hex2};
+use super::ids::{Code, LedgerId, Prefix};
 use crate::error::LedgerError;
+use crate::ids36;
 
 /// Unknown keys of a record, kept for the round trip.
 pub type Extra = BTreeMap<String, Value>;
@@ -47,7 +48,7 @@ pub struct State {
     pub items: Vec<Item>,
     /// T records.
     pub tasks: Vec<Task>,
-    /// Next id per prefix, two hex digits.
+    /// Next id per prefix, two base-34 digits (a hex-era value reads as base 34).
     pub next: Next,
     /// The session record; absent in a legacy store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,7 +75,7 @@ pub struct Config {
 /// A goal (G).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Goal {
-    /// `<code>-G<hex2>`.
+    /// `<code>-G<2 base-34 digits>`.
     pub id: String,
     /// 1 is first; only the owner changes it.
     pub rank: u32,
@@ -94,7 +95,7 @@ pub struct Goal {
 /// A decision (D, kind question) or an ask (A, kind action).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
-    /// `<code>-D<hex2>` or `<code>-A<hex2>`.
+    /// `<code>-D<2 base-34 digits>` or `<code>-A<2 base-34 digits>`.
     pub id: String,
     /// Question (D) or action (A).
     pub kind: ItemKind,
@@ -153,7 +154,7 @@ pub struct AnswerSource {
 /// A task (T).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
-    /// `<code>-T<hex2>`.
+    /// `<code>-T<2 base-34 digits>`.
     pub id: String,
     /// The goal id it serves.
     pub goal: String,
@@ -165,6 +166,12 @@ pub struct Task {
     pub to: String,
     /// The verified outcome, or empty.
     pub outcome: String,
+    /// `YYYY-MM-DDTHH:MMZ` the task was added; absent on a task made before
+    /// #11101.
+    // #12693: typed, so it serializes right after `outcome` as `datg_ops.py`
+    // writes it, never sorted among the unknown keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
     /// Unknown keys.
     #[serde(flatten)]
     pub extra: Extra,
@@ -183,8 +190,9 @@ status_enum!(/// A goal's lifecycle.
     GoalStatus { Active = "active", Done = "done", Parked = "parked" });
 status_enum!(/// A D or A item's lifecycle.
     ItemStatus { Open = "open", Answered = "answered", Done = "done" });
+// #12704: `parked` (#11101) is set aside: outside the WIP cap, not done.
 status_enum!(/// A task's lifecycle (#10062 gap G3: `running` is kept).
-    TaskStatus { Open = "open", Running = "running", Done = "done" });
+    TaskStatus { Open = "open", Running = "running", Done = "done", Parked = "parked" });
 status_enum!(/// D items are questions, A items actions (#10062 gap G4).
     ItemKind { Question = "question", Action = "action" });
 
@@ -456,10 +464,20 @@ impl State {
 
     /// Parses `state.json` text.
     ///
+    /// Why: serde's "unknown variant" error gives a line and column, not the
+    /// record, so an operator cannot find the bad status (#12704).
+    /// What: on a parse failure, a second pass over the JSON names the first
+    /// goal, item or task whose `status` no lifecycle enum accepts.
+    /// Test: `ledger_unknown_status_error_names_the_item`,
+    /// `ledger_task_parked_status_round_trips`.
+    ///
     /// # Errors
-    /// [`LedgerError::Json`] when the text is not the contract's shape.
+    /// [`LedgerError::Invalid`] naming the record id when a status is
+    /// unknown; [`LedgerError::Json`] for any other departure from the
+    /// contract's shape.
     pub fn from_json(text: &str) -> Result<Self, LedgerError> {
-        Ok(serde_json::from_str(text)?)
+        serde_json::from_str(text)
+            .map_err(|e| unknown_status(text, &e).unwrap_or(LedgerError::Json(e)))
     }
 
     /// `state.json` text: compact JSON and a newline, the prototype's form.
@@ -480,8 +498,16 @@ impl State {
     /// lowest such number. Ids are ephemeral, so an archived id is free again
     /// and is reissued (#10235, Bob ruling 2026-10-24).
     ///
+    /// Why: `datg_ops.py` `_next_id` reads and writes `next` in base 34
+    /// (#11135), so a store it advanced must allocate the same here (#12622).
+    /// What: `next` is two base-34 digits (`00` reads as `01`); the scan runs
+    /// `next..zz`, then `01..next`; `next` becomes the digits after the issued
+    /// id, `zz` wrapping to `01`.
+    /// Test: `allocate_continues_a_base34_counter_python_wrote`,
+    /// `allocate_reads_and_writes_the_counter_in_base34`.
+    ///
     /// # Errors
-    /// [`LedgerError::Invalid`] when `next` is not `01`..`ff`;
+    /// [`LedgerError::Invalid`] when `next` is not two base-34 digits;
     /// [`LedgerError::NoFreeId`] when every number is live. `next` is
     /// unchanged on error.
     pub fn allocate(&mut self, prefix: Prefix) -> Result<LedgerId, LedgerError> {
@@ -490,23 +516,55 @@ impl State {
         let live = ids
             .chain(self.tasks.iter().map(|t| &t.id))
             .filter_map(|id| LedgerId::parse(id).ok());
-        let used: Vec<u8> = live
+        // #12622: live ids may carry base-34 digits; compare the digits as written.
+        let used: Vec<String> = live
             .filter(|id| id.code() == &self.code && id.prefix() == prefix)
-            .map(|id| id.number())
+            .map(|id| id.digits().to_owned())
             .collect();
         let slot = self.next.slot(prefix);
         // #9757 critic round 1: a malformed counter is refused, never read as 01.
-        let start = hex2(slot).filter(|n| *n >= 1).ok_or_else(|| {
-            LedgerError::Invalid(format!("next.{} is {slot:?}; want 01..ff", prefix.letter()))
-        })?;
-        let free = (start..=255)
+        // #12622: the counter is base 34, as `datg_ops.py` writes it.
+        let bad = |e: ids36::Ids36Error| {
+            LedgerError::Invalid(format!(
+                "next.{} is {slot:?}; want two base-34 digits ({e})",
+                prefix.letter()
+            ))
+        };
+        let start = ids36::dec(slot).map_err(bad)?.max(1);
+        let digits = (start..ids36::SPACE)
             .chain(1..start)
-            .find(|n| !used.contains(n))
+            .filter_map(|n| ids36::enc(n as i64).ok())
+            .find(|d| !used.contains(d))
             .ok_or(LedgerError::NoFreeId(prefix.letter()))?;
-        // As the prototype: after `ff` the counter stays at `ff`.
-        *slot = format!("{:02x}", free.saturating_add(1));
-        Ok(LedgerId::new(self.code.clone(), prefix, free))
+        let next = ids36::next_digits(&digits).map_err(bad)?;
+        let id = LedgerId::parse(&format!(
+            "{}-{}{digits}",
+            self.code.as_str(),
+            prefix.letter()
+        ))?;
+        *slot = next;
+        Ok(id)
     }
+}
+
+/// #12704: the first record whose `status` its lifecycle enum refuses, as
+/// [`LedgerError::Invalid`] naming the id; `None` when every status parses.
+fn unknown_status(text: &str, cause: &serde_json::Error) -> Option<LedgerError> {
+    let root: Value = serde_json::from_str(text).ok()?;
+    let known = |list: &str, s: &Value| match list {
+        "goals" => GoalStatus::deserialize(s).is_ok(),
+        "items" => ItemStatus::deserialize(s).is_ok(),
+        _ => TaskStatus::deserialize(s).is_ok(),
+    };
+    ["goals", "items", "tasks"].into_iter().find_map(|list| {
+        root.get(list)?.as_array()?.iter().find_map(|r| {
+            let status = r.get("status").filter(|s| !known(list, s))?;
+            let id = r.get("id").and_then(Value::as_str).unwrap_or("?");
+            Some(LedgerError::Invalid(format!(
+                "{list} record {id} has unknown status {status} ({cause})"
+            )))
+        })
+    })
 }
 
 impl ArchiveLine {

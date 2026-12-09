@@ -1,6 +1,6 @@
 //! The W3d2 command lines on `trusty-architect-tasks`: `factory-tasks`
 //! (`factory_tasks.py seed|check`), `task-tag` (`task_tag.py
-//! relay-check|has-tag`) and `task-pulse` (`task_pulse.py`, in
+//! relay-check|has-tag|mode`) and `task-pulse` (`task_pulse.py`, in
 //! [`super::cli_pulse`] since #12471).
 //!
 //! Why: the poller and relay call these scripts; each verb takes the
@@ -28,24 +28,9 @@ use super::shadow::ShadowRoot;
 use super::steer::Item;
 use super::tag_relay;
 use crate::dashboard::store::{Doc, Format, Snapshot};
-use crate::il::json::Json;
-use crate::pyjson_load::{PyInt, PyValue};
+use crate::pyval::to_json;
 use crate::tasks::store_read::list_docs;
 use crate::writers::{Outcome, outcome};
-
-/// A decoded Python JSON value as the crate's ordered JSON.
-fn to_json(v: &PyValue) -> Json {
-    match v {
-        PyValue::Null => Json::Null,
-        PyValue::Bool(b) => Json::Bool(*b),
-        PyValue::Int(PyInt::Small(i)) => Json::Int(*i),
-        PyValue::Int(PyInt::Big(s)) => Json::parse(s).unwrap_or(Json::Null),
-        PyValue::Float(f) => Json::Float(*f),
-        PyValue::Str(s) => Json::Str(s.clone()),
-        PyValue::List(l) => Json::Arr(l.iter().map(to_json).collect()),
-        PyValue::Dict(d) => Json::Obj(d.iter().map(|(k, v)| (k.clone(), to_json(v))).collect()),
-    }
-}
 
 /// The dashboard store root and format (`DASHBOARD_ROOT`, `DASHBOARD_FORMAT`).
 pub(super) fn store_of(
@@ -109,6 +94,10 @@ pub fn run(
     match verb {
         "factory-tasks" => factory_tasks(args, checkout, shadow, deps, now),
         "task-tag" => {
+            // #12897: `mode` prints to stdout; every other verb only to stderr.
+            if let Some((out, err, code)) = tag_relay::mode_verb(args, deps.env, checkout) {
+                return outcome(out, err, code);
+            }
             let (err, code) = tag_relay::main(args, deps.env, checkout, shadow, now);
             outcome(String::new(), err, code)
         }

@@ -461,7 +461,7 @@ fn footer(root: &Path, datg: &Path, env: &[(&str, &str)]) -> Outcome {
 }
 
 /// `il_remind.footer_line` on the rows `datg` prints: five at most, notes cut
-/// at 60 characters, then `+N more`; no state file is no line.
+/// at a word to 120 characters ending in `…`, then `+N more`; no state file is no line.
 #[test]
 fn reminders_line_formats_the_datg_rows_as_il_remind_does() -> R {
     let tmp = checkout()?;
@@ -470,7 +470,8 @@ fn reminders_line_formats_the_datg_rows_as_il_remind_does() -> R {
     let row = |t: &str, n: i32, note: &str| {
         format!("{{\"task\": \"{t}\", \"n\": {n}, \"note\": \"{note}\"}}\n")
     };
-    let long = "x".repeat(70);
+    // #12294: freeze 2b2096bf06 cuts a note over 120 characters to 119 and `…`.
+    let long = "x".repeat(130);
     let rows: String = [
         row("s-T01", 1, &long),
         row("s-T01", 2, "b"),
@@ -492,8 +493,8 @@ fn reminders_line_formats_the_datg_rows_as_il_remind_does() -> R {
     std::fs::write(state.join("state.json"), "{}")?;
     let out = footer(root, &datg, &[]);
     let want = format!(
-        "Reminders (ack): s-T01#1 {} \u{b7} s-T01#2 b \u{b7} s-T02#1 c \u{b7} s-T02#2 d \u{b7} s-T03#1 e \u{b7} +2 more",
-        "x".repeat(60)
+        "Reminders (ack): s-T01#1 {}\u{2026} \u{b7} s-T01#2 b \u{b7} s-T02#1 c \u{b7} s-T02#2 d \u{b7} s-T03#1 e \u{b7} +2 more",
+        "x".repeat(119)
     );
     assert_eq!(
         out.stdout.lines().nth(1),

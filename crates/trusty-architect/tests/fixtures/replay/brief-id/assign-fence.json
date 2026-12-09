@@ -14,12 +14,12 @@
   "reads": [
     "local/briefs/f.md"
   ],
-  "stdout": "MB0000\tassigned\tlocal/briefs/f.md\n",
+  "stdout": "MB000g\tassigned\tlocal/briefs/f.md\n",
   "stderr": "",
   "exit": 0,
   "writes": {
-    "local/briefs/f.md": "<!-- brief-id: MB0000 -->\n~~~\n# inside\n~~~\n# MB0000: Real title é\n",
-    "local/briefs/registry.jsonl": "{\"id\": \"MB0000\", \"path\": \"local/briefs/f.md\", \"title\": \"Real title é\", \"created\": \"2026-11-27T13:00:00Z\", \"project\": \"architect\"}\n"
+    "local/briefs/f.md": "<!-- brief-id: MB000g -->\n~~~\n# inside\n~~~\n# MB000g: Real title é\n",
+    "local/briefs/registry.jsonl": "{\"id\": \"MB000g\", \"path\": \"local/briefs/f.md\", \"title\": \"Real title é\", \"created\": \"2026-11-27T13:00:00Z\", \"project\": \"architect\"}\n"
   },
   "clock": 1795784400
 }

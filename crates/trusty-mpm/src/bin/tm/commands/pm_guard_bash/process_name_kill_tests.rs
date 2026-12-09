@@ -82,3 +82,34 @@ fn a_temp_path_with_no_session_id_is_refused() {
     let escape = "pkill -f /private/tmp/9f1c2b-session/../other/run.sh";
     assert!(verdict(escape).is_some(), "{escape}");
 }
+
+/// 🔴 REGRESSION (#12199, Architect 2026-12-03): GP-055 refused a file write
+/// whose here-document body only quoted a by-name kill. A body handed to a
+/// program other than a shell is data; a body a shell runs, a substitution an
+/// unquoted delimiter runs, and a kill on the command's own lines are still
+/// refused, and the refusal names the pid form.
+#[test]
+fn a_kill_quoted_in_a_heredoc_body_is_data_12199() {
+    for command in [
+        "cat > notes.md <<'EOF'\nNever run `pkill -x make` or killall make.\npkill -f 'sleep 60'\nEOF",
+        "cat >> /tmp/runbook.md <<\"EOF\"\nkillall cargo\nEOF",
+        "cat > notes.md <<EOF\npkill -x make\nEOF",
+        "gh issue comment 1 --body-file - <<'EOF'\npkill -f 'sleep 60' ended a gate\nEOF",
+        "python3 - <<'PY'\nprint('pkill -x make')\nPY",
+    ] {
+        assert_eq!(verdict(command), None, "must allow: {command}");
+    }
+    for command in [
+        "bash <<'EOF'\npkill -x make\nEOF",
+        "bash -s <<'EOF'\necho start\npkill -f 'sleep 60'\nEOF",
+        "zsh <<EOF\nkillall make\nEOF",
+        "cat <<'EOF' | sh\npkill -f 'sleep 60'\nEOF",
+        "cat > notes.md <<EOF\n$(pkill -x make)\nEOF",
+        "cat > notes.md <<EOF\n`killall make`\nEOF",
+        "cat > notes.md <<'EOF'\npkill -x make\nEOF\npkill -x make",
+        "pkill -x make; cat > notes.md <<'EOF'\nx\nEOF",
+    ] {
+        let reason = verdict(command).unwrap_or_else(|| panic!("must refuse: {command}"));
+        assert!(reason.contains("pid you recorded"), "{command}: {reason}");
+    }
+}

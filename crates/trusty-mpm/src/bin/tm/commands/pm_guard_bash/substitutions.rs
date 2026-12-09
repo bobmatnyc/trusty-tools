@@ -26,6 +26,10 @@ use super::heredoc_line::{line_names, line_reads_as_data};
 use super::shell_lex::QuoteScan;
 use super::{is_evaluator, split_shell_segments};
 
+// #12361: the path a `$(mktemp …)` substitution prints, for rules outside
+// `pm_guard_bash` (its `mod.rs` sits at the line cap).
+pub(crate) use super::anchor_verbs::mktemp_value;
+
 /// Maximum substitution recursion depth before a caller stops decomposing.
 ///
 /// Why: adversarial deep nesting (`$($($(…`) would otherwise recurse without

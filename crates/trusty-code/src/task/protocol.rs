@@ -138,6 +138,16 @@ struct TaskRunRequestParams {
     context: Option<String>,
     #[serde(default)]
     model_override: Option<String>,
+    /// (#12518) Backend for the delegated agents. With `model_override` the
+    /// pair is pinned on every delegation; alone, each delegate keeps its own
+    /// model on this backend. An unknown name is `invalid_params`.
+    #[serde(default)]
+    provider_override: Option<crate::provider::RouteProvider>,
+    /// (#12518) Backend for the top-level agent's model (`pm_model`, else
+    /// the agent's own). An unknown name, or an agent that does not load, is
+    /// `invalid_params`.
+    #[serde(default)]
+    pm_provider: Option<crate::provider::RouteProvider>,
     /// (#8030) Pins the TOP-LEVEL agent's model for this run, the sibling
     /// `model_override` never had — that field only ever rewired the
     /// DELEGATED engineer, so a caller could not repoint the agent that
@@ -257,7 +267,8 @@ struct TaskRunRequestParams {
 
 /// `task.run(task_description, agent_name?, context?, model_override?,
 /// session_id?, managed_session_id?, mode?, deadline_secs?, project?, workstream_id?,
-/// no_delegate?, pm_model?, max_turns?) -> { session_id, status, mode }`.
+/// no_delegate?, pm_model?, max_turns?, pm_provider?, provider_override?)
+/// -> { session_id, status, mode }`.
 ///
 /// Why: the single entry point that turns a request into a running
 /// background execution.
@@ -390,6 +401,11 @@ async fn task_run_with_permissions(
     let agent_name = p
         .agent_name
         .unwrap_or_else(|| DEFAULT_TASK_RUN_AGENT_NAME.to_string());
+    // #12518: the PM's provider is folded into its model here; a PM that
+    // does not load fails the call rather than pinning the default model.
+    let pm_model =
+        crate::provider::resolve_pinned_route(&agents_dir, &agent_name, p.pm_model, p.pm_provider)
+            .map_err(|e| RpcError::invalid_params(format!("task.run: pm_provider: {e}")))?;
 
     // #8184: the shape this run ACTUALLY executes, which is also the one
     // persisted on the session — the two can never disagree, see the
@@ -493,9 +509,11 @@ async fn task_run_with_permissions(
         binding: binding.clone(),
         agents_dir,
         model_override: p.model_override,
+        // #12518: applied per delegate by `run_task::pin_delegates`.
+        engineer_provider: p.provider_override,
         // #8030/#8128: both carried straight through — the CLI already
         // applied its flag-then-env tiers before the request was built.
-        pm_model: p.pm_model,
+        pm_model,
         max_turns: p.max_turns,
         mode,
         deadline_secs: p.deadline_secs,

@@ -20,6 +20,36 @@ use crate::poller::pyfmt::py_float_repr;
 use crate::pyjson_load::{PyInt, PyValue};
 use crate::pystr::py_repr;
 
+/// A decoded Python JSON value as the crate's ordered JSON (#12294: shared by
+/// the W3d2 verbs and the il_dashboard_sync port).
+pub(crate) fn to_json(v: &PyValue) -> crate::il::Json {
+    use crate::il::Json;
+    match v {
+        PyValue::Null => Json::Null,
+        PyValue::Bool(b) => Json::Bool(*b),
+        PyValue::Int(PyInt::Small(i)) => Json::Int(*i),
+        PyValue::Int(PyInt::Big(s)) => Json::parse(s).unwrap_or(Json::Null),
+        PyValue::Float(f) => Json::Float(*f),
+        PyValue::Str(s) => Json::Str(s.clone()),
+        PyValue::List(l) => Json::Arr(l.iter().map(to_json).collect()),
+        PyValue::Dict(d) => Json::Obj(d.iter().map(|(k, v)| (k.clone(), to_json(v))).collect()),
+    }
+}
+
+/// The crate's ordered JSON as a Python value, the inverse of [`to_json`] (#12294).
+pub(crate) fn from_json(v: &crate::il::Json) -> PyValue {
+    use crate::il::Json;
+    match v {
+        Json::Null => PyValue::Null,
+        Json::Bool(b) => PyValue::Bool(*b),
+        Json::Int(i) => PyValue::Int(PyInt::Small(*i)),
+        Json::Float(f) => PyValue::Float(*f),
+        Json::Str(s) => PyValue::Str(s.clone()),
+        Json::Arr(l) => PyValue::List(l.iter().map(from_json).collect()),
+        Json::Obj(d) => PyValue::Dict(d.iter().map(|(k, v)| (k.clone(), from_json(v))).collect()),
+    }
+}
+
 /// `d.get(key)` when `v` is a dict; `None` for a missing key or a non-dict.
 pub(crate) fn get<'a>(v: &'a PyValue, key: &str) -> Option<&'a PyValue> {
     match v {

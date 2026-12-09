@@ -12,8 +12,9 @@
 //! (#12292 item 3); a `--db` outside it is refused with exit 2. Live files
 //! (the IL log, the inbox, `tasks.db`, the dashboard store, transcripts) are
 //! read only. `task-progress` pulses a trial ledger (`shadow/il`, copied
-//! from the live `state.json` on every run) and never starts
-//! `il_dashboard_sync`. `track-gh` stops with exit 1 before any write when
+//! from the live `state.json` on every run) and hands [`Deps::sync`] the
+//! arguments the script would start `il_dashboard_sync` with (#12294 C1b,
+//! `cli_progress`); the binary starts no sync in the shadow phase. `track-gh` stops with exit 1 before any write when
 //! the live `tasks.db` cannot be read.
 //! Watched repos, gh config dirs and the checkouts root come from the rig
 //! table and `local/architect.json`, never constants.
@@ -24,8 +25,6 @@
 
 use std::path::{Path, PathBuf};
 
-use super::progress::py_epoch;
-use super::progress_run::{self, Sources};
 use super::shadow::ShadowRoot;
 use super::token_ledger::TokenLedger;
 use super::track_gh::{Status, sweep, write_status};
@@ -47,9 +46,13 @@ pub struct Deps<'a> {
     pub exe: Option<PathBuf>,
     /// Standard input (the hook payload).
     pub stdin: &'a mut dyn std::io::Read,
+    /// Receives the arguments `task-progress` would start `il_dashboard_sync`
+    /// with (a no-op in the binary until the poller flip, a recorder in tests).
+    // #12294: shadow phase — the sync is not started until the poller flip (#12292 item 3).
+    pub sync: &'a mut dyn FnMut(&[String]),
 }
 
-const USAGE: &str = "usage: trusty-architect-tasks {task-progress,task-tokens,track-gh,task-ingest,factory-tasks,task-tag,task-pulse,task-steer,task-reconcile,goal-reconcile,work-driver} ...\n";
+const USAGE: &str = "usage: trusty-architect-tasks {task-progress,task-tokens,track-gh,task-ingest,factory-tasks,task-tag,task-pulse,task-steer,task-reconcile,goal-reconcile,work-driver,dashboard-feed,board-feed} ...\n";
 
 /// tm's claude-config dir, relative to the config dir.
 pub(crate) const CLAUDE_CONFIG_REL: &str = ".trusty-tools/trusty-mpm/claude-config";
@@ -122,6 +125,9 @@ pub fn run(argv: &[String], deps: &mut Deps<'_>) -> Outcome {
         "task-reconcile" => "task_reconcile.py",
         "goal-reconcile" => "goal_reconcile.py",
         "work-driver" => "work_driver.py",
+        // #12299: W4b slice 5, the dashboard feeds.
+        "dashboard-feed" => "dashboard_feed.py",
+        "board-feed" => "board_feed.py",
         _ => return outcome(String::new(), USAGE.to_owned(), 2),
     };
     let Some(checkout) = deps.checkout else {
@@ -130,7 +136,7 @@ pub fn run(argv: &[String], deps: &mut Deps<'_>) -> Outcome {
     let shadow = shadow_of(checkout);
     let args = &argv[1..];
     match verb {
-        "task-progress" => task_progress(args, checkout, &shadow, deps),
+        "task-progress" => super::cli_progress::run(args, checkout, &shadow, deps),
         "task-tokens" => task_tokens(args, &shadow, deps),
         "track-gh" => track_gh(args, checkout, &shadow, deps),
         "factory-tasks" | "task-tag" | "task-pulse" => {
@@ -138,6 +144,9 @@ pub fn run(argv: &[String], deps: &mut Deps<'_>) -> Outcome {
         }
         "task-steer" | "task-reconcile" | "goal-reconcile" | "work-driver" => {
             super::cli_w3d3::run(verb, args, checkout, &shadow, deps)
+        }
+        "dashboard-feed" | "board-feed" => {
+            super::cli_feeds::run(verb, args, checkout, &shadow, deps)
         }
         _ => super::cli_ingest::run(args, checkout, &shadow, deps),
     }
@@ -166,74 +175,6 @@ pub(crate) fn value(args: &[String], i: &mut usize, opt: &str) -> Option<Result<
     )
 }
 
-const PROGRESS_USAGE: &str = "usage: task_progress.py [-h] [--since SINCE] [--dry-run] [--no-sync]";
-
-fn task_progress(
-    args: &[String],
-    checkout: &Path,
-    shadow: &ShadowRoot,
-    deps: &Deps<'_>,
-) -> Outcome {
-    let (mut since, mut dry) = (None, false);
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "-h" | "--help" => return outcome(format!("{PROGRESS_USAGE}\n"), String::new(), 0),
-            "--dry-run" => dry = true,
-            "--no-sync" => {} // #12292: no il_dashboard_sync is ever started.
-            _ => match value(args, &mut i, "--since") {
-                Some(Ok(v)) => since = Some(v),
-                Some(Err(e)) => return usage_error(PROGRESS_USAGE, "task_progress.py", &e),
-                None => {
-                    let msg = format!("unrecognized arguments: {}", args[i..].join(" "));
-                    return usage_error(PROGRESS_USAGE, "task_progress.py", &msg);
-                }
-            },
-        }
-        i += 1;
-    }
-    let since = match since.as_deref() {
-        Some("today") => Some(local_midnight(deps.clock.now_unix())),
-        Some(s) => py_epoch(s),
-        None => None,
-    };
-    let env = |k: &str| (deps.env)(k);
-    let live = crate::il::resolve(&crate::il::Where {
-        project: checkout.join("local").join("il"),
-        session: None,
-        state_dir: env("DATG_STATE_DIR").map(Into::into),
-        env_session: env("DATG_SESSION"),
-        tmux_pane: env("TMUX_PANE"),
-    });
-    let res = live
-        .map_err(|e| format!("DatgError: {e}"))
-        .and_then(|live| {
-            seed_ledger(shadow, &live.state)?;
-            let src = Sources {
-                repo: checkout.to_path_buf(),
-                inbox: checkout.join("inbox"),
-                il_log: live.log,
-                tasks_db: checkout.join("local").join("cache").join("tasks.db"),
-            };
-            let session = env("DATG_SESSION").unwrap_or_default();
-            progress_run::run(shadow, &src, since, dry, deps.clock, &session)
-        });
-    match res {
-        Ok(moved) => {
-            let out: String = moved
-                .iter()
-                .map(|(tid, (old, new, n))| {
-                    let old = old.map_or_else(|| "-".to_owned(), |o| o.to_string());
-                    format!("{tid}: {old} -> {new} ({n} events)\n")
-                })
-                .collect();
-            outcome(out, String::new(), 0)
-        }
-        // The script never breaks the poller or a commit: exit 0.
-        Err(e) => outcome(String::new(), format!("task_progress: {e}\n"), 0),
-    }
-}
-
 /// Why: every run pulses a fresh copy of the live ledger (Architect ruling
 /// 01:52Z, #12292), never one seeded once and drifting from it.
 /// What: copies the live `state.json` (read only) to a temp file in
@@ -256,19 +197,6 @@ pub(crate) fn seed_ledger(shadow: &ShadowRoot, live_state: &Path) -> Result<(), 
         let _ = std::fs::remove_file(&tmp);
         format!("OSError: {e}")
     })
-}
-
-/// `time.mktime(localtime()[:3] + (0, 0, 0, 0, 0, -1))`.
-fn local_midnight(now: f64) -> f64 {
-    use chrono::{Local, TimeZone as _};
-    let today = Local
-        .timestamp_opt(now.floor() as i64, 0)
-        .single()
-        .map(|d| d.date_naive());
-    today
-        .and_then(|d| d.and_hms_opt(0, 0, 0))
-        .and_then(|m| Local.from_local_datetime(&m).earliest())
-        .map_or(now, |m| m.timestamp() as f64)
 }
 
 const TOKENS_USAGE: &str = "usage: task_tokens.py [-h] {scan,report} ...";

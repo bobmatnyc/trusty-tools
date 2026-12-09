@@ -4,6 +4,10 @@
 //! Usage:
 //!   cargo run -p trusty-websearch --example websearch -- search <query> [limit]
 //!   cargo run -p trusty-websearch --example websearch -- fetch <url> [offset]
+//!
+//! `search` adds Brave when `BRAVE_API_KEY` is set and not empty; inject it by
+//! reference (`tm secrets exec --env BRAVE_API_KEY=<secret name> -- ...`).
+//! The example reads the variable; the library never does.
 
 use std::process::ExitCode;
 use std::time::Instant;
@@ -31,9 +35,22 @@ async fn main() -> ExitCode {
 }
 
 async fn search(query: &str, limit: Option<usize>) -> Result<(), String> {
-    let report = trusty_websearch::search_report(query, limit)
+    let brave = std::env::var("BRAVE_API_KEY")
+        .ok()
+        .filter(|key| !key.is_empty())
+        .map(trusty_websearch::Brave::new);
+    let options = trusty_websearch::SearchOptions {
+        limit,
+        ..Default::default()
+    };
+    let report = trusty_websearch::search_with_brave(query, options, brave.as_ref())
         .await
         .map_err(|e| e.to_string())?;
+    eprintln!(
+        "brave: {}; results: {}",
+        if brave.is_some() { "on" } else { "off" },
+        report.results.len()
+    );
     for failure in &report.failed {
         eprintln!("engine failed: {failure}");
     }

@@ -17,6 +17,7 @@
 // #12471: W3d3 item b, the structured il block.
 
 use super::mask_shapes::secret_shape;
+use super::tag::b34;
 use super::tag_pulse::{Parsed, Pulse, parse_pulse};
 use crate::il::json::Json;
 use crate::pystr::{digit_value, is_digit, is_space, py_repr, rstrip, splitlines, strip};
@@ -113,21 +114,23 @@ fn ascii_lower(c: char) -> bool {
     c.is_ascii_lowercase()
 }
 
-/// `^[a-z][a-z0-9]{1,7}-[GDAT][0-9a-f]{2}$`, then the kind letter in `letters`.
+/// `^[a-z][a-z0-9]{1,7}-[GDAT][0-9a-km-np-z]{2}$`, then the kind letter in `letters`.
+/// Test: `tag_block_matches_python` (`block.json`), `check_id_takes_base34_and_hex_and_refuses_o_l`.
 fn check_id(value: &str, letters: &str, key: &str) -> Option<String> {
     let t: Vec<char> = value.chars().collect();
     let code = t
         .iter()
         .take_while(|c| ascii_lower(**c) || c.is_ascii_digit())
         .count();
-    let hex = |c: Option<&char>| c.is_some_and(|c| c.is_ascii_digit() || ('a'..='f').contains(c));
+    // #11135: base-34 digits (no o, no l); hex ids are a subset and still pass.
+    let digit = |c: Option<&char>| c.is_some_and(|c| b34(*c));
     let ok = t.first().is_some_and(|c| ascii_lower(*c))
         && (2..=8).contains(&code)
         && t.len() == code + 4
         && t[code] == '-'
         && letters.contains(t[code + 1])
-        && hex(t.get(code + 2))
-        && hex(t.get(code + 3));
+        && digit(t.get(code + 2))
+        && digit(t.get(code + 3));
     if ok {
         return None;
     }
@@ -137,7 +140,7 @@ fn check_id(value: &str, letters: &str, key: &str) -> Option<String> {
         .collect::<Vec<_>>()
         .join("|");
     Some(format!(
-        "{key}: bad id {} (want <code>-<{want}><hex2>, code [a-z][a-z0-9]{{1,7}})",
+        "{key}: bad id {} (want <code>-<{want}><b34x2>, code [a-z][a-z0-9]{{1,7}})",
         py_repr(value)
     ))
 }
@@ -402,5 +405,22 @@ pub fn parse_handback(text: &str) -> Handback {
         Parsed::None => Handback::None,
         Parsed::Reject(r) => Handback::Reject(r),
         Parsed::Ok(p) => Handback::Ok(pulse_json(&p)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_id;
+
+    // #11135: a block id takes base-34 digits; hex ids still pass; o, l and other bad forms are refused.
+    #[test]
+    fn check_id_takes_base34_and_hex_and_refuses_o_l() {
+        for ok in ["zyx-T0g", "zyx-Tzz", "zyx-G0m", "zyx-T0b", "zyx-Gff"] {
+            assert_eq!(check_id(ok, "GT", "task"), None, "{ok}");
+        }
+        for bad in ["zyx-T0o", "zyx-Tl1", "zyx-T0G", "zyx-T0", "zyx-D0g"] {
+            let msg = check_id(bad, "GT", "task").unwrap_or_default();
+            assert!(msg.contains("<code>-<G|T><b34x2>"), "{bad}: {msg}");
+        }
     }
 }

@@ -349,6 +349,14 @@ footer#key .key-text { flex: 1 1 16rem; min-width: 0; }
 .pbar { flex: none; width: 0; height: 0; overflow: hidden; }   /* no visible text: the row fill is the bar; this carries the accessible label */
 .sess-sum { flex: 2 1 0; min-width: 0; font-size: var(--fs-sm); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item[open] > summary .sess-sum { white-space: normal; overflow: visible; }
+/* the session's own worktree (path and branch), one line under its row (#12663) */
+.item.sess > summary .swt-cur { flex: 1 1 100%; min-width: 0; padding-left: 1.5rem; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-2); overflow-wrap: anywhere; user-select: text; }
+.swt-agents { margin: 0 0 .5rem; font-family: var(--font-mono); font-size: var(--fs-xs); }
+.swt-agents > summary { cursor: pointer; color: var(--ink-2); font-weight: 700; }
+.swt-agents .swt-row { padding-left: 1rem; overflow-wrap: anywhere; user-select: text; }
+.swt-agents .swt-own { color: var(--ink-2); padding-left: 2rem; }
+.swt-agents .swt-repo { margin-top: .4rem; overflow-wrap: anywhere; user-select: text; color: var(--ink-2); }
+.sec-body > .swt-earlier { margin: .75rem 0 0; }
 .item.sess > summary .title { flex: 0 1 auto; }
 @media (max-width: 440px) { .item.sess > summary .sess-sum { flex: 1 1 100%; order: 9; padding-left: 1.5rem; } }
 /* Owner cancel of an open Architect task */
@@ -754,7 +762,7 @@ html[data-mode="session"] [data-arch-only] { display: none !important; }
 @media (max-width: 640px) { .sx-form { grid-template-columns: minmax(0, 1fr); } }
 /* Projects nav (the owner 2026-10-27 13:3xZ): one collapsible row per tm-registry project; read-only. Phone width: one column, long paths wrap. */
 #sec-projects > summary { display: none; }
-#main[data-cat="projects"] #main-tabs { display: none; }
+#main[data-cat="projects"] #main-tabs, #main[data-cat="worktrees"] #main-tabs { display: none; }
 .pj-bar { display: flex; flex-wrap: nowrap; gap: 8px; align-items: center; margin: 4px 0 8px; }
 .pj-bar input[type="text"] { flex: 1 1 6rem; min-width: 0; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); color: var(--ink-1); }
 .pj-bar button { flex: none; font: inherit; font-size: var(--fs-sm); min-height: var(--h-compact); padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); color: var(--ink-1); cursor: pointer; }
@@ -1272,6 +1280,14 @@ html.lib-strip.rd-open body { padding-right: 0; }
     <div class="sec-body" id="sessions-body">
       <p class="line gh-line" id="sessions-gh" data-sub="all" hidden></p>
       <p class="empty" id="sessions-empty" data-sub="all">Loading…</p>
+    </div>
+  </details>
+
+  <details class="sec" id="sec-worktrees" data-arch-only data-cat="worktrees">
+    <summary><span class="chev" aria-hidden="true"></span><h2>Worktrees</h2><span class="count" id="n-worktrees">·</span><span class="sec-sum" id="worktrees-sum">Loading…</span></summary>
+    <div class="sec-body" id="worktrees-body">
+      <p class="empty" id="worktrees-empty" data-sub="open">Loading…</p>
+      <div class="rows" id="worktrees-rows" data-sub="open"></div>
     </div>
   </details>
 
@@ -2259,7 +2275,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   const noteOpen = new Set(), noteDrafts = new Map();
   const confirmRm = new Set();        /* goal ids showing the inline "Confirm / Cancel" step */
   const optimisticRm = new Map();     /* goal id -> removal doc id written by this viewer, until the store echoes it */
-  let accounts = [], items = [], meta = null, settings = null, optimisticState = null, goals = [], sessions = [], fleet = null, priorities = [], reorders = [];
+  let accounts = [], items = [], meta = null, settings = null, optimisticState = null, goals = [], sessions = [], fleet = null, wtMap = {}, wtFormer = [], wtEntries = [], wtState = "loading", priorities = [], reorders = [];
   /* BEGIN loadState */
   /* #11588: a list shows no count and no empty text until its collection's first snapshot lands (the owner); a failed first load shows "!" and an error, never 0. */
   const loaded = {}, loadFailed = {};
@@ -2684,6 +2700,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   bindOpen($("sec-tasks"), "sec:tasks", true);
   bindOpen($("sec-goals"), "sec:goals", false);
   bindOpen($("sec-sessions"), "sec:sessions", false);
+  bindOpen($("sec-worktrees"), "sec:worktrees", false);
   bindOpen($("sec-accounts"), "sec:accounts", true);
   bindOpen($("sub-qx"), "sub:decisions:done", false);
   bindOpen($("sub-qa"), "sub:decisions:answered", false);
@@ -3149,9 +3166,10 @@ html.lib-strip.rd-open body { padding-right: 0; }
   function jumpToItem(id) { gotoRef(id); }
 
   /* Items an open session row summarises: its open task (T) items. */
-  function sessionTasks(s) {
-    return items.filter((i) => i.status === "open" && !isParked(i) && askKind(i) === "T" && (txt(i.session) === s.name || txt(i.session) === s.id));
+  function sessionItems(s, kind) {   /* the session's open, unparked items of one kind: T task, A blocker, D decision (the Worktrees view lists all three) */
+    return items.filter((i) => i.status === "open" && !isParked(i) && askKind(i) === kind && (txt(i.session) === s.name || txt(i.session) === s.id));
   }
+  function sessionTasks(s) { return sessionItems(s, "T"); }
   function planExtras(body, it) {   /* plan, links and linked tasks' steps, between the detail paragraph and the steps/options */
     planBlock(body, it);
     const ids = new Set(items.map((x) => x.id));
@@ -5838,6 +5856,178 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const n = txt(site.notes).trim();
     if (n) addKV(kv, "Site notes", n);
   }
+  /* #12663: the session's own worktree (the row GET /api/harness flags `current`): path and branch or detached short sha; null when it has none (not a git repo, or git failed). */
+  const wtRef = (w) => (w.bare ? "bare" : w.detached ? "detached " + txt(w.short) : txt(w.branch || w.short));
+  function worktreeEl(s) {
+    const m = wtMap[s.name] || {}, x = m.cur && m.cur.path ? m.cur : null, n = (m.agents || []).length;
+    if (!x && !n) return null;
+    const ref = x ? wtRef(x) : "";
+    const e = el("span", "swt-cur", (x ? txt(x.path) + (ref ? "  \u00b7  " + ref : "") : "") + (n ? (x ? "  \u00b7  " : "") + n + " agent worktree" + (n === 1 ? "" : "s") : ""));
+    e.title = "This session's own checkout, and how many worktrees its subagents created (listed when the row is open)";
+    return e;
+  }
+  /* #12663: "Agent worktrees (N)", collapsed: the worktrees this session's own subagents created (agent-<id> dirs matched to its subagent transcripts); null for none */
+  function agentWorktreesEl(s) {
+    const ag = ((wtMap[s.name] || {}).agents || []).filter((w) => w && w.path);
+    if (!ag.length) return null;
+    const d = el("details", "swt-agents");
+    bindOpen(d, "swt:" + s.id, false);   /* an opened list stays open across renders */
+    d.appendChild(el("summary", null, "Agent worktrees (" + ag.length + ")"));
+    ag.forEach((w) => { const ref = wtRef(w); d.appendChild(el("div", "swt-row", txt(w.path) + (ref ? "  \u00b7  " + ref : "") + eraTag(w))); });
+    return d;
+  }
+  /* era: "earlier" marks an agent worktree whose Claude session is not the session's current one (before a tm fleet restart or /clear); the current one stays untagged */
+  const eraTag = (x) => (x && x.era === "earlier" ? "  \u00b7  earlier session" : "");
+  /* "Former sessions' agent worktrees (N)": one block per former tmux session that still has an agent worktree on disk (or "tmux session unknown"): why it is left over, its Claude session ids,
+     last event time and its agent worktrees. GET /api/harness former_sessions; null for none. Text nodes only, never markup. Open state persists under swt:earlier. */
+  function evTime(e) { const t = Number(e); if (e == null || !isFinite(t) || t <= 0) return ""; const d = new Date(t * 1000); return isNaN(d.getTime()) ? "" : localTime(d.toISOString()); }
+  function earlierWorktreesEl(list) {
+    const groups = (Array.isArray(list) ? list : []).filter((o) => o && Array.isArray(o.worktrees)).map((o) => ({ o: o, wts: o.worktrees.filter((w) => w && w.path) })).filter((g) => g.wts.length);
+    if (!groups.length) return null;
+    const d = el("details", "swt-agents swt-earlier");
+    bindOpen(d, "swt:earlier", false);   /* an opened list stays open across renders */
+    d.appendChild(el("summary", null, "Former sessions' agent worktrees (" + groups.reduce((a, g) => a + g.wts.length, 0) + ") · " + groups.length + " former session" + (groups.length === 1 ? "" : "s")));
+    groups.forEach((g) => {   /* one block per former tmux session: why it is left over, its Claude session ids, its worktrees */
+      const o = g.o, at = evTime(o.last_event), why = orphanLine(o), sids = (Array.isArray(o.session_ids) && o.session_ids.length ? o.session_ids : o.session_id ? [o.session_id] : []).map(txt);
+      d.appendChild(el("div", "swt-repo", (o.tmux_session ? txt(o.tmux_session) : "tmux session unknown") + (why ? "  ·  " + why : "")));
+      d.appendChild(el("div", "swt-row swt-own", (sids.length > 1 ? "sessions " : "session ") + sids.join(", ") + (at ? "  ·  last event " + at : "")));
+      g.wts.forEach((w) => { const ref = wtRef(w); d.appendChild(el("div", "swt-row", txt(w.path) + (ref ? "  ·  " + ref : ""))); });
+    });
+    return d;
+  }
+  /* why a former session is left over (server `orphan`: text, stop_cause, terminal_at); "" when absent */
+  function orphanLine(e) {
+    const o = e && e.orphan;
+    if (!o || typeof o.text !== "string" || !o.text) return "";
+    const at = evTime(o.terminal_at);
+    return [txt(o.text), o.stop_cause ? "stop cause " + txt(o.stop_cause) : "", at ? "ended " + at : ""].filter(Boolean).join("  ·  ");
+  }
+  /* A row of jump buttons under one label (Goals in a Sessions row; Goals, Tasks, Blockers and Decisions in a Worktrees row): a click reveals that row. null for an empty list. */
+  const goalJumpText = (g) => g.id + " · " + (txt(g.title) || g.id) + (goalParked(g) ? " (parked)" : "");
+  const itemJumpText = (i) => txt(i.id) + " · " + (txt(i.title) || txt(i.id));
+  const sessionGoals = (s) => allGoalsEff().filter((g) => goalSessionNames(g).indexOf(s.name) >= 0 || goalSessionNames(g).indexOf(s.id) >= 0);
+  function jumpKV(kv, label, list, text, noun) {
+    if (!list.length) return null;
+    const dd = addKV(kv, label, " ", "list");
+    dd.replaceChildren();
+    list.forEach((x) => {
+      const b = el("button", "jump", text(x)); b.type = "button";
+      b.setAttribute("aria-label", "Show " + noun + " " + txt(x.id));
+      b.addEventListener("click", () => { const r = refRows.get(x.id); if (r) revealRow(r); });
+      dd.appendChild(b);
+    });
+    return dd;
+  }
+  /* BEGIN worktreesView */
+  /* Worktrees view (see #12663): the worktrees attached to a shown session or its agents, and former sessions' agent worktrees still on disk (never the repository's full list).
+     worktreeEntries(h) flattens GET /api/harness (sessions, earlier_agent_worktrees, former_sessions, worktree_meta) into one entry per (session, worktree); worktreeRowEl builds a row the way
+     renderSession does (details.item.sess, chips in the summary, a kv list in the body). Sort: repo, then tmux session, then current, earlier, session unknown, former, then the session's own worktree before its agents', then path.
+     Junk or missing input gives fewer entries or fields, never an error; every value is a text node. */
+  const WT_AGENT = /^agent-([A-Za-z0-9]+)$/;
+  const WT_ORDER = { current: 0, earlier: 1, unknown: 2, former: 3 };
+  const WT_TAG = { current: "current", earlier: "earlier session", unknown: "session unknown", former: "former session" };
+  const WT_WHY = { running_at_restart: "not recovered", ended_earlier: "ended earlier", unknown: "unknown" };
+  const wtObj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+  const wtList = (v) => (Array.isArray(v) ? v : []);
+  const wtOwn = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
+  function worktreeEntries(h) {
+    const o = wtObj(h), meta = wtObj(o.worktree_meta), agents = wtObj(meta.agents), last = wtObj(meta.last_event), repoOf = new Map(), seen = new Set(), out = [];
+    wtList(o.earlier_agent_worktrees).forEach((g) => { g = wtObj(g); wtList(g.worktrees).forEach((w) => { w = wtObj(w); if (txt(w.path)) repoOf.set(txt(w.path), txt(g.repo)); }); });
+    const add = (w, f) => {
+      w = wtObj(w);
+      const path = txt(w.path), key = txt(f.tmux) + "|" + path;
+      if (!path || seen.has(key)) return;
+      seen.add(key);
+      const leaf = path.split("/").filter(Boolean).pop() || path, m = WT_AGENT.exec(leaf), id = m ? m[1] : "", am = id ? wtOwn(agents, id) : null;
+      out.push(Object.assign({ key: key, path: path, dir: leaf, branch: txt(w.branch), short: txt(w.short), detached: !!w.detached, bare: !!w.bare, locked: !!w.locked, prunable: !!w.prunable, repo: "",
+        agent_id: id, meta: am && typeof am === "object" && !Array.isArray(am) ? am : null, orphan: null, status: "", sid: "", sids: [], last_event: null, shown: false }, f));
+    };
+    wtList(o.sessions).forEach((s) => {
+      s = wtObj(s);
+      const name = txt(s.name); if (!name) return;
+      const rows = wtList(s.worktrees).filter((r) => r && typeof r === "object" && txt(r.path)), base = { tmux: name, shown: true, repo: rows.length ? txt(rows[0].path) : "", status: txt(s.status), last_event: wtOwn(last, name) };
+      rows.filter((r) => r.current && !r.bare).forEach((r) => add(r, Object.assign({ tag: "current", sid: txt(s.current_session_id) }, base)));
+      wtList(s.agent_worktrees).forEach((w) => { w = wtObj(w); add(w, Object.assign({ tag: w.era === "current" || w.era === "earlier" ? w.era : "unknown", sid: txt(w.session_id) }, base)); });
+    });
+    wtList(o.former_sessions).forEach((f) => {
+      f = wtObj(f);
+      const sids = (wtList(f.session_ids).length ? wtList(f.session_ids) : f.session_id ? [f.session_id] : []).map(txt).filter(Boolean);
+      wtList(f.worktrees).forEach((w) => { w = wtObj(w); add(w, { tag: "former", tmux: txt(f.tmux_session), repo: repoOf.get(txt(w.path)) || "", sid: txt(w.session_id), sids: sids, orphan: f.orphan && typeof f.orphan === "object" ? f.orphan : null, last_event: f.last_event }); });
+    });
+    const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+    return out.sort((a, b) => ((a.repo === "") - (b.repo === "")) || cmp(a.repo, b.repo) || ((a.tmux === "") - (b.tmux === "")) || cmp(a.tmux, b.tmux) || (WT_ORDER[a.tag] - WT_ORDER[b.tag]) || ((a.agent_id !== "") - (b.agent_id !== "")) || cmp(a.path, b.path));
+  }
+  /* the collapsed row's tag: current, earlier session, session unknown, or former session · the orphan reason in short form */
+  function worktreeTag(e) {
+    const why = e.tag === "former" && e.orphan ? wtOwn(WT_WHY, txt(e.orphan.reason)) : "";
+    return WT_TAG[e.tag] + (why ? " · " + why : "");
+  }
+  /* ctx: session(name) -> the Sessions view's row or store doc of that tmux session (or null); items(s, kind) -> its open items (sessionItems); goals(s) -> sessionGoals(s) */
+  function worktreeRowEl(e, ctx) {
+    const s = e.tmux ? ctx.session(e.tmux) : null, state = e.shown ? txt((s && s.status) || e.status) : "", sc = e.shown ? stateClass(state) : "inactive";
+    const d = el("details", "item sess " + sc);
+    d.dataset.pid = "wt:" + e.key;
+    bindOpen(d, "wt:" + e.key, false);
+    const sum = el("summary"), nm = el("span", "title name");
+    nm.appendChild(el("span", "id", e.dir));
+    sum.appendChild(nm);
+    const ref = wtRef(e), repoName = e.repo.split("/").filter(Boolean).pop() || e.repo;
+    if (ref) { const c = el("span", "chip", ref); c.title = "Branch, or the commit a detached worktree is at"; sum.appendChild(c); }
+    if (repoName) { const c = el("span", "chip proj", repoName); c.title = e.repo; sum.appendChild(c); }
+    const t = el("span", "chip", e.tmux || "tmux session unknown"); t.title = "The tmux session that owns this worktree"; sum.appendChild(t);
+    sum.appendChild(el("span", "state st-" + sc, worktreeTag(e)));
+    d.appendChild(sum);
+    const body = el("div", "body"), kv = el("dl", "kv"), am = e.meta || {}, at = evTime(e.last_event);
+    addKV(kv, "Path", e.path);
+    addKV(kv, "Branch", ref);
+    addKV(kv, "State", [e.locked ? "locked" : "", e.prunable ? "prunable" : ""].filter(Boolean).join(", ") || "in use");
+    addKV(kv, "Repo", e.repo);
+    addKV(kv, "Agent", e.agent_id);
+    addKV(kv, "Agent type", txt(am.agent_type));
+    addKV(kv, "Task", txt(am.description));
+    addKV(kv, "Model", txt(am.model));
+    addKV(kv, "Finished", typeof am.finished === "boolean" ? (am.finished ? "yes" : "no") : "");
+    addKV(kv, "tmux session", e.tmux || "unknown");
+    addKV(kv, "Claude session", e.sid);
+    if (e.sids.length > 1) addKV(kv, "Claude sessions", e.sids.join(", "));
+    addKV(kv, "Session", WT_TAG[e.tag]);
+    addKV(kv, "Session state", e.shown ? (state ? stateLabel(state) : "") : orphanLine(e) || "unknown");
+    addKV(kv, "Last event", at);
+    if (s) {
+      addKV(kv, "Project", txt(s.project));
+      addKV(kv, "Goal", txt(s.goal));
+      jumpKV(kv, "Goals", ctx.goals(s), goalJumpText, "goal");
+      jumpKV(kv, "Tasks", ctx.items(s, "T"), itemJumpText, "task");
+      jumpKV(kv, "Blockers", ctx.items(s, "A"), itemJumpText, "blocker");
+      jumpKV(kv, "Decisions", ctx.items(s, "D"), itemJumpText, "decision");
+    }
+    body.appendChild(kv);
+    d.appendChild(body);
+    return d;
+  }
+  /* END worktreesView */
+  function renderWorktrees() {   /* wtEntries and wtState (loading | ok | failed: the first GET /api/harness) are declared with the other page state */
+    const n = $("n-worktrees"), box = $("worktrees-rows"); if (!n || !box) return;
+    const empty = $("worktrees-empty"), sum = $("worktrees-sum");
+    box.replaceChildren();
+    if (wtState !== "ok") {
+      const msg = wtState === "failed" ? "Could not load the worktrees. They load again every 15 seconds." : "Loading…";
+      n.textContent = wtState === "failed" ? "!" : "·"; empty.textContent = msg; empty.hidden = false; sum.textContent = msg; sum.title = msg;
+      return;
+    }
+    const byName = new Map();
+    try { managedRows(sessions, fleet).forEach((r) => byName.set(txt(r.name), r)); } catch (_) {}
+    const ctx = { session: (name) => byName.get(name) || sessions.find((x) => x && txt(x.name) === name) || null, items: sessionItems, goals: sessionGoals };
+    wtEntries.forEach((e) => {
+      try { box.appendChild(worktreeRowEl(e, ctx)); } catch (err) { console.warn("worktree row skipped: " + (err && err.message)); }
+    });
+    nl("worktrees").open = wtEntries.map((e) => ({ id: e.dir, title: e.path, name: e.tmux, detail: [e.branch, e.repo, WT_TAG[e.tag], e.agent_id, e.meta && e.meta.description].map(txt).join(" ") }));
+    const cnt = (tag) => wtEntries.filter((e) => e.tag === tag).length;
+    n.textContent = String(wtEntries.length);
+    empty.textContent = "No worktrees are attached to a session or its agents."; empty.hidden = wtEntries.length > 0;
+    sum.textContent = wtEntries.length ? wtEntries.length + " worktrees · " + cnt("current") + " current · " + cnt("earlier") + " earlier · " + cnt("former") + " former" : "No worktrees.";
+    sum.title = sum.textContent;
+  }
   function renderSession(s) {
     const state = txt(s.status);
     const sc = stateClass(state);
@@ -5867,11 +6057,13 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (commandSent(s)) sum.appendChild(el("span", "chip cmd-chip", cmdChipText(s.command)));
     if (s.goal) { const gid = /^G[0-9a-f]{2}\b/i.exec(txt(s.goal)); const gc = rich("span", "chip goal-chip", gid ? gid[0] : "goal"); gc.title = "Current goal: " + txt(s.goal); sum.appendChild(gc); }   /* free text stays in the body Goal row */
     sum.appendChild(el("span", "state st-" + sc, stateLabel(state)));
+    const wtl = worktreeEl(s); if (wtl) sum.appendChild(wtl);
     d.appendChild(sum);
 
     const det = s.details && typeof s.details === "object" && !Array.isArray(s.details) ? s.details : {};
     const pick = (k) => (det[k] != null && det[k] !== "" ? det[k] : s[k]);
     const body = el("div", "body");
+    const awl = agentWorktreesEl(s); if (awl) body.appendChild(awl);
     const sdoc = s.doc, stitle = txt(s.name) || s.id;
     if (s.status) body.appendChild(longField(el("p", "line"), txt(s.status), { title: stitle, doc: sdoc }));
     const lf = (v, label) => (isLong(v) ? longField(el("span", "long-field"), txt(v), { title: stitle + ": " + label, doc: sdoc }) : txt(v));
@@ -5940,17 +6132,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       if (use.measured_at) parts.push("measured " + hm(use.measured_at));
       addKV(kv, "Usage", parts.join(" · "));
     }
-    const dep = allGoalsEff().filter((g) => goalSessionNames(g).indexOf(s.name) >= 0 || goalSessionNames(g).indexOf(s.id) >= 0);
-    if (dep.length) {
-      const dd = addKV(kv, "Goals", " ", "list");
-      dd.replaceChildren();
-      dep.forEach((g) => {
-        const b = el("button", "jump", g.id + " · " + (txt(g.title) || g.id) + (goalParked(g) ? " (parked)" : "")); b.type = "button";
-        b.setAttribute("aria-label", "Show goal " + g.id);
-        b.addEventListener("click", () => { const r = refRows.get(g.id); if (r) revealRow(r); });
-        dd.appendChild(b);
-      });
-    }
+    jumpKV(kv, "Goals", sessionGoals(s), goalJumpText, "goal");
     addKV(kv, "Last relay", lf(txt(pick("last_relay")), "Last relay"));
     addKV(kv, "Notes", lf(txt(pick("notes")), "Notes"));
     addKV(kv, "Updated", utc(s.updated));
@@ -6034,6 +6216,15 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const ss = $("sessions-sum");
     ss.textContent = !list.length ? "No sessions recorded yet." : fleetParts.length ? fleetParts.join(" · ") : sumParts.join(" · ");
     ss.title = ss.textContent;
+    showEarlierWt();
+  }
+
+  let ewtEl = null;
+  function showEarlierWt() {   /* the Earlier-sessions list sits under the status groups; it shows on the Inactive and Managed tabs */
+    const n = earlierWorktreesEl(wtFormer);
+    if (ewtEl) ewtEl.remove();
+    ewtEl = n;
+    if (n) { n.dataset.sub = "inactive"; $("sessions-body").appendChild(n); }
   }
 
   function jumpToSession(name) {
@@ -6373,7 +6564,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     buildRefs();
     renderAsks();
     renderQuestions();
-    if (!SESSION) { renderSessions(); renderAccounts(); }   /* before goals, so goal rows know which session names have rows */
+    if (!SESSION) { renderSessions(); renderWorktrees(); renderAccounts(); }   /* before goals, so goal rows know which session names have rows */
     renderGoals();
     if (window.scrollX !== sx || window.scrollY !== sy) window.scrollTo(sx, sy);   /* a rebuild never moves the page */
     if (window.navView) window.navView.render();
@@ -6438,9 +6629,17 @@ html.lib-strip.rd-open body { padding-right: 0; }
       const pollFleet = () => fetch("/api/fleet", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
         if (d && JSON.stringify(d) !== JSON.stringify(fleet)) { fleet = d; paneCtl.sync(d); render(); }
       }).catch(() => {});
+      /* #12663: each session's own worktree (the `current` row) rides GET /api/harness (the Live data, swr-cached 4 s); a failure keeps the last map. */
+      const pollWt = () => fetch("/api/harness", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
+        const m = {}; ((d && d.sessions) || []).forEach((x) => { if (!x || !x.name) return; const c = Array.isArray(x.worktrees) ? x.worktrees.filter((w) => w && w.current)[0] : null, ag = Array.isArray(x.agent_worktrees) ? x.agent_worktrees : []; if (c || ag.length) m[x.name] = { cur: c || null, agents: ag }; });
+        const f = d && Array.isArray(d.former_sessions) ? d.former_sessions : [], we = d ? worktreeEntries(d) : wtEntries;   /* the Worktrees view reads the same reply */
+        const first = wtState === "ok" ? "ok" : d ? "ok" : "failed";   /* a failed first read says so; a later failure keeps the last entries */
+        if (d && (JSON.stringify(m) !== JSON.stringify(wtMap) || JSON.stringify(f) !== JSON.stringify(wtFormer) || JSON.stringify(we) !== JSON.stringify(wtEntries) || wtState !== "ok")) { wtMap = m; wtFormer = f; wtEntries = we; wtState = "ok"; render(); }
+        else if (first !== wtState) { wtState = first; render(); }
+      }).catch(() => { if (wtState === "loading") { wtState = "failed"; render(); } });
       const paneCtl = paneControl(); $("list-q").before(paneCtl);   // #11065: page "Show session" control
       setInterval(() => { const n = Date.now(); paneViews.forEach((v) => { if (v.box.isConnected) v.tick(n); }); }, 5000);
-      pollFleet(); setInterval(pollFleet, 15000);
+      pollFleet(); setInterval(pollFleet, 15000); pollWt(); setInterval(pollWt, 15000);
     }
     if (!SESSION) db.collection("sessions").onSnapshot(live(got("sessions", (snap) => { sessions = rows(snap).map((r) => withCommand(r, optimisticCmd)); trackDocs("sessions", sessions); })), stopped("session list", "sessions"));
     db.collection("priorities").onSnapshot(live((snap) => { priorities = rows(snap); trackDocs("priorities", priorities); }), stopped("priority list"));
@@ -6460,6 +6659,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     { key: "tasks", label: "Tasks", secs: ["sec-tasks"], kind: "T", count: "n-tasks", subs: [["open", "In progress", "n-tasks"], ["parked", "Parked", "n-tp"], ["done", "Done", "n-tx"]] },
     { key: "goals", label: "Goals", secs: ["sec-goals"], count: "n-goals", subs: [["directed", "Directed", "n-gd"], ["factory", "Factory", "n-gf"], ["standing", "Standing", "n-gs"], ["parked", "Parked", "n-gp"], ["completed", "Completed", "n-gc"]] },
     { key: "sessions", label: "Sessions", secs: ["sec-sessions", "sec-il"], arch: true, count: "n-sessions", subs: "sessions" },
+    { key: "worktrees", label: "Worktrees", secs: ["sec-worktrees"], arch: true, count: "n-worktrees", subs: [["open", "All", "n-worktrees"]] },   /* #12663: worktrees attached to a session or its agents, read-only; rows expand like Sessions rows */
     { key: "projects", label: "Projects", secs: ["sec-projects"], arch: true, count: "n-projects", subs: [["open", "All", "n-projects"]] },   /* the owner 2026-10-27: tm-registry projects, read-only; two levels: #view/projects/open (list), #view/projects/project:<id> (one project) */
     { key: "secrets", label: "Secrets", secs: ["sec-secrets"], feature: "secrets", flat: true, def: "keys", subs: [["keys", "Keys", null]] },   /* the owner 2026-10-24: both modes, above Visualize (09:3xZ) */
     { key: "cliprofiles", label: "CLI Profiles", secs: ["sec-cliprof"], feature: "cli_profiles", arch: true, flat: true, def: "profiles", subs: [["profiles", "Profiles", null]] },   /* the owner 2026-10-28: directly below Secrets */

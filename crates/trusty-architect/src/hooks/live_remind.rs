@@ -5,20 +5,23 @@
 //! reminder still unacked is listed until it is; the hook must say the same
 //! lines as the script.
 //! What: [`parse_ack`] is `parse_ack`; [`ack`] is `ack` without its ledger
-//! write: it returns the acked keys and the problems, and the caller drops
-//! the acked rows from this call's listing (the script's write has removed
-//! them from the state it reads next). [`unacked`] and [`footer_line`] are
+//! write: it returns the acked rows and the problems. The caller writes the
+//! `remind_done` ops ([`done_ops`]) when it writes live (#12599 PR 5), and
+//! drops the acked rows from this call's listing either way. [`unacked`] and [`footer_line`] are
 //! `unacked` (the [`crate::il::remind::listing`] port) and `footer_line`.
 //! Test: `live_sources_match_python_goldens` (`ack-*`), `parse_ack_matches_the_script`,
 //! `parse_ack_refusal_text_is_pinned`.
 
 use crate::il::json::Json;
+use crate::pyjson_load::PyValue;
 use crate::pystr::{is_space, lstrip, py_repr, strip};
 
 /// `FOOTER_MAX`.
 const FOOTER_MAX: usize = 5;
-/// `FOOTER_NOTE`.
+/// `FOOTER_NOTE` at the 703709e56f baseline.
 const FOOTER_NOTE: usize = 60;
+/// `FOOTER_NOTE` from 57cb71a473 on (46b4c60a96), cut by `msg_limits.short`.
+const FOOTER_NOTE_SHORT: usize = 120;
 
 /// What an owner turn asks to ack.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,7 +105,7 @@ pub(crate) fn unacked(st: &Json, now: f64) -> Vec<Json> {
 /// What: `ack(project, text, now)`: not an ack is `([], [])`; a bad word is
 /// `([], [<RemindError>])`; else the unacked rows matched (task id
 /// case-insensitive), with a problem per id that matches none (`ack all` on
-/// nothing is one problem).
+/// nothing is one problem). [`key`] of a row is what the script returns.
 /// Test: the `ack-one`, `ack-unknown` and `ack-all` golden cases.
 ///
 /// # Errors
@@ -111,7 +114,7 @@ pub(crate) fn ack<E>(
     text: &str,
     load: impl FnOnce() -> Result<Json, E>,
     now: f64,
-) -> Result<(Vec<String>, Vec<String>), E> {
+) -> Result<(Vec<Json>, Vec<String>), E> {
     let want = match parse_ack(text) {
         Err(e) => return Ok((Vec::new(), vec![e])),
         Ok(None) => return Ok((Vec::new(), Vec::new())),
@@ -138,22 +141,53 @@ pub(crate) fn ack<E>(
             (hit, problems)
         }
     };
-    Ok((hit.into_iter().map(key).collect(), problems))
+    Ok((hit.into_iter().cloned().collect(), problems))
+}
+
+/// Why: the script's write for an ack: one `datg` commit of every hit.
+/// What: `[{"op": "remind_done", "id": <task>, "n": <n>, "now": _iso(now)}]`,
+/// `_iso` being `%Y-%m-%dT%H:%MZ`.
+/// Test: `an_owner_ack_writes_remind_done_to_the_live_ledger` (tests/hooks_live_writes.rs).
+pub(crate) fn done_ops(rows: &[Json], now: f64) -> Vec<Json> {
+    let at = crate::il::time::fmt_min(now.floor() as i64);
+    rows.iter()
+        .map(|x| {
+            crate::il::json::obj([
+                ("op", "remind_done".into()),
+                ("id", x.s("task").into()),
+                ("n", x.get("n").cloned().unwrap_or(Json::Null)),
+                ("now", at.as_str().into()),
+            ])
+        })
+        .collect()
 }
 
 /// `footer_line(rows)`: at most five `<task>#<n> <note[:60]>` joined by ` · `,
 /// then `+N more`; `None` for no rows.
 pub(crate) fn footer_line(rows: &[Json]) -> Option<String> {
+    footer_with(rows, |n| n.chars().take(FOOTER_NOTE).collect())
+}
+
+/// Why: the Architect's `il_remind.py` from 57cb71a473 on (46b4c60a96, the
+/// datg port's baseline) fits each note with `msg_limits.short` at 120;
+/// the pending hook keeps its recorded 703709e56f baseline (#12599).
+/// What: [`footer_line`] with each note folded and cut at a word to
+/// [`FOOTER_NOTE_SHORT`] characters, ending `…` when cut.
+/// Test: `datg_start_matches_python_goldens` (`reminders-*` cases).
+pub(crate) fn footer_line_short(rows: &[Json]) -> Option<String> {
+    footer_with(rows, |n| {
+        crate::hooks::pending_dedupe::short(&PyValue::Str(n.to_owned()), FOOTER_NOTE_SHORT)
+    })
+}
+
+fn footer_with(rows: &[Json], note: impl Fn(&str) -> String) -> Option<String> {
     if rows.is_empty() {
         return None;
     }
     let mut parts: Vec<String> = rows
         .iter()
         .take(FOOTER_MAX)
-        .map(|x| {
-            let note: String = x.s("note").chars().take(FOOTER_NOTE).collect();
-            format!("{} {note}", key(x))
-        })
+        .map(|x| format!("{} {}", key(x), note(x.s("note"))))
         .collect();
     if rows.len() > FOOTER_MAX {
         parts.push(format!("+{} more", rows.len() - FOOTER_MAX));

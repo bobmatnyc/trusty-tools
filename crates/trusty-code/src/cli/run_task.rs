@@ -57,11 +57,12 @@ const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// `crate::provider::resolve_deadline_secs` does. `no_delegate` (#8031) is
 /// likewise passed straight through as `task.run`'s own `no_delegate` param;
 /// the daemon is what swaps `delegate_to_agent` for the named agent's own
-/// tools. `pm_model_flag` (#8030) and `max_turns_flag` (#8128) are the ONE
+/// tools. `models` (#8030, #12707) and `max_turns_flag` (#8128) are the ONE
 /// exception to "passed straight through": their env tiers
-/// (`TCODE_PM_MODEL`, `TCODE_MAX_TURNS`) are resolved here, in the client
+/// (`TCODE_PM_MODEL`, `TCODE_ENGINEER_MODEL`, `TCODE_MAX_TURNS`) are
+/// resolved here, in the client
 /// process the user's environment belongs to, and sent as explicit
-/// `pm_model`/`max_turns` params. (#12518) `TM_MANAGED_SESSION_ID` is
+/// `pm_model`/`model_override`/`max_turns` params. (#12518) `TM_MANAGED_SESSION_ID` is
 /// resolved here too and sent as `managed_session_id`; a daemon that answers
 /// with a different session id fails the invocation.
 /// Test: `cli::run_task::tests::run_params_carry_no_delegate`,
@@ -77,18 +78,22 @@ pub async fn run(
     agent: &str,
     task: &str,
     json_output: bool,
-    engineer_model: Option<String>,
     mode: Option<String>,
     timeout_seconds: Option<u64>,
     no_delegate: bool,
-    pm_model_flag: Option<String>,
     max_turns_flag: Option<u32>,
+    models: trusty_code::provider::ModelSelection,
 ) -> Result<i32> {
     // #8030/#8128: the env tiers are resolved HERE, in the client, not in the
     // daemon — the daemon is a long-lived process whose environment is not
     // this invocation's, so `TCODE_PM_MODEL`/`TCODE_MAX_TURNS` must be read
     // where the user set them and sent over the wire as explicit params.
-    let pm_model = trusty_code::provider::resolve_pm_model_override(pm_model_flag);
+    // #12518: a set but unreadable cache or window override fails the run
+    // here, before the daemon or any model call (the daemon inherits it).
+    trusty_code::provider::RequestOverrides::resolved()
+        .map_err(|e| anyhow::anyhow!("tcode run-task: {e}"))?;
+    // #12707: the model env tiers come from the struct `tcode tui` shares.
+    let models = models.resolve_env();
     let max_turns =
         trusty_code::provider::resolve_max_turns(max_turns_flag).map_err(anyhow::Error::msg)?;
     // #12518: a tm pane's session id, resolved in the client like the tiers above.
@@ -104,13 +109,17 @@ pub async fn run(
     let run_params = build_run_params(
         agent,
         task,
-        engineer_model,
+        models.engineer_model,
         mode,
         timeout_seconds,
         no_delegate,
-        pm_model,
+        models.pm_model,
         max_turns,
         managed_session_id.clone(),
+        RunProviders {
+            pm: models.pm_provider,
+            engineer: models.engineer_provider,
+        },
     );
     let run_result = client.call("task.run", run_params).await?;
     let session_id = run_result
@@ -222,7 +231,8 @@ pub async fn run(
 /// had no per-run cost without falling back to the legacy path.
 /// What: adds `transcript` (the record's turns), `turns` (their count),
 /// `usage` (the four token counts, the legacy report's shape) and `cost_usd`
-/// (`null` when unpriced). `snapshot` keys are otherwise left untouched; a
+/// (`null` when unpriced), and (#12518) `request_overrides`. `snapshot` keys
+/// are otherwise left untouched; a
 /// non-object `snapshot` is left as it is.
 /// Test: `cli::run_task::tests::run_record_merges_the_legacy_report_keys`,
 /// `tests/cli_e2e.rs::run_task_json_carries_turns_usage_cost_and_transcript`.
@@ -248,6 +258,11 @@ fn merge_run_record(snapshot: &mut serde_json::Value, record: &serde_json::Value
         }),
     );
     doc.insert("cost_usd".to_string(), record["cost_usd"].clone());
+    // #12518: the daemon's effective overrides and dropped forced markers.
+    doc.insert(
+        "request_overrides".to_string(),
+        record["request_overrides"].clone(),
+    );
 }
 
 /// Build the `task.run` request body this subcommand sends.
@@ -271,6 +286,7 @@ fn build_run_params(
     pm_model: Option<String>,
     max_turns: Option<u32>,
     managed_session_id: Option<String>,
+    providers: RunProviders,
 ) -> serde_json::Value {
     json!({
         "task_description": task,
@@ -285,7 +301,24 @@ fn build_run_params(
         "max_turns": max_turns,
         // #12518: the pane's tm-managed session id; `null` when not managed.
         "managed_session_id": managed_session_id,
+        // #12518: the backend beside each model; `null` keeps slug routing.
+        "pm_provider": providers.pm,
+        "provider_override": providers.engineer,
     })
+}
+
+/// The `--pm-provider`/`--engineer-provider` pair for one run (#12518).
+///
+/// Why: each provider sits beside one model flag; bundling them keeps
+/// [`run`]'s argument list from growing by two.
+/// What: `None` means "route by the slug prefix", the pre-#12518 behaviour.
+/// Test: `cli::run_task::tests::run_params_carry_providers`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RunProviders {
+    /// Backend for the top-level agent's model.
+    pub pm: Option<trusty_code::provider::RouteProvider>,
+    /// Backend for the delegated engineer's model.
+    pub engineer: Option<trusty_code::provider::RouteProvider>,
 }
 
 /// Read the pane's tm-managed session id (#12518) from the value of
@@ -325,7 +358,7 @@ fn check_managed_echo(sent: Option<&str>, returned: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::build_run_params;
+    use super::{RunProviders, build_run_params};
 
     /// Why (#12453): a failed run must show the provider message in the
     /// human output, not only `did not finish cleanly`.
@@ -354,13 +387,31 @@ mod tests {
     #[test]
     fn run_params_carry_no_delegate() {
         let on = build_run_params(
-            "engineer", "do it", None, None, None, true, None, None, None,
+            "engineer",
+            "do it",
+            None,
+            None,
+            None,
+            true,
+            None,
+            None,
+            None,
+            RunProviders::default(),
         );
         assert_eq!(on["no_delegate"], serde_json::json!(true));
         assert_eq!(on["agent_name"], serde_json::json!("engineer"));
 
         let off = build_run_params(
-            "engineer", "do it", None, None, None, false, None, None, None,
+            "engineer",
+            "do it",
+            None,
+            None,
+            None,
+            false,
+            None,
+            None,
+            None,
+            RunProviders::default(),
         );
         assert_eq!(off["no_delegate"], serde_json::json!(false));
     }
@@ -387,13 +438,56 @@ mod tests {
             Some("opus".to_string()),
             Some(24),
             None,
+            RunProviders::default(),
         );
         assert_eq!(set["pm_model"], serde_json::json!("opus"));
         assert_eq!(set["max_turns"], serde_json::json!(24));
 
-        let unset = build_run_params("pm", "do it", None, None, None, false, None, None, None);
+        let unset = build_run_params(
+            "pm",
+            "do it",
+            None,
+            None,
+            None,
+            false,
+            None,
+            None,
+            None,
+            RunProviders::default(),
+        );
         assert_eq!(unset["pm_model"], serde_json::Value::Null);
         assert_eq!(unset["max_turns"], serde_json::Value::Null);
+    }
+
+    /// #12518: `--pm-provider`/`--engineer-provider` reach the `task.run`
+    /// body as provider names; absent sends `null`.
+    /// Test: this test.
+    #[test]
+    fn run_params_carry_providers() {
+        use trusty_code::provider::RouteProvider;
+        let providers = RunProviders {
+            pm: Some(RouteProvider::Bedrock),
+            engineer: Some(RouteProvider::OpenRouter),
+        };
+        let set = build_run_params(
+            "pm", "do it", None, None, None, false, None, None, None, providers,
+        );
+        assert_eq!(set["pm_provider"], serde_json::json!("bedrock"));
+        assert_eq!(set["provider_override"], serde_json::json!("openrouter"));
+        let unset = build_run_params(
+            "pm",
+            "do it",
+            None,
+            None,
+            None,
+            false,
+            None,
+            None,
+            None,
+            RunProviders::default(),
+        );
+        assert_eq!(unset["pm_provider"], serde_json::Value::Null);
+        assert_eq!(unset["provider_override"], serde_json::Value::Null);
     }
 
     /// #8155: the merged document carries the legacy report's keys, keeps the
@@ -448,10 +542,21 @@ mod tests {
             None,
             None,
             Some(MANAGED_ID.to_string()),
+            RunProviders::default(),
         );
         assert_eq!(set["managed_session_id"], serde_json::json!(MANAGED_ID));
-        let unset =
-            super::build_run_params("pm", "do it", None, None, None, false, None, None, None);
+        let unset = super::build_run_params(
+            "pm",
+            "do it",
+            None,
+            None,
+            None,
+            false,
+            None,
+            None,
+            None,
+            RunProviders::default(),
+        );
         assert_eq!(unset["managed_session_id"], serde_json::Value::Null);
     }
 

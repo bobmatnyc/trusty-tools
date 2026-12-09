@@ -3,7 +3,7 @@
 **Status:** Draft
 **Subsystem:** Agent handbacks (BASE-AGENT completion format, Intent Ledger handback tail)
 **Owner:** tm-dogfood (schema); decisions marked OQ belong to the Architect
-**Last-updated:** 2026-11-12
+**Last-updated:** 2026-12-03
 **Spec ID:** `SPEC-HANDBACK-01~draft` … `SPEC-HANDBACK-05~draft` (DOC-89, v0); `SPEC-HANDBACK-06~draft` … `SPEC-HANDBACK-13~draft` (DOC-89, v1)
 **DOC-N claim:** `DOC-89`, scan-before-claim per [DOC-38 §4.1](./spec-linked-documentation.md#SPEC-SLD-01~draft). Highest on `origin/main` at 2026-11-11 was `DOC-88`.
 
@@ -151,7 +151,7 @@ One `key: value` line per key (key, colon, one space). Order is free. Each line 
 | `error` | optional | an error that fits no other key (prose) |
 | `feedback` | optional | prompt feedback (prose) |
 
-An id matches `^[a-z][a-z0-9]{1,7}-[GDAT][0-9a-f]{2}$`. The letter is the type: G goal, D decision, A action, T task. Every key except `new` and `evidence` is a singleton.
+An id matches `^[a-z][a-z0-9]{1,7}-[GDAT][0-9a-km-np-z]{2}$`: two base-34 digits, 0-9 and a-z without `o` and `l` ([#11135](https://github.com/bobmatnyc/trusty-tools/issues/11135)). A hex id still matches, because hex is a subset. The letter is the type: G goal, D decision, A action, T task. Every key except `new` and `evidence` is a singleton.
 
 ### Mapping from the v0 fields
 
@@ -233,7 +233,7 @@ Token savings are unmeasured; this spec claims no number for the block.
 | Question | Proposed answer |
 |---|---|
 | Cache validity | The store is an append-only table of `(id, version, text)`. A load records the highest version it saw; an id is valid while no later version exists. A change appends a row, never edits one. Proposed. |
-| Id scope (2 hex digits wrap at 256) | An id is unique only inside its session prefix and live window. Exchange uses ids qualified as in SPEC-IL-01 section 15 (for example `S14:Ddb`), and a retired id is not reused while a row for it is still in the loaded set. Reuse after wrap needs a rule from the Architect. Open. |
+| Id scope (2 base-34 digits wrap at `zz`, 1155 ids per kind, #11135) | An id is unique only inside its session prefix and live window. Exchange uses ids qualified as in SPEC-IL-01 section 15 (for example `S14:Ddb`), and a retired id is not reused while a row for it is still in the loaded set. Reuse after wrap needs a rule from the Architect. Open. |
 | Unknown-id validator | The Stop and SubagentStop checks resolve every id in the block against the loaded table. An id not in the table is a violation, same path as section 10. Proposed. |
 | Expand-on-receipt hook | A hook on the receiving side replaces ids with item text before the model or the owner sees them. Mechanism (PostToolUse or UserPromptSubmit) not chosen. Open. |
 

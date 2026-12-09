@@ -59,7 +59,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use crate::engine::TuiEngine;
 use crate::event::ReplEvent;
 use crate::keys::translate_key_event;
-use crate::model::PermissionResponse;
+use crate::model::{CancelReply, PermissionResponse};
 use crate::terminal::TerminalGuard;
 
 /// How often [`event_loop`] redraws when no event arrives.
@@ -534,6 +534,52 @@ async fn forward_while_current_generation(
     }
 }
 
+/// Relay a staged permission answer, then the cancel, on one task
+/// (#12453 I2-f1).
+///
+/// Why: Ctrl-C in the permission prompt stages a deny and a cancel together.
+/// The daemon's cancel drops the held call without a decision, and a deny
+/// sent after it answers a request nobody waits on (`-32602`). Sending the
+/// answer first is what lets the daemon record a denial. A failed answer
+/// must not stop the cancel, and must not leave a held call with no prompt.
+/// What: awaits `respond_permission` when `answer` is `Some`, then always
+/// awaits `cancel_session_reply`. On a failed answer it publishes a
+/// `StatusMessage` when the cancel reports `Stopped` (the stop released the
+/// call), else `PermissionAnswerFailed`, which reopens the prompt because the
+/// call may still be held. It always ends with `CancelSettled` (#8207).
+/// Test: [`tests::ctrl_c_in_the_prompt_sends_the_deny_before_the_cancel`],
+/// [`tests::ctrl_c_in_the_prompt_cancels_when_the_deny_fails`],
+/// [`tests::ctrl_c_in_the_prompt_reopens_it_when_deny_and_cancel_both_fail`],
+/// [`tests::dispatch_pending_cancel_reaches_cancel_session_reply`].
+async fn answer_then_cancel<E: TuiEngine>(
+    engine: Arc<E>,
+    tx: UnboundedSender<ReplEvent>,
+    answer: Option<PermissionResponse>,
+) {
+    let mut failed = None;
+    if let Some(PermissionResponse { pending, answer }) = answer {
+        let request_id = pending.request_id.clone();
+        if let Err(e) = engine.respond_permission(request_id, answer).await {
+            failed = Some((pending, format!("{e:#}")));
+        }
+    }
+    let reply = engine.cancel_session_reply().await;
+    if let Some((pending, error)) = failed {
+        let ev = if reply == CancelReply::Stopped {
+            ReplEvent::StatusMessage(format!(
+                "permission answer failed: {error} — the turn stopped, so {} no longer waits",
+                pending.tool
+            ))
+        } else {
+            ReplEvent::PermissionAnswerFailed { pending, error }
+        };
+        let _ = tx.send(ev);
+    }
+    // #8207: only this reply may end the turn; every outcome is a
+    // `CancelReply`, so no arm can leave the pane cancelling forever.
+    let _ = tx.send(ReplEvent::CancelSettled(reply));
+}
+
 /// Drain whatever [`TuiModel::take_pending_submit`]/
 /// [`TuiModel::take_pending_cancel`] report on `model` (staged by the
 /// caller's `apply` immediately before this runs) and dispatch each to
@@ -673,18 +719,11 @@ fn dispatch_pending<E, M>(
         if let Some(handle) = current_task.lock().unwrap().take() {
             handle.abort();
         }
-        let engine = Arc::clone(engine);
-        let tx = tx.clone();
-        // #8207: the reply comes back as an event instead of being dropped on
-        // the floor. Only that reply can end the turn — the model is in its
-        // cancelling state until it lands, so no prompt reaches the backend
-        // while the run it would collide with may still be executing. Every
-        // outcome, failure included, is a `CancelReply`, so no arm can be
-        // forgotten here and leave the pane cancelling forever.
-        tokio::spawn(async move {
-            let reply = engine.cancel_session_reply().await;
-            let _ = tx.send(ReplEvent::CancelSettled(reply));
-        });
+        // #12453 (I2-f1): an answer staged with this cancel (Ctrl-C in the
+        // permission prompt) rides the cancel's task, so it reaches the
+        // daemon BEFORE the cancel drops the held call.
+        let answer = model.take_pending_permission_response();
+        tokio::spawn(answer_then_cancel(Arc::clone(engine), tx.clone(), answer));
     }
 
     // #3422: relay a permission answer on its own spawned task, for the same

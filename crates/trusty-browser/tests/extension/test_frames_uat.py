@@ -41,6 +41,8 @@ sync_api = pytest.importorskip("playwright.sync_api")
 
 EXTENSION = Path(__file__).resolve().parents[2] / "extension"
 LABEL = "CHILD-LABEL-7"
+# #12639: pages.js `ACCESS_NEXT`, the remedy a PermissionNeeded refusal names.
+ACCESS_NEXT = "Reload the Trusty Browser extension in chrome://extensions, then click Connect in its popup"
 
 
 def pages(port):
@@ -290,8 +292,9 @@ def test_action_on_an_ungranted_child_origin_is_refused(site, tmp_path):
         reply = ask("revoke", {"pattern": "https://b.test/"})
         assert reply == {"revoked": True}
         refused = ask("page_type", {"document": top, "ref": box["ref"], "text": "x"})
+        # #12639: the refusal names the reload-and-Connect remedy.
         assert refused == {"error": "PermissionNeeded", "tab": refused.get("tab"),
-                           "origin": f"https://b.test:{site}",
+                           "origin": f"https://b.test:{site}", "next": ACCESS_NEXT,
                            "frame": {"id": box["frame"], "origin": f"https://b.test:{site}"}}, refused
         assert child.evaluate("document.querySelector('input').value") == ""
     browse(tmp_path, site, ["a.test", "b.test"], revoked, "/form", ask_script=ASK_FIELDS)

@@ -1,14 +1,33 @@
-//! What every search back end shares: the hit type, the failure type, the
-//! HTTP client and the text helpers.
+//! What every search back end shares: the adapter trait, the hit type, the
+//! failure type, the HTTP client and the text helpers.
 
 use std::sync::OnceLock;
 
+use futures::future::BoxFuture;
 use primp::Client;
 use scraper::{ElementRef, Selector};
 use url::Url;
 
-use crate::config::{MAX_BYTES, REQUEST_TIMEOUT, SAFARI, SAFARI_OS};
+use crate::config::{Engine, MAX_BYTES, REQUEST_TIMEOUT, SAFARI, SAFARI_OS};
 use crate::fetch::describe;
+
+/// Why: one shape for every search back end, keyless or keyed, so the
+/// fan-out, the engine timeout, the skip table and the merge treat them alike.
+/// What: `engine` names the back end and its merge weight; `search` asks it
+/// for up to `limit` hits (a keyless scraper may ignore `limit`). A keyed
+/// engine holds the key its caller passed in; the trait never sees it.
+/// Test: `brave_ranks_first_and_merges_with_keyless`,
+/// `a_brave_failure_keeps_the_keyless_results`.
+pub(crate) trait Adapter: Send + Sync {
+    /// Name and merge weight.
+    fn engine(&self) -> Engine;
+    /// Up to `limit` hits for `query`, or why there are none.
+    fn search<'a>(
+        &'a self,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Hit>, EngineError>>;
+}
 
 /// One result as an engine returned it.
 #[derive(Debug, Clone, PartialEq, Eq)]

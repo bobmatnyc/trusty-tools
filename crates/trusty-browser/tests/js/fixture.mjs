@@ -12,12 +12,14 @@ const codesSource = await readFile(new URL("../../extension/codes.js",import.met
 const readSource = await readFile(new URL("../../extension/pages_read.js",import.meta.url),"utf8");
 const emulationSource = await readFile(new URL("../../extension/emulation.js",import.meta.url),"utf8");
 const framesSource = await readFile(new URL("../../extension/pages_frames.js",import.meta.url),"utf8");
+// #12983: the real indicator, so the tab group and the marks it draws are exercised.
+const indicatorSource = await readFile(new URL("../../extension/indicator.js",import.meta.url),"utf8");
 // #12437: getManifest answers the real manifest, so the worker keeps exactly the host patterns it declares.
 const manifest = JSON.parse(await readFile(new URL("../../extension/manifest.json",import.meta.url),"utf8"));
 // importScripts by file name: pages.js loads pages_read.js, emulation.js (#11371) and pages_frames.js (#11808)
-// itself (#11355); the indicator is stubbed.
+// itself (#11355); #12983: indicator.js is the real one.
 const scripts = {"pages.js":pagesSource, "pages_read.js":readSource, "emulation.js":emulationSource,
-  "pages_frames.js":framesSource, "codes.js":codesSource, "indicator.js":""};
+  "pages_frames.js":framesSource, "codes.js":codesSource, "indicator.js":indicatorSource};
 const loader = ctx => (...files) => { for (const file of files) vm.runInContext(scripts[file], ctx); };
 const id = "jabfhcolknbbdajilgpficniedhcfahc";
 // #11356: every page_read frame carries its read controls.
@@ -49,6 +51,10 @@ const PAIRED = {pairing:{profile:"5f0c6b1e-2d4a-4c8e-9b7a-1e2f3a4b5c6d", email, 
 async function codeFixture({session:seed = {}, held = false, tabs:layout, live = [], local:localSeed = ENROLLED,
   ack, stamp:manifestStamp = null, incarnation:life = "epoch-1", origins:granted = [], refuse = [], scripts:registered = []} = {}) {
   const logs = [], sent = [], ran = [], queries = [], updates = [], brokerCalls = [], alarms = [], badge = [], cdp = [], switches = [], focused = [];
+  // #12983: tab groups by id ({id, windowId, title, color}); a tab's `group` is its groupId (-1 when none).
+  const groups = new Map(); let groupSerial = 100;
+  // #12983: indicator_content.js injections and the messages the content script answered.
+  const injected = [], marks = [];
   const timers = new Map(); let serial = 0, mintSerial = 0, generation = 0, reloads = 0;
   const tabs = new Map(Object.entries(layout || {
     7:{origin:"https://a.test", title:"Alpha", active:true},
@@ -137,9 +143,28 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       },
     },
     alarms:{onAlarm:event(), create(name, info){ alarms.push({name, ...info}); }},
+    // #12983: the real indicator draws the badge; `badge` records its text.
+    action:{setBadgeBackgroundColor:async () => {}, setBadgeTextColor:async () => {}, setTitle:async () => {},
+      setBadgeText:async ({text}) => { badge.push(text); }},
+    tabGroups:{query:async ({windowId, title}) => [...groups.values()].filter(g =>
+        g.windowId === windowId && (title === undefined || g.title === title)).map(g => ({...g})),
+      update:async (id, props) => { const g = groups.get(id); if (!g) throw new Error("No group with id: " + id);
+        Object.assign(g, props); return {...g}; }},
     windows:{update:async (win, props) => { focused.push({win, ...props}); return {id:win}; }},
     tabs:{
-      get:async tab => { if (!tabs.has(tab)) throw new Error("No tab with id: " + tab); return {id:tab, status:tabs.get(tab).status || "complete"}; },
+      get:async tab => { if (!tabs.has(tab)) throw new Error("No tab with id: " + tab); const t = tabs.get(tab);
+        return {id:tab, status:t.status || "complete", windowId:t.window ?? 1, groupId:t.group ?? -1, pinned:t.pinned === true}; },
+      // #12983: `t.windowType` other than "normal" refuses grouping, as Chrome does for popup and app windows.
+      group:async ({tabIds, groupId, createProperties}) => {
+        const moved = tabIds.map(id => tabs.get(id));
+        if (moved.some(t => !t)) throw new Error("No tab");
+        if (moved.some(t => (t.windowType ?? "normal") !== "normal")) throw new Error("Tabs can only be moved to and from normal windows.");
+        if (groupId !== undefined && !groups.has(groupId)) throw new Error("No group with id: " + groupId);
+        const id = groupId ?? ++groupSerial;
+        if (groupId === undefined) groups.set(id, {id, windowId:createProperties?.windowId ?? 1, title:"", color:"grey"});
+        for (const t of moved) t.group = id;
+        return id;
+      },
       query:async q => { queries.push(q); return [...tabs].map(([tid, t], index) => ({id:tid, windowId:1, index, active:t.active})); },
       update:async (tab, {url, active}) => {
         const t = tabs.get(tab);
@@ -162,13 +187,22 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       reload:async (tab, props) => { const t = tabs.get(tab); if (!t) throw new Error("No tab"); t.reloads = [...(t.reloads || []), props];
         return go(tab, t, t.origin); },
       onUpdated:{addListener(l){listeners.add(l);}, removeListener(l){listeners.delete(l);}},
+      // #12983: only the document the content script was injected into answers; `marks` records what it got.
+      sendMessage:async (tab, message, {documentId} = {}) => {
+        const t = tabs.get(tab);
+        if (!t || t.content !== t.doc || documentId !== t.doc) throw new Error("Could not establish connection.");
+        marks.push({tab, document:documentId, ...structuredClone(message)});
+        return {shown:message.action !== "clear"};
+      },
     },
     scripting:{getRegisteredContentScripts:async () => registered.map(id => ({id})),
       unregisterContentScripts:async ({ids}) => { for (const i of ids) registered.splice(registered.indexOf(i), 1); },
-      executeScript:async ({target, func, args}) => {
+      executeScript:async ({target, func, args, files}) => {
       const t = tabs.get(target.tabId);
       if (!accessible(t)) throw new Error("Cannot access contents of the page");
       if (target.documentIds && !target.documentIds.includes(t.doc)) throw new Error("No document with id");
+      // #12983: a file injection installs the content script in the tab's current document.
+      if (files) { t.content = t.doc; injected.push({tab:target.tabId, files}); return [{frameId:0, documentId:t.doc}]; }
       if (func.name !== "pageProbe") ran.push({tab:target.tabId, func:func.name, args});
       // #12440: `t.visibility` is the document.visibilityState pageProbe reports (undefined when unset).
       const result = func.name === "pageProbe" ? [t.origin, t.title, undefined, t.visibility]
@@ -207,7 +241,6 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       }},
   };
   const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL, console:{error:(...a) => logs.push(a.join(" "))},
-    TrustyControlIndicator:{clear(){}, clearAll(){}, grants:async n => { badge.push(n); }},
     setTimeout:(fn, ms) => { timers.set(++serial, {fn, ms}); return serial; }, clearTimeout:t => timers.delete(t)});
   ctx.importScripts = loader(ctx);
   vm.runInContext(source, ctx);
@@ -241,7 +274,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
     return plain(reply);
   });
   const table = () => plain(sessionStore.grants || {});
-  return {chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, tabs, perms, failures,
+  return {chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, tabs, perms, failures, groups, injected, marks,
     sessionStore, localStore, command, popup, table, handshake, live:ok, fakeBroker, reloads:() => reloads,
     setBroker(fn){ broker = fn; },
     end:(grant, last, reason = "closed") => command("grant_end", {grant, reason, last}),

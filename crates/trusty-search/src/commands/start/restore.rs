@@ -601,7 +601,14 @@ async fn restore_eager_entry(
     let e = Arc::clone(embedder);
     // Keep a copy so a TIMED-OUT restore can be parked cold rather than dropped.
     let parked = entry.clone();
+    // #12810: mark the restore in flight until it really ends. A query in the
+    // meantime answers `index_loading`, not `unknown index`, and after a
+    // timeout park the lazy path starts no second restore on the same corpus.
+    let in_flight = state
+        .cold_store
+        .begin_restore(&crate::core::registry::IndexId::new(entry.id.clone()));
     let outcome = restore_one_index_bounded(entry, move |en| async move {
+        let _in_flight = in_flight;
         restore_one_index(&s, &e, en, relocation).await;
     })
     .await;

@@ -1,0 +1,3 @@
+Security
+- A "yes" sent through the MCP `chat` tool no longer approves a pending write action. Each ask request now names the entry point that sent it (`origin`): `ta ask` sends `cli`, the `ta mcp serve` tools send `mcp`, and a `ta plan` tick sends `plan`. Only a `cli` turn may propose or grant a write action; any other origin, an unknown one, or none is refused with "this ask did not come from the owner's channel" and the action does not run (#12453).
+  - A request with no `origin` (an older `ta` client, or the console's `POST /api/console/assistants/{id}/ask`, which sends none yet) is still answered, but its turn can neither propose nor grant a write action.

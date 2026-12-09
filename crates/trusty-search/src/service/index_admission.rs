@@ -158,6 +158,8 @@ pub(crate) fn walk_options(handle: &IndexHandle) -> WalkOptions {
         data_file_max_bytes: handle.data_file_max_bytes,
         // #11655: the index's configured source and office/PDF caps.
         size_caps: handle.size_caps,
+        // #12936: the index's opt-in extensions beyond `SOURCE_EXTS`.
+        extra_extensions: handle.extra_extensions.clone(),
     }
 }
 

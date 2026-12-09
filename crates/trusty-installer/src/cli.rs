@@ -28,12 +28,14 @@ use clap::{Parser, Subcommand, ValueEnum};
 /// returns a structured `not-yet-implemented` stub (Phase 0). Also available
 /// as `tctl` (transitional alias — ADR-0013 / SPEC-INSTALLER-01 Phase 1).
 ///
-/// Test: `trusty-installer --help` prints the full command surface;
-/// `trusty-installer version` prints the Phase-0 version envelope;
-/// `trusty-installer stack health` returns a stub rollup.
+/// Test: `help_lists_no_unimplemented_passthrough` (tests/help_output.rs).
 #[derive(Parser, Debug)]
+// #12476: an explicit `about` keeps this Why/What/Test doc, and its mention of
+// Phase-0 stubs, out of `--help`.
 #[command(
     name = "trusty-installer",
+    about = "Thin control plane for the trusty stack: install, upgrade, start, stop and inspect every member.",
+    long_about = None,
     version,
     author,
     propagate_version = true,
@@ -49,8 +51,8 @@ pub struct Cli {
 
     /// Emit machine-readable JSON to stdout (DOC-5 §4.2).
     ///
-    /// Passthrough commands emit the raw DOC-1 envelope; stack commands emit
-    /// the DOC-4 rollup struct; `version` emits the capability-discovery object.
+    /// Stack commands emit the DOC-4 rollup struct; `version` emits the
+    /// capability-discovery object.
     #[arg(long, global = true)]
     pub json: bool,
 
@@ -176,7 +178,7 @@ pub enum SignTargetArg {
     /// `trusty-installer` and its `tctl` alias. (#11587)
     #[value(name = "trusty-installer")]
     Installer,
-    /// The 36 `trusty-architect-*` binaries. (#12265, #12279, #12281, #12282, #12283, #12284, #12286, #12287, #12288, #12289, #12291, #12292, #12294)
+    /// The 37 `trusty-architect-*` binaries. (#12265, #12279, #12281, #12282, #12283, #12284, #12286, #12287, #12288, #12289, #12291, #12292, #12294, #12300)
     #[value(name = "trusty-architect")]
     Architect,
 }
@@ -220,7 +222,8 @@ impl SignTargetArg {
 ///
 /// What: Covers the Phase-0 subset (version, stack health/doctor, status,
 /// updates, upgrade, install, ensure, start, stop, restart, config, port,
-/// doctor --self-check, ui) plus the `external_subcommand` passthrough.
+/// doctor --self-check, ui) plus the hidden, unsupported `external_subcommand`
+/// passthrough.
 /// Full implementations land in later phases; stubs return structured
 /// `NotYetImplemented` results.
 ///
@@ -416,6 +419,19 @@ pub enum Commands {
         json_port: bool,
     },
 
+    /// Print, or with `--install` load, the daily `tm archive run` LaunchAgent. (#12739)
+    ///
+    /// Without `--install` nothing is written. The job runs once a day from
+    /// `StartCalendarInterval`; a Mac asleep at that time runs it on wake.
+    ArchiveAgent {
+        /// Write the plist to ~/Library/LaunchAgents and bootstrap it (macOS).
+        #[arg(long)]
+        install: bool,
+        /// The `tm` binary the job runs; defaults to the one on PATH.
+        #[arg(long, value_name = "PATH")]
+        tm_path: Option<std::path::PathBuf>,
+    },
+
     /// Installer-side conformance self-check of a member. (DOC-6 §8)
     ///
     /// Validates that the named member speaks the DOC-1 contract envelope,
@@ -483,13 +499,12 @@ pub enum Commands {
         dir: Option<PathBuf>,
     },
 
-    /// Generic passthrough: `trusty-installer <tool> <verb> [args]` — any advertised verb. (DOC-1 D3c)
+    /// Unsupported member passthrough: `trusty-installer <member> <verb> [args]`.
     ///
-    /// The first token is the manifest member id; the remainder is forwarded as
-    /// `<binary> <verb> [args] --scope <S> --json`. The installer validates
-    /// the member id against the manifest and the verb against the member's
-    /// advertised `verbs[]` before invoking.
-    #[command(external_subcommand)]
+    /// Not implemented: it forwards nothing, names the member binary and the
+    /// tctl checks to run instead, and exits 2 (`commands::passthrough`).
+    // #12476: hidden so `--help` never lists a form that only refuses.
+    #[command(external_subcommand, hide = true)]
     Passthrough(Vec<String>),
 }
 

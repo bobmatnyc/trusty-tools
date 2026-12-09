@@ -33,6 +33,27 @@ Goldens for `tests/hooks_w3c2_parity.rs`.
 
 Regenerate: `python3 -I gen_w3c2.py <architect checkout> 703709e56f > golden_w3c2.json`.
 
+## #12502: baseline `57cb71a473` (400-character IL lines)
+
+`golden.json` and `golden_w3c2.json` are re-recorded at the Architect checkout
+commit `57cb71a473` (in `FREEZES`), after its IL line change: a line of 241-400
+characters is accepted with an `IL-WARN LONG` line and a `warn` metrics row, and
+refused only above 400. `gen_w3c2.py` adds the `long-*` cases (240, 241, 300,
+400 and 401 characters, two long lines, warn mode) and `prose-poll-footer` (a
+reply with the dashboard footer is owner-facing). `golden_w3c5.json` stays at
+`703709e56f`.
+
+Regenerate:
+`python3 -I gen.py <architect checkout> 57cb71a473 > golden.json` and
+`python3 -I gen_w3c2.py <architect checkout> 57cb71a473 > golden_w3c2.json`.
+
+Two `tests/fixtures/il` records follow the same change: `check_cases.json`
+re-recorded with `generate_checks.py` on `scripts/` at `57cb71a473`, and step
+67 of `il/golden/steps.jsonl` (a 306-character `done:` line), replaced by the
+output of `ilio.py check` at `57cb71a473` (`OK`, `IL-WARN LONG done: 306 > 240`).
+`generate.py` no longer runs at that commit (its base ledger step is refused),
+so only that step was re-recorded.
+
 ## W3c-4 (#12291): hook latency, AC3 of #12034
 
 AC3: "Hook latency stays under today's shell start time, measured and recorded;
@@ -120,3 +141,71 @@ Goldens for `tests/hooks_live_sources.rs`, the parity test of
 
 Regenerate (a clean environment, a temp home):
 `env -i HOME=<tmp> TZ=UTC PATH=<path with git and python3> TMPDIR=/tmp python3 -I gen_w3c5.py <architect checkout> 703709e56f > golden_w3c5.json`.
+
+## #12599 PR 3: `datg-hook.sh` SessionStart (baseline `46b4c60a96`)
+
+Goldens for `tests/hooks_datg_parity.rs`, the parity test of
+`src/hooks/datg_start.rs`.
+
+- `gen_datg.py` exports `scripts/` at the Architect checkout commit
+  `46b4c60a96` into a synthetic checkout `<W>` padded to `w_len` characters,
+  and runs the hook as the Architect's settings run it:
+  `DATG_HOOK_CAP=1400 /bin/sh <W>/scripts/datg-hook.sh tm-architect <W>/local/il`.
+  A fake `tmux` on `PATH` answers the pane's session; a `sitecustomize`
+  fixes the clock. Each case records the ledger files, stdout, the exit code
+  and `.trusty-mpm/datg-session-start.txt` (the spill), or `null` for none.
+- Ledgers are `tests/fixtures/il/base_datg`, trimmed or patched per case
+  (`fx-` ids). Nothing outside the temp dirs is read or written.
+- Placeholders: `<W>` is the checkout; `<OWNER>` the owner's name in the
+  reminders line, read from the frozen script, never written here
+  (`owner_len` is its length, so the Rust test's synthetic name keeps the cut
+  where it was).
+- Python 3.10 or later (`tarfile` `filter=`); recorded with CPython 3.14.8.
+- Fix-round cases (#12599 critic): `size-over-32k` and `parked*` (the digest
+  head), `reminders-many` (notes cut at a word to 120, `+2 more`), the state
+  shapes the script prints nothing for (`state-empty-object`,
+  `*-without-status`), `spill-is-dir` (`spill_dir: "dir"`: the spill path is a
+  directory), and four cases calibrated by the recorder: a context of exactly
+  1400 and 1401 characters, and a run of e-acute, CJK and an astral emoji
+  across the cut. The earlier cases are unchanged.
+
+Regenerate:
+`env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_datg.py <architect checkout> 46b4c60a96 > golden_datg.json`.
+
+## #12599 PR 4 (AC4): every settings entry against the router (baseline `46b4c60a96`)
+
+Goldens for `tests/hooks_route_parity.rs`: AC4, "Every current hook keeps its
+output, proved by a before-and-after comparison on recorded inputs."
+
+- `gen_route.py` exports `scripts/` at `46b4c60a96` into a synthetic checkout
+  `<W>` padded to `w_len` characters and, per case, runs every entry the
+  Architect's `.claude/settings.json` runs for the case's event, each as the
+  settings run it (`/bin/sh <W>/scripts/<x>.sh ...`, wrapper gates included),
+  on a freshly rebuilt world. Each entry is keyed by the embedded rule id that
+  replaces it.
+- `pending-answers-hook.sh` and `dash-footer-stop.sh` name the live checkout by
+  absolute path; the export points them at `<W>` (`repointed` counts the
+  edits). The owner's name the scripts hard-code is read from the frozen
+  `datg.py` and replaced by the synthetic `QQQ`, which `local/architect.json`
+  also names; it is never written here.
+- A fake `tmux` answers the pane's session (no `$TMUX`/`$TMUX_PANE` when the
+  case's `tmux` is `null`); a `sitecustomize` fixes the clock, records and does
+  not start the detached `model_cases.py run-tick` job (`spawned`), and records
+  and does not run `ilio.apply_block` (`applied`; the router hands the block to
+  the same Python). Per case: the world's files (`<PROJ>` is the transcript
+  folder name of a session whose cwd is `<W>`), `faults` (#12599 PR 5: a write
+  target replaced by a file, a directory, or removed after the world is built),
+  stdin, and per entry stdout, the exit code, every file it wrote (`writes`:
+  text, or `null` when deleted; `scripts/` not compared), `spawned`, `applied`
+  and, for the datg entry, the spill file.
+- The Rust test runs each entry's rule alone (byte for byte, files written and
+  children started included) and the whole embedded set (one document, merged
+  in rule order, the union of the files written), with
+  `ARCHITECT_HOOKS_SOURCES=live`, the knob the cutover sets, and the router's
+  default live writes. The one named difference: the Rust store's
+  `writer <class> <coll>` claim lines in `owner-queue/.lock` (#12029 AC2) are
+  dropped before the comparison. `tests/hooks_live_writes.rs` runs the fault
+  cases one by one.
+
+Regenerate:
+`env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <architect checkout> 46b4c60a96 > golden_route.json`.

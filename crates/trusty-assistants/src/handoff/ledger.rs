@@ -8,7 +8,8 @@
 //! lock on the file and holds it until the [`Ledger`] is dropped, so a whole
 //! handoff (key check, intent, dispatch, completion) runs under one lock, the
 //! same `File::lock` the turn log uses. A crash releases the lock with the
-//! process. [`Ledger::entries`] folds the records per key; an intent with no
+//! process. #12453: the file mechanics are [`LockedJsonl`], shared with the
+//! approvals ledger. [`Ledger::entries`] folds the records per key; an intent with no
 //! completion after it reads as [`Outcome::OutcomeUnknown`].
 //! Test: `super::tests::ledger_tests` — the whole module.
 
@@ -17,6 +18,7 @@ use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::{HandoffError, Target};
@@ -62,14 +64,6 @@ pub enum LedgerRecord {
     },
 }
 
-impl LedgerRecord {
-    fn version(&self) -> u32 {
-        match self {
-            Self::Intent { v, .. } | Self::Done { v, .. } | Self::Resolved { v, .. } => *v,
-        }
-    }
-}
-
 /// What one handoff attempt produced.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -112,67 +106,83 @@ pub struct LedgerEntry {
     pub resolved: Option<String>,
 }
 
-/// One instance's ledger, locked for as long as this value lives.
-/// Test: `super::tests::ledger_tests` — the whole module.
-#[derive(Debug)]
-pub struct Ledger {
-    path: PathBuf,
-    file: File,
-    records: Vec<LedgerRecord>,
+/// One record type a [`LockedJsonl`] file holds.
+///
+/// Why: #12453 — the handoff ledger and the approvals ledger share one
+/// append-only, locked file format; only the record type differs.
+pub(crate) trait JsonlRecord: Serialize + DeserializeOwned {
+    /// The record version this build writes and reads.
+    const VERSION: u32;
+    /// The version this record carries.
+    fn version(&self) -> u32;
 }
 
-impl Ledger {
-    /// The ledger path of `home`. Touches no filesystem.
-    pub fn path_for(home: &AssistantHome) -> PathBuf {
-        home.stores_dir().join(LEDGER_FILE)
+impl JsonlRecord for LedgerRecord {
+    const VERSION: u32 = LEDGER_RECORD_VERSION;
+    fn version(&self) -> u32 {
+        match self {
+            Self::Intent { v, .. } | Self::Done { v, .. } | Self::Resolved { v, .. } => *v,
+        }
     }
+}
 
-    /// Open (creating) and exclusively lock the ledger at `path`, then read it.
+/// An append-only jsonl file, exclusively locked for as long as this value
+/// lives (#12453: extracted from [`Ledger`] so approvals reuse it).
+/// Test: `super::tests::ledger_tests` — the whole module.
+#[derive(Debug)]
+pub(crate) struct LockedJsonl<R> {
+    path: PathBuf,
+    file: File,
+    records: Vec<R>,
+}
+
+impl<R: JsonlRecord> LockedJsonl<R> {
+    /// Open (creating) and exclusively lock the file at `path`, then read it.
     ///
-    /// Why: one lock across the whole handoff makes the key check and the
-    /// dispatch atomic per instance, so two concurrent retries of one key
-    /// dispatch once, and an open intent seen under the lock means its writer
-    /// is dead, not in flight.
     /// What: creates the parent directory, opens read+append, waits for the
     /// lock on a blocking thread, then parses every line. An unterminated
-    /// last line (a crash mid-append) is copied to
-    /// `handoffs.jsonl.corrupt-<time>`, synced, and truncated off, with a
-    /// warning; a completion lost that way leaves its key reading
-    /// [`Outcome::OutcomeUnknown`]. Any other bad line, or an unknown record
-    /// version, is [`HandoffError::CorruptLedger`] and the file is untouched.
+    /// last line (a crash mid-append) is copied to `<file>.corrupt-<time>`,
+    /// synced, and truncated off, with a warning. Any other bad line, or an
+    /// unknown record version, is [`HandoffError::CorruptLedger`] and the
+    /// file is untouched.
     /// Test: `super::tests::ledger_tests::a_torn_last_line_is_quarantined`,
-    /// `super::tests::ledger_tests::a_bad_middle_line_is_an_error`,
-    /// `super::tests::ledger_tests::concurrent_appends_keep_every_line_whole`.
-    pub async fn open(path: &Path) -> Result<Self, HandoffError> {
+    /// `super::tests::ledger_tests::a_bad_middle_line_is_an_error`.
+    pub(crate) async fn open(path: &Path) -> Result<Self, HandoffError> {
         let path = path.to_path_buf();
         let locked = path.clone();
-        let file = tokio::task::spawn_blocking(move || -> std::io::Result<File> {
-            if let Some(dir) = locked.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .append(true)
-                .create(true)
-                .open(&locked)?;
-            file.lock()?;
-            Ok(file)
-        })
-        .await
-        .map_err(|e| ledger_io(&path, std::io::Error::other(e)))?
-        .map_err(|e| ledger_io(&path, e))?;
-        let mut ledger = Self {
+        let file = tokio::task::spawn_blocking(move || lock_file(&locked))
+            .await
+            .map_err(|e| ledger_io(&path, std::io::Error::other(e)))?
+            .map_err(|e| ledger_io(&path, e))?;
+        Self::from_locked(path, file)
+    }
+
+    /// [`Self::open`] on the calling thread, for a synchronous caller.
+    /// #12453: the write-approval gate (`crate::ask::approval`) is sync.
+    /// Test: `crate::ask::approval::tests::a_corrupt_store_line_is_refused`.
+    pub(crate) fn open_blocking(path: &Path) -> Result<Self, HandoffError> {
+        let file = lock_file(path).map_err(|e| ledger_io(path, e))?;
+        Self::from_locked(path.to_path_buf(), file)
+    }
+
+    fn from_locked(path: PathBuf, file: File) -> Result<Self, HandoffError> {
+        let mut log = Self {
             path,
             file,
             records: Vec::new(),
         };
-        ledger.load()?;
-        Ok(ledger)
+        log.load()?;
+        Ok(log)
     }
 
-    /// The ledger file's path.
-    pub fn path(&self) -> &Path {
+    /// The file's path.
+    pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Every record, in file order.
+    pub(crate) fn records(&self) -> &[R] {
+        &self.records
     }
 
     fn load(&mut self) -> Result<(), HandoffError> {
@@ -187,7 +197,18 @@ impl Ledger {
             let Some(len) = raw[offset..].iter().position(|b| *b == b'\n') else {
                 return self.quarantine_tail(&raw, offset, line);
             };
-            let record = parse_line(&self.path, line, &raw[offset..offset + len])?;
+            let record = std::str::from_utf8(&raw[offset..offset + len])
+                .map_err(|e| e.to_string())
+                .and_then(|text| serde_json::from_str::<R>(text).map_err(|e| e.to_string()))
+                .and_then(|r| match r.version() {
+                    v if v == R::VERSION => Ok(r),
+                    v => Err(format!("unknown record version {v}")),
+                })
+                .map_err(|reason| HandoffError::CorruptLedger {
+                    path: self.path.clone(),
+                    line,
+                    reason,
+                })?;
             self.records.push(record);
             offset += len + 1;
         }
@@ -222,7 +243,7 @@ impl Ledger {
             path = %self.path.display(),
             line,
             quarantine = %quarantine.display(),
-            "handoff: the ledger's last line was unterminated; moved it aside and truncated it",
+            "ledger: the last line was unterminated; moved it aside and truncated it",
         );
         Ok(())
     }
@@ -233,7 +254,7 @@ impl Ledger {
     /// `sync_data`. Earlier lines are never touched. On error the record must
     /// be treated as not written.
     /// Test: `super::tests::ledger_tests::records_round_trip_through_the_file`.
-    pub fn append(&mut self, record: LedgerRecord) -> Result<(), HandoffError> {
+    pub(crate) fn append(&mut self, record: R) -> Result<(), HandoffError> {
         let mut line = serde_json::to_string(&record)
             .map_err(|e| ledger_io(&self.path, std::io::Error::new(ErrorKind::InvalidData, e)))?;
         line.push('\n');
@@ -243,6 +264,48 @@ impl Ledger {
             .map_err(|e| ledger_io(&self.path, e))?;
         self.records.push(record);
         Ok(())
+    }
+}
+
+/// One instance's handoff ledger, locked for as long as this value lives.
+/// Test: `super::tests::ledger_tests` — the whole module.
+#[derive(Debug)]
+pub struct Ledger {
+    log: LockedJsonl<LedgerRecord>,
+}
+
+impl Ledger {
+    /// The ledger path of `home`. Touches no filesystem.
+    pub fn path_for(home: &AssistantHome) -> PathBuf {
+        home.stores_dir().join(LEDGER_FILE)
+    }
+
+    /// Open (creating) and exclusively lock the ledger at `path`, then read it.
+    ///
+    /// Why: one lock across the whole handoff makes the key check and the
+    /// dispatch atomic per instance, so two concurrent retries of one key
+    /// dispatch once, and an open intent seen under the lock means its writer
+    /// is dead, not in flight.
+    /// What: [`LockedJsonl::open`]; a completion lost to a torn last line
+    /// leaves its key reading [`Outcome::OutcomeUnknown`].
+    /// Test: `super::tests::ledger_tests::a_torn_last_line_is_quarantined`,
+    /// `super::tests::ledger_tests::a_bad_middle_line_is_an_error`,
+    /// `super::tests::ledger_tests::concurrent_appends_keep_every_line_whole`.
+    pub async fn open(path: &Path) -> Result<Self, HandoffError> {
+        Ok(Self {
+            log: LockedJsonl::open(path).await?,
+        })
+    }
+
+    /// The ledger file's path.
+    pub fn path(&self) -> &Path {
+        self.log.path()
+    }
+
+    /// Append `record` as one line and sync it before returning.
+    /// Test: `super::tests::ledger_tests::records_round_trip_through_the_file`.
+    pub fn append(&mut self, record: LedgerRecord) -> Result<(), HandoffError> {
+        self.log.append(record)
     }
 
     /// Every key's folded history.
@@ -254,7 +317,7 @@ impl Ledger {
     /// ignored.
     /// Test: `super::tests::ledger_tests::an_intent_without_completion_reads_outcome_unknown`.
     pub fn entries(&self) -> HashMap<String, LedgerEntry> {
-        fold(&self.records)
+        fold(self.log.records())
     }
 
     /// Read the ledger at `path` without locking or changing it.
@@ -292,7 +355,7 @@ impl Ledger {
     pub fn tm_session(&self) -> Option<String> {
         let mut targets: HashMap<&str, Target> = HashMap::new();
         let mut current = None;
-        for record in &self.records {
+        for record in self.log.records() {
             match record {
                 LedgerRecord::Intent { key, target, .. } => {
                     targets.entry(key.as_str()).or_insert(*target);
@@ -440,6 +503,23 @@ fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
         }
     }
     out
+}
+
+/// Create the parent directory, open `path` read+append (creating it 0600 on
+/// unix, #12453), and wait for its exclusive lock.
+/// Test: `crate::ask::approval::tests::the_store_file_is_owner_only`.
+fn lock_file(path: &Path) -> std::io::Result<File> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    let file = crate::state_writer::private_mode(&mut opts)
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)?;
+    file.lock()?;
+    Ok(file)
 }
 
 fn ledger_io(path: &Path, source: std::io::Error) -> HandoffError {

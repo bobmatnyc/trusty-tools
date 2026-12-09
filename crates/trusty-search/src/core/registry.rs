@@ -290,6 +290,10 @@ pub struct IndexHandle {
     /// Empty = all supported extensions are indexed.
     pub extensions: Vec<String>,
 
+    /// #12936: extensions admitted beyond the walker's `SOURCE_EXTS` (without
+    /// leading dot, e.g. `["sql"]`). Empty = none. `extensions` still narrows.
+    pub extra_extensions: Vec<String>,
+
     /// Domain-specific vocabulary fed to `QueryClassifier::classify_with_domain`
     /// at search time. Empty = standard classifier behaviour.
     pub domain_terms: Vec<String>,
@@ -702,6 +706,7 @@ impl IndexHandle {
             include_paths: Vec::new(),
             exclude_globs: Vec::new(),
             extensions: Vec::new(),
+            extra_extensions: Vec::new(),
             domain_terms: Vec::new(),
             include_docs: true,
             respect_gitignore: true,

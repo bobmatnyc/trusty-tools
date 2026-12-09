@@ -68,6 +68,14 @@ pub(crate) async fn run(args: PromptArgs) -> i32 {
             return fail(EXIT_USAGE, &e);
         }
     };
+    // #12077 part A: `claude` runs as this process's child, on the tmux
+    // server of the calling pane; refused before any other step.
+    let opted_in = trusty_mpm::core::claude_sandbox::sandbox_opted_in();
+    if let Err(e) =
+        trusty_mpm::core::claude_sandbox::require_direct_child_on_workspace_server(opted_in, &dir)
+    {
+        return fail(EXIT_FAILED, &anyhow::Error::new(e));
+    }
     let home = match super::launch_home::launch_home() {
         Ok(h) => h,
         Err(e) => return fail(EXIT_FAILED, &e),
@@ -264,7 +272,13 @@ fn compose(dir: &Path, home: Option<&Path>) -> Result<Composed> {
     let built = (|| -> Result<_> {
         super::launch_home::apply_sandbox(dir, home, config_dir.as_deref(), cli.profile)?;
         let files =
-            super::launch_home::launch_files(dir, config_dir.as_deref(), home, cli.profile)?;
+            // #12077 part A: no `TM_WORKSPACE_TMUX` refusal; `run` checked `$TMUX`.
+            super::launch_home::direct_child_launch_files(
+                dir,
+                config_dir.as_deref(),
+                home,
+                cli.profile,
+            )?;
         super::launch::launch_claude_spec(
             dir,
             trusty_mpm::core::alt_screen::operator_config_root().as_deref(),

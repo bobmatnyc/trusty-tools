@@ -328,6 +328,9 @@ mod root_hijack_tests;
 // #7434: the multi-root walk and the per-root corpus-path encoding.
 #[cfg(test)]
 mod multi_root_tests;
+// #12936: opt-in per-index extra extensions on every ingest path.
+#[cfg(test)]
+mod extra_extensions_12936_tests;
 // #11651: the walk records files the size cap refused.
 #[cfg(test)]
 mod size_skip_11651_tests;

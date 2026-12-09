@@ -14,9 +14,12 @@ pub mod apply;
 pub mod check;
 pub mod cli;
 pub mod collapse;
+pub mod dry; // #13005: check_all and the dry run of the apply path.
 pub mod idre;
+pub mod loose; // #12294: loose and over-long `remind:` values (2b2096bf06).
 pub mod newline;
 pub mod secret;
+pub mod warn; // #12502: IL-WARN LONG lines and their metrics rows.
 
 use crate::il::json::Json;
 use crate::pystr::{is_space, splitlines, strip};
@@ -71,7 +74,8 @@ impl Lib {
     }
 }
 
-/// `parse_block`: the fields of the LAST ` ```il ` fence as `(field, value)`, `None` without a fence.
+/// `parse_block`: the fields of the LAST ` ```il ` fence as `(field, value)`, `None` without a fence;
+/// every `remind:` value goes through [`loose::loose_remind`] with the block's task token.
 pub fn parse_block(text: &str) -> Option<Vec<(String, String)>> {
     let t: Vec<char> = text.chars().collect();
     let lit = |at: usize, s: &str| {
@@ -105,6 +109,18 @@ pub fn parse_block(text: &str) -> Option<Vec<(String, String)>> {
             Some((k, v)) => (strip(k).to_owned(), strip(v).to_owned()),
             None => ("?".to_owned(), strip(ln).to_owned()),
         });
+    }
+    // #12294: a loose `remind:` becomes the strict form and an over-long note is fitted (2b2096bf06).
+    let task_tok = rows
+        .iter()
+        .filter(|(k, _)| k.as_str() == "task")
+        .find_map(|(_, v)| v.split(is_space).find(|w| !w.is_empty()))
+        .unwrap_or("")
+        .to_owned();
+    for (k, v) in &mut rows {
+        if k.as_str() == "remind" {
+            *v = loose::loose_remind(v.as_str(), &task_tok);
+        }
     }
     Some(rows)
 }
