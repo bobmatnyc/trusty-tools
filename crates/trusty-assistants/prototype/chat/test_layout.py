@@ -6,7 +6,8 @@ icon and Send sit inside its box. The drawer must keep the draft and the chat
 scroll position.
 What: ``RuleTests`` checks the declared markup and CSS without a browser: one
 flex box holds the attach icon, the field and Send, and the field's height is
-capped at 8 lines. ``BrowserTests`` serves the page from the mock server,
+capped at 8 lines. ``GutterRuleTests`` (#13125) checks the one side gutter
+token, its safe-area insets and the rules that use it. ``BrowserTests`` serves the page from the mock server,
 loads it into three ``srcdoc`` iframes 1440 px, 820 px and 390 px wide inside
 headless Chrome (a fresh temporary profile, mock keychain), and reads
 ``getBoundingClientRect`` for the box, the three controls and the row's
@@ -236,6 +237,42 @@ class PaneRuleTests(unittest.TestCase):
         self.assertIn("scrollbar-color:", firefox.group(1))
 
 
+class GutterRuleTests(unittest.TestCase):
+    """#13125: one side gutter, at least 24 px on a phone and 32 px on a tablet or desktop, plus the notch inset.
+
+    The rendered check is ``BarBrowserTests`` in ``test_assistant_bar`` (320 px to 2560 px).
+    """
+
+    page = PAGE.read_text(encoding="utf-8")
+
+    def test_the_gutter_token_grows_from_24px_to_32px_and_adds_the_safe_area_insets(self) -> None:
+        m = re.search(r"--gutter: clamp\((\d+)px, ([\d.]+)vw, (\d+)px\);", self.page)
+        self.assertIsNotNone(m, "no --gutter clamp() token")
+        low, vw, high = int(m.group(1)), float(m.group(2)), int(m.group(3))
+        self.assertGreaterEqual(low, 24, "a phone gutter under 24 px")
+        self.assertEqual(high, 32, "the desktop gutter is 32 px; a wider one narrows the column")
+        self.assertGreater(vw * 3.9, low, "the gutter does not grow on a 390 px phone")
+        self.assertIn("--side-l: calc(var(--gutter) + env(safe-area-inset-left, 0px))", self.page)
+        self.assertIn("--side-r: calc(var(--gutter) + env(safe-area-inset-right, 0px))", self.page)
+        self.assertNotRegex(self.page, r"--side: \d+px", "a fixed side gutter overrides the token")
+
+    def test_the_bars_the_transcript_the_drawer_the_composer_and_the_threads_list_share_the_gutter(self) -> None:
+        self.assertEqual(self.page.count("var(--side)"), 0, "a rule still uses the old fixed --side gutter")
+        for sel in ("#assistant-bar", "header", "#events", "#compose", "#drawer .inner", ".ts-bar", ".ts-tabs", "#threads-list"):
+            with self.subTest(sel=sel):
+                pad = re.search(r"(?:^|;)\s*padding: ([^;]*);", css_rule(self.page, sel)).group(1)
+                # four values: top, right, bottom, left; only the bottom (#compose) holds spaces of its own
+                self.assertEqual(pad.split()[1], "var(--side-r)", f"{sel}: padding {pad}")
+                self.assertTrue(pad.endswith(" var(--side-l)"), f"{sel}: padding {pad}")
+        self.assertIn("right: var(--side-r)", css_rule(self.page, "#more"))
+
+    def test_code_blocks_and_tables_scroll_inside_themselves(self) -> None:
+        for sel in (".rb-body", ".pending-block", ".viz"):
+            with self.subTest(sel=sel):
+                self.assertIn("overflow-x: auto", css_rule(self.page, sel))
+        self.assertIn("overflow-wrap: anywhere", css_rule(self.page, ".bubble"))
+
+
 @unittest.skipUnless(chrome(), "Chrome is not installed")
 class BrowserTests(MockCase):
     got: dict
@@ -401,7 +438,8 @@ class BrowserTests(MockCase):
         r = self.reading()
         for name in ("laptop", "tablet"):
             self.assertTrue(32 <= r[name]["side"] <= 64, f"{name}: side padding {r[name]['side']}")
-        self.assertLess(r["phone"]["side"], 32, "phones keep the narrow padding")
+        # #13125: a 390 px phone has 7vw, 27.3 px: wider than the old 16 px, still under the tablet's 32 px.
+        self.assertTrue(24 <= r["phone"]["side"] < 32, f"phone: side padding {r['phone']['side']}")
 
 
 if __name__ == "__main__":
