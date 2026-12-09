@@ -17,6 +17,7 @@
 //! `harness_root_for_is_none_outside_a_git_repo`,
 //! `session_dir_is_per_session_under_the_harness_root`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::session_manager::worktree_safety::git_command;
@@ -261,6 +262,40 @@ pub fn harness_root(dir: &Path) -> PathBuf {
 /// Test: `harness_dir_is_under_the_harness_root`.
 pub fn harness_dir(dir: &Path) -> PathBuf {
     harness_root(dir).join(HARNESS_DIR)
+}
+
+/// A pass-scoped memo of [`harness_root_for`] answers, keyed by the queried dir.
+///
+/// Why: #13115. `harness_root_for` forks up to four `git rev-parse` probes. The
+/// staleness pass behind `tm health` resolved it once per session record, so
+/// N records in one workspace forked about 4N times, and the forks stalled the
+/// daemon's socket handlers.
+/// What: the caller owns the memo and passes it down for one pass, then drops
+/// it. There is no static state and no expiry, so a later pass probes afresh.
+/// A `None` (a failed probe) is memoized as `None`, and the `dir` fallback of
+/// [`harness_root`] is applied per call, so a failure reads exactly as it did
+/// when every record probed for itself.
+/// Test: `one_workspace_probes_git_once_per_pass_13115`,
+/// `a_failed_probe_is_memoized_as_the_unmemoized_fallback_13115`,
+/// `memoized_harness_dir_matches_harness_dir_in_a_repo_13115`.
+#[derive(Debug, Default)]
+pub struct HarnessRootMemo(HashMap<PathBuf, Option<PathBuf>>);
+
+impl HarnessRootMemo {
+    /// [`harness_root`] for `dir`, probing git at most once per `dir`.
+    pub fn harness_root(&mut self, dir: &Path) -> PathBuf {
+        // #13115: one probe set per workspace per pass.
+        self.0
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| harness_root_for(dir))
+            .clone()
+            .unwrap_or_else(|| dir.to_path_buf())
+    }
+
+    /// [`framework_dir`] for `dir` through the memoized root.
+    pub fn framework_dir(&mut self, dir: &Path) -> PathBuf {
+        self.harness_root(dir).join(HARNESS_DIR).join(FRAMEWORK_DIR)
+    }
 }
 
 /// `<harness-root>/.trusty-mpm/framework`.
