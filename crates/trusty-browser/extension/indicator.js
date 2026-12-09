@@ -46,7 +46,8 @@ globalThis.TrustyControlIndicator = (() => {
       if (!ack?.shown) throw new Error("IndicatorUnavailable");
       clearTimeout(previous?.timer);
       const timer = setTimeout(() => clear(tabId, state.claim).catch(() => {}), state.ttl_ms);
-      claims.set(tabId, {documentId, claim:state.claim, workflow:state.workflow, timer});
+      // #12983: `until` lets the banner come back on the tab's next document for the time left.
+      claims.set(tabId, {documentId, claim:state.claim, workflow:state.workflow, timer, until:Date.now() + state.ttl_ms});
       try { await badge(); } catch (error) { await remove(tabId,state.claim); throw error; }
     });
   }
@@ -80,9 +81,47 @@ globalThis.TrustyControlIndicator = (() => {
     grouping = step.catch(() => {});
     return grouping;
   }
+  // Why: the page itself must say an agent is working in it, not only the toolbar badge (#12983).
+  // What: injects indicator_content.js into the tab's top document and shows its border and banner under
+  //   `claim` for `ttl` ms (WORK_MS, the broker's lease TTL, refreshed by each op). A page the extension cannot
+  //   draw on (chrome://, the Web Store, an origin without host access) is skipped. Bounded at MARK_WAIT; never
+  //   rejects. The claim ends at grant_end (`ended`), at the TTL, and with the native link (clearAll).
+  // Test: tests/js/agent_marks.test.mjs `the banner shows while the agent works and leaves when its grant ends`,
+  //   `the banner comes back after the tab navigates and leaves with the native link`,
+  //   `a page the extension cannot draw on is skipped and the op succeeds`.
+  const WORK_MS = 60000, MARK_WAIT = 1500;
+  const bounded = work => {
+    let timer;
+    const bound = new Promise(done => { timer = setTimeout(done, MARK_WAIT); });
+    return Promise.race([work.catch(() => {}), bound]).finally(() => clearTimeout(timer));
+  };
+  function banner(tabId, claim, ttl) {
+    if (!(ttl > 0)) return Promise.resolve();
+    return bounded((async () => {
+      const [hit] = await chrome.scripting.executeScript({target:{tabId, frameIds:[0]}, files:["indicator_content.js"]});
+      await update(tabId, hit?.documentId, {claim, workflow:"agent", ttl_ms:ttl});
+    })());
+  }
   // #12983: the agent starts or goes on working in `tabId` under `claim` (its grant); never rejects.
   async function working(tabId, claim) {
     await group(tabId);
+    await banner(tabId, claim, WORK_MS);
   }
-  return {update, clear, clearAll, grants, working};
+  // #12983: a new document in a worked tab gets the banner again, for the time the work has left.
+  chrome.tabs.onUpdated.addListener((tabId, change) => {
+    const item = claims.get(tabId);
+    if (change.status === "complete" && item) void banner(tabId, item.claim, item.until - Date.now());
+  });
+  // #12983: grant_end ends the work in every tab the grant marked.
+  function ended(claim) {
+    return serialized(async () => {
+      for (const [tabId, item] of [...claims]) if (item.claim === claim) await remove(tabId, claim);
+    }).catch(() => {});
+  }
+  // #12983: hides (`on`) or shows again the marks in the claimed document, so page_screenshot never shows them.
+  async function conceal(tabId, documentId, on) {
+    if (claims.get(tabId)?.documentId !== documentId) return;
+    await bounded(chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator", action:"conceal", on}, {documentId}));
+  }
+  return {update, clear, clearAll, grants, working, ended, conceal};
 })();

@@ -1,9 +1,13 @@
 // #12983: where the agent works: its tab group, the working banner and the pointer at each click or type.
 // Run: node --test crates/trusty-browser/tests/js/*.test.mjs
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
 import test from "node:test";
+import vm from "node:vm";
 
-import {READ, codeFixture, connectGrant} from "./fixture.mjs";
+import {READ, codeFixture, connectGrant, plain, settle} from "./fixture.mjs";
+
+const contentSource = await readFile(new URL("../../extension/indicator_content.js", import.meta.url), "utf8");
 
 // A fake tabs.create: the new tab is 12 on `url`'s origin, in window 1.
 const opens = f => {
@@ -55,4 +59,118 @@ test("a group the user removed is made again and a refused grouping never fails 
   delete f.chrome.tabGroups;
   f.tabs.get(7).group = -1;
   assert.equal((await read(f, grant, 7)).ok, true);
+});
+
+// The messages the content script got, as [action, tab, document].
+const seen = f => f.marks.map(m => [m.action, m.tab, m.document]);
+// Tab 7 answers pageView and Page.captureScreenshot; `concealed` records, per capture, whether the marks were hidden.
+const viewable = f => {
+  const metrics = {css_width:800, css_height:600, device_pixel_ratio:2, scroll_x:0, scroll_y:40};
+  f.tabs.get(7).result = {ok:true, region:null, metrics};
+  f.chrome.tabs.getZoom = async () => 1;
+  const concealed = [], send = f.chrome.debugger.sendCommand;
+  f.chrome.debugger.sendCommand = async (d, method, params) => {
+    if (method === "Page.captureScreenshot") {
+      concealed.push(f.marks.findLast(m => m.action === "conceal")?.on === true);
+      return {data:"iVBORw0KGgo="};
+    }
+    return send(d, method, params);
+  };
+  return concealed;
+};
+
+test("the banner shows while the agent works and leaves when its grant ends", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  assert.equal((await read(f, grant, 7)).ok, true);
+  assert.deepEqual(plain(f.injected.map(i => [i.tab, i.files])), [[7, ["indicator_content.js"]]]);
+  const shown = f.marks.find(m => m.action === "show");
+  assert.deepEqual({...shown}, {tab:7, document:"doc-7", type:"trusty-control-indicator", action:"show", claim:grant,
+    workflow:"agent", ttl_ms:60000});
+  // A screenshot is taken with the marks hidden, and they show again after it.
+  const concealed = viewable(f);
+  const shot = await f.command("page_screenshot", {grant, tab:7, document:"doc-7"});
+  assert.equal(shot.ok, true, JSON.stringify(shot));
+  assert.deepEqual(concealed, [true]);
+  assert.equal(f.marks.findLast(m => m.action === "conceal").on, false);
+  // grant_end ends the work: the banner is cleared in the tab it marked.
+  await f.end(grant, true);
+  assert.deepEqual(seen(f).at(-1), ["clear", 7, "doc-7"]);
+});
+
+test("the banner comes back after the tab navigates and leaves with the native link", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  await read(f, grant, 7);
+  const r = await f.command("page_navigate", {grant, tab:7, url:"https://a.test/next"});
+  assert.equal(r.ok, true, JSON.stringify(r));
+  await settle();
+  const next = f.tabs.get(7).doc;
+  assert.notEqual(next, "doc-7");
+  assert.deepEqual(seen(f).filter(([action]) => action === "show").at(-1), ["show", 7, next]);
+  // The native link closes: every banner goes.
+  f.native.onDisconnect.fire();
+  await settle();
+  assert.deepEqual(seen(f).at(-1), ["clear", 7, next]);
+});
+
+test("a page the extension cannot draw on is skipped and the op succeeds", async () => {
+  const f = await codeFixture({tabs:{7:{origin:"chrome://settings", title:"Settings", active:true}}});
+  const {grant} = await connectGrant(f);
+  const r = await f.command("page_reload", {grant, tab:7});
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([f.injected, f.marks], [[], []]);
+});
+
+// A minimal DOM for indicator_content.js: elements with style, attributes, children and a shadow root.
+function contentPage() {
+  const node = tag => ({tagName:tag, children:[], attrs:{}, parent:null, textContent:"", className:"",
+    style:{cssText:"", props:{}, setProperty(k, v, p) { this.props[k] = [v, p]; }},
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    append(...kids) { for (const k of kids) { k.parent = this; this.children.push(k); } },
+    remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); this.parent = null; },
+    get isConnected() { let n = this; while (n.parent || n.host) n = n.parent || n.host; return n === document.documentElement; },
+    attachShadow({mode}) { this.shadow = {...node("#shadow-root"), mode, host:this}; return this.shadow; }});
+  const document = {documentElement:node("html"), createElement:node};
+  const timers = new Map();
+  let serial = 0, listener;
+  const ctx = vm.createContext({document, chrome:{runtime:{id:"ext", onMessage:{addListener(fn) { listener = fn; }}}},
+    setTimeout:(fn, ms) => { timers.set(++serial, {fn, ms}); return serial; }, clearTimeout:t => timers.delete(t)});
+  ctx.window = ctx.top = ctx;
+  vm.runInContext(contentSource, ctx);
+  const send = message => {
+    let out;
+    listener({type:"trusty-control-indicator", ...message}, {id:"ext"}, r => { out = r; });
+    return out;
+  };
+  return {document, timers, send, hosts:() => document.documentElement.children};
+}
+
+test("the content banner sits in a closed shadow root and takes no pointer events", () => {
+  const page = contentPage();
+  const show = {action:"show", claim:"g-1", workflow:"agent", ttl_ms:60000};
+  assert.deepEqual(plain(page.send(show)), {shown:true});
+  const [host] = page.hosts();
+  assert.match(host.style.cssText, /pointer-events: none !important/);
+  assert.match(host.style.cssText, /border: 3px solid #B7410E !important/);
+  assert.equal(host.shadow.mode, "closed");
+  const [style, banner] = host.shadow.children;
+  assert.match(style.textContent, /div \{ all: initial; pointer-events: none; \}/);
+  assert.equal(banner.attrs.role, "status");
+  assert.match(banner.textContent, /An agent is working in this tab/);
+  // The next op under the same claim keeps the banner and restarts its timer.
+  page.send(show);
+  assert.deepEqual([page.hosts().length, page.hosts()[0], page.timers.size], [1, host, 1]);
+  page.send({action:"conceal", on:true});
+  assert.deepEqual(host.style.props.display, ["none", "important"]);
+  page.send({action:"conceal", on:false});
+  assert.deepEqual(host.style.props.display, ["block", "important"]);
+  // Another claim's clear leaves it; its own clear removes it; the TTL removes a later one.
+  page.send({action:"clear", claim:"g-2"});
+  assert.equal(page.hosts().length, 1);
+  page.send({action:"clear", claim:"g-1"});
+  assert.equal(page.hosts().length, 0);
+  page.send(show);
+  for (const {fn} of [...page.timers.values()]) fn();
+  assert.equal(page.hosts().length, 0);
 });

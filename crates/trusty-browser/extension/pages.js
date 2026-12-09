@@ -1208,7 +1208,15 @@ TrustyPages.commands = deps => {
       // #11808: a child's point is in its own viewport; CDP maps it through the owner iframe's quad, and the
       //   child must then confirm a trusted pointer event reached the target.
       if (frame) stage = "frame_locate";
-      const at = frame ? await frameActs.locate(req, frame, point, raw) : point;
+      // #12983: locate's DOM.getNodeForLocation hit-tests pointer-events:none elements too, so the marks would
+      //   cover the owner iframe; they are hidden while the child's point is located.
+      let at = point;
+      if (frame) {
+        await marks.conceal?.(req.tab, req.document, true);
+        try { at = await frameActs.locate(req, frame, point, raw); } finally {
+          await marks.conceal?.(req.tab, req.document, false);
+        }
+      }
       // #12255: no witness is installed once act() has returned.
       if (frame) stage = "frame_watch";
       const witness = frame ? await frameActs.watch(req, frame, () => aborted) : null;
@@ -1362,7 +1370,12 @@ TrustyPages.commands = deps => {
     async function shoot() {
       const metrics = await viewOf(req);
       const region = {x:0, y:0, width:metrics.css_width, height:metrics.css_height};
-      const shot = await shotOf({format:"png", captureBeyondViewport:false});
+      // #12983: the capture shows the page as it is without the agent's marks.
+      await marks.conceal?.(req.tab, req.document, true);
+      let shot;
+      try { shot = await shotOf({format:"png", captureBeyondViewport:false}); } finally {
+        await marks.conceal?.(req.tab, req.document, false);
+      }
       if (typeof shot?.data !== "string") throw new Error("capture");
       // #11211 AC4: the first capture over the budget is refused; no downscale retry.
       if (shot.data.length > CAPTURE_BUDGET) throw refuse("CaptureTooLarge", {tab:req.tab});
@@ -1504,12 +1517,12 @@ TrustyPages.commands = deps => {
       if (row.scope === "tab") throw refuse("OutOfScope");
       if (!urlAllowed(req.url)) throw refuse("InvalidUrl");
       const made = await chrome.tabs.create({url:req.url, active:false});
-      // #12983: the new tab joins the agent's group at once; this never fails the op.
-      await marks.working?.(made.id, req.grant);
       try {
         const wait = settle(made.id, 5000, true);
         try { if ((await chrome.tabs.get(made.id)).status === "complete") wait.cancel(); } catch { wait.cancel(); }
         await wait.done;
+        // #12983: once loaded, the tab joins the agent's group and shows the banner; this never fails the op.
+        await marks.working?.(made.id, req.grant);
         await deps.remember(made.id, new URL(req.url).origin);
         const {access, document, origin, title} = await probe(made.id);
         return {tab:made.id, window:made.windowId, access, document, origin, title};
@@ -1594,6 +1607,7 @@ TrustyPages.commands = deps => {
       // grant_end refuses only a malformed frame or another account; an unknown grant is already ended.
       try { await deps.ended(req.grant, req.last); } catch { /* The next acknowledgement prunes the row. */ }
       await TrustyEmulation.resetGrant(req.grant); // #11371
+      await marks.ended?.(req.grant); // #12983: the grant's work ends, so its banners go.
       return {id:req.id, ok:true, email:req.email, result:"ended"};
     }
     const row = await deps.grant(req.grant);
@@ -1602,7 +1616,7 @@ TrustyPages.commands = deps => {
       if (row.scope === "tab" && req.tab !== row.tab) throw refuse("OutOfScope", {tab:req.tab});
       try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
       await TrustyEmulation.guard(req); // #11371: another grant never sees this tab emulated.
-      // #12983: the tab the agent acts on joins its group; this never fails the op.
+      // #12983: the tab the agent acts on joins its group and shows the banner; this never fails the op.
       if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant);
     }
     const result = await run[req.op](req, row);

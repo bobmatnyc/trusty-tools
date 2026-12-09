@@ -1,3 +1,4 @@
 Added
 
 - Extension: every tab the agent opens or acts on joins one tab group per window, titled `trusty-browser` and coloured orange; the manifest (0.2.2) adds the `tabGroups` permission. A group the user removed is made again, and a refused grouping never fails the page op ([#12983](https://github.com/bobmatnyc/trusty-tools/issues/12983))
+- Extension: while the agent works in a tab, the page shows the orange border and a banner saying an agent is working there, in a closed shadow root that takes no pointer events. It comes back after the tab navigates, leaves at grant end, after 60 s without an op, or when the native link closes, and `page_screenshot` hides it for the capture. Pages the extension cannot draw on are skipped ([#12983](https://github.com/bobmatnyc/trusty-tools/issues/12983))

@@ -53,6 +53,8 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
   const logs = [], sent = [], ran = [], queries = [], updates = [], brokerCalls = [], alarms = [], badge = [], cdp = [], switches = [], focused = [];
   // #12983: tab groups by id ({id, windowId, title, color}); a tab's `group` is its groupId (-1 when none).
   const groups = new Map(); let groupSerial = 100;
+  // #12983: indicator_content.js injections and the messages the content script answered.
+  const injected = [], marks = [];
   const timers = new Map(); let serial = 0, mintSerial = 0, generation = 0, reloads = 0;
   const tabs = new Map(Object.entries(layout || {
     7:{origin:"https://a.test", title:"Alpha", active:true},
@@ -185,13 +187,22 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       reload:async (tab, props) => { const t = tabs.get(tab); if (!t) throw new Error("No tab"); t.reloads = [...(t.reloads || []), props];
         return go(tab, t, t.origin); },
       onUpdated:{addListener(l){listeners.add(l);}, removeListener(l){listeners.delete(l);}},
+      // #12983: only the document the content script was injected into answers; `marks` records what it got.
+      sendMessage:async (tab, message, {documentId} = {}) => {
+        const t = tabs.get(tab);
+        if (!t || t.content !== t.doc || documentId !== t.doc) throw new Error("Could not establish connection.");
+        marks.push({tab, document:documentId, ...structuredClone(message)});
+        return {shown:message.action !== "clear"};
+      },
     },
     scripting:{getRegisteredContentScripts:async () => registered.map(id => ({id})),
       unregisterContentScripts:async ({ids}) => { for (const i of ids) registered.splice(registered.indexOf(i), 1); },
-      executeScript:async ({target, func, args}) => {
+      executeScript:async ({target, func, args, files}) => {
       const t = tabs.get(target.tabId);
       if (!accessible(t)) throw new Error("Cannot access contents of the page");
       if (target.documentIds && !target.documentIds.includes(t.doc)) throw new Error("No document with id");
+      // #12983: a file injection installs the content script in the tab's current document.
+      if (files) { t.content = t.doc; injected.push({tab:target.tabId, files}); return [{frameId:0, documentId:t.doc}]; }
       if (func.name !== "pageProbe") ran.push({tab:target.tabId, func:func.name, args});
       // #12440: `t.visibility` is the document.visibilityState pageProbe reports (undefined when unset).
       const result = func.name === "pageProbe" ? [t.origin, t.title, undefined, t.visibility]
@@ -263,7 +274,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
     return plain(reply);
   });
   const table = () => plain(sessionStore.grants || {});
-  return {chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, tabs, perms, failures, groups,
+  return {chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, tabs, perms, failures, groups, injected, marks,
     sessionStore, localStore, command, popup, table, handshake, live:ok, fakeBroker, reloads:() => reloads,
     setBroker(fn){ broker = fn; },
     end:(grant, last, reason = "closed") => command("grant_end", {grant, reason, last}),
