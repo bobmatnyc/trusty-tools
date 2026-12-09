@@ -105,3 +105,20 @@ fn admission_and_tombstone_probe_never_open_a_cloud_only_file() {
     let verdict = finishes(&fifo, move || super::admits(&handle, &probe));
     assert!(verdict.is_some(), "admission opened the file");
 }
+
+/// An indexed file that turns cloud-only keeps its chunks: admission answers
+/// `Undetermined`, which prune and the watcher never turn into a removal.
+#[test]
+fn evicted_file_is_undetermined_so_its_chunks_are_kept() {
+    let (_dir, root) = canonical_tempdir();
+    let file = root.join("kept.rs");
+    std::fs::write(&file, "fn kept() {}").expect("write");
+    let handle = handle_for(&root);
+    assert_eq!(super::admits(&handle, &file), super::Admission::Included);
+
+    mark_dataless_for_test(&file);
+    assert_eq!(
+        super::admits(&handle, &file),
+        super::Admission::Undetermined
+    );
+}

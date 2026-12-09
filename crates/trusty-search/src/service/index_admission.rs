@@ -408,8 +408,10 @@ pub(crate) fn admits(handle: &IndexHandle, path: &Path) -> Admission {
         Err(err) => return resolve_failure(path, &err),
     };
     // #13137: decided from metadata alone, before any check that opens the file.
+    // Undetermined, not Excluded: the file still exists, so its chunks stay
+    // (#7396: never delete on an uncertain answer).
     if is_cloud_only(&path) {
-        return Admission::Excluded;
+        return Admission::Undetermined;
     }
     if !configured_file(handle, &path) {
         return Admission::Excluded;
@@ -556,8 +558,12 @@ pub(crate) async fn apply_modified(
         }
         Admission::Undetermined => {
             // #9059: name the hold, not a resolution failure, when that is why.
-            let reason = crate::service::exclude_hold::hold(&handle)
-                .map_or_else(|| "path could not be resolved".to_string(), |h| h.reason());
+            let reason = match crate::service::exclude_hold::hold(&handle) {
+                Some(h) => h.reason(),
+                // #13137: an evicted file keeps its chunks until it is local again.
+                None if is_cloud_only(path) => "file is cloud-only (not downloaded)".to_string(),
+                None => "path could not be resolved".to_string(),
+            };
             defer_to_rescan(index_id, path, &reason, rescan);
         }
     }
