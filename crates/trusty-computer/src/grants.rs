@@ -232,19 +232,21 @@ impl Grant {
             sensitive: v.get("sensitive")?.as_bool()?,
             // #11460: a row from before the start time is 0, refused at the first call.
             started_us: v.get("started_us").and_then(Value::as_u64).unwrap_or(0),
-            // #12940, #12941: a row from before these fields was not aborted, has used 0
-            // and gets the default cap.
-            aborted: v.get("aborted").and_then(Value::as_bool).unwrap_or(false),
-            max_actions: v
-                .get("max_actions")
-                .and_then(Value::as_u64)
-                .and_then(|n| u32::try_from(n).ok())
-                .unwrap_or(DEFAULT_MAX_ACTIONS),
-            actions_used: v
-                .get("actions_used")
-                .and_then(Value::as_u64)
-                .and_then(|n| u32::try_from(n).ok())
-                .unwrap_or(0),
+            // #12940, #12941: a key that is absent (a row from before these fields) takes
+            // the default; one that is present but malformed drops the row, so the load
+            // refuses it like a bad `revoked` and never un-aborts or resets a count.
+            aborted: match v.get("aborted") {
+                None => false,
+                Some(b) => b.as_bool()?,
+            },
+            max_actions: match v.get("max_actions") {
+                None => DEFAULT_MAX_ACTIONS,
+                Some(n) => u32::try_from(n.as_u64()?).ok()?,
+            },
+            actions_used: match v.get("actions_used") {
+                None => 0,
+                Some(n) => u32::try_from(n.as_u64()?).ok()?,
+            },
         })
     }
 }

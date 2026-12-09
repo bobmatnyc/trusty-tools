@@ -72,6 +72,14 @@ fn the_count_survives_a_restart_and_status_reports_it() {
         (&json!(3), &json!(1), &json!(2)),
         "{status}"
     );
+    // Reload through the loader, as a restart does: the count and cap are enforced.
+    let mut reloaded = Grants::load(&rig.state().join("grants.json"), 0.0).expect("reload");
+    let back = reloaded.get(&g).expect("grant");
+    assert_eq!((back.max_actions, back.actions_used), (3, 1));
+    reloaded.count_action(&g).expect("second action");
+    reloaded.count_action(&g).expect("third action");
+    let over = reloaded.count_action(&g).expect_err("past the cap");
+    assert_eq!(over.code(), "action_cap_reached");
     let view = rig.conn.send(&json!({"op": "grants"}));
     assert_eq!(
         view["result"]["grants"][0]["actions_remaining"], 2,
@@ -132,4 +140,30 @@ fn old_rows_default_to_zero_used_and_the_default_cap() {
     let loaded = Grants::load(&path, 0.0).expect("load");
     let g = loaded.iter().next().expect("row");
     assert_eq!((g.max_actions, g.actions_used), (DEFAULT_MAX_ACTIONS, 0));
+}
+
+#[test]
+fn a_present_but_malformed_cap_or_abort_field_drops_the_row() {
+    let rig = Rig::new();
+    let path = rig.state().join("grants.json");
+    let text = std::fs::read_to_string(&path).expect("grants");
+    let cases = [
+        ("aborted", json!("no")),
+        ("aborted", Value::Null),
+        ("max_actions", json!("many")),
+        ("max_actions", json!(-1)),
+        ("max_actions", json!(5_000_000_000u64)),
+        ("actions_used", json!("none")),
+        ("actions_used", json!(5_000_000_000u64)),
+        ("actions_used", Value::Null),
+    ];
+    for (key, bad) in cases {
+        let mut rows: Vec<Value> = serde_json::from_str(&text).expect("json");
+        rows[0][key] = bad.clone();
+        std::fs::write(&path, Value::Array(rows).to_string()).expect("rewrite");
+        assert!(
+            Grants::load(&path, 0.0).is_err(),
+            "{key}={bad} must be refused, not defaulted"
+        );
+    }
 }
