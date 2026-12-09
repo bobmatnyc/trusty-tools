@@ -42,6 +42,7 @@
 //!   match the question, appended to the system message (#12453).
 //! - `recall_concepts` — the concept groups that let recall match a
 //!   paraphrase (#12453 M2).
+//! - `ask_timing` — the `ask timing:` phase lines (#12453 M48).
 //! - `error` — [`AskError`].
 //! - `approval`, `owner_turns` — the write-approval gate and its one source,
 //!   the owner's typed yes in the same thread; each ask turn runs its tools
@@ -69,6 +70,8 @@ pub mod about_me;
 pub mod approval;
 // #12841: no unbacked "I created" and no link into the OKG's `sources/`.
 pub mod artifact_claims;
+// #12453 M48: timing spans for cold-start measurement.
+pub mod ask_timing;
 pub mod bound_account;
 pub mod calendar;
 // #12831: a cited file that does not exist is not presented as a source.
@@ -476,6 +479,8 @@ impl AskEngine {
             .resolve_for(&self.home.config_path(), self.kind)?;
         // #12453: one line per ask naming the model; never the question.
         tracing::info!("{}", ask_log_line(self.home.id(), self.kind, &limits.model));
+        // #12453 M48: every timing phase is measured from the line above.
+        let clock = ask_timing::AskClock::start(self.home.id());
         if let Some(thread) = &self.thread {
             // #12453 M23: a thread replays its own turns, never ask-turns.jsonl.
             return self
@@ -486,9 +491,13 @@ impl AskEngine {
                     &project_root,
                     limits,
                     cancel,
+                    &clock,
                 )
                 .await;
         }
+        // #12453 M48: the turn-log load and recall are the pre-model memory read.
+        clock.mark(ask_timing::PHASE_MEMORY_RECALL_START, "source=turn_log");
+        let recall_started = clock.elapsed_ms();
         let log = TurnLog::for_home(&self.home);
         // #11650: `load` moves a corrupt last line aside (and warns) instead of
         // refusing every later ask; mid-file corruption is still an error.
@@ -507,6 +516,12 @@ impl AskEngine {
             system.push_str(&block);
             system.push('\n');
         }
+        // #12453 M48: recall done, with its own duration.
+        let took = clock.elapsed_ms().saturating_sub(recall_started);
+        clock.mark(
+            ask_timing::PHASE_MEMORY_RECALL_DONE,
+            &format!("source=turn_log took_ms={took}"),
+        );
         if window.len() < turns.len() {
             tracing::debug!(
                 instance = %self.home.id(),
@@ -519,7 +534,15 @@ impl AskEngine {
         let key = self.thread_key.as_deref();
         let ask_turn = turn_for(self.home.id(), None, key, question, self.origin);
         let pending_turn = ask_turn.clone();
-        let run = self.run_turns(&system, window, question, &project_root, limits, cancel);
+        let run = self.run_turns(
+            &system,
+            window,
+            question,
+            &project_root,
+            limits,
+            cancel,
+            &clock,
+        );
         let (answer, turn) = owner_turns::in_turn(ask_turn, run).await?;
         // #12830: settle the answer against what this turn actually read.
         let answer = live_state::guard_answer(&answer, &turn, question, &instructions);
@@ -548,14 +571,17 @@ impl AskEngine {
     /// gets [`source_lookup::read`], and its answer [`source_lookup::settle`].
     /// #12860: its answer gets [`source_labels::checked`] after the path check.
     /// #12881: then [`coverage_totals::checked`] and [`relayed_status::checked`].
-    /// A loop timeout logs [`timeout_log_line`] (#12832).
+    /// A loop timeout logs [`timeout_log_line`] (#12832). #12453 M48: the
+    /// adapter is wrapped in [`ask_timing::wrap`], so each request logs its phases.
     /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,
+    /// `tests::ask_timing_tests::a_mocked_ask_logs_each_phase_in_order`,
     /// `tests::engine_tests::a_timed_out_ask_logs_one_line_with_rounds_and_calls`,
     /// `tests::coverage_totals_tests::an_invented_coverage_total_is_dropped_and_the_sources_named`,
     /// `tests::relayed_status_tests::h1_a_not_started_status_for_a_relayed_task_is_dropped_whole`,
     /// `tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
     /// `tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`,
     /// `tests::artifact_claims_tests::a_thread_ask_gets_the_same_check` (#12841).
+    #[allow(clippy::too_many_arguments)] // #12453 M48: the ask clock.
     async fn run_turns(
         &self,
         system: &str,
@@ -564,6 +590,7 @@ impl AskEngine {
         project_root: &Path,
         limits: AskLimits,
         cancel: Arc<AtomicBool>,
+        clock: &Arc<ask_timing::AskClock>,
     ) -> Result<(String, live_state::Turn), AskError> {
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
@@ -585,6 +612,8 @@ impl AskEngine {
         let mut transcript = turn_log::replay(system, window, question);
         // #12453 M1.4: a `lemonade/` model answers through its own address.
         let llm = self.llm_for(&limits)?;
+        // #12453 M48: each model request marks request_sent, first_byte, first_token.
+        let llm = ask_timing::wrap(llm, Arc::clone(clock));
         let loop_config = AgentLoopConfig {
             max_turns: limits.max_turns,
             timeout_secs: limits.timeout_secs,
