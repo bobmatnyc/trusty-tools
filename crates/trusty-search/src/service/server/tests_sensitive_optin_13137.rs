@@ -19,6 +19,7 @@ fn empty_paths(dir: &std::path::Path) -> AllowlistPaths {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn validate_root_path_refuses_library_and_names_flag() {
     let home = FakeHome::new();
     let lib = home.library_folder("Drive");
@@ -40,6 +41,7 @@ async fn validate_root_path_refuses_library_and_names_flag() {
 
 /// The daemon refusal of a credential-named root gives no command (#13137).
 #[tokio::test]
+#[serial_test::parallel]
 async fn validate_root_path_refuses_credential_root_without_the_command() {
     let cfg = tempfile::tempdir().expect("tempdir");
     let root = cfg
@@ -60,6 +62,7 @@ async fn validate_root_path_refuses_credential_root_without_the_command() {
 }
 
 #[tokio::test]
+#[serial_test::parallel]
 async fn validate_root_path_admits_flagged_library_entry_only() {
     let home = FakeHome::new();
     let lib = home.library_folder("Drive");
