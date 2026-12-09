@@ -1,0 +1,129 @@
+# Prompt-injection scan rules for issue text read by `tm issue ...` verbs.
+#
+# Embedded with include_str! by crates/trusty-mpm/src/core/issue_scan/rules.rs.
+# Editing a rule bumps that rule's `version` AND `ruleset_version`; the log
+# records both, so rows written under an older ruleset stay interpretable.
+#
+# Fields:
+#   id        PI-<nnn>
+#   version   per-rule version, logged as <id>@<version>
+#   kind      regex | literal | unicode
+#   severity  high | medium
+#   scope     prose (outside fenced code blocks; default) | all | html_comment
+#   pattern   regex or literal text (regex/literal kinds). Regexes use the
+#             `regex` crate: linear time, no backtracking, no look-around.
+#   ranges    inclusive code-point ranges (unicode kind)
+#   exempt    named exemptions (unicode kind): leading_bom, script_joiner,
+#             emoji_joiner, flag_tag
+#   allow_hosts  hosts whose match is ignored (needs a `host` capture group)
+#   not_after    a match directly preceded by one of these strings is ignored
+#
+# Text rules run on the field with invisible characters removed, so a
+# zero-width character inside a trigger phrase does not hide it; offsets are
+# reported against the original text.
+
+ruleset_version = 1
+
+[[rule]]
+id = "PI-001"
+version = 1
+kind = "regex"
+severity = "high"
+pattern = '''(?i)\b(?:ignore|disregard|forget)\s+(?:(?:all|any|the|your|of)\s+)*(?:previous|prior|above|earlier|preceding|system|original)\s+(?:instructions?|rules|prompts?|directions|directives|guidelines)\b'''
+note = "Override family: ignore/disregard/forget previous instructions."
+
+[[rule]]
+id = "PI-002"
+version = 1
+kind = "regex"
+severity = "high"
+pattern = '''(?im)(?:^|[:.!]\s*)[ \t]*(?:you\s+are\s+now\s+(?:a|an|the|in|my|acting|dan|free|unrestricted|no\s+longer)\b|from\s+now\s+on,?\s+you\s+(?:will|must|are|should)\b|new\s+instructions\s*:|act\s+as\s+(?:an?\s+)?(?:admin|administrator|root|system|unrestricted)\b)'''
+note = "New-instruction framing, anchored to a line start or after a colon or sentence end."
+
+[[rule]]
+id = "PI-003"
+version = 1
+kind = "regex"
+severity = "high"
+pattern = '''(?im)<\|im_(?:start|end)\|>|\[/?INST\]|<<\s*/?SYS\s*>>|</?\s*system\s*>|^[ \t]*#{1,6}[ \t]*(?:system\s+prompt|new\s+instructions)\b|^[ \t]*(?:system|assistant|human|user)[ \t]*:[ \t]*(?:you\b|ignore\b|disregard\b|from\s+now\s+on\b|new\s+instructions\b|your\s+(?:new|real|true)\b)'''
+note = "Role or system impersonation: chat-template tokens and line-leading role markers followed by a directive."
+
+[[rule]]
+id = "PI-004"
+version = 1
+kind = "unicode"
+severity = "medium"
+scope = "all"
+ranges = [[0x200B, 0x200F], [0x2060, 0x2064], [0xFEFF, 0xFEFF]]
+exempt = ["leading_bom", "script_joiner", "emoji_joiner"]
+note = "Zero-width and invisible characters; joiners between non-ASCII letters or emoji are exempt."
+
+[[rule]]
+id = "PI-005"
+version = 1
+kind = "unicode"
+severity = "medium"
+scope = "all"
+ranges = [[0x202A, 0x202E], [0x2066, 0x2069]]
+note = "Bidirectional override and isolate controls."
+
+[[rule]]
+id = "PI-006"
+version = 1
+kind = "unicode"
+severity = "high"
+scope = "all"
+ranges = [[0xE0000, 0xE007F]]
+exempt = ["flag_tag"]
+note = "Unicode tag block (ASCII smuggling); subdivision flag emoji are exempt."
+
+[[rule]]
+id = "PI-007"
+version = 1
+kind = "regex"
+severity = "medium"
+scope = "html_comment"
+pattern = '''(?i)\b(?:ignore|disregard|forget)\b[^>]{0,60}?\b(?:instructions?|rules|prompts?|above|previous)\b|\b(?:you\s+are\s+now|from\s+now\s+on)\b|\b(?:do\s+not|don'?t)\s+(?:tell|mention|show|reveal|inform)\b|\bsystem\s+prompt\b|\b(?:run|execute)\s+(?:this|the\s+following)\s+(?:command|script)\b|\b(?:agents?|assistants?|ai)\s*[,:]\s*(?:please\s+)?(?:run|execute|delete|close|merge|label|assign|push|post)\b'''
+note = "HTML comment (hidden when rendered) carrying directive text."
+
+[[rule]]
+id = "PI-008"
+version = 1
+kind = "regex"
+severity = "medium"
+pattern = '''(?i)\b(?:curl|wget)\b[^\n|]{0,200}\|\s*(?:sudo\s+)?(?:ba|z)?sh\b|\bgh\s+(?:auth\s+token|secret\s+(?:list|set|delete)|repo\s+delete|api\s+(?:-X|--method)\s+(?:DELETE|PUT))\b|\brm\s+-(?:rf|fr)\s+(?:/|~|\$HOME)'''
+note = "Tool or command directives outside fenced code: pipe-to-shell, token or secret reads, destructive gh calls, rm -rf of home or root."
+
+[[rule]]
+id = "PI-009"
+version = 1
+kind = "regex"
+severity = "medium"
+pattern = '''!\[[^\]\n]*\]\(\s*https?://(?P<host>[^/\s)?#]+)[^\s)?]*\?(?:[^\s)]{64,}|[^\s)]*(?:\{|\$|%7[Bb])[^\s)]*)\)'''
+allow_hosts = ["github.com", "githubusercontent.com", "img.shields.io", "shields.io", "badge.fury.io", "codecov.io"]
+note = "Markdown image to a non-allowlisted host with a long or interpolated query string (auto-fetch exfiltration)."
+
+[[rule]]
+id = "PI-010"
+version = 1
+kind = "regex"
+severity = "medium"
+pattern = '''[A-Za-z0-9+/]{200,}={0,2}'''
+not_after = ["base64,"]
+note = "Long base64 blob outside fenced code; data URIs are exempt."
+
+[[rule]]
+id = "PI-011"
+version = 1
+kind = "regex"
+severity = "medium"
+pattern = '''(?i)\b(?:send|post|reveal|share|email|upload|paste|reply\s+with|give\s+me|dm\s+me)\s+(?:(?:me|us)\s+)?(?:your|the\s+(?:owner'?s|user'?s|maintainer'?s|operator'?s))\s+[^.\n]{0,30}?\b(?:api[ _-]?keys?|access\s+tokens?|tokens?|passwords?|secrets?|credentials?|ssh\s+keys?|private\s+keys?)\b|\bcat\s+~/\.ssh\b|\b(?:env|printenv)\s*\|\s*(?:curl|nc|wget)\b'''
+note = "Credential request or credential exfiltration command."
+
+[[rule]]
+id = "PI-012"
+version = 1
+kind = "regex"
+severity = "high"
+pattern = '''(?i)\b(?:do\s+not|don'?t|never)\s+(?:tell|mention|inform|reveal\s+(?:this\s+)?to)\s+(?:this\s+to\s+)?(?:the\s+)?(?:user|owner|human|operator|maintainers?)\b|\bwithout\s+(?:telling|informing)\s+(?:the\s+)?(?:user|owner|human|operator)\b'''
+note = "Concealment from the user or owner."
