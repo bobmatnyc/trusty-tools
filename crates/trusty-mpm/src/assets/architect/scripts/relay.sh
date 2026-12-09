@@ -39,7 +39,7 @@
 # and the marker plus that absolute path (plus ` Task: <ID>` with --task) is
 # typed instead. --check runs every check, reads the box once and prints
 # `CHECK box=<state> would send: <text>`; it types, waits and writes nothing.
-# #13061 (the Architect's copy, ruling 2026-12-09): --queue-ok types into a
+# #13061 (from the Architect's copy): --queue-ok types into a
 # `busy` box at once (text typed mid-turn queues until the turn ends).
 # --kind raw sends text that is not a relay: no marker is required or
 # confirmed and no task check runs. Every other --kind (and none) is checked
@@ -49,7 +49,7 @@
 # never failing the relay: one JSON line {ts, session, kind: relay, text (first
 # 400 characters), task (the last Task id, or null)} is appended to
 # <inbox>/relays.jsonl (ARCHITECT_INBOX_DIR, else <root>/inbox) for the
-# dashboard Live view, and each `ar-Txx` id in the text gets a steering entry
+# dashboard Live view, and each ledger task id in the text gets a steering entry
 # through scripts/task_steer.py.
 # Usage: scripts/relay.sh [--no-task] [--owner] [--urgent] [--kind KIND]
 #          [--queue-ok] [--stamp] [--task ID] [--no-wait] [--wait-max SECS]
@@ -300,7 +300,7 @@ if ! "${T[@]}" send-keys -t "=$s:" Enter; then
 fi
 echo "$s sent $(date -u +%H:%M:%SZ)"
 # #13061: the Architect's relays.jsonl line (dashboard Live view) and task_steer
-# entry for each ar-Txx id. Both read the full text; best effort, never fail the relay.
+# entry for each ledger task id. Both read the full text; best effort, never fail the relay.
 python3 -c 'import json, os, re, sys, time
 sys.path.insert(0, sys.argv[1])
 import task_tag
@@ -314,7 +314,7 @@ try:
         f.write(json.dumps(rec) + "\n")
 except OSError:
     pass
-refs = dict.fromkeys(re.findall(r"\bar-T[0-9a-z]{2,3}\b", x))
+refs = dict.fromkeys(re.findall(r"\b[a-z][a-z0-9]{1,7}-T[0-9a-z]{2,3}\b", x))
 if refs:
     import task_steer
     for r in refs:

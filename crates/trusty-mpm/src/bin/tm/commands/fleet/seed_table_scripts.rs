@@ -129,7 +129,7 @@ pub(super) const SCRIPTS: &[Embedded] = &[
     script!("relay_provenance.py", false),
     // #10960: the supersession check relay_provenance.py imports at load.
     script!("relay_supersession.py", false),
-    // #13061: relay.sh runs this sibling to log an ar-Txx task's steering entry.
+    // #13061: relay.sh runs this sibling to log a ledger task's steering entry.
     script!("task_steer.py", false),
     // posted.sh runs this sibling by path.
     script!("relay-marker.py", false),

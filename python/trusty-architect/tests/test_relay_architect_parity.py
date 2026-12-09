@@ -1,6 +1,6 @@
 """Tests for the relay.sh behaviour the Architect's own copy has and the shipped
 copy lacked (#13061, the Architect's 2026-12-09 ruling): --queue-ok, --kind,
---urgent, the inbox/relays.jsonl line and the task_steer entry for an ar-Txx id.
+--urgent, the inbox/relays.jsonl line and the task_steer entry for a ledger task id.
 
 Same stubs as test_relay_send: a stub tmux, sleep and date first on PATH. The
 inbox is the stub's own dir (test_relay.Stub.run); the dashboard store is
@@ -62,11 +62,11 @@ def test_a_sent_relay_appends_one_line_to_relays_jsonl(tmp_path):
 
 def test_a_relay_naming_an_ar_task_logs_a_steering_entry(tmp_path):
     root = os.environ["DASHBOARD_ROOT"]   # conftest: a tmp store, never the live one
-    doc = {"kind": "task", "status": "open", "il": "ar-T9c", "title": "t", "progress": {"pct": 0}}
+    doc = {"kind": "task", "status": "open", "il": "zz-T9c", "title": "t", "progress": {"pct": 0}}
     r = subprocess.run([sys.executable, DB, "--root", root, "set", "items", "T01", "--json", json.dumps(doc)],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-    text = f"{TEXT} ar-T9c"
+    text = f"{TEXT} zz-T9c"
     stub = SendStub(tmp_path, [box(), box(text)])
     out = stub.send("tm-api", text)
     assert out.returncode == 0, out

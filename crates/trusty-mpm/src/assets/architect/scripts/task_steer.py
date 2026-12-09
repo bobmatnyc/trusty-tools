@@ -2,7 +2,7 @@
 """task_steer.py: append a steering entry to a task's dashboard item (stdlib only).
 
 Why: a task card's Steering log shows every change of direction without anyone typing it; scripts/relay.sh logs each
-relay that names an `ar-Txx` task there (#13061, ported from the Architect prototype).
+relay that names a ledger task id (`<code>-T` and two or three characters) there (#13061, ported from the Architect prototype).
 What: `append(ref, text, by)` adds {text, at, by, relayed_at, auto: true} to `steer_requests` of the open dashboard
 task item whose id, `il` or `task` is `ref`, skipping a repeat of the newest entry, through scripts/dashboard-db.py
 (`DASHBOARD_ROOT` picks the store). Best effort: an error goes to stderr and never reaches the caller.
