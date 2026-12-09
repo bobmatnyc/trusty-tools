@@ -141,10 +141,19 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .rq-values dd { margin: 0 0 var(--trusty-space-1); white-space: pre-wrap; }
 .wait-badge { display: inline-block; margin-left: var(--trusty-space-1); padding: 0 6px; border-radius: var(--trusty-radius-sm); background: var(--trusty-accent-soft); color: var(--trusty-text-primary); font-family: var(--trusty-font); font-size: 11px; font-weight: 600; }
 .ev.assistant.streaming .bubble:not(:has(> .stream))::after, .ev.assistant.streaming .bubble > .stream::after { content: "\258D"; animation: blink 1s steps(1) infinite; color: var(--trusty-text-muted); }
+/* issue 12453: Send turns into a spinner while a turn is sent or answered (refreshHeader). */
+#send[aria-busy="true"] svg { display: none; }
+#send[aria-busy="true"]::after { content: ""; display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: send-pending .85s linear infinite; }
+@keyframes send-pending { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #send[aria-busy="true"]::after { animation: none; } }
 @keyframes blink { 50% { opacity: 0; } }
 /* issue 12453: copy, branch and clip as icons under each message, then the time. */
 .actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; color: var(--trusty-text-muted); }
 .actions:empty { display: none; }
+/* issue 12453: a reply's row shows on hover or keyboard focus (the reply is focusable, addEvent). */
+.ev.assistant .actions { opacity: 0; pointer-events: none; }
+.ev.assistant:focus-within .actions { opacity: 1; pointer-events: auto; }
+@media (hover: hover) { .ev.assistant:hover .actions { opacity: 1; pointer-events: auto; } }
 .act-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: var(--trusty-text-muted); cursor: pointer; }
 .act-btn svg { width: 22px; height: 22px; }
 .act-btn:hover { color: var(--trusty-text-primary); }
@@ -250,6 +259,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .ev .work summary::-webkit-details-marker { display: none; }
 .ev .work summary::after { content: ""; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s ease; }
 .ev .work[open] summary::after { transform: rotate(45deg); }
+/* issue 12453: the fold's counts ("2 tool calls · 1 delegation") sit after its line, before the chevron. */
+.ev .work summary[data-activity]::before { content: "· " attr(data-activity); order: 1; }
+.ev .work summary[data-activity]::after { order: 2; }
 .ev .work ol { margin: var(--trusty-space-2) 0 0; padding-left: var(--trusty-space-4); font-size: 14px; }
 .ev .work li { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 2px; }
 .ev .files { display: flex; flex-direction: column; gap: var(--trusty-space-1); margin-bottom: var(--trusty-space-1); }
@@ -480,6 +492,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const ev = el("div", "ev " + kind), bubble = el("div", "bubble");
     const reply = /\bassistant\b/.test(kind);
     if (reply) {
+      ev.tabIndex = 0; // #12453: focus shows the hidden action row to keyboard users
       ev.acts = {}; ev.actions = el("div", "actions"); ev.extra = el("div", "extra");
       ev.actTime = el("span", "act-time"); ev.actTime.textContent = clock(at); paintActs(ev);
       ev.append(bubble, ev.extra, ev.actions);
@@ -778,7 +791,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     // #12453: the answer is an owner turn; the assistant reads it only when the page streams it.
     const v = view(rq.aid);
     v.inflight += 1; refreshHeader(); renderSelector(); setActivity(rq.aid, "waiting");
-    addOwnerTurn(rq.aid, v.thread, "you", answerText(rq.req, values), []);
+    addOwnerTurn(rq.aid, v.thread, "you", answerText(rq.req, values), [], Date.now() / 1000);
     answerTurns.set(d.turn_id, rq); // #12453: a lost stream on this turn is settled with the server
     streamTurn(rq.aid, d.turn_id, rq.tid, Date.now());
   }
@@ -889,18 +902,39 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // tool step, and each tool step (content hidden: the stream carries none).
   const took = (ms) => { const n = Math.max(1, Math.round(ms / 1000)); return n < 60 ? n + "s" : Math.floor(n / 60) + "m " + String(n % 60).padStart(2, "0") + "s"; };
   function foldTurn({ ev, bubble }) {
-    const fold = document.createElement("details"); fold.className = "work";
+    // #12453: the fold stays hidden until a tool step or a delegation runs; a turn with neither has none.
+    const fold = document.createElement("details"); fold.className = "work"; fold.hidden = true;
     const summary = document.createElement("summary"); summary.textContent = "Working\u2026";
     const steps = document.createElement("ol");
     fold.append(summary, steps);
     const files = document.createElement("div"); files.className = "files";
     ev.replaceChildren(fold, files, bubble, ev.extra, ev.actions);
-    return { ev, bubble, fold, summary, steps, files, tools: 0 };
+    return { ev, bubble, fold, summary, steps, files, tools: 0, delegations: 0 };
   }
   function addStep(t, text) { const li = document.createElement("li"); li.textContent = text; t.steps.append(li); return li; }
+  // #12453: "N tool calls · N delegations" on the fold's line, which shows once either count is above zero.
+  function activityCounts(t) {
+    const counts = [t.tools && (t.tools + (t.tools === 1 ? " tool call" : " tool calls")),
+      t.delegations && (t.delegations + (t.delegations === 1 ? " delegation" : " delegations"))].filter(Boolean);
+    if (!counts.length) return;
+    t.fold.hidden = false;
+    t.summary.dataset.activity = counts.join(" \u00b7 ");
+    t.summary.setAttribute("aria-label", t.summary.textContent + " \u00b7 " + t.summary.dataset.activity);
+  }
+  // #12453: a step's own name when the stream or the saved turn gives one; a delegation or handoff
+  // names its target ("Delegated to qa · check the build"). A nameless tool step stays "Tool step N".
+  function stepLabel(st, index) {
+    const name = typeof st.name === "string" ? st.name : typeof st.tool === "string" ? st.tool : "";
+    if (st.kind === "delegation" || st.kind === "handoff") {
+      const target = st.agent || st.target || st.assignee;
+      return "Delegated" + (target ? " to " + target : "") + (name || st.text ? " · " + (name || st.text) : "");
+    }
+    return name || "Tool step " + index;
+  }
   function settleFold(t, ms) {
+    if (!t.tools && !t.delegations) { t.fold.remove(); return; }
     t.summary.textContent = typeof ms === "number" ? "Worked for " + took(ms) : "Worked";
-    if (!t.steps.children.length) addStep(t, "No tool steps reported");
+    activityCounts(t);
   }
   function addFile(t, f) {
     if (!f || typeof f.url !== "string" || !f.url.startsWith("/api/")) return; // same-origin links only
@@ -913,8 +947,13 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   const isImage = (name) => /\.(png|jpe?g|gif|webp)$/i.test(String(name));
   // #12615: the owner's message is a right-aligned bubble with its attachments above it.
-  function addOwnerTurn(aid, thread, who, text, atts) {
+  // #12453: submittedAt (epoch seconds) becomes the bubble's "Submitted <time>" tooltip.
+  function addOwnerTurn(aid, thread, who, text, atts, submittedAt) {
     const own = addEvent(thread, "owner", who, text);
+    if (Number.isFinite(submittedAt)) {
+      own.bubble.title = "Submitted " + new Date(submittedAt * 1000).toLocaleString();
+      own.bubble.setAttribute("aria-description", own.bubble.title);
+    }
     if (atts && atts.length) {
       const row = document.createElement("div"); row.className = "thumbs";
       row.append(...atts.map((a) => {
@@ -986,6 +1025,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   function refreshHeader() {
     const v = current && views.get(current);
     const busy = !v || v.inflight > 0 || !!v.opening || !!v.unconfirmed; // #12453: no send before the server confirms the thread
+    // #12453: while a turn runs, Send is a spinner that says whether the message is still going out.
+    const sending = !!v && v.inflight > 0, label = sending ? (v.submitting ? "Sending message" : "Receiving reply") : "Send";
+    $("send").setAttribute("aria-busy", String(sending)); $("send").setAttribute("aria-label", label); $("send").title = label;
     $("send").disabled = busy; $("attach-btn").disabled = busy; $("docs-btn").disabled = busy;
     $("stop-btn").hidden = !v || !v.running.size; // #12984: only while a known turn of this assistant runs
     const answering = !!v && (v.inflight > 0 || (v.info && v.info.answering > 0));
@@ -1209,14 +1251,19 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   // #12615: a saved turn's work steps and produced files into its fold.
   function addWork(a, turn) {
-    let n = 0;
-    (Array.isArray(turn.work) ? turn.work : []).forEach((st) => { if (st.kind === "tool") { n += 1; addStep(a, "Tool step " + n + " · done" + (typeof st.ms === "number" ? " · " + took(st.ms) : "")); } else addStep(a, String(st.text || "")); });
+    (Array.isArray(turn.work) ? turn.work : []).forEach((st) => {
+      if (st.kind === "tool") {
+        a.tools += 1;
+        addStep(a, stepLabel(st, a.tools) + " · " + (st.state || "done") + (typeof st.ms === "number" ? " · " + took(st.ms) : ""));
+      } else if (st.kind === "delegation" || st.kind === "handoff") { a.delegations += 1; addStep(a, stepLabel(st, 0)); } // #12453
+      else if (st.text) addStep(a, String(st.text));
+    });
     (Array.isArray(turn.files) ? turn.files : []).forEach((f) => addFile(a, f));
   }
   const savedText = (turn) => (typeof turn.result === "string" ? turn.result : (turn.reply || ""));
   function renderTurn(aid, tid, turn) {
     const v = view(aid);
-    addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || []); // #12453: no row under it
+    addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || [], turn.at); // #12453: no row under it
     if (turn.state === "unanswered") return; // #12616: a branch cut at the owner's message has no reply yet
     if (turn.state === "open") { resumeTurn(aid, tid, turn); return; } // #12985: still running, never a blank reply
     // #12615: the saved work and files; a turn saved before them shows its whole reply as the result.
@@ -1827,10 +1874,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   async function send(aid, text, atts) {
     const v = view(aid);
     v.openRequest = (v.openRequest || 0) + 1; // #12453: an open still loading does not replace this thread
+    v.submitting = true; // #12453: Send reads "Sending message" until the server takes the turn
     v.inflight += 1; refreshHeader(); renderSelector();
     setActivity(aid, "waiting");
     const started = Date.now();
-    addOwnerTurn(aid, v.thread, "you", text, atts); // #12615; #12453: no row under it
+    addOwnerTurn(aid, v.thread, "you", text, atts, started / 1000); // #12615; #12453: no row under it
     if (atts.length && live) say("attachments stay on this machine; the assistant gets the question only", aid);
     let turnId, turnThread = v.threadId;
     try {
@@ -1839,10 +1887,18 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       const d = await api(aid, "/api/chat/turn", body);
       turnId = d.turn_id; setThread(aid, d.thread); turnThread = d.thread && d.thread.id;
       if (aid === current && turnThread) remember("selected", { aid, tid: turnThread }); // #12453
+      v.submitting = false; refreshHeader();
     } catch (e) {
       say("send failed: " + e.message, aid); setActivity(aid, "failed", "failed · send: " + e.message);
       failNote(v.thread, "send failed: " + e.message); // #12453: in the transcript, not only in More
-      v.inflight -= 1; refreshHeader(); renderSelector(); return;
+      // #12453: the text and attachments go back into the message box, unless the owner moved on or typed again.
+      if (aid === current && v.threadId === turnThread && !$("text").value) {
+        $("text").value = text; fitText();
+        const pendingIDs = new Set(v.pending.map((a) => a.id));
+        v.pending.unshift(...atts.filter((a) => !pendingIDs.has(a.id)));
+        renderPending();
+      }
+      v.submitting = false; v.inflight -= 1; refreshHeader(); renderSelector(); return;
     }
     streamTurn(aid, turnId, turnThread, started);
   }
@@ -1858,7 +1914,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const turnView = foldTurn(addEvent(owner().thread, "assistant streaming", v.info ? v.info.name : aid, "")); // #12615: fold + files + result
     const { ev, bubble } = turnView;
     if (owner().threadId === turnThread) owner().bubbles.set(turnId, bubble); // #12453: for a request it may raise
-    let marker = null, toolStart = 0;
+    let marker = null, toolStart = 0, toolLabel = "";
     let failed = false, opened = false, noted = false;
     const es = new EventSource(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
     const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
@@ -1889,18 +1945,29 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     // #12617: the model's name for the thread arrives as its own event; the name line is never in a chunk.
     es.addEventListener("thread", (e) => { try { updateThread(turnOwner.get(turnId), JSON.parse(e.data)); } catch (err) { /* ignore */ } });
     es.addEventListener("tool", (e) => {
-      const st = JSON.parse(e.data).state;
+      const step = JSON.parse(e.data), st = step.state;
       // #12615: the text so far was work, not the result; it moves into the fold with the step.
       if (st === "running") {
         const said = segment.map((n) => n.textContent).join("");
         if (said.trim()) addStep(turnView, said);
         segment.length = 0; bubble.replaceChildren(); prose = null;
-        turnView.tools += 1; toolStart = Date.now();
-        marker = addStep(turnView, "Tool step " + turnView.tools + " \u00b7 running (content hidden)");
+        turnView.tools += 1; toolStart = Date.now(); activityCounts(turnView); // #12453: the fold shows from the first step
+        toolLabel = stepLabel(step, turnView.tools); // #12453: the tool's name when the event carries one
+        marker = addStep(turnView, toolLabel + " \u00b7 running (content hidden)");
         act("working", "working · tool step (content hidden)");
-      } else if (marker) { marker.textContent = "Tool step " + turnView.tools + " \u00b7 done \u00b7 " + took(Date.now() - toolStart); marker = null; }
+      } else if (marker) { marker.textContent = toolLabel + " \u00b7 done \u00b7 " + took(Date.now() - toolStart); marker = null; }
       scrollEnd(owner().thread);
     });
+    // #12453: a delegation or handoff is one step in the fold and one in its count.
+    const delegated = (e) => {
+      let d = null;
+      try { d = JSON.parse(e.data); } catch (err) { return; }
+      turnView.delegations += 1; activityCounts(turnView);
+      addStep(turnView, stepLabel({ ...d, kind: "delegation" }, 0));
+      scrollEnd(owner().thread);
+    };
+    es.addEventListener("delegation", delegated);
+    es.addEventListener("handoff", delegated);
     const finish = (msg) => {
       if (settled) return; // #12984: one settle per turn, whichever paths reach it
       es.close(); ev.classList.remove("streaming"); answerTurns.delete(turnId); // #12453
