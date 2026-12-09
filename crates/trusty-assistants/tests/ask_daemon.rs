@@ -606,8 +606,9 @@ fn agenda_survives_idle_exit() {
 }
 
 /// Why: criterion 1 — a daemon SIGKILLed mid-ask loses nothing and appends
-/// no turn. `config.toml` is a FIFO, so the ask blocks inside the engine
-/// (after the request, before any state is read or written) until killed.
+/// no turn. The daemon starts first (its MCP set reads `config.toml` before
+/// `ready`); `config.toml` then becomes a FIFO, so the ask blocks inside the
+/// engine (after the request, before any state is read or written) until killed.
 #[test]
 fn sigkill_mid_ask_keeps_state() {
     use std::os::unix::fs::OpenOptionsExt;
@@ -634,6 +635,9 @@ fn sigkill_mid_ask_keeps_state() {
         .map(|f| std::fs::read(home.join(f)).unwrap())
         .collect();
 
+    // #12453: a daemon started on demand blocks on a FIFO `config.toml` before
+    // it is ready, so start it first and make the FIFO afterwards.
+    let mut daemon = env.held_daemon("e2e");
     let fifo = home.join("config.toml");
     let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
     // SAFETY: a valid NUL-terminated path and a plain mode.
@@ -658,10 +662,10 @@ fn sigkill_mid_ask_keeps_state() {
             Err(e) => panic!("the daemon never reached the ask: {e}; log:\n{}", env.log()),
         }
     };
-    let (served, _) = served_and_exited(&env.log());
-    let pid = *served.last().expect("a serving daemon");
-    // SAFETY: plain integers; `pid` is the daemon this test's ask started.
+    let pid = daemon.id();
+    // SAFETY: plain integers; `pid` is the daemon this test started.
     assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) }, 0);
+    daemon.wait().expect("reap the killed daemon");
     let out = client.wait_with_output().expect("client exit");
     assert!(!out.status.success(), "the killed ask has no answer");
     drop(writer);
