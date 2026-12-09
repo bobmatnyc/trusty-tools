@@ -8,11 +8,13 @@ session_status and fleet_status (POLLER, the Architect's own poller session, is 
 tmux_sessions, the factory task helpers, and the session worktree list (pane_cwds, parse_worktrees,
 collect_worktrees: read-only `git worktree list --porcelain`, one row per worktree of a session's repository; session_sid_dirs, session_agent_ids and
 agent_worktrees: the rows that are agent-<id> worktrees of the session's own subagents, read from events.jsonl ids and the subagents dirs;
-earlier_agent_worktrees: those still on disk of sessions no shown row owns, per repository, with owner and last event time).
+earlier_agent_worktrees: those still on disk of sessions no shown row owns, per repository, with owner and last event time;
+worktree_sizes and attach_sizes: each row's `bytes` from the tm daemon's cached disk survey, for the Worktrees view's bars).
 dashboard_harness.py re-exports every name.
 Test: tests/test_dashboard_harness.py, tests/test_dashboard_routes.py, tests/test_dashboard_worktrees.py
 """
 import glob
+import json
 import math
 import os
 import re
@@ -502,3 +504,95 @@ def earlier_agent_worktrees(projects_dir, ev_rows, sessions):
         g["worktrees"] = g["worktrees"][:left]
         left -= len(g["worktrees"])
     return [g for g in out if g["worktrees"]]
+
+
+# ---- worktree sizes for the Worktrees view's bars ----
+# The bytes come from the tm daemon's cached `disk_survey` (its shared DirSizeIndex), over tm's socket. The dashboard
+# never walks a directory or runs `du`. One read measured 4.9 ms (median of 5), so the {path: bytes} map is refreshed
+# lazily, on a request, once it is older than SIZE_TTL_S; no thread.
+SIZE_TTL_S = 300.0
+SIZE_TIMEOUT_S = 2.0
+SIZE_MAX_FRAME = 16 << 20   # the whole-fleet survey is ~1.3 MB on a 1,600-worktree host
+_sizes = {"at": None, "map": {}}
+
+
+def _survey_reply(path=None, timeout=SIZE_TIMEOUT_S, clock=time.monotonic):
+    """The raw reply to one `disk_survey` tools/call over tm's socket (mpm.mcp.dispatch). Raises OSError or ValueError.
+    `timeout` is ONE deadline over connect, send and every recv; budget_seconds 1 asks for the daemon's cached pass."""
+    import fleet_poll_deps   # lazy: tm's socket path, derived as tm does
+    import socket
+    end = clock() + timeout
+
+    def left():   # the socket timeout for the next step: what is left of the one deadline
+        if clock() >= end:
+            raise TimeoutError("disk_survey read passed its deadline")
+        return end - clock()
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "disk_survey", "arguments": {"budget_seconds": 1}}}
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(left())
+        s.connect(path or fleet_poll_deps.socket_path())
+        s.settimeout(left())
+        s.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": "mpm.mcp.dispatch", "params": call}) + "\n").encode())
+        s.shutdown(socket.SHUT_WR)
+        buf = bytearray()
+        while not buf.endswith(b"\n"):
+            s.settimeout(left())
+            chunk = s.recv(1 << 20)
+            if not chunk:
+                break
+            buf += chunk
+            if len(buf) > SIZE_MAX_FRAME:
+                raise ValueError("reply over the frame cap")
+    return bytes(buf)
+
+
+def survey_sizes(raw):
+    """{worktree path: bytes} from one mpm.mcp.dispatch reply; a row with no measured byte count is left out.
+    An RPC error, a tool error or any other shape raises (KeyError, TypeError, ValueError, ...), never an empty map.
+    A reply other than `partial: false` with `freshness` live or cached raises too: a cut-short map is never shown as complete.
+    Test: tests/test_dashboard_worktrees.py::TestSizes"""
+    res = json.loads(raw)["result"]["result"]   # the socket's JSON-RPC result is the whole MCP response
+    if res.get("isError"):
+        raise ValueError("disk_survey answered with a tool error")
+    survey = json.loads(res["content"][0]["text"])
+    if survey.get("freshness") not in ("live", "cached") or survey.get("partial") is not False:
+        raise ValueError("disk_survey answered with no complete pass")
+    out = {}
+    for p in survey["root"]["projects"] or []:
+        for w in p.get("worktrees") or []:
+            b, path = w.get("bytes"), w.get("path")
+            if isinstance(b, int) and not isinstance(b, bool) and b >= 0 and isinstance(path, str) and path:
+                out[path] = b
+    return out
+
+
+def worktree_sizes(fetch=None, clock=time.monotonic, ttl=SIZE_TTL_S):
+    """The cached {path: bytes} map, re-read when older than `ttl`. Any failure gives {} (rows without bars) and one stderr line.
+    A failed read waits out the same `ttl` before the next try, so a down daemon costs one socket dial per 5 minutes.
+    Test: tests/test_dashboard_worktrees.py::TestSizes"""
+    now = clock()
+    if _sizes["at"] is not None and now - _sizes["at"] < ttl:
+        return _sizes["map"]
+    _sizes["at"] = now
+    try:
+        _sizes["map"] = (fetch or (lambda: survey_sizes(_survey_reply())))()
+    except Exception as e:  # noqa: BLE001 - a size failure must never break the view
+        _wt_log("the size bars", f"disk survey unavailable ({type(e).__name__}); rows show no size")
+        _sizes["map"] = {}
+    return _sizes["map"]
+
+
+def attach_sizes(snap, sizes):
+    """`snap` with `bytes` set on every worktree row whose exact path `sizes` holds; other rows get no `bytes` (never a guess).
+    Rows are copied, never mutated, so cached lists are not changed. Test: tests/test_dashboard_worktrees.py::TestSizes"""
+    if not sizes:
+        return snap
+
+    def sized(rows):
+        return [dict(r, bytes=sizes[r["path"]]) if isinstance(r, dict) and isinstance(r.get("path"), str) and r["path"] in sizes else r
+                for r in rows or []]
+    for s in snap.get("sessions") or []:
+        s["worktrees"], s["agent_worktrees"] = sized(s.get("worktrees")), sized(s.get("agent_worktrees"))
+    for g in (snap.get("earlier_agent_worktrees") or []) + (snap.get("former_sessions") or []):
+        g["worktrees"] = sized(g.get("worktrees"))
+    return snap

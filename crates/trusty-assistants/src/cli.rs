@@ -7,7 +7,7 @@
 //! dispatched ahead of the old startup path.
 //! What: [`run`] routes argv to `--version`, `--help`, `config …`,
 //! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650),
-//! `approve` (#12453), `list` (#11742), `tui` (#12453 I6), `okg ingest`
+//! `approve` (#12453), `list` (#11742), `stop` or `agenda` (#12453), `tui` (#12453 I6), `okg ingest`
 //! (#12453) or `plan` (#12835); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
 //! here opens a network listener; `tui` is an HTTP client of the chat server
 //! only.
@@ -57,6 +57,12 @@ const USAGE: &str = concat!(
     " ask-daemon <instance> Run an instance's ask daemon (started by `ask`)\n  ",
     env!("TA_BIN_NAME"),
     " handoff <instance> --to tm|tc [--key <key>] [--] <task…>\n                        Hand a task to trusty-mpm or trusty-code; prints the handle\n  ",
+    env!("TA_BIN_NAME"),
+    " handoff <instance> --resolve <key> [--note <text…>]\n                        Mark a handoff dealt with; it is no longer listed as open\n  ",
+    env!("TA_BIN_NAME"),
+    " stop <instance> [--confirm <nonce>]\n                        Stop an instance for good (two steps; no resume verb)\n  ",
+    env!("TA_BIN_NAME"),
+    " agenda <instance> list|add|done …\n                        Keep an instance's goals and commitments\n  ",
     env!("TA_BIN_NAME"),
     " approve <instance> <key> [--yes]\n                        Show a handoff an assistant proposed (tc, tm or architect); --yes dispatches it\n  ",
     env!("TA_BIN_NAME"),
@@ -144,6 +150,10 @@ enum Command {
     Approve,
     /// #11742: `list`, the instance homes.
     List,
+    /// #12453: `stop <instance> [--confirm <nonce>]`.
+    Stop,
+    /// #12453: `agenda <instance> list|add|done …`.
+    Agenda,
     /// #12453 I6: `tui [--url <server>]`, the terminal chat.
     Tui,
     /// #12453: `okg ingest <instance> …`, a model-free doc-store ingest.
@@ -177,6 +187,8 @@ fn classify(args: &[String]) -> Command {
         Some("handoff") => Command::Handoff,
         Some("approve") => Command::Approve,
         Some("list") => Command::List,
+        Some("stop") => Command::Stop,
+        Some("agenda") => Command::Agenda,
         Some("tui") => Command::Tui,
         Some("okg") => Command::Okg,
         Some("plan") => Command::Plan,
@@ -226,6 +238,8 @@ pub async fn run() -> Result<()> {
         Command::Handoff => crate::handoff::shown_result(run_handoff(&args[2..]).await),
         Command::Approve => crate::handoff::shown_result(run_approve(&args[2..]).await),
         Command::List => run_list(),
+        Command::Stop => crate::cli_lifecycle::run_stop(&args[2..]).await,
+        Command::Agenda => crate::cli_lifecycle::run_agenda(&args[2..]),
         Command::Tui => Ok(crate::tui::run(&args[2..]).await?),
         Command::Okg => crate::okg_ingest_cli::run(&args[1..]).await,
         Command::Plan => crate::plan::cli::run(&args[2..]).await,
@@ -248,6 +262,8 @@ fn hand_parsed_verb(command: &Command) -> Option<Verb> {
         Command::Approve => Some(Verb::Approve),
         Command::List => Some(Verb::List),
         Command::McpServe => Some(Verb::McpServe),
+        Command::Stop => Some(Verb::Stop),
+        Command::Agenda => Some(Verb::Agenda),
         Command::Tui => Some(Verb::Tui),
         _ => None,
     }
@@ -334,6 +350,12 @@ fn parse_ask_args(rest: &[String]) -> Result<(String, crate::ask::AskKind, Strin
 async fn run_handoff(rest: &[String]) -> Result<()> {
     use crate::handoff::architect::ARCHITECT_MCP_PROGRAM;
     use crate::handoff::{Clients, StdioArchitect, StdioTm, UdsTc, handoff, parse_args};
+    // #12453: `handoff <instance> --resolve <key> …` records, never dispatches.
+    if let [id, flag, tail @ ..] = rest
+        && flag == "--resolve"
+    {
+        return crate::cli_lifecycle::run_resolve(id, tail).await;
+    }
     let args = parse_args(rest)?;
     let home = crate::ask::daemon::resolve_home(None, &args.instance)?;
     let tm = StdioTm::new("tm");
@@ -617,6 +639,11 @@ mod tests {
             Command::Handoff
         );
         assert_eq!(classify(&argv(&["list"])), Command::List);
+        assert_eq!(classify(&argv(&["stop", "izzie"])), Command::Stop);
+        assert_eq!(
+            classify(&argv(&["agenda", "izzie", "list"])),
+            Command::Agenda
+        );
         assert_eq!(
             classify(&argv(&["okg", "ingest", "assistant"])),
             Command::Okg

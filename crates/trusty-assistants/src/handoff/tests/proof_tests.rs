@@ -13,7 +13,7 @@ use super::super::proof::{
     NonceSource, PROOF_LIFETIME_SECS, ProofError, ProofKey, TIER_0, UrandomNonces, VerifyError,
     seal, verify,
 };
-use super::super::{CallError, Clients, HandoffReport, Ledger, Target};
+use super::super::{CallError, Clients, HandoffError, HandoffReport, Ledger, Target};
 use super::{FakeArchitect, FakeTc, FakeTm, NOW, TEST_KEY, TestGate, home};
 use crate::assistants::AssistantHome;
 
@@ -863,4 +863,37 @@ async fn a_retry_after_a_failed_send_checks_presence_again() {
     assert!(!report.replayed);
     assert_eq!(retry.asked().len(), 1, "{:?}", retry.asked());
     assert_eq!(architect.seen().len(), 2);
+}
+
+/// Why: #12453 — `ta approve --yes` on a stopped instance is refused up
+/// front: no presence prompt, no send, no approvals-file write, and an
+/// already-dispatched proposal does not replay Ok either.
+/// Test: itself.
+#[tokio::test]
+async fn a_stopped_instance_refuses_approve_before_any_prompt_or_write() {
+    let (_pending_root, pending) = home();
+    let (_sent_root, sent) = home();
+    for home in [&pending, &sent] {
+        propose(home, Target::Architect, Some("k"), BODY)
+            .await
+            .expect("propose");
+    }
+    let architect = FakeArchitect::default();
+    approve_with(&sent, &architect, &TestGate::granted())
+        .await
+        .expect("first approve");
+    for home in [&pending, &sent] {
+        std::fs::write(crate::lifecycle::marker_path(home), b"{}").expect("stop");
+        let path = Approvals::path_for(home);
+        let before = std::fs::read(&path).expect("read");
+        let gate = TestGate::granted();
+        let err = approve_with(home, &architect, &gate).await.unwrap_err();
+        assert!(
+            matches!(err, ApprovalError::Handoff(HandoffError::Stopped(_))),
+            "{err}"
+        );
+        assert!(gate.asked().is_empty(), "{:?}", gate.asked());
+        assert_eq!(std::fs::read(&path).expect("read"), before);
+    }
+    assert_eq!(architect.seen().len(), 1, "only the first approve sent");
 }

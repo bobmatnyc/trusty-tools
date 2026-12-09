@@ -44,6 +44,8 @@ mod mcp_startup_tests;
 // #12981: the `metro-north` read-only MCP server, exactly two tools.
 mod metro_north_scope_tests;
 mod recall_tests;
+// #12453 R11: the persistent state block.
+mod state_tests;
 // #12881: a relayed task's status comes only from the source.
 mod relayed_status_tests;
 // #12518: the per-request usage log.
@@ -205,6 +207,28 @@ pub(super) fn instance(tmp: &tempfile::TempDir) -> AssistantHome {
     )
     .expect("write instructions");
     home
+}
+
+/// #12453: `prompt` without its `Current date and time:` line, so a test can
+/// pin the rest of the system prompt byte for byte. Panics when the line is
+/// absent, which is itself the assertion that the model received one.
+pub(super) fn without_date_line(prompt: &str) -> String {
+    let start = prompt
+        .find("\nCurrent date and time:")
+        .expect("the system prompt carries the current date and time");
+    let end = prompt[start + 1..]
+        .find('\n')
+        .map_or(prompt.len(), |at| start + 1 + at);
+    format!("{}{}", &prompt[..start], &prompt[end..])
+}
+
+/// #12453: grant `home` the `send_email` tool, as `[grants] send_email =
+/// "approve"`. Call it at most once, and not beside another `[grants]` table.
+pub(super) fn grant_send_email(home: &AssistantHome) {
+    let path = home.config_path();
+    let seeded = std::fs::read_to_string(&path).unwrap_or_default();
+    let grant = "[grants]\nsend_email = \"approve\"\n";
+    std::fs::write(&path, format!("{seeded}\n{grant}")).expect("write config.toml");
 }
 
 /// A temp `servers.toml` declaring no servers.

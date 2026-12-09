@@ -1,0 +1,4 @@
+crate   trusty-installer
+version 0.17.8
+reason  Recorded for PR #12978 (squash 4536fc7e16) under the internal numbering policy: a public-API break never forces a major version. See docs/reference/semver-gate.md.
+accept  function_parameter_count_changed trusty_installer::commands::agent_skill_step::check_tm_deployment now takes 5 parameters instead of 4

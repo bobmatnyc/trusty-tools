@@ -752,6 +752,7 @@ fn gworkspace_settings_default_and_validate() {
     assert_eq!(defaults.task_list, DEFAULT_TASK_LIST);
     let set = GworkspaceConfig {
         account: Some("alpha-mail".into()),
+        accounts: None,
         calendar: Some("assistant-cal@example.com".into()),
         owner_calendar: Some("owner-cal@example.com".into()),
         task_list: Some("AssistantList01".into()),
@@ -774,6 +775,7 @@ fn bad_gworkspace_settings_refuse_with_a_cause() {
     let table =
         |calendar: Option<&str>, owner: Option<&str>, list: Option<&str>| GworkspaceConfig {
             account: Some("alpha-mail".into()),
+            accounts: None,
             calendar: calendar.map(Into::into),
             owner_calendar: owner.map(Into::into),
             task_list: list.map(Into::into),
@@ -816,4 +818,80 @@ fn bad_gworkspace_settings_refuse_with_a_cause() {
         refused.to_string().contains("not a calendar id"),
         "{refused}"
     );
+}
+
+// #12453: `[gworkspace] accounts` — several accounts for one assistant.
+
+/// A probe where only the listed identities are signed in.
+struct SignedIn(&'static [&'static str]);
+
+impl SignInProbe for SignedIn {
+    fn signed_in(&self, check: &SignInCheck<'_>) -> Result<bool, &'static str> {
+        match check {
+            SignInCheck::AccountStore { identity } => Ok(self.0.contains(identity)),
+            SignInCheck::Credential { .. } => Ok(false),
+        }
+    }
+}
+
+/// The set of a home whose `[gworkspace]` table is `table`.
+fn set_of(table: &str, signed_in: &'static [&'static str]) -> Result<AccountSet, BindingError> {
+    let root = tempfile::tempdir().expect("tempdir");
+    let config = format!("id = \"alpha\"\n\n[gworkspace]\n{table}\n");
+    let home = home_with(root.path(), "alpha", Some(&config));
+    let binding = ConfigAccountBinding::with_probe(&home, Arc::new(SignedIn(signed_in)));
+    binding.resolve_set("alpha", "gworkspace")
+}
+
+/// The set is `accounts` plus `account`, primary first and without
+/// duplicates; a legacy single `account` is the primary alone, and `account`
+/// still resolves to the primary.
+#[test]
+fn a_gworkspace_accounts_set_resolves_with_the_primary_first() {
+    let both = "account = \"acct-a\"\naccounts = [\" acct-b \", \"acct-a\", \"acct-c\"]";
+    let set = set_of(both, &["acct-a", "acct-b", "acct-c"]).expect("set");
+    assert_eq!(set.names(), ["acct-a", "acct-b", "acct-c"]);
+    assert_eq!(set.primary(), "acct-a");
+    let legacy = set_of("account = \"acct-a\"", &["acct-a"]).expect("legacy");
+    assert_eq!(legacy, AccountSet::single("acct-a".into()));
+}
+
+/// Fail closed: an empty list, a blank entry, an entry that is not signed in,
+/// `accounts` with no `account`, and a wrong-typed value each refuse the whole
+/// set; the cause names the key and no entry is skipped.
+#[test]
+fn a_bad_gworkspace_accounts_set_refuses_naming_the_key() {
+    let all: &[&str] = &["acct-a", "acct-b"];
+    let cases = [
+        (
+            "account = \"acct-a\"\naccounts = []",
+            all,
+            "`gworkspace.accounts` is empty",
+        ),
+        (
+            "account = \"acct-a\"\naccounts = [\"acct-b\", \" \"]",
+            all,
+            "holds an empty name",
+        ),
+        (
+            "account = \"acct-a\"\naccounts = [\"acct-b\"]",
+            &["acct-a"],
+            "`gworkspace.accounts`: ",
+        ),
+        ("accounts = [\"acct-b\"]", all, "needs `gworkspace.account`"),
+        (
+            "account = \"acct-a\"\naccounts = \"acct-b\"",
+            all,
+            "config.toml is malformed",
+        ),
+        (
+            "account = \"acct-a\"\naccounts = [\"acct-b\"]",
+            &["acct-b"],
+            "sign-in needed",
+        ),
+    ];
+    for (table, signed_in, cause) in cases {
+        let refused = set_of(table, signed_in).expect_err(table);
+        assert!(refused.to_string().contains(cause), "{table}: {refused}");
+    }
 }

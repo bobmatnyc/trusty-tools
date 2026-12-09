@@ -98,6 +98,9 @@ enum LedgerRecord {
         key: String,
         result: DoneResult,
     },
+    /// #12453: the user marked the key's delegation dealt with. The console
+    /// serves dispatch state only, so it parses the line and changes nothing.
+    Resolved { v: u32 },
 }
 
 /// The two fields read back from a line that is not a valid record (#12453).
@@ -110,7 +113,7 @@ struct LooseRecord {
 impl LedgerRecord {
     fn version(&self) -> u32 {
         match self {
-            Self::Intent { v, .. } | Self::Done { v, .. } => *v,
+            Self::Intent { v, .. } | Self::Done { v, .. } | Self::Resolved { v } => *v,
         }
     }
 }
@@ -271,6 +274,7 @@ fn fold(raw: &[u8]) -> HandoffList {
                     list.tasks[i].outcome = result.outcome.into();
                 }
             }
+            Some(LedgerRecord::Resolved { .. }) => {}
         }
     }
     list.tasks.reverse();

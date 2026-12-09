@@ -6,10 +6,11 @@
 //! `config.toml` grants it.
 //! What: [`WriteGrants::read`] parses the `[grants]` table of the home's
 //! `config.toml`, one row per tool: `own_tasks = "free"`. The instance is the
-//! home the file sits in. Only [`GRANTABLE_TOOLS`] and the class [`FREE`] are
-//! accepted now; the later grant table adds rows (action, origin, approve)
-//! to the same table. A file that cannot be read or parsed, a `grants` value
-//! that is not a table, an unknown tool, a non-string value or an unknown
+//! home the file sits in. Only [`GRANTABLE_TOOLS`] are accepted: `own_tasks` and
+//! `own_calendar` with the class [`FREE`], and (#12453) `send_email` with the
+//! class [`APPROVE`] — absent the row, `send_email` is not registered, and with
+//! it the owner-approval flow of `mail` is unchanged. A file that cannot be read or
+//! parsed, a `grants` value that is not a table, an unknown tool, a non-string value or an unknown
 //! class is a [`GrantError`]; [`WriteGrants::for_home`] then grants nothing
 //! and logs the refusal.
 //! Test: `super::tests::write_grants_tests` — the whole module.
@@ -17,6 +18,7 @@
 use std::collections::BTreeSet;
 
 use super::calendar::CALENDAR_TOOL_NAME;
+use super::mail::SEND_EMAIL_TOOL_NAME;
 use super::tasks::TASKS_TOOL_NAME;
 use crate::assistants::AssistantHome;
 
@@ -26,8 +28,22 @@ pub const GRANTS_TABLE: &str = "grants";
 /// The class of a write that runs with no approval.
 pub const FREE: &str = "free";
 
+/// The class of a send that runs only after the owner approves the draft.
+pub const APPROVE: &str = "approve";
+
 /// The tools a `[grants]` row may name.
-pub const GRANTABLE_TOOLS: &[&str] = &[TASKS_TOOL_NAME, CALENDAR_TOOL_NAME];
+pub const GRANTABLE_TOOLS: &[&str] = &[TASKS_TOOL_NAME, CALENDAR_TOOL_NAME, SEND_EMAIL_TOOL_NAME];
+
+/// The one class a grant row for `tool` may hold: `send_email` takes
+/// [`APPROVE`] (#12453, its approval flow is unchanged), the own-write tools
+/// [`FREE`].
+fn class_of(tool: &str) -> &'static str {
+    if tool == SEND_EMAIL_TOOL_NAME {
+        APPROVE
+    } else {
+        FREE
+    }
+}
 
 /// Why a home's grants were refused; every variant grants nothing.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -47,7 +63,7 @@ pub enum GrantError {
     /// A row's value is not a string.
     #[error("`grants.{0}` is not a string")]
     WrongType(String),
-    /// A row's class is not [`FREE`].
+    /// A row's class is not the one its tool takes (`class_of`).
     #[error("`grants.{tool}` has the unsupported class `{class}`")]
     UnknownClass {
         /// The tool the row names.
@@ -72,7 +88,7 @@ impl WriteGrants {
     /// The grants in the text of a `config.toml`.
     ///
     /// What: no `grants` key is no grant. Every row must name a
-    /// [`GRANTABLE_TOOLS`] entry with the string [`FREE`]; the first row that
+    /// [`GRANTABLE_TOOLS`] entry with its class string; the first row that
     /// does not fails the whole table, so no partial grant survives.
     /// Test: `a_bad_grant_registers_neither_tool_and_is_reported`.
     pub fn parse(raw: &str) -> Result<Self, GrantError> {
@@ -92,7 +108,7 @@ impl WriteGrants {
                 .find(|known| **known == tool.as_str())
                 .ok_or_else(|| GrantError::UnknownTool(tool.clone()))?;
             match class.as_str() {
-                Some(FREE) => {
+                Some(allowed) if allowed == class_of(known) => {
                     tools.insert(*known);
                 }
                 Some(other) => {

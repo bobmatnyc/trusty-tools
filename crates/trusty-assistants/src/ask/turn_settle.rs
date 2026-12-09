@@ -23,6 +23,7 @@ use trusty_code::agent_loop::Transcript;
 
 use super::ask_timing::{self, AskClock};
 use super::live_state::ToolCallRecord;
+use super::prompt::current_time_line;
 use super::{
     AskEngine, AskError, AskLimits, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, ThreadStore,
     approval, artifact_claims, live_state, owner_turns, replay_window, save_markdown, threads,
@@ -131,6 +132,9 @@ impl AskEngine {
             &loaded,
         );
         system.push_str(&threads::instruction_block(thread.origin));
+        // #12453: a thread turn also gets the host-local date and time.
+        system.push('\n');
+        system.push_str(&current_time_line(&chrono::Local::now().fixed_offset()));
         let text = open.text().to_string();
         // #12453: the open turn is already in the thread file.
         let ask_turn = turn_for(self.home.id(), Some(thread), None, &text, self.origin);

@@ -374,6 +374,8 @@ pub async fn propose(
 /// proposal's key, target and task, and append the decision. A failed
 /// dispatch may be approved again; the handoff ledger replays a key it
 /// already dispatched instead of sending it twice.
+/// #12453: a stopped instance is refused first, as [`HandoffError::Stopped`],
+/// before the approvals file opens, the gate prompts or anything is written.
 /// #13004: just before the dispatch, `gate` must seal a proof; any
 /// [`GateError`] is [`ApprovalError::NotApproved`] with nothing sent or
 /// recorded. One approval asks for presence once; a replay or a decided
@@ -396,13 +398,19 @@ pub async fn propose(
 /// `super::tests::architect_tests::a_failed_architect_send_stays_pending_and_a_retry_sends_it`,
 /// `super::tests::proof_v2_tests::the_seal_covers_the_envelope_handed_to_the_client`,
 /// `super::tests::proof_v2_tests::a_retry_carries_a_fresh_proof_and_no_key_conflict`,
-/// `super::tests::proof_v2_tests::every_refusal_sends_nothing_and_records_nothing`.
+/// `super::tests::proof_v2_tests::every_refusal_sends_nothing_and_records_nothing`,
+/// `super::tests::proof_tests::a_stopped_instance_refuses_approve_before_any_prompt_or_write`.
 pub async fn approve(
     home: &AssistantHome,
     key: &str,
     clients: Clients<'_>,
     gate: &PresenceGate<'_>,
 ) -> Result<HandoffReport, ApprovalError> {
+    // #12453: a stopped instance dispatches nothing, replay included. Checked
+    // before the approvals file opens, so no presence prompt or write follows.
+    if let Some(reason) = crate::lifecycle::refusal(home) {
+        return Err(HandoffError::Stopped(reason).into());
+    }
     let key = validate_key(key)?;
     let mut approvals = Approvals::open(&Approvals::path_for(home)).await?;
     let Some(proposal) = approvals.proposals().remove(&key) else {

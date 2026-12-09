@@ -5942,7 +5942,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       seen.add(key);
       const leaf = path.split("/").filter(Boolean).pop() || path, m = WT_AGENT.exec(leaf), id = m ? m[1] : "", am = id ? wtOwn(agents, id) : null;
       out.push(Object.assign({ key: key, path: path, dir: leaf, branch: txt(w.branch), short: txt(w.short), detached: !!w.detached, bare: !!w.bare, locked: !!w.locked, prunable: !!w.prunable, repo: "",
-        agent_id: id, meta: am && typeof am === "object" && !Array.isArray(am) ? am : null, orphan: null, status: "", sid: "", sids: [], last_event: null, shown: false }, f));
+        bytes: typeof w.bytes === "number" && isFinite(w.bytes) && w.bytes >= 0 ? w.bytes : null, agent_id: id, meta: am && typeof am === "object" && !Array.isArray(am) ? am : null, orphan: null, status: "", sid: "", sids: [], last_event: null, shown: false }, f));
     };
     wtList(o.sessions).forEach((s) => {
       s = wtObj(s);
@@ -5964,7 +5964,20 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const why = e.tag === "former" && e.orphan ? wtOwn(WT_WHY, txt(e.orphan.reason)) : "";
     return WT_TAG[e.tag] + (why ? " · " + why : "");
   }
-  /* ctx: session(name) -> the Sessions view's row or store doc of that tmux session (or null); items(s, kind) -> its open items (sessionItems); goals(s) -> sessionGoals(s) */
+  /* Size bars. e.bytes comes from the tm daemon's cached disk survey (GET /api/harness rows' `bytes`); null = not measured, so no bar. */
+  function wtSize(n) {
+    const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return (i && n < 10 ? n.toFixed(1) : String(Math.round(n))) + " " + u[i];
+  }
+  /* {max, total} over the entries with a size; the bars scale to max, the share is of total */
+  function wtScale(entries) {
+    let max = 0, total = 0;
+    entries.forEach((e) => { if (e.bytes != null) { max = Math.max(max, e.bytes); total += e.bytes; } });
+    return { max: max, total: total };
+  }
+  /* ctx: session(name) -> the Sessions view's row or store doc of that tmux session (or null); items(s, kind) -> its open items (sessionItems); goals(s) -> sessionGoals(s);
+     scale: wtScale(the shown entries), or absent for no bars */
   function worktreeRowEl(e, ctx) {
     const s = e.tmux ? ctx.session(e.tmux) : null, state = e.shown ? txt((s && s.status) || e.status) : "", sc = e.shown ? stateClass(state) : "inactive";
     const d = el("details", "item sess " + sc);
@@ -5978,12 +5991,19 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (repoName) { const c = el("span", "chip proj", repoName); c.title = e.repo; sum.appendChild(c); }
     const t = el("span", "chip", e.tmux || "tmux session unknown"); t.title = "The tmux session that owns this worktree"; sum.appendChild(t);
     sum.appendChild(el("span", "state st-" + sc, worktreeTag(e)));
+    const scale = ctx.scale, sized = e.bytes != null && !!scale && scale.max > 0;
+    if (sized) {   /* the task-completion fill (has-pct, --pct), relative to the largest shown worktree */
+      d.className += " has-pct";
+      d.style.setProperty("--pct", Math.round(e.bytes / scale.max * 100) + "%");
+      sum.title = wtSize(e.bytes) + " · " + (e.bytes / scale.total * 100).toFixed(1) + "% of the " + wtSize(scale.total) + " shown";
+    }
     d.appendChild(sum);
     const body = el("div", "body"), kv = el("dl", "kv"), am = e.meta || {}, at = evTime(e.last_event);
     addKV(kv, "Path", e.path);
     addKV(kv, "Branch", ref);
     addKV(kv, "State", [e.locked ? "locked" : "", e.prunable ? "prunable" : ""].filter(Boolean).join(", ") || "in use");
     addKV(kv, "Repo", e.repo);
+    addKV(kv, "Size", sized ? sum.title : "");
     addKV(kv, "Agent", e.agent_id);
     addKV(kv, "Agent type", txt(am.agent_type));
     addKV(kv, "Task", txt(am.description));
@@ -6019,7 +6039,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     }
     const byName = new Map();
     try { managedRows(sessions, fleet).forEach((r) => byName.set(txt(r.name), r)); } catch (_) {}
-    const ctx = { session: (name) => byName.get(name) || sessions.find((x) => x && txt(x.name) === name) || null, items: sessionItems, goals: sessionGoals };
+    const ctx = { session: (name) => byName.get(name) || sessions.find((x) => x && txt(x.name) === name) || null, items: sessionItems, goals: sessionGoals, scale: wtScale(wtEntries) };
     wtEntries.forEach((e) => {
       try { box.appendChild(worktreeRowEl(e, ctx)); } catch (err) { console.warn("worktree row skipped: " + (err && err.message)); }
     });

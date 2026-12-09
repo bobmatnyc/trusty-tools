@@ -8,11 +8,15 @@
 //! default profile; neither a model-chosen account nor that fallback may run.
 //! What: [`wrap`] replaces each allowlisted gworkspace tool with a
 //! [`GwScopedTool`]. Each call resolves the account through
-//! [`forced_account`] over the registry's one [`SharedBinding`] (the same
-//! binding `send_email` uses), overwrites the `account` argument with it and
-//! forwards the call. An unset binding, or one that cannot be read, refuses
-//! with no MCP call. `list_accounts` answers with the bound account alone and
-//! makes no MCP call. Each wrapped schema loses its `account` property.
+//! [`forced_account_set`] over the registry's one [`SharedBinding`] (the same
+//! binding `send_email` uses) and sets the `account` argument. #12453: with
+//! `[gworkspace] accounts` the set holds several accounts; a model-named
+//! `account` must be a member (omitted is the primary) or the call refuses
+//! with no MCP call. A one-account set overwrites the argument as before. An
+//! unset binding, or one that cannot be read, refuses with no MCP call.
+//! `list_accounts` answers from the set (primary marked when there are
+//! several) and makes no MCP call. A one-account schema loses its `account`
+//! property; a larger set offers it as an enum of the set, not required.
 //! Test: `super::tests::gw_scope_tests` — the whole module.
 
 use std::sync::Arc;
@@ -22,7 +26,7 @@ use serde_json::{Map, Value, json};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::bound_account::{AccountBinding, forced_account};
+use super::bound_account::{AccountBinding, AccountSet, forced_account_set};
 use super::gw_backend::GWORKSPACE_PROVIDER;
 use super::mail::GWORKSPACE_SERVER;
 use super::tools::READ_ONLY_MCP_TOOLS;
@@ -40,6 +44,11 @@ pub const ACCOUNT_ARG: &str = "account";
 /// The refusal text of a call with no usable bound account.
 pub const NO_BOUND_ACCOUNT: &str =
     "refused: no usable gworkspace account is bound to this assistant; no gworkspace call was made";
+
+/// The refusal text of a call naming an `account` outside the bound set.
+/// #12453: answered before any gworkspace call is made.
+pub const ACCOUNT_NOT_IN_SET: &str = "refused: the requested account is not one of this \
+     assistant's gworkspace accounts; no gworkspace call was made";
 
 /// The allowlisted gworkspace tool names, read from [`READ_ONLY_MCP_TOOLS`].
 /// Test: `every_allowlisted_gworkspace_tool_is_wrapped`.
@@ -61,6 +70,52 @@ pub fn scoped_args(args: Value, account: &str) -> Value {
     };
     map.insert(ACCOUNT_ARG.to_string(), json!(account));
     Value::Object(map)
+}
+
+/// The account a call runs as, from the model's optional `account` argument.
+///
+/// Why: #12453 (owner ruling) — an assistant may hold several accounts and
+/// the model may pick one of them, never another.
+/// What: a one-account set always answers its primary and ignores the
+/// argument, as before #12453 (the schema offers none). With more accounts an
+/// absent or null argument is the primary, a string naming a member (after
+/// trim) is that member, and anything else (a non-member, blank or non-string
+/// value) is `None`: the caller refuses and no call is made.
+/// Test: `an_account_outside_the_set_is_refused_with_no_call`,
+/// `a_member_account_is_forwarded_as_named` (an omitted account is the primary).
+fn chosen_account(set: &AccountSet, args: &Value) -> Option<String> {
+    if set.names().len() == 1 {
+        return Some(set.primary().to_string());
+    }
+    match args.get(ACCOUNT_ARG) {
+        None | Some(Value::Null) => Some(set.primary().to_string()),
+        Some(Value::String(name)) => set.contains(name.trim()).then(|| name.trim().to_string()),
+        Some(_) => None,
+    }
+}
+
+/// Replace the `account` property of a bridged tool schema with an enum of
+/// `set`, and drop its `required` entry (an omitted account is the primary).
+/// Test: `a_multi_account_set_offers_an_account_enum`.
+fn offer_account_enum(schema: &mut Value, set: &AccountSet) {
+    drop_account_param(schema);
+    let Some(properties) = schema
+        .pointer_mut("/function/parameters/properties")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    properties.insert(
+        ACCOUNT_ARG.to_string(),
+        json!({
+            "type": "string",
+            "enum": set.names(),
+            "description": format!(
+                "One of this assistant's accounts; omit it for the primary, `{}`.",
+                set.primary()
+            ),
+        }),
+    );
 }
 
 /// Remove the `account` property, and its `required` entry, from a bridged
@@ -100,20 +155,39 @@ impl ToolExecutor for GwScopedTool {
     }
 
     /// Resolve the bound account, then answer or forward as that account.
-    /// Test: `list_accounts_returns_only_the_bound_account`.
+    /// Test: `list_accounts_returns_only_the_bound_account`,
+    /// `list_accounts_returns_the_whole_set_with_the_primary_marked`.
     async fn execute(&self, args: Value) -> ToolResult {
-        // See #12453: the account is forced; an unset or unreadable binding refuses.
-        let account = match forced_account(&*self.binding, &self.assistant, GWORKSPACE_PROVIDER) {
-            Ok(account) => account,
+        // See #12453: the set is forced; an unset or unreadable binding refuses.
+        let set = match forced_account_set(&*self.binding, &self.assistant, GWORKSPACE_PROVIDER) {
+            Ok(set) => set,
             Err(e) => return ToolResult::err(format!("{}: {NO_BOUND_ACCOUNT} ({e})", self.name)),
         };
         if self.tool == LIST_ACCOUNTS {
-            return ToolResult::ok(json!({ "accounts": [{ "name": account }] }).to_string());
+            return ToolResult::ok(accounts_answer(&set).to_string());
         }
+        // #12453: a named account outside the set refuses before any call.
+        let Some(account) = chosen_account(&set, &args) else {
+            return ToolResult::err(format!("{}: {ACCOUNT_NOT_IN_SET}", self.name));
+        };
         self.inner
             .dispatch(&self.name, scoped_args(args, &account))
             .await
     }
+}
+
+/// The `list_accounts` answer for `set`. A one-account set answers
+/// `{"name"}` alone, as before #12453; a larger one marks the primary.
+fn accounts_answer(set: &AccountSet) -> Value {
+    if set.names().len() == 1 {
+        return json!({ "accounts": [{ "name": set.primary() }] });
+    }
+    let rows: Vec<Value> = set
+        .names()
+        .iter()
+        .map(|name| json!({ "name": name, "primary": name == set.primary() }))
+        .collect();
+    json!({ "accounts": rows })
 }
 
 /// Split `kept` into the names registered as-is and the wrapped gworkspace
@@ -141,11 +215,19 @@ pub(crate) fn wrap(
         .collect();
     let names: Vec<String> = gworkspace.iter().map(|(name, _)| name.clone()).collect();
     let inner = Arc::new(scratch.gated(&names));
+    // #12453: the schema offers an enum only for a set of two or more; a
+    // binding that cannot be read drops the property, and every call refuses.
+    let offered = forced_account_set(&**binding, assistant, GWORKSPACE_PROVIDER)
+        .ok()
+        .filter(|set| set.names().len() > 1);
     let wrapped = gworkspace
         .into_iter()
         .filter_map(|(name, tool)| {
             let mut schema = scratch.schema_for(&name)?;
-            drop_account_param(&mut schema);
+            match &offered {
+                Some(set) => offer_account_enum(&mut schema, set),
+                None => drop_account_param(&mut schema),
+            }
             let wrapped: Arc<dyn ToolExecutor> = Arc::new(GwScopedTool {
                 name,
                 tool,

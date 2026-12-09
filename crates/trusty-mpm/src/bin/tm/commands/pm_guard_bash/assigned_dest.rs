@@ -28,7 +28,7 @@
 use std::collections::BTreeMap;
 
 use super::AnchorWrite;
-use crate::commands::pm_guard_bash::shell_lex::{WrappedCommand, wrapped_command};
+use crate::commands::pm_guard_bash::shell_lex::{Scope, WrappedCommand, wrapped_command_scoped};
 use crate::commands::pm_guard_bash::{
     UnplaceableWrite, split_heredoc_bodies, split_shell_segments_raw, tokenize,
 };
@@ -72,6 +72,9 @@ pub(crate) struct Assigned {
     /// #13020 fix round 2: the command-position reading could not frame some
     /// of the text, so the base reading alone decides.
     unframed: bool,
+    /// #13068: each shell text (the command, or a wrapped string) that binds
+    /// `HOME` in the shell running it, so `~` there has no modeled value.
+    home_scopes: Vec<String>,
 }
 
 impl Assigned {
@@ -122,20 +125,41 @@ impl Assigned {
     }
 
     /// Add the assignments of `command`, then of each wrapped string in it.
-    fn scan(&mut self, command: &str, depth: usize) {
+    ///
+    /// What: #13068: also records each shell text that binds `HOME`
+    /// ([`home::segment`]) in `home_scopes`, and returns whether `command`
+    /// binds it in the shell that runs it; an `eval` string runs there too.
+    fn scan(&mut self, command: &str, depth: usize) -> bool {
         let (text, _) = split_heredoc_bodies(command);
         let mut inners = Vec::new();
+        let mut bound = false;
         for segment in split_shell_segments_raw(&text) {
-            if let WrappedCommand::Inner(inner) = wrapped_command(segment.trim()) {
-                inners.push(inner);
+            let (wrapped, scope) = wrapped_command_scoped(segment.trim());
+            let unlexable = matches!(wrapped, WrappedCommand::Unlexable);
+            let inner = match wrapped {
+                WrappedCommand::Inner(inner) => Some(inner),
+                _ => None,
+            };
+            // #13068: whose shell a `HOME` binding in this segment reaches; an
+            // unlexable wrapped string binds this text (fail closed).
+            match home::segment(segment, inner.as_deref(), &text) {
+                home::Binds::Current => bound = true,
+                home::Binds::Child => match &inner {
+                    Some(inner) => self.home_scopes.push(inner.clone()),
+                    None => bound |= unlexable,
+                },
+                home::Binds::Segment => self.home_scopes.push(segment.to_owned()),
+                home::Binds::None => {}
             }
+            inners.extend(inner.map(|inner| (inner, scope)));
         }
+        let inners_only: Vec<&String> = inners.iter().map(|(inner, _)| inner).collect();
         for line in text.lines() {
             let words = line_words(line);
             // #12322: a wrapper's string is read below, not as one assignment.
             for word in words
                 .iter()
-                .filter(|w| !inners.iter().any(|i| i.trim() == w.trim()))
+                .filter(|w| !inners_only.iter().any(|i| i.trim() == w.trim()))
             {
                 self.add(word);
             }
@@ -149,13 +173,17 @@ impl Assigned {
         } else {
             self.add_sources(&text);
         }
-        if depth >= MAX_DEPTH {
-            return;
+        if depth < MAX_DEPTH {
+            // T8m: `bash -c 'S=<path>; echo x > "$S"'` assigns inside the string.
+            for (inner, scope) in inners {
+                // #13068: an `eval` string binds the shell running `command`.
+                bound |= self.scan(&inner, depth + 1) && scope != Scope::Child;
+            }
         }
-        // T8m: `bash -c 'S=<path>; echo x > "$S"'` assigns inside the string.
-        for inner in inners {
-            self.scan(&inner, depth + 1);
+        if bound {
+            self.home_scopes.push(command.to_owned());
         }
+        bound
     }
 
     /// Record the value of `word` when it is a literal assignment.
@@ -479,6 +507,10 @@ fn is_shell_name(s: &str) -> bool {
         .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
         && s.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
 }
+
+// #13068: which shell text binds `HOME`.
+#[path = "home_binding.rs"]
+mod home;
 
 // #12322: the source of each assigned name, and the unresolved-destination rule.
 #[path = "assigned_sources.rs"]

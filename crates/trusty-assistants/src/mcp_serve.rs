@@ -8,6 +8,8 @@
 //! `2024-11-05` protocol version stay fixed in one place. #11632: this is the
 //! only serving surface left in the crate — stdio, no network listener.
 //! The chat tool uses the same per-instance daemon as the console and CLI.
+//! #12453: `chat` refuses a stopped instance; there is no stop tool here —
+//! only `ta stop` on the CLI stops an instance.
 //! #12453 M23: `post_decision` posts an Architect decision into its own
 //! origin-labelled thread through the same daemon.
 //! Task dispatch wraps the project-scoped PM bridge.
@@ -227,8 +229,9 @@ async fn call_tool(name: &str, args: Value) -> ToolCallOutcome {
 /// its own engine.
 /// What: parses `{instance, question}` (unknown fields refused), rejects a
 /// blank question, then calls `ask::daemon::ask_instance`, which resolves the home (an
-/// invalid or unknown id is an error) and starts the daemon on demand.
-/// Test: `mcp_chat_rejects_bad_arguments_without_a_turn`,
+/// invalid or unknown id is an error), refuses a stopped instance (#12453)
+/// and starts the daemon on demand.
+/// Test: `mcp_chat_rejects_bad_arguments_without_a_turn`, `stopped_stays_stopped`,
 /// `mcp_chat_continues_the_cli_instances_turn_log`,
 /// `mcp_chat_keeps_each_instances_turns_apart`.
 async fn chat(args: Value) -> anyhow::Result<String> {

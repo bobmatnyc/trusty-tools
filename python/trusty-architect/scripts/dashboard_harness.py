@@ -62,7 +62,7 @@ from datetime import datetime, timezone
 
 import dashboard_archctx
 from dashboard_fleet import (  # noqa: F401  (#10571: split out, re-exported for callers and tests)
-    FACTORY_DONE, FACTORY_TASK, GONE_KEEP_S, PAUSED_DOC, POLLER, STATUSES, _iso_epoch, architect_state, collect_messages, dir_mtime, factory_sessions, fleet_status, map_state, agent_worktrees, collect_worktrees, earlier_agent_worktrees, pane_cwds, parse_worktrees, resolve_target, session_agent_ids, session_sid_dirs, session_status, session_tasks, tmux_sessions)
+    FACTORY_DONE, FACTORY_TASK, GONE_KEEP_S, PAUSED_DOC, POLLER, STATUSES, _iso_epoch, architect_state, collect_messages, dir_mtime, factory_sessions, fleet_status, map_state, agent_worktrees, attach_sizes, collect_worktrees, worktree_sizes, earlier_agent_worktrees, pane_cwds, parse_worktrees, resolve_target, session_agent_ids, session_sid_dirs, session_status, session_tasks, tmux_sessions)
 from dashboard_agentmeta import worktree_meta
 from dashboard_former import current_sids, daemon_records, daemon_sessions_path, former_sessions, tag_agent_worktrees  # noqa: F401
 from dashboard_harness_base import (  # noqa: F401  (#10571: split out, re-exported)
@@ -447,10 +447,11 @@ def shown_names(live, feed):
 
 
 def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=None, roots=None, goal_docs=None, user_state=None, tmux=None, worktrees=None,
-          worktrees_partial=False, daemon_sessions=None):
+          worktrees_partial=False, daemon_sessions=None, sizes=None):
     """Snapshot dict. session_docs/item_docs/goal_docs are the store docs' `data` dicts; project_cwds = {session: cwd} fallback; worktrees = {session: rows} from collect_worktrees;
     worktrees_partial = collect_worktrees ran out of time (served as `worktrees_partial`, so an empty list is not read as "no worktrees");
-    daemon_sessions = path of the tm daemon's sessions.json (daemon_sessions_path; None: no record, every orphan reason "unknown", every session's newest event is its current id)."""
+    daemon_sessions = path of the tm daemon's sessions.json (daemon_sessions_path; None: no record, every orphan reason "unknown", every session's newest event is its current id);
+    sizes = {worktree path: bytes} from worktree_sizes: a worktree row whose path it holds carries `bytes`, any other row has none."""
     now = time.time() if now is None else now
     live = read_json(os.path.join(inbox, "dashboard-live.json"))
     feed = read_json(os.path.join(inbox, "dashboard-feed.json"))
@@ -527,7 +528,7 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
     earlier = earlier_agent_worktrees(projects_dir, ev_rows, sessions)   # agent worktrees no shown row lists (dashboard_fleet)
     arch = dashboard_archctx.architect_ctx(projects_dir, (roots or {}).get("architect"))
     arch["state"] = architect_state(dir_mtime(projects_dir, arch_dir) if arch_dir else 0, max(m["epoch"] for m in msgs) if msgs else 0, user_state, now)
-    return {"generated": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "epoch": int(now),
+    return attach_sizes({"generated": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "epoch": int(now),
             "window_s": WINDOW_S, "architect": arch, "sessions": sessions, "messages": msgs[-200:], "docs": doc_rows, "sources": sources,
             "worktrees_partial": bool(worktrees_partial), "earlier_agent_worktrees": earlier,
-            "former_sessions": former_sessions(ev_rows, earlier, names, records), "worktree_meta": worktree_meta(projects_dir, ev_rows, sessions, earlier, names)}
+            "former_sessions": former_sessions(ev_rows, earlier, names, records), "worktree_meta": worktree_meta(projects_dir, ev_rows, sessions, earlier, names)}, sizes)

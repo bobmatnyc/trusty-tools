@@ -360,6 +360,7 @@ trusty-console crates/trusty-assistants/src/assistants/instance.rs
 trusty-console crates/trusty-assistants/src/cli.rs
 trusty-console crates/trusty-assistants/src/handoff/ledger.rs
 trusty-console crates/trusty-assistants/src/handoff/mod.rs
+trusty-console crates/trusty-assistants/src/lifecycle/mod.rs
 trusty-console crates/trusty-assistants/src/plan/cli.rs
 trusty-console crates/trusty-assistants/src/plan/mod.rs
 trusty-console crates/trusty-assistants/src/plan/rule.rs
