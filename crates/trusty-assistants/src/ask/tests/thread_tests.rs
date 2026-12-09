@@ -372,6 +372,8 @@ async fn an_architect_turn_carries_the_instruction_block() {
         "{system}"
     );
     assert!(system.contains("INSTRUCTIONS-MARKER"), "{system}");
+    // #12453: a thread turn is told the current date and time too.
+    assert!(system.contains("Current date and time:"), "{system}");
 
     // A plain ask on the same home carries no thread block.
     let plain = Arc::new(Scripted::new(vec![text("hi")]));

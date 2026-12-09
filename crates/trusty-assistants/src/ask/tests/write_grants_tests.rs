@@ -12,6 +12,7 @@ use super::{instance, tool_names, unbound};
 use crate::ask::about_me::AboutTurn;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
+use crate::ask::mail::SEND_EMAIL_TOOL_NAME;
 use crate::ask::tasks::TASKS_TOOL_NAME;
 use crate::ask::tools::build_registry_bound;
 use crate::ask::workspace_edit::WORKSPACE_EDIT_TOOLS;
@@ -99,7 +100,7 @@ async fn a_bad_grant_registers_neither_tool_and_is_reported() {
         tool: TASKS_TOOL_NAME.into(),
         class: "approve".into(),
     };
-    let cases: [(&str, GrantError); 6] = [
+    let cases: [(&str, GrantError); 8] = [
         (
             "[grants\nown_tasks = \"free\"",
             GrantError::Malformed(String::new()),
@@ -110,10 +111,25 @@ async fn a_bad_grant_registers_neither_tool_and_is_reported() {
             GrantError::WrongType(CALENDAR_TOOL_NAME.into()),
         ),
         (
-            "[grants]\nown_calendar = \"free\"\nsend_email = \"free\"",
-            GrantError::UnknownTool("send_email".into()),
+            "[grants]\nown_calendar = \"free\"\nsend_mail = \"approve\"",
+            GrantError::UnknownTool("send_mail".into()),
         ),
         ("[grants]\nown_tasks = \"approve\"", unknown_class),
+        // #12453: `send_email` takes `approve` only; a valid row beside a bad one grants nothing.
+        (
+            "[grants]\nsend_email = \"free\"",
+            GrantError::UnknownClass {
+                tool: "send_email".into(),
+                class: "free".into(),
+            },
+        ),
+        (
+            "[grants]\nsend_email = \"approve\"\nown_tasks = \"approve\"",
+            GrantError::UnknownClass {
+                tool: TASKS_TOOL_NAME.into(),
+                class: "approve".into(),
+            },
+        ),
         ("UNREADABLE", GrantError::Unreadable(String::new())),
     ];
     for (tail, expected) in cases {
@@ -140,7 +156,38 @@ async fn a_bad_grant_registers_neither_tool_and_is_reported() {
         let names = registered(&home);
         assert!(!has(&names, TASKS_TOOL_NAME), "{tail}: {names:?}");
         assert!(!has(&names, CALENDAR_TOOL_NAME), "{tail}: {names:?}");
+        assert!(!has(&names, SEND_EMAIL_TOOL_NAME), "{tail}: {names:?}");
     }
+}
+
+/// #12453: `send_email` is registered only with `send_email = "approve"`, and
+/// that row grants it alone. Without a row, with an empty `[grants]` table
+/// and with a home that has no `config.toml`, it is absent (default off).
+#[tokio::test]
+async fn send_email_is_registered_only_with_its_approve_row() {
+    for tail in [None, Some("[grants]"), Some("REMOVE")] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = instance(&tmp);
+        match tail {
+            Some("REMOVE") => std::fs::remove_file(home.config_path()).expect("remove"),
+            Some(tail) => grant(&home, tail),
+            None => {}
+        }
+        let names = registered(&home);
+        assert!(!has(&names, SEND_EMAIL_TOOL_NAME), "{tail:?}: {names:?}");
+    }
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    grant(&home, "[grants]\nsend_email = \"approve\"");
+    assert!(
+        WriteGrants::read(&home)
+            .expect("valid")
+            .allows(SEND_EMAIL_TOOL_NAME)
+    );
+    let names = registered(&home);
+    assert!(has(&names, SEND_EMAIL_TOOL_NAME), "{names:?}");
+    assert!(!has(&names, TASKS_TOOL_NAME), "{names:?}");
+    assert!(!has(&names, CALENDAR_TOOL_NAME), "{names:?}");
 }
 
 /// A grant reaches only the two own-write tools: `workspace_edit` stays out

@@ -21,6 +21,23 @@ use super::{
 };
 use crate::assistants::{AssistantHome, own_index_id};
 
+/// The prompt line that tells the model the current local date and time.
+///
+/// Why: #12453 — the prompt carried no date, so the model guessed one (it said
+/// "today (Tuesday, Jan 14)" on a December Wednesday).
+/// What: `Current date and time: <Weekday>, <YYYY-MM-DD> <HH:MM> (UTC<+hh:mm>)`
+/// for `now`, then an instruction to resolve relative dates from it. One line,
+/// no trailing newline; pure, so a fixed instant gives fixed text.
+/// Test: `super::tests::event_turn_tools_tests::the_current_time_line_names_weekday_date_time_and_offset`.
+pub fn current_time_line(now: &chrono::DateTime<chrono::FixedOffset>) -> String {
+    format!(
+        "Current date and time: {} (UTC{}). Resolve today, tomorrow, this week and other \
+         relative dates from it, never from memory.",
+        now.format("%A, %Y-%m-%d %H:%M"),
+        now.format("%:z"),
+    )
+}
+
 /// The system prompt: the instance's instructions, then a note naming its
 /// primary OKG and the read-only tool scope. #12453 M22: it steers coding
 /// requests to the Architect. #12832: the reply says the request is proposed

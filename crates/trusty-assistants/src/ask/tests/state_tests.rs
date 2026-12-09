@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
 
-use super::{Scripted, empty_servers, instance, text};
+use super::{Scripted, empty_servers, instance, text, without_date_line};
 use crate::ask::state_block::{self, MAX_ITEMS, STATE_HEADER};
 use crate::ask::{AskEngine, AskError, TurnLog};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
@@ -143,8 +143,9 @@ async fn an_empty_state_leaves_the_system_prompt_unchanged() {
     let llm = Arc::new(Scripted::new(vec![text("ok")]));
     engine(&home, &llm, &tmp).ask("hi").await.unwrap();
     let instructions = home.read_instructions().unwrap();
+    // #12453: the date line is the one addition; the rest is unchanged.
     assert_eq!(
-        system_of(&llm),
+        without_date_line(&system_of(&llm)),
         crate::ask::system_prompt(&home, &instructions)
     );
     assert!(

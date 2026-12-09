@@ -23,7 +23,7 @@
 
 // #12453 M25: account binding only. The poller that turns the owner's direct
 // messages into event turns (M24) is the first caller of `resolve_for_event`.
-use crate::ask::bound_account::{AccountBinding, AccountError as BindingError};
+use crate::ask::bound_account::{AccountBinding, AccountError as BindingError, AccountSet};
 use crate::ask::gw_backend::GWORKSPACE_PROVIDER as GWORKSPACE;
 use crate::operations::agent_channels::Binding;
 use serde::{Deserialize, Serialize};
@@ -448,6 +448,10 @@ pub struct GworkspaceConfig {
     /// The connector profile this assistant acts as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// #12453: more connector profiles the assistant may read as. `account`
+    /// stays the primary; the effective set is `accounts` plus `account`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<Vec<String>>,
     /// The assistant's own calendar id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calendar: Option<String>,
@@ -618,6 +622,54 @@ impl AccountBinding for ConfigAccountBinding {
         check_entry(&entry, self.probe.as_ref())
             .map_err(|e| binding_refusal(assistant, provider, e.to_string()))?;
         Ok(account.to_string())
+    }
+
+    /// The primary plus every `[gworkspace] accounts` entry, each signed in.
+    ///
+    /// Why: #12453 (owner ruling) — any assistant may hold several accounts.
+    /// What: the primary resolves as in [`Self::resolve`]. Without
+    /// `accounts` the set is the primary alone. `accounts` needs `account`
+    /// (the primary), may not be empty, and each entry must be non-blank and
+    /// signed in; any failure refuses the whole set, naming the key. No
+    /// entry is skipped and none falls back to another account.
+    /// Test: `a_gworkspace_accounts_set_resolves_with_the_primary_first`,
+    /// `a_bad_gworkspace_accounts_set_refuses_naming_the_key`.
+    fn resolve_set(&self, assistant: &str, provider: &str) -> Result<AccountSet, BindingError> {
+        let refuse = |reason: &str| binding_refusal(assistant, provider, reason.into());
+        let extra = if assistant == self.assistant() && provider == GWORKSPACE {
+            self.table()?.and_then(|table| table.accounts)
+        } else {
+            None
+        };
+        let Some(extra) = extra else {
+            return self.resolve(assistant, provider).map(AccountSet::single);
+        };
+        // #12453: `accounts` without a primary has no default; refuse.
+        let primary = match self.resolve(assistant, provider) {
+            Err(BindingError::NoBinding { .. }) => {
+                return Err(refuse("`gworkspace.accounts` needs `gworkspace.account`"));
+            }
+            other => other?,
+        };
+        if extra.is_empty() {
+            return Err(refuse("`gworkspace.accounts` is empty"));
+        }
+        let mut others = Vec::with_capacity(extra.len());
+        for identity in extra {
+            let identity = identity.trim();
+            if identity.is_empty() {
+                return Err(refuse("`gworkspace.accounts` holds an empty name"));
+            }
+            let entry = AccountEntry {
+                provider: GWORKSPACE.to_string(),
+                identity: identity.to_string(),
+                credential_ref: None,
+            };
+            check_entry(&entry, self.probe.as_ref())
+                .map_err(|e| refuse(&format!("`gworkspace.accounts`: {e}")))?;
+            others.push(identity.to_string());
+        }
+        Ok(AccountSet::with_others(primary, others))
     }
 }
 

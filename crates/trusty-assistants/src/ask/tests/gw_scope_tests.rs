@@ -12,13 +12,15 @@ use serde_json::{Value, json};
 use trusty_code::mcp::{McpToolSet, composed_name};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::{bound_to, empty_servers, instance, tool_names, unbound};
+use super::{bound_to, empty_servers, grant_send_email, instance, tool_names, unbound};
 use crate::ask::SEND_EMAIL_TOOL_NAME;
 use crate::ask::about_me::AboutTurn;
+use crate::ask::bound_account::{AccountBinding, AccountError, AccountSet};
 use crate::ask::calendar::CALENDAR_TOOLS;
 use crate::ask::conflicts::CONFLICTS_TOOLS;
 use crate::ask::gw_scope::{
-    LIST_ACCOUNTS, NO_BOUND_ACCOUNT, SharedBinding, gworkspace_read_tools, scoped_args,
+    ACCOUNT_NOT_IN_SET, LIST_ACCOUNTS, NO_BOUND_ACCOUNT, SharedBinding, gworkspace_read_tools,
+    scoped_args,
 };
 use crate::ask::mail::GWORKSPACE_SERVER;
 use crate::ask::owner_turns::in_turn;
@@ -198,6 +200,112 @@ async fn list_accounts_returns_only_the_bound_account() {
     assert!(recorded(&calls).is_empty(), "{:?}", recorded(&calls));
 }
 
+// #12453: several accounts for one assistant.
+
+/// A binding of two accounts, `acct-a` the primary.
+struct TwoAccounts;
+
+impl AccountBinding for TwoAccounts {
+    fn resolve(&self, _: &str, _: &str) -> Result<String, AccountError> {
+        Ok("acct-a".into())
+    }
+    fn resolve_set(&self, _: &str, _: &str) -> Result<AccountSet, AccountError> {
+        Ok(AccountSet::with_others(
+            "acct-a".into(),
+            ["acct-b".to_string()],
+        ))
+    }
+}
+
+fn two_accounts() -> SharedBinding {
+    Arc::new(TwoAccounts)
+}
+
+/// The success text of a dispatch, parsed.
+async fn answered(registry: &ToolRegistry, name: &str, args: Value) -> Value {
+    match registry.dispatch(name, args).await {
+        ToolResult::Success { text, .. } => serde_json::from_str(&text).expect("json"),
+        ToolResult::Error { message, .. } => panic!("{name}: {message}"),
+    }
+}
+
+/// A named account in the set is forwarded as named; an omitted (or null)
+/// one is the primary.
+#[tokio::test]
+async fn a_member_account_is_forwarded_as_named() {
+    let (registry, calls) = view(&two_accounts());
+    let name = composed_name(GWORKSPACE_SERVER, "search_gmail_messages");
+    for args in [
+        json!({ "account": "acct-b", "query": "q" }),
+        json!({ "account": " acct-b ", "query": "q" }),
+    ] {
+        answered(&registry, &name, args).await;
+    }
+    answered(&registry, &name, json!({ "query": "q" })).await;
+    answered(&registry, &name, json!({ "account": null, "query": "q" })).await;
+    let accounts: Vec<Value> = recorded(&calls)
+        .into_iter()
+        .map(|(_, a)| a["account"].clone())
+        .collect();
+    assert_eq!(accounts, ["acct-b", "acct-b", "acct-a", "acct-a"]);
+}
+
+/// An account outside the set, a blank one and a non-string one refuse with
+/// no call reaching the gworkspace stub; so does an unset binding.
+#[tokio::test]
+async fn an_account_outside_the_set_is_refused_with_no_call() {
+    let (registry, calls) = view(&two_accounts());
+    let name = composed_name(GWORKSPACE_SERVER, "search_gmail_messages");
+    for bad in [
+        json!(STEERED),
+        json!("acct-c"),
+        json!(""),
+        json!("ACCT-B"),
+        json!(7),
+        json!(["acct-b"]),
+    ] {
+        let message = refused(&registry, &name, json!({ "account": bad, "query": "q" })).await;
+        assert!(message.contains(ACCOUNT_NOT_IN_SET), "{bad}: {message}");
+    }
+    let unset = view(&unbound()).0;
+    let message = refused(&unset, &name, json!({ "account": "acct-b" })).await;
+    assert!(message.contains(NO_BOUND_ACCOUNT), "{message}");
+    assert!(recorded(&calls).is_empty(), "{:?}", recorded(&calls));
+}
+
+/// A set of two or more offers `account` as an enum, not required; a set of
+/// one offers nothing (see `every_allowlisted_gworkspace_tool_is_wrapped`).
+#[tokio::test]
+async fn a_multi_account_set_offers_an_account_enum() {
+    let (registry, _) = view(&two_accounts());
+    for name in composed_gworkspace() {
+        let schema = registry.schema_for(&name).expect("schema");
+        let params = &schema["function"]["parameters"];
+        assert_eq!(
+            params["properties"]["account"]["enum"],
+            json!(["acct-a", "acct-b"]),
+            "{name}"
+        );
+        assert_eq!(params["required"], json!(["query"]), "{name}");
+    }
+}
+
+/// `list_accounts` returns the whole set, the primary marked, with no call.
+#[tokio::test]
+async fn list_accounts_returns_the_whole_set_with_the_primary_marked() {
+    let (registry, calls) = view(&two_accounts());
+    let name = composed_name(GWORKSPACE_SERVER, LIST_ACCOUNTS);
+    let out = answered(&registry, &name, json!({})).await;
+    assert_eq!(
+        out,
+        json!({ "accounts": [
+            { "name": "acct-a", "primary": true },
+            { "name": "acct-b", "primary": false },
+        ] })
+    );
+    assert!(recorded(&calls).is_empty());
+}
+
 /// The ask registry holds the conflict tool and not `workspace_edit`, which
 /// stays held. #12921: with no `[grants]` row the own calendar and task
 /// tools are absent too.
@@ -226,6 +334,7 @@ async fn workspace_edit_is_not_in_the_ask_registry() {
 async fn send_email_uses_the_same_bound_account() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
+    grant_send_email(&home);
     let set = McpToolSet::load_at(&empty_servers(&tmp), home.path()).await;
     let args = json!({
         "account": STEERED,
