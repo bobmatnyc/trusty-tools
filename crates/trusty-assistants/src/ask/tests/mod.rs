@@ -10,6 +10,8 @@
 mod about_me_tests;
 // #12841: no unbacked creation claim, no source file as an artifact.
 mod artifact_claims_tests;
+// #12453 M48: timing spans for cold-start measurement.
+mod ask_timing_tests;
 // #12869: a catch-up search keeps files holding fewer of its terms.
 mod catch_up_retrieval_tests;
 // #12831: a cited file must exist.
