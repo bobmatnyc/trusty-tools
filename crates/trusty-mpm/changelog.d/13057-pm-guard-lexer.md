@@ -1,2 +1,3 @@
 Fixed
 - pm-guard GP-006 and GP-023 read a `\`-escaped `;`, `&` or `|` as part of its word (`sed -n 1p\;5p`), and a command that ends in `\`-newline before `&&` on the next line, as bash does; both were refused as a verb whose arguments do not lex. A two-byte operator after a `\` still ends the command (#13057).
+- pm-guard GP-006 and GP-023 read an unquoted here-document body as data once its `$( … )` and backticks are lifted, so an apostrophe in its prose no longer opens a quote. A shell or `$NAME` in an earlier command on the operator line (`bash x.sh "…"; cat > f <<'E'`) no longer makes a later `cat` body shell source for these readers; a shell the owner pipes to, or a group, loop or function around it, still does (#13057).

@@ -284,3 +284,46 @@ fn an_escaped_or_continued_anchor_write_is_still_denied_13057() {
         );
     }
 }
+
+/// #13057 C3 (records 69 and 72, sanitised): an unquoted here-document body
+/// with an apostrophe is data once its substitutions are lifted, and an
+/// earlier command on the operator line (`$D …`, `bash x.sh …`) does not make
+/// a later `cat` body shell source.
+#[test]
+fn an_unquoted_heredoc_body_with_an_apostrophe_is_allowed_13057() {
+    let fx = main_checkout();
+    for command in [
+        "D=\"python3 t.py --project p update\"; $D a1 --note \"STALLED: waits on the owner's click (A3d).\" 2>&1 | tail -1; T=$(date -u +%H:%MZ); cat >> notes.md <<EOF\n- ADDED $T (02:07Z pass): D19 updated (the owner's ruling stands; above 80% is allowed).\nEOF",
+        "T=$(date -u +%H:%MZ); bash scripts/relay.sh peer \"[A $T] go (one slot)\"; cat > /tmp/il.txt <<'E'\n```il\nnext: the owner's Dd4\n```\nE\npython3 scripts/ilio.py apply < /tmp/il.txt 2>&1 | tail -1",
+        "B=$(cat <<EOF\nThe owner's note (today).\nEOF\n) && gh issue comment 1 --body \"$B\"",
+        "cat <<EOF | tee notes.md\nit's (x) $(date)\nEOF",
+    ] {
+        assert_eq!(anchor_writes(command).err(), None, "{command}");
+        assert_eq!(verdict(&fx, command), None, "denied: {command}");
+    }
+}
+
+/// #13057 C3: an unquoted body's substitution, a body a shell reads, and a
+/// write on the operator line are still judged; an unclosed backtick in an
+/// unquoted body is still a parse error.
+#[test]
+fn an_unquoted_or_shell_read_heredoc_write_is_still_denied_13057() {
+    let fx = main_checkout();
+    for command in [
+        "cat >> f.md <<EOF\nBob's $(echo x > ~/.trusty-mpm/config.toml)\nEOF", // path-literal: allow (guard input)
+        "cat <<EOF | tee f.md\nit's `cp a ~/.trusty-mpm/config.toml`\nEOF", // path-literal: allow (guard input)
+        "$D a; cat <<EOF | tee ~/.trusty-mpm/config.toml\nit's\nEOF", // path-literal: allow (guard input)
+        "bash x.sh; bash <<'E'\ncp a ~/.trusty-mpm/config.toml\nE", // path-literal: allow (guard input)
+        "f() { bash; }; f <<'E'\ncp a ~/.trusty-mpm/config.toml\nE", // path-literal: allow (guard input)
+        "cat <<'E' | bash\ncp a ~/.trusty-mpm/config.toml\nE", // path-literal: allow (guard input)
+        "x; { bash; } <<'E'\ncp a ~/.trusty-mpm/config.toml\nE", // path-literal: allow (guard input)
+    ] {
+        let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+    let open = "cat <<EOF | sed -n 1p\nit's a `x\nEOF";
+    assert!(verdict(&fx, open).is_some(), "allowed: {open}");
+}
