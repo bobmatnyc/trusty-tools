@@ -102,6 +102,8 @@ pub fn bind(registry: &mut ToolRegistry, assistant: &str) {
                     | "memory_list"
                     | "memory_search"
                     | "search_memory"
+                    // #12453 M47: own-palace forget; `arguments` forces the palace.
+                    | "memory_forget"
             )
     });
     for tool in registry.tools.values_mut() {
@@ -113,7 +115,14 @@ pub fn bind(registry: &mut ToolRegistry, assistant: &str) {
             });
         }
     }
-    for name in ["memory_remember", "memory_write", "memory_recall"] {
+    // #12453 M47: list and forget, so a fact can be found and corrected.
+    for name in [
+        "memory_remember",
+        "memory_write",
+        "memory_recall",
+        "memory_list",
+        "memory_forget",
+    ] {
         if !registry.contains(name) {
             registry.register(Arc::new(BoundMemory {
                 name: name.into(),
@@ -158,7 +167,10 @@ fn arguments(
         "memory_search" | "search_memory" => "memory_recall",
         op => op,
     };
-    let write = matches!(op, "memory_remember" | "memory_write" | "memory_store");
+    let remember = matches!(op, "memory_remember" | "memory_write" | "memory_store");
+    let forget = op == "memory_forget";
+    // #12453 M47: a forget mutates the palace, so it is held like a write.
+    let write = remember || forget;
     let supported = write
         || matches!(
             op,
@@ -228,7 +240,9 @@ fn arguments(
     ] {
         map.remove(key);
     }
-    let method = if write {
+    let method = if forget {
+        "memory_forget"
+    } else if remember {
         "memory_remember"
     } else if broad {
         "memory_recall_all"
@@ -250,19 +264,79 @@ fn arguments(
     if let Some(text) = map.remove("content") {
         map.entry("text").or_insert(text);
     }
-    let permitted: &[&str] = if write {
-        &["palace", "text", "context", "tags", "room"]
+    // #12453 M47: `fact_key`/`expires_at` reach the daemon; a slot write retires
+    // the slot's prior drawer, so recall returns only the correction.
+    let permitted: &[&str] = if forget {
+        &["palace", "drawer_id"]
+    } else if remember {
+        &[
+            "palace",
+            "text",
+            "context",
+            "tags",
+            "room",
+            "fact_key",
+            "expires_at",
+        ]
     } else if method == "memory_list" {
         &["palace", "tag", "limit", "room", "wing"]
     } else {
         &["palace", "query", "q", "top_k", "room", "wing"]
     };
     map.retain(|key, _| permitted.contains(&key.as_str()));
-    if write {
+    if remember {
         map.remove("allow_secret_like");
         map.insert("force".into(), json!(true));
+        fact_slot(map)?;
     }
     Ok((method.into(), args))
+}
+
+/// How long a corrected fact stays current when the model names no expiry.
+///
+/// Why: #12453 M47 — the daemon retires a `fact_key` drawer after 24 hours by
+/// default (ADR-0028), which suits a PR state, not "my daughter's name". An
+/// assistant fact holds until the next write to its slot replaces it.
+const FACT_SLOT_DAYS: i64 = 3650;
+
+/// Validate a write's `fact_key` and give it a lifetime.
+///
+/// Why: a key the daemon rejects is stored as an ordinary drawer, so the old
+/// fact stays current beside the new one; refusing it here lets the model fix
+/// the key instead.
+/// What: no `fact_key` leaves `map` unchanged (and refuses a lone
+/// `expires_at`). Otherwise the key must be `<domain>:<id>/<aspect>`, each
+/// segment `[A-Za-z0-9._-]`, at most 128 bytes; a missing `expires_at` is set
+/// [`FACT_SLOT_DAYS`] ahead.
+/// Test: `fact_key_writes_replace_and_plain_writes_accumulate`.
+fn fact_slot(map: &mut serde_json::Map<String, Value>) -> Result<(), String> {
+    let Some(key) = map.get("fact_key") else {
+        if map.contains_key("expires_at") {
+            return Err("expires_at needs a fact_key".into());
+        }
+        return Ok(());
+    };
+    let key = key.as_str().ok_or("fact_key must be a string")?;
+    let valid = key.len() <= 128
+        && key.split_once(':').is_some_and(|(domain, rest)| {
+            rest.split_once('/').is_some_and(|(id, aspect)| {
+                [domain, id, aspect].iter().all(|s| {
+                    !s.is_empty()
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+                })
+            })
+        });
+    if !valid {
+        return Err(format!(
+            "fact_key `{key}` must be `<topic>:<subject>/<aspect>`, e.g. `person:daughter/name`"
+        ));
+    }
+    if !map.contains_key("expires_at") {
+        let until = chrono::Utc::now() + chrono::Duration::days(FACT_SLOT_DAYS);
+        map.insert("expires_at".into(), json!(until.to_rfc3339()));
+    }
+    Ok(())
 }
 
 #[async_trait]
@@ -276,7 +350,7 @@ impl ToolExecutor for BoundMemory {
     fn restricted_tiers(&self) -> &[crate::rbac::ServiceTier] {
         if matches!(
             operation(&self.name),
-            "memory_remember" | "memory_write" | "memory_store"
+            "memory_remember" | "memory_write" | "memory_store" | "memory_forget"
         ) {
             return &[
                 crate::rbac::ServiceTier::ReadOnly,
@@ -294,8 +368,12 @@ impl ToolExecutor for BoundMemory {
             "memory_remember" | "memory_write" | "memory_store"
         );
         let list = operation(&self.name) == "memory_list";
+        // #12453 M47: forget takes a drawer id from `memory_list`; writes take a slot.
+        if operation(&self.name) == "memory_forget" {
+            return json!({"type":"function","function":{"name":self.name,"description":"Delete one drawer from this assistant's own memory by the drawer_id memory_list shows. Another assistant's drawer is refused.","parameters":{"type":"object","additionalProperties":false,"properties":{"drawer_id":{"type":"string"}},"required":["drawer_id"]}}});
+        }
         let mut properties = if write {
-            json!({"text":{"type":"string","minLength":1},"tags":{"type":"array","items":{"type":"string"}},"context":{"type":"string"},"room":{"type":"string"}})
+            json!({"text":{"type":"string","minLength":1},"tags":{"type":"array","items":{"type":"string"}},"context":{"type":"string"},"room":{"type":"string"},"fact_key":{"type":"string","description":"Slot `<topic>:<subject>/<aspect>`, e.g. `person:daughter/name`. A later write to the same slot replaces this fact."},"expires_at":{"type":"string","description":"Optional RFC 3339 time the fact stops being current; needs fact_key."}})
         } else if list {
             json!({"tag":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100},"room":{"type":"string"},"wing":{"type":"string"}})
         } else {
@@ -380,11 +458,25 @@ async fn call(
             .cloned()
             .unwrap_or(json!(policy.namespace))
     };
+    let slot = args.get("fact_key").is_some();
     let result = rpc(socket, method, args, timeout).await?;
     if method == "memory_remember" {
         anyhow::ensure!(
             result.get("status").and_then(Value::as_str) == Some("stored"),
             "Memory was not stored: {result}"
+        );
+        // #12453 M47: a slot the daemon refused leaves the old fact current.
+        anyhow::ensure!(
+            !slot || result.get("tier").and_then(Value::as_str) == Some("C"),
+            "Memory was stored but did not replace the slot's prior fact: {result}"
+        );
+    }
+    if method == "memory_forget" {
+        // #12453 M47: the palace is forced to the own one, so a drawer of
+        // another assistant answers `not_found` and nothing is deleted.
+        anyhow::ensure!(
+            result.get("status").and_then(Value::as_str) == Some("deleted"),
+            "refused: that drawer is not in this assistant's palace: {result}"
         );
     }
     Ok(json!({"namespace":namespace,"assistant":policy.assistant_id,"result":result}))
@@ -456,6 +548,10 @@ pub fn recall_stores(config: &crate::agents::AgentConfig) -> crate::stores::Stor
     }
     stores
 }
+
+#[cfg(test)]
+#[path = "assistant_memory_tests.rs"]
+mod m47_tests;
 
 #[cfg(test)]
 mod tests {

@@ -27,8 +27,8 @@ fn the_scope_is_the_7428_palace() {
         .expect("a usable instance id resolves a palace");
     assert_eq!(
         scope.as_str(),
-        "izzie",
-        "the scope must be the instance-id palace #7428 derives"
+        crate::assistants::derived_palace("izzie"),
+        "the scope must be the palace derived from the instance id (#12453 M47)"
     );
 }
 

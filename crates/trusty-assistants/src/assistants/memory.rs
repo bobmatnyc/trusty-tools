@@ -12,11 +12,13 @@
 //! What: [`MemoryConfig`] is the `[memory]` table in an assistant home's
 //! `config.toml` — `palace` (an explicit id for this assistant) and `fan_out`
 //! (other assistant INSTANCE ids whose palaces are also recalled from).
-//! [`own_palace`] is the ONE resolution rule, applied identically to this
-//! assistant and to every fan-out target: the `[[stores]]` binding's `palace`
-//! when it declares one, else `[memory] palace`, else the instance id itself.
-//! The binding wins so the shipped `cto` and `owner-profile` bindings keep
-//! reading the same palaces they always did — this change migrates no data.
+//! [`own_palace_for`] is the ONE resolution rule, applied identically to this
+//! assistant and to every fan-out target, and shared by the ask read path and
+//! the memory tools (#12453 M47): a namespace already pinned in the home's
+//! `stores/memory-policy/state.json`, else [`own_palace`] — the `[[stores]]`
+//! binding's `palace`, else `[memory] palace`, else [`derived_palace`]
+//! (`assistant-<sha256(id)>`). The pin and the binding win so no existing
+//! palace moves — this change migrates no data.
 //! [`resolve_palace_plan_in`] turns that rule plus the fan-out list into the
 //! [`PalacePlan`] the chat path recalls against.
 //!
@@ -75,8 +77,10 @@ pub enum PalaceSource {
     Binding,
     /// `[memory] palace` in the assistant home's `config.toml`.
     Config,
-    /// Derived from the assistant instance id (the #7428 default).
+    /// Derived from the instance id: [`derived_palace`] (#12453 M47).
     InstanceId,
+    /// Pinned by an earlier resolve in the home's memory-policy state (#12453 M47).
+    Pinned,
     /// Nothing resolved: the agent name is not a usable instance id.
     #[default]
     Unresolved,
@@ -110,15 +114,39 @@ impl PalacePlan {
     }
 }
 
-/// The palace `name` reads and writes — the ONE rule, used everywhere.
+/// Why an assistant home's own palace could not be resolved (#12453 M47).
+///
+/// Test: `crate::assistants::memory_policy::tests::a_pinned_namespace_is_kept_by_both_paths`.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum OwnPalaceError {
+    /// The home's memory-policy state exists but cannot be read.
+    #[error("cannot read the pinned memory namespace: {0}")]
+    PinUnreadable(String),
+    /// The pinned namespace and the `[[stores]]` binding name different palaces.
+    #[error(
+        "pinned memory namespace `{pinned}` differs from the bound palace `{bound}`; \
+         repair ownership before using memory"
+    )]
+    PinConflict { pinned: String, bound: String },
+}
+
+/// The palace derived from an assistant name: `assistant-<sha256(name)>`,
+/// 58 characters. The pre-#12453 tool namespace, kept unchanged (ruling M47).
+pub fn derived_palace(name: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("assistant-{:x}", Sha256::digest(name.as_bytes()))[..58].into()
+}
+
+/// The palace `name` reads and writes when nothing is pinned yet.
 ///
 /// Why: applying a different rule to this assistant than to a fan-out target
 /// would let a recall reach a palace the target itself never writes to. One
 /// function, called from both positions, is what makes that impossible.
 /// What: the binding's non-blank `palace`, else the config's non-blank `palace`,
-/// else `name` when it is a usable instance id. `None` (with
+/// else [`derived_palace`] when `name` is a usable instance id. `None` (with
 /// [`PalaceSource::Unresolved`]) only in that last failure, which is how a
-/// non-assistant agent keeps its pre-#7428 "no palace" behaviour.
+/// non-assistant agent keeps its pre-#7428 "no palace" behaviour. Callers with
+/// a home use [`own_palace_for`], which honours a pinned namespace first.
 /// Test: `super::tests::memory_tests::binding_palace_wins_over_config_and_id`,
 /// `super::tests::memory_tests::instance_id_is_the_palace_without_a_binding`,
 /// `super::tests::memory_tests::an_unusable_name_resolves_no_palace`.
@@ -137,8 +165,54 @@ pub fn own_palace(
         return (Some(palace), PalaceSource::Config);
     }
     match AssistantInstanceId::new(name) {
-        Ok(id) => (Some(id.to_string()), PalaceSource::InstanceId),
+        // #12453 M47: the tools' `assistant-<hash>` name, so chat and tools agree.
+        Ok(id) => (Some(derived_palace(id.as_str())), PalaceSource::InstanceId),
         Err(_) => (None, PalaceSource::Unresolved),
+    }
+}
+
+/// The palace `home` reads and writes — the ONE rule, used everywhere.
+///
+/// Why: #12453 M47 — the ask read path and the memory tools used two rules
+/// (instance id vs `assistant-<hash>`), which agreed only after a binding
+/// rewrite that no longer runs. One function with no such precondition makes
+/// both resolve the same palace.
+/// What: the namespace pinned in `stores/memory-policy/state.json` when one
+/// is (an error when it disagrees with the binding's palace), else
+/// [`own_palace`]. Reads only; the tools' policy resolve writes the pin.
+/// Test: `crate::assistants::memory_policy::tests::chat_and_tool_paths_resolve_one_palace`,
+/// `crate::assistants::memory_policy::tests::a_pinned_namespace_is_kept_by_both_paths`.
+pub fn own_palace_for(
+    home: &AssistantHome,
+    binding: Option<&AgentStoreBinding>,
+    config: &MemoryConfig,
+) -> Result<(String, PalaceSource), OwnPalaceError> {
+    // A plain read: the pin only names a palace. The policy resolve that
+    // writes it keeps its own symlink-refusing persistence.
+    let pinned = match std::fs::read(super::memory_policy::state_path(home)) {
+        Ok(raw) => Some(
+            serde_json::from_slice::<super::memory_policy::MemoryPolicy>(&raw)
+                .map_err(|e| OwnPalaceError::PinUnreadable(e.to_string()))?,
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(OwnPalaceError::PinUnreadable(e.to_string())),
+    };
+    if let Some(pinned) = pinned.map(|p| p.namespace) {
+        if let Some(bound) = binding
+            .and_then(|b| b.palace.as_deref())
+            .and_then(non_blank)
+        {
+            if bound != pinned {
+                return Err(OwnPalaceError::PinConflict { pinned, bound });
+            }
+        }
+        return Ok((pinned, PalaceSource::Pinned));
+    }
+    let id = home.id().as_str();
+    match own_palace(binding, config, id) {
+        (Some(palace), source) => Ok((palace, source)),
+        // A home id is always a usable instance id, so this arm is not reached.
+        (None, _) => Ok((derived_palace(id), PalaceSource::InstanceId)),
     }
 }
 
@@ -215,16 +289,21 @@ pub fn write_memory_config(
 /// [`own_palace`].
 /// What: the target's `[[stores]]` binding (parsed partially, so a package
 /// `agent.toml` with no `[llm]` table still resolves) and its `[memory]` table,
-/// fed through [`own_palace`]. Falls back to the id itself, which is what
-/// [`own_palace`] returns for a valid id anyway.
+/// fed through [`own_palace_for`]. `None` when the target's own palace does
+/// not resolve, so the reader skips it.
 /// Test: `super::tests::memory_tests::fan_out_ids_resolve_through_the_same_rule`.
-pub fn palace_for_instance(dirs: &[PathBuf], root: &Path, id: &AssistantInstanceId) -> String {
+pub fn palace_for_instance(
+    dirs: &[PathBuf],
+    root: &Path,
+    id: &AssistantInstanceId,
+) -> Option<String> {
     let stores = crate::stores::binding::load_stores(dirs, id.as_str()).unwrap_or_default();
     let home = AssistantHome::under(root, id.clone());
     let config = read_memory_config(&home);
-    own_palace(stores.primary(), &config, id.as_str())
-        .0
-        .unwrap_or_else(|| id.to_string())
+    // #12453 M47: the target's pin counts too.
+    own_palace_for(&home, stores.primary(), &config)
+        .ok()
+        .map(|(palace, _)| palace)
 }
 
 /// The palaces `name` recalls from this turn, against explicit roots.
@@ -246,11 +325,25 @@ pub fn resolve_palace_plan_in(
     name: &str,
     binding: Option<&AgentStoreBinding>,
 ) -> PalacePlan {
-    let config = match AssistantInstanceId::new(name) {
-        Ok(id) => read_memory_config(&AssistantHome::under(root, id)),
-        Err(_) => MemoryConfig::default(),
+    // #12453 M47: a home resolves through `own_palace_for`, pin first; an
+    // unresolvable one recalls nothing rather than a guessed palace.
+    let (config, own, source) = match AssistantInstanceId::new(name) {
+        Ok(id) => {
+            let home = AssistantHome::under(root, id);
+            let config = read_memory_config(&home);
+            match own_palace_for(&home, binding, &config) {
+                Ok((own, source)) => (config, Some(own), source),
+                Err(error) => {
+                    tracing::warn!(assistant = name, %error, "own palace unresolved");
+                    (config, None, PalaceSource::Unresolved)
+                }
+            }
+        }
+        Err(_) => {
+            let (own, source) = own_palace(binding, &MemoryConfig::default(), name);
+            (MemoryConfig::default(), own, source)
+        }
     };
-    let (own, source) = own_palace(binding, &config, name);
     let mut fan_out: Vec<String> = Vec::new();
     for raw in &config.fan_out {
         let Ok(id) = AssistantInstanceId::new(raw) else {
@@ -259,7 +352,9 @@ pub fn resolve_palace_plan_in(
         if id.as_str() == name {
             continue;
         }
-        let palace = palace_for_instance(dirs, root, &id);
+        let Some(palace) = palace_for_instance(dirs, root, &id) else {
+            continue;
+        };
         if Some(&palace) == own.as_ref() || fan_out.contains(&palace) {
             continue;
         }
