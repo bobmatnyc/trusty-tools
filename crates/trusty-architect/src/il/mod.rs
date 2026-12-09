@@ -19,11 +19,14 @@ pub mod cli;
 pub mod cli_read;
 pub mod cli_verbs;
 pub mod digest;
+pub mod dispatch; // #12298: `datg check-dispatch`, unwired
 pub mod error;
 pub mod evidence;
 pub mod fit; // #12294: datg fits over-long free text (2b2096bf06)
 pub mod freshness;
 pub mod guards; // #12298: `datg_guards.py`, unwired
+pub mod hook; // #12298: `datg hook` (`hook_output`, `run_hook`), unwired
+mod hook_remind; // #12298: the hook's reminders line and digest guard, raising as the Python does
 pub mod ids;
 pub mod ilio;
 pub mod json;
@@ -42,6 +45,7 @@ pub mod remind;
 pub mod schema;
 pub mod session;
 pub mod size;
+pub mod stamp; // #12298: `datg stamp` and the hook-warning log, unwired
 pub mod store;
 pub mod time;
 pub mod wip;
