@@ -347,6 +347,10 @@ fn is_cloud_only(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| crate::core::cloud_file::is_dataless(&m))
 }
 
+#[cfg(test)]
+#[path = "index_admission_cloud_13137_tests.rs"]
+mod cloud_13137_tests;
+
 /// Whether the live policy indexes a path — or whether that could not be decided.
 ///
 /// Why (#7396): [`apply_modified`] routes a negative answer into the REMOVAL

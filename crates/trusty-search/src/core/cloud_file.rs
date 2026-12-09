@@ -17,8 +17,38 @@ pub fn is_dataless_flags(flags: u32) -> bool {
     flags & SF_DATALESS != 0
 }
 
+/// Test seam: files (by device and inode) that [`is_dataless`] reports as
+/// dataless, since a test cannot make the OS evict a file.
+#[cfg(test)]
+static TEST_DATALESS: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(Vec::new());
+
+/// Test seam: make [`is_dataless`] report `path` as dataless. Process-wide,
+/// keyed by inode, so a stat on any thread sees it; each test uses its own
+/// tempdir, so marks never collide.
+#[cfg(test)]
+pub(crate) fn mark_dataless_for_test(path: &std::path::Path) {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path).expect("stat the file to mark");
+    TEST_DATALESS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push((meta.dev(), meta.ino()));
+}
+
 /// Whether `meta` describes a dataless (cloud-only) file. Never opens the file.
 pub fn is_dataless(meta: &std::fs::Metadata) -> bool {
+    #[cfg(test)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let key = (meta.dev(), meta.ino());
+        if TEST_DATALESS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(&key)
+        {
+            return true;
+        }
+    }
     #[cfg(target_os = "macos")]
     {
         use std::os::macos::fs::MetadataExt;
