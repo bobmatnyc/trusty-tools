@@ -2077,7 +2077,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   function editEnd() {
     if (!editing) return;
-    editing = false; saving = false; $("rd-edit").hidden = true; $("rd-md").hidden = false; $("rd-edit-btn").hidden = !docSha; copyVis();
+    editing = false; saving = false; delete $("rd-ta").__typed; $("rd-edit").hidden = true;   /* #12717: saved or discarded text is no longer a draft */ $("rd-md").hidden = false; $("rd-edit-btn").hidden = !docSha; copyVis();
   }
   function editCancel() {
     if (!editing) return;
@@ -3883,8 +3883,10 @@ html.lib-strip.rd-open body { padding-right: 0; }
     inputs.forEach((i) => { if (i.id && i.value && String(i.type || "").toLowerCase() !== "password") drafts[i.id] = i.value; });
     return drafts;
   }
-  function restoreDrafts(drafts, lookup) {   /* lookup(id) -> the rebuilt field; a field the store already filled is left alone */
-    for (const id in drafts) { const i = lookup(id); if (i && !i.value) i.value = drafts[id]; }
+  /* #12717: ids whose text is still what the viewer typed (el.__typed), so a restore keeps them drafts */
+  function typedIds(inputs) { return inputs.filter((i) => i.id && i.value && "__typed" in i && i.value === i.__typed).map((i) => i.id); }
+  function restoreDrafts(drafts, lookup, typed) {   /* lookup(id) -> the rebuilt field; a field the store already filled is left alone */
+    for (const id in drafts) { const i = lookup(id); if (i && !i.value) { i.value = drafts[id]; if (typed && typed.indexOf(id) >= 0) i.__typed = i.value; } }
   }
   /* END keepView */
   document.addEventListener("click", (e) => {
@@ -6331,12 +6333,12 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (eff.state !== st) badge.dataset.eff = eff.state; else delete badge.dataset.eff;
     const tz = $("set-tz"), s0 = $("set-sleep-start");
     const val = (k) => (settings && typeof settings[k] === "string" ? settings[k] : "");
-    if (document.activeElement !== tz) tz.value = val("tz") || browserTz();
-    if (document.activeElement !== s0) s0.value = val("sleep_start");
+    if (document.activeElement !== tz) fillField(tz, val("tz") || browserTz());   /* #12717: a repaint is not a draft */
+    if (document.activeElement !== s0) fillField(s0, val("sleep_start"));
     [tz, s0].forEach((i) => { i.disabled = readOnly; });
     const b = briefOf(settings), be = $("set-brief-enabled"), bt = $("set-brief-time"), bd = Array.from(document.querySelectorAll("#set-brief-days input"));
     if (document.activeElement !== be) be.checked = b.enabled;
-    if (document.activeElement !== bt) bt.value = b.time;
+    if (document.activeElement !== bt) fillField(bt, b.time);
     bd.forEach((i) => { if (document.activeElement !== i) i.checked = b.days.indexOf(i.dataset.day) >= 0; });
     [be, bt].concat(bd).forEach((i) => { i.disabled = readOnly; });
     const lv = $("set-level");   /* #11064 */
@@ -6454,16 +6456,17 @@ html.lib-strip.rd-open body { padding-right: 0; }
   const DRAFT_KEY = "aq-drafts";
   window.__stashDrafts = function () {
     try {
-      const d = captureDrafts(Array.from(document.querySelectorAll(".wrap input[id], .wrap textarea[id]")));
-      if (Object.keys(d).length) window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ at: Date.now(), drafts: d }));
+      const f = Array.from(document.querySelectorAll(".wrap input[id], .wrap textarea[id]")), d = captureDrafts(f);
+      if (Object.keys(d).length) window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ at: Date.now(), drafts: d, typed: typedIds(f) }));
     } catch (_) {}
   };
+  let stashedTyped = [];
   let stashedDrafts = (function () {
-    try { const v = JSON.parse(window.sessionStorage.getItem(DRAFT_KEY) || "null"); window.sessionStorage.removeItem(DRAFT_KEY); return v && Date.now() - v.at < 120000 ? v.drafts : null; } catch (_) { return null; }
+    try { const v = JSON.parse(window.sessionStorage.getItem(DRAFT_KEY) || "null"); window.sessionStorage.removeItem(DRAFT_KEY); if (!(v && Date.now() - v.at < 120000)) return null; stashedTyped = Array.isArray(v.typed) ? v.typed : []; return v.drafts; } catch (_) { return null; }
   })();
   function restoreStashed() {
     if (!stashedDrafts) return;
-    restoreDrafts(stashedDrafts, $);
+    restoreDrafts(stashedDrafts, $, stashedTyped);
     Object.keys(stashedDrafts).forEach((id) => { if ($(id)) delete stashedDrafts[id]; });
     if (!Object.keys(stashedDrafts).length) stashedDrafts = null;
   }
@@ -6555,11 +6558,12 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (n.previousElementSibling !== a || !n.parentNode) a.insertAdjacentElement("afterend", n);
   }
   function tickHold() {
+    if (listsDeferred && !hold.pending() && !listsBusy(document)) render(true);   /* lists a data refresh left alone land once no row is expanded and no draft is typed */
     if (!hold.pending()) return;
     const act = document.activeElement, id = act && act.id ? act.id : "";
     const r = hold.settle();
     if (!r.ran) { paintHold(); return; }
-    if (r.render) render();
+    if (r.render) render(true);
     paintHold();
     const a = id ? $(id) : null;   /* the update landed: keep the typed draft, cursor at the end */
     if (a && a.setSelectionRange) { try { if (a !== document.activeElement) a.focus({ preventScroll: true }); a.setSelectionRange(a.value.length, a.value.length); } catch (_) {} }
@@ -6567,31 +6571,67 @@ html.lib-strip.rd-open body { padding-right: 0; }
   setInterval(tickHold, 1000);
   function applyStore(fn, quiet) {   /* a store snapshot: applied now, or queued while an input is open */
     const r = hold.offer(fn, quiet);
-    if (r.ran) { if (r.render) render(); } else paintHold();
+    if (r.ran) { if (r.render) render(true); } else paintHold();
   }
   const live = (fn, quiet) => (snap) => applyStore(() => fn(snap), quiet);
 
+  /* BEGIN listSkip */
+  /* A data refresh rebuilds only the lists whose key changed since their last build (key: the JSON of the rows the list reads). */
+  function makeListSkip() {
+    const last = Object.create(null);
+    /* build runs fn when forced or the key changed; the key is kept only after fn returns, so a build that threw runs again on the same data */
+    return { build(name, key, force, fn) { if (!force && last[name] === key) return false; fn(); last[name] = key; return true; } };
+  }
+  /* #12717: one draft rule for every editor. A trusted input event records the typed value on the field (el.__typed). A field holds a draft while it is not read-only, not a search or filter box, holds non-blank text, and that text is still the text the viewer typed. A value the page wrote (a repaint, a prefill, a loaded file) is not a draft. */
+  const isEditor = (e) => e.tagName === "TEXTAREA" || /^(text|url|email|password|time)$/.test(e.type || "text");   /* a checkbox's "on" is not text */
+  const isSearch = (e) => e.type === "search" || /(^q-|find$|filter$)/.test(e.id || "") || !!(e.classList && e.classList.contains("pf-input"));
+  function isDraft(e) {
+    if (e.readOnly || !isEditor(e) || isSearch(e) || !("__typed" in e)) return false;
+    return String(e.value || "").trim() !== "" && e.value === e.__typed;
+  }
+  /* A page write that replaces a field's text drops the typed mark, so a repaint that echoes the saved text back is not a draft. */
+  function fillField(e, v) { e.value = v; delete e.__typed; }
+  if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("input", (ev) => { const t = ev.target; if (ev.isTrusted === true && t && "value" in t) t.__typed = t.value; }, true);
+  const hasDraftIn = (doc) => Array.from(doc.querySelectorAll("input, textarea")).some(isDraft);
+  /* #12717: while a field holds a draft, a data refresh leaves the lists alone; the data is kept and lands once the draft ends. An expanded row alone does not hold them. */
+  function listsBusy(doc) { return hasDraftIn(doc); }
+  /* The shim's checkRev reload waits on the same rule. */
+  if (typeof window !== "undefined") window.__hasDraft = () => hasDraftIn(document);
+  /* END listSkip */
+  const listSkip = makeListSkip();
+  let listsDeferred = false;
   /* ---------- render, keeping unsent drafts and focus across live updates ---------- */
-  function render() {
+  /* data: a store snapshot or poll asked for it; a viewer action calls render() and always rebuilds. */
+  function render(data) {
     hold.settle();   /* a waiting update lands here once its input is closed or its time is up */
     if (drag) { renderPending = true; return; }   /* never rebuild the list under a finger */
     renderPending = false;
-    const drafts = captureDrafts(Array.from(document.querySelectorAll(".wrap input[id], .wrap textarea[id]")));
+    const defer = !!data && listsBusy(document);
+    listsDeferred = defer;
+    const fields = Array.from(document.querySelectorAll(".wrap input[id], .wrap textarea[id]")), drafts = captureDrafts(fields), typed = typedIds(fields);
     const active = document.activeElement && document.activeElement.id ? document.activeElement.id : null;
     const caret = active && document.activeElement.selectionStart != null ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     const sx = window.scrollX, sy = window.scrollY;
     renderHeader();
+    const prog = [...progress], J = (...a) => JSON.stringify([view, bar, readOnly, loaded, loadFailed, meta].concat(a, [...optimisticRank], [...optimisticKind], [...optimisticRm], [...optimisticSteps]));
+    const want = (name, key, fn) => { if (!defer) listSkip.build(name, key, !data, fn); };   /* keys are recorded on every build, so a later data refresh compares with what is shown */
+    const keepRows = new Map(refRows);   /* a skipped list keeps its rows, so its in-page links still resolve */
     buildRefs();
-    renderAsks();
-    renderQuestions();
-    if (!SESSION) { renderSessions(); renderWorktrees(); renderAccounts(); }   /* before goals, so goal rows know which session names have rows */
-    renderGoals();
+    want("asks", J(items, questions, goals, sessions, fleet, prog), renderAsks);
+    want("questions", J(items, questions, goals, sessions, prog), renderQuestions);
+    if (!SESSION) {   /* before goals, so goal rows know which session names have rows */
+      want("sessions", J(sessions, fleet, goals, items, prog, wtMap, wtEntries, wtState), renderSessions);
+      want("worktrees", J(wtEntries, wtFormer, wtState, sessions, fleet), renderWorktrees);
+      want("accounts", J(accounts, items), renderAccounts);
+    }
+    want("goals", J(goals, items, sessions, fleet, prog, removals, tunes, reorders, priorities, wtMap, wtEntries, wtState, [...optimisticCmd], [...optimisticTune]), renderGoals);
+    keepRows.forEach((r, k) => { if (!refRows.has(k) && r.isConnected) refRows.set(k, r); });
     if (window.scrollX !== sx || window.scrollY !== sy) window.scrollTo(sx, sy);   /* a rebuild never moves the page */
     if (window.navView) window.navView.render();
     if (window.DocReader && window.DocReader.count) window.DocReader.count();
     if (pendingHash && showRef(pendingHash)) pendingHash = "";
     applyPulses();
-    restoreDrafts(drafts, $);
+    restoreDrafts(drafts, $, typed);
     restoreStashed();
     paintHold();
     if (active) {
@@ -6645,18 +6685,18 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!SESSION) db.collection("effort_tunes").onSnapshot(live((snap) => { tunes = rows(snap); optimisticTune.forEach((gid) => { if (tunePending(tunes, gid)) optimisticTune.delete(gid); }); }), () => {});
     db.collection("goal_reorders").orderBy("at", "desc").limit(20).onSnapshot(live((snap) => { reorders = rows(snap); }), () => {});
     if (!SESSION) {
-      /* Live tmux truth for the Sessions count and the four statuses; the server asks `tmux ls` (cached 4 s). */
+      /* Live tmux truth for the Sessions count and the four statuses; the server asks `tmux ls` (cached 15 s). */
       const pollFleet = () => fetch("/api/fleet", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
-        if (d && JSON.stringify(d) !== JSON.stringify(fleet)) { fleet = d; paneCtl.sync(d); render(); }
+        if (d && JSON.stringify(d) !== JSON.stringify(fleet)) { fleet = d; paneCtl.sync(d); render(true); }
       }).catch(() => {});
-      /* #12663: each session's own worktree (the `current` row) rides GET /api/harness (the Live data, swr-cached 4 s); a failure keeps the last map. */
+      /* #12663: each session's own worktree (the `current` row) rides GET /api/harness (the Live data, swr-cached 15 s); a failure keeps the last map. */
       const pollWt = () => fetch("/api/harness", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
         const m = {}; ((d && d.sessions) || []).forEach((x) => { if (!x || !x.name) return; const c = Array.isArray(x.worktrees) ? x.worktrees.filter((w) => w && w.current)[0] : null, ag = Array.isArray(x.agent_worktrees) ? x.agent_worktrees : []; if (c || ag.length) m[x.name] = { cur: c || null, agents: ag }; });
         const f = d && Array.isArray(d.former_sessions) ? d.former_sessions : [], we = d ? worktreeEntries(d) : wtEntries;   /* the Worktrees view reads the same reply */
         const first = wtState === "ok" ? "ok" : d ? "ok" : "failed";   /* a failed first read says so; a later failure keeps the last entries */
-        if (d && (JSON.stringify(m) !== JSON.stringify(wtMap) || JSON.stringify(f) !== JSON.stringify(wtFormer) || JSON.stringify(we) !== JSON.stringify(wtEntries) || wtState !== "ok")) { wtMap = m; wtFormer = f; wtEntries = we; wtState = "ok"; render(); }
-        else if (first !== wtState) { wtState = first; render(); }
-      }).catch(() => { if (wtState === "loading") { wtState = "failed"; render(); } });
+        if (d && (JSON.stringify(m) !== JSON.stringify(wtMap) || JSON.stringify(f) !== JSON.stringify(wtFormer) || JSON.stringify(we) !== JSON.stringify(wtEntries) || wtState !== "ok")) { wtMap = m; wtFormer = f; wtEntries = we; wtState = "ok"; render(true); }
+        else if (first !== wtState) { wtState = first; render(true); }
+      }).catch(() => { if (wtState === "loading") { wtState = "failed"; render(true); } });
       const paneCtl = paneControl(); $("list-q").before(paneCtl);   // #11065: page "Show session" control
       setInterval(() => { const n = Date.now(); paneViews.forEach((v) => { if (v.box.isConnected) v.tick(n); }); }, 5000);
       pollFleet(); setInterval(pollFleet, 15000); pollWt(); setInterval(pollWt, 15000);

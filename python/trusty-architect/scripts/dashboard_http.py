@@ -267,7 +267,7 @@ class Handler(BaseHTTPRequestHandler):
         cwds = {x.get("name"): roots[x.get("project")] for x in sdocs if x.get("name") and x.get("project") in roots}
         settings = next((d["data"] for d in snap["meta"] if d["id"] == "settings"), None)
         ustate = settings.get("user_state") if isinstance(settings, dict) else None   # settings absent: unknown, never sleeping
-        pane = dashboard_harness.pane_cwds()   # one git call per distinct cwd, read-only; the 4 s harness cache bounds the rate
+        pane = dashboard_harness.pane_cwds()   # one git call per distinct cwd, read-only; the 15 s harness cache bounds the rate
         read = lambda f: dashboard_harness.read_json(os.path.join(sv.inbox, f))
         shown = dashboard_harness.shown_names(read("dashboard-live.json"), read("dashboard-feed.json"))   # only the sessions build() serves spend the git budget
         wt = dashboard_harness.collect_worktrees(shown, pane, cwds)

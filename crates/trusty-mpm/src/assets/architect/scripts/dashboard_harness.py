@@ -2,7 +2,7 @@
 
 Why: the owner (2026-10-23 16:4xZ): show what each harness (tm-* PM session) and each of its subagents is doing, as it happens.
 What: read-only snapshot merged from files the poller and the PMs already write; no tmux call, no write, bounded reads
-(tails and per-file offsets, never a full scan). Cached ~4 s by the caller (HarnessCache).
+(tails and per-file offsets, never a full scan). Cached ~15 s by the caller (HarnessCache).
 Sources (each reported in `sources` as ok | empty | missing):
   live      inbox/dashboard-live.json   per session state + idle_min
   feed      inbox/dashboard-feed.json   per session ctx_k, out_tokens_1h, agents_active

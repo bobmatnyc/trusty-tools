@@ -287,7 +287,7 @@ class TestPage(unittest.TestCase):
         self.assertRegex(PAGE, r'\{ key: "worktrees", label: "Worktrees", secs: \["sec-worktrees"\], arch: true, count: "n-worktrees", subs: \[\["open", "All", "n-worktrees"\]\] \}')
         self.assertRegex(PAGE, r'<details class="sec" id="sec-worktrees" data-arch-only data-cat="worktrees">')
         self.assertIn('bindOpen($("sec-worktrees"), "sec:worktrees", false);', PAGE)   # the open state persists like the Sessions section
-        self.assertIn("renderSessions(); renderWorktrees(); renderAccounts();", PAGE)
+        self.assertRegex(PAGE, r"renderSessions\);\n[^\n]*renderWorktrees\);\n[^\n]*renderAccounts\);")
         self.assertIn("worktreeEntries(d)", PAGE)   # the Worktrees view reads the same GET /api/harness reply as the Sessions rows
         self.assertNotIn("innerHTML", PAGE[PAGE.index("/* BEGIN worktreesView */"):PAGE.index("/* END worktreesView */")])
 

@@ -21,7 +21,7 @@ IDLE_PARK_MIN = 15
 SLOW_TOKENS_1H = 20000
 TEXT_MAX = 160
 TAIL_BYTES = 256 * 1024
-CACHE_TTL_S = 4.0
+CACHE_TTL_S = 15.0   # was 4.0: each rebuild walks the transcript trees and holds the GIL (50-64% CPU with Live open); the page polls every 15 s
 def encode_cwd(cwd):
     """Claude's transcript directory name for a cwd (every non-alphanumeric byte becomes "-")."""
     return re.sub(r"[^A-Za-z0-9-]", "-", cwd or "")

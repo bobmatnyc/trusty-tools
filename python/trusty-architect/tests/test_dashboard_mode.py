@@ -265,7 +265,8 @@ class TestPageGates(ServerCase):
 
     def test_every_session_edit_is_conditional(self):
         g = 'typeof SESSION !== "undefined" && SESSION'
-        for needle in ("if (!SESSION) { renderSessions(); renderWorktrees(); renderAccounts(); }", 'if (!SESSION) db.collection("sessions")',
+        self.assertRegex(self.page_src, r"if \(!SESSION\) \{   /\* before goals[^\n]*\n[^\n]*renderSessions\);\n[^\n]*renderWorktrees\);\n[^\n]*renderAccounts\);\n    \}")
+        for needle in ('if (!SESSION) db.collection("sessions")',
                        'if (!SESSION) db.collection("accounts")', 'if (!SESSION) db.doc("meta/settings")',
                        "if (!(%s) && q.session)" % g, "if (!(%s) && it.session)" % g, "if (!(%s) && m &&" % g,
                        '"architect-dashboard") + "-open"', '"architect-dashboard") + "-seen"', "if (!SESSION) {\n    /* Named window",
