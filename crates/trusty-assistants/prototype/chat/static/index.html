@@ -161,7 +161,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .act-btn svg { width: 22px; height: 22px; }
 .act-btn:hover { color: var(--trusty-text-primary); }
 .act-btn[data-done] { color: var(--trusty-success); }
-.act-time { font-size: 14px; }
+/* issue 13125: the time comes first, at the reply's text edge; the hidden buttons after it keep their space. */
+.act-time { font-size: 14px; order: -1; }
 /* issue 13112: a centred day label between two rules before the first message of each local day; the owner's
    time sits under the pill. Both come from the stored turn, so a reload shows the same. */
 .day-sep { display: flex; align-items: center; gap: 12px; margin: 0 0 24px; font-size: 13px; color: var(--trusty-text-muted); text-align: center; }
@@ -1821,6 +1822,21 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (!r.ok) throw Object.assign(new Error(r.status + " " + (d.error || "")), { status: r.status }); // #12453: 404 is told apart
     return d;
   }
+  // See #13125: one read of a thread, with the assistant and thread fixed by the caller. A 401 is tried once
+  // more after FOLLOW_EVERY, then thrown: each try spends a gateway nonce. Null when that thread is no
+  // longer the assistant's open one, so a late answer is never painted into another thread.
+  async function rereadThread(aid, tid) {
+    for (let tries = 0; ; tries += 1) {
+      try {
+        const t = await getJson(threadURL(aid, tid));
+        const v = views.get(aid);
+        return v && v.threadId === tid ? t : null;
+      } catch (e) {
+        if (e.status !== 401 || tries >= 1) throw e;
+        await new Promise((r) => setTimeout(r, FOLLOW_EVERY));
+      }
+    }
+  }
   const line =(tag, text) => { const n = document.createElement(tag); n.textContent = text; return n; };
   // The links are built here from the assistant id and brief id, so a link can only be same-origin.
   function renderBriefLinks(aid, d) {
@@ -1966,7 +1982,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
     const actState = () => owner().activity && owner().activity.state;
     let settled = false, stopping = false, following = false;
-    owner().running.set(turnId, { ev, stop }); refreshHeader(); // #12984: Stop shows while this turn runs
+    let signedOut = false; // See #13125: a re-read stopped on its second 401; no further read spends a nonce
+    owner().running.set(turnId, { ev, stop, settle: settleSaved }); refreshHeader(); // #12984: Stop shows while this turn runs
     es.onopen = () => { opened = true; if (actState() === "waiting") act("working"); }; // #12453: the server claimed the turn before this
     const chunks = [], segment = []; // segment: this turn's text since its last tool step
     let prose = null; // #12453: streamed text goes in .stream, which carries the 120-character line cap
@@ -2025,7 +2042,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (turnOwner.get(turnId) !== current) { o.unread = true; say("reply landed in this thread", turnOwner.get(turnId)); }
       else { say(msg, turnOwner.get(turnId)); $("text").focus(); }
       refreshHeader(); renderSelector();
-      syncRequests(turnOwner.get(turnId), turnThread); // #12453: a new request, or an answer turn's reopened one
+      if (!signedOut) syncRequests(turnOwner.get(turnId), turnThread); // #12453: a new request, or an answer turn's reopened one
     };
     // Live mode: a backend failure is shown as is; there is never a mock reply.
     es.addEventListener("failure", (e) => {
@@ -2054,6 +2071,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
         if (opened) unconfirmed(answer); else lostAnswer(answer);
         return;
       }
+      // See #13125: a phone unlock can replace the gateway session, which ends the stream without its reply;
+      // a typed turn's saved state is read the way Stop reads it, so a reply the server finished still shows.
+      if (!failed && turnThread) { es.close(); follow(); return; }
       act("failed", "failed · stream closed early");
       if (!failed) failNote(owner().thread, "failed: stream closed early"); // #12453: a failure event already shows its own text
       finish("stream closed early for " + turnId);
@@ -2113,14 +2133,19 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     async function follow() {
       if (following) return; // #12984: one re-read loop per turn, whether the stream error or Stop starts it
       following = true;
+      const aid = turnOwner.get(turnId), tid = turnThread || ""; // See #13125: fixed at call time
       const until = Date.now() + FOLLOW_MS;
       let misses = 0;
       while (!settled) {
-        let x = null;
-        try {
-          const t = await getJson(route(turnOwner.get(turnId), "/api/threads/" + encodeURIComponent(turnThread || "")));
-          x = (Array.isArray(t.turns) ? t.turns : []).find((y) => y.turn_id === turnId) || null;
-        } catch (e) { x = null; }
+        let t;
+        try { t = await rereadThread(aid, tid); }
+        catch (e) {
+          if (e.status === 401) { signedOut = true; unsettled("its saved state could not be read (" + e.message.trim() + ")"); return; } // See #13125
+          t = undefined;
+        }
+        if (t === null) { offScreen(); return; } // See #13125: never painted into the thread now open
+        const ours = t && t.id === tid && t.assistant === aid && Array.isArray(t.turns);
+        const x = (ours && t.turns.find((y) => y && y.turn_id === turnId)) || null;
         misses = x ? 0 : misses + 1;
         if (x && x.state !== "open") { settleSaved(x); return; }
         if (misses >= FOLLOW_MISSES || Date.now() > until) {
@@ -2147,6 +2172,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       interruptedIn(bubble); act("stopped");
       finish("turn " + turnId + " stopped");
     }
+    // See #13125: the turn's thread is no longer open; its saved state shows when that thread is opened again.
+    function offScreen() {
+      if (settled) return;
+      if (owner().inflight <= 1) act("idle");
+      finish("turn " + turnId + " ended in a thread no longer open");
+    }
     function unsettled(why) {
       if (settled) return; // #12984
       act("failed", "not confirmed · " + why);
@@ -2156,6 +2187,37 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   // #12984: Stop ends the running turns of the assistant on screen; each settles from its saved state.
   $("stop-btn").onclick = () => { const v = current && views.get(current); if (v) [...v.running.values()].forEach((r) => r.stop()); };
+  // See #13125: a return to the page re-reads the open thread once, since a phone unlock can replace the
+  // gateway session mid-turn. A running turn settles from its saved state once that is done, failed or
+  // interrupted; with none running, a thread hidden over STALE_MS or restored from the back-forward cache
+  // is redrawn when the server's copy is newer. An answer for a thread no longer open is dropped.
+  const STALE_MS = 5000;
+  let hiddenAt = 0, rereading = false;
+  async function rereadOpen(stale) {
+    const aid = current, v = aid && views.get(aid), tid = v && v.threadId;
+    if (!tid || rereading || v.opening || (!v.running.size && !stale)) return;
+    const request = v.openRequest;
+    rereading = true;
+    let t = null;
+    try { t = await rereadThread(aid, tid); }
+    catch (e) { say("thread refresh failed: " + e.message, aid); return; }
+    finally { rereading = false; }
+    if (!t || t.id !== tid || t.assistant !== aid || !Array.isArray(t.turns) || v.openRequest !== request) return;
+    if (v.running.size) {
+      t.turns.forEach((x) => {
+        const r = x && v.running.get(x.turn_id);
+        if (r && (x.state === "done" || x.state === "failed" || x.state === "interrupted")) r.settle(x);
+      });
+      return;
+    }
+    const saved = snapshots.get(threadURL(aid, tid));
+    if (!v.inflight && !(saved && saved.updated === t.updated)) showThread(aid, t);
+  }
+  if (document.addEventListener) document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+    rereadOpen(hiddenAt > 0 && Date.now() - hiddenAt > STALE_MS);
+  });
+  if (typeof addEventListener === "function") addEventListener("pageshow", (e) => { if (e.persisted) rereadOpen(true); });
 
   $("compose").onsubmit = (ev) => {
     ev.preventDefault();

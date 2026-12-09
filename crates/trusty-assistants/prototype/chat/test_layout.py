@@ -136,6 +136,11 @@ function reading(id) {
     actions: { gap: cs(reply.querySelector(".actions")).columnGap, top: cs(reply.querySelector(".actions")).marginTop },
     compose: { box: box($("compose-box")), radius: cs($("compose-box")).borderRadius, border_top: cs($("compose")).borderTopWidth, bg: cs($("compose")).backgroundColor },
     in_more: MORE_IDS.filter((x) => $(x) && $(x).closest("#more")), more_hidden: $("more").hidden };
+  // #13125: a reply's hidden copy, branch and clip buttons, built the way addAction places them before the time.
+  const acts = reply.querySelector(".actions"), when = acts.querySelector(".act-time");
+  const btns = [0, 1, 2].map(() => { const b = d.createElement("button"); b.className = "act-btn"; acts.insertBefore(b, when); return b; });
+  out.reply_time = { time: box(when), answer: box(ans) };
+  btns.forEach((b) => b.remove());
   // #12453: a chip built the way chip() builds one (attach cannot reach the API from this frame).
   const pend = $("pending"), c = d.createElement("span"); c.className = "chip"; c.textContent = "file: a.txt (3 B)"; pend.append(c);
   out.pending = { in_more: !!pend.closest("#more"), in_compose: !!pend.closest("#compose"), more_hidden: $("more").hidden,
@@ -424,6 +429,9 @@ class BrowserTests(MockCase):
             self.assertLessEqual(abs(o["box"]["right"] - t["right"]), 1, f"{name}: the owner pill is not right-aligned")
             self.assertGreaterEqual(g["turn_gap"], 40, f"{name}: turns closer than 40 px")
             self.assertEqual((g["actions"]["top"], g["actions"]["gap"]), ("8px", "12px"), name)
+            # #13125: the reply's time sits at the reply text's left edge, not after the hidden buttons.
+            rt = g["reply_time"]
+            self.assertLessEqual(abs(rt["time"]["left"] - rt["answer"]["left"]), 1, f"{name}: the reply time is indented")
 
     def test_composer_is_a_lifted_pill_the_width_of_the_text_column(self) -> None:
         for name, g in self.reading().items():
