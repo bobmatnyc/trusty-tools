@@ -37,12 +37,16 @@ class TestListSkip(unittest.TestCase):
                 self.assertRegex(fn, r'want\("%s", J\([^\n]*\), render%s\);' % (name.lower(), name))
 
     def test_filled_filter_box_is_not_a_draft_and_lists_still_rebuild(self):
-        body = FIELDS + """const answer = mk({ tagName: "TEXTAREA", value: "half-typed", row });
+        # #12717: listsBusy reads the typed-value rule; filters carry typed text too and still do not count.
+        body = FIELDS + """filters.forEach((f) => { f.__typed = f.value; });
+        const answer = mk({ tagName: "TEXTAREA", value: "half-typed", row, __typed: "half-typed" });
+        const prefilled = mk({ tagName: "TEXTAREA", value: "restored by the page", row });
         const s = makeListSkip(); let built = 0;
         if (!listsBusy(doc(filters, []))) s.build("asks", "k1", false, () => built++);
-        console.log(JSON.stringify([listsBusy(doc(filters, [])), built, listsBusy(doc(filters.concat([answer]), [])), listsBusy(doc([], [row]))]));"""
+        console.log(JSON.stringify([listsBusy(doc(filters, [])), built, listsBusy(doc(filters.concat([answer]), [])), listsBusy(doc([], [row])),
+          listsBusy(doc([prefilled], []))]));"""
         for page in PAGES:
-            self.assertEqual(run(page, body, names=("listSkip",)), [False, 1, True, True])
+            self.assertEqual(run(page, body, names=("listSkip",)), [False, 1, True, True, False])
 
     def test_a_build_that_threw_runs_again_on_the_same_data(self):
         body = """const s = makeListSkip(); let calls = 0, fail = true;

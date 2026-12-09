@@ -2077,7 +2077,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   function editEnd() {
     if (!editing) return;
-    editing = false; saving = false; $("rd-edit").hidden = true; $("rd-md").hidden = false; $("rd-edit-btn").hidden = !docSha; copyVis();
+    editing = false; saving = false; delete $("rd-ta").__typed; $("rd-edit").hidden = true;   /* #12717: saved or discarded text is no longer a draft */ $("rd-md").hidden = false; $("rd-edit-btn").hidden = !docSha; copyVis();
   }
   function editCancel() {
     if (!editing) return;
@@ -6311,12 +6311,12 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (eff.state !== st) badge.dataset.eff = eff.state; else delete badge.dataset.eff;
     const tz = $("set-tz"), s0 = $("set-sleep-start");
     const val = (k) => (settings && typeof settings[k] === "string" ? settings[k] : "");
-    if (document.activeElement !== tz) tz.value = val("tz") || browserTz();
-    if (document.activeElement !== s0) s0.value = val("sleep_start");
+    if (document.activeElement !== tz) fillField(tz, val("tz") || browserTz());   /* #12717: a repaint is not a draft */
+    if (document.activeElement !== s0) fillField(s0, val("sleep_start"));
     [tz, s0].forEach((i) => { i.disabled = readOnly; });
     const b = briefOf(settings), be = $("set-brief-enabled"), bt = $("set-brief-time"), bd = Array.from(document.querySelectorAll("#set-brief-days input"));
     if (document.activeElement !== be) be.checked = b.enabled;
-    if (document.activeElement !== bt) bt.value = b.time;
+    if (document.activeElement !== bt) fillField(bt, b.time);
     bd.forEach((i) => { if (document.activeElement !== i) i.checked = b.days.indexOf(i.dataset.day) >= 0; });
     [be, bt].concat(bd).forEach((i) => { i.disabled = readOnly; });
     const lv = $("set-level");   /* #11064 */
@@ -6561,39 +6561,23 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   const ROW_KEY = /^(item|question|goal|prio|sess|wt):/;
   const rowOpen = (d) => !!d && !!d.open && ROW_KEY.test(d._key || "");
-  /* A draft: visible text typed into a field of an open form or an expanded row. Search and filter boxes (restored from localStorage) are not drafts. */
+  /* #12717: one draft rule for every editor. A trusted input event records the typed value on the field (el.__typed). A field holds a draft while it is not read-only, not a search or filter box, holds non-blank text, and that text is still the text the viewer typed. A value the page wrote (a repaint, a prefill, a loaded file) is not a draft. */
+  const isEditor = (e) => e.tagName === "TEXTAREA" || /^(text|url|email|password|time)$/.test(e.type || "text");   /* a checkbox's "on" is not text */
+  const isSearch = (e) => e.type === "search" || /(^q-|find$|filter$)/.test(e.id || "") || !!(e.classList && e.classList.contains("pf-input"));
   function isDraft(e) {
-    if (e.readOnly || !(e.tagName === "TEXTAREA" || /^(text|url|email|password)$/.test(e.type || "text"))) return false;
-    if (/(^q-|find$|filter$)/.test(e.id || "") || (e.classList && e.classList.contains("pf-input"))) return false;
-    if (String(e.value || "").trim() === "" || !e.getClientRects().length) return false;
-    if (e.closest("form")) return true;
-    for (let d = e.closest("details[open]"); d; d = d.parentElement ? d.parentElement.closest("details[open]") : null) if (rowOpen(d)) return true;
-    return false;
+    if (e.readOnly || !isEditor(e) || isSearch(e) || !("__typed" in e)) return false;
+    return String(e.value || "").trim() !== "" && e.value === e.__typed;
   }
-  const hasDraftIn = (doc) => Array.from(doc.querySelectorAll(".wrap input, .wrap textarea")).some(isDraft);
+  /* A page write that replaces a field's text drops the typed mark, so a repaint that echoes the saved text back is not a draft. */
+  function fillField(e, v) { e.value = v; delete e.__typed; }
+  if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("input", (ev) => { const t = ev.target; if (ev.isTrusted === true && t && "value" in t) t.__typed = t.value; }, true);
+  const hasDraftIn = (doc) => Array.from(doc.querySelectorAll("input, textarea")).some(isDraft);
   /* While a row is expanded or a field holds a draft, a data refresh leaves the lists alone; the data is kept and lands once both end. */
   function listsBusy(doc) {
     return Array.from(doc.querySelectorAll(".wrap details[open]")).some((d) => rowOpen(d) && d.getClientRects().length > 0) || hasDraftIn(doc);
   }
-  /* The shim's checkRev reload waits on the same draft test, plus any visible typed textarea anywhere (the reader editor #rd-ta and the secrets paste box sit outside .wrap and outside any form). */
-  const typedTextarea = (doc) => Array.from(doc.querySelectorAll("textarea")).some((t) => !t.readOnly && String(t.value || "").trim() !== "" && t.getClientRects().length > 0);
-  /* The reader is a div, not a <dialog>, so the open-container rule below cannot reach #rd-ta: its text counts while the reader is open and its editor (#rd-edit) shows, even hidden behind Preview. */
-  const readerDraft = (doc) => {
-    const g = (id) => (doc.getElementById ? doc.getElementById(id) : null), r = g("reader"), ed = g("rd-edit");
-    const t = r && !r.hidden && ed && !ed.hidden ? g("rd-ta") : null;
-    return !!t && String(t.value || "").trim() !== "";
-  };
-  /* Any edited field of an open <dialog> or open <details>, visible or not (settings, the IL steer box, the project confirm box, the hidden paste tab). Edited means changed since the viewer first focused it, so a value the page filled in is not a draft. */
-  function openEdit(e) {
-    if (e.readOnly || !(e.tagName === "TEXTAREA" || /^(text|url|email|password|time)$/.test(e.type || "text"))) return false;
-    if (/(^q-|find$|filter$)/.test(e.id || "") || (e.classList && e.classList.contains("pf-input"))) return false;
-    if (!("__loaded" in e) || String(e.value || "").trim() === "" || e.value === e.__loaded) return false;
-    const g = e.closest("dialog"), d = e.closest("details");
-    return !!((g && g.open) || (d && d.open));
-  }
-  const openEdits = (doc) => Array.from(doc.querySelectorAll("input, textarea")).some(openEdit);
-  if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("focusin", (ev) => { const t = ev.target; if (t && "value" in t && !("__loaded" in t)) t.__loaded = t.value; }, true);   /* the loaded value openEdit compares with */
-  if (typeof window !== "undefined") window.__hasDraft = () => hasDraftIn(document) || typedTextarea(document) || readerDraft(document) || openEdits(document);
+  /* The shim's checkRev reload waits on the same rule. */
+  if (typeof window !== "undefined") window.__hasDraft = () => hasDraftIn(document);
   /* END listSkip */
   const listSkip = makeListSkip();
   let listsDeferred = false;

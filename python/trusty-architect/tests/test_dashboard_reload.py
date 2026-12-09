@@ -121,87 +121,115 @@ eval(require("fs").readFileSync(process.argv[1], "utf8"));
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), 1)   # a saved filter is not a draft: the reload still fires
 
-    def reloads_over_textarea(self, box, release='box.value = ""'):
-        """[reloads while `box` holds text, reloads after `release`], with the page's own draft test under the shim."""
+    def rule(self, fields, steps):
+        """Reloads after each step, with the shim's checkRev reading the page's own draft rule (listSkip block).
+
+        `fields` are element props; `steps` are JS snippets run in order, each followed by one API call.
+        Helpers: type(el, v) is a trusted input event, write(el, v) is a page write plus an untrusted input event.
+        """
         status, body = self.call("GET", "/")
         shim = re.search(r"<script>(.*?)</script>", body.decode(), re.S).group(1)
         src = open(PAGES[0], encoding="utf-8").read()
         block = re.search(r"/\* BEGIN listSkip \*/(.*?)/\* END listSkip \*/", src, re.S).group(1)
         js = r"""
 let reloads = 0;
-const box = Object.assign({ tagName: "TEXTAREA", readOnly: false, getClientRects() { return this.hidden ? [] : [1]; }, classList: { contains: () => false },
-  closest(s) { return s === "dialog" && this.inDialog ? { open: true } : s === "details" && this.inDetails ? { open: true } : null; } }, JSON.parse(process.argv[3]));
-const reader = { hidden: false }, edit = { hidden: !!box.editHidden };
+const listeners = [];
+const mk = (o) => Object.assign({ tagName: "INPUT", type: "text", id: "", value: "", readOnly: false,
+  classList: { contains: (c) => (o.cls || []).indexOf(c) >= 0 }, getClientRects: () => [1], closest: () => null }, o);
+const els = JSON.parse(process.argv[3]).map(mk), box = els[0];
+const fire = (el, isTrusted) => listeners.filter((l) => l[0] === "input").forEach((l) => l[1]({ type: "input", isTrusted, target: el }));
+const type = (el, v) => { el.value = v; fire(el, true); };
+const write = (el, v) => { el.value = v; fire(el, false); };
 global.window = { __stashDrafts() {} };
 global.location = { reload() { reloads++; } };
-global.document = { hidden: false, addEventListener() {}, removeEventListener() {},
-  querySelectorAll: (s) => (s === "input, textarea" || (s === "textarea" && box.tagName === "TEXTAREA") ? [box] : []),
-  getElementById: (id) => (id === "reader" ? reader : id === "rd-edit" ? edit : id === box.id ? box : null) };
+global.document = { hidden: false, addEventListener(t, f) { listeners.push([t, f]); }, removeEventListener() {},
+  querySelectorAll: (s) => (s === "input, textarea" ? els : []) };
 global.fetch = async () => ({ ok: true, status: 200, headers: { get: (k) => (k === "X-Page-Rev" ? "ffffffffffffffff" : null) }, json: async () => ({ rev: "r", docs: [] }) });
 (0, eval)(require("fs").readFileSync(process.argv[2], "utf8"));
 eval(require("fs").readFileSync(process.argv[1], "utf8"));
 (async () => {
-  const db = await window.claude.use("db");
-  await db.collection("items").get();
-  const held = reloads;
-  eval(process.argv[4]);
-  await db.collection("items").get();
-  console.log(JSON.stringify([held, reloads]));
+  const db = await window.claude.use("db"), out = [];
+  for (const step of JSON.parse(process.argv[4])) { eval(step); await db.collection("items").get(); out.push(reloads); }
+  console.log(JSON.stringify(out));
   process.exit(0);
 })();"""
         tmp = os.environ.get("TMPDIR", "/tmp")
         tag = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
-        base, page = os.path.join(tmp, f"shim-ta-{tag}.js"), os.path.join(tmp, f"page-ta-{tag}.js")
+        base, page = os.path.join(tmp, f"shim-rule-{tag}.js"), os.path.join(tmp, f"page-rule-{tag}.js")
         for path, text in ((base, shim), (page, block)):
             with open(path, "w") as f:
                 f.write(text)
             self.addCleanup(os.unlink, path)
-        r = subprocess.run(["node", "-e", js, base, page, json.dumps(box), release], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["node", "-e", js, base, page, json.dumps(fields), json.dumps(steps)], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_reader_editor_text_holds_the_reload(self):
-        self.assertEqual(self.reloads_over_textarea({"id": "rd-ta", "value": "edited markdown"}), [0, 1])
+    def test_typed_text_in_every_editor_holds_the_reload_until_cleared(self):
+        for name, el in EDITORS:
+            with self.subTest(editor=name):
+                self.assertEqual(self.rule([el], ['type(box, "typed by the viewer")', 'type(box, "")']), [0, 1])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_secrets_paste_box_text_holds_the_reload(self):
-        self.assertEqual(self.reloads_over_textarea({"className": "sx-paste-text", "value": "KEY=pasted"}), [0, 1])
+    def test_page_written_text_in_every_editor_does_not_hold_the_reload(self):
+        for name, el in EDITORS:
+            with self.subTest(editor=name, how="prefilled"):
+                self.assertEqual(self.rule([dict(el, value="filled by the page")], [""]), [1])
+            with self.subTest(editor=name, how="page write after typing"):   # an untrusted input event never records
+                self.assertEqual(self.rule([el], ['type(box, "typed")', 'write(box, "written by the page")']), [0, 1])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_reader_text_hidden_behind_preview_holds_the_reload_until_closed_or_cleared(self):
-        box = {"id": "rd-ta", "value": "edited markdown", "hidden": True}   # Preview mode hides the textarea
-        self.assertEqual(self.reloads_over_textarea(box, "reader.hidden = true"), [0, 1])
-        self.assertEqual(self.reloads_over_textarea(box, 'box.value = ""'), [0, 1])
+    def test_typed_text_in_a_search_or_filter_box_does_not_hold_the_reload(self):
+        for el in FILTERS:
+            with self.subTest(field=el):
+                self.assertEqual(self.rule([el], ['type(box, "decisions")']), [1])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_reader_text_left_after_the_edit_ends_does_not_hold_the_reload(self):
-        box = {"id": "rd-ta", "value": "saved markdown", "hidden": True, "editHidden": True}   # Save/Cancel hid #rd-edit, the text stays
-        self.assertEqual(self.reloads_over_textarea(box), [1, 1])
+    def test_read_only_text_does_not_hold_the_reload(self):
+        self.assertEqual(self.rule([{"tagName": "TEXTAREA", "readOnly": True}], ['type(box, "copied")']), [1])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_settings_field_changed_in_the_open_dialog_holds_the_reload(self):
-        tz = {"tagName": "INPUT", "type": "text", "id": "set-tz", "inDialog": True, "__loaded": "America/New_York"}
-        self.assertEqual(self.reloads_over_textarea(dict(tz, value="Europe/Paris")), [0, 1])
-        self.assertEqual(self.reloads_over_textarea(dict(tz, value="America/New_York")), [1, 1])   # the loaded value is not a draft
-        t = {"tagName": "INPUT", "type": "time", "id": "set-sleep-start", "inDialog": True, "__loaded": "23:00"}
-        self.assertEqual(self.reloads_over_textarea(dict(t, value="23:00")), [1, 1])
-        self.assertEqual(self.reloads_over_textarea(dict(t, value="22:15")), [0, 1])
+    def test_settings_repaint_leaves_no_stale_draft(self):
+        tz = {"id": "set-tz", "value": "America/New_York"}
+        # The viewer types a zone; change saves it; the repaint writes the saved zone back through fillField.
+        self.assertEqual(self.rule([tz], ['type(box, "Europe/Paris")', 'fillField(box, "Europe/Paris")']), [0, 1])
+        # A repaint that writes another zone ends the draft too.
+        self.assertEqual(self.rule([tz], ['type(box, "Europe/Paris")', 'fillField(box, "America/New_York")']), [0, 1])
 
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_ledger_steer_text_holds_the_reload(self):
-        box = {"tagName": "INPUT", "type": "text", "inDetails": True, "__loaded": "", "value": "pause after the merge"}
-        self.assertEqual(self.reloads_over_textarea(box), [0, 1])
+    def test_page_writes_settings_and_ends_reader_edits_without_a_typed_mark(self):
+        src = open(PAGES[0], encoding="utf-8").read()
+        paint = re.search(r"\n  function paintSettings\(\) \{(.*?)\n  \}\n", src, re.S).group(1)
+        for name in ("tz", "s0", "bt"):
+            self.assertRegex(paint, r"fillField\(%s, " % name)
+            self.assertNotRegex(paint, r"\b%s\.value = " % name)
+        end = re.search(r"\n  function editEnd\(\) \{(.*?)\n  \}\n", src, re.S).group(1)
+        self.assertIn('delete $("rd-ta").__typed', end)
+        for gone in ("typedTextarea", "readerDraft", "openEdit", "__loaded", "focusin"):
+            self.assertNotIn(gone, re.search(r"/\* BEGIN listSkip \*/(.*?)/\* END listSkip \*/", src, re.S).group(1))
 
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_project_confirm_name_holds_the_reload(self):
-        box = {"tagName": "INPUT", "type": "text", "inDetails": True, "__loaded": "", "value": "acme/web"}
-        self.assertEqual(self.reloads_over_textarea(box), [0, 1])
 
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_paste_box_text_on_a_hidden_tab_holds_the_reload(self):
-        box = {"className": "sx-paste-text", "hidden": True, "inDetails": True, "__loaded": "", "value": "KEY=pasted"}
-        self.assertEqual(self.reloads_over_textarea(box), [0, 1])
+# The user editors that can hold a draft: [name, element props].
+EDITORS = [
+    ("reader editor", {"tagName": "TEXTAREA", "id": "rd-ta"}),
+    ("reader editor behind Preview", {"tagName": "TEXTAREA", "id": "rd-ta", "hidden": True}),
+    ("secrets paste box", {"tagName": "TEXTAREA", "cls": ["sx-paste-text"]}),
+    ("settings time zone", {"id": "set-tz"}),
+    ("settings sleep start", {"type": "time", "id": "set-sleep-start"}),
+    ("settings brief time", {"type": "time", "id": "set-brief-time"}),
+    ("ledger steer box", {"id": "steer-T01"}),
+    ("project confirm box", {"id": "pj-confirm-acme"}),
+    ("row answer", {"id": "other-D01"}),
+    ("row note", {"id": "note-D01"}),
+    ("cancel note", {"id": "cancel-note-T01"}),
+]
+FILTERS = [
+    {"type": "search", "id": "q-qa"},
+    {"type": "search", "id": "nav-search"},
+    {"type": "search"},
+    {"type": "search", "cls": ["pf-input"]},
+    {"id": "pj-find"},
+    {"id": "lib-filter"},
+]
 
 
 class TestPageStashesDrafts(unittest.TestCase):
