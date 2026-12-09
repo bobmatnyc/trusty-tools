@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import App from './App.svelte';
 import { BUSY_TEXT, createApi } from './lib/api.js';
+import { dayLabel, timeOfDay, toDate } from './lib/day.js';
 import { fakeConsole, turnsBody } from './lib/fake.js';
 
 let target;
@@ -188,5 +189,36 @@ describe('ask', () => {
     expect(texts('turn-question')).toEqual(['cto question']);
     expect(q('question').value).toBe('hi');
     expect(q('ask').disabled).toBe(false);
+  });
+});
+
+// #13112: the history is drawn from the stored turns alone, so a reload shows the same separators.
+describe('day separators', () => {
+  const kinds = () => [...target.querySelectorAll('[data-testid="day-sep"], [data-testid="turn"]')].map((el) =>
+    el.dataset.testid === 'day-sep' ? 'sep:' + el.textContent.trim() : 'turn:' + el.querySelector('[data-testid="turn-question"]').textContent);
+
+  test('a stored history opens each local day with a separator and shows a local time per turn', async () => {
+    const now = new Date();
+    const stored = [
+      { at: '2026-11-20T10:00:00Z', question: 'old', answer: 'a' },
+      { at: now.toISOString(), question: 'new one', answer: 'b' },
+      { at: now.toISOString(), question: 'new two', answer: 'c' },
+    ];
+    const first = toDate(stored[0].at);
+    for (let load = 0; load < 2; load += 1) {
+      if (app) unmount(app);
+      await open({ turns: ({ id }) => [200, turnsBody(id, { turns: stored })] });
+      expect(kinds()).toEqual(['sep:' + dayLabel(first), 'turn:old', 'sep:Today', 'turn:new one', 'turn:new two']);
+      expect(texts('turn-time')).toEqual([timeOfDay(first), timeOfDay(now), timeOfDay(now)]);
+      expect(q('turn-time').getAttribute('datetime')).toBe('2026-11-20T10:00:00Z');
+    }
+  });
+
+  test('an answered ask joins today\'s group without a second separator', async () => {
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [{ at: new Date().toISOString(), question: 'q', answer: 'a' }] })] });
+    type('later');
+    submit();
+    await settle();
+    expect(kinds()).toEqual(['sep:Today', 'turn:q', 'turn:later']);
   });
 });

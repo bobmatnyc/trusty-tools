@@ -143,7 +143,9 @@ const out = {};
   out.live_actions = actionsOf(live).children.map((c) => c.attrs["aria-label"] || c.className);
   // #12453: failed asks. Each owner message is followed by a transcript line that holds the error.
   const thread = () => byId.events.children[byId.events.children.length - 1];
-  const after = (q) => { const k = thread().children; const i = k.findIndex((n) => /\bowner\b/.test(n.className) && n.textContent === q);
+  // #13112: an owner message is matched by its bubble; its time sits under the bubble.
+  const said = (n) => (n.children.find((c) => c.className === "bubble") || n).textContent;
+  const after = (q) => { const k = thread().children; const i = k.findIndex((n) => /\bowner\b/.test(n.className) && said(n) === q);
     return k.slice(i + 1).map((n) => ({ cls: n.className, text: n.textContent, own_text: n._text, role: n.attrs.role })); };
   const ask = async (q) => { byId.text.value = q; byId.compose.onsubmit({ preventDefault() {} }); await tick(); };
   turnFail = { status: 503, error: "assistant not running" };

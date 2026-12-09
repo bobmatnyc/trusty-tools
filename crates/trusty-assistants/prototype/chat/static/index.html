@@ -150,15 +150,21 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 /* issue 12453: copy, branch and clip as icons under each message, then the time. */
 .actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; color: var(--trusty-text-muted); }
 .actions:empty { display: none; }
-/* issue 12453: a reply's row shows on hover or keyboard focus (the reply is focusable, addEvent). */
-.ev.assistant .actions { opacity: 0; pointer-events: none; }
-.ev.assistant:focus-within .actions { opacity: 1; pointer-events: auto; }
-@media (hover: hover) { .ev.assistant:hover .actions { opacity: 1; pointer-events: auto; } }
+/* issue 12453: a reply's buttons show on hover or keyboard focus (the reply is focusable, addEvent).
+   issue 13112: the reply's time stays shown, so every message shows its time on a phone too. */
+.ev.assistant .actions .act-btn { opacity: 0; pointer-events: none; }
+.ev.assistant:focus-within .actions .act-btn { opacity: 1; pointer-events: auto; }
+@media (hover: hover) { .ev.assistant:hover .actions .act-btn { opacity: 1; pointer-events: auto; } }
 .act-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: var(--trusty-text-muted); cursor: pointer; }
 .act-btn svg { width: 22px; height: 22px; }
 .act-btn:hover { color: var(--trusty-text-primary); }
 .act-btn[data-done] { color: var(--trusty-success); }
 .act-time { font-size: 14px; }
+/* issue 13112: a centred day label between two rules before the first message of each local day; the owner's
+   time sits under the pill. Both come from the stored turn, so a reload shows the same. */
+.day-sep { display: flex; align-items: center; gap: 12px; margin: 0 0 24px; font-size: 13px; color: var(--trusty-text-muted); text-align: center; }
+.day-sep::before, .day-sep::after { content: ""; flex: 1 1 0; border-top: 1px solid var(--trusty-border); }
+.own-time { margin-top: 6px; font-size: 13px; color: var(--trusty-text-muted); }
 #status { min-height: 1.4em; }
 /* issue 12453: pending attachment chips sit just above the pill, at the column width; nothing when empty. */
 #pending { margin: 0 0 var(--trusty-space-2); padding: 0 var(--trusty-space-2); }
@@ -486,8 +492,44 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // actions (copy, branch, clip) and its time. Clips and briefs keep their source line on top.
   // The time is ev.actTime: Chrome's EventTarget has a native when(), so ev.when would read it.
   const el = (tag, cls) => { const n = document.createElement(tag); if (cls) n.className = cls; return n; };
-  const clock = (at) => typeof at === "number" ? new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-    : typeof at === "string" && at ? at : hhmm();
+  // #13112 day-sep:begin (test_day_sep.py runs this block alone, with a fixed zone and locale)
+  // `at` is epoch seconds (this server's turns) or an RFC 3339 string; `zone` and `locale` default to the browser's.
+  const atDate = (at) => {
+    const ms = typeof at === "number" ? at * 1000 : typeof at === "string" && at ? Date.parse(at) : NaN;
+    return Number.isFinite(ms) ? new Date(ms) : null;
+  };
+  const dayKey = (d, zone) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  const dayBefore = (key) => { const [y, m, d] = key.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10); };
+  // "Today", "Yesterday", else a short date, with the year only when it is not this year's.
+  function dayLabel(d, now, zone, locale) {
+    const key = dayKey(d, zone), today = dayKey(now || new Date(), zone);
+    if (key === today) return "Today";
+    if (key === dayBefore(today)) return "Yesterday";
+    const opts = { timeZone: zone, weekday: "short", month: "short", day: "numeric" };
+    if (key.slice(0, 4) !== today.slice(0, 4)) opts.year = "numeric";
+    return d.toLocaleDateString(locale, opts);
+  }
+  const timeOf = (d, zone, locale) => d.toLocaleTimeString(locale, { timeZone: zone, hour: "numeric", minute: "2-digit" });
+  // A reply's own time: the stored send time plus the time it worked, when both are known.
+  const replyAt = (turn) => Number.isFinite(turn.at) && Number.isFinite(turn.worked_ms) ? turn.at + turn.worked_ms / 1000 : turn.at;
+  // day-sep:end
+  const clock = (at) => { const d = at === undefined ? new Date() : atDate(at); return d ? timeOf(d) : typeof at === "string" ? at : ""; };
+  // #13112: a separator before the first message of each local day, read back from the last one in the thread.
+  function daySep(thread, at) {
+    const d = atDate(at);
+    if (!d) return;
+    const key = dayKey(d);
+    for (let i = thread.children.length - 1; i >= 0; i -= 1) {
+      const c = thread.children[i];
+      if (!/\bday-sep\b/.test(c.className)) continue;
+      if (c.dataset.day === key) return;
+      break;
+    }
+    const sep = el("div", "day-sep"), label = el("span");
+    sep.dataset.day = key; sep.setAttribute("role", "separator");
+    label.textContent = dayLabel(d); sep.title = d.toLocaleDateString([], { dateStyle: "full" });
+    sep.append(label); thread.append(sep);
+  }
   function addEvent(thread, kind, who, text, at) {
     const ev = el("div", "ev " + kind), bubble = el("div", "bubble");
     const reply = /\bassistant\b/.test(kind);
@@ -948,11 +990,14 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const isImage = (name) => /\.(png|jpe?g|gif|webp)$/i.test(String(name));
   // #12615: the owner's message is a right-aligned bubble with its attachments above it.
   // #12453: submittedAt (epoch seconds) becomes the bubble's "Submitted <time>" tooltip.
+  // #13112: a new local day opens with a separator, and the send time shows under the pill.
   function addOwnerTurn(aid, thread, who, text, atts, submittedAt) {
-    const own = addEvent(thread, "owner", who, text);
+    daySep(thread, submittedAt);
+    const own = addEvent(thread, "owner", who, text), time = [];
     if (Number.isFinite(submittedAt)) {
       own.bubble.title = "Submitted " + new Date(submittedAt * 1000).toLocaleString();
       own.bubble.setAttribute("aria-description", own.bubble.title);
+      time.push(el("div", "own-time")); time[0].textContent = clock(submittedAt); own.ev.append(...time);
     }
     if (atts && atts.length) {
       const row = document.createElement("div"); row.className = "thumbs";
@@ -961,7 +1006,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
         const img = document.createElement("img"); img.src = route(aid, "/api/chat/attachments/" + encodeURIComponent(a.id)); img.alt = String(a.name); img.title = a.name;
         return img;
       }));
-      own.ev.replaceChildren(row, own.bubble);
+      own.ev.replaceChildren(row, own.bubble, ...time);
     }
     return own;
   }
@@ -1267,7 +1312,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (turn.state === "unanswered") return; // #12616: a branch cut at the owner's message has no reply yet
     if (turn.state === "open") { resumeTurn(aid, tid, turn); return; } // #12985: still running, never a blank reply
     // #12615: the saved work and files; a turn saved before them shows its whole reply as the result.
-    const a = foldTurn(addEvent(v.thread, "assistant", v.info ? v.info.name : aid, "", turn.at));
+    const a = foldTurn(addEvent(v.thread, "assistant", v.info ? v.info.name : aid, "", replyAt(turn))); // #13112
     addWork(a, turn);
     v.bubbles.set(turn.turn_id, a.bubble);
     const req = storedRequest(turn.request); // #12453: the stored request only, never the reply's fence
@@ -1972,6 +2017,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (settled) return; // #12984: one settle per turn, whichever paths reach it
       es.close(); ev.classList.remove("streaming"); answerTurns.delete(turnId); // #12453
       settleFold(turnView, Date.now() - started); // #12615
+      if (ev.actTime) ev.actTime.textContent = clock(Date.now() / 1000); // #13112: the reply's own time, as a reload shows it
       const o = owner();
       o.inflight -= 1;
       settled = true; o.running.delete(turnId); // #12984
