@@ -508,7 +508,7 @@ fn provider_name(model: &str) -> String {
 }
 
 /// The origin as on the wire; `none` when the request named none.
-fn origin_name(origin: Option<AskOrigin>) -> &'static str {
+pub(super) fn origin_name(origin: Option<AskOrigin>) -> &'static str {
     match origin {
         None => "none",
         Some(AskOrigin::Cli) => "cli",

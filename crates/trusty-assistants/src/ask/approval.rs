@@ -500,6 +500,8 @@ pub fn propose(
             && e.anchor_sha256 == anchor
     });
     if let Some((id, entry)) = open {
+        // #12453 control 5: every owner propose is audited, a retry included.
+        super::owner_audit::proposed(ctx, kind, id, true);
         return Ok(PendingAction {
             id: id.clone(),
             kind: entry.kind.clone(),
@@ -526,6 +528,8 @@ pub fn propose(
         anchor_sha256: anchor,
     })
     .map_err(|e| store(e.to_string()))?;
+    // #12453 control 5: audited once the proposal is durable.
+    super::owner_audit::proposed(ctx, kind, &id, false);
     Ok(PendingAction {
         id,
         kind: kind.to_string(),
@@ -640,7 +644,7 @@ pub fn permission(
     if !ctx.turn.from_engine() {
         return Err(Refused::NotInTurn { id });
     }
-    // #12453: a yes from the MCP surface, the console or an older client grants nothing.
+    // #12453: a yes from the MCP surface, a non-owner console ask or an older client grants nothing.
     if !ctx.turn.owner_channel() {
         return Err(Refused::NotOwnerChannel { id });
     }
@@ -698,6 +702,8 @@ pub fn permission(
         at: now(),
     })
     .map_err(|e| store(e.to_string()))?;
+    // #12453 control 5: audited once the grant is consumed.
+    super::owner_audit::granted(ctx, &approved.kind, &approved.id);
     Ok(approved)
 }
 
