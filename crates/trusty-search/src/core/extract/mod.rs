@@ -278,33 +278,45 @@ pub async fn read_text(path: &Path) -> std::io::Result<String> {
 ///
 /// What: refuses a dataless (cloud-only) file from its metadata, then reads.
 /// A [`pascal::PASCAL_EXTS`] file (any case) is read as bytes and run through
-/// [`pascal::decode`]; every other file is `read_to_string` unchanged. Past
-/// `limit` the read answers `ErrorKind::TimedOut`; the blocking-pool thread is
-/// abandoned.
-/// Test: `stalled_read_times_out`.
+/// [`pascal::decode`]; every other file is `read_to_string` unchanged. The
+/// stat and read run on one blocking thread that holds a
+/// [`crate::core::bounded_io::read_slots`] permit until it returns (#13137),
+/// so stalled reads cannot fill the blocking pool. Past `limit` (permit wait
+/// included) the read answers `ErrorKind::TimedOut` and the thread is
+/// abandoned with its permit.
+/// Test: `stalled_read_times_out`, `slot_cap_holds_while_an_abandoned_read_runs`.
 pub async fn read_text_within(path: &Path, limit: std::time::Duration) -> std::io::Result<String> {
-    let read = async {
+    use crate::core::bounded_io::{read_slots, run_with_slot, BoundedError};
+    let owned = path.to_path_buf();
+    let read = move || -> std::io::Result<String> {
         // #13137: opening a cloud-only file makes the provider download it.
-        if crate::core::cloud_file::is_dataless(&tokio::fs::metadata(path).await?) {
+        if crate::core::cloud_file::is_dataless(&std::fs::metadata(&owned)?) {
             return Err(std::io::Error::other(format!(
                 "{} is cloud-only (not downloaded); not read",
-                path.display()
+                owned.display()
             )));
         }
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let ext = owned.extension().and_then(|e| e.to_str()).unwrap_or("");
         if pascal::is_pascal_ext(ext) {
-            return tokio::fs::read(path)
-                .await
-                .map(|bytes| pascal::decode(ext, bytes));
+            return std::fs::read(&owned).map(|bytes| pascal::decode(ext, bytes));
         }
-        tokio::fs::read_to_string(path).await
+        std::fs::read_to_string(&owned)
     };
-    tokio::time::timeout(limit, read).await.unwrap_or_else(|_| {
-        Err(std::io::Error::new(
+    match run_with_slot(read_slots(), read, limit).await {
+        Ok(result) => result,
+        Err(BoundedError::TimedOut(_)) => Err(std::io::Error::new(
             std::io::ErrorKind::TimedOut,
             format!("read of {} timed out after {limit:?}", path.display()),
-        ))
-    })
+        )),
+        Err(BoundedError::Panicked(_)) => Err(std::io::Error::other(format!(
+            "read of {} panicked",
+            path.display()
+        ))),
+        Err(BoundedError::Cancelled) => Err(std::io::Error::other(format!(
+            "read of {} cancelled: runtime shutting down",
+            path.display()
+        ))),
+    }
 }
 
 /// Run a synchronous extraction closure on the blocking pool with a wall-clock

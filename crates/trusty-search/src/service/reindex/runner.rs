@@ -210,18 +210,12 @@ pub(super) async fn run_reindex(
         let mut diag = handle.walk_diagnostics.write().await;
         diag.last_walk_files_seen = total as u64;
         diag.last_walk_files_skipped = walk.skipped_dirs as u64;
-        if total == 0 {
-            let reason = if !handle.root_path.exists() {
-                format!("root path does not exist: {}", handle.root_path.display())
-            } else {
-                format!(
-                    "walk produced zero files under {}; check gitignore rules, \
-                     path_filter, and extension allow-list ({} cloud-only file(s) \
-                     skipped, #13137)",
-                    handle.root_path.display(),
-                    walk.cloud_only
-                )
-            };
+        if let Some(reason) = super::walk_bound::zero_files_reason(
+            &handle.root_path,
+            total,
+            walk.cloud_only,
+            budget.is_err(),
+        ) {
             diag.last_walk_error = Some(reason);
         }
     }

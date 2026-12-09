@@ -11,13 +11,19 @@
 //! [`run_bounded`]. On the deadline it answers an empty walk whose budget
 //! verdict is the timeout reason, so the runner's existing budget-refusal arm
 //! fails the reindex cleanly. The blocking thread cannot be cancelled; it is
-//! abandoned and ends when the filesystem answers.
+//! abandoned and ends when the filesystem answers. [`WalkClaim`] keeps a new
+//! walk of the same index from starting while the abandoned one still runs,
+//! so a stalled folder holds at most one walk thread.
 //! Test: `stalled_walk_times_out_without_blocking_other_tasks`,
-//! `walk_deadline_reads_env_and_zero_disables`.
+//! `walk_deadline_reads_env_and_zero_disables`,
+//! `second_walk_is_refused_while_the_abandoned_one_runs`.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::core::bounded_io::run_bounded;
+pub(super) use crate::core::bounded_io::BoundedError;
 use crate::core::registry::IndexHandle;
 use crate::service::walker::WalkResult;
 
@@ -27,14 +33,31 @@ pub(super) const WALK_DEADLINE_ENV: &str = "TRUSTY_WALK_DEADLINE_SECS";
 /// Default walk deadline: generous, so only a stalled listing reaches it.
 pub(super) const DEFAULT_WALK_DEADLINE: Duration = Duration::from_secs(1800);
 
-/// Why [`run_bounded`] returned no value.
-pub(super) enum BoundedError {
-    /// The deadline passed; the blocking thread is abandoned.
-    TimedOut(Duration),
-    /// The closure panicked; the payload is re-raised by the caller.
-    Panicked(Box<dyn std::any::Any + Send + 'static>),
-    /// The runtime is shutting down.
-    Cancelled,
+/// Index ids whose walk is running, including one abandoned at its deadline.
+static WALKS_RUNNING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// One running walk of an index; dropping it (when the walk's thread ends)
+/// lets the next walk of that index start.
+pub(super) struct WalkClaim(String);
+
+impl WalkClaim {
+    /// Claim the walk of `id`; `None` while an earlier walk still runs.
+    pub(super) fn claim(id: &str) -> Option<Self> {
+        let mut running = WALKS_RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+        running
+            .get_or_insert_with(HashSet::new)
+            .insert(id.to_string())
+            .then(|| Self(id.to_string()))
+    }
+}
+
+impl Drop for WalkClaim {
+    fn drop(&mut self) {
+        let mut running = WALKS_RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(set) = running.as_mut() {
+            set.remove(&self.0);
+        }
+    }
 }
 
 /// The walk deadline from [`WALK_DEADLINE_ENV`], else the default.
@@ -58,31 +81,6 @@ pub(super) fn walk_deadline_from(raw: Option<&str>) -> Option<Duration> {
     }
 }
 
-/// Run `f` on the blocking pool, waiting at most `limit`.
-///
-/// Why: the async caller must never wait forever on a filesystem call.
-/// What: `spawn_blocking` plus `tokio::time::timeout`; `None` waits without a
-/// deadline.
-/// Test: `stalled_walk_times_out_without_blocking_other_tasks`.
-pub(super) async fn run_bounded<T, F>(f: F, limit: Option<Duration>) -> Result<T, BoundedError>
-where
-    F: FnOnce() -> T + Send + 'static,
-    T: Send + 'static,
-{
-    let task = tokio::task::spawn_blocking(f);
-    let joined = match limit {
-        Some(limit) => match tokio::time::timeout(limit, task).await {
-            Ok(joined) => joined,
-            Err(_) => return Err(BoundedError::TimedOut(limit)),
-        },
-        None => task.await,
-    };
-    joined.map_err(|e| match e.try_into_panic() {
-        Ok(payload) => BoundedError::Panicked(payload),
-        Err(_) => BoundedError::Cancelled,
-    })
-}
-
 /// Walk the index and check its budget, bounded by the walk deadline.
 ///
 /// What: the budget verdict is `Err(reason)` when the tree is over budget or
@@ -95,8 +93,18 @@ pub(super) async fn walk_and_budget(
 ) -> Result<(WalkResult, Result<(), String>), BoundedError> {
     let limit = walk_deadline_from(std::env::var(WALK_DEADLINE_ENV).ok().as_deref());
     let id = handle.id.0.clone();
+    let Some(claim) = WalkClaim::claim(&id) else {
+        let reason = "an earlier walk of this index is still stuck in the filesystem \
+                      (often a cloud-storage folder); this reindex is refused until \
+                      it ends (#13137)"
+            .to_string();
+        tracing::warn!("reindex[{id}]: {reason}");
+        return Ok((empty_walk(), Err(reason)));
+    };
     let walked = run_bounded(
         move || {
+            // Held until this thread ends, even after the caller gave up.
+            let _claim = claim;
             let walk = super::orchestrator::collect_files_to_index(&handle);
             // #4356: refuse a tree too large to index completely.
             let budget = crate::service::index_budget::IndexBudget::from_env()
@@ -116,15 +124,45 @@ pub(super) async fn walk_and_budget(
                 limit.as_secs()
             );
             tracing::warn!("reindex[{id}]: {reason}");
-            let empty = WalkResult {
-                files: Vec::new(),
-                skipped_dirs: 0,
-                oversized: Vec::new(),
-                cloud_only: 0,
-            };
-            Ok((empty, Err(reason)))
+            Ok((empty_walk(), Err(reason)))
         }
         other => other,
+    }
+}
+
+/// The "zero files" walk diagnostic, or `None` when it does not apply.
+///
+/// Why (#13137): a timed-out or refused walk answers an empty file list; the
+/// "check gitignore rules" hint would then hide the real reason, which the
+/// budget-refusal arm reports.
+/// Test: `zero_files_reason_is_skipped_when_the_walk_was_refused`.
+pub(super) fn zero_files_reason(
+    root: &std::path::Path,
+    total: usize,
+    cloud_only: usize,
+    walk_refused: bool,
+) -> Option<String> {
+    if total != 0 || walk_refused {
+        return None;
+    }
+    Some(if !root.exists() {
+        format!("root path does not exist: {}", root.display())
+    } else {
+        format!(
+            "walk produced zero files under {}; check gitignore rules, \
+             path_filter, and extension allow-list ({cloud_only} cloud-only file(s) \
+             skipped, #13137)",
+            root.display(),
+        )
+    })
+}
+
+fn empty_walk() -> WalkResult {
+    WalkResult {
+        files: Vec::new(),
+        skipped_dirs: 0,
+        oversized: Vec::new(),
+        cloud_only: 0,
     }
 }
 
@@ -172,5 +210,51 @@ mod tests {
             Some(Duration::from_secs(45))
         );
         assert_eq!(walk_deadline_from(Some("x")), Some(DEFAULT_WALK_DEADLINE));
+    }
+
+    /// While an abandoned walk of an index still runs, the next walk of that
+    /// index is refused; once the stuck thread ends, a walk may start again.
+    #[tokio::test]
+    async fn second_walk_is_refused_while_the_abandoned_one_runs() {
+        let id = "walk-claim-13137";
+        let claim = WalkClaim::claim(id).expect("first walk claims the index");
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let stalled = run_bounded(
+            move || {
+                let _claim = claim;
+                let _ = release_rx.recv();
+            },
+            Some(Duration::from_millis(100)),
+        )
+        .await;
+        assert!(matches!(stalled, Err(BoundedError::TimedOut(_))));
+        assert!(
+            WalkClaim::claim(id).is_none(),
+            "a second walk started while the abandoned one still runs"
+        );
+
+        let _ = release_tx.send(());
+        let freed = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(c) = WalkClaim::claim(id) {
+                    return c;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(freed.is_ok(), "the claim frees once the stuck walk ends");
+    }
+
+    #[test]
+    fn zero_files_reason_is_skipped_when_the_walk_was_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(zero_files_reason(dir.path(), 0, 0, true), None);
+        assert_eq!(zero_files_reason(dir.path(), 3, 0, false), None);
+        let hint = zero_files_reason(dir.path(), 0, 2, false).expect("diagnostic");
+        assert!(
+            hint.contains("zero files") && hint.contains("2 cloud-only"),
+            "{hint}"
+        );
     }
 }

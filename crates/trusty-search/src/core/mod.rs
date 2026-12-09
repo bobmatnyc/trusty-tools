@@ -1,4 +1,6 @@
 pub mod bm25;
+// #13137: blocking filesystem work under a deadline and a thread cap.
+pub mod bounded_io;
 // #6581: the one owner of the chunk-id grammar (build / validate / parse).
 pub mod chunk_id;
 pub mod chunker;
