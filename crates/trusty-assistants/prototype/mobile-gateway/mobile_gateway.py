@@ -415,6 +415,8 @@ class MobileServer(ThreadingHTTPServer):
         self.slots = threading.BoundedSemaphore(32)
         self.speech_slots = threading.BoundedSemaphore(2)
         self.sessions = Sessions(store)
+        # #13070: the owner token beside the device store; gateway.Gateway.forward adds it.
+        self.owner_token_file = store.path.parent / "owner-token"
         self.connections = {}
         self.connection_lock = threading.Lock()
         super().__init__(("127.0.0.1", port), MobileGateway)

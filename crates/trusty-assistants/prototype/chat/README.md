@@ -39,6 +39,18 @@ Two backends:
   default 17954) picks the console, for example a second console on the same
   Mac; the host is always `127.0.0.1` and has no option. Tests pass a fake
   console's loopback port through `ConsoleBackend(port=...)`.
+  One exception, the owner ask (#13070, `owner_route.py`): a stream request
+  that carries one `X-TA-Owner-Token` header equal to the owner token file
+  (`--owner-token-file`, default `$TA_OWNER_TOKEN_FILE`, else
+  `~/Library/Application Support/Trusty Mobile Gateway/owner-token`; `0600`,
+  compared in constant time) sends its ask to the console's tailnet listener
+  instead, with that token and with `Host` and `Origin` naming that listener.
+  `--owner-console auto` (default) finds the address with `tailscale ip -4`
+  on the first owner ask, port 7788; `--owner-console IP:PORT` names it (a
+  Tailscale CGNAT range address only). Only the mobile gateway sends the header. No
+  header, a wrong or repeated one, an unusable file or no tailnet address
+  leaves the ask on loopback. Turn posts, doc writes, drawer and history
+  reads always use loopback. A cancel reaches whichever console runs the ask.
 - **`--backend mock` (default).** Two scripted assistants, `mock-a` and
   `mock-b`, from `mock_stream.py`, for tests only. They are synthetic chat
   and not real assistants.

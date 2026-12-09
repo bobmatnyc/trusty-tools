@@ -7,6 +7,7 @@ import os
 import pwd
 import re
 import secrets
+import stat
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +31,32 @@ def public(encoded):
 
 def verify(key, signature, message):
     key.verify(base64.b64decode(signature, validate=True), message.encode(), ec.ECDSA(hashes.SHA256()))
+
+
+OWNER_TOKEN_HEADER = "X-TA-Owner-Token"
+
+
+def owner_token(path):
+    """The owner token in ``path``, or None (#13070).
+
+    The file must be a regular file with no group or other permission bit and
+    hold 32 to 4096 visible ASCII bytes after trailing whitespace: the same
+    rules trusty-console applies. The value is never logged.
+    """
+    if path is None:
+        return None
+    try:
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o077:
+            return None
+        with open(path, "rb") as f:
+            raw = f.read(4097)
+    except OSError:
+        return None
+    token = raw.rstrip(b" \t\r\n\f\v")
+    if len(raw) > 4096 or len(token) < 32 or not all(33 <= b <= 126 for b in token):
+        return None
+    return token.decode("ascii")
 
 
 segment = r"[A-Za-z0-9_.-]+"
@@ -130,6 +157,10 @@ class Gateway(BaseHTTPRequestHandler):
             headers = {"Content-Type": "application/octet-stream" if upload else "application/json", "Accept": self.headers.get("Accept", "*/*")}
             if self.command == "GET" and "/chat/stream/" in self.path and self.headers.get("X-TA-Progress") == "1":
                 headers["X-TA-Progress"] = "1"
+            # #13070: the owner token, so ta-chat sends this request's ask as the owner's.
+            token = owner_token(getattr(self.server, "owner_token_file", None))
+            if token is not None:
+                headers[OWNER_TOKEN_HEADER] = token
             upstream.request(self.command, path, body=body or None, headers=headers)
             reply = upstream.getresponse()
             self.send_response(reply.status)

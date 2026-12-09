@@ -46,6 +46,22 @@ pub(crate) fn settle_saves(answer: &str, home: &AssistantHome, calls: &[ToolCall
 }
 
 impl AskEngine {
+    /// The composed names of the MCP tools this engine's set loaded.
+    ///
+    /// Why: #12453 M24 — the prompt names an MCP tool, such as
+    /// `memory_recall`, only when the turn holds it.
+    /// What: [`AskEngine::mcp_tools`]'s set (loaded once, then shared), as
+    /// its diagnostics list the loaded tools.
+    /// Test: `super::tests::event_turn_tools_tests::a_home_without_trusty_memory_shows_no_palace_passage`.
+    pub(super) async fn loaded_mcp(&self, project_root: &Path) -> Result<Vec<String>, AskError> {
+        Ok(self
+            .mcp_tools(project_root)
+            .await?
+            .diagnostics()
+            .tools
+            .clone())
+    }
+
     /// Save this engine's files into UI thread `session`'s store; `None` (the
     /// default) saves into the thread's or the plain ask's own store.
     ///
@@ -103,7 +119,17 @@ impl AskEngine {
         );
         // #12453 M24: the prompt offers only what this origin's registry holds.
         // #12453 F3: the thread's origin scopes it too, as it does the registry.
-        let mut system = turn_prompt_in(&self.home, instructions, self.origin, Some(thread.origin));
+        // #12453: the turn is open, so a load error is not returned here:
+        // `run_turns` below meets it again and settles the turn failed; this
+        // prompt then names no MCP tool.
+        let loaded = self.loaded_mcp(project_root).await.unwrap_or_default();
+        let mut system = turn_prompt_in(
+            &self.home,
+            instructions,
+            self.origin,
+            Some(thread.origin),
+            &loaded,
+        );
         system.push_str(&threads::instruction_block(thread.origin));
         let text = open.text().to_string();
         // #12453: the open turn is already in the thread file.
