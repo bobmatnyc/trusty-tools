@@ -425,6 +425,11 @@ pub(super) fn xargs_utility_index(rest: &[String]) -> usize {
     i.min(rest.len())
 }
 
+// #13057: a quote map with a fresh context per `$( … )` and backtick.
+#[path = "quote_nest.rs"]
+mod quote_nest;
+pub(super) use quote_nest::Nest;
+
 /// Quote context of a single byte of a shell command.
 ///
 /// Why: the guard's operator/redirection/substitution scanners must treat a
@@ -458,8 +463,6 @@ pub(super) struct QuoteScan {
     states: Vec<Quote>,
     /// `true` when the command's quotes are all closed.
     pub(super) balanced: bool,
-    /// #12429: the quote state after the last byte.
-    pub(super) end: Quote,
 }
 
 impl QuoteScan {
@@ -535,7 +538,6 @@ impl QuoteScan {
         QuoteScan {
             states,
             balanced: cur == Quote::None,
-            end: cur,
         }
     }
 

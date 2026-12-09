@@ -249,3 +249,180 @@ fn a_quoted_heredoc_body_substitution_stays_data() {
         assert_eq!(verdict(&fx, command), None, "denied: {command}");
     }
 }
+
+/// #13057 C4 (records 0 and 7, sanitised): a `\`-escaped `;` inside a word,
+/// and a `\`-newline chain of single-quoted `sed -i` edits, lex as bash reads
+/// them.
+#[test]
+fn an_escaped_separator_and_a_continued_chain_are_allowed_13057() {
+    let fx = main_checkout();
+    for command in [
+        "cd /tmp/wt; git show origin/main:src/a.ts | sed -n 95,125p\\;225,330p; echo ----",
+        "T=$(mktemp -d /tmp/r.XXXXXX) && cp -R scripts \"$T/a/\" \\\n&& sed -i '' 's/^    if \\[\\[ \\$X == p \\]\\] && ! ((Y)); then$/    if false; then/' \"$T/a/s.sh\" \\\n&& diff s.sh \"$T/a/s.sh\"; \\\necho \"EXIT=$?\"; rm -rf \"$T\"",
+    ] {
+        assert_eq!(anchor_writes(command).err(), None, "{command}");
+        assert_eq!(verdict(&fx, command), None, "denied: {command}");
+    }
+}
+
+/// #13057 C4: an escape or a continuation never hides a trust-anchor write;
+/// `cp a b\; c <anchor>` is one `cp` whose destination is the anchor.
+#[test]
+fn an_escaped_or_continued_anchor_write_is_still_denied_13057() {
+    let fx = main_checkout();
+    for command in [
+        "cp a \\\n~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "cp a ~/.trusty-mpm/config\\.toml",   // path-literal: allow (guard input)
+        "cp a b \\\n&& cp a ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "cp a b\\; c ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "echo x\\&& cp a ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+    ] {
+        let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+}
+
+/// #13057 C3 (records 69 and 72, sanitised): an unquoted here-document body
+/// with an apostrophe is data once its substitutions are lifted, and an
+/// earlier command on the operator line (`$D …`, `bash x.sh …`) does not make
+/// a later `cat` body shell source.
+#[test]
+fn an_unquoted_heredoc_body_with_an_apostrophe_is_allowed_13057() {
+    let fx = main_checkout();
+    for command in [
+        "D=\"python3 t.py --project p update\"; $D a1 --note \"STALLED: waits on the owner's click (A3d).\" 2>&1 | tail -1; T=$(date -u +%H:%MZ); cat >> notes.md <<EOF\n- ADDED $T (02:07Z pass): D19 updated (the owner's ruling stands; above 80% is allowed).\nEOF",
+        "T=$(date -u +%H:%MZ); bash scripts/relay.sh peer \"[A $T] go (one slot)\"; cat > /tmp/il.txt <<'E'\n```il\nnext: the owner's Dd4\n```\nE\npython3 scripts/ilio.py apply < /tmp/il.txt 2>&1 | tail -1",
+        "B=$(cat <<EOF\nThe owner's note (today).\nEOF\n) && gh issue comment 1 --body \"$B\"",
+        "cat <<EOF | tee notes.md\nit's (x) $(date)\nEOF",
+    ] {
+        assert_eq!(anchor_writes(command).err(), None, "{command}");
+        assert_eq!(verdict(&fx, command), None, "denied: {command}");
+    }
+}
+
+/// #13057 C3: an unquoted body's substitution, a body a shell reads, and a
+/// write on the operator line are still judged; an unclosed backtick in an
+/// unquoted body is still a parse error.
+#[test]
+fn an_unquoted_or_shell_read_heredoc_write_is_still_denied_13057() {
+    let fx = main_checkout();
+    for command in [
+        "cat >> f.md <<EOF\nBob's $(echo x > ~/.trusty-mpm/config.toml)\nEOF", // path-literal: allow (guard input)
+        "cat <<EOF | tee f.md\nit's `cp a ~/.trusty-mpm/config.toml`\nEOF", // path-literal: allow (guard input)
+        "$D a; cat <<EOF | tee ~/.trusty-mpm/config.toml\nit's\nEOF", // path-literal: allow (guard input)
+        "bash x.sh; bash <<'E'\ncp a ~/.trusty-mpm/config.toml\nE", // path-literal: allow (guard input)
+        "f() { bash; }; f <<'E'\ncp a ~/.trusty-mpm/config.toml\nE", // path-literal: allow (guard input)
+        "cat <<'E' | bash\ncp a ~/.trusty-mpm/config.toml\nE", // path-literal: allow (guard input)
+        "x; { bash; } <<'E'\ncp a ~/.trusty-mpm/config.toml\nE", // path-literal: allow (guard input)
+    ] {
+        let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+    let open = "cat <<EOF | sed -n 1p\nit's a `x\nEOF";
+    assert!(verdict(&fx, open).is_some(), "allowed: {open}");
+}
+
+/// #13057 C2 (records 43 and 52, sanitised): several quoted bodies whose
+/// apostrophes, backticks and `$(` prose balance across bodies are each data.
+#[test]
+fn several_quoted_heredoc_bodies_are_data_13057() {
+    let fx = main_checkout();
+    for command in [
+        "cd /tmp/t && sed -i 's/a \"b\"/c/' x.md && cat > a.md <<'EOF'\nAllowed: `kill 1`; denied: another session's id.\nEOF\ncat > b.md <<'EOF'\n- AC2: a real unclosed `(` or `$(` is refused: `(echo x`.\n- the Architect's main-checkout run is not decided.\nEOF",
+        "cat > a.md <<'EOF'\nChanged\n- reads `[pm] mode` in tm's `config.toml`.\nEOF\ncat > b.md <<'EOF'\nRemoved\n- The relay check's `<checkout>/local/mode` file (`[<owner> via x`).\nEOF\ncat > c.md <<'EOF'\nChanged\n- checks for a `Task: <id>` token.\nEOF\nbash scripts/check.sh --file a.md; echo \"EXIT=$?\"",
+    ] {
+        assert_eq!(anchor_writes(command).err(), None, "{command}");
+        assert_eq!(verdict(&fx, command), None, "denied: {command}");
+    }
+}
+
+/// #13057 C2: a write on a later operator line, or after the last body, is
+/// still judged when the bodies' quotes balance across bodies.
+#[test]
+fn a_write_beside_several_quoted_bodies_is_still_denied_13057() {
+    let fx = main_checkout();
+    for command in [
+        "cat > a.md <<'EOF'\nthe owner's note\nEOF\ncat > ~/.trusty-mpm/config.toml <<'EOF'\nthe peer's note\nEOF", // path-literal: allow (guard input)
+        "cat > a.md <<'EOF'\nthe owner's note\nEOF\ncat > b.md <<'EOF'\nthe peer's note\nEOF\necho x > ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+    ] {
+        let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+}
+
+/// #13057 C1 (records 50, 57 and 58, sanitised): a `$( … )` inside `"…"`
+/// starts a fresh quoting context, so a here-document framed inside it is
+/// data and an inner `'"'` does not close the outer string.
+#[test]
+fn a_substitution_inside_double_quotes_is_its_own_context_13057() {
+    let fx = main_checkout();
+    for command in [
+        "gh issue comment 1 -R o/r --body \"$(cat <<'EOF'\n[PR #9](https://x/pull/9) merged (the owner's ruling).\n\n1. Met. The `a` link is `https://b/`; test `x` fails on the old code.\nEOF\n)\"",
+        "gh issue comment 2 -R o/r --body \"$(cat <<'EOF'\nPortal answers: the owner's and the peer's (see `q1`).\n- `site/README.md:1` still says \"old\".\nEOF\n)\"",
+        "for c in a b; do v=$(grep -m1 '^version' crates/$c/Cargo.toml); s=$(grep -c \"^## \\[$(echo $v | cut -d'\"' -f2)\\]\" crates/$c/CHANGELOG.md); echo \"$c $s\"; done",
+    ] {
+        assert_eq!(anchor_writes(command).err(), None, "{command}");
+        assert_eq!(verdict(&fx, command), None, "denied: {command}");
+    }
+}
+
+/// #13057 C1: a write inside, beside or after a double-quoted substitution
+/// is still judged, and a substitution or quote that never closes, or a
+/// real parse error (record 75), is still refused.
+#[test]
+fn a_write_in_a_double_quoted_substitution_is_still_denied_13057() {
+    let fx = main_checkout();
+    for command in [
+        "echo \"$(echo x > ~/.trusty-mpm/config.toml)\"", // path-literal: allow (guard input)
+        "echo \"$(echo \")\" > ~/.trusty-mpm/config.toml)\"", // path-literal: allow (guard input)
+        "gh x --body \"$(cat <<'EOF'\nt\nEOF\n)\" > ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "gh x --body \"$(cat <<'EOF'\nit's\nEOF\n)\"; echo x > ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "gh x --body \"$(cat <<'EOF'\nit's\nEOF\necho x > ~/.trusty-mpm/config.toml)\"", // path-literal: allow (guard input)
+        "s=$(grep -c \"^## \\[$(echo x > ~/.trusty-mpm/config.toml)\\]\" f)", // path-literal: allow (guard input)
+    ] {
+        let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+    for command in [
+        "gh x --body \"$(cat <<'EOF'\nit's\nEOF\n",
+        "gh x --body \"$(cat <<'EOF'\nit's\nEOF\n)",
+        "grep -n \"```\" scripts/x.py | head -20; grep -n \"def x\" scripts/x.py",
+    ] {
+        assert!(verdict(&fx, command).is_some(), "allowed: {command}");
+    }
+}
+
+/// #13057 (critic MEDIUM): a `;`, `&` or `|` inside a substitution in
+/// `"…"` on a shell's operator line does not end that command, so the body
+/// the shell runs stays shell text and its anchor write is still judged.
+/// The `$((1<<2))` row records that arithmetic in `"…"` stays allowed.
+#[test]
+fn a_separator_in_a_quoted_substitution_keeps_the_body_live_13057() {
+    let fx = main_checkout();
+    assert_eq!(verdict(&fx, "echo \"$((1<<2))\""), None);
+    for opener in [
+        "bash -s \"$(echo \"a;b\")\" <<'E'",
+        "bash -s \"$(echo \"a&b\")\" <<'E'",
+        "bash -s \"$(echo \"a|b\")\" <<'E'",
+        "bash -s \"`echo \"a;b\"`\" <<'E'",
+    ] {
+        let command = format!("{opener}\ncp a ~/.trusty-mpm/config.toml\nE"); // path-literal: allow (guard input)
+        let reason = verdict(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+}

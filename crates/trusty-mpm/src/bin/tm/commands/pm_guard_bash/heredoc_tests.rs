@@ -834,6 +834,20 @@ fn sudo_data_and_command_lines_do_not_run_a_shell_12410() {
     }
 }
 
+/// #13057: an apostrophe in each of two quoted bodies balances the
+/// whole-command map, which then reads the second operator line as quoted and
+/// leaves its body live. Each operator line's own quotes claim both.
+#[test]
+fn heredoc_bodies_claim_a_body_between_two_apostrophes_13057() {
+    let command = "cat > a.md <<'EOF'\nthe owner's note\nEOF\n\
+                   cat > b.md <<'EOF'\nan unclosed `(` or `$(` is refused; the peer's run\nEOF\n\
+                   echo done";
+    let bodies = HeredocBodies::scan(command);
+    assert_eq!(bodies.data().len(), 2);
+    assert!(bodies.contains(command.find("`(`").expect("prose")));
+    assert!(!bodies.contains(command.rfind("echo").expect("echo")));
+}
+
 /// #12429: a multi-line `"…"` on an earlier line no longer stops the scan
 /// from claiming a later quoted body, so its backticks and apostrophe are data.
 #[test]

@@ -24,7 +24,7 @@
 
 use super::credential_print::{OperatorCtx, heredoc_operators};
 use super::heredoc_line::{comment_imbalance_is_data, line_runs_a_shell};
-use super::shell_lex::{Quote, QuoteScan};
+use super::shell_lex::{Nest, QuoteScan};
 
 #[path = "heredoc_delimiter.rs"]
 mod heredoc_delimiter;
@@ -36,6 +36,7 @@ pub(super) use heredoc_delimiter::delimiter_word;
 use heredoc_delimiter::{Delimiter, delimiters_on};
 use scan_work::{Site, charge};
 use std::collections::HashMap;
+use std::mem::take;
 
 /// One here-document body and the line that opened it (#8756).
 ///
@@ -156,7 +157,8 @@ impl HeredocBodies {
     /// `heredoc_bodies_follow_a_continued_operator_line_9180`,
     /// `heredoc_bodies_refuse_a_continuation_they_cannot_place_9180`,
     /// `heredoc_bodies_keep_every_body_when_abandoned_9180`,
-    /// `heredoc_scan_finds_nothing_without_an_angle_bracket_9699`.
+    /// `heredoc_scan_finds_nothing_without_an_angle_bracket_9699`,
+    /// `heredoc_bodies_claim_a_body_between_two_apostrophes_13057`.
     pub(super) fn scan(command: &str) -> Self {
         // #9699: with no `<` there is no operator and no `<`-joining
         // continuation, so the full scan finds nothing; skip its cost.
@@ -176,26 +178,46 @@ impl HeredocBodies {
         // #9720: `delimiters_on` binary-searches `ops`, which the walk pushes
         // in byte order.
         debug_assert!(ops.windows(2).all(|w| w[0].0 < w[1].0), "ops out of order");
-        let quotes = QuoteScan::new(command);
-        if quotes.balanced {
-            return Self::settle(Self::collect(command, Some(&quotes), ops));
+        // #13057: a rest that balances under either map once the bodies found
+        // are blanked shows the bodies were read where the shell reads them.
+        let balances = |spans: &[(usize, usize)]| {
+            let blanked = blank_spans(command, spans);
+            QuoteScan::new(&blanked).balanced || QuoteScan::nested(&blanked).balanced
+        };
+        // #13057: the nesting map reads a `<<` in `"$( … )"` as code (C1). It
+        // still reads body prose as live quotes, so two bodies' apostrophes
+        // can quote the operator line between them; a rest that no longer
+        // balances sends the scan to each operator line's own quotes (C2).
+        let nested = QuoteScan::nested(command);
+        if nested.balanced {
+            let whole = Self::collect(command, Some(&nested), ops);
+            if !matches!(&whole, Ok(found) if !balances(&found.spans)) {
+                return Self::settle(whole);
+            }
         }
         // #8111: an apostrophe in a BODY (`it's`) unbalances the whole-command
         // map, and claiming nothing made that body prose live shell. Retry with
         // each operator line's own quotes; keep the answer only when blanking
         // the bodies it found leaves the rest of the command balanced.
+        let flat = QuoteScan::new(command);
         match Self::collect(command, None, ops) {
             Ok(found)
-                if !found.spans.is_empty() && {
-                    let blanked = blank_spans(command, &found.spans);
-                    // #10687: a comment apostrophe (`./x.sh # don't`) is no live
-                    // quote; kept only for data readers and comment-safe text.
-                    QuoteScan::new(&blanked).balanced
-                        || comment_imbalance_is_data(command, &blanked, &found.bodies)
-                } =>
+                if !found.spans.is_empty()
+                    && (balances(&found.spans)
+                        // #10687: a comment apostrophe (`./x.sh # don't`) is no
+                        // live quote; kept only for data readers and
+                        // comment-safe text.
+                        || comment_imbalance_is_data(
+                            command,
+                            &blank_spans(command, &found.spans),
+                            &found.bodies,
+                        )) =>
             {
                 found
             }
+            // #13057: the flat whole-command reading, as before, when the
+            // line-by-line one is not consistent.
+            _ if flat.balanced => Self::settle(Self::collect(command, Some(&flat), ops)),
             // #9180: claim nothing, but keep what a shell runs and expands.
             Ok(found) => Self {
                 expanding: found.expanding,
@@ -276,8 +298,12 @@ impl HeredocBodies {
         let mut bodies = Vec::new();
         let mut later: Option<LineIndex> = None;
         let mut bodiless = false;
-        // #12429: the quote state a multi-line `"…"` carries into a line.
-        let mut carried = Quote::None;
+        // #13057: an operator line ended inside `"$(`, whose body counts only
+        // if that substitution closes by the end of the command.
+        let mut deferred = false;
+        // #12429: the quote state a multi-line `"…"` carries into a line;
+        // #13057: and the `$( … )`/backtick contexts open around it.
+        let mut carried = Nest::default();
         let mut line = 0;
         while line < lines.len() {
             let (start, mut end) = lines[line];
@@ -296,7 +322,7 @@ impl HeredocBodies {
             let delimiters = match quotes {
                 Some(quotes) => delimiters_on(operator_line, (start, start), quotes, ops),
                 None => {
-                    let own = QuoteScan::starting_in(operator_line, carried);
+                    let (own, nest) = QuoteScan::nested_from(operator_line, take(&mut carried));
                     // #9150: an unclosed quote in a delimiter word is a
                     // delimiter the shell reads past this line.
                     let read = delimiters_on(operator_line, (start, 0), &own, ops);
@@ -314,10 +340,13 @@ impl HeredocBodies {
                     let opens = read
                         .as_ref()
                         .is_some_and(|d| bodiless || !here.is_empty() || !d.is_empty());
-                    if !own.balanced && opens {
+                    // #13057: a line may end inside an open `$(` (`--body "$(cat
+                    // <<'EOF'`); only an open quote abandons.
+                    if nest.quoted() && opens {
                         return Err(Abandon::NoConfidence(Partial { expanding, bodies }));
                     }
-                    carried = own.end;
+                    deferred |= opens && nest.inside_quotes();
+                    carried = nest;
                     read
                 }
             };
@@ -390,6 +419,9 @@ impl HeredocBodies {
                 }
                 line = body.next_line;
             }
+        }
+        if deferred && carried != Nest::default() {
+            return Err(Abandon::NoConfidence(Partial { expanding, bodies }));
         }
         // #9720: the span queries binary-search these, so each must be in
         // order and disjoint, as the forward line walk pushes them.
