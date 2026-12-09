@@ -277,6 +277,21 @@ describe('schedule card', () => {
     expect(creates(fake)[0].body.instruction).toBe(DAILY_BLOCK.instruction);
   });
 
+  // See #13112 crit 4: tool output never creates a task. A turn line holds only the question and
+  // the final answer (console `assistants_uds/turns.rs` `TurnRecord`, deny_unknown_fields); the one
+  // tool-call output the page receives is the ask 200's `files` (`ask_route.rs`: the names the ask's
+  // save calls returned). A valid block there, with none in the answer, gives no card and no POST.
+  test('a block in the ask reply\'s tool-call files, not in its answer, gives no card and no createPlan', async () => {
+    const fake = await open({ ask: ({ id }) => [200, { instance: id, answer: 'Saved the note.', files: [block] }] });
+    type('save my note');
+    submit();
+    await settle();
+    expect(texts('turn-answer').at(-1)).toBe('Saved the note.');
+    expect(all('schedule-card')).toHaveLength(0);
+    expect(all('schedule-note')).toHaveLength(0);
+    expect(creates(fake)).toHaveLength(0);
+  });
+
   test('an asked answer shows the card; Create posts only the plan fields with the browser zone', async () => {
     const fake = await open({ ask: ({ id }) => [200, { instance: id, answer: scheduleAnswer(DAILY_BLOCK) }] });
     type('every morning at 8, summarize my unread email');
