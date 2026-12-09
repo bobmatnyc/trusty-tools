@@ -238,3 +238,84 @@ async fn a_queued_forget_that_fails_says_so_in_the_answer() {
     );
     assert!(answer.contains("refused"), "{answer}");
 }
+
+/// Why: #13152 review — a correction's `replaces` deletes drawers too. On
+/// "Forget my test marker" a remember naming both markers in `replaces`
+/// stores the new fact, deletes neither marker, and asks which one.
+#[tokio::test]
+async fn a_replaces_of_two_drawers_deletes_nothing_and_asks() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+
+    let (_, answer) = ask(
+        &tmp,
+        &a,
+        "Forget my test marker",
+        daemon.socket(),
+        &[(
+            "memory_remember",
+            json!({"text": "Test marker cleared", "replaces": ids}),
+        )],
+    )
+    .await;
+
+    assert_eq!(
+        rows(&drawers),
+        vec![
+            (own.clone(), CURRENT.into()),
+            (own.clone(), OLDER.into()),
+            (own, "Test marker cleared".into())
+        ],
+        "neither marker is deleted on that turn"
+    );
+    assert!(answer.contains("Nothing was forgotten"), "{answer}");
+    assert!(answer.contains("Pending action "), "{answer}");
+}
+
+/// Why: #13152 review — one queued forget plus a `replaces` of another
+/// drawer is two deletes in one turn: neither drawer is deleted, and the
+/// answer lists both and asks.
+#[tokio::test]
+async fn a_queued_forget_plus_a_replaces_deletes_nothing_and_asks() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+
+    let (_, answer) = ask(
+        &tmp,
+        &a,
+        "Forget my test marker",
+        daemon.socket(),
+        &[
+            ("memory_forget", json!({"drawer_id": ids[0]})),
+            (
+                "memory_remember",
+                json!({"text": "Test marker cleared", "replaces": [ids[1]]}),
+            ),
+        ],
+    )
+    .await;
+
+    assert_eq!(
+        rows(&drawers),
+        vec![
+            (own.clone(), CURRENT.into()),
+            (own.clone(), OLDER.into()),
+            (own, "Test marker cleared".into())
+        ],
+        "neither marker is deleted on that turn"
+    );
+    assert!(answer.contains("Nothing was forgotten"), "{answer}");
+    for (id, text) in ids.iter().zip([CURRENT, OLDER]) {
+        assert!(answer.contains(id.as_str()), "{answer}");
+        assert!(answer.contains(text), "{answer}");
+    }
+    assert!(answer.contains("Pending action "), "{answer}");
+}

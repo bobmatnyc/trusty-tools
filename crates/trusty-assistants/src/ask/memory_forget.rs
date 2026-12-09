@@ -11,7 +11,9 @@
 //! nothing: the answer lists them and asks, and [`approval::propose`] records
 //! "forget all of them", which the engine shows as the pending action. After
 //! the owner's yes, a call with those `drawer_ids` and the `approval_id`
-//! passes [`approval::permission`] and deletes them at once.
+//! passes [`approval::permission`] and deletes them at once. A correction's
+//! `replaces` on this path is left for the turn's end too, and its ids count
+//! with the queued forgets, so no turn removes two drawers unasked.
 //! Test: `super::tests::memory_forget_tests` — the whole module.
 
 use serde_json::{Value, json};
@@ -20,10 +22,12 @@ use trusty_code::tools::ToolResult;
 use super::approval::{self, ApprovalCtx};
 use super::live_state::ToolCallRecord;
 use super::memory_read::own_palace_of;
-use super::memory_write::{MEMORY_FORGET_TOOL_NAME, socket, write_palace};
+use super::memory_write::{
+    MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, socket, write_palace,
+};
 use super::owner_turns::AskTurn;
 use crate::assistants::AssistantHome;
-use crate::tools::assistant_memory::execute_in_palace;
+use crate::tools::assistant_memory::{REPLACES_QUEUED, execute_in_palace};
 
 /// The approval kind of "forget all of these drawers".
 pub(crate) const FORGET_KIND: &str = "memory_forget";
@@ -155,17 +159,23 @@ async fn delete(assistant: &str, own: &str, id: &str) -> Result<(), String> {
     }
 }
 
-/// The distinct drawer ids this turn's forget calls queued, first seen first.
+/// The distinct drawer ids this turn's forget calls queued, and its
+/// corrections' `replaces` left for the turn's end, first seen first.
 fn queued(calls: &[ToolCallRecord]) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
-    let records = calls
-        .iter()
-        .filter(|c| c.name == MEMORY_FORGET_TOOL_NAME && c.ok);
-    for record in records.filter_map(|c| serde_json::from_str::<Value>(&c.text).ok()) {
-        if record["status"] != "queued" {
-            continue;
+    let named = |c: &ToolCallRecord| {
+        let record = serde_json::from_str::<Value>(&c.text).ok()?;
+        match c.name.as_str() {
+            MEMORY_FORGET_TOOL_NAME if record["status"] == "queued" => {
+                Some(record["drawer_ids"].clone())
+            }
+            // #13152: a correction's `replaces` counts as forgets do.
+            MEMORY_REMEMBER_TOOL_NAME => Some(record[REPLACES_QUEUED].clone()),
+            _ => None,
         }
-        for id in record["drawer_ids"].as_array().into_iter().flatten() {
+    };
+    for record in calls.iter().filter(|c| c.ok).filter_map(named) {
+        for id in record.as_array().into_iter().flatten() {
             if let Some(id) = id.as_str().filter(|id| !ids.iter().any(|seen| seen == id)) {
                 ids.push(id.to_string());
             }
@@ -180,7 +190,8 @@ fn queued(calls: &[ToolCallRecord]) -> Vec<String> {
 /// model that said "forgotten" cannot hide a refusal or a failed delete.
 /// Test: `super::tests::memory_forget_tests::one_forget_deletes_that_drawer_and_the_answer_says_so`,
 /// `super::tests::memory_forget_tests::two_forgets_in_one_turn_delete_nothing_and_list_both`,
-/// `super::tests::memory_forget_tests::a_queued_forget_that_fails_says_so_in_the_answer`.
+/// `super::tests::memory_forget_tests::a_queued_forget_that_fails_says_so_in_the_answer`,
+/// `super::tests::memory_forget_tests::a_queued_forget_plus_a_replaces_deletes_nothing_and_asks`.
 pub(crate) async fn settle(
     answer: String,
     home: &AssistantHome,
@@ -203,7 +214,7 @@ pub(crate) async fn settle(
         };
     }
     let mut notice = format!(
-        "{answer}\n\nNothing was forgotten: this turn asked to forget {} drawers, and a forget \
+        "{answer}\n\nNothing was forgotten: this turn asked to remove {} drawers, and a forget \
          that matches more than one asks first. Which one did you mean?",
         ids.len()
     );

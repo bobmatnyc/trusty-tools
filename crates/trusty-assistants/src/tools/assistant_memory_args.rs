@@ -250,10 +250,10 @@ impl WritePlan {
     /// The plain statement of what a stored write did, for the tool result.
     ///
     /// What: names the new drawer, the slot (a slot write replaces that
-    /// slot's earlier fact) or "no earlier fact was replaced", the removed
-    /// drawers, and the expiry the caller named or "no expiry was set".
+    /// slot's earlier fact) or "no earlier fact was replaced", the drawers
+    /// `removed`, or left for the ask turn's end (#13152), and the expiry the caller named or "no expiry was set".
     /// Test: `crate::ask::tests::memory_write_tests::a_write_result_states_what_was_replaced_and_whether_it_expires`.
-    pub(super) fn outcome(&self, drawer: &str) -> String {
+    pub(super) fn outcome(&self, drawer: &str, removed: bool) -> String {
         let mut out = match &self.slot {
             Some(slot) => format!(
                 "Stored as drawer {drawer} in slot `{slot}`; it replaces any earlier fact in \
@@ -265,7 +265,14 @@ impl WritePlan {
             ),
             None => format!("Added as new drawer {drawer}."),
         };
-        if !self.replaces.is_empty() {
+        if !self.replaces.is_empty() && !removed {
+            // #13152: the ask turn's end removes them, one drawer at most.
+            out.push_str(&format!(
+                " Earlier drawer {} is removed when this turn ends; if this turn names more \
+                 than one drawer to remove, none is removed and the owner is asked.",
+                self.replaces.join(", ")
+            ));
+        } else if !self.replaces.is_empty() {
             out.push_str(&format!(
                 " Removed earlier drawer {}.",
                 self.replaces.join(", ")

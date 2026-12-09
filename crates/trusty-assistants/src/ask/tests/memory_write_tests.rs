@@ -364,7 +364,8 @@ async fn an_assistant_forgets_its_own_fact_and_recall_no_longer_returns_it() {
 
 /// Why: #13138 item 5 — a correction of a fact stored without a slot added a
 /// second drawer beside the old one. A write that names the old drawer in
-/// `replaces` leaves one fact, the new value, and its result says so.
+/// `replaces` leaves one fact, the new value, once the turn ends, and its
+/// result says so.
 #[tokio::test]
 async fn a_correction_naming_the_old_drawer_leaves_one_fact() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -395,8 +396,11 @@ async fn a_correction_naming_the_old_drawer_leaves_one_fact() {
         rows(&drawers),
         vec![(own, "Test marker is CEDAR-OTTER-1209-B".into())]
     );
+    // #13152: on the ask path the turn's end removes the one drawer named.
     assert!(
-        results[0].contains(&format!("Removed earlier drawer {old_id}")),
+        results[0].contains(&format!(
+            "Earlier drawer {old_id} is removed when this turn ends"
+        )),
         "{results:?}"
     );
 }
