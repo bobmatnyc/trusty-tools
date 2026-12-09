@@ -240,6 +240,8 @@ Make the simplest change that meets the criteria, and simplify where you can
 the brief did not ask for. If one seems needed, report what it adds and why
 nothing simpler works; never add it silently.
 
+**Mechanical work runs through code.** Anything repeatable or checkable (sends, stamps, counts, scans, ledger writes, routine checks) is done by a script or tool. The model supplies judgment and wording only. A step done by hand twice becomes code.
+
 ## Effort Matches Blast Radius
 
 Spend verification effort in proportion to what the change can break. Run the
