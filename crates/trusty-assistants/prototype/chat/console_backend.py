@@ -12,12 +12,16 @@ console's own ``Origin``; ``turns`` reads
 #12453 I7: an ask made with a ``key`` (the chat turn id) can be stopped from
 another thread with ``cancel(key)``: its socket is shut down, the console
 drops its daemon stream (the daemon's cancel signal), and ``ask`` raises
-``Cancelled``. Every
-socket goes to
+``Cancelled``. The loopback backend's sockets go to
 ``127.0.0.1:<port>``, the port default 17954 (``--console-port``, #12453:
-a second console on the Mac); the connection class refuses any other
-address. The host is loopback only and has no option.
-Test: ``test_live.py``.
+a second console on the Mac); it never sends an owner token.
+See #12453, #13070: the one other backend is the owner backend, built only
+by ``owner_route.OwnerRoute`` for an ask that carried the valid owner token:
+``tailnet_host`` must be an IPv4 address in the Tailscale CGNAT range, it must have an
+``owner_token_file``, and every request it makes carries ``X-TA-Owner-Token``
+from that file, with ``Origin`` and ``Host`` naming that tailnet listener.
+Either way the connection class refuses any address but the backend's own.
+Test: ``test_live.py``, ``test_owner_route.py``.
 
 All custom prototype code will be ported to Tauri and Rust.
 """
@@ -111,10 +115,18 @@ class ConsoleBackend:
     Test: ``test_live.ConsolePortTests``.
     """
 
-    def __init__(self, port: int = CONSOLE_PORT) -> None:
+    def __init__(self, port: int = CONSOLE_PORT, tailnet_host: Optional[str] = None,
+                 owner_token_file: Optional[Any] = None) -> None:
         port = check_port(port)
-        self._addr = (CONSOLE_HOST, port)
-        self.origin = f"http://{CONSOLE_HOST}:{port}"
+        host = CONSOLE_HOST
+        if tailnet_host is not None or owner_token_file is not None:  # #13070: the owner backend
+            import owner_route  # late: owner_route imports this module
+            if tailnet_host is None or owner_token_file is None:
+                raise BackendError("an owner backend needs both a tailnet host and an owner token file")
+            host = owner_route.check_tailnet_host(tailnet_host)
+        self._owner_token_file = owner_token_file
+        self._addr = (host, port)
+        self.origin = f"http://{host}:{port}"
         self._lock = threading.Lock()  # #12453 I7: guards the two tables below
         self._open: dict[str, socket.socket] = {}  # key -> the running ask's socket
         self._cancelled: set[str] = set()  # keys cancelled, ask running or not yet connected
@@ -155,6 +167,12 @@ class ConsoleBackend:
               key: Optional[str] = None) -> Any:
         conn = _PinnedConnection(self._addr[0], self._addr[1], self._addr, timeout)
         headers = {"Origin": self.origin, "Accept": "application/json"}
+        if self._owner_token_file is not None:  # #13070: only the owner backend has a file
+            import owner_route
+            token = owner_route.read_token(self._owner_token_file)
+            if token is None:
+                raise BackendError("owner token unavailable; the owner ask was not sent")
+            headers[owner_route.OWNER_TOKEN_HEADER] = token
         data = None
         if body is not None:
             data = json.dumps(body).encode("utf-8")
