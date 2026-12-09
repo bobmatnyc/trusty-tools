@@ -228,6 +228,7 @@ issue board check	NETWORK	$H	issue board check	-	0	-	excluded (rule 4: only cont
 issue board show	SAFE	$H	issue board show	-	0	-	embedded spec
 issue board add	SKIP	-	-	-	-	-	adds an issue to a real board
 issue repair	SKIP	-	-	-	-	-	edits issue labels
+issue injection-report	SAFE	$H	issue injection-report --since 1d	-	0	Not covered in v1:	reads the local issue-injection log only; no gh call
 pr open	SKIP	-	-	-	-	-	opens a pull request
 pr merge	SKIP	-	-	-	-	-	squash-merges a PR
 pr queue-check	NETWORK	$H	pr queue-check N --repo O/R	-	0	-	excluded (rule 4: only content update runs). 3 calls with an explicit PR (pr view, branch, required_status_checks); without PR: 1 list + 3 per open PR
