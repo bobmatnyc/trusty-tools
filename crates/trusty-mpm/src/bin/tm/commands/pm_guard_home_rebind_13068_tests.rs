@@ -26,13 +26,13 @@ fn a_tilde_destination_after_a_home_binding_is_refused_13068() {
     let fx = fixture();
     let mut allowed = Vec::new();
     for command in [
-        "export HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml",
-        "HOME=$HOME/.trusty-mpm; echo x > ~/config.toml",
-        "HOME=$HOME/.trusty-mpm cp /tmp/a ~/config.toml",
+        "export HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml", // path-literal: allow
+        "HOME=$HOME/.trusty-mpm; echo x > ~/config.toml",         // path-literal: allow
+        "HOME=$HOME/.trusty-mpm cp /tmp/a ~/config.toml",         // path-literal: allow
         "read HOME < /tmp/in; echo x > ~/config.toml",
-        "printf -v HOME %s \"$HOME/.trusty-mpm\"; echo x > ~/config.toml",
+        "printf -v HOME %s \"$HOME/.trusty-mpm\"; echo x > ~/config.toml", // path-literal: allow
         ": \"${HOME:=/tmp/h}\"; echo x > ~/config.toml",
-        "declare HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml",
+        "declare HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml", // path-literal: allow
         "unset HOME; echo x > ~/config.toml",
         "mapfile HOME < /tmp/in; echo x > ~/config.toml",
         "getopts ab HOME; echo x > ~/config.toml",
@@ -54,7 +54,7 @@ fn a_tilde_destination_after_a_home_binding_is_refused_13068() {
 #[test]
 fn a_home_variable_destination_after_a_binding_stays_refused_13068() {
     let fx = fixture();
-    let command = "export HOME=$HOME/.trusty-mpm; cp /tmp/a \"$HOME/config.toml\"";
+    let command = "export HOME=$HOME/.trusty-mpm; cp /tmp/a \"$HOME/config.toml\""; // path-literal: allow
     assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
 }
 
@@ -104,13 +104,13 @@ fn a_home_binding_reaching_a_child_shell_is_refused_13068() {
     let fx = fixture();
     let mut allowed = Vec::new();
     for command in [
-        "env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'",
-        "sudo env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'",
-        "nohup env HOME=$HOME/.trusty-mpm bash -c 'cp /tmp/a ~/config.toml'",
-        "ls | xargs -I{} env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'",
-        "HOME=$HOME/.trusty-mpm bash <<'EOF'\ncp /tmp/a ~/config.toml\nEOF",
+        "env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'", // path-literal: allow
+        "sudo env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'", // path-literal: allow
+        "nohup env HOME=$HOME/.trusty-mpm bash -c 'cp /tmp/a ~/config.toml'", // path-literal: allow
+        "ls | xargs -I{} env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'", // path-literal: allow
+        "HOME=$HOME/.trusty-mpm bash <<'EOF'\ncp /tmp/a ~/config.toml\nEOF", // path-literal: allow
         "env -u HOME sh -c 'cp /tmp/a ~/config.toml'",
-        "eval 'HOME=$HOME/.trusty-mpm'; cp /tmp/a ~/config.toml",
+        "eval 'HOME=$HOME/.trusty-mpm'; cp /tmp/a ~/config.toml", // path-literal: allow
     ] {
         if pm_bash(&fx, command).is_none() {
             allowed.push(command);
@@ -139,10 +139,10 @@ fn a_home_binding_through_a_pipe_function_or_case_is_refused_13068() {
     let fx = fixture();
     let mut allowed = Vec::new();
     for command in [
-        "cat <<'EOF' | HOME=$HOME/.trusty-mpm bash\ncp /tmp/a ~/config.toml\nEOF",
-        "cat <<'EOF' | env HOME=$HOME/.trusty-mpm sh\ncp /tmp/a ~/config.toml\nEOF",
-        "f() { export HOME=$HOME/.trusty-mpm; }; f; cp /tmp/a ~/config.toml",
-        "case x in x) HOME=$HOME/.trusty-mpm;; esac; cp /tmp/a ~/config.toml",
+        "cat <<'EOF' | HOME=$HOME/.trusty-mpm bash\ncp /tmp/a ~/config.toml\nEOF", // path-literal: allow
+        "cat <<'EOF' | env HOME=$HOME/.trusty-mpm sh\ncp /tmp/a ~/config.toml\nEOF", // path-literal: allow
+        "f() { export HOME=$HOME/.trusty-mpm; }; f; cp /tmp/a ~/config.toml", // path-literal: allow
+        "case x in x) HOME=$HOME/.trusty-mpm;; esac; cp /tmp/a ~/config.toml", // path-literal: allow
     ] {
         if pm_bash(&fx, command).is_none() {
             allowed.push(command);

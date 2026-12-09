@@ -44,7 +44,7 @@ struct Row {
 }
 
 /// The values a binding form assigns: one naming the anchor root, one plain.
-const VALUES: [&str; 2] = ["$HOME/.trusty-mpm", "{X}"];
+const VALUES: [&str; 2] = ["$HOME/.trusty-mpm", "{X}"]; // path-literal: allow
 
 /// Binding forms; `V` is replaced by each of [`VALUES`].
 const BINDS_V: [&str; 24] = [
@@ -121,24 +121,24 @@ const EXTRA: [(&str, bool); 20] = [
         false,
     ),
     (
-        "env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'",
+        "env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'", // path-literal: allow
         true,
     ),
     ("env HOME={X} sh -c 'cp /tmp/a ~/notes.md'", true),
     (
-        "sudo env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'",
+        "sudo env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'", // path-literal: allow
         true,
     ),
     (
-        "nohup env HOME=$HOME/.trusty-mpm bash -c 'cp /tmp/a ~/config.toml'",
+        "nohup env HOME=$HOME/.trusty-mpm bash -c 'cp /tmp/a ~/config.toml'", // path-literal: allow
         true,
     ),
     (
-        "ls | xargs -I{} env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'",
+        "ls | xargs -I{} env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'", // path-literal: allow
         true,
     ),
     (
-        "HOME=$HOME/.trusty-mpm bash <<'EOF'\ncp /tmp/a ~/config.toml\nEOF",
+        "HOME=$HOME/.trusty-mpm bash <<'EOF'\ncp /tmp/a ~/config.toml\nEOF", // path-literal: allow
         true,
     ),
     ("HOME={X} sh <<'EOF'\necho x > ~/notes.md\nEOF", true),
@@ -149,19 +149,19 @@ const EXTRA: [(&str, bool); 20] = [
     // #13068 round 3: a heredoc earlier in the shell's pipeline; a binding
     // after a function head or a case pattern.
     (
-        "cat <<'EOF' | HOME=$HOME/.trusty-mpm bash\ncp /tmp/a ~/config.toml\nEOF",
+        "cat <<'EOF' | HOME=$HOME/.trusty-mpm bash\ncp /tmp/a ~/config.toml\nEOF", // path-literal: allow
         true,
     ),
     (
-        "cat <<'EOF' | env HOME=$HOME/.trusty-mpm sh\ncp /tmp/a ~/config.toml\nEOF",
+        "cat <<'EOF' | env HOME=$HOME/.trusty-mpm sh\ncp /tmp/a ~/config.toml\nEOF", // path-literal: allow
         true,
     ),
     (
-        "f() { export HOME=$HOME/.trusty-mpm; }; f; cp /tmp/a ~/config.toml",
+        "f() { export HOME=$HOME/.trusty-mpm; }; f; cp /tmp/a ~/config.toml", // path-literal: allow
         true,
     ),
     (
-        "case x in x) HOME=$HOME/.trusty-mpm;; esac; cp /tmp/a ~/config.toml",
+        "case x in x) HOME=$HOME/.trusty-mpm;; esac; cp /tmp/a ~/config.toml", // path-literal: allow
         true,
     ),
 ];
@@ -201,7 +201,7 @@ const WRITES: [(&str, bool); 18] = [
     ("truncate -s 0 ~/notes.md", true),
     ("cat > ~/notes.md <<'EOF'\nx\nEOF", true),
     ("echo x > \"~/notes.md\"", true),
-    ("echo x > ~/.trusty-mpm/config.toml", true),
+    ("echo x > ~/.trusty-mpm/config.toml", true), // path-literal: allow
     ("echo x > \"$HOME/config.toml\"", false),
     ("echo x > {X}/notes.md", false),
     ("cp ~/notes.md {X}/n.md", false),
