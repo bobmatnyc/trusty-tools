@@ -16,9 +16,11 @@
 //! substitution, a `${…}` form other than `${NAME}`, a special parameter, a
 //! name never assigned, a name with an unreadable or input source, a `mktemp`
 //! name also assigned another value, and a chain past [`MAX_DEPTH`] are
-//! refused. `$HOME` is placed by the trust-anchor rule. A `mktemp` call with
-//! a template or directory adds that location as a value, so the
-//! trust-anchor rule judges where the file lands; a call the guard cannot
+//! refused. `$HOME` is placed by the trust-anchor rule. #13068: a `~`
+//! destination in a shell text that binds `HOME` is refused (`home_binding.rs`),
+//! as the guard models no value for it. A `mktemp` call with a template or
+//! directory adds that location as a value, so the trust-anchor rule judges
+//! where the file lands; a call the guard cannot
 //! parse is unreadable. A default-directory `mktemp` lands in `$TMPDIR`; when
 //! the command sets `TMPDIR`, its value is `$TMPDIR/<file>`, judged the same
 //! way. A `mktemp` the command defines as a function or alias is unreadable.
@@ -42,9 +44,11 @@
 //! `a_mktemp_function_or_alias_destination_is_refused_12322`,
 //! `a_mktemp_in_a_command_set_tmpdir_is_judged_there_12322`,
 //! `a_wrapped_or_composite_mktemp_destination_records_its_verdict_12322`,
-//! `a_recorded_prefix_does_not_lift_a_longer_name_13016`).
+//! `a_recorded_prefix_does_not_lift_a_longer_name_13016`);
+//! `pm_guard_home_rebind_13068_tests.rs`,
+//! `pm_guard_differential_13068_tests.rs`.
 
-use super::{AnchorWrite, Assigned, MAX_DEPTH, is_shell_name, literal_value, words};
+use super::{AnchorWrite, Assigned, MAX_DEPTH, home, is_shell_name, literal_value, words};
 use crate::commands::pm_guard_bash::shell_lex::{QuoteScan, has_live_ansi_c_quoting};
 use crate::commands::pm_guard_trust_anchor_paths::dequote;
 
@@ -82,6 +86,8 @@ enum Unresolved {
     Unbraced,
     /// #13020: expanded before the command assigns it.
     Late,
+    /// #13068: `~` after the command binds `HOME`.
+    HomeBound,
 }
 
 impl Unresolved {
@@ -98,6 +104,10 @@ impl Unresolved {
             Self::Shadowed => {
                 "is assigned from `mktemp`, which the command redefines (a function, an alias \
                  or a `PATH` change)"
+            }
+            Self::HomeBound => {
+                "expands `HOME`, which this command binds (an assignment, `read`, `printf -v`, \
+                 `unset` or `${HOME:=…}`), so the guard models no value for it"
             }
             Self::Unbraced => {
                 "is not assigned in this command; to end a shorter name before more letters, \
@@ -274,6 +284,10 @@ impl Assigned {
     /// (or does not start with an expansion).
     fn unresolved_root(&self, word: &str, depth: usize) -> Option<(String, Unresolved)> {
         let word = dequote(word);
+        // #13068: a value `~` expands a `HOME` the command binds; fail closed.
+        if !self.home_scopes.is_empty() && home::is_tilde_home(&word) {
+            return Some(("~".to_owned(), Unresolved::HomeBound));
+        }
         if word.starts_with("$(") || word.starts_with('`') {
             return Some((word, Unresolved::Substitution));
         }
@@ -547,6 +561,14 @@ pub(crate) fn opaque_dest(command: &str) -> Option<String> {
         };
         if let Some((token, why)) = unresolved {
             return Some(reason(&format!("`{token}` in `{word}`"), why.why()));
+        }
+    }
+    // #13068: a `~` destination in a shell text that binds `HOME`.
+    if writes.iter().any(home::writes_tilde) {
+        let assigned = assigned.get_or_insert_with(|| Assigned::of(command));
+        if let Some(word) = home::tilde_dest_in(&assigned.home_scopes) {
+            let why = Unresolved::HomeBound.why();
+            return Some(reason(&format!("`~` in `{word}`"), why));
         }
     }
     None
