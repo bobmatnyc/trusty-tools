@@ -26,6 +26,7 @@ from pathlib import Path
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 
 BLOCK = {"instruction": "Summarize my unread email", "rule": {"kind": "daily", "at": "08:00"}, "title": "Morning mail"}
+THREAD = "thr_" + "1" * 16  # the harness's saved thread
 
 
 def answer(block: object) -> str:
@@ -72,7 +73,8 @@ global.EventSource = function (url) { this.l = {}; sources.push(this); };
 EventSource.prototype.addEventListener = function (k, f) { this.l[k] = f; };
 EventSource.prototype.close = function () {};
 const SAVED = { id: "thr_" + "1".repeat(16), assistant: "uat", name: "Saved", name_source: "model", project: "p", updated: 1,
-  origin: ORIGIN, turns: CASES.map((c, i) => Object.assign({ turn_id: "h" + i, at: "09:00", text: "q", attachments: [], reply: c.reply, state: "done" }, c.extra || {})) };
+  origin: ORIGIN, turns: CASES.map((c, i) => Object.assign({ turn_id: "h" + i, at: "09:00", text: "q", attachments: [], reply: c.reply, state: "done" }, c.extra || {})),
+  scheduled: JSON.parse(process.argv[9] || "[]") };
 const posts = [];
 global.fetch = async (url, opts) => {
   let body = { mode: "console", backend: "console", default: "uat", assistants: [{ id: "uat", name: "Uat", instructions: "", answering: 0 }] };
@@ -106,6 +108,8 @@ const out = { history: [], posts };
   new Function(code)();
   await tick();
   replies().forEach((r) => out.history.push(card(r)));
+  // #13112: each reply in order: the scheduled label, or null for an ordinary reply; and the reply text.
+  out.order = replies().map((r) => { const s = find(r, "sched-sent"), b = find(r, "bubble"); return [s ? s.textContent : null, b ? b.textContent : ""]; });
   if (LIVE) {
     const n0 = replies().length;
     byId.text.value = "go"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
@@ -137,13 +141,14 @@ const out = { history: [], posts };
 
 
 def run(cases: list[dict], origin: str = "owner", live: str = "", plans: list | None = None, down: bool = False,
-        lost: bool = False) -> dict:
-    """One page load: ``cases`` as saved turns, ``plans`` as the console's list (a POST adds to it)."""
+        lost: bool = False, scheduled: list | None = None) -> dict:
+    """One page load: ``cases`` as saved turns, ``plans`` as the console's list (a POST adds to it),
+    ``scheduled`` as the thread read's scheduled runs (#13112)."""
     with tempfile.TemporaryDirectory() as d:
         script = Path(d) / "harness.js"
         script.write_text(HARNESS, encoding="utf-8")
         argv = ["node", str(script), str(PAGE), json.dumps(cases), origin, live, json.dumps(plans or []),
-                "down" if down else "up", "lost" if lost else "streamed"]
+                "down" if down else "up", "lost" if lost else "streamed", json.dumps(scheduled or [])]
         done = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout.strip().splitlines()[-1])
@@ -158,8 +163,9 @@ class ScheduleCardPageTests(unittest.TestCase):
                                            "drafts": "Drafts only, never sends", "done": None, "create": "enabled",
                                            "error": None}])
         self.assertTrue(got["clicked"])
+        # See #13112: the card names its thread, so the plan's results show there.
         self.assertEqual(got["posts"], [{"url": "/api/assistants/uat/plans",
-                                         "body": {**BLOCK, "tz": got["zone"]}}])
+                                         "body": {**BLOCK, "tz": got["zone"], "origin_thread": THREAD}}])
         self.assertEqual(got["after"], "Scheduled task created: p1")
 
     # See #13112 fix round: a reload shows the same card again; the plan list stops a second POST.
@@ -170,8 +176,17 @@ class ScheduleCardPageTests(unittest.TestCase):
         self.assertEqual(again["history"][0]["done"], "Already scheduled (plan p1)")
         self.assertIsNone(again["history"][0]["create"])
         self.assertEqual((again["clicked"], again["posts"]), (False, []))
-        paused = run([{"reply": answer(BLOCK)}], plans=[{**first["store"][0], "state": "paused"}])
-        self.assertEqual(len(paused["posts"]), 1, "a paused plan is not a duplicate")
+        # See #13112: a paused, complete or missed plan still holds the block; the card says which.
+        held = first["store"][0]
+        for plan, want in (({**held, "state": "paused"}, "Already scheduled, paused (plan p1)"),
+                           ({**held, "state": "complete", "tz": "UTC", "last_slot": "2027-01-05T08:00:00Z"},
+                            "Ran on 2027-01-05 08:00 (plan p1)"),
+                           ({**held, "state": "missed"}, "Missed its run time (plan p1)")):
+            got = run([{"reply": answer(BLOCK)}], plans=[plan])
+            self.assertEqual((got["history"][0]["done"], got["history"][0]["create"]), (want, None), plan["state"])
+            self.assertEqual((got["clicked"], got["posts"]), (False, []), plan["state"])
+        deleted = run([{"reply": answer(BLOCK)}], plans=[{**held, "state": "deleted"}])
+        self.assertEqual(len(deleted["posts"]), 1, "a deleted plan is not a duplicate")
 
     def test_a_plan_list_that_cannot_be_read_keeps_create_off(self) -> None:
         got = run([{"reply": answer(BLOCK)}], down=True)
@@ -195,8 +210,24 @@ class ScheduleCardPageTests(unittest.TestCase):
         got = run([], live=answer(BLOCK), lost=True)
         self.assertEqual((got["live"]["card"], got["live"].get("when")), (True, "Every day at 08:00"))
         self.assertEqual(len(got["posts"]), 1)
+        self.assertEqual(got["posts"][0]["body"]["origin_thread"], THREAD)  # #13112: a live turn names its thread too
         got = run([], origin="task", live=answer(BLOCK), lost=True)
         self.assertEqual((got["live"], got["posts"]), ({"card": False, "note": None}, []))
+
+    # See #13112: the thread read's scheduled runs draw after the thread's own turns, labelled, with no card.
+    def test_scheduled_runs_show_after_the_threads_turns_with_their_label(self) -> None:
+        runs = [{"at": "2027-01-05T08:00:00Z", "answer": "Inbox: 3 unread", "plan": "p1"},
+                {"at": "2027-01-06T08:00:00Z", "answer": answer(BLOCK), "plan": "p1"},
+                {"at": 5, "answer": "malformed", "plan": "p1"}]
+        got = run([{"reply": "Owner answer"}], scheduled=runs)
+        labels = [label for label, _ in got["order"]]
+        self.assertEqual(labels[0], None)
+        self.assertEqual(len(labels), 3, got["order"])
+        for label in labels[1:]:
+            self.assertTrue(label.startswith("Sent by scheduled task · "), label)
+        self.assertIn("Inbox: 3 unread", got["order"][1][1])
+        self.assertEqual(got["history"][2], {"card": False, "note": None})  # a scheduled run never proposes a plan
+        self.assertEqual(got["posts"], [])
 
     def test_a_multi_day_or_broken_block_shows_a_note_and_no_card(self) -> None:
         multi = answer({"instruction": "Check mail every weekday", "rule": {"kind": "daily", "at": "08:00"}})

@@ -54,6 +54,10 @@ pub enum PlanRecord {
         /// #12837: a recurring check; a missed gap is skipped, not run.
         #[serde(default, skip_serializing_if = "is_false")]
         monitor: bool,
+        /// #13112: the ta-chat thread whose card created the plan; absent on
+        /// an older line and on a plan made anywhere else.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin_thread: Option<String>,
     },
     /// The plan stops being due until resumed.
     Paused {
@@ -192,6 +196,9 @@ pub struct Plan {
     /// #12837: due slots that never ran on their own: the gap one catch-up
     /// run stood in for, or slots skipped outright.
     pub misses: u32,
+    /// #13112: see [`PlanRecord::Created`]'s `origin_thread`; omitted when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin_thread: Option<String>,
 }
 
 impl Plan {
@@ -238,6 +245,7 @@ impl PlanFold {
                 tz,
                 next_run,
                 monitor,
+                origin_thread,
                 ..
             } = record
             {
@@ -258,6 +266,7 @@ impl PlanFold {
                     fired_at: None,
                     monitor: *monitor,
                     misses: 0,
+                    origin_thread: origin_thread.clone(),
                 });
                 continue;
             }
@@ -354,6 +363,8 @@ pub struct NewPlan {
     pub tz: Tz,
     /// #12837: see [`Plan::monitor`].
     pub monitor: bool,
+    /// #13112: see [`Plan::origin_thread`]; the CLI has checked its shape.
+    pub origin_thread: Option<String>,
 }
 
 /// One store file. Holds no lock and no open file.
@@ -427,6 +438,7 @@ impl PlanStore {
                     tz: new.tz.name().to_string(),
                     next_run: Some(first),
                     monitor: new.monitor,
+                    origin_thread: new.origin_thread,
                 }))
             })
             .await?;

@@ -693,11 +693,18 @@ fn the_plan_contract_matches_the_source() {
         "\"--monthly\"",
         "\"--tz\"",
         "\"--monitor\"",
+        "\"--origin-thread\"",
         "\"--json\"",
     ] {
         declares(PLAN_CLI, flag);
     }
     declares(PLAN_CLI, "\"pause\" | \"resume\" | \"delete\" =>");
+    // #13112: `valid_origin_thread` mirrors `origin_thread_from`.
+    declares(PLAN_CLI, "let safe = (1..=64).contains(&raw.len())");
+    declares(
+        PLAN_CLI,
+        ".all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');",
+    );
     declares(
         PLAN_CLI,
         "println!(\"{}\", serde_json::json!({ \"plans\": views }));",
@@ -771,6 +778,28 @@ fn the_thread_fields_match_the_source() {
         &format!("format!(\"{PLAN_KEY_PREFIX}{{id}}@{{}}\", slot.timestamp())"),
     );
     declares(PLAN_TICK, "origin: Origin::Task,");
+}
+
+/// #13112: a scheduled turn's plan id is the `<id>` of `plan_<id>@<slot>`,
+/// and a key that does not hold a valid id gives none.
+#[test]
+fn the_plan_id_comes_from_the_slot_key() {
+    use super::scheduled::plan_id_of;
+    assert_eq!(
+        plan_id_of("plan_a1b2c3d4e5f6@1767225600").as_deref(),
+        Some("a1b2c3d4e5f6")
+    );
+    assert_eq!(plan_id_of("plan_p1@100").as_deref(), Some("p1"));
+    for bad in [
+        "plan_@100",
+        "plan_a1b2",
+        "plan_../x@100",
+        "plan_A1@100",
+        "task_a1@100",
+        "a1@100",
+    ] {
+        assert_eq!(plan_id_of(bad), None, "{bad}");
+    }
 }
 
 /// Write three same-size finished plan threads under `<home>/stores/threads/`;

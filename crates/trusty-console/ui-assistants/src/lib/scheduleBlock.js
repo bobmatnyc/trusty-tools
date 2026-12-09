@@ -12,9 +12,10 @@
  * validate (`refused` is true for a multi-day request). `describeRule` says
  * the rule in plain words; `mentionsMessages` says whether the instruction
  * touches mail or messages to other people. `findScheduled(plans, plan)`
- * finds an active plan with the same instruction and an equal rule
- * (`sameRule`), so a reloaded card never makes a second plan. The block never
- * sets a zone.
+ * finds a plan in any state but deleted with the same instruction and an
+ * equal rule (`sameRule`), so a reloaded card never makes a second plan, and
+ * `scheduledStatus` says what that plan is ("Already scheduled", "Ran on
+ * <time>"). The block never sets a zone.
  * Test: `src/lib/scheduleBlock.test.js`, `src/App.test.js` ("schedule card").
  */
 
@@ -225,10 +226,12 @@ export function mentionsMessages(instruction) {
 }
 
 // See #13112: ta-chat's static/index.html repeats this list; change both together.
+// A reply counts only as "reply to <someone>" and a post only when it names where
+// it goes ("post ... to|in|on"), so "reply with the word OK" is no message.
 const MESSAGES_RE = new RegExp(
   '\\b(e-?mails?|e-?mailing|mail\\w*|messag\\w*|send\\w*|texts?|texting|slack\\w*|' +
-    'repl(?:y|ies|ied|ying)|forward(?:s|ed|ing)?|notif(?:y|ies|ied|ying|ications?)|dms?|' +
-    'post(?:s|ed|ing)?|whatsapp|sms)\\b',
+    'repl(?:y|ies|ied|ying)\\s+to|forward(?:s|ed|ing)?|notif(?:y|ies|ied|ying|ications?)|dms?|' +
+    'post(?:s|ed|ing)?(?:\\s+\\S+){0,4}?\\s+(?:to|in|on)|whatsapp|sms)\\b',
   'i',
 );
 
@@ -242,18 +245,56 @@ export function sameRule(a, b) {
   return keys.every((k) => (k === 'weekday' ? dayKey(a[k]) === dayKey(b[k]) : a[k] === b[k]));
 }
 
+// See #13112: which holding plan the card names when several match; an unknown state ranks last.
+const STATE_RANK = ['active', 'paused', 'complete', 'missed'];
+const rankOf = (state) => (STATE_RANK.includes(state) ? STATE_RANK.indexOf(state) : STATE_RANK.length);
+
 /**
- * The active plan that already holds `plan` (same instruction, equal rule), or null.
+ * The plan in any state but deleted that already holds `plan` (same
+ * instruction, equal rule), or null; an active one first, then paused,
+ * complete, missed.
  * @param {unknown} plans  the plan list the console's GET route answers
  */
 export function findScheduled(plans, plan) {
   if (!Array.isArray(plans)) return null;
-  return (
-    plans.find(
-      (p) => isObject(p) && p.state === 'active' && typeof p.instruction === 'string' &&
-        p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule),
-    ) ?? null
+  const held = plans.filter(
+    (p) => isObject(p) && typeof p.state === 'string' && p.state !== 'deleted' &&
+      typeof p.instruction === 'string' && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule),
   );
+  held.sort((a, b) => rankOf(a.state) - rankOf(b.state));
+  return held[0] ?? null;
+}
+
+/** `iso` as `YYYY-MM-DD HH:MM` in zone `tz`; in UTC, marked so, when the zone is unknown. Null for no time. */
+function runTime(iso, tz) {
+  const d = typeof iso === 'string' ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return null;
+  try {
+    const opts = { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', opts).formatToParts(d).map((x) => [x.type, x.value]));
+    return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+  } catch {
+    return `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  }
+}
+
+/** What the card says instead of Create when `found` (a `findScheduled` hit) already holds the block. */
+export function scheduledStatus(found) {
+  const id = `(plan ${String(found.id)})`;
+  switch (found.state) {
+    case 'active':
+      return `Already scheduled ${id}`;
+    case 'paused':
+      return `Already scheduled, paused ${id}`;
+    case 'complete': {
+      const when = runTime(found.last_slot, typeof found.tz === 'string' ? found.tz : 'UTC');
+      return when ? `Ran on ${when} ${id}` : `Already ran ${id}`;
+    }
+    case 'missed':
+      return `Missed its run time ${id}`;
+    default:
+      return `Already exists, ${String(found.state)} ${id}`;
+  }
 }
 
 /** The browser's IANA zone; the plan's zone always comes from here. */

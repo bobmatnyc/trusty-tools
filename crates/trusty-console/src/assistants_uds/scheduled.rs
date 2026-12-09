@@ -7,7 +7,8 @@
 //! files itself (option A: no `ta` change).
 //! What: [`read_scheduled`] lists `<home>/stores/threads/thr_*.json`, keeps a
 //! thread whose origin is `task` and whose key starts `plan_`, and serves
-//! each `done` turn as a [`Turn`] with `origin: "scheduled"`. Every path is
+//! each `done` turn as a [`Turn`] with `origin: "scheduled"` and `plan`, the
+//! id parsed from the thread key ([`plan_id_of`]). Every path is
 //! canonicalized and must stay under the instance home and its `stores/`; the
 //! file count, each file's size, the bytes read per request and the turns
 //! kept are bounded. A skipped file is logged and counted, never fatal.
@@ -30,6 +31,7 @@ use std::time::SystemTime;
 use serde::Deserialize;
 use tracing::warn;
 
+use super::plans_cli::valid_plan_id;
 use super::turns::{STORES_DIR, Turn, TurnTail, open_nonblocking};
 
 /// The thread directory under `stores/` (`ask/threads.rs` `THREADS_DIR`).
@@ -77,6 +79,7 @@ impl ThreadHead {
 /// The rest of a plan thread file the console reads (`ask/threads.rs` `Thread`).
 #[derive(Debug, Deserialize)]
 struct ThreadFile {
+    key: String,
     created: String,
     turns: Vec<ThreadTurnFile>,
 }
@@ -336,9 +339,23 @@ fn read_thread(threads: &Path, path: &Path, budget: &mut u64) -> Result<Outcome,
         .map_err(|_| Skip::Parse)
 }
 
-/// The served turns of a plan thread: each `done` turn with a reply.
+/// The plan id in a slot key `plan_<id>@<slot>` (`plan/tick.rs` `slot_key`),
+/// when it is a valid plan id; never inferred from a time.
+/// Test: `tests::the_plan_id_comes_from_the_slot_key`.
+pub(super) fn plan_id_of(key: &str) -> Option<String> {
+    let (id, _slot) = key.strip_prefix(PLAN_KEY_PREFIX)?.split_once('@')?;
+    valid_plan_id(id).then(|| id.to_owned())
+}
+
+/// The served turns of a plan thread: each `done` turn with a reply, carrying
+/// the plan id from the thread key (#13112).
 fn finished(thread: ThreadFile) -> Vec<Turn> {
-    let ThreadFile { created, turns } = thread;
+    let ThreadFile {
+        key,
+        created,
+        turns,
+    } = thread;
+    let plan = plan_id_of(&key);
     turns
         .into_iter()
         .enumerate()
@@ -355,6 +372,7 @@ fn finished(thread: ThreadFile) -> Vec<Turn> {
                 answer,
                 thread_key: None,
                 origin: Some(SCHEDULED_ORIGIN.to_string()),
+                plan: plan.clone(),
             })
         })
         .collect()

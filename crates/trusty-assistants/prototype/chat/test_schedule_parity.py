@@ -8,7 +8,7 @@ offer a card the other refuses.
 What: under Node, imports ``scheduleBlock.js`` and evaluates the page's inline
 schedule section (with the two page helpers it reads), then runs the same
 inputs through both: ``parseSchedule`` (``ok``, ``reason``, ``plan``),
-``describeRule``, ``mentionsMessages`` and ``findScheduled``. Fixtures are synthetic.
+``describeRule``, ``mentionsMessages``, ``findScheduled`` and ``scheduledStatus``. Fixtures are synthetic.
 Reads another crate's file: declared in ``scripts/select-test-crates.sh``
 ``SOURCE_READERS``. Skipped when ``node`` is not installed.
 Run: ``python3 -m unittest -v test_schedule_parity`` from this directory.
@@ -52,22 +52,35 @@ TEXTS = [
     fence('{"instruction": '),
     fence({"instruction": INSTR, "rule": {"kind": "hourly"}}) + "\n" + fence({"instruction": INSTR, "rule": {"kind": "hourly"}}),
 ]
-WORDS = ["Reply to Sam", "forwarded notes", "Notify me", "DM the team", "Post an update", "WhatsApp Mom", "SMS me",
-         "email Ann", "Postpone the review", "Check the build", "repository status"]
+# See #13112: positives first, then negatives; "reply with ..." and "reply only ..." are answer formats.
+POSITIVE = ["Reply to Sam", "replying to the vendor", "forwarded notes", "Notify me", "DM the team",
+            "Post an update to the team", "post the summary in #general", "WhatsApp Mom", "SMS me", "email Ann",
+            "Send the report", "Message the team", "Slack the channel", "check my mail", "Text Alex"]
+NEGATIVE = ["Reply with the word OK", "reply only with yes", "Answer briefly; replies stay short",
+            "Post-mortem of the outage", "Postpone the review", "Check the build", "repository status"]
+WORDS = POSITIVE + NEGATIVE
+DAILY = {"kind": "daily", "at": "08:00"}
 PLANS = [{"id": "p1", "state": "active", "instruction": INSTR, "rule": {"kind": "weekly", "weekday": "fri", "at": "17:00"}},
-         {"id": "p2", "state": "paused", "instruction": INSTR, "rule": {"kind": "daily", "at": "08:00"}}]
+         {"id": "p2", "state": "paused", "instruction": INSTR, "rule": DAILY},
+         {"id": "p3", "state": "deleted", "instruction": INSTR, "rule": {"kind": "monthly", "day": 31, "at": "09:00"}},
+         {"id": "p4", "state": "complete", "instruction": INSTR, "rule": {"kind": "every", "secs": 5400}}]
+# What each surface says for a held plan (#13112): one per state, a run time in its zone, a bad zone, no slot.
+FOUND = [{"id": "a", "state": "active"}, {"id": "b", "state": "paused"},
+         {"id": "c", "state": "complete", "tz": "America/New_York", "last_slot": "2027-01-05T14:00:00Z"},
+         {"id": "d", "state": "complete", "tz": "Mars/Base", "last_slot": "2027-01-05T14:00:00Z"},
+         {"id": "e", "state": "complete"}, {"id": "f", "state": "missed"}, {"id": "g", "state": "parked"}]
 
 HARNESS = r"""
 const fs = require("fs");
 const { pathToFileURL } = require("url");
-const [page, mod, texts, words, plans] = process.argv.slice(2);
+const [page, mod, texts, words, plans, found] = process.argv.slice(2);
 const html = fs.readFileSync(page, "utf8");
 const code = html.slice(html.lastIndexOf("<script>") + 8, html.lastIndexOf("</script>"));
 const pick = (re) => { const m = code.match(re); if (!m) throw new Error("not found: " + re); return m[0]; };
 // The page's schedule section and the two helpers it reads, evaluated alone.
 const section = pick(/const SCHED_RULES[\s\S]*?(?=\n  const schedOf)/);
 const helpers = pick(/const FENCE_OPEN = [^\n]*/) + "\n" + pick(/const ownValue = [^\n]*/);
-const inline = new Function(helpers + "\n" + section + "\nreturn { parseSchedule, describeRule, mentionsMessages, findScheduled };")();
+const inline = new Function(helpers + "\n" + section + "\nreturn { parseSchedule, describeRule, mentionsMessages, findScheduled, scheduledStatus };")();
 (async () => {
   const shared = await import(pathToFileURL(mod).href);
   const side = (lib) => ({
@@ -79,6 +92,8 @@ const inline = new Function(helpers + "\n" + section + "\nreturn { parseSchedule
   out.inline.describe = describe(inline); out.shared.describe = describe(shared);
   const match = (lib) => out.shared.parse.filter((s) => s && s.ok).map((s) => (lib.findScheduled(JSON.parse(plans), s.plan) || {}).id || null);
   out.inline.match = match(inline); out.shared.match = match(shared);
+  const status = (lib) => JSON.parse(found).map((f) => lib.scheduledStatus(f));
+  out.inline.status = status(inline); out.shared.status = status(shared);
   console.log(JSON.stringify(out));
 })();
 """
@@ -91,7 +106,8 @@ class ParserParityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             script = Path(d) / "harness.js"
             script.write_text(HARNESS, encoding="utf-8")
-            argv = ["node", str(script), str(PAGE), str(MODULE), json.dumps(TEXTS), json.dumps(WORDS), json.dumps(PLANS)]
+            argv = ["node", str(script), str(PAGE), str(MODULE), json.dumps(TEXTS), json.dumps(WORDS), json.dumps(PLANS),
+                    json.dumps(FOUND)]
             done = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
         assert done.returncode == 0, done.stderr
         cls.got = json.loads(done.stdout.strip().splitlines()[-1])
@@ -105,11 +121,25 @@ class ParserParityTests(unittest.TestCase):
             self.assertEqual(self.got[side]["parse"][2]["ok"], False, side)
 
     def test_the_plain_words_the_message_rule_and_the_duplicate_match_agree(self) -> None:
-        for key in ("describe", "words", "match"):
+        for key in ("describe", "words", "match", "status"):
             self.assertEqual(self.got["inline"][key], self.got["shared"][key], key)
-        self.assertEqual(self.got["shared"]["words"], [True] * 8 + [False] * 3)
-        self.assertIn("p1", self.got["shared"]["match"])
-        self.assertNotIn("p2", self.got["shared"]["match"])
+
+    # See #13112: the drafts note is for mail or messages to someone, never for an answer format.
+    def test_the_message_rule_marks_messages_and_not_answer_formats(self) -> None:
+        for side in ("inline", "shared"):
+            got = dict(zip(WORDS, self.got[side]["words"]))
+            self.assertEqual([w for w in POSITIVE if not got[w]], [], side)
+            self.assertEqual([w for w in NEGATIVE if got[w]], [], side)
+
+    # See #13112: a plan in any state but deleted holds its block, and the card says which.
+    def test_any_plan_but_a_deleted_one_holds_the_block(self) -> None:
+        for side in ("inline", "shared"):
+            self.assertTrue({"p1", "p2", "p4"} <= set(self.got[side]["match"]), side)
+            self.assertNotIn("p3", self.got[side]["match"], side)
+            self.assertEqual(self.got[side]["status"], [
+                "Already scheduled (plan a)", "Already scheduled, paused (plan b)", "Ran on 2027-01-05 09:00 (plan c)",
+                "Ran on 2027-01-05 14:00 UTC (plan d)", "Already ran (plan e)", "Missed its run time (plan f)",
+                "Already exists, parked (plan g)"], side)
 
 
 if __name__ == "__main__":

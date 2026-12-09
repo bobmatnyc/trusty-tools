@@ -23,6 +23,7 @@ fn plan(rule: Rule, monitor: bool) -> NewPlan {
         rule,
         tz: Tz::UTC,
         monitor,
+        origin_thread: None,
     }
 }
 

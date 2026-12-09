@@ -80,6 +80,7 @@ async fn run_picks_up_a_plan_added_by_another_writer() {
                 },
                 tz: Tz::UTC,
                 monitor: false,
+                origin_thread: None,
             },
             anchor,
         )
@@ -143,6 +144,7 @@ async fn shutdown_during_a_post_returns_at_once() {
                 },
                 tz: Tz::UTC,
                 monitor: false,
+                origin_thread: None,
             },
             Utc::now() - chrono::Duration::minutes(2),
         )
