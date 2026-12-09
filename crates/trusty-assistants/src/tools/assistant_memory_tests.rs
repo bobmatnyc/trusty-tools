@@ -264,8 +264,8 @@ async fn forget_removes_own_drawers_and_refuses_another_assistants() {
     );
 }
 
-/// Why: #12453 — the launcher's own PATH search found no binary on EVO, whose
-/// wrapper cannot pass `TA_M47_TRUSTY_MEMORY_BIN`, and the test then polled
+/// Why: #12453 — the launcher's own PATH search found no binary on the remote
+/// gate host, whose wrapper cannot pass `TA_M47_TRUSTY_MEMORY_BIN`, and the test then polled
 /// for minutes before it failed.
 /// What: returns `TA_M47_TRUSTY_MEMORY_BIN` as given; else the first
 /// executable of `$CARGO_TARGET_DIR/debug/trusty-memory` (the workspace
