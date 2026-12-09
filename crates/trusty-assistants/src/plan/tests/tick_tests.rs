@@ -9,11 +9,12 @@ use chrono_tz::Tz;
 
 use super::{local, utc};
 use crate::ask::{Origin, ThreadRef};
+use crate::assistants::AssistantHome;
 use crate::plan::rule::{Rule, parse_clock};
 use crate::plan::store::{
     NewPlan, PLAN_RECORD_VERSION, PlanRecord, PlanState, PlanStore, RunState,
 };
-use crate::plan::tick::{Poster, slot_key, tick_store, tick_store_within};
+use crate::plan::tick::{Poster, homes_under, slot_key, tick_homes, tick_store, tick_store_within};
 
 /// Records every post; fails each one when `fail` is set.
 #[derive(Default)]
@@ -420,4 +421,117 @@ async fn a_post_past_the_limit_is_settled_failed() {
         "{:?}",
         after.last_error
     );
+}
+
+/// One instance home under a temporary root, and its plan store: the store
+/// `ta plan delete` finds through `PlanStore::for_home`.
+fn home_store() -> (tempfile::TempDir, Vec<AssistantHome>, PlanStore) {
+    let root = tempfile::tempdir().expect("root");
+    let home = root.path().join("demo-a");
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::write(home.join("instructions.md"), "You help.\n").expect("md");
+    let homes = homes_under(root.path()).expect("homes");
+    assert_eq!(homes.len(), 1);
+    let store = PlanStore::for_home(&homes[0]);
+    (root, homes, store)
+}
+
+/// Every `fired` record's slot for `id`, read from the file.
+fn fired_slots(store: &PlanStore, id: &str) -> Vec<DateTime<Utc>> {
+    std::fs::read_to_string(store.path())
+        .expect("store")
+        .lines()
+        .map(|l| serde_json::from_str::<PlanRecord>(l).expect("record"))
+        .filter_map(|r| match r {
+            PlanRecord::Fired { id: rid, slot, .. } if rid == id => Some(slot),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #13112: a plan deleted between two slots fires at the first and never at
+/// the second; the second tick claims no thread and reports no error.
+#[tokio::test]
+async fn a_plan_deleted_between_slots_does_not_fire_at_the_next_slot() {
+    let (_root, homes, store) = home_store();
+    let p = store
+        .add(plan(daily("09:00"), Tz::UTC), utc("2027-01-01T00:00:00Z"))
+        .await
+        .expect("add");
+    let poster = FakePoster::default();
+    let slot1 = utc("2027-01-01T09:00:00Z");
+    let first = tick_homes(&homes, &poster, slot1).await;
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    assert_eq!(first.runs.len(), 1);
+    assert_eq!(first.runs[0].state, RunState::Done);
+    assert_eq!(poster.keys(), vec![slot_key(&p.id, slot1)]);
+
+    // The `ta plan delete` path: the home's store, then `PlanStore::delete`.
+    let deleted = store
+        .delete(&p.id, utc("2027-01-01T12:00:00Z"))
+        .await
+        .expect("delete");
+    assert_eq!(deleted.state, PlanState::Deleted);
+
+    let slot2 = utc("2027-01-02T09:00:00Z");
+    for now in [slot2, utc("2027-01-02T09:30:00Z")] {
+        let second = tick_homes(&homes, &poster, now).await;
+        assert!(second.errors.is_empty(), "{:?}", second.errors);
+        assert!(second.runs.is_empty(), "a deleted plan fires nothing");
+    }
+    assert_eq!(poster.keys(), vec![slot_key(&p.id, slot1)]);
+    assert_eq!(fired_slots(&store, &p.id), vec![slot1], "no slot-2 claim");
+    assert!(store.fold().await.expect("fold").get(&p.id).is_none());
+}
+
+/// Deletes the plan while its post is in flight, then answers.
+struct DeletingPoster {
+    store: PlanStore,
+    id: String,
+    inner: FakePoster,
+}
+
+#[async_trait::async_trait]
+impl Poster for DeletingPoster {
+    async fn post(
+        &self,
+        assistant: &str,
+        text: &str,
+        thread: &ThreadRef,
+    ) -> Result<String, String> {
+        self.store
+            .delete(&self.id, utc("2027-01-01T09:00:01Z"))
+            .await
+            .map_err(|e| e.to_string())?;
+        self.inner.post(assistant, text, thread).await
+    }
+}
+
+/// #13112: a plan deleted while its slot-1 post is in flight settles that
+/// run without an error and never fires at slot 2.
+#[tokio::test]
+async fn a_plan_deleted_while_its_run_is_in_flight_does_not_fire_again() {
+    let (_root, homes, store) = home_store();
+    let p = store
+        .add(plan(daily("09:00"), Tz::UTC), utc("2027-01-01T00:00:00Z"))
+        .await
+        .expect("add");
+    let poster = DeletingPoster {
+        store: PlanStore::at(store.path()),
+        id: p.id.clone(),
+        inner: FakePoster::default(),
+    };
+    let slot1 = utc("2027-01-01T09:00:00Z");
+    let first = tick_homes(&homes, &poster, slot1).await;
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    assert_eq!(first.runs.len(), 1);
+    assert_eq!(first.runs[0].state, RunState::Done, "the run settles");
+    assert!(store.fold().await.expect("fold").get(&p.id).is_none());
+
+    let slot2 = utc("2027-01-02T09:00:00Z");
+    let second = tick_homes(&homes, &poster, slot2).await;
+    assert!(second.errors.is_empty(), "{:?}", second.errors);
+    assert!(second.runs.is_empty(), "a deleted plan fires nothing");
+    assert_eq!(poster.inner.keys(), vec![slot_key(&p.id, slot1)]);
+    assert_eq!(fired_slots(&store, &p.id), vec![slot1], "no slot-2 claim");
 }
