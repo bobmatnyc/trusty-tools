@@ -6,6 +6,7 @@ live in tests/fixtures/input_state_busy/; the CLI test puts a stub `tmux` first
 on PATH, so no tmux server is reached."""
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 
@@ -37,7 +38,7 @@ def test_classify_turn_reads_busy_only_for_a_running_turn_over_an_open_box(fixtu
 
 
 def test_classify_turn_reads_a_dim_suggestion_during_a_turn_as_busy():
-    capture = pane("spinner-empty-box.txt").replace("❯ \n", "❯ \x1b[2mmerge it now\x1b[0m\n")
+    capture = re.sub(r"^❯ ?$", "❯ \x1b[2mmerge it now\x1b[0m", pane("spinner-empty-box.txt"), flags=re.M)
     assert input_state.classify(capture)[0] == "suggestion"
     assert input_state.classify_turn(capture) == ("busy", "merge it now")
 
