@@ -156,7 +156,8 @@ impl HeredocBodies {
     /// `heredoc_bodies_follow_a_continued_operator_line_9180`,
     /// `heredoc_bodies_refuse_a_continuation_they_cannot_place_9180`,
     /// `heredoc_bodies_keep_every_body_when_abandoned_9180`,
-    /// `heredoc_scan_finds_nothing_without_an_angle_bracket_9699`.
+    /// `heredoc_scan_finds_nothing_without_an_angle_bracket_9699`,
+    /// `heredoc_bodies_claim_a_body_between_two_apostrophes_13057`.
     pub(super) fn scan(command: &str) -> Self {
         // #9699: with no `<` there is no operator and no `<`-joining
         // continuation, so the full scan finds nothing; skip its cost.
@@ -178,7 +179,23 @@ impl HeredocBodies {
         debug_assert!(ops.windows(2).all(|w| w[0].0 < w[1].0), "ops out of order");
         let quotes = QuoteScan::new(command);
         if quotes.balanced {
-            return Self::settle(Self::collect(command, Some(&quotes), ops));
+            let whole = Self::collect(command, Some(&quotes), ops);
+            // #13057: the whole-command map reads body prose as live quotes,
+            // so two bodies' apostrophes can quote the operator line between
+            // them and its body goes unclaimed. Blanking the bodies found then
+            // leaves the rest unbalanced: read each operator line's own quotes,
+            // and keep that answer only when its blanked rest balances.
+            let misread =
+                |found: &Self| !QuoteScan::new(&blank_spans(command, &found.spans)).balanced;
+            if let Ok(found) = &whole
+                && misread(found)
+                && let Ok(lines) = Self::collect(command, None, ops)
+                && !lines.spans.is_empty()
+                && !misread(&lines)
+            {
+                return lines;
+            }
+            return Self::settle(whole);
         }
         // #8111: an apostrophe in a BODY (`it's`) unbalances the whole-command
         // map, and claiming nothing made that body prose live shell. Retry with

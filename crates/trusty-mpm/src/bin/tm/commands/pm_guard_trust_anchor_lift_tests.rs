@@ -327,3 +327,34 @@ fn an_unquoted_or_shell_read_heredoc_write_is_still_denied_13057() {
     let open = "cat <<EOF | sed -n 1p\nit's a `x\nEOF";
     assert!(verdict(&fx, open).is_some(), "allowed: {open}");
 }
+
+/// #13057 C2 (records 43 and 52, sanitised): several quoted bodies whose
+/// apostrophes, backticks and `$(` prose balance across bodies are each data.
+#[test]
+fn several_quoted_heredoc_bodies_are_data_13057() {
+    let fx = main_checkout();
+    for command in [
+        "cd /tmp/t && sed -i 's/a \"b\"/c/' x.md && cat > a.md <<'EOF'\nAllowed: `kill 1`; denied: another session's id.\nEOF\ncat > b.md <<'EOF'\n- AC2: a real unclosed `(` or `$(` is refused: `(echo x`.\n- the Architect's main-checkout run is not decided.\nEOF",
+        "cat > a.md <<'EOF'\nChanged\n- reads `[pm] mode` in tm's `config.toml`.\nEOF\ncat > b.md <<'EOF'\nRemoved\n- The relay check's `<checkout>/local/mode` file (`[<owner> via x`).\nEOF\ncat > c.md <<'EOF'\nChanged\n- checks for a `Task: <id>` token.\nEOF\nbash scripts/check.sh --file a.md; echo \"EXIT=$?\"",
+    ] {
+        assert_eq!(anchor_writes(command).err(), None, "{command}");
+        assert_eq!(verdict(&fx, command), None, "denied: {command}");
+    }
+}
+
+/// #13057 C2: a write on a later operator line, or after the last body, is
+/// still judged when the bodies' quotes balance across bodies.
+#[test]
+fn a_write_beside_several_quoted_bodies_is_still_denied_13057() {
+    let fx = main_checkout();
+    for command in [
+        "cat > a.md <<'EOF'\nthe owner's note\nEOF\ncat > ~/.trusty-mpm/config.toml <<'EOF'\nthe peer's note\nEOF", // path-literal: allow (guard input)
+        "cat > a.md <<'EOF'\nthe owner's note\nEOF\ncat > b.md <<'EOF'\nthe peer's note\nEOF\necho x > ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+    ] {
+        let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+}
