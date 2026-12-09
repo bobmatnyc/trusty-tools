@@ -421,8 +421,9 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   "Yesterday", else a short date) opens each calendar day in the browser's
   zone. All three come from the stored turn: the owner's time is `at` (the
   send time), the answer's is `at` plus `worked_ms`, so a reload shows the same.
-  The column spans the window less a 32 px gutter each side (16 px at
-  640 px and below); a line of answer prose or of the owner's pill holds at
+  The column spans the window less a gutter each side, `clamp(20px, 6vw,
+  32px)` plus the notch's safe-area inset: 20 px on a 320 px phone, 23 px at
+  390 px, 32 px from about 533 px up (#13125); a line of answer prose or of the owner's pill holds at
   most 120 characters (MB183c). The cap is `52em` (884 px at 17 px; the pill
   adds its 44 px of padding), calibrated on English prose: IBM Plex Sans
   and the system-ui fallback (SF on macOS) both average about 0.45em
@@ -918,12 +919,13 @@ palette colour per id, the `look` contract with a hostile icon and colour,
 the black-or-white ink rule against 13 colours, the tab semantics and the
 neutral bar 1 for an assistant missing from the list; it composites each
 bar and tab state's background over 12 colours and checks every glyph at
-4.5:1. In headless Chrome at 2560, 1728, 1440, 820 and 390 px, with a
+4.5:1. In headless Chrome at 2560, 1728, 1440, 820, 768, 390 and 320 px, with a
 stand-in `fetch` of five assistants and IBM Plex Sans inlined in the frame,
 it measures bar 1 and bar 2, the tabs, keyboard focus and a switch, the
-32 px gutters, characters per line of an answer and a long owner message,
+gutters, characters per line of an answer and a long owner message,
 a turn streamed, failed and closed early through the page's own stream
-path, a code block at full column, and the page width.
+path, a code block at full column, and the page width with a long URL,
+a long code line and a table in the answer.
 
 `test_layout.py` measures the composer in headless Chrome at 1440 px,
 820 px and 390 px (one, three and twenty lines of text), fires file drags and

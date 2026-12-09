@@ -11,7 +11,7 @@ the tab semantics and the neutral bar 1 of an unlisted assistant.
 ``RuleTests`` checks the declared transition and its reduced-motion rule.
 ``ContrastTests`` composites each bar and tab state's background from the
 page's CSS and checks every glyph at 4.5:1. ``BarBrowserTests`` loads the
-page into ``srcdoc`` iframes 2560, 1728, 1440, 820 and 390 px wide in
+page into ``srcdoc`` iframes 2560, 1728, 1440, 820, 768, 390 and 320 px wide in
 headless Chrome, with a stand-in ``fetch`` that lists five assistants and
 opens a thread holding a long owner message, a long answer with a code block
 and a table, and measures bar 1, bar 2, the tabs, a switch, the column,
@@ -335,7 +335,9 @@ STUB = r"""
   const para = "The plan for this week keeps the review on Tuesday and moves the release check to Thursday, after the fixture data is refreshed. ";
   // #12453: a code block whose one line is wider than the column; it must keep the full column.
   const code = "```text\n" + "release-check --fixture refreshed --week 50 ".repeat(8) + "\n```";
-  const reply = [para.repeat(6), "Second, the owner asked for the table below; it lists the open items by week.", code, para.repeat(2)].join("\n\n");
+  // #13125: an unbroken URL longer than a phone is wide; it must wrap, never widen the page.
+  const url = "See https://example.com/" + "release-check-fixture-refreshed-".repeat(8) + "week-50 for the log.";
+  const reply = [para.repeat(6), "Second, the owner asked for the table below; it lists the open items by week.", code, url, para.repeat(2)].join("\n\n");
   const thread = (aid) => ({ id: "thr_" + "1".repeat(16), assistant: aid, name: "Week plan for " + aid, name_source: "model",
     project: "notes", project_source: "root", parent: null, created: 1, updated: 2, turn_count: 1 });
   const ask = "What is on this week, and can you put the open items in a table? I would like to see what moved since last week, ".repeat(4);
@@ -383,7 +385,8 @@ def stubbed_page(base: str, page: str, pick: str = "", theme: str = "", plex: bo
     return page.replace("<head>", f'<head><base href="{base}/"><script>{stub}</script>', 1)
 
 
-WIDTHS = {"w2560": 2560, "w1728": 1728, "w1440": 1440, "w820": 820, "w390": 390}
+# #13125: 768 (tablet) and 320 (smallest phone) check the gutter token and the page width at both ends.
+WIDTHS = {"w2560": 2560, "w1728": 1728, "w1440": 1440, "w820": 820, "w768": 768, "w390": 390, "w320": 320}
 PROBE = r"""
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const box = (el) => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height, top: r.top, bottom: r.bottom, left: r.left, right: r.right }; };
@@ -530,7 +533,7 @@ class BarBrowserTests(MockCase):
             self.assertTrue(g["update_hidden"], k)
             self.assertEqual(g["bubble_bg"], ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"], f"{k}: body text on a colour")
 
-    def test_one_tab_per_assistant_icon_only_at_820_and_no_page_scroll_at_390(self) -> None:
+    def test_one_tab_per_assistant_icon_only_at_820_and_no_page_scroll_down_to_320(self) -> None:
         for k in WIDTHS:
             g = self.got[k]
             self.assertEqual([t["aid"] for t in g["tabs"]], [a for a, _ in FIXTURE], k)
@@ -553,11 +556,12 @@ class BarBrowserTests(MockCase):
         color = rgb(palette()[slot("mock-a")])
         self.assertEqual((k["bar_bg"], k["line"]), (color, color), "a switch must recolour bar 1 and the line")
 
-    def test_the_column_spans_the_window_less_32px_gutters_and_16px_on_phones(self) -> None:
+    def test_the_column_spans_the_window_less_the_gutters_20px_on_phones_to_32px(self) -> None:
+        # #13125: --gutter is clamp(20px, 6vw, 32px): 20 px at 320, 23.4 px at 390, 32 px at 768 and up.
         for k in WIDTHS:
             g = self.got[k]
-            side = 16 if g["inner"] <= 640 else 32
-            self.assertEqual(g["side"], side, k)
+            side = min(max(20, 0.06 * g["inner"]), 32)
+            self.assertAlmostEqual(g["side"], side, delta=0.1, msg=k)
             self.assertAlmostEqual(g["thread"]["left"], side, delta=0.5, msg=k)
             self.assertAlmostEqual(g["thread"]["w"], g["inner"] - 2 * side, delta=0.5, msg=k)
             for part in ("viz", "compose"):
