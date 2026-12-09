@@ -131,7 +131,9 @@ fn repo_and_number_are_extracted() {
             "gh issue view 13125 -R o/r --comments",
             t(Some("o/r"), Some(13125)),
         ),
-        ("gh issue view --repo=o/r #8", t(Some("o/r"), Some(8))),
+        ("gh issue view --repo=o/r '#8'", t(Some("o/r"), Some(8))),
+        // An unquoted `#8` starts a shell comment; gh never sees the number.
+        ("gh issue view --repo=o/r #8", t(Some("o/r"), None)),
         (
             "gh issue view --json body 9 --repo o/r",
             t(Some("o/r"), Some(9)),

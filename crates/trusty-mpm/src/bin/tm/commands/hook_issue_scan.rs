@@ -283,10 +283,10 @@ fn segments(command: &str, depth: usize) -> Vec<Vec<String>> {
         let mut piece = String::new();
         for c in word.chars() {
             if matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>' | '`') {
-                if !piece.is_empty() {
-                    if let Some(last) = out.last_mut() {
-                        last.push(std::mem::take(&mut piece));
-                    }
+                if !piece.is_empty()
+                    && let Some(last) = out.last_mut()
+                {
+                    last.push(std::mem::take(&mut piece));
                 }
                 out.push(Vec::new());
             } else {

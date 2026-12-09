@@ -6,8 +6,8 @@
 //! that.
 //! What: runs the built `tm hook` with a sanitized real PostToolUse payload
 //! (`tests/fixtures/hook_issue_scan/`) carrying a planted instruction, aimed at
-//! a served daemon, and asserts stdout is exactly one JSON line, the daemon
-//! still recorded the PostToolUse, and one log row was written. Malformed and
+//! a mock daemon socket, and asserts stdout is exactly one JSON line, the
+//! PostToolUse ingest frame still arrives, and one log row was written. Malformed and
 //! clean payloads print nothing and exit 0.
 //! Test: `cargo test -p trusty-mpm --test integration tm_hook_issue_scan::`.
 
@@ -16,10 +16,6 @@ use crate::common;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Output, Stdio};
-use std::sync::Arc;
-
-use trusty_mpm::core::hook::HookEvent;
-use trusty_mpm::daemon::state::DaemonState;
 
 const COMMENTS_MAIN: &str =
     include_str!("fixtures/hook_issue_scan/gh_issue_view_comments_main_thread.json");
@@ -77,21 +73,13 @@ fn log_lines(home: &Path) -> Vec<String> {
     out
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_planted_issue_read_prints_one_json_object_and_still_posts() {
+#[test]
+fn a_planted_issue_read_prints_one_json_object_and_still_posts() {
     let home = tempfile::tempdir().unwrap();
-    let state = Arc::new(DaemonState::with_root_isolated_managed(home.path().join("root")).await);
-    let daemon = common::socket::serve_state(state.clone()).await;
-    let out = tokio::task::spawn_blocking({
-        let (url, home, stdin) = (
-            daemon.url.clone(),
-            home.path().to_path_buf(),
-            planted_payload(),
-        );
-        move || run_hook(&url, &home, &stdin)
-    })
-    .await
-    .unwrap();
+    let (url, frames) = common::socket::spawn_mock(|_| {
+        common::socket::Reply::Frame(common::socket::result_frame("{}"))
+    });
+    let out = run_hook(&url, home.path(), &planted_payload());
 
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "stderr: {stderr}");
@@ -109,12 +97,11 @@ async fn a_planted_issue_read_prints_one_json_object_and_still_posts() {
         "{context}"
     );
 
-    let posted = state
-        .recent_hook_events()
-        .into_iter()
-        .filter(|r| r.event == HookEvent::PostToolUse)
-        .count();
-    assert_eq!(posted, 1, "the daemon POST still runs; stderr: {stderr}");
+    let frame = frames
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the daemon POST still runs after the banner");
+    assert_eq!(frame["method"], "mpm.hooks.ingest", "{frame}");
+    assert_eq!(frame["params"]["event"], "PostToolUse", "{frame}");
     let rows = log_lines(home.path());
     assert_eq!(rows.len(), 1, "{rows:?}; stderr: {stderr}");
     assert!(
