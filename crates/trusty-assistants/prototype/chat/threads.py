@@ -362,6 +362,25 @@ class ThreadStore:
             self._save(item)
             return {"request": copy.deepcopy(req), "thread": self._summary(item)}
 
+    def delete(self, tid: Any) -> dict[str, str]:
+        """#12453: retire one thread; its file is renamed ``.json.deleted``, so a restart never loads it.
+
+        Why: the owner removes a thread from the list for good; a child thread keeps its own copied turns.
+        What: a thread with a turn still ``open`` is a 409, a failed rename a 500 that keeps it in memory.
+        Test: ``test_threads.ProjectTests.test_deleting_one_thread_preserves_its_fork_and_survives_restart``.
+        """
+        with self._lock:
+            item = self._get(tid)
+            if any(t.get("state") == "open" for t in item["turns"]):
+                raise ThreadError(409, "Finish or stop the active turn before deleting this thread.")
+            path = self.folder / f"{item['id']}.json"
+            try:
+                os.replace(path, path.with_suffix(".json.deleted"))  # _load reads thr_*.json only
+            except OSError as error:
+                raise ThreadError(500, "Could not delete the thread") from error
+            del self._items[item["id"]]
+            return {"deleted": item["id"]}
+
     def request_of(self, tid: Any, turn_id: Any) -> Optional[dict[str, Any]]:
         """A copy of one turn's request, None when it has none; 404 for an unknown thread or turn."""
         with self._lock:
