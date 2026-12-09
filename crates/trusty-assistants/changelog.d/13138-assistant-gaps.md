@@ -20,7 +20,9 @@ Changed
   load it.
 - `memory_remember` takes `replaces`, the drawer ids (from `memory_list`) of
   a fact's earlier versions, and removes them once the new fact is stored, so
-  correcting a fact stored without a `fact_key` leaves one fact
+  correcting a fact stored without a `fact_key` leaves one fact. Because it
+  removes drawers, a `replaces` needs the `memory_forget` grant as well as
+  `memory_remember`, and is refused before any write without it
   ([#13138](https://github.com/bobmatnyc/trusty-tools/issues/13138)). Every
   write result now carries an `outcome` sentence: added or stored in a slot,
   which drawers were removed, and the expiry set or "No expiry was set". If a

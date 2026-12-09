@@ -74,6 +74,14 @@ pub(crate) fn operation_granted(config: &crate::agents::AgentConfig, name: &str)
         && patterns.is_some_and(|p| allow_patterns_grant(name, &p))
 }
 
+/// Whether `config` also grants the `memory_forget` that a `replaces` on
+/// write tool `name` runs (#13138): the same prefix, operation `memory_forget`.
+/// Test: `m47_tests::a_remember_only_grant_does_not_grant_forget`.
+fn forget_granted(config: &crate::agents::AgentConfig, name: &str) -> bool {
+    let prefix = &name[..name.len() - operation(name).len()];
+    operation_granted(config, &format!("{prefix}memory_forget"))
+}
+
 /// Whether `[tools].allow` `patterns` grant the memory tool `name`.
 ///
 /// Why (#11632): this was `ctrl::pm_task::tool_authz::allow_patterns_grant_tool`,
@@ -228,14 +236,18 @@ impl ToolExecutor for BoundMemory {
         // the policy resolve below does.
         let assistant = self.assistant.clone();
         let tool_name = self.name.clone();
+        // #13138: a `replaces` deletes drawers, so it needs the forget grant too.
+        let replaces = args.get("replaces").is_some();
         let granted = tokio::task::spawn_blocking(move || {
-            crate::agents::AgentConfig::by_name(&assistant)
-                .map(|config| operation_granted(&config, &tool_name))
+            crate::agents::AgentConfig::by_name(&assistant).map(|config| {
+                let forget = replaces && forget_granted(&config, &tool_name);
+                (operation_granted(&config, &tool_name), forget)
+            })
         })
         .await;
-        match granted {
-            Ok(Ok(true)) => {}
-            Ok(Ok(false)) => {
+        let forget = match granted {
+            Ok(Ok((true, forget))) => forget,
+            Ok(Ok((false, _))) => {
                 return ToolResult::err(
                     "This assistant does not have the required memory permission scope",
                 );
@@ -244,7 +256,7 @@ impl ToolExecutor for BoundMemory {
                 return ToolResult::err(format!("Cannot resolve memory permissions: {e}"));
             }
             Err(e) => return ToolResult::err(e.to_string()),
-        }
+        };
         let assistant = self.assistant.clone();
         let policy =
             match tokio::task::spawn_blocking(move || memory_policy::resolve(&assistant)).await {
@@ -253,17 +265,20 @@ impl ToolExecutor for BoundMemory {
                 Err(e) => return ToolResult::err(e.to_string()),
             };
         let socket = crate::memory::trusty_client::default_trusty_socket();
-        run_in_policy(&socket, &policy, &self.name, args).await
+        run_in_policy(&socket, &policy, &self.name, args, forget).await
     }
 }
 
 /// `tool` with `args` under `policy`'s namespace: [`arguments`], then [`call`].
-/// Test: `fact_key_writes_replace_and_plain_writes_accumulate`.
+/// A remember with `replaces` runs only when `forget_granted` (#13138).
+/// Test: `fact_key_writes_replace_and_plain_writes_accumulate`,
+/// `replaces_needs_the_forget_grant_and_is_refused_before_any_write`.
 async fn run_in_policy(
     socket: &std::path::Path,
     policy: &MemoryPolicy,
     tool: &str,
     args: Value,
+    forget_granted: bool,
 ) -> ToolResult {
     // #13138: what a remember asked for, so its result states what was done.
     let plan = args::write_plan(&args);
@@ -273,6 +288,13 @@ async fn run_in_policy(
     };
     let plan = match plan {
         _ if method != "memory_remember" => None,
+        // #13138: removing drawers needs the forget grant; refused before any write.
+        Ok(plan) if !plan.replaces.is_empty() && !forget_granted => {
+            return ToolResult::err(
+                "refused: replaces removes drawers, which needs the memory_forget permission; \
+                 nothing was saved",
+            );
+        }
         Ok(plan) => Some(plan),
         Err(e) => return ToolResult::err(e),
     };
@@ -328,7 +350,9 @@ pub(crate) async fn execute_in_palace(
         cross_palace_query: false,
     };
     let args = if args.is_null() { json!({}) } else { args };
-    run_in_policy(socket, &policy, tool, args).await
+    // #13138: the ask path registers `memory_forget` beside `memory_remember`
+    // for the same owner-channel turn (`ask::memory_write`), so it may replace.
+    run_in_policy(socket, &policy, tool, args, true).await
 }
 
 /// [`BoundMemory`]'s schema for `tool` with no palace-selecting argument.
