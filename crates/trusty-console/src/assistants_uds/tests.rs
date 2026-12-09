@@ -690,3 +690,102 @@ fn the_plan_contract_matches_the_source() {
         declares(PLAN_RULE, shape);
     }
 }
+
+const THREADS: &str = "trusty-assistants/src/ask/threads.rs";
+const PLAN_TICK: &str = "trusty-assistants/src/plan/tick.rs";
+
+/// #13112: the thread-file fields and values `scheduled` reads exist in
+/// `ta` with the same names and types.
+#[test]
+fn the_thread_fields_match_the_source() {
+    use super::scheduled::{PLAN_KEY_PREFIX, THREADS_DIR};
+    let (path, text) = source(THREADS);
+    let thread = struct_fields(&path, &text, "Thread");
+    for field in [
+        "origin: Origin",
+        "key: String",
+        "created: String",
+        "turns: Vec<ThreadTurn>",
+    ] {
+        assert!(
+            thread.iter().any(|f| f == field),
+            "`{field}` is not a `Thread` field in {}: {thread:?}",
+            path.display()
+        );
+    }
+    let turn = struct_fields(&path, &text, "ThreadTurn");
+    for field in [
+        "text: String",
+        "at: String",
+        "reply: Option<String>",
+        "state: TurnState",
+    ] {
+        assert!(
+            turn.iter().any(|f| f == field),
+            "`{field}` is not a `ThreadTurn` field in {}: {turn:?}",
+            path.display()
+        );
+    }
+    declares(
+        THREADS,
+        &format!("pub const THREADS_DIR: &str = \"{THREADS_DIR}\";"),
+    );
+    declares(
+        THREADS,
+        "#[serde(rename_all = \"lowercase\")]\npub enum Origin {\n    Owner,\n    Branch,\n    Task,",
+    );
+    declares(
+        THREADS,
+        "#[serde(rename_all = \"lowercase\")]\npub enum TurnState {\n    Open,\n    Done,\n    Failed,\n}",
+    );
+    declares(THREADS, "format!(\"thr_{hex}\")");
+    declares(
+        PLAN_TICK,
+        &format!("format!(\"{PLAN_KEY_PREFIX}{{id}}@{{}}\", slot.timestamp())"),
+    );
+    declares(PLAN_TICK, "origin: Origin::Task,");
+}
+
+/// Write three same-size finished plan threads under `<home>/stores/threads/`;
+/// returns one file's length.
+fn three_plan_threads(home: &Path) -> u64 {
+    let threads = home.join("stores").join("threads");
+    std::fs::create_dir_all(&threads).expect("mkdir");
+    let mut len = 0;
+    for n in 1..=3 {
+        let body = json!({
+            "origin": "task",
+            "key": format!("plan_p{n}@100"),
+            "created": "2026-11-23T00:00:00+00:00",
+            "turns": [{
+                "text": format!("run p{n}"),
+                "at": format!("2026-11-23T00:00:0{n}+00:00"),
+                "reply": "ok",
+                "state": "done",
+            }],
+        })
+        .to_string();
+        len = body.len() as u64;
+        std::fs::write(threads.join(format!("thr_{n:016}.json")), body).expect("write");
+    }
+    len
+}
+
+/// #13112: the read holds at most `limit` turns, and a byte budget that
+/// cannot hold the next file stops the read and sets `truncated`.
+#[test]
+fn the_thread_byte_budget_sets_truncated() {
+    use super::scheduled::read_scheduled_within;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let len = three_plan_threads(dir.path());
+
+    let all = read_scheduled_within(dir.path(), 2, u64::MAX);
+    assert_eq!(all.turns.len(), 2, "only `limit` turns are kept");
+    assert_eq!((all.total, all.skipped, all.truncated), (3, 0, false));
+    let questions: Vec<&str> = all.turns.iter().map(|t| t.question.as_str()).collect();
+    assert_eq!(questions, ["run p2", "run p3"]);
+
+    let cut = read_scheduled_within(dir.path(), 10, len + len / 2);
+    assert_eq!(cut.turns.len(), 1, "the budget holds one file");
+    assert_eq!((cut.total, cut.skipped, cut.truncated), (1, 0, true));
+}

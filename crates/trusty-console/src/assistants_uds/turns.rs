@@ -72,6 +72,10 @@ pub struct Turn {
     /// absent, so an unkeyed turn keeps its old shape.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_key: Option<String>,
+    /// #13112: `"scheduled"` for a finished `ta plan` run read from its thread
+    /// file (`super::scheduled`); omitted on an ordinary turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 /// The last turns of one log, with the counts that make a skip visible.
@@ -193,7 +197,7 @@ pub(super) fn read_window(
 }
 
 /// Open `path` for reading without blocking on a FIFO.
-fn open_nonblocking(path: &Path) -> std::io::Result<File> {
+pub(super) fn open_nonblocking(path: &Path) -> std::io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -234,6 +238,7 @@ fn parse_lines(raw: &[u8], limit: usize) -> TurnTail {
             question: record.question,
             answer: record.answer,
             thread_key: record.thread_key,
+            origin: None,
         });
     }
     tail.turns = kept.into();

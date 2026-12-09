@@ -336,3 +336,184 @@ async fn turns_refuses_a_non_regular_log() {
         assert!(!error.contains('/'), "the body names no path: {error}");
     }
 }
+
+/// A `ta` thread file body: one turn in `state`, with `reply` when done.
+fn thread_json(origin: &str, key: &str, state: &str, at: &str, reply: Option<&str>) -> String {
+    let mut turn = json!({
+        "turn_id": "t1",
+        "text": format!("run {key}"),
+        "at": at,
+        "reply": reply,
+        "state": state,
+    });
+    if state == "failed" {
+        turn["error"] = json!("no reply within 60 s");
+    }
+    json!({
+        "id": "thr_0000000000000000",
+        "assistant": "izzie",
+        "origin": origin,
+        "key": key,
+        "created": "2026-11-23T00:00:00+00:00",
+        "turns": [turn],
+    })
+    .to_string()
+}
+
+/// Write `body` as `<home>/stores/threads/<name>`.
+fn write_thread(root: &Path, id: &str, name: &str, body: &str) {
+    let threads = root.join(id).join("stores").join("threads");
+    std::fs::create_dir_all(&threads).expect("mkdir");
+    std::fs::write(threads.join(name), body).expect("write");
+}
+
+/// #13112: a finished scheduled run is served with `origin: "scheduled"`,
+/// in time order with the ordinary turns; a failed run and a non-plan thread
+/// are not served, and an ordinary turn carries no origin.
+#[tokio::test]
+async fn turns_serves_finished_scheduled_turns_with_origin() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    instance(dir.path(), "izzie");
+    let ordinary = r#"{"v":1,"at":"2026-11-23T00:00:30+00:00","question":"q1","answer":"a1"}"#;
+    write_log(dir.path(), "izzie", &format!("{ordinary}\n"));
+    let done = thread_json(
+        "task",
+        "plan_p1@100",
+        "done",
+        "2026-11-23T00:00:10+00:00",
+        Some("ok"),
+    );
+    write_thread(dir.path(), "izzie", "thr_aaaaaaaaaaaaaaaa.json", &done);
+    let failed = thread_json(
+        "task",
+        "plan_p2@100",
+        "failed",
+        "2026-11-23T00:00:20+00:00",
+        None,
+    );
+    write_thread(dir.path(), "izzie", "thr_bbbbbbbbbbbbbbbb.json", &failed);
+    let architect = thread_json(
+        "architect",
+        "plan_p3@100",
+        "done",
+        "2026-11-23T00:00:40+00:00",
+        Some("no"),
+    );
+    write_thread(dir.path(), "izzie", "thr_cccccccccccccccc.json", &architect);
+
+    let (status, body) = get(dir.path(), "/api/console/assistants/izzie/turns").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["total"].clone(), body["skipped"].clone()),
+        (json!(2), json!(0))
+    );
+    assert_eq!(
+        body["turns"],
+        json!([
+            {
+                "at": "2026-11-23T00:00:10+00:00",
+                "asked_at": "2026-11-23T00:00:00+00:00",
+                "question": "run plan_p1@100",
+                "answer": "ok",
+                "origin": "scheduled",
+            },
+            { "at": "2026-11-23T00:00:30+00:00", "question": "q1", "answer": "a1" },
+        ])
+    );
+
+    // The limit keeps the newest of the merged turns.
+    let (_, body) = get(dir.path(), "/api/console/assistants/izzie/turns?limit=1").await;
+    assert_eq!(body["turns"].as_array().map(Vec::len), Some(1));
+    assert_eq!(body["turns"][0]["question"], "q1");
+}
+
+/// #13112: more finished plan threads than `limit` keep only the newest
+/// `limit` turns; `total` still counts every finished one read.
+#[tokio::test]
+async fn turns_keeps_only_the_newest_limit_scheduled_turns() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    instance(dir.path(), "izzie");
+    for (n, file) in ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"]
+        .iter()
+        .enumerate()
+    {
+        let done = thread_json(
+            "task",
+            &format!("plan_p{n}@100"),
+            "done",
+            &format!("2026-11-23T00:00:{:02}+00:00", 10 * (n + 1)),
+            Some("ok"),
+        );
+        write_thread(dir.path(), "izzie", &format!("thr_{file}.json"), &done);
+    }
+
+    let (status, body) = get(dir.path(), "/api/console/assistants/izzie/turns?limit=2").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["total"].clone(), body["skipped"].clone()),
+        (json!(3), json!(0))
+    );
+    let questions: Vec<&str> = body["turns"]
+        .as_array()
+        .expect("turns")
+        .iter()
+        .filter_map(|t| t["question"].as_str())
+        .collect();
+    assert_eq!(questions, ["run plan_p1@100", "run plan_p2@100"]);
+}
+
+/// #13112: an unreadable thread file is skipped and counted, never a 500.
+#[tokio::test]
+async fn turns_skips_and_counts_a_malformed_thread_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    instance(dir.path(), "izzie");
+    write_log(dir.path(), "izzie", &format!("{}\n", turn(1)));
+    write_thread(
+        dir.path(),
+        "izzie",
+        "thr_aaaaaaaaaaaaaaaa.json",
+        "{\"origin\":",
+    );
+    let done = thread_json(
+        "task",
+        "plan_p1@100",
+        "done",
+        "2026-11-23T00:00:10Z",
+        Some("ok"),
+    );
+    write_thread(dir.path(), "izzie", "thr_bbbbbbbbbbbbbbbb.json", &done);
+
+    let (status, body) = get(dir.path(), "/api/console/assistants/izzie/turns").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["skipped"], 1);
+    assert_eq!(body["total"], 2);
+    assert_eq!(body["turns"][1]["origin"], "scheduled");
+    assert_eq!(body["turns"][1]["answer"], "ok");
+}
+
+/// #13112: a thread-file symlink that leaves the stores directory is not
+/// read; it is skipped and counted.
+#[cfg(unix)]
+#[tokio::test]
+async fn turns_refuses_a_thread_symlink_outside_the_stores() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    instance(dir.path(), "izzie");
+    let outside = dir.path().join("outside.json");
+    let done = thread_json(
+        "task",
+        "plan_p1@100",
+        "done",
+        "2026-11-23T00:00:10Z",
+        Some("leak"),
+    );
+    std::fs::write(&outside, done).expect("write");
+    let threads = dir.path().join("izzie").join("stores").join("threads");
+    std::fs::create_dir_all(&threads).expect("mkdir");
+    std::os::unix::fs::symlink(&outside, threads.join("thr_aaaaaaaaaaaaaaaa.json"))
+        .expect("symlink");
+
+    let (status, body) = get(dir.path(), "/api/console/assistants/izzie/turns").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["turns"], json!([]));
+    assert_eq!(body["skipped"], 1);
+}
