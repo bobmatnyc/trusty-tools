@@ -123,9 +123,9 @@ class RereadTests(unittest.TestCase):
         got = run("auth")
         self.assertEqual(got["first"]["reread"], 1)  # the first try; the retry waits FOLLOW_EVERY
         a, later = got["auth"], got["later"]
-        # Two follow reads (the try and its one retry); the third is the existing request sync of finish.
-        self.assertEqual(a["reread"], 3)
-        self.assertEqual(later["reread"], 3, "the page kept reading after the second 401")
+        # The try and its one retry; the stop sends no further read, not even finish's request sync.
+        self.assertEqual(a["reread"], 2)
+        self.assertEqual(later["reread"], 2, "the page kept reading after the second 401")
         self.assertEqual(len(a["fails"]), 1)
         self.assertIn("Not confirmed: its saved state could not be read (401 unauthorized)", a["fails"][0])
         self.assertNotIn("Recovered reply", a["text"])

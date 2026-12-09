@@ -1982,6 +1982,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
     const actState = () => owner().activity && owner().activity.state;
     let settled = false, stopping = false, following = false;
+    let signedOut = false; // See #13125: a re-read stopped on its second 401; no further read spends a nonce
     owner().running.set(turnId, { ev, stop, settle: settleSaved }); refreshHeader(); // #12984: Stop shows while this turn runs
     es.onopen = () => { opened = true; if (actState() === "waiting") act("working"); }; // #12453: the server claimed the turn before this
     const chunks = [], segment = []; // segment: this turn's text since its last tool step
@@ -2041,7 +2042,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (turnOwner.get(turnId) !== current) { o.unread = true; say("reply landed in this thread", turnOwner.get(turnId)); }
       else { say(msg, turnOwner.get(turnId)); $("text").focus(); }
       refreshHeader(); renderSelector();
-      syncRequests(turnOwner.get(turnId), turnThread); // #12453: a new request, or an answer turn's reopened one
+      if (!signedOut) syncRequests(turnOwner.get(turnId), turnThread); // #12453: a new request, or an answer turn's reopened one
     };
     // Live mode: a backend failure is shown as is; there is never a mock reply.
     es.addEventListener("failure", (e) => {
@@ -2139,7 +2140,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
         let t;
         try { t = await rereadThread(aid, tid); }
         catch (e) {
-          if (e.status === 401) { unsettled("its saved state could not be read (" + e.message.trim() + ")"); return; } // See #13125
+          if (e.status === 401) { signedOut = true; unsettled("its saved state could not be read (" + e.message.trim() + ")"); return; } // See #13125
           t = undefined;
         }
         if (t === null) { offScreen(); return; } // See #13125: never painted into the thread now open
