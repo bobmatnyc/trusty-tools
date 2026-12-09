@@ -110,8 +110,14 @@ const out = { history: [], posts };
     const n0 = replies().length;
     byId.text.value = "go"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
     const es = sources[sources.length - 1];
-    es.l.chunk({ data: JSON.stringify({ text: LIVE }) });
-    es.l.done({ data: "{}" }); await tick(); await tick();
+    if (process.argv[8] === "lost") {
+      // See #13125: the stream ends without its reply; follow() re-reads the thread, which saved it.
+      SAVED.turns.push({ turn_id: "T1", at: "09:01", text: "go", attachments: [], reply: LIVE, state: "done" });
+      es.onerror(); await tick(); await tick(); await tick();
+    } else {
+      es.l.chunk({ data: JSON.stringify({ text: LIVE }) });
+      es.l.done({ data: "{}" }); await tick(); await tick();
+    }
     out.live = card(replies()[n0]);
   }
   let clicked = false;
@@ -130,13 +136,14 @@ const out = { history: [], posts };
 """
 
 
-def run(cases: list[dict], origin: str = "owner", live: str = "", plans: list | None = None, down: bool = False) -> dict:
+def run(cases: list[dict], origin: str = "owner", live: str = "", plans: list | None = None, down: bool = False,
+        lost: bool = False) -> dict:
     """One page load: ``cases`` as saved turns, ``plans`` as the console's list (a POST adds to it)."""
     with tempfile.TemporaryDirectory() as d:
         script = Path(d) / "harness.js"
         script.write_text(HARNESS, encoding="utf-8")
         argv = ["node", str(script), str(PAGE), json.dumps(cases), origin, live, json.dumps(plans or []),
-                "down" if down else "up"]
+                "down" if down else "up", "lost" if lost else "streamed"]
         done = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout.strip().splitlines()[-1])
@@ -182,6 +189,14 @@ class ScheduleCardPageTests(unittest.TestCase):
         got = run([], live=answer({"instruction": "Check the build", "rule": {"kind": "hourly"}}))
         self.assertEqual(got["live"]["card"], True)
         self.assertEqual((got["live"]["when"], got["live"]["drafts"]), ("Every hour, on the hour", None))
+
+    # See #13125: a reply recovered by the re-read after a lost stream gets the same card and exclusions.
+    def test_a_reply_recovered_by_the_reread_shows_the_card_and_a_task_thread_does_not(self) -> None:
+        got = run([], live=answer(BLOCK), lost=True)
+        self.assertEqual((got["live"]["card"], got["live"].get("when")), (True, "Every day at 08:00"))
+        self.assertEqual(len(got["posts"]), 1)
+        got = run([], origin="task", live=answer(BLOCK), lost=True)
+        self.assertEqual((got["live"], got["posts"]), ({"card": False, "note": None}, []))
 
     def test_a_multi_day_or_broken_block_shows_a_note_and_no_card(self) -> None:
         multi = answer({"instruction": "Check mail every weekday", "rule": {"kind": "daily", "at": "08:00"}})

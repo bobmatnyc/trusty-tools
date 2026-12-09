@@ -2256,6 +2256,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       const idle = !owner().inflight; // a later turn's activity is not overwritten
       if (x.state === "done") {
         renderReply(bubble, typeof x.result === "string" ? x.result : (x.reply || ""));
+        placeSchedule(turnOwner.get(turnId), turnThread, ev, savedText(x), x); // #13112: a recovered answer gets its card too
         if (x.reply) { addCopyButton(turnOwner.get(turnId), ev, bubble); addClipButton(turnOwner.get(turnId), ev, bubble, turnId); }
         if (idle) act("finished");
         return true;
@@ -2340,7 +2341,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
         finish("turn " + turnId + " failed"); return;
       }
       if (x.reply) { addCopyButton(turnOwner.get(turnId), ev, bubble); addClipButton(turnOwner.get(turnId), ev, bubble, turnId); }
-      if (x.state === "done") { act("finished"); finish("turn " + turnId + " complete"); return; }
+      if (x.state === "done") {
+        placeSchedule(turnOwner.get(turnId), turnThread, ev, savedText(x), x); // #13112: a re-read answer gets its card too
+        act("finished"); finish("turn " + turnId + " complete"); return;
+      }
       interruptedIn(bubble); act("stopped");
       finish("turn " + turnId + " stopped");
     }
