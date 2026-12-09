@@ -3,20 +3,25 @@
 //! `serve-send*` recordings.
 
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::Deps;
 use super::tools::send;
 use super::verify::{Cause, Claim, MALFORMED, UNAVAILABLE, verdict};
 use crate::clock::FakeClock;
+use crate::exec_stub;
 use crate::inbox::cursor::Inbox;
 use crate::pyjson_load::loads;
 
 const NOW: f64 = 1_795_784_400.0;
-/// Serializes stub writes and spawns, so no fork holds a stub open for writing.
+/// Serializes this file's verifier runs, one at a time. It does not cover
+/// [`stub`] writes or forks elsewhere in the test binary; [`stub`] is safe on
+/// its own (#13053).
 static SPAWN: Mutex<()> = Mutex::new(());
 
 fn no_env(_: &str) -> Option<String> {
@@ -28,12 +33,13 @@ fn nonce() -> io::Result<String> {
 }
 
 /// A `/bin/sh` verifier in `dir` that logs argv and stdin, then runs `body`.
+/// #13053: installed by a `cp` child, so no write fd to it lives in this
+/// process for a sibling thread's fork to inherit (ETXTBSY on exec).
 fn stub(dir: &Path, body: &str) -> PathBuf {
     let path = dir.join("ta");
     let d = dir.display();
     let script = format!("#!/bin/sh\necho \"$@\" >> '{d}/calls'\ncat > '{d}/stdin'\n{body}\n");
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    exec_stub::write_executable(&path, script).unwrap();
     path
 }
 
@@ -375,4 +381,55 @@ fn send_proof_cause_line_carries_no_claim() {
             assert!(!log.contains(s), "{body}: {s} in {log}");
         }
     }
+}
+
+/// #13053: stubs written by [`stub`] exec while sibling threads fork. Each
+/// forked child sleeps before exec, holding every fd it inherited, so a stub
+/// written with a write fd in this process would fail with `spawn_failed`.
+#[test]
+fn stubs_exec_while_sibling_threads_fork() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let forkers: Vec<_> = (0..8)
+        .map(|_| {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let mut cmd = Command::new("/bin/true");
+                    // SAFETY: the hook calls only usleep, which is
+                    // async-signal-safe, between fork and exec.
+                    unsafe {
+                        cmd.pre_exec(|| {
+                            libc::usleep(5_000);
+                            Ok(())
+                        });
+                    }
+                    let _ = cmd.status();
+                }
+            })
+        })
+        .collect();
+    let claim = Claim {
+        proof: "p.1",
+        text: "hi",
+        sender: "codex",
+        kind: "question",
+        urgent: true,
+    };
+    // ETXTBSY on exec is a Linux race: pre-fix, 200 rounds failed 3 runs of
+    // 3 on EVO and 630 rounds never failed on macOS, where a round is slower.
+    let rounds = if cfg!(target_os = "linux") { 200 } else { 30 };
+    let mut failed = Vec::new();
+    for round in 0..rounds {
+        let dir = tempfile::tempdir().unwrap();
+        let ta = stub(dir.path(), "echo ok");
+        let got = verdict(Some(ta.as_path()), &claim);
+        if got != Ok("ok".to_owned()) {
+            failed.push(format!("round {round}: {got:?}"));
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    for f in forkers {
+        f.join().unwrap();
+    }
+    assert!(failed.is_empty(), "stub exec failed: {failed:?}");
 }
