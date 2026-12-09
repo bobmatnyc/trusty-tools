@@ -141,6 +141,9 @@ pub(crate) mod worktree_open_pr_gate;
 // #12640: the gate's GitHub budget — one listing per repository, a cache, and
 // a stop on a rate-limit refusal.
 pub(crate) mod worktree_open_pr_budget;
+// #12640: the reclaim survey's one REST pull-request listing per repository,
+// stopped at the first refusal.
+pub(crate) mod worktree_pr_rest;
 // #7771, #8301: the session-safe ownership rule prune and `tm pr cleanup` share.
 pub(crate) mod worktree_owner_gate;
 pub(crate) mod worktree_ownership;
