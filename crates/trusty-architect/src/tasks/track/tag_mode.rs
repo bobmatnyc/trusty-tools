@@ -54,15 +54,25 @@ fn removed(name: &str) -> String {
 /// (`[[name]]` opens none); a key line `k.j = v` names `<table>.k.j`. The key
 /// is `pm.task_ref_mode` reached by a `[pm]` table, a dotted key, or a
 /// `pm = { ... }` inline table. Its value is one basic or literal string,
-/// `warn` or `refuse`, then nothing or a `#` comment. `Err` for a bad value,
-/// the key set twice, `pm` defined twice, or a header with no closing `]`
-/// (the key's table is then unknown). Other TOML syntax is not checked.
+/// `warn` or `refuse`, then nothing or a `#` comment. A leading UTF-8 BOM is
+/// dropped, and the lines a value spans (a multi-line array or `"""` / `'''`
+/// string, see [`Open`]) are skipped, never read as headers or keys. `Err` for
+/// a bad value, the key set twice, `pm` defined twice, a header with no
+/// closing `]` (the key's table is then unknown), or a value still open at the
+/// end of the text. Other TOML syntax is not checked.
 /// Test: `mode_in_reads_the_pm_key_only`, `mode_in_refuses_a_malformed_value`,
 /// `read_mode_agrees_with_the_daemon_on_every_form`.
 pub fn mode_in(text: &str) -> Result<Option<&'static str>, String> {
     let mut table: Option<Vec<String>> = Some(Vec::new());
     let (mut pm_defined, mut found) = (false, None);
+    // #12968: a BOM is not whitespace, so it would hide the first `[pm]`.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut open = Open::default();
     for raw in text.lines() {
+        if open.is_open() {
+            open.feed(raw);
+            continue;
+        }
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -82,12 +92,17 @@ pub fn mode_in(text: &str) -> Result<Option<&'static str>, String> {
             table = Some(path);
             continue;
         }
-        let (Some(prefix), Some((key, value))) = (table.as_ref(), line.split_once('=')) else {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let Some(prefix) = table.as_ref() else {
+            open.feed(value);
             continue;
         };
         let mut path = prefix.clone();
         path.extend(key_path(key));
         let value = value.trim();
+        open.feed(value);
         if path == ["pm", "task_ref_mode"] {
             set_once(&mut found, word(value)?)?;
         } else if path == ["pm"] && value.starts_with('{') {
@@ -97,7 +112,68 @@ pub fn mode_in(text: &str) -> Result<Option<&'static str>, String> {
             }
         }
     }
+    if open.is_open() {
+        return Err("a value (an array or a multi-line string) is not closed".to_owned());
+    }
     Ok(found)
+}
+
+/// What a value leaves open at the end of a line: bracket depth and the
+/// closing delimiter of a multi-line string.
+///
+/// Why: a header-looking line inside a multi-line array (`[1, 2],`) or a
+/// `"""` string (`[pm]`) is value text; read as a header it moves the scan to
+/// another table and `refuse` degrades to `warn` (#12968).
+/// What: [`Open::feed`] scans value text, skipping `#` comments and
+/// single-line strings, and counts `[`/`{` against `]`/`}`.
+/// Test: `mode_in_follows_values_that_span_lines` and the `MODE_CASES` rows.
+#[derive(Default)]
+struct Open {
+    depth: usize,
+    string: Option<&'static [u8]>,
+}
+
+impl Open {
+    fn is_open(&self) -> bool {
+        self.depth > 0 || self.string.is_some()
+    }
+
+    fn feed(&mut self, text: &str) {
+        let b = text.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if let Some(close) = self.string {
+                if close == b"\"\"\"" && b[i] == b'\\' {
+                    i += 2;
+                } else if b[i..].starts_with(close) {
+                    self.string = None;
+                    i += 3;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            match b[i] {
+                b'#' => return,
+                q @ (b'"' | b'\'') => {
+                    let triple: &'static [u8] = if q == b'"' { b"\"\"\"" } else { b"'''" };
+                    if b[i..].starts_with(triple) {
+                        self.string = Some(triple);
+                        i += 3;
+                        continue;
+                    }
+                    i += 1;
+                    while i < b.len() && b[i] != q {
+                        i += if q == b'"' && b[i] == b'\\' { 2 } else { 1 };
+                    }
+                }
+                b'[' | b'{' => self.depth += 1,
+                b']' | b'}' => self.depth = self.depth.saturating_sub(1),
+                _ => {}
+            }
+            i += 1;
+        }
+    }
 }
 
 /// A dotted key's parts, each trimmed and with one pair of quotes removed.

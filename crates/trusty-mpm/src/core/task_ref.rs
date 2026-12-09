@@ -209,7 +209,7 @@ mod tests {
     /// #12897: one config.toml, one mode on every surface: `(file, mode, fault
     /// named)`. The same rows run in trusty-architect `tests/tasks_w3d2_tag.rs`
     /// and in `python/trusty-architect/tests/test_task_tag.py` (relay.sh).
-    const MODE_CASES: [(Option<&str>, TaskRefMode, bool); 11] = [
+    const MODE_CASES: [(Option<&str>, TaskRefMode, bool); 15] = [
         (
             Some("[pm]\ntask_ref_mode = \"refuse\"\n"),
             TaskRefMode::Refuse,
@@ -254,6 +254,26 @@ mod tests {
         ),
         (
             Some("[pm]\ntask_ref_mode = \"refuse\"\ntask_ref_mode = \"warn\"\n"),
+            TaskRefMode::Warn,
+            true,
+        ),
+        (
+            Some("[pm]\nl = [\n  [1, 2],\n  \"a]\",\n]\ntask_ref_mode = \"refuse\"\n"),
+            TaskRefMode::Refuse,
+            false,
+        ),
+        (
+            Some("[tool]\ndoc = \"\"\"\n[pm]\nx = 1\n\"\"\"\n[pm]\ntask_ref_mode = \"refuse\"\n"),
+            TaskRefMode::Refuse,
+            false,
+        ),
+        (
+            Some("\u{feff}[pm]\ntask_ref_mode = \"refuse\"\n"),
+            TaskRefMode::Refuse,
+            false,
+        ),
+        (
+            Some("[pm]\ndoc = \"\"\"\ntask_ref_mode = \"refuse\"\n"),
             TaskRefMode::Warn,
             true,
         ),

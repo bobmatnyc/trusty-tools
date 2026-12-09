@@ -107,6 +107,15 @@ class RelayCase(unittest.TestCase):
             self.assertEqual(task_tag.mode_in(f"[pm]\ntask_ref_mode = {v}\n"),
                              (None, f'[pm] task_ref_mode is {v}, not "warn" or "refuse"'), v)
 
+    def test_mode_in_follows_values_that_span_lines(self):
+        """#12968: lines inside a multi-line array or string are value text, never headers."""
+        refuse = ("refuse", None)
+        for text, want in (('[pm]\nl = [\n  [1, 2],\n]\ntask_ref_mode = "refuse"\n', refuse),
+                           ("[pm]\nd = \'\'\'\n[x]\n\'\'\'\ntask_ref_mode = \"refuse\"\n", refuse),
+                           ('[pm]\nd = """\ntask_ref_mode = "refuse"\n"""\n', (None, None))):
+            self.assertEqual(task_tag.mode_in(text), want, text)
+        self.assertIsNotNone(task_tag.mode_in("[pm]\nl = [\n1,\n")[1])
+
     # #12897: one config.toml, one mode on every surface: (file, mode, fault named). The same rows run in
     # trusty-mpm core::task_ref (daemon and PM hook) and trusty-architect tests/tasks_w3d2_tag.rs.
     MODE_CASES = (
@@ -121,6 +130,11 @@ class RelayCase(unittest.TestCase):
         ('[tool]\npm.task_ref_mode = "refuse"\n', "warn", False),
         ('[pm\ntask_ref_mode = "refuse"\n', "warn", True),
         ('[pm]\ntask_ref_mode = "refuse"\ntask_ref_mode = "warn"\n', "warn", True),
+        # #12968: values that span lines, a BOM, an unclosed value (same rows as the Rust tables).
+        ('[pm]\nl = [\n  [1, 2],\n  "a]",\n]\ntask_ref_mode = "refuse"\n', "refuse", False),
+        ('[tool]\ndoc = """\n[pm]\nx = 1\n"""\n[pm]\ntask_ref_mode = "refuse"\n', "refuse", False),
+        ('\ufeff[pm]\ntask_ref_mode = "refuse"\n', "refuse", False),
+        ('[pm]\ndoc = """\ntask_ref_mode = "refuse"\n', "warn", True),
     )
 
     def test_mode_read_agrees_with_the_daemon_on_every_form(self):

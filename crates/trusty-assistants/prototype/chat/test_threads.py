@@ -191,6 +191,22 @@ class StreamNameTests(ChatCase):
 
 
 class ProjectTests(ChatCase):
+    def test_deleting_one_thread_preserves_its_fork_and_survives_restart(self) -> None:
+        turn = self.turn("mock-a", "fixture")
+        tid = turn["thread"]["id"]
+        path = f"/api/assistants/mock-a/threads/{tid}"
+        self.assertEqual(self.call(path + "/delete", {})[0], 409)  # its turn is still open
+        self.stream("mock-a", turn["turn_id"])
+        status, child = self.call("/api/assistants/mock-a/threads", {"parent": tid, "from_turn": turn["turn_id"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.call(path + "/project", {"project": "notes"})[1]["project"], "notes")
+        self.assertEqual(self.call(path + "/delete", {}), (200, {"deleted": tid}))
+        self.assertEqual(self.call(path + "/delete", {})[0], 404)
+        self.restart()
+        self.assertNotIn(tid, self.listed())
+        self.assertEqual(self.call(path)[0], 404)
+        self.assertEqual(self.call("/api/assistants/mock-a/threads/" + child["id"])[1]["turns"][0]["text"], "fixture")
+
     def test_new_thread_takes_the_assistant_default_else_unsorted(self) -> None:
         self.restart({"mock-a": "Planning"})
         a = self.turn("mock-a", "hello")["thread"]
