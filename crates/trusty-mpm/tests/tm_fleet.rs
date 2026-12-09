@@ -539,20 +539,49 @@ impl Drop for FleetEnv {
 const HOLDER_OUT_ENV: &str = "TM_TEST_11631_HOLDER_OUT";
 
 /// `tmux -S <dir's default socket> <args>`, with no inherited server.
-fn tmux_on_socket(tmux_dir: &Path, args: &[&str]) -> std::process::ExitStatus {
+fn tmux_cmd(tmux_dir: &Path, args: &[&str]) -> Command {
     let uid = Command::new("id").arg("-u").output().expect("id -u");
     let uid = String::from_utf8_lossy(&uid.stdout).trim().to_owned();
     let socket = tmux_dir.join(format!("tmux-{uid}")).join("default");
-    Command::new("tmux")
-        .arg("-S")
+    let mut cmd = Command::new("tmux");
+    cmd.arg("-S")
         .arg(socket)
         .args(args)
         .env_remove("TMUX")
         .env_remove("TMUX_SOCKET")
+        .stderr(std::process::Stdio::null());
+    cmd
+}
+
+/// [`tmux_cmd`]'s exit status, stdout discarded.
+fn tmux_on_socket(tmux_dir: &Path, args: &[&str]) -> std::process::ExitStatus {
+    tmux_cmd(tmux_dir, args)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
         .status()
         .expect("run tmux")
+}
+
+/// The pid of the tmux server on `tmux_dir`'s socket (#11631).
+fn tmux_server_pid(tmux_dir: &Path) -> libc::pid_t {
+    let out = tmux_cmd(
+        tmux_dir,
+        &["display-message", "-p", "-t", "hold-11631", "#{pid}"],
+    )
+    .output()
+    .expect("run tmux display-message");
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let pid: libc::pid_t = text
+        .parse()
+        .unwrap_or_else(|e| panic!("tmux server pid {text:?} ({}): {e}", out.status));
+    assert!(pid > 1, "tmux server pid {pid}");
+    pid
+}
+
+/// Whether `pid` names a process; only `ESRCH` reads as gone (#11631).
+fn pid_exists(pid: libc::pid_t) -> bool {
+    // SAFETY: signal 0 only probes whether the pid exists.
+    let rc = unsafe { libc::kill(pid, 0) };
+    rc == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
 /// The process [`a_killed_fleet_test_leaves_no_tmux_server_11631`] SIGKILLs:
@@ -623,6 +652,9 @@ fn a_killed_fleet_test_leaves_no_tmux_server_11631() {
         tmux_on_socket(&tmux_dir, &["has-session"]).success(),
         "the holder's server is not up"
     );
+    // #11631: the watchdog removes the socket even when kill-server fails, so
+    // only the server's own pid shows it is gone.
+    let server = tmux_server_pid(&tmux_dir);
 
     holder.0.kill().expect("SIGKILL the holder");
     let _ = holder.0.wait();
@@ -631,18 +663,27 @@ fn a_killed_fleet_test_leaves_no_tmux_server_11631() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let mut alive = true;
     while std::time::Instant::now() < deadline {
-        alive = tmux_on_socket(&tmux_dir, &["has-session"]).success() || tmux_dir.exists();
+        alive = pid_exists(server)
+            || tmux_on_socket(&tmux_dir, &["has-session"]).success()
+            || tmux_dir.exists();
         if !alive {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     if alive {
-        // Leave nothing behind on the red path either.
+        // Leave nothing behind on the red path either; the server by exact pid.
         let _ = tmux_on_socket(&tmux_dir, &["kill-server"]);
+        if pid_exists(server) {
+            // SAFETY: SIGKILL to the one pid this test read from its own server.
+            unsafe { libc::kill(server, libc::SIGKILL) };
+        }
         let _ = std::fs::remove_dir_all(&tmux_dir);
     }
-    assert!(!alive, "a tmux server or {tmux_dir:?} outlived the SIGKILL");
+    assert!(
+        !alive,
+        "tmux server pid {server} or {tmux_dir:?} outlived the SIGKILL"
+    );
 }
 
 fn text(out: &Output) -> String {
