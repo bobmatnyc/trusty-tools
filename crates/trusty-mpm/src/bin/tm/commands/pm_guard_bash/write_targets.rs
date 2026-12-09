@@ -306,8 +306,10 @@ fn blank_data_bodies<'a>(command: &'a str, heredocs: &HeredocBodies) -> Cow<'a, 
 /// before `op_at` do not close, when the text up to it defines a function
 /// (`()`, `function`), or when a word between it and `op_at` ends a compound
 /// command (`}`, `done`, `fi`, `esac`), whose body may run a shell on this
-/// stdin. Only the write readers ask this; [`HeredocBodies`] keeps the line.
-/// Test: `an_earlier_command_on_the_operator_line_runs_no_body_13057`.
+/// stdin, or when a `$(` or backtick sits inside `"…"` before it. Only the
+/// write readers ask this; [`HeredocBodies`] keeps the line.
+/// Test: `an_earlier_command_on_the_operator_line_runs_no_body_13057`,
+/// `a_separator_in_a_quoted_substitution_keeps_the_body_live_13057`.
 fn owner_runs_a_shell(line: &str, op_at: usize) -> bool {
     line_runs_a_shell(owner_part(line, op_at))
 }
@@ -322,6 +324,10 @@ fn owner_part(line: &str, op_at: usize) -> &str {
             (b'\'', b'\'') | (b'"', b'"') => quote = 0,
             (b'\'', _) => {}
             (_, b'\\') => i += 1,
+            // #13057 (critic): a substitution in `"…"` opens its own quotes,
+            // which this flat scan cannot follow; keep the whole line.
+            (b'"', b'`') => return line,
+            (b'"', b'$') if bytes.get(i + 1) == Some(&b'(') => return line,
             (b'"', _) => {}
             (_, b'\'' | b'"') => quote = b,
             (_, b'`') => tick = !tick,
@@ -1219,6 +1225,12 @@ mod tests {
             "echo \"a; b\" && bash <<'E'",
             "x=$(bash; cat <<'E'",
             "bash -c \"x; cat\" <<'E'",
+            // #13057 (critic): a cut byte inside `"$( … )"` or a backtick
+            // in `"…"` is no top-level separator.
+            "bash -s \"$(echo \"a;b\")\" <<'E'",
+            "bash -s \"$(echo \"a&b\")\" <<'E'",
+            "bash -s \"$(echo \"a|b\")\" <<'E'",
+            "bash -s \"`echo \"a;b\"`\" <<'E'",
         ] {
             assert!(runs(line), "{line:?}");
         }

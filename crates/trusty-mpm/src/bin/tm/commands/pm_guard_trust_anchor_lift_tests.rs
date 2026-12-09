@@ -403,3 +403,26 @@ fn a_write_in_a_double_quoted_substitution_is_still_denied_13057() {
         assert!(verdict(&fx, command).is_some(), "allowed: {command}");
     }
 }
+
+/// #13057 (critic MEDIUM): a `;`, `&` or `|` inside a substitution in
+/// `"…"` on a shell's operator line does not end that command, so the body
+/// the shell runs stays shell text and its anchor write is still judged.
+/// The `$((1<<2))` row records that arithmetic in `"…"` stays allowed.
+#[test]
+fn a_separator_in_a_quoted_substitution_keeps_the_body_live_13057() {
+    let fx = main_checkout();
+    assert_eq!(verdict(&fx, "echo \"$((1<<2))\""), None);
+    for opener in [
+        "bash -s \"$(echo \"a;b\")\" <<'E'",
+        "bash -s \"$(echo \"a&b\")\" <<'E'",
+        "bash -s \"$(echo \"a|b\")\" <<'E'",
+        "bash -s \"`echo \"a;b\"`\" <<'E'",
+    ] {
+        let command = format!("{opener}\ncp a ~/.trusty-mpm/config.toml\nE"); // path-literal: allow (guard input)
+        let reason = verdict(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+}
