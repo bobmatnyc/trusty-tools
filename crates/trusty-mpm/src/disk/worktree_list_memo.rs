@@ -11,7 +11,8 @@
 //! reclaim and `tm pr cleanup` never see it; they call the live probe.
 //! Test: `a_survey_lists_each_repos_worktrees_once`,
 //! `a_failed_worktree_list_keeps_every_tree_it_would_have_judged`,
-//! `a_memo_lists_each_repo_once_and_each_repo_separately`.
+//! `a_memo_lists_each_repo_once_and_each_repo_separately`,
+//! `a_vanished_first_tree_does_not_fail_the_repos_list`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -54,21 +55,30 @@ impl<'a> WorktreeListMemo<'a> {
     /// Why: `repo` is the scan's registry root — the checkout whose registry
     /// listed `path`, derived from git's common dir — so every tree of one
     /// repository shares one list.
-    /// What: on a miss, lists from `path` (as the live probe does) and keeps the
-    /// answer under `repo`; the judgement is [`lock_liveness_in`], the live
-    /// probe's own.
-    /// Test: `a_survey_lists_each_repos_worktrees_once`.
+    /// What: on a miss, lists from `repo` itself and keeps the answer under it;
+    /// the judgement is [`lock_liveness_in`], the live probe's own.
+    /// Test: `a_survey_lists_each_repos_worktrees_once`,
+    /// `a_vanished_first_tree_does_not_fail_the_repos_list`.
     pub(crate) fn lock_liveness(&self, repo: &Path, path: &Path) -> LockLiveness {
-        let list = self.list_for(repo, path);
+        let list = self.list_for(repo);
         lock_liveness_in(path, list.as_deref().map(Vec::as_slice))
     }
 
-    fn list_for(&self, repo: &Path, anchor: &Path) -> RepoList {
+    /// The list for `repo`, fetched on the first ask.
+    ///
+    /// Why: the fetch is anchored at the repository root, which the scan already
+    /// listed from successfully. A tree's own directory may be gone (a
+    /// registered-but-deleted agent worktree); anchoring there made git exit
+    /// non-zero and the failure was memoized for every tree of the repository.
+    /// What: one `lister(repo)` call per repository key; a failure is kept as
+    /// `None`.
+    /// Test: `a_vanished_first_tree_does_not_fail_the_repos_list`.
+    fn list_for(&self, repo: &Path) -> RepoList {
         if let Some(hit) = self.by_repo.borrow().get(repo) {
             return hit.clone();
         }
         // #13115: the borrow above is released before the (slow) list runs.
-        let fetched = (self.lister)(anchor).map(Rc::new);
+        let fetched = (self.lister)(repo).map(Rc::new);
         self.by_repo
             .borrow_mut()
             .insert(repo.to_path_buf(), fetched.clone());
@@ -115,5 +125,56 @@ mod tests {
             );
         }
         assert_eq!(calls.get(), 1);
+    }
+
+    /// A registered, unlocked worktree record at `path`.
+    fn unlocked(path: &Path) -> RegisteredWorktree {
+        RegisteredWorktree {
+            path: path.to_path_buf(),
+            branch: None,
+            bare: false,
+            prunable: false,
+            locked: false,
+            lock_reason: None,
+            is_main: false,
+        }
+    }
+
+    /// Why: the list was anchored at the first classified tree; when that
+    /// tree's directory was gone git exited non-zero and every harness tree of
+    /// the repository was refused for the pass (#13115 critic round).
+    #[test]
+    fn a_vanished_first_tree_does_not_fail_the_repos_list() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path().to_path_buf();
+        let gone = repo.join("gone");
+        let live_a = repo.join("live-a");
+        let live_b = repo.join("live-b");
+        std::fs::create_dir_all(&live_a).expect("mkdir live-a");
+        std::fs::create_dir_all(&live_b).expect("mkdir live-b");
+
+        let asked: RefCell<Vec<PathBuf>> = RefCell::new(Vec::new());
+        // Like `git -C <path> worktree list`: it fails when `path` is missing.
+        let lister = |from: &Path| {
+            asked.borrow_mut().push(from.to_path_buf());
+            from.is_dir()
+                .then(|| vec![unlocked(&live_a), unlocked(&live_b)])
+        };
+        let memo = WorktreeListMemo::new(&lister);
+
+        // The vanished tree is classified first, as in a real scan.
+        let _ = memo.lock_liveness(&repo, &gone);
+        let a = memo.lock_liveness(&repo, &live_a);
+        let b = memo.lock_liveness(&repo, &live_b);
+
+        assert!(
+            matches!(a, LockLiveness::Unlocked) && matches!(b, LockLiveness::Unlocked),
+            "the live trees must be judged normally: {a:?} {b:?}"
+        );
+        assert_eq!(
+            asked.borrow().as_slice(),
+            [repo],
+            "one list, anchored at the repository root"
+        );
     }
 }

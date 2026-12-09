@@ -1699,9 +1699,20 @@ fn a_survey_lists_each_repos_worktrees_once() {
         &lister,
     );
 
-    for tree in &trees {
-        row_for(&survey, tree);
+    // #13115: positive control — the same fixture, listed normally, judges the
+    // three unlocked trees reclaimable, so the failed-list test's refusal cannot
+    // pass for another reason.
+    let (locked, unlocked) = trees.split_last().expect("fixture trees");
+    for tree in unlocked {
+        let row = row_for(&survey, tree);
+        assert!(row.reclaimable, "an unlocked harness tree: {row:#?}");
     }
+    let row = row_for(&survey, locked);
+    assert_ne!(
+        row.gate,
+        Some(ReclaimGate::Admission),
+        "a dead pid's lock is released, not refused at gate 1: {row:#?}"
+    );
     assert_eq!(
         calls.get(),
         1,
