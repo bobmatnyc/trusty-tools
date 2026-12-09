@@ -349,6 +349,8 @@ pub(crate) fn filters_from_index_config(idx: &IndexConfig) -> RegisterFilters {
         include_paths: idx.paths.clone(),
         exclude_globs: idx.exclude.clone(),
         extensions,
+        // #12936: YAML `extra_extensions` reach the daemon's create call.
+        extra_extensions: idx.extra_extensions.clone(),
         domain_terms: idx.domain_terms.clone(),
         // YAML-driven multi-index config doesn't expose `lexical_only` in
         // v0.9.0 — the CLI flag is the only way to opt in for now.

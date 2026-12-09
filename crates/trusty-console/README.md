@@ -64,6 +64,23 @@ and is untagged, the `Host` header names that listener exactly, and any
 
 Only the primary (loopback) address is written to the discovery file.
 
+### Owner asks (`TRUSTY_CONSOLE_OWNER_LOGIN`, #12453)
+
+An assistant ask goes to the ask daemon as the owner's, which lets it propose
+and approve owner-only actions such as sending mail, only when all of these
+hold:
+
+- the tailnet listener's peer gate admitted the request (not loopback);
+- `tailscale whois` reports an untagged node whose login equals
+  `TRUSTY_CONSOLE_OWNER_LOGIN`.
+
+`TRUSTY_CONSOLE_OWNER_LOGIN` is read once at startup. Unset or blank (the
+default) means no ask is ever the owner's. A request on the loopback listener
+is never the owner's, whatever headers it carries; `tailscale serve`
+forwards to that listener, so serve traffic is never the owner's either. The
+console ignores any client-supplied origin and refuses an `origin` field in
+the ask body with `400`.
+
 If `tailscale ip -4` fails (Tailscale not installed / not running), a warning
 is logged and the server falls back to localhost-only — it does **not** crash.
 

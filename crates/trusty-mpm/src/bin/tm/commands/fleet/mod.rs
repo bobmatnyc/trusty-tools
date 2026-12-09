@@ -287,13 +287,28 @@ pub(crate) struct InitReport {
 /// Why (#12447): `tctl install` (#12443) reads the browser-sign error text as
 /// "only the browser is unsigned"; that holds only while a failed step is
 /// reported ahead of the sign failure.
-/// What: a pure extraction of the former inline check, no behaviour change.
-/// Test: `a_failed_init_step_is_reported_before_a_browser_sign_failure`.
+/// What: the error names the first FAILED step ([`failed_verdict`], #13045).
+/// Test: `a_failed_init_step_is_reported_before_a_browser_sign_failure`,
+/// `the_verdict_names_the_first_failed_step_13045`.
 pub(crate) fn init_verdict(report: &InitReport, signing: anyhow::Result<()>) -> anyhow::Result<()> {
-    if report.failed() {
-        bail!("tm fleet init failed; see the FAILED step above");
-    }
+    failed_verdict("init", &report.steps)?;
     signing.context("tm fleet init failed")
+}
+
+/// `Err` naming the first FAILED step of `tm fleet <command>`, else `Ok`.
+///
+/// Why: #13045 — the report goes to stdout and an installer shows only the
+/// last stderr line, so a bare "see the FAILED step above" hid the cause.
+/// What: `tm fleet <command> failed: <first FAILED text>; see the FAILED step above`.
+/// Test: `the_verdict_names_the_first_failed_step_13045`.
+pub(crate) fn failed_verdict(command: &str, steps: &[Step]) -> anyhow::Result<()> {
+    match steps.iter().find_map(|s| match s {
+        Step::Failed(text) => Some(text),
+        _ => None,
+    }) {
+        Some(text) => bail!("tm fleet {command} failed: {text}; see the FAILED step above"),
+        None => Ok(()),
+    }
 }
 
 impl InitReport {

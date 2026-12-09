@@ -39,6 +39,8 @@ mod memory_write_tests;
 mod mcp_scope_tests;
 // #12655: MCP startup before the first model request.
 mod mcp_startup_tests;
+// #12981: the `metro-north` read-only MCP server, exactly two tools.
+mod metro_north_scope_tests;
 mod recall_tests;
 // #12881: a relayed task's status comes only from the source.
 mod relayed_status_tests;

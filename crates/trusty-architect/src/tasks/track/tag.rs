@@ -12,7 +12,8 @@
 use crate::pystr::{is_digit, is_word};
 
 /// `[0-9a-km-np-z]`: a base-34 id digit (no `l`, no `o`).
-pub(super) fn b34(c: char) -> bool {
+// #12298: crate-wide for the `Goal:` id in `il::dispatch`.
+pub(crate) fn b34(c: char) -> bool {
     c.is_ascii_digit() || (c.is_ascii_lowercase() && c != 'l' && c != 'o')
 }
 
@@ -62,8 +63,9 @@ pub(super) fn four_digits(t: &[char], i: usize) -> bool {
     (i..i + 4).all(|k| t.get(k).is_some_and(|c| is_digit(*c)))
 }
 
-/// One `LOOSE_RE` match whose `Task:` starts at `i`: `(id, end)`.
-fn loose_at(t: &[char], i: usize) -> Option<(String, usize)> {
+/// One `LOOSE_RE` match whose `Task:` starts at `i`: `(id, stamp, end)`.
+// #12298: the stamp is kept for `datg.task_problem`.
+fn loose_at(t: &[char], i: usize) -> Option<(String, Option<String>, usize)> {
     const HEAD: [char; 5] = ['T', 'a', 's', 'k', ':'];
     if !t[i..].starts_with(&HEAD) {
         return None;
@@ -80,10 +82,11 @@ fn loose_at(t: &[char], i: usize) -> Option<(String, usize)> {
     if let Some(n) = il_len(t, j) {
         let id: String = t[j..j + n].iter().collect();
         if t.get(j + n) == Some(&'@') && four_digits(t, j + n + 1) && loose_end(t, j + n + 5) {
-            return Some((id, j + n + 5));
+            let stamp = t[j + n + 1..j + n + 5].iter().collect();
+            return Some((id, Some(stamp), j + n + 5));
         }
         if loose_end(t, j + n) {
-            return Some((id, j + n));
+            return Some((id, None, j + n));
         }
     }
     if t.get(j) != Some(&'T') {
@@ -93,23 +96,42 @@ fn loose_at(t: &[char], i: usize) -> Option<(String, usize)> {
     (2..=run.min(4))
         .rev()
         .find(|n| loose_end(t, j + 1 + n))
-        .map(|n| (t[j..j + 1 + n].iter().collect(), j + 1 + n))
+        .map(|n| (t[j..j + 1 + n].iter().collect(), None, j + 1 + n))
 }
 
-/// `[s["id"] for s in task_tag.find_tasks(text)]`, in text order.
-pub fn find_tasks(text: &str) -> Vec<String> {
+/// One `task_tag.find_tasks` entry: `{kind, id, stamp}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskSpec {
+    /// `kind == "il"`: an Intent Ledger id; `false` is a dashboard id.
+    pub il: bool,
+    /// The matched id.
+    pub id: String,
+    /// The `MMDD` after `@` (IL ids only), else `None`.
+    pub stamp: Option<String>,
+}
+
+/// `task_tag.find_tasks(text)`, in text order.
+// #12298: `datg.task_problem` reads the kind and stamp, not only the id.
+pub fn find_task_specs(text: &str) -> Vec<TaskSpec> {
     let t: Vec<char> = text.chars().collect();
     let (mut i, mut out) = (0, Vec::new());
     while i < t.len() {
         match loose_at(&t, i) {
-            Some((id, end)) => {
-                out.push(id);
+            Some((id, stamp, end)) => {
+                // An IL id holds `-`; a dashboard id (`T93`) never does.
+                let il = id.contains('-');
+                out.push(TaskSpec { il, id, stamp });
                 i = end;
             }
             None => i += 1,
         }
     }
     out
+}
+
+/// `[s["id"] for s in task_tag.find_tasks(text)]`, in text order.
+pub fn find_tasks(text: &str) -> Vec<String> {
+    find_task_specs(text).into_iter().map(|s| s.id).collect()
 }
 
 /// Where a `Task: <id>` reference may sit (#12897).

@@ -102,6 +102,8 @@ pub mod okg_docs;
 pub mod okg_search;
 // #12453: gated owner-event reschedule; unwired until the owner names the scope.
 pub mod owner_event;
+// #12453 control 5: one audit line per owner-origin propose and grant.
+mod owner_audit;
 // #12453: a typed yes in the same thread is the write-approval source.
 pub mod owner_turns;
 // #12453 M10: the approval-gated handoff tool.
@@ -779,7 +781,9 @@ pub(crate) fn turn_for(
             Some(question.to_string()),
         ),
     };
-    // #12453: an ask from the MCP surface, the console or an older client is not the owner's.
+    // #12453 control 5: kept for the audit line only.
+    let turn = turn.with_origin(origin);
+    // #12453: an ask from the MCP surface, a non-owner console ask or an older client is not the owner's.
     if AskOrigin::is_owner_channel(origin) {
         turn
     } else {
