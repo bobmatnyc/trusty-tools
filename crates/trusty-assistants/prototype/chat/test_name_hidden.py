@@ -10,7 +10,9 @@ file (as an older build or another writer could), restarts the server and
 reads the thread and a branch of it. ``MockTableTests`` streams a mock table
 chunk that ends in a name line and checks the viz takeaway. ``PageTests``
 runs the page's own renderer under Node with a saved reply that still holds
-a name line. Fixtures are synthetic.
+a name line. ``BlockTailTests`` puts the name line AFTER a Pending action
+block on every path: the line is dropped, the block stays byte for byte and
+the thread is named from it. Fixtures are synthetic.
 Run: ``python3 -m unittest -v test_name_hidden`` from this directory.
 """
 
@@ -45,6 +47,8 @@ LINES = [
 ]
 BODY = "Answer for the fixture."
 TAG_RE = re.compile(r"thread[-_ ]?name", re.IGNORECASE)
+BLK = "Pending action wa-0000000001 (reply yes to approve):\n```\nSend the note.\n```"
+UNFENCED = "Pending action wa-0000000002 (reply yes to approve): send the note."
 TABLE = "| item | count |\n|---|---:|\n| alpha | 3 |\n| beta | 5 |"
 
 
@@ -79,6 +83,21 @@ class LiveCase(ChatCase):
         self.assertEqual(status, 200, item)
         return item["turns"]
 
+    def stored_raw(self, line: str) -> str:
+        self.patch("FAKE_ANSWER", BODY)
+        d = self.turn("uat", "plan the fixture")
+        self.stream("uat", d["turn_id"])
+        tid = d["thread"]["id"]
+        path = self.run_dir / "uat" / "threads" / f"{tid}.json"
+        item = json.loads(path.read_text(encoding="utf-8"))
+        raw = f"{BODY}\n\n{line}"
+        turn = item["turns"][0]
+        turn.update(reply=raw, result=raw, work=[{"kind": "text", "text": raw}, {"kind": "tool", "ms": 5}])
+        path.write_text(json.dumps(item), encoding="utf-8")
+        self.restart()
+        self.call("/api/assistants")
+        return tid
+
 
 class StreamAndHistoryTests(LiveCase):
     def test_a_live_answer_streams_and_reads_back_without_its_name_line(self) -> None:
@@ -101,21 +120,6 @@ class StreamAndHistoryTests(LiveCase):
 
 class StoredLineTests(LiveCase):
     """A thread file that still holds a raw name line is stripped when read."""
-
-    def stored_raw(self, line: str) -> str:
-        self.patch("FAKE_ANSWER", BODY)
-        d = self.turn("uat", "plan the fixture")
-        self.stream("uat", d["turn_id"])
-        tid = d["thread"]["id"]
-        path = self.run_dir / "uat" / "threads" / f"{tid}.json"
-        item = json.loads(path.read_text(encoding="utf-8"))
-        raw = f"{BODY}\n\n{line}"
-        turn = item["turns"][0]
-        turn.update(reply=raw, result=raw, work=[{"kind": "text", "text": raw}, {"kind": "tool", "ms": 5}])
-        path.write_text(json.dumps(item), encoding="utf-8")
-        self.restart()
-        self.call("/api/assistants")
-        return tid
 
     def test_a_reloaded_thread_never_serves_a_stored_name_line(self) -> None:
         for line in LINES:
@@ -166,6 +170,53 @@ class PageTests(unittest.TestCase):
                 drawn = json.dumps(got["history"])
                 self.assertIsNone(TAG_RE.search(drawn), drawn)
                 self.assertIn(BODY, drawn)
+
+    def test_the_renderer_never_draws_a_name_line_after_the_block(self) -> None:
+        import test_pending_action_client
+
+        lines = (LINES[0], LINES[1], LINES[5])
+        got = test_pending_action_client.run([{"reply": f"{BODY}\n\n{BLK}\n\n{line}"} for line in lines])
+        for line, drawn in zip(lines, got["history"]):
+            with self.subTest(line=line):
+                self.assertEqual(drawn["pres"], [BLK])
+                self.assertIsNone(TAG_RE.search(json.dumps(drawn)), drawn)
+
+
+class BlockTailTests(LiveCase):
+    """ar-Tf9: a name line after the Pending action block is dropped and names the thread; the block stays."""
+
+    def test_a_streamed_answer_drops_a_name_line_after_the_block(self) -> None:
+        for line in LINES:
+            with self.subTest(line=line):
+                self.patch("FAKE_ANSWER", f"{BODY}\n\n{BLK}\n\n{line}")
+                d = self.turn("uat", "plan the fixture")
+                events = self.stream("uat", d["turn_id"])
+                self.assertEqual([e[1]["text"] for e in events if e[0] == "chunk"], [f"{BODY}\n\n{BLK}"])
+                self.assertEqual([e[1]["name"] for e in events if e[0] == "thread"], [NAME])
+                self.assertEqual(self.thread_turns(d["thread"]["id"])[0]["reply"], f"{BODY}\n\n{BLK}")
+
+    def test_history_drops_a_name_line_after_the_block(self) -> None:
+        turns = [{"at": "2026-12-03T07:00:00+00:00", "question": "q", "answer": f"{BODY}\n\n{BLK}\n\n{line}"} for line in LINES]
+        self.patch("FAKE_TURNS", turns)
+        status, body = self.call("/api/assistants/uat/chat/history")
+        self.assertEqual(status, 200, body)
+        self.assertEqual([t["answer"] for t in body["turns"]], [f"{BODY}\n\n{BLK}"] * len(LINES))
+
+    def test_a_stored_name_line_after_the_block_is_not_served(self) -> None:
+        for line in LINES:
+            with self.subTest(line=line):
+                turn = self.thread_turns(self.stored_raw(f"{BLK}\n\n{line}"))[0]
+                self.assert_hidden(texts_of(turn), "thread read")
+                self.assertEqual((turn["reply"], turn["result"]), (f"{BODY}\n\n{BLK}",) * 2)
+
+    def test_an_unfenced_block_loses_only_its_last_name_line(self) -> None:
+        import pending_action
+
+        for line in LINES:
+            with self.subTest(line=line):
+                raw = f"{BODY}\n\n{UNFENCED}\n{line}"
+                self.assertEqual(pending_action.process(raw), (f"{BODY}\n\n{UNFENCED}", None, NAME))
+                self.assertEqual(pending_action.hide_names(raw), f"{BODY}\n\n{UNFENCED}")
 
 
 if __name__ == "__main__":

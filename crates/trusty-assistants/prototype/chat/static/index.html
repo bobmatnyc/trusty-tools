@@ -487,12 +487,29 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const lines = s.split("\n"), kept = lines.filter((l) => !NAME_LINE_RE.test(l));
     return kept.length === lines.length ? s : kept.join("\n").replace(/\s+$/, "");
   }
+  // ar-Tf9: the same rule as pending_action.split_block_name: a name line outside the block's backtick fences
+  // (after the block, or after a header the model wrote) is dropped; fenced lines and the header stay as stored.
+  const FENCE_LINE_RE = /^`{3,}$/;
+  function hideBlockNames(block) {
+    const lines = block.split("\n"), kept = [];
+    let fence = null;
+    for (const l of lines) {
+      if (fence === null) {
+        if (kept.length && NAME_LINE_RE.test(l)) continue;
+        if (FENCE_LINE_RE.test(l)) fence = l;
+      } else if (l === fence) fence = null;
+      kept.push(l);
+    }
+    if (kept.length === lines.length) return block;
+    while (fence === null && kept.length && !kept[kept.length - 1].trim()) kept.pop();
+    return kept.join("\n");
+  }
   // #12453: every reply draw (history, the stream's end, a viz takeaway) comes through here; the block is text in a pre.
   function renderReply(bubble, text) {
     const raw = String(text);
-    const [rawHead, block] = splitPending(raw);
-    const head = hideNames(rawHead); // ar-Tf9: the block stays as stored (#12453)
-    bubble.rawText = head === rawHead ? raw : block ? (head.trim() ? head + "\n\n" + block : block) : head;
+    const [rawHead, rawBlock] = splitPending(raw);
+    const head = hideNames(rawHead), block = hideBlockNames(rawBlock); // ar-Tf9: fenced block text stays as stored (#12453)
+    bubble.rawText = head === rawHead && block === rawBlock ? raw : block ? (head.trim() ? head.replace(/\s+$/, "") + "\n\n" + block : block) : head;
     const parts = replyParts(head), rq = reqOf.get(bubble), n = parts.length;
     // #12453: a stored request's form takes the place of the reply's closing ta-request fence.
     const formAt = rq && n >= 3 && parts[n - 2].lang === "ta-request" && !parts[n - 1].trim() ? n - 2 : -1;
