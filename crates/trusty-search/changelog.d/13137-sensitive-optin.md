@@ -22,3 +22,6 @@ Fixed
   and a plain-text read gives up after 30 seconds. While a timed-out walk is
   still stuck, a new reindex of that index is refused with that reason, and
   at most 32 file reads (stuck ones included) run at once.
+- `AllowlistEntry` gained the public fields `allow_sensitive_path` and
+  `sensitive_classes`. A downstream struct literal of `AllowlistEntry` no
+  longer compiles; add `..Default::default()` to it.
