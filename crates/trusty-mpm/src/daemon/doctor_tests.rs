@@ -15,8 +15,10 @@ use super::*;
 // rather than inside it. Same functions, same assertions — only the module
 // boundary moved, so the import is what changed and nothing else.
 use super::doctor_sidecars::{check_search, expected_search_index_id, index_present, probe_health};
+use super::doctor_worktrees::partial_worktrees_row;
 use crate::core::doctor::{CheckStatus, DoctorCheck};
 use crate::daemon::search_rpc;
+use crate::session_manager::worktree_inventory_scan::{InventoryScan, PartialInventory};
 
 #[test]
 fn index_present_matches_each_shape() {
@@ -1298,21 +1300,27 @@ async fn a_never_finishing_inventory_yields_the_worktrees_timeout_row() {
 }
 
 /// #12218: a scan that stopped at its deadline costs only the `worktrees` row,
-/// which reads timed out rather than as a count, and every other check runs.
+/// and every other check runs. #12500: that row states the partial counts the
+/// scan had, never a bare "timed out" and never a complete count.
 #[tokio::test]
 // #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
 #[serial_test::serial]
 #[serial_test::serial(search_socket)]
-async fn a_deadline_reached_inventory_yields_the_timeout_row_and_the_rest_still_run() {
+async fn a_deadline_reached_inventory_yields_the_partial_row_and_the_rest_still_run() {
     let _env = super::hang_tests::HermeticDoctorEnv::enter();
     let root = tempfile::tempdir().expect("repos root");
     let active = LiveClaims::foreign(Vec::new());
     let limit = std::time::Duration::from_secs(5);
+    let partial = PartialInventory {
+        orphaned: 0,
+        classified: 2,
+        unscanned: Some(5),
+    };
     let checks = battery_with_inventory(
         None,
         root.path(),
         &active,
-        async { InventoryOutcome::DeadlineReached },
+        async move { InventoryOutcome::DeadlineReached(partial) },
         limit,
     )
     .await;
@@ -1320,12 +1328,103 @@ async fn a_deadline_reached_inventory_yields_the_timeout_row_and_the_rest_still_
     let rows: Vec<&DoctorCheck> = checks.iter().filter(|c| c.name == "worktrees").collect();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].status, CheckStatus::Unknown);
-    assert!(rows[0].message.contains("timed out"), "{}", rows[0].message);
+    let msg = &rows[0].message;
+    assert!(msg.contains("at least 0 orphaned, 5 unscanned"), "{msg}");
+    assert!(!msg.contains("timed out"), "{msg}");
     for later in ["worktree_disk", "rust_build_env"] {
         assert!(
             checks.iter().any(|c| c.name == later),
             "`{later}` must still run after a timed-out inventory; got {:?}",
             checks.iter().map(|c| &c.name).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// #12500: a real inventory whose deadline passes reaches the `worktrees` row as
+/// a bounded partial result — what was found and what was not measured — not
+/// as the bare timeout row it was on `origin/main`.
+#[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
+async fn a_deadline_hit_on_a_real_inventory_reports_the_partial_scan() {
+    let _env = super::hang_tests::HermeticDoctorEnv::enter();
+    let fx = crate::session_manager::worktree_git_fixture::GitWorktreeFixture::new();
+    fx.add_worktree("deadline-a");
+    fx.add_worktree("deadline-b");
+    let store = crate::test_support::hermetic_temp_dir();
+    let state = std::sync::Arc::new(
+        crate::daemon::state::DaemonState::with_root_isolated_managed(store.path().to_path_buf())
+            .await,
+    );
+    let mgr = state.session_manager().await;
+    let active = LiveClaims::foreign(Vec::new());
+    // The deadline has already passed when the scan starts.
+    let inventory = gather_worktree_counts(&mgr, &fx.repos_root, &[], std::time::Instant::now());
+    let checks = battery_with_inventory(
+        None,
+        &fx.repos_root,
+        &active,
+        inventory,
+        std::time::Duration::from_secs(30),
+    )
+    .await;
+
+    let rows: Vec<&DoctorCheck> = checks.iter().filter(|c| c.name == "worktrees").collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].status, CheckStatus::Unknown, "{}", rows[0].message);
+    let msg = &rows[0].message;
+    assert!(msg.contains("at least 0 orphaned"), "{msg}");
+    assert!(msg.contains("unscanned count not established"), "{msg}");
+    assert!(!msg.contains("timed out"), "{msg}");
+}
+
+/// #12500: a scan stopped mid-classification is `Warn` once it has found an
+/// orphan, and `Unknown` when it has not — never `Ok`, since a path went
+/// unexamined. The stop fires before the last path, so one path is unscanned.
+#[test]
+fn a_stopped_scan_row_is_warn_with_an_orphan_and_unknown_without() {
+    use crate::session_manager::worktree_git_fixture::GitWorktreeFixture;
+    use crate::session_manager::worktree_reconcile::reconcile_worktrees_until;
+    for (orphan, status) in [(true, CheckStatus::Warn), (false, CheckStatus::Unknown)] {
+        let fx = GitWorktreeFixture::new();
+        // Paths classify in order: the checkout, `a-first`, then `z-last`.
+        let first = fx.add_worktree("a-first");
+        if orphan {
+            GitWorktreeFixture::stamp_reclaimable_sentinel(&first);
+        }
+        fx.add_worktree("z-last");
+        let now = chrono::Utc::now();
+        let asked = std::cell::Cell::new(0usize);
+        let count_only = || {
+            asked.set(asked.get() + 1);
+            false
+        };
+        let _ = reconcile_worktrees_until(&fx.repos_root, &[], &[], now, &[], &count_only);
+        let last_question = asked.get();
+        asked.set(0);
+        let stop_before_last = || {
+            asked.set(asked.get() + 1);
+            asked.get() >= last_question
+        };
+        let InventoryScan::Stopped(partial) =
+            reconcile_worktrees_until(&fx.repos_root, &[], &[], now, &[], &stop_before_last)
+        else {
+            panic!("the stop fires before the last path, so the scan must stop");
+        };
+        let found = usize::from(orphan);
+        assert_eq!(partial.unscanned, Some(1), "{partial:?}");
+        assert_eq!(partial.orphaned, found, "{partial:?}");
+
+        let row = partial_worktrees_row(partial);
+        assert_eq!(row.status, status, "{}", row.message);
+        let floor = format!("at least {found} orphaned, 1 unscanned");
+        assert!(row.message.contains(&floor), "{}", row.message);
+        assert_eq!(
+            row.message.contains(WORKTREE_REMEDIATION_COMMAND),
+            orphan,
+            "{}",
+            row.message
         );
     }
 }

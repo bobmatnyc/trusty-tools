@@ -4,7 +4,7 @@
 //! production cap when #5947 replaced the probe's own orphan heuristic with the
 //! reconciled inventory's classification.
 //! What: [`WORKTREE_REMEDIATION_COMMAND`], [`WorktreeOrphanCounts`],
-//! [`gather_worktree_counts`], and [`check_worktrees`].
+//! [`gather_worktree_counts`], [`check_worktrees`], and [`worktrees_row`].
 //! Test: `worktrees_no_orphans_is_ok`, `worktrees_unowned_worktree_is_not_an_orphan`,
 //! `worktrees_with_orphan_is_warn`, `worktrees_without_a_reconciled_inventory_is_unknown`
 //! (all in `doctor_tests.rs`), plus `doctor_worktree_remediation_command_parses`
@@ -13,6 +13,7 @@
 use std::path::Path;
 
 use crate::core::doctor::{CheckStatus, DoctorCheck};
+use crate::session_manager::worktree_inventory_scan::{InventoryScan, PartialInventory};
 use crate::session_manager::worktree_reconcile::ReconcileReport;
 
 /// The command `tm doctor` tells an operator to run when it finds orphaned
@@ -89,8 +90,11 @@ pub(crate) async fn gather_worktree_counts(
         .reconcile_worktree_inventory_until(repos_root, adopted, Some(deadline))
         .await
     {
-        Ok(Some(report)) => InventoryOutcome::Counts(WorktreeOrphanCounts::from_reconcile(&report)),
-        Ok(None) => InventoryOutcome::DeadlineReached,
+        Ok(InventoryScan::Complete(report)) => {
+            InventoryOutcome::Counts(WorktreeOrphanCounts::from_reconcile(&report))
+        }
+        // #12500: the stopped scan's floor reaches the row, not a bare timeout.
+        Ok(InventoryScan::Stopped(partial)) => InventoryOutcome::DeadlineReached(partial),
         Err(e) => {
             tracing::error!("doctor: worktree inventory unavailable: {e}");
             InventoryOutcome::Unavailable
@@ -101,17 +105,17 @@ pub(crate) async fn gather_worktree_counts(
 /// What the bounded worktree inventory produced for doctor (#12218).
 ///
 /// Why: a scan that hit its deadline and a scan that failed are different rows —
-/// the first is the timeout row, the second the "unavailable" row — and
-/// neither may read as a count.
-/// Test: `a_deadline_reached_inventory_yields_the_timeout_row_and_the_rest_still_run`.
+/// the first is the partial-scan row, the second the "unavailable" row — and
+/// neither may read as a complete count.
+/// Test: `a_deadline_reached_inventory_yields_the_partial_row_and_the_rest_still_run`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InventoryOutcome {
     /// The scan finished; these are its counts.
     Counts(WorktreeOrphanCounts),
     /// The scan failed; no count was established.
     Unavailable,
-    /// The scan stopped at its deadline; no count was established.
-    DeadlineReached,
+    /// The scan stopped at its deadline; these counts are a floor (#12500).
+    DeadlineReached(PartialInventory),
 }
 
 /// Probe for orphaned per-session git worktrees under the managed workspace root.
@@ -192,6 +196,77 @@ pub(super) async fn check_worktrees(
                  preview, then `--force` to remove",
                 counts.orphaned
             ),
+        )
+    }
+}
+
+/// How much earlier than doctor's inventory bound the scan's own deadline falls
+/// (#12500).
+///
+/// Why: the scan only checks its deadline between `git` calls, so a deadline
+/// equal to the outer bound let the bound win the race and print a bare timeout
+/// row in place of the partial counts the scan had.
+pub(crate) const WORKTREE_SCAN_STOP_MARGIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The `worktrees` row for what the bounded inventory produced (#11885, #12500).
+///
+/// Why: a finished scan, a failed scan, a scan stopped at its deadline, and a
+/// scan that never answered within `limit` are four different rows.
+/// What: counts go through [`check_worktrees`]; a stopped scan becomes
+/// [`partial_worktrees_row`]; only a scan that never answered is the timeout row.
+/// Test: `a_deadline_reached_inventory_yields_the_partial_row_and_the_rest_still_run`,
+/// `a_never_finishing_inventory_yields_the_worktrees_timeout_row`,
+/// `a_finished_inventory_puts_its_counts_in_the_worktrees_row`.
+pub(super) async fn worktrees_row(
+    repos_root: &Path,
+    outcome: Result<InventoryOutcome, DoctorCheck>,
+) -> DoctorCheck {
+    match outcome {
+        Ok(InventoryOutcome::Counts(counts)) => {
+            check_worktrees(Some(repos_root), Some(counts)).await
+        }
+        Ok(InventoryOutcome::Unavailable) => check_worktrees(Some(repos_root), None).await,
+        Ok(InventoryOutcome::DeadlineReached(partial)) => partial_worktrees_row(partial),
+        // #11885: past the bound the inventory is a timeout row, never a hang.
+        Err(timeout_row) => timeout_row,
+    }
+}
+
+/// The `worktrees` row for a scan stopped at its deadline (#12500).
+///
+/// Why: acceptance 1 of #12500 allows a bounded partial result that states
+/// what was not measured; a bare "timed out" does not meet it.
+/// What: names the orphan floor and the unscanned count (or says that count
+/// was never established). `Warn` when an orphan was already found, else
+/// `Unknown` — never `Ok`, because the unscanned rows were not examined.
+/// Test: `a_stopped_scan_row_is_warn_with_an_orphan_and_unknown_without`,
+/// `a_deadline_hit_on_a_real_inventory_reports_the_partial_scan`.
+pub(crate) fn partial_worktrees_row(partial: PartialInventory) -> DoctorCheck {
+    let unscanned = match partial.unscanned {
+        Some(n) => format!("{n} unscanned"),
+        None => "unscanned count not established (the deadline passed before the git \
+                 registry was listed)"
+            .to_string(),
+    };
+    let found = format!(
+        "inventory scan stopped at its deadline: at least {} orphaned, {unscanned}; {} \
+         worktree row(s) classified",
+        partial.orphaned, partial.classified
+    );
+    if partial.orphaned > 0 {
+        DoctorCheck::new(
+            "worktrees",
+            CheckStatus::Warn,
+            format!(
+                "{found} — run `{WORKTREE_REMEDIATION_COMMAND}` to preview, then `--force` \
+                 to remove"
+            ),
+        )
+    } else {
+        DoctorCheck::new(
+            "worktrees",
+            CheckStatus::Unknown,
+            format!("{found} — run `tm session reconcile-worktrees` for the full inventory"),
         )
     }
 }

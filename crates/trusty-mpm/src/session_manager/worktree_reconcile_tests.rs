@@ -634,37 +634,54 @@ fn report_unions_registry_and_session_records() {
     assert_eq!(report.counts.total, 3);
 }
 
-/// A scan told to stop answers no report and asks nothing more (#12218).
+/// A scan told to stop reports what it classified and asks nothing more
+/// (#12218, #12500).
 ///
 /// Why: on a 1327-worktree checkout the per-path classification ran past
 /// doctor's budget on a thread no timeout could cancel. The scan must end
-/// itself at the first stop, and must not hand back the rows it already had,
-/// which would read as a complete inventory.
-/// What: three worktrees; a stop that fires on its Nth question. Firing at the
-/// first classification (3rd question) or after one row (4th) both answer
-/// `None` with no further question; a stop that never fires answers every row.
+/// itself at the first stop, and must not hand back a report, which would read
+/// as a complete inventory — but it must say what it had (#12500).
+/// What: three worktrees; a stop that fires on its Nth question. Before the
+/// registry is listed (questions 1-2) the unscanned count is unknown; after it
+/// (3) and before the first path (4) every path is unscanned; after one
+/// classification (5) one row is counted and one fewer path is left. A stop
+/// that never fires answers every row.
 #[test]
-fn a_scan_told_to_stop_returns_no_report_and_classifies_nothing_more() {
+fn a_scan_told_to_stop_reports_what_it_classified_and_asks_nothing_more() {
     let fx = GitWorktreeFixture::new();
     for name in ["stop-a", "stop-b", "stop-c"] {
         fx.add_worktree(name);
     }
-    for fire_on in [1usize, 2, 3, 4] {
+    let full = match reconcile_worktrees_until(&fx.repos_root, &[], &[], Utc::now(), &[], &|| false)
+    {
+        InventoryScan::Complete(report) => report,
+        InventoryScan::Stopped(p) => panic!("a stop that never fires answers a report: {p:?}"),
+    };
+    assert_eq!(full.counts.admitted, 3, "{:?}", full.entries);
+    let paths = full.counts.total;
+    let expected = [
+        (1usize, None, 0usize),
+        (2, None, 0),
+        (3, Some(paths), 0),
+        (4, Some(paths), 0),
+        (5, Some(paths - 1), 1),
+    ];
+    for (fire_on, unscanned, classified) in expected {
         let asked = std::cell::Cell::new(0usize);
         let stop = || {
             asked.set(asked.get() + 1);
             asked.get() >= fire_on
         };
-        let report = reconcile_worktrees_until(&fx.repos_root, &[], &[], Utc::now(), &[], &stop);
-        assert!(
-            report.is_none(),
-            "stop on question {fire_on} must answer None"
-        );
+        match reconcile_worktrees_until(&fx.repos_root, &[], &[], Utc::now(), &[], &stop) {
+            InventoryScan::Stopped(p) => {
+                assert_eq!(p.unscanned, unscanned, "stop on question {fire_on}");
+                assert_eq!(p.classified, classified, "stop on question {fire_on}");
+                assert_eq!(p.orphaned, 0, "no worktree here is reclaimable");
+            }
+            InventoryScan::Complete(_) => panic!("stop on question {fire_on} answered a report"),
+        }
         assert_eq!(asked.get(), fire_on, "the scan kept asking after the stop");
     }
-    let full = reconcile_worktrees_until(&fx.repos_root, &[], &[], Utc::now(), &[], &|| false)
-        .expect("a stop that never fires answers a report");
-    assert_eq!(full.counts.admitted, 3, "{:?}", full.entries);
 }
 
 /// A nested worktree precedes its container, and the container is flagged
