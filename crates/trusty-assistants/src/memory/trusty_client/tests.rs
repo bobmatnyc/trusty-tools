@@ -1,18 +1,20 @@
-//! Tests for `TrustyMemoryClient` and `MemoryBackend` (issue #3225).
+//! Tests for `TrustyMemoryClient` (issue #3225).
 //!
 //! Why: split out of `mod.rs` to keep the production file under the 500-SLOC
 //! cap (mirrors the `redb_usearch/{mod,tests}.rs` split already established in
 //! this crate).
-//! What: unit tests for `ns_id`/health-check/auto_detect plus a mock-daemon
-//! round-trip proving insert/get/delete/search against the real method names.
-//! The mock serves a real Unix socket since #6286 — the REST routes it used to
-//! mount no longer exist.
+//! What: unit tests for `ns_id`/health-check, the daemon-down error path
+//! (#13059: no embedded fallback), plus a mock-daemon round-trip proving
+//! insert/get/delete/search against the real method names. The mock serves a
+//! real Unix socket since #6286 — the REST routes it used to mount no longer
+//! exist.
 //! Test: this *is* the test module.
 
 use super::*;
 use crate::uds_mock::{self, MockMemoryDaemon, RpcError};
 use serde_json::json;
 use std::path::Path;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 /// A socket path nothing can be serving.
@@ -37,21 +39,65 @@ async fn health_check_false_when_daemon_absent() {
     assert!(!client.health_check().await);
 }
 
-/// Why: `auto_detect` is the single entry point callers use; if it
-/// silently chose Trusty when the daemon is down, every subsequent
-/// memory call would fail. Verify the fallback path picks Local.
-/// What: Open a temp `RedbUsearchStore`, call `auto_detect_at` pointing at the
-/// same dead socket, and assert the resulting backend is `Local`.
+/// Every file under `dir`, recursively.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(d) = pending.pop() {
+        for entry in std::fs::read_dir(&d).expect("read test dir") {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
+/// Why (#13059): with the daemon down, the old `MemoryBackend::auto_detect`
+/// fell back to an embedded redb + usearch store, so a write landed where the
+/// assistant's palace never sees it. Memory must now stop with a clear error.
+/// What: a client on a socket path inside a tempdir that nothing serves; a
+/// write and a read each return [`TrustyMemoryError::Unavailable`] naming
+/// trusty-memory (not `Ok(None)`), and no file — redb, usearch or otherwise —
+/// appears under the tempdir, which is where the old fallback's store lived in
+/// these tests.
 /// Test: This test.
 #[tokio::test]
-async fn auto_detect_falls_back_to_local() {
+async fn write_and_read_fail_with_unavailable_when_daemon_down() {
     let dir = TempDir::new().unwrap();
-    let store = Arc::new(RedbUsearchStore::open(dir.path(), 4).unwrap());
-    let backend = MemoryBackend::auto_detect_at(unreachable_socket(), store).await;
-    match backend {
-        MemoryBackend::Local(_) => {}
-        MemoryBackend::Trusty(_) => panic!("expected Local fallback"),
-    }
+    let socket = dir.path().join("trusty-memory.sock");
+    let client = TrustyMemoryClient::new(socket.clone());
+
+    let err = client
+        .insert(Segment::Brief, "k", &[0.0; 4], json!({ "fact": "x" }))
+        .await
+        .expect_err("a write with the daemon down must fail");
+    assert!(
+        matches!(
+            err.downcast_ref::<TrustyMemoryError>(),
+            Some(TrustyMemoryError::Unavailable { socket: s, .. }) if *s == socket
+        ),
+        "got: {err:#}"
+    );
+    assert!(
+        err.to_string().contains("trusty-memory is unavailable"),
+        "the outermost message must name trusty-memory; got: {err}"
+    );
+
+    let err = client
+        .get(Segment::Brief, "k")
+        .await
+        .expect_err("a read with the daemon down must fail, not answer None");
+    assert!(err.is::<TrustyMemoryError>(), "got: {err:#}");
+
+    let created = files_under(dir.path());
+    assert!(
+        created.is_empty(),
+        "no store file may be created: {created:?}"
+    );
 }
 
 /// Why (issue #3336, then #6286): this defaulted to a hard-coded `7775` that
@@ -242,22 +288,16 @@ async fn spawn_mock_server() -> (MockMemoryDaemon, Arc<MockState>) {
     (daemon, state)
 }
 
-/// Why: this is the core regression test for issue #3225 — proves
-/// `auto_detect` selects the HTTP backend (not the local fallback) when
-/// the daemon answers `memory.health` on its socket.
-/// What: Spin the mock daemon, `auto_detect_at` against it, assert
-/// `MemoryBackend::Trusty`.
+/// Why: the core regression test for issue #3225 — proves the health probe
+/// reaches the daemon when it answers `memory.health` on its socket. #13059
+/// turned it from an `auto_detect` backend-selection test into a probe test.
+/// What: Spin the mock daemon and assert `health_check` is true.
 /// Test: This test.
 #[tokio::test]
-async fn auto_detect_selects_trusty_when_daemon_reachable() {
+async fn health_check_true_when_daemon_reachable() {
     let (daemon, _state) = spawn_mock_server().await;
-    let dir = TempDir::new().unwrap();
-    let store = Arc::new(RedbUsearchStore::open(dir.path(), 4).unwrap());
-    let backend = MemoryBackend::auto_detect_at(daemon.socket(), store).await;
-    match backend {
-        MemoryBackend::Trusty(_) => {}
-        MemoryBackend::Local(_) => panic!("expected Trusty backend when daemon is reachable"),
-    }
+    let client = TrustyMemoryClient::new(daemon.socket());
+    assert!(client.health_check().await);
 }
 
 /// Why: proves the full insert -> get -> delete round trip hits the
@@ -403,11 +443,12 @@ async fn client_refuses_a_daemon_with_an_unsupported_protocol() {
 }
 
 /// Why (#9538): an unsupported-protocol daemon looked identical to a down one.
-/// What: `probe_health` surfaces the named refusal, and `auto_detect_at` still
-/// falls back to the local store.
+/// What: `probe_health` surfaces the named refusal, not
+/// [`TrustyMemoryError::Unavailable`] (#13059: the daemon answered), and
+/// `health_check` reads false.
 /// Test: this test.
 #[tokio::test]
-async fn health_check_names_an_unsupported_protocol_and_auto_detect_falls_back() {
+async fn health_check_names_an_unsupported_protocol() {
     let beyond = *trusty_common::memory_rpc::SUPPORTED_MEMORY_PROTOCOLS.end() + 1;
     let daemon = uds_mock::spawn_with_protocol(beyond, |_m: &str, _p: Value| {
         Box::pin(async { Ok(json!({})) })
@@ -420,10 +461,66 @@ async fn health_check_names_an_unsupported_protocol_and_auto_detect_falls_back()
         err.is::<trusty_common::memory_rpc::MemoryProtocolError>(),
         "got: {err:#}"
     );
+    assert!(!err.is::<TrustyMemoryError>(), "got: {err:#}");
     assert!(!client.health_check().await);
+}
 
-    let dir = TempDir::new().unwrap();
-    let store = Arc::new(RedbUsearchStore::open(dir.path(), 4).unwrap());
-    let backend = MemoryBackend::auto_detect_at(daemon.socket(), store).await;
-    assert!(matches!(backend, MemoryBackend::Local(_)));
+/// Why (#13059): a daemon that accepts the call but never answers must not
+/// read as "no memories"; with no fallback store it is trusty-memory being
+/// unavailable.
+/// What: a mock that answers the protocol check, then holds every call past a
+/// 200 ms budget; the client's one call seam returns
+/// [`TrustyMemoryError::Unavailable`] for the socket.
+/// Test: this test.
+#[tokio::test]
+async fn a_call_that_times_out_is_unavailable_not_empty() {
+    let daemon = uds_mock::spawn(|_m: &str, _p: Value| {
+        Box::pin(async {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            Ok(json!([]))
+        })
+    })
+    .await;
+    let client = TrustyMemoryClient::new(daemon.socket());
+
+    let err = client
+        .call(
+            "memory.drawers_list",
+            json!({ "palace_id": "p", "tag": "t", "limit": 1 }),
+            std::time::Duration::from_millis(200),
+        )
+        .await
+        .expect_err("a call past its budget must fail, not answer empty");
+    assert!(
+        matches!(
+            err.downcast_ref::<TrustyMemoryError>(),
+            Some(TrustyMemoryError::Unavailable { socket, .. }) if socket == daemon.socket()
+        ),
+        "got: {err:#}"
+    );
+}
+
+/// Why (#13059): a reply the client cannot read must not become an empty
+/// result either, and it is the daemon speaking, so it is not "unavailable".
+/// What: a mock answering `memory.drawers_list` with an object where a drawer
+/// list belongs; `get` fails with the parse error, not `Ok(None)` and not
+/// [`TrustyMemoryError::Unavailable`].
+/// Test: this test.
+#[tokio::test]
+async fn a_malformed_reply_is_an_error_not_an_empty_read() {
+    let daemon = uds_mock::spawn(|_m: &str, _p: Value| {
+        Box::pin(async { Ok(json!({ "not": "a drawer list" })) })
+    })
+    .await;
+    let client = TrustyMemoryClient::new(daemon.socket());
+
+    let err = client
+        .get(Segment::Brief, "k")
+        .await
+        .expect_err("a malformed reply must fail, not answer None");
+    assert!(
+        format!("{err:#}").contains("parsing drawers response"),
+        "got: {err:#}"
+    );
+    assert!(!err.is::<TrustyMemoryError>(), "got: {err:#}");
 }

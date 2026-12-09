@@ -1,13 +1,13 @@
-//! JSON-RPC client for an external `trusty-memory` daemon, plus a
-//! `MemoryBackend` enum that picks between Trusty and the local
-//! `RedbUsearchStore` at runtime.
+//! JSON-RPC client for the external `trusty-memory` daemon, the only store for
+//! assistant memory.
 //!
-//! Why: trusty-assistants ships an embedded memory store (redb + usearch) so it
-//! works out of the box with no external services. When operators run the
-//! `trusty-memory` daemon locally, however, they get a richer Palace/Room/
-//! Drawer model that is worth using transparently. Auto-detection at startup
-//! avoids forcing a config flag — if the daemon is up, we use it; otherwise we
-//! fall back to the embedded store with no behavior change for the user.
+//! Why (#13059, #12453 M47): assistant memory lives in one trusty-memory palace
+//! per assistant. This module used to carry a `MemoryBackend` enum that fell
+//! back to an embedded redb + usearch store when the daemon was unreachable, so
+//! facts written while the daemon was down landed where the palace never sees
+//! them. That fallback is gone: with the daemon unreachable, every call fails
+//! with [`TrustyMemoryError::Unavailable`], which names trusty-memory. Existing
+//! on-disk files from the old fallback are left in place and never read.
 //!
 //! What: `TrustyMemoryClient` implements `MemoryStore` against trusty-memory's
 //! Unix socket, through the one shared client `trusty_common::memory_rpc`
@@ -40,16 +40,21 @@
 //! doc comment for why a raw vector cannot be bridged onto trusty-memory's
 //! text-embedding recall.
 //!
-//! Test: See `tests` below — `health_check_false_when_daemon_absent`;
-//! `auto_detect` falls back to local when unreachable; a real trusty-memory
-//! socket bound by the test proves `auto_detect` selects the RPC backend when
-//! the daemon *is* reachable, and exercises the insert/get/delete round trip.
+//! Test: See `tests` below — `write_and_read_fail_with_unavailable_when_daemon_down`
+//! proves the no-fallback error path, with
+//! `a_call_that_times_out_is_unavailable_not_empty` and
+//! `a_malformed_reply_is_an_error_not_an_empty_read` for the other error arms;
+//! `health_check_false_when_daemon_absent`
+//! and `health_check_true_when_daemon_reachable` cover the probe; a real
+//! trusty-memory socket bound by the test exercises the insert/get/delete
+//! round trip.
 
 #![allow(dead_code)]
 
 use std::collections::HashSet;
+use std::fmt::Display;
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::RwLock;
 use std::time::Duration;
 
 use crate::memory::checked_rpc::call_with_timeout;
@@ -57,10 +62,9 @@ use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use trusty_common::memory_rpc::MemoryRpcError;
+use trusty_common::memory_rpc::{MemoryProtocolError, MemoryRpcError};
 use uuid::Uuid;
 
-use crate::memory::redb_usearch::RedbUsearchStore;
 use crate::memory::scope::{self, MemoryScope};
 use crate::memory::store::{MemoryResult, MemoryStore, Segment};
 
@@ -74,9 +78,10 @@ use crate::memory::store::{MemoryResult, MemoryStore, Segment};
 /// `trusty_common::daemon_socket_path` call the daemon makes, so there is no
 /// value left that can drift.
 ///
-/// What: `trusty_common::memory_rpc::resolve_memory_socket_or_unreachable` —
-/// fail-open, because a data directory that cannot be resolved must land on the
-/// embedded store rather than abort startup.
+/// What: `trusty_common::memory_rpc::resolve_memory_socket_or_unreachable`.
+/// A data directory that cannot be resolved yields a path nothing serves, so
+/// the first call fails with [`TrustyMemoryError::Unavailable`] rather than
+/// aborting startup (#13059: no embedded store to land on any more).
 /// Test: `default_trusty_socket_is_the_derived_daemon_path`.
 pub fn default_trusty_socket() -> PathBuf {
     trusty_common::memory_rpc::resolve_memory_socket_or_unreachable()
@@ -90,6 +95,59 @@ const HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
 /// because actual operations may be slower than a TCP handshake).
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Why the trusty-memory client could not serve a memory call (#13059).
+///
+/// Why: with the embedded fallback removed, an unreachable daemon must reach
+/// the caller as a visible, named failure, never as an empty result.
+/// What: [`Self::Unavailable`] when no daemon answered on the socket. A daemon
+/// that answered with a refusal (`MemoryRpcError`, an unsupported protocol)
+/// keeps its own error; this variant is never used for it.
+/// Test: `write_and_read_fail_with_unavailable_when_daemon_down`,
+/// `a_call_that_times_out_is_unavailable_not_empty`,
+/// `a_malformed_reply_is_an_error_not_an_empty_read`.
+#[derive(Debug, thiserror::Error)]
+pub enum TrustyMemoryError {
+    /// No trusty-memory daemon answered `method` on `socket`.
+    #[error(
+        "trusty-memory is unavailable: no daemon answered `{method}` at {}; \
+         assistant memory is off until the trusty-memory daemon runs",
+        .socket.display()
+    )]
+    Unavailable {
+        /// The socket that was dialled.
+        socket: PathBuf,
+        /// The method that was called.
+        method: String,
+    },
+}
+
+/// Did the daemon answer the call, even with a refusal? (#13059)
+///
+/// Why: only a call no daemon answered is "unavailable"; a not-found or a
+/// protocol refusal is the daemon speaking and keeps its own error.
+fn daemon_answered(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<MemoryRpcError>().is_some()
+        || matches!(
+            e.downcast_ref::<MemoryProtocolError>(),
+            Some(
+                MemoryProtocolError::Unsupported { .. }
+                    | MemoryProtocolError::MalformedHandshake { .. }
+            )
+        )
+}
+
+/// Add `what` as context unless `e` already says trusty-memory is unavailable.
+///
+/// Why (#13059): keeps [`TrustyMemoryError::Unavailable`] the outermost error,
+/// so a caller printing `{e}` without the chain still sees it.
+fn annotate(e: anyhow::Error, what: impl Display + Send + Sync + 'static) -> anyhow::Error {
+    if e.downcast_ref::<TrustyMemoryError>().is_some() {
+        e
+    } else {
+        e.context(what)
+    }
+}
+
 /// Client wrapping the trusty-memory daemon's JSON-RPC surface.
 ///
 /// Why: threading raw RPC calls through the codebase would couple callers to
@@ -102,7 +160,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// so different segments — and different records within a segment — don't
 /// collide in trusty-memory's UUID-keyed drawer namespace.
 /// Test: see `health_check_false_when_daemon_absent`,
-/// `auto_detect_falls_back_to_local`, and the live-socket round-trip tests.
+/// `write_and_read_fail_with_unavailable_when_daemon_down`, and the
+/// live-socket round-trip tests.
 pub struct TrustyMemoryClient {
     socket: PathBuf,
     /// The assistant this client speaks for, when it speaks for one (#7443).
@@ -145,15 +204,30 @@ impl TrustyMemoryClient {
     }
 
     /// One RPC call on this client's socket.
+    ///
+    /// #13059: a call no daemon answered becomes
+    /// [`TrustyMemoryError::Unavailable`], with the transport cause kept in the
+    /// chain; there is no fallback store to try instead.
     async fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
-        call_with_timeout(&self.socket, method, params, timeout).await
+        call_with_timeout(&self.socket, method, params, timeout)
+            .await
+            .map_err(|e| {
+                if daemon_answered(&e) {
+                    e
+                } else {
+                    e.context(TrustyMemoryError::Unavailable {
+                        socket: self.socket.clone(),
+                        method: method.to_owned(),
+                    })
+                }
+            })
     }
 
     /// Probe `memory.health`. Returns true when the daemon answers.
     ///
-    /// Why: used by `MemoryBackend::auto_detect` to decide whether the daemon is
-    /// reachable. Any error (timeout, refused, unresolvable path) is mapped to
-    /// false so callers don't have to handle transport errors at startup.
+    /// Why: a cheap liveness answer for a caller that wants to report the
+    /// daemon's state before a memory call. Any error (timeout, refused,
+    /// unresolvable path) is mapped to false.
     /// Issue #3225 fixed this probing a route the router never mounted; #6286
     /// moved it onto the method `trusty-console` and `tctl` dial, so all three
     /// now agree by construction.
@@ -168,7 +242,8 @@ impl TrustyMemoryClient {
                 {
                     tracing::warn!(
                         socket = %self.socket.display(),
-                        "trusty-memory daemon refused: {e:#}; falling back to the embedded local backend"
+                        // #13059: no embedded fallback; memory is off.
+                        "trusty-memory daemon refused: {e:#}; assistant memory is unavailable"
                     );
                 }
                 false
@@ -179,7 +254,7 @@ impl TrustyMemoryClient {
     /// The `memory.health` call behind [`Self::health_check`], error intact.
     ///
     /// Why (#9538): lets a caller tell a protocol refusal from a transport failure.
-    /// Test: `health_check_names_an_unsupported_protocol_and_auto_detect_falls_back`.
+    /// Test: `health_check_names_an_unsupported_protocol`.
     async fn probe_health(&self) -> Result<()> {
         self.call("memory.health", json!({}), HEALTH_TIMEOUT)
             .await
@@ -239,7 +314,8 @@ impl TrustyMemoryClient {
             CALL_TIMEOUT,
         )
         .await
-        .with_context(|| format!("trusty palace_create({palace_id})"))?;
+        // #13059: keep an Unavailable error outermost.
+        .map_err(|e| annotate(e, format!("trusty palace_create({palace_id})")))?;
 
         self.ensured_palaces
             .write()
@@ -270,7 +346,7 @@ impl TrustyMemoryClient {
         {
             Ok(v) => v,
             Err(e) if is_not_found(&e) => return Ok(Vec::new()),
-            Err(e) => return Err(e.context("trusty memory.drawers_list")),
+            Err(e) => return Err(annotate(e, "trusty memory.drawers_list")),
         };
         serde_json::from_value(raw).context("parsing drawers response")
     }
@@ -289,7 +365,7 @@ impl TrustyMemoryClient {
             Ok(_) => Ok(()),
             // Already gone is the outcome the caller wanted.
             Err(e) if is_not_found(&e) => Ok(()),
-            Err(e) => Err(e.context("trusty memory.drawer_delete")),
+            Err(e) => Err(annotate(e, "trusty memory.drawer_delete")),
         }
     }
 }
@@ -393,7 +469,7 @@ impl MemoryStore for TrustyMemoryClient {
             CALL_TIMEOUT,
         )
         .await
-        .context("trusty memory.drawer_create")?;
+        .map_err(|e| annotate(e, "trusty memory.drawer_create"))?;
 
         // Create succeeded — now it's safe to best-effort clean up the old
         // drawer. A failure here leaves a harmless stale duplicate (caught
@@ -438,9 +514,9 @@ impl MemoryStore for TrustyMemoryClient {
             "TrustyMemoryClient::search is not supported: trusty-memory exposes only \
              text-query recall (memory_recall / memory_recall_all take a `q` string), which \
              computes its own embedding server-side. No method accepts a pre-computed \
-             vector, so a MemoryStore::search() call cannot be bridged onto it. Use \
-             MemoryBackend::Local, or extend the daemon/trait with a text-aware recall \
-             path, for vector/semantic search against the daemon backend."
+             vector, so a MemoryStore::search() call cannot be bridged onto it. Extend \
+             the daemon/trait with a text-aware recall path for vector/semantic search \
+             against the daemon."
         ))
     }
 
@@ -481,90 +557,9 @@ impl MemoryStore for TrustyMemoryClient {
     }
 }
 
-/// Runtime-selected memory backend.
-///
-/// Why: We want `auto_detect` to pick the best available backend without
-/// every caller branching on configuration. Wrapping both options in an
-/// enum lets us implement `MemoryStore` once and have callers stay
-/// transport-agnostic.
-/// What: `Local` holds an `Arc<RedbUsearchStore>` (shareable across tasks);
-/// `Trusty` holds a socket-dialling client.
-/// Test: `auto_detect_falls_back_to_local` exercises the selection path;
-/// `auto_detect_selects_trusty_when_daemon_reachable` exercises the happy path
-/// against a real trusty-memory socket the test binds.
-pub enum MemoryBackend {
-    Local(Arc<RedbUsearchStore>),
-    Trusty(TrustyMemoryClient),
-}
-
-impl MemoryBackend {
-    /// Auto-detect at the derived daemon socket.
-    pub async fn auto_detect(local_store: Arc<RedbUsearchStore>) -> Self {
-        Self::auto_detect_at(default_trusty_socket(), local_store).await
-    }
-
-    /// Auto-detect at `socket`. Falls back to `local_store` if the daemon is
-    /// unreachable within the health timeout.
-    pub async fn auto_detect_at(
-        socket: impl Into<PathBuf>,
-        local_store: Arc<RedbUsearchStore>,
-    ) -> Self {
-        let socket = socket.into();
-        let client = TrustyMemoryClient::new(socket.clone());
-        if client.health_check().await {
-            tracing::info!(socket = %socket.display(), "trusty-memory daemon reachable; using the daemon backend");
-            MemoryBackend::Trusty(client)
-        } else {
-            tracing::debug!(
-                socket = %socket.display(),
-                "trusty-memory daemon not reachable; using embedded local backend"
-            );
-            MemoryBackend::Local(local_store)
-        }
-    }
-}
-
-#[async_trait]
-impl MemoryStore for MemoryBackend {
-    async fn insert(
-        &self,
-        segment: Segment,
-        id: &str,
-        vector: &[f32],
-        payload: Value,
-    ) -> Result<()> {
-        match self {
-            MemoryBackend::Local(s) => s.insert(segment, id, vector, payload).await,
-            MemoryBackend::Trusty(c) => c.insert(segment, id, vector, payload).await,
-        }
-    }
-
-    async fn search(
-        &self,
-        segment: Segment,
-        query_vec: &[f32],
-        top_k: usize,
-    ) -> Result<Vec<MemoryResult>> {
-        match self {
-            MemoryBackend::Local(s) => s.search(segment, query_vec, top_k).await,
-            MemoryBackend::Trusty(c) => c.search(segment, query_vec, top_k).await,
-        }
-    }
-
-    async fn get(&self, segment: Segment, id: &str) -> Result<Option<Value>> {
-        match self {
-            MemoryBackend::Local(s) => s.get(segment, id).await,
-            MemoryBackend::Trusty(c) => c.get(segment, id).await,
-        }
-    }
-
-    async fn delete(&self, segment: Segment, id: &str) -> Result<()> {
-        match self {
-            MemoryBackend::Local(s) => s.delete(segment, id).await,
-            MemoryBackend::Trusty(c) => c.delete(segment, id).await,
-        }
-    }
-}
+// #13059: `MemoryBackend` (a `Local(Arc<RedbUsearchStore>)` | `Trusty` enum)
+// and its `auto_detect`/`auto_detect_at` fallback were removed here; the
+// daemon is the only memory store.
 
 #[cfg(test)]
 mod tests;

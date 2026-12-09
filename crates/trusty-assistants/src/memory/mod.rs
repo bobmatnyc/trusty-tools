@@ -17,4 +17,5 @@ pub use redb_usearch::RedbUsearchStore;
 #[allow(unused_imports)]
 pub use scope::{MemoryScope, MemoryScopeError};
 pub use store::{MemoryResult, MemoryStore, Segment};
-pub use trusty_client::{MemoryBackend, TrustyMemoryClient};
+// #13059: `MemoryBackend` and its embedded-store fallback are gone.
+pub use trusty_client::TrustyMemoryClient;
