@@ -11958,6 +11958,8 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "libc",
+ "redb 4.3.0",
  "serde",
  "serde_json",
  "tempfile",

@@ -54,7 +54,7 @@ pub struct DaemonConfig {
     pub retain_days: u32,
     /// Events held in memory for live readers.
     pub ring_capacity: usize,
-    /// The queue journal's directory, created 0700 (#13151). Defaults to
+    /// The queue database's directory, created 0700 (#13151). Defaults to
     /// [`default_queue_dir_beside`] the log directory.
     pub queue_dir: PathBuf,
 }
@@ -103,7 +103,7 @@ const QUEUE_SUBDIR: &str = "queue";
 /// Why: the binary exits non-zero on every arm and prints the chain; each arm
 /// names a different thing for an operator to fix.
 /// What: `Serve` for the socket (bind refused, accept loop exhausted), `Log`
-/// for opening the durable log, `Queue` for opening the queue journal,
+/// for opening the durable log, `Queue` for opening the queue database,
 /// `LogWriter` for a log write that failed while
 /// serving, `DrainTimeout` for a writer that did not finish at shutdown.
 /// Test: `tests/daemon_exit.rs`.
@@ -116,7 +116,7 @@ pub enum DaemonError {
     /// The durable log could not be opened.
     #[error("open the trusty-events log: {0}")]
     Log(#[from] LogError),
-    /// The queue journal could not be opened (#13151).
+    /// The queue database could not be opened (#13151).
     #[error("open the trusty-events queue: {0}")]
     Queue(#[from] QueueError),
     /// The log writer failed while serving (#9075).
@@ -143,7 +143,7 @@ pub enum DaemonError {
 ///
 /// [`DaemonError::Serve`] when the socket is refused or the accept loop gives
 /// up; [`DaemonError::Log`] when the log cannot be opened;
-/// [`DaemonError::Queue`] when the queue journal cannot be opened. `Ok` after a clean
+/// [`DaemonError::Queue`] when the queue database cannot be opened. `Ok` after a clean
 /// shutdown.
 ///
 /// Test: `tests/daemon_exit.rs::a_second_instance_exits_non_zero_while_the_first_serves`,

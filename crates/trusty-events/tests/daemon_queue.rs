@@ -79,7 +79,7 @@ async fn a_queued_message_survives_a_restart_until_its_ack() {
     let duplicate = call(
         &third.socket,
         "events.queue.publish",
-        json!({"recipient": RECIPIENT, "message_id": "slot-1", "payload": null}),
+        json!({"recipient": RECIPIENT, "message_id": "slot-1", "payload": {"prompt":"p"}}),
     )
     .await;
     assert_eq!(
@@ -93,7 +93,7 @@ async fn a_queued_message_survives_a_restart_until_its_ack() {
     };
     let queue_dir = tmp.path().join("queue");
     assert_eq!(mode(&queue_dir), 0o700);
-    assert_eq!(mode(&queue_dir.join("queue.ndjson")), 0o600);
+    assert_eq!(mode(&queue_dir.join("queue.redb")), 0o600);
 }
 
 #[tokio::test(flavor = "multi_thread")]

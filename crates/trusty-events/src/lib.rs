@@ -14,7 +14,7 @@
 //! event, keeps a bounded ring for live readers, and appends each event to a
 //! day-rotated NDJSON log under `<data dir>/trusty-events/event_log/` so `seq`
 //! and replay survive a restart. The same socket serves an opt-in durable
-//! per-recipient queue, `events.queue.*`, journaled under
+//! per-recipient queue, `events.queue.*`, persisted under
 //! `<data dir>/trusty-events/queue/` (#13151).
 //!
 //! The Rust API is internal to trusty-*, carries no stability promise, and no

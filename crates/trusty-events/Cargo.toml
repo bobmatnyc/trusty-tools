@@ -27,6 +27,8 @@ name = "trusty-events"
 path = "src/main.rs"
 
 [dependencies]
+redb.workspace = true
+libc.workspace = true
 # `uds`: the hardened socket, the JSON-RPC stream writer and the
 # `events.subscribe` frame types (#9075). `console-metrics`: the
 # `ConsoleMetricsReport` that `events.console_metrics` answers (#10906); it

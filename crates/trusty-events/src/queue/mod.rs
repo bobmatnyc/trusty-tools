@@ -19,7 +19,7 @@
 //! `not_before` are later phases.
 //! Test: `super::queue::tests`, `tests/daemon_queue.rs`.
 
-mod journal;
+mod database;
 mod store;
 mod wire;
 
@@ -69,13 +69,13 @@ impl Queue {
         }
     }
 
-    /// Open the journal store in `dir` (created 0700, file 0600).
+    /// Open the redb store in `dir` (created 0700, file 0600).
     ///
     /// # Errors
     ///
-    /// Any [`QueueError`] from opening or replaying the journal.
+    /// Any [`QueueError`] from opening the database.
     pub(crate) fn open(dir: &Path) -> Result<Self, QueueError> {
-        let store = journal::JournalStore::open(dir)?;
+        let store = database::RedbStore::open(dir)?;
         Ok(Self::new(Arc::new(store), MAX_QUEUE_STREAMS))
     }
 }
@@ -111,6 +111,12 @@ where
     match tokio::task::spawn_blocking(move || call(store.as_ref())).await {
         Ok(Ok(value)) => Ok(value),
         // #13151: a store failure is the caller's error, never a success.
+        Ok(Err(QueueError::Conflict)) => Err(RpcError::invalid_params(
+            "message ID already used for different content",
+        )),
+        Ok(Err(QueueError::Full)) => Err(RpcError::internal(
+            "queue_full: retry after capacity becomes available",
+        )),
         Ok(Err(e)) => {
             tracing::error!(error = %e, method, "queue store failed");
             Err(RpcError::internal(format!(

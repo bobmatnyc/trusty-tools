@@ -52,7 +52,7 @@ struct ServeArgs {
     /// Events held in memory for live readers.
     #[arg(long, default_value_t = DEFAULT_RING_CAPACITY)]
     ring_capacity: usize,
-    /// Queue journal directory (#13151). Default: `queue/` beside the log
+    /// Queue database directory (#13151). Default: `queue/` beside the log
     /// directory.
     #[arg(long)]
     queue_dir: Option<PathBuf>,

@@ -1,12 +1,6 @@
 //! The queue store interface and its error type (#13151).
 //!
-//! Why: the backend is an open question (epic #13150, plan section F3). The
-//! RPC handlers see only [`QueueStore`], so a later backend replaces
-//! [`super::journal::JournalStore`] without touching them, and a test can
-//! inject a store whose writes fail.
-//! What: a synchronous trait. Every write is durable before it returns `Ok`;
-//! the async handlers call it on the blocking pool.
-//! Test: `super::tests::a_store_write_error_is_an_rpc_error_not_a_success`.
+//! The handlers use a synchronous store on the blocking pool.
 
 use std::path::PathBuf;
 
@@ -37,7 +31,7 @@ pub(crate) enum AckOutcome {
 /// A durable per-recipient message store.
 ///
 /// Why/What: see the module docs. Implementations hold their own lock.
-/// Test: `super::tests` over [`super::journal::JournalStore`] and a failing
+/// Test: `super::tests` over [`super::database::RedbStore`] and a failing
 /// fake.
 pub(crate) trait QueueStore: Send + Sync + 'static {
     /// Store `payload` for `recipient` under `message_id`, unless that pair is
@@ -67,8 +61,8 @@ pub(crate) trait QueueStore: Send + Sync + 'static {
 /// Why: the daemon refuses to start on an open error, like the event log, and
 /// a write error must reach the publisher as an RPC error (#13151).
 /// What: one arm per operator action: the directory, an I/O step on a named
-/// path, a corrupt record, or a store that stopped accepting writes.
-/// Test: `super::tests::a_corrupt_record_before_the_last_fails_the_open`,
+/// path, database operations and publisher errors.
+/// Test: `super::tests::corrupt_database_is_refused`,
 /// `super::tests::a_store_write_error_is_an_rpc_error_not_a_success`.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -93,31 +87,13 @@ pub enum QueueError {
         #[source]
         source: std::io::Error,
     },
-    /// A record other than the last does not decode; the store fails closed.
-    #[error("queue journal {path} line {line} does not decode: {source}")]
-    Corrupt {
-        /// The journal.
-        path: PathBuf,
-        /// One-based line number.
-        line: usize,
-        /// The decode error.
-        #[source]
-        source: serde_json::Error,
-    },
-    /// The journal path is not a regular file.
-    #[error("queue journal {path} is not a regular file")]
-    NotAFile {
-        /// The path.
-        path: PathBuf,
-    },
-    /// A record could not be encoded.
-    #[error("encode a queue record: {0}")]
-    Encode(#[source] serde_json::Error),
-    /// An earlier append failed and could not be rolled back; the store takes
-    /// no more writes until the daemon restarts and replays it.
-    #[error("the queue journal {path} refused writes after a failed append")]
-    Broken {
-        /// The journal.
-        path: PathBuf,
-    },
+    /// A database operation failed.
+    #[error("{0:#}")]
+    Database(#[from] anyhow::Error),
+    /// The stable ID was used with different content.
+    #[error("conflicting message ID")]
+    Conflict,
+    /// The recipient cannot accept more queued deliveries.
+    #[error("recipient queue is full")]
+    Full,
 }
