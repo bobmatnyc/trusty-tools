@@ -1430,3 +1430,8 @@ fn reap_falls_back_to_the_forked_pid_when_child_is_unset() {
     assert!(forked_gone, "the forked pid {forked} outlived reap");
     assert_eq!(status.code(), Some(143), "{status:?}");
 }
+
+// #13083: the per-login GraphQL cooldown stamp and call log.
+#[cfg(unix)]
+#[path = "gh_shim_cooldown_tests.rs"]
+mod gh_shim_cooldown_tests;

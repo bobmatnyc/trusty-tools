@@ -193,6 +193,29 @@ mod tests {
         }
     }
 
+    /// #13083: the shim's shared-cooldown refusal is a backoff until the
+    /// stamp's `(epoch N)`, for both classifiers, and is named as a cooldown.
+    #[test]
+    fn classify_reads_the_cooldown_line_as_a_backoff_until_its_epoch() {
+        let err = anyhow::anyhow!(
+            "`gh pr view 7` failed (exit status: 1): tm: GraphQL gh calls are paused by a \
+             shared cooldown for gh account 'bot' until 2026-12-09 22:10:00 UTC (epoch \
+             1797027000), after a short-window or secondary rate-limit refusal; REST calls \
+             still run. tm did not call gh."
+        );
+        let until = Some(RateLimited {
+            reset_epoch: Some(1_797_027_000),
+        });
+        assert_eq!(classify(&err), until);
+        assert_eq!(classify_any(&err), until);
+        assert_eq!(
+            limit_name(&err),
+            "shared GraphQL cooldown after a secondary rate limit"
+        );
+        let hit = until.expect("classified");
+        assert_eq!(backoff_secs(hit, 1_797_026_900, 20, 1), 100);
+    }
+
     #[test]
     fn classify_any_reads_real_gh_rate_limit_stderr() {
         let hit = |s: &str| {
