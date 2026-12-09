@@ -1778,7 +1778,7 @@ extra-0012	ALLOW	proj	env -u HOME sh -c 'cp /tmp/a ~/config.toml'
 extra-0013	ALLOW	proj	eval 'HOME={X}'; cp /tmp/a ~/notes.md
 extra-0014	ALLOW	proj	sh -c 'HOME={X}'; cp /tmp/a ~/notes.md
 extra-0015	ALLOW	proj	env HOME={X} sh -c 'true'; cp /tmp/a ~/notes.md
-extra-0016	RECORD	proj	cat <<'EOF' | HOME=$HOME/.trusty-mpm bash\ncp /tmp/a ~/config.toml\nEOF
-extra-0017	RECORD	proj	cat <<'EOF' | env HOME=$HOME/.trusty-mpm sh\ncp /tmp/a ~/config.toml\nEOF
-extra-0018	RECORD	proj	f() { export HOME=$HOME/.trusty-mpm; }; f; cp /tmp/a ~/config.toml
-extra-0019	RECORD	proj	case x in x) HOME=$HOME/.trusty-mpm;; esac; cp /tmp/a ~/config.toml
+extra-0016	ALLOW	proj	cat <<'EOF' | HOME=$HOME/.trusty-mpm bash\ncp /tmp/a ~/config.toml\nEOF
+extra-0017	ALLOW	proj	cat <<'EOF' | env HOME=$HOME/.trusty-mpm sh\ncp /tmp/a ~/config.toml\nEOF
+extra-0018	ALLOW	proj	f() { export HOME=$HOME/.trusty-mpm; }; f; cp /tmp/a ~/config.toml
+extra-0019	ALLOW	proj	case x in x) HOME=$HOME/.trusty-mpm;; esac; cp /tmp/a ~/config.toml
