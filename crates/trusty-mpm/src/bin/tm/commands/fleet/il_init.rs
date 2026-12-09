@@ -16,8 +16,8 @@
 //! typed `hold` field when that field is empty; the old checkpoint wording in
 //! `local/usage-policy.md` is replaced, that phrase only.
 //! Nothing here gates a context clear.
-//! #13045: with no `python3` on the host, every step here is `Skipped` with
-//! that reason: the ledger needs `datg.py` and both hooks run it.
+//! #13045: when `datg.py` must run and `python3` is not installed, the ledger
+//! and hooks steps are `Skipped` with that reason; both hooks run it too.
 //! Test: `il_init_tests.rs`.
 
 use std::path::{Path, PathBuf};
@@ -121,15 +121,14 @@ pub(crate) fn steps(dir: &Path, session: &str) -> Vec<Step> {
 ///
 /// Why: #13045 — on a host without `python3` the ledger step failed and
 /// `tm fleet init` exited 1, which failed the public install.
-/// What: `python` absent ([`python_missing`]): a `Skipped` ledger line and a
-/// `Skipped` hooks line, and nothing is read or written; the hooks would run
+/// What: `python` runs only when `datg.py` must: no ledger yet (the ledger
+/// step's own spawn), or holds to record into an existing ledger (probed by
+/// [`python_missing`] first). Found absent: a `Skipped` ledger line and a
+/// `Skipped` hooks line, and nothing is written; the hooks would run
 /// `python3` on every turn. Otherwise the steps in the module doc.
-/// Test: `a_missing_python_skips_the_ledger_and_its_hooks_13045`.
+/// Test: `a_missing_python_skips_the_ledger_and_its_hooks_13045`,
+/// `an_existing_ledger_with_no_holds_never_runs_python_13045`.
 pub(crate) fn steps_with(dir: &Path, session: &str, python: &str) -> Vec<Step> {
-    // #13045: no ledger, no hooks, no migration; local/state.md keeps its HOLD.
-    if python_missing(python) {
-        return vec![no_python_ledger(python), no_python_hooks(python)];
-    }
     // #10579: read the HOLD first; hold-like text that cannot be read stops here,
     // before a ledger exists, so no ledger is ever seeded without its HOLD.
     // #10579: only a missing state.md reads as empty; an unreadable one stops here.
@@ -189,6 +188,11 @@ pub(crate) fn steps_with(dir: &Path, session: &str, python: &str) -> Vec<Step> {
              example remove unused refs with `python3 scripts/datg.py --project {IL_DIR} session \
              set --ref KEY=none`), then run tm fleet init again"
         ))];
+    }
+    // #13045: probe only when an existing ledger must take holds; a new ledger's
+    // own spawn reports a missing interpreter, and otherwise python never runs.
+    if !new_ledger && holds.any() && python_missing(python) {
+        return vec![no_python_ledger(python), no_python_hooks(python)];
     }
     let ledger = ledger_step_with(dir, python);
     // #13045: a ledger skipped for a missing interpreter gets no hooks or holds.

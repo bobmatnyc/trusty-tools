@@ -713,3 +713,30 @@ fn a_missing_python_skips_the_hold_step_13045() {
         "{step:?}"
     );
 }
+
+/// Why (#13045, critic MEDIUM): a `python3` stub (macOS without the Command
+/// Line Tools) opens an install prompt when run, so a run that needs no
+/// `datg.py` must not start the interpreter at all.
+/// What: an existing ledger, no holds, and an interpreter that cannot run:
+/// the ledger is kept and the hooks are added, with no step naming it.
+/// Test: This is the test.
+#[test]
+fn an_existing_ledger_with_no_holds_never_runs_python_13045() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let path = state_path(dir);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, r#"{"session":{}}"#).unwrap();
+    let steps = il_init::steps_with(dir, "tm-architect", NO_PYTHON);
+    assert!(
+        matches!(steps.first(), Some(Step::Unchanged(_))),
+        "{steps:?}"
+    );
+    assert!(
+        steps
+            .iter()
+            .all(|s| !matches!(s, Step::Skipped(_) | Step::Failed(_))),
+        "{steps:?}"
+    );
+    assert!(dir.join(".claude/settings.json").is_file(), "{steps:?}");
+}
