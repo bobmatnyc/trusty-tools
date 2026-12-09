@@ -767,3 +767,90 @@ fn the_ask_log_line_names_instance_kind_and_model() {
     let line = ask_log_line(home.id(), AskKind::Ask, "everyday/m");
     assert_eq!(line, "ask: instance=izzie kind=ask model=everyday/m");
 }
+
+/// Ask each `(question, answer)` on `home` under window-thread `key`.
+async fn ask_keyed(
+    home: &AssistantHome,
+    tmp: &tempfile::TempDir,
+    key: Option<&str>,
+    turns: &[(&str, &str)],
+) -> Arc<Scripted> {
+    let mut llm = Arc::new(Scripted::new(vec![]));
+    for (question, answer) in turns {
+        llm = Arc::new(Scripted::new(vec![text(answer)]));
+        engine(home, &llm, tmp)
+            .with_thread_key(key.map(str::to_string))
+            .ask(question)
+            .await
+            .unwrap();
+    }
+    llm
+}
+
+/// Two turns under key `win-a`, then one under `win-b`; replay keeps two.
+async fn two_keyed_threads(home: &AssistantHome, tmp: &tempfile::TempDir) {
+    add_ask_table(home, "[ask]\nmax_replay_turns = 2\n");
+    let a = [
+        ("Remember the archive code FEN-1111.", "Noted."),
+        ("Suggest a name for a cat.", "Miso."),
+    ];
+    ask_keyed(home, tmp, Some("win-a"), &a).await;
+    let b = [("Remember the archive code FEN-2222.", "Noted.")];
+    ask_keyed(home, tmp, Some("win-b"), &b).await;
+}
+
+/// `(system, replayed non-system contents)` of `llm`'s first request.
+fn system_and_replay(llm: &Scripted) -> (String, Vec<String>) {
+    let request = &llm.requests()[0];
+    let mut contents = request
+        .messages
+        .iter()
+        .map(|m| m.content.clone().unwrap_or_default());
+    let system = contents.next().unwrap_or_default();
+    (system, contents.collect())
+}
+
+/// #12453: a keyed ask replays and recalls only its own thread's turns.
+#[tokio::test]
+async fn a_keyed_ask_never_replays_or_recalls_another_keys_turns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    two_keyed_threads(&home, &tmp).await;
+
+    let q = [("What was the archive code?", "ok")];
+    let llm = ask_keyed(&home, &tmp, Some("win-b"), &q).await;
+    let (system, replay) = system_and_replay(&llm);
+    assert_eq!(
+        replay,
+        [
+            "Remember the archive code FEN-2222.",
+            "Noted.",
+            "What was the archive code?"
+        ]
+    );
+    assert!(!system.contains("FEN-1111"), "win-a recalled: {system}");
+    assert!(!system.contains("Miso"), "win-a recalled: {system}");
+}
+
+/// #12453: a keyless ask still replays and recalls turns of every key.
+#[tokio::test]
+async fn a_keyless_ask_still_sees_turns_of_every_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    two_keyed_threads(&home, &tmp).await;
+
+    let q = [("What was the archive code?", "ok")];
+    let llm = ask_keyed(&home, &tmp, None, &q).await;
+    let (system, replay) = system_and_replay(&llm);
+    assert_eq!(
+        replay,
+        [
+            "Suggest a name for a cat.",
+            "Miso.",
+            "Remember the archive code FEN-2222.",
+            "Noted.",
+            "What was the archive code?"
+        ]
+    );
+    assert!(system.contains("FEN-1111"), "win-a not recalled: {system}");
+}
