@@ -330,8 +330,8 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "trusty-tools",
-            // #12441: the memory-limit default states the compiled-in 8192 MB.
-            "fdaf584c7c3e036200cf777944af2cb0850ef30954ea05e23ee865435e803ad6",
+            // #12441: the install order names `tm fleet init --no-launch`.
+            "5b5412b2531c682cfc56a1f26e64581e680f19aad3657cf0d44ec8ff9e4277e2",
         ),
     ];
     // #9997: a skill on its first release has no earlier text; its first
