@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::worktree_claude_registry::ClaudeRegistry;
-use super::worktree_owner_gate::{OwnerGate, SessionEnd, owner_refusal};
+use super::worktree_owner_gate::{LockProbe, OwnerGate, SessionEnd, lock_liveness, owner_refusal};
 use super::worktree_ownership::{
     AgentDelegationState, AgentWorktreeOwner, SentinelOwner, is_harness_agent_worktree,
     read_sentinel_owner,
@@ -67,12 +67,31 @@ pub(crate) fn agent_ownership_blocks(
     agent_state: AgentStateProbe<'_>,
     owners: &SessionOwners,
 ) -> Option<String> {
+    agent_ownership_blocks_with_lock(path, agent_state, owners, &lock_liveness)
+}
+
+/// [`agent_ownership_blocks`] with the harness-store lock probe supplied
+/// (#13115).
+///
+/// Why: the read-only disk survey answers condition (a) from a per-pass memo of
+/// the repository's worktree list; the destructive paths keep the live probe.
+/// Test: `a_survey_lists_each_repos_worktrees_once`.
+pub(crate) fn agent_ownership_blocks_with_lock(
+    path: &Path,
+    agent_state: AgentStateProbe<'_>,
+    owners: &SessionOwners,
+    lock: LockProbe<'_>,
+) -> Option<String> {
     // #7771: an agent-store tree, with or without an owner file, is judged by
     // the session-safe rule — a live lock holder, a live delegation, a live
     // foreign owning session, or a process standing in it keeps it.
     if is_harness_agent_worktree(path) {
         let session_end = |id: &str| owners.session_end(id);
-        return owner_refusal(path, &OwnerGate::host(agent_state, &session_end));
+        // #13115: (a) is the caller's probe; `agent_ownership_blocks` passes the live one.
+        return owner_refusal(
+            path,
+            &OwnerGate::host_with_lock(agent_state, &session_end, lock),
+        );
     }
     match read_sentinel_owner(path) {
         SentinelOwner::Agent(owner, _) => match agent_state(&owner) {

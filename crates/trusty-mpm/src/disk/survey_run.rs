@@ -32,11 +32,14 @@ use super::survey::{
     group_by_session,
 };
 use crate::session_manager::worktree_keep_list::KeepList;
+use crate::session_manager::worktree_owner_gate::lock_liveness_in;
 use crate::session_manager::worktree_ownership::{SentinelOwner, read_sentinel_owner};
 use crate::session_manager::worktree_reclaim::{
-    AgentStateProbe, BranchPrState, LiveClaims, ReclaimGate, ReclaimVerdict, classify,
+    AgentStateProbe, BranchPrState, LiveClaims, ReclaimGate, ReclaimVerdict, classify_with_lock,
 };
-use crate::session_manager::worktree_registry::{ScannedWorktree, scan_registered_worktrees};
+use crate::session_manager::worktree_registry::{
+    RegisteredWorktree, ScannedWorktree, list_registered_worktrees, scan_registered_worktrees,
+};
 use crate::session_manager::worktree_safety::DirtyWorktree;
 
 /// The probes one survey run reads its facts through.
@@ -203,6 +206,41 @@ pub(crate) fn run(
     // whatever real worktrees it names. `&[]` is the pre-#7357 behaviour.
     adopted: &[PathBuf],
 ) -> DiskSurvey {
+    run_with_lister(
+        repos_root,
+        keep_list,
+        probes,
+        deadline,
+        project,
+        group_by,
+        adopted,
+        &list_registered_worktrees,
+    )
+}
+
+/// What the survey asks git for: the worktrees registered for the repository
+/// that owns the anchor path (#13115).
+pub(crate) type WorktreeLister<'a> = &'a dyn Fn(&Path) -> Option<Vec<RegisteredWorktree>>;
+
+/// [`run`], with the `git worktree list` probe injected (#13115).
+///
+/// Why: the survey's lock check (#7771 condition a) lists a repository's
+/// worktrees, and `run` is the narrowest seam that sees every classified tree
+/// of one pass, so a test can count the lister's calls.
+/// What: as [`run`]; `lister` answers every worktree-list question the pass's
+/// classification asks.
+/// Test: `a_survey_lists_each_repos_worktrees_once`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_with_lister(
+    repos_root: &Path,
+    keep_list: &KeepList,
+    probes: &DiskProbes<'_>,
+    deadline: Option<Instant>,
+    project: Option<&str>,
+    group_by: GroupBy,
+    adopted: &[PathBuf],
+    lister: WorktreeLister<'_>,
+) -> DiskSurvey {
     // #6929: nothing is STARTED once the budget is spent, and whatever is
     // started gets only the time actually left — no probe and no walk may
     // outlive the survey that asked for it.
@@ -250,7 +288,15 @@ pub(crate) fn run(
             // A crossing DURING this inspection is recorded by `measure`
             // itself, which is the only thing `inspect` can hit the deadline
             // on — so there is nothing to set here.
-            Budget::Left(left) => inspect(&scanned, keep_list, probes, &probe_dirt, &measure, left),
+            Budget::Left(left) => inspect(
+                &scanned,
+                keep_list,
+                probes,
+                &probe_dirt,
+                &measure,
+                lister,
+                left,
+            ),
         };
         grouped
             .entry(scanned.project.clone())
@@ -341,13 +387,16 @@ fn inspect(
     probes: &DiskProbes<'_>,
     probe_dirt: &dyn Fn(&Path) -> Option<DirtyWorktree>,
     measure: &dyn Fn(&Path) -> Measured,
+    lister: WorktreeLister<'_>,
     left: Option<Duration>,
 ) -> DiskWorktree {
     // #6929: the lookup is the expensive probe and the only one that reaches
     // the network, so it is the one the remaining budget has to bound.
     let pr = (probes.pr_state)(scanned, left);
     let claim = probes.claims.claim_state(&scanned.path);
-    let verdict = classify(
+    // #13115: gates 1 and 4 ask who holds the tree's git lock through `lister`.
+    let lock = |path: &Path| lock_liveness_in(path, lister(path).as_deref());
+    let verdict = classify_with_lock(
         &scanned.path,
         scanned.admission,
         &claim,
@@ -357,6 +406,8 @@ fn inspect(
         // #7652: gate 4b's owner map travels with the claim set.
         &probes.claims.owners,
         keep_list,
+        None,
+        &lock,
     );
     let facts = WorktreeFacts {
         path: &scanned.path,
