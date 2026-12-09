@@ -100,8 +100,15 @@ pub(crate) fn run(
     // #7182: widen from the live `gh` label set, which is right even when the
     // Cargo.toml read above was not (see the module doc).
     let components = widen_with_live_crate_labels(components, runner);
-    let view = |number: u64| view_issue(number, None, gh_env);
-    let list = |window: &AuditWindow| list_open_issues(window, None, gh_env);
+    // ar-Tfw: advisory scan of each read issue's text; the facts are unchanged.
+    let scan_runner = RealCommandRunner::with_gh_env(gh_env);
+    let repo =
+        || repo_slug(&BoardClient::new(&scan_runner), None).unwrap_or_else(|_| "unknown".into());
+    let scan = |facts: &IssueFacts| scan_facts(facts, &repo);
+    let view = |number: u64| view_issue(number, None, gh_env).inspect(scan);
+    let list = |window: &AuditWindow| {
+        list_open_issues(window, None, gh_env).inspect(|all| all.iter().for_each(scan))
+    };
     // #8448: a tracker gets the set-level rows — block currency and phase
     // linkage — computed against its live children. An issue with no phases
     // block gets none; a read that fails fails the audit rather than printing
@@ -135,6 +142,18 @@ pub(crate) fn run(
     let audits = collect_audits(issue, recent, since, ticketing, &components, &reads)?;
     print!("{}", render_report(&audits));
     exit_result(&audits)
+}
+
+/// Scan one audited issue's title, body and comments (ar-Tfw).
+fn scan_facts(facts: &IssueFacts, repo: &dyn Fn() -> String) {
+    let mut fields = vec![
+        ("title".to_string(), facts.title.as_str()),
+        ("body".to_string(), facts.body.as_str()),
+    ];
+    for (i, c) in facts.comments.iter().enumerate() {
+        fields.push((format!("comment:{i}"), c.body.as_str()));
+    }
+    crate::commands::issue::injection::guard("tm-issue-audit", facts.number, repo, &fields);
 }
 
 /// The three reads [`collect_audits`] can make, behind closures.

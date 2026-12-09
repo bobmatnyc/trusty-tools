@@ -30,6 +30,9 @@ const CONTEXT_CHARS: usize = 24;
 /// Most characters of the match itself kept in an excerpt.
 const SPAN_CHARS: usize = 48;
 
+/// Rule, rule version, repo, issue, field, start: one finding per day.
+type DedupeKey = (String, u32, String, u64, String, usize);
+
 /// One logged finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogRow {
@@ -66,7 +69,7 @@ pub struct LogRow {
 }
 
 impl LogRow {
-    fn key(&self) -> (String, u32, String, u64, String, usize) {
+    fn key(&self) -> DedupeKey {
         (
             self.rule.clone(),
             self.rule_version,
@@ -167,7 +170,7 @@ fn ensure_private_day_file(dir: &Path, path: &Path) -> std::io::Result<()> {
 }
 
 /// The dedupe keys already in the day file; lines that are not rows are skipped.
-fn logged_keys(path: &Path) -> std::io::Result<HashSet<(String, u32, String, u64, String, usize)>> {
+fn logged_keys(path: &Path) -> std::io::Result<HashSet<DedupeKey>> {
     let text = std::fs::read_to_string(path)?;
     Ok(text
         .lines()

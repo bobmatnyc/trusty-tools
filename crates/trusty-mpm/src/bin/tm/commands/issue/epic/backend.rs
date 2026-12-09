@@ -31,6 +31,7 @@
 use serde::Deserialize;
 
 use crate::commands::issue::board::client::BoardClient;
+use crate::commands::issue::injection::{comment_fields, guard};
 use crate::commands::ticket::runner::CommandRunner;
 
 /// The `git` ref a plan document must be reachable from before an epic is filed.
@@ -393,6 +394,11 @@ impl<R: CommandRunner> GhEpicBackend<R> {
         Ok(nodes)
     }
 
+    /// The repo slug for an issue-scan log line; `unknown` when `gh` cannot say.
+    fn repo_or_unknown(&self) -> String {
+        self.repo_slug().unwrap_or_else(|_| "unknown".to_string())
+    }
+
     /// Run a `git` read whose empty stdout is a meaningful "not found".
     ///
     /// Why: three of this backend's reads (`ls-files`, the two `log` lookups)
@@ -480,6 +486,13 @@ impl<R: CommandRunner> EpicBackend for GhEpicBackend<R> {
         let parsed: BodyOnly = serde_json::from_str(&text).map_err(|e| {
             anyhow::anyhow!("failed to parse `gh issue view` body for #{issue}: {e}")
         })?;
+        // ar-Tfw: advisory scan; the body is returned unchanged.
+        guard(
+            "tm-issue-epic",
+            issue,
+            &|| self.repo_or_unknown(),
+            &[("body".into(), parsed.body.as_str())],
+        );
         Ok(parsed.body)
     }
 
@@ -529,6 +542,17 @@ impl<R: CommandRunner> EpicBackend for GhEpicBackend<R> {
             let detail: BodyAndLabels = serde_json::from_str(&text).map_err(|e| {
                 anyhow::anyhow!("failed to parse `gh issue view` for child #{n}: {e}")
             })?;
+            // ar-Tfw: advisory scan; title and body are kept unchanged.
+            let fields = [
+                ("title".to_string(), node.title.as_str()),
+                ("body".to_string(), detail.body.as_str()),
+            ];
+            guard(
+                "tm-issue-epic",
+                node.number,
+                &|| self.repo_or_unknown(),
+                &fields,
+            );
             children.push(ChildIssue {
                 number: node.number,
                 title: node.title,
@@ -637,7 +661,15 @@ impl<R: CommandRunner> EpicBackend for GhEpicBackend<R> {
         let text = out.ok_or_stderr("gh issue view --json comments")?;
         let parsed: CommentList = serde_json::from_str(&text)
             .map_err(|e| anyhow::anyhow!("failed to parse the comment list for #{issue}: {e}"))?;
-        Ok(parsed.comments.into_iter().map(|c| c.body).collect())
+        let bodies: Vec<String> = parsed.comments.into_iter().map(|c| c.body).collect();
+        // ar-Tfw: advisory scan; the comment bodies are returned unchanged.
+        guard(
+            "tm-issue-epic",
+            issue,
+            &|| self.repo_or_unknown(),
+            &comment_fields(&bodies),
+        );
+        Ok(bodies)
     }
 
     fn comment(&self, issue: u64, body: &str) -> anyhow::Result<()> {

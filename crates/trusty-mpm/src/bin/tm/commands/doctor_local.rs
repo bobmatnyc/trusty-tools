@@ -122,6 +122,12 @@ pub(crate) async fn doctor(
             print_check(&check);
         }
     }
+    // ar-Tfw: issue prompt-injection positives in the last 7 days; reads the local log.
+    if let Some(root) = super::issue::injection::scan_root() {
+        let check = trusty_mpm::core::issue_scan::report::doctor_row(&root, chrono::Utc::now());
+        overall = overall.worst(check.status);
+        print_check(&check);
+    }
     // #8371: opt-in; without `--network` this spawns nothing.
     let gcloud = super::doctor_gcloud::gcloud_auth_row(flags.network).await;
     overall = overall.worst(gcloud.status);

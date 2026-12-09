@@ -229,14 +229,23 @@ pub(crate) fn add(
                     what: "gh issue view --json comments".into(),
                     detail: e.to_string(),
                 })?;
-            Ok(parsed["comments"]
+            let bodies: Vec<String> = parsed["comments"]
                 .as_array()
                 .map(|cs| {
                     cs.iter()
                         .filter_map(|c| c["body"].as_str().map(str::to_string))
                         .collect()
                 })
-                .unwrap_or_default())
+                .unwrap_or_default();
+            // ar-Tfw: advisory scan; the comment bodies are returned unchanged.
+            let fields = crate::commands::issue::injection::comment_fields(&bodies);
+            crate::commands::issue::injection::guard(
+                "tm-issue-board",
+                issue,
+                &|| repo.to_string(),
+                &fields,
+            );
+            Ok(bodies)
         },
         |body| {
             client.run(

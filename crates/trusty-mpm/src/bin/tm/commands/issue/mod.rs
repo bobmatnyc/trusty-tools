@@ -25,6 +25,8 @@ pub(crate) mod audit;
 pub(crate) mod board;
 pub(crate) mod config;
 pub(crate) mod epic;
+// ar-Tfw: the prompt-injection scan at every issue-text read, and its report.
+pub(crate) mod injection;
 // `tm issue next`: the factory intake by status signal.
 pub(crate) mod next;
 pub(crate) mod ops;
@@ -69,6 +71,10 @@ pub(crate) fn issue(cmd: IssueCmd, system: TicketSystemKind) -> anyhow::Result<(
     // before any identity or config is resolved.
     if let IssueCmd::Board(board_cmd) = cmd {
         return board::run_cli(board_cmd, system);
+    }
+    // ar-Tfw: the report reads the local log only; no `gh` identity needed.
+    if let IssueCmd::InjectionReport { since } = &cmd {
+        return injection::report(since);
     }
     // #1265: bind the active project's GitHub identity to every `gh` call this
     // verb makes (empty binding → ambient gh identity, no regression).
@@ -253,6 +259,8 @@ fn dispatch<S: TicketSystem>(
                 },
             )?;
         }
+        // ar-Tfw: routed before backend construction in `issue`.
+        IssueCmd::InjectionReport { since } => injection::report(&since)?,
         IssueCmd::Repair { issue, config } => {
             let (model, source) = load_model_with_source(config.as_deref(), lifecycle)?;
             let kept = ops::repair(backend, &model, issue).map_err(|e| with_source(e, &source))?;
