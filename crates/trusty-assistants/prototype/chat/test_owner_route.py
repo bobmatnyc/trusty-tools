@@ -16,7 +16,9 @@ import http.client
 import json
 import os
 import secrets
+import stat
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -217,6 +219,58 @@ class TailnetHostTests(unittest.TestCase):
         backend = console_backend.ConsoleBackend(7788, tailnet_host=TAIL_IP, owner_token_file=Path("/nonexistent"))
         with self.assertRaisesRegex(console_backend.BackendError, "owner token unavailable"):
             backend.ask("q")
+
+
+class FindTailscaleTests(unittest.TestCase):
+    """``detect_tailnet_ip`` under a bare launchd PATH (#12453)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        empty = self.tmp / "emptybin"
+        empty.mkdir()
+        patcher = mock.patch.dict(os.environ, {"PATH": str(empty)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def fake_cli(self, name: str, ip: str) -> str:
+        path = self.tmp / name
+        path.write_text(f'#!/bin/sh\n[ "$1 $2" = "ip -4" ] && echo {ip}\n')
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        return str(path)
+
+    def test_a_cli_at_a_candidate_path_is_used_when_path_has_none(self) -> None:
+        cand = self.fake_cli("cand", TAIL_IP)
+        with mock.patch.object(owner_route, "TAILSCALE_CANDIDATES", (str(self.tmp / "absent"), cand)):
+            self.assertEqual(owner_route.detect_tailnet_ip(), TAIL_IP)
+
+    def test_no_cli_anywhere_fails_closed_without_logging_a_value(self) -> None:
+        with mock.patch.object(owner_route, "TAILSCALE_CANDIDATES", (str(self.tmp / "absent"),)):
+            with mock.patch("sys.stderr") as err:
+                self.assertIsNone(owner_route.detect_tailnet_ip())
+        logged = "".join(c.args[0] for c in err.write.call_args_list)
+        self.assertIn("no tailnet ip (FileNotFoundError)", logged)
+
+    def test_candidates_are_tried_in_order_and_non_executables_skipped(self) -> None:
+        other_ip = TAIL_IP[:-1] + ("2" if TAIL_IP[-1] != "2" else "3")
+        first = self.fake_cli("first", TAIL_IP)
+        second = self.fake_cli("second", other_ip)
+        plain = self.tmp / "plain"
+        plain.write_text("not executable")
+        with mock.patch.object(owner_route, "TAILSCALE_CANDIDATES", (str(plain), first, second)):
+            self.assertEqual(owner_route.find_tailscale(), first)
+            self.assertEqual(owner_route.detect_tailnet_ip(), TAIL_IP)
+        with mock.patch.object(owner_route, "TAILSCALE_CANDIDATES", (second, first)):
+            self.assertEqual(owner_route.detect_tailnet_ip(), other_ip)
+
+    def test_the_stated_candidate_order(self) -> None:
+        self.assertEqual([Path(p).parts[1] for p in owner_route.TAILSCALE_CANDIDATES], ["usr", "opt", "Applications"])
+
+    def test_an_address_outside_the_cgnat_range_is_still_refused(self) -> None:
+        cand = self.fake_cli("cand", "127.0.0.1")
+        with mock.patch.object(owner_route, "TAILSCALE_CANDIDATES", (cand,)):
+            self.assertIsNone(owner_route.detect_tailnet_ip())
 
 
 if __name__ == "__main__":
