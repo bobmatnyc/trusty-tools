@@ -246,6 +246,11 @@ impl Rig {
 
     /// A rig whose grant names `window` and adds `extra` tools.
     pub fn with(extra: &[&str], window: u64) -> Rig {
+        Rig::with_cap(extra, window, None)
+    }
+
+    /// As [`Rig::with`], the grant carrying `max_actions` when given (#12941).
+    pub fn with_cap(extra: &[&str], window: u64, max_actions: Option<u64>) -> Rig {
         let dir = short_tmp();
         let state = dir.path().join("s");
         let readback = dir.path().join("fixture.json");
@@ -274,7 +279,11 @@ impl Rig {
         let broker = Arc::new(broker);
         let mut server = BrokerServer::bind(&state).expect("bind");
         server.spawn(Arc::clone(&broker));
-        let minted = consent(&server.operator, &dialog, &grant_req(extra, window));
+        let mut request = grant_req(extra, window);
+        if let Some(n) = max_actions {
+            request["max_actions"] = json!(n);
+        }
+        let minted = consent(&server.operator, &dialog, &request);
         let id = minted["result"]["grant"]["id"].as_str().expect("grant id");
         let grant = broker.lock().grant(id).cloned().expect("grant");
         let mut conn = Conn::open(&server.agent);

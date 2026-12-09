@@ -158,7 +158,15 @@ fn type_name(v: &Value) -> &'static str {
 }
 
 /// `_tail(raw, n)`: masked whole, trailing blank rows dropped, last `n`.
-fn tail(raw: &str, n: usize) -> (Vec<String>, bool) {
+///
+/// Why: the daemon's debounced Decision push (#11065 phase 5) carries the
+/// same masked tail the provider serves, so it calls this one masker.
+/// What: masks `raw` whole with [`mask_pane_text`] (lines cut at
+/// [`LINE_MAX`]), drops trailing blank rows, keeps the last `n`; the bool
+/// is true when older lines were dropped.
+/// Test: `pane_tail_matches_python_goldens`; the push side is covered in
+/// trusty-mpm's control actor tests.
+pub fn masked_tail(raw: &str, n: usize) -> (Vec<String>, bool) {
     let max_lines = raw.matches('\n').count() + 1;
     let masked = mask_pane_text(raw, max_lines, LINE_MAX, true);
     let mut lines: Vec<&str> = if masked.is_empty() {
@@ -262,7 +270,7 @@ impl<P: PanePoller> PaneTailProvider<P> {
             Err(PollFail::Tmux(e)) => return fail("capture_failed", e),
             Err(PollFail::Raised(e)) => return Err(e),
         };
-        let (lines, truncated) = tail(&raw, n);
+        let (lines, truncated) = masked_tail(&raw, n);
         Ok(TailResult::Tail(PaneTail {
             session: name.to_owned(),
             lines,

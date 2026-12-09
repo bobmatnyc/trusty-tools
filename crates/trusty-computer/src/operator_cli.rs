@@ -1,4 +1,4 @@
-//! The operator CLI verbs: `grant`, `grants`, `revoke`, `status`, `lease`, `lockout`, `unlock`.
+//! The operator CLI verbs: `grant`, `grants`, `revoke`, `abort`, `status`, `lease`, `lockout`, `unlock`.
 //!
 //! Why: the operator mints from a terminal; an agent running the same CLI in
 //! Bash has no `/dev/tty`, so it cannot type the dialog code (plan section 6;
@@ -293,6 +293,13 @@ fn grant_request(args: &[String]) -> Result<Value, String> {
                 let tools: Vec<String> = val(a)?.split(',').map(str::to_owned).collect();
                 req["tools"] = json!(tools);
             }
+            "--max-actions" => {
+                // #12941: 0 is parsed here and refused by the broker as `bad_max_actions`.
+                let n: u64 = val(a)?
+                    .parse()
+                    .map_err(|_| format!("{a} must be a whole number"))?;
+                req["max_actions"] = json!(n);
+            }
             "--allow-sensitive" => req["allow_sensitive"] = json!(true),
             b if !b.starts_with('-') && req.get("bundle_id").is_none() => {
                 req["bundle_id"] = json!(b)
@@ -346,7 +353,9 @@ pub fn run(args: &[String]) -> u8 {
             }
         },
         ("revoke", [id]) => json!({"op": "revoke", "grant_id": id}),
-        ("grants" | "status" | "lease" | "lockout", []) => json!({"op": verb}),
+        // #12940: `abort` with no id ends every live grant.
+        ("abort", [id]) => json!({"op": "abort", "grant_id": id}),
+        ("grants" | "status" | "lease" | "lockout" | "abort", []) => json!({"op": verb}),
         ("unlock", []) => json!({"op": "unlock_request"}),
         _ => return 2,
     };

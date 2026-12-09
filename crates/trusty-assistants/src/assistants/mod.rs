@@ -117,8 +117,9 @@ pub use instructions::{AssistantRole, MAX_INSTRUCTIONS_BYTES, seed_role_instruct
 pub use listing::list_instances;
 pub use mcp::{McpOverrides, OverridesRead, read_overrides, write_overrides};
 pub use memory::{
-    MemoryConfig, PalacePlan, PalaceSource, own_palace, read_memory_config, resolve_palace_plan,
-    resolve_palace_plan_in, write_memory_config,
+    MemoryConfig, OwnPalaceError, PalacePlan, PalaceSource, derived_palace, own_palace,
+    own_palace_for, read_memory_config, resolve_palace_plan, resolve_palace_plan_in,
+    write_memory_config,
 };
 pub use project::{
     PROJECT_DIR_KEY, ProjectClaim, canonical_project_dir, instance_for_project, project_claims,

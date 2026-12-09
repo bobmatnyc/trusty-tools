@@ -25,6 +25,11 @@
 //! A destination with a literal directory before the expansion keeps the
 //! #12419 judgment. #13016: a bare `$NAME` resolves only when its whole name
 //! does and every assigned shorter name does; `$C_` is not lifted by `C`.
+//! #13020: a second reading records a source only for an assignment in
+//! command position, outside quotes and comments (`assigned_words.rs`), and
+//! refuses a name the command expands before its first assignment as
+//! inherited. Ruling (b): a destination passes only when the base reading
+//! resolves it too, so this reading only adds refusals.
 //! Test: `pm_guard_assigned_dest_tests.rs`
 //! (`an_unreadable_command_substitution_destination_is_refused_12322`,
 //! `an_unreadable_parameter_expansion_destination_is_refused_12322`,
@@ -39,10 +44,13 @@
 //! `a_wrapped_or_composite_mktemp_destination_records_its_verdict_12322`,
 //! `a_recorded_prefix_does_not_lift_a_longer_name_13016`).
 
-use super::{AnchorWrite, Assigned, MAX_DEPTH, is_shell_name, literal_value};
-use crate::commands::pm_guard_bash::continuation::joins_at;
+use super::{AnchorWrite, Assigned, MAX_DEPTH, is_shell_name, literal_value, words};
 use crate::commands::pm_guard_bash::shell_lex::{QuoteScan, has_live_ansi_c_quoting};
 use crate::commands::pm_guard_trust_anchor_paths::dequote;
+
+// #13020 fix round: refusal-only readings beside the lexed sources.
+#[path = "assigned_backstop.rs"]
+mod backstop;
 
 /// The sources one variable is assigned from anywhere in a command.
 #[derive(Debug, Default, Clone, Copy)]
@@ -55,6 +63,8 @@ pub(super) struct Kinds {
     opaque: bool,
     /// Input: `read`, `mapfile`, `printf -v`, `getopts`, `select`.
     input: bool,
+    /// #13020: expanded before the command first assigns it.
+    late: bool,
 }
 
 /// Why a destination cannot be resolved; the text completes "`<token>` …".
@@ -70,6 +80,8 @@ enum Unresolved {
     Shadowed,
     /// #13016: unassigned, though a shorter name it starts with is assigned.
     Unbraced,
+    /// #13020: expanded before the command assigns it.
+    Late,
 }
 
 impl Unresolved {
@@ -91,6 +103,9 @@ impl Unresolved {
                 "is not assigned in this command; to end a shorter name before more letters, \
                  brace it (`\"${S}_bak\"`, not `\"$S\"_bak`)"
             }
+            Self::Late => {
+                "is used before this command assigns it, so it holds an inherited value there"
+            }
         }
     }
 }
@@ -109,13 +124,9 @@ impl Assigned {
         self.kind(name).literal = true;
     }
 
-    /// Record an unreadable value for `name`; a substitution value is left
-    /// to [`Self::add_substitutions`], which tells `mktemp` from the rest.
-    pub(super) fn mark_unreadable(&mut self, name: &str, value: &str) {
-        let value = value.trim_start_matches('"');
-        if !(value.starts_with("$(") || value.starts_with('`')) {
-            self.kind(name).opaque = true;
-        }
+    /// Record a value the guard cannot read for `name`.
+    pub(super) fn mark_opaque(&mut self, name: &str) {
+        self.kind(name).opaque = true;
     }
 
     /// Record the names one line's words assign by input or by `for`.
@@ -162,73 +173,81 @@ impl Assigned {
         }
     }
 
-    /// Record each `NAME=$(…)` or ``NAME=`…` `` in the raw `text`: `mktemp`
-    /// the guard parses, or an unreadable value.
+    /// Record the source of each assignment `text` makes in command position
+    /// ([`words::assignments`], #13020): a `mktemp` the guard parses, a
+    /// literal value, or a value it cannot read.
     ///
-    /// What: the name must start the text or follow a blank, `;`, `&`, `|`,
-    /// `(`, `{` or a quote. #13016: a newline counts only when the text's
-    /// quotes balance, it holds no live `$'..'`, and the newline is unquoted
-    /// and ends no `\` continuation; otherwise the name is not recorded and
-    /// the write through it stays refused.
+    /// What: a value that is one `$(…)` or `` `…` ``, optionally inside one
+    /// pair of double quotes, with nothing after it, is a `mktemp` source when
+    /// [`mktemp_location`] parses the call, and unreadable otherwise. #13020:
+    /// a name the text expands before it first assigns it is late: at that
+    /// point it holds whatever the environment gave it. Fix round 2: text
+    /// whose quotes the scan cannot frame marks the reading unframed, and
+    /// [`opaque_dest`] then takes the base verdict alone.
     /// Test: `a_line_start_mktemp_after_a_cd_is_allowed_13016`,
-    /// `a_decoy_in_a_nested_quote_multiline_string_is_refused_13016`.
-    pub(super) fn add_substitutions(&mut self, text: &str) {
-        let bytes = text.as_bytes();
-        // #13016: a newline starts a command only where the quote scan vouches.
-        let scan = text.contains('\n').then(|| QuoteScan::new(text));
-        let ansi = scan.is_some() && has_live_ansi_c_quoting(text);
-        let line_start = |nl: usize| {
-            bytes[nl] == b'\n'
-                && scan.as_ref().is_some_and(|s| {
-                    s.balanced && !ansi && s.is_unquoted(nl) && !joins_at(text, s, nl)
-                })
+    /// `a_real_command_gets_the_base_verdict_13020`,
+    /// `a_decoy_in_a_nested_quote_multiline_string_is_refused_13016`,
+    /// `an_assignment_after_the_write_does_not_resolve_it_13020`.
+    pub(super) fn add_sources(&mut self, text: &str) {
+        // #13016: across lines, only text whose quotes the shared scan frames.
+        let framed = !text.contains('\n') || {
+            let scan = QuoteScan::new(text);
+            scan.balanced && !has_live_ansi_c_quoting(text)
         };
-        for (at, _) in text.match_indices('=') {
-            let head = &text[..at];
-            let head = head.strip_suffix('+').unwrap_or(head);
-            let start = head
-                .char_indices()
-                .rev()
-                .find(|(_, c)| *c != '_' && !c.is_ascii_alphanumeric())
-                .map_or(0, |(i, c)| i + c.len_utf8());
-            let name = &head[start..];
-            let bounded = start == 0
-                || matches!(
-                    bytes[start - 1],
-                    b' ' | b'\t' | b';' | b'&' | b'|' | b'(' | b'{' | b'\'' | b'"'
-                )
-                || line_start(start - 1);
-            if !bounded || !is_shell_name(name) {
+        // #13020 fix round 2: text it cannot frame is left to the base reading.
+        self.unframed |= !framed;
+        let found = if framed {
+            words::assignments(text)
+        } else {
+            Vec::new()
+        };
+        let mut seen: Vec<&str> = Vec::new();
+        for assignment in &found {
+            self.add_source(assignment.name, assignment.value, assignment.append);
+            if seen.contains(&assignment.name) {
                 continue;
             }
-            let value = &text[at + 1..];
-            let quoted = value.starts_with('"');
-            let value = value.strip_prefix('"').unwrap_or(value);
-            let Some((body, after)) = substitution_body(value) else {
-                continue;
-            };
-            let after = if quoted {
-                after.strip_prefix('"').unwrap_or("x")
-            } else {
-                after
-            };
-            let ended = after
-                .chars()
-                .next()
-                .is_none_or(|c| c.is_whitespace() || matches!(c, ';' | '&' | '|' | ')'));
-            match mktemp_location(body).filter(|_| ended) {
-                Some(location) => {
-                    self.kind(name).mktemp = true;
-                    match location {
-                        Location::At(path) => self.push_value(name, path),
-                        Location::TmpDir(file) => self.in_tmpdir.push((name.to_owned(), file)),
-                    }
+            seen.push(assignment.name);
+            // #13020: `found` is in text order, so this is the first assignment.
+            if words::first_reference(text, assignment.name).is_some_and(|r| r < assignment.at) {
+                self.kind(assignment.name).late = true;
+            }
+        }
+        // #13020 fix round: an unreadable value anywhere refuses the name.
+        self.mark_raw_unreadable(text);
+        // #12322 fix round: a `mktemp` function or alias is not `mktemp`.
+        self.mktemp_shadowed |= defines_mktemp(text);
+    }
+
+    /// Record the source one assignment of `name` to the raw `value` gives it.
+    fn add_source(&mut self, name: &str, value: &str, append: bool) {
+        let quoted = value.starts_with('"');
+        let inner = value.strip_prefix('"').unwrap_or(value);
+        let Some((body, after)) = substitution_body(inner) else {
+            match literal_value(value) {
+                Some(value) => {
+                    self.mark_literal(name);
+                    super::push_assigned(&mut self.sourced, name, value, append);
                 }
                 None => self.kind(name).opaque = true,
             }
+            return;
+        };
+        let after = if quoted {
+            after.strip_prefix('"').unwrap_or("x")
+        } else {
+            after
+        };
+        match mktemp_location(body).filter(|_| after.is_empty()) {
+            Some(location) => {
+                self.kind(name).mktemp = true;
+                match location {
+                    Location::At(path) => self.push_value(name, path),
+                    Location::TmpDir(file) => self.in_tmpdir.push((name.to_owned(), file)),
+                }
+            }
+            None => self.kind(name).opaque = true,
         }
-        // #12322 fix round: a `mktemp` function or alias is not `mktemp`.
-        self.mktemp_shadowed |= defines_mktemp(text);
     }
 
     /// Settle the `mktemp` names once the command is read (#12322 fix rounds).
@@ -242,7 +261,7 @@ impl Assigned {
     /// `a_mktemp_in_a_command_set_tmpdir_is_judged_there_12322`.
     pub(super) fn finish_mktemp(&mut self) {
         // #12322: a changed `PATH` can run another `mktemp`.
-        self.mktemp_shadowed |= self.kinds.contains_key("PATH");
+        self.mktemp_shadowed |= self.path_set || self.kinds.contains_key("PATH");
         if !self.kinds.contains_key("TMPDIR") {
             return;
         }
@@ -310,6 +329,10 @@ impl Assigned {
         if kinds.input {
             return fail(Unresolved::Input);
         }
+        // #13020: before its first assignment the name is inherited.
+        if kinds.late {
+            return fail(Unresolved::Late);
+        }
         if kinds.opaque {
             return fail(Unresolved::Opaque);
         }
@@ -319,7 +342,13 @@ impl Assigned {
         if kinds.mktemp && self.mktemp_shadowed {
             return fail(Unresolved::Shadowed);
         }
-        let values = self.values.get(name).map(Vec::as_slice).unwrap_or_default();
+        // #13020 ruling (b): the base reading resolves through every value.
+        let map = if self.base_mode {
+            &self.values
+        } else {
+            &self.sourced
+        };
+        let values = map.get(name).map(Vec::as_slice).unwrap_or_default();
         values
             .iter()
             .find_map(|value| self.unresolved_root(value, depth + 1))
@@ -506,7 +535,17 @@ pub(crate) fn opaque_dest(command: &str) -> Option<String> {
             continue;
         }
         let assigned = assigned.get_or_insert_with(|| Assigned::of(command));
-        if let Some((token, why)) = assigned.unresolved_root(&word, 0) {
+        // #13020 ruling (b): refused when either reading cannot resolve it.
+        // Fix round 2: text the command-position reading cannot frame is
+        // judged by the base reading alone.
+        let base = assigned.base.as_deref();
+        let unresolved = match base {
+            Some(base) if assigned.unframed => base.unresolved_root(&word, 0),
+            _ => assigned
+                .unresolved_root(&word, 0)
+                .or_else(|| base.and_then(|base| base.unresolved_root(&word, 0))),
+        };
+        if let Some((token, why)) = unresolved {
             return Some(reason(&format!("`{token}` in `{word}`"), why.why()));
         }
     }

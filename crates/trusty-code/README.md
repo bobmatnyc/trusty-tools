@@ -18,7 +18,7 @@ according to MPM protocols.
 
 What: Per-project coding orchestration harness. One `tcode serve` process per
 `.claude/` project root. Accepts task requests from CLI clients, TUI frontends,
-and MCP callers. An original coding harness, tracked under epic #2052.
+and MCP callers. An original coding harness.
 
 ## Installation
 
@@ -130,10 +130,10 @@ There is no `tcode doctor` subcommand. Diagnose a stored key with `tcode
 config keys test <provider>`, and confirm which config root `tcode` resolved
 with `tcode paths show`.
 
-(Whether the keychain should be required repo-wide is a separate, currently
-blocked decision: epic #4570.)
+(Whether the keychain should be required repo-wide is a separate, open
+decision.)
 
-## Model selection and the OpenRouter ZDR guardrail (#7955)
+## Model selection and the OpenRouter ZDR guardrail
 
 `tcode`'s built-in default model (`provider::DEFAULT_MODEL`, currently
 `anthropic/claude-sonnet-5`) is an OpenRouter slug served under
@@ -152,9 +152,9 @@ on the default (daemon) path and under `--legacy-in-process`. Short aliases
 
 | Flag | Env fallback | What it pins | Precedence |
 |------|--------------|--------------|------------|
-| `--pm-model <SLUG>` (#8030) | `TCODE_PM_MODEL` | The TOP-LEVEL agent's own model | flag > env > the agent's front-matter `model:` > `DEFAULT_MODEL` |
-| `--engineer-model <SLUG>` (#1035) | `TCODE_ENGINEER_MODEL` | The delegated `python-engineer`'s model | flag > env > that agent's own config |
-| `--max-turns <N>` (#8128) | `TCODE_MAX_TURNS` | The top-level loop's turn cap | flag > env > the built-in cap of 8 |
+| `--pm-model <SLUG>` | `TCODE_PM_MODEL` | The TOP-LEVEL agent's own model | flag > env > the agent's front-matter `model:` > `DEFAULT_MODEL` |
+| `--engineer-model <SLUG>` | `TCODE_ENGINEER_MODEL` | The delegated `python-engineer`'s model | flag > env > that agent's own config |
+| `--max-turns <N>` | `TCODE_MAX_TURNS` | The top-level loop's turn cap | flag > env > the built-in cap of 8 |
 
 `--max-turns 0` is rejected: a zero-turn loop makes no LLM call and would
 report an empty run as a normal one. An unparseable `TCODE_MAX_TURNS` is
@@ -203,7 +203,7 @@ outside through a symlink — is refused, not redirected.
 
 Run `tcode paths show [--json]` to see which root won for each entry.
 
-### User-level agents and skills (#12707)
+### User-level agents and skills
 
 Agents and skills also come from two user-level folders. Precedence, highest
 first, for one agent or skill name:
@@ -242,8 +242,7 @@ Transcripts, logs, compression telemetry, daemon discovery files, and the
 workstream store are per-user runtime state, not project configuration. They
 live in `~/.trusty-code/`, which is created at mode `0700`; an existing
 directory with a permissive mode is tightened on the next run. Every `tcode`
-run that resolves the directory applies both — not only `tcode paths import`
-(#6999). `tcode paths show` reports whether the mode is currently owner-only,
+run that resolves the directory applies both — not only `tcode paths import`. `tcode paths show` reports whether the mode is currently owner-only,
 and resolves the path without creating it.
 
 Files and subdirectories already inside `~/.trusty-code/` keep their own modes;
@@ -273,7 +272,7 @@ Four sources are refused rather than copied, each named in the output:
   project commits.
 
 **Exit code.** A clean import exits `0`. If any entry was refused, the command
-exits `1` (#6999) — so a script can branch on it instead of parsing the plan.
+exits `1` — so a script can branch on it instead of parsing the plan.
 `--dry-run` reports the code the real run would, which keeps the preview and the
 run in agreement. Re-running a completed import therefore exits `1`: every
 target already exists, so every entry is refused.
@@ -421,7 +420,7 @@ error listing the agents that do exist.
 **Capability grants are not reported, because they do not exist yet.** An
 agent's declared authority in Trusty Code today is the flat `tools.allowed`
 allowlist and nothing else. The write, shell, network, credential, and
-delegation grants #2074 calls for are a later slice; until they are enforced,
+delegation grants are not implemented; until they are enforced,
 this payload carries no `grants` key rather than a field that would imply the
 runtime checks something it does not.
 
@@ -462,5 +461,4 @@ trusty-mpm (meta-harness)        →  launches and oversees trusty-code sessions
 trusty-code (coding harness)     →  executes per-project coding workflows
 ```
 
-See [docs/architecture/harnesses.md](../../docs/architecture/harnesses.md) and
-[ADR-0004](../../docs/adr/0004-three-harnesses-shared-event-driven-common.md).
+See [docs/architecture/harnesses.md](../../docs/architecture/harnesses.md).

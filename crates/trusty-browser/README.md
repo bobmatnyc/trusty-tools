@@ -112,17 +112,16 @@ include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
 `InvalidUrl`, `InvalidRequest`, `BrowserDisconnected` and `OutcomeUnknown`.
 `DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
 page that carries another extension's frame, or `unknown`), Chrome's `cause`
-with any URL removed, and a `next` step (#12244). A leftover attachment of
+with any URL removed, and a `next` step. A leftover attachment of
 Trusty Browser's own is detached and the action retried once before that.
 An `OutcomeUnknown` from the extension names a `reason` and the `site` that
 raised it, and a frame action's names the `frame`. A click a cross-origin
 child frame did not see adds `landed`: `owner` or `top` when the top document
 received it instead, `none` when it did not, `unknown` when that could not be
-read (#12255). A click's refusal or `OutcomeUnknown` also names the `stage` it
+read. A click's refusal or `OutcomeUnknown` also names the `stage` it
 reached: `attach`, `page_enable`, `target`, `frame_locate`, `frame_watch` or
 `input_check` before any input was sent; `dispatch`, `settle` or `witness`
-after. A refused click's audit line records a known `holder` and `stage`
-(#12438).
+after. A refused click's audit line records a known `holder` and `stage`.
 
 **Audit log.** `~/.trusty/browser/audit.jsonl` is an append-only, owner-only
 (0600) JSON-lines file. It rotates at 5 MiB and keeps two older files. A line
@@ -164,7 +163,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_switch` | Brings the leased tab to the front and focuses its window. |
 | `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. |
 | `page_find` | Finds elements by `role`, `name` or `text`; each match names its nearest list, row, dialog, form, navigation or main. |
-| `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. When Chrome refuses the debugger with `DebuggerBusy` holder `extension-frame` or `unknown`, it falls back to a page-script click (`isTrusted` false, #12446); the reply's `path` says `trusted` or `script`. |
+| `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. When Chrome refuses the debugger with `DebuggerBusy` holder `extension-frame` or `unknown`, it falls back to a page-script click (`isTrusted` false); the reply's `path` says `trusted` or `script`. |
 | `page_hover` | Moves the pointer onto an element so menus and tooltips open. |
 | `page_drag` | Drags one element ref onto another. |
 | `page_type` | Replaces the text of an editable element, one keystroke per character. |

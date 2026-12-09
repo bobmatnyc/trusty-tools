@@ -16,8 +16,8 @@ structured triples.
 Claude Code and Codex integration uses `trusty-memory serve` — a direct
 stdio JSON-RPC MCP server that forwards every request to the running daemon
 over its Unix domain socket and returns daemon responses verbatim.
-`serve --stdio` is the same server: the flag selects nothing since #5267, and
-`trusty-memory setup` rewrites a registration still carrying it (#5265).
+`serve --stdio` is the same server: the flag selects nothing, and
+`trusty-memory setup` rewrites a registration still carrying it.
 
 A DEPRECATED `trusty-memory-mcp-bridge` shim binary is also installed by
 `cargo install trusty-memory` so that existing `.mcp.json` configs that still
@@ -70,7 +70,7 @@ cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-memory --lo
 
 This builds from the latest commit on `main` and installs the binary to `~/.cargo/bin/`. Make sure `~/.cargo/bin/` is on your PATH.
 
-Installing `trusty-memory` produces two binaries in one command: `trusty-memory` and `trusty-memory-mcp-bridge` (deprecated shim — forwards to `serve --stdio`). `trusty-console` was de-bundled in #1318 and `trusty-bm25-daemon` in #5329 — BM25 now runs inside the memory daemon.
+Installing `trusty-memory` produces two binaries in one command: `trusty-memory` and `trusty-memory-mcp-bridge` (deprecated shim — forwards to `serve --stdio`). `trusty-console` and `trusty-bm25-daemon` are not bundled — BM25 runs inside the memory daemon.
 
 To install a specific release, replace `<version>` with its tag version:
 ```bash
@@ -201,7 +201,7 @@ Codex reads its own file. `trusty-memory setup` writes the same entrypoint into
 `~/.codex/config.toml` as `[mcp_servers.trusty-memory]` with
 `command = "trusty-memory"` and `args = ["serve"]`, repairing an empty, joined,
 legacy `--stdio`, or nested-JSON-string vector without touching any other table
-or comment (#5265).
+or comment.
 
 `trusty-memory serve` is a pure daemon-bridge proxy: it ensures the daemon is
 running (auto-starting it if absent), then forwards every JSON-RPC request
@@ -323,7 +323,7 @@ list one.
 ### Typed writes (`memory_remember` `type`)
 
 `memory_remember` takes an optional `type`: `Ruling`, `Decision`, `Status`,
-`Turn` or `Reference`, matched in any case (#9144). The drawer is stored with
+`Turn` or `Reference`, matched in any case. The drawer is stored with
 that type, and `memory_list` reports it as `drawer_type`. Without `type`, the
 heuristic classifier picks the type, as before. Any other value, `UserFact`
 included, fails the call and writes nothing. `memory_note`, the
@@ -346,7 +346,7 @@ task done — this makes it eligible for *manual* cleanup but never triggers
 automatic eviction. Store a Task drawer by classifying a write as `Task`; it
 will survive every subsequent dream cycle until explicitly deleted.
 
-## Dream Cycle: Semantic Consolidation (issue #87)
+## Dream Cycle: Semantic Consolidation
 
 The `palace_dream` / `dream_consolidate_room` tools (and the background idle-dream timer) now include an
 **inference-backed semantic consolidation phase** after the existing NLP passes
@@ -407,7 +407,7 @@ cargo test -p trusty-memory -- semantic_consolidation
 cargo test -p trusty-memory -- --include-ignored semantic_consolidation
 ```
 
-### Inter-project messaging (issue #99)
+### Inter-project messaging
 
 | Tool | Arguments | Description |
 |---|---|---|
@@ -484,8 +484,7 @@ so a missing or slow daemon never blocks Claude Code session start.
 
 This primitive replaces the Python `/mpm-message` skill in `claude-mpm`
 (which wrote to `~/.claude-mpm/messaging.db` via a process-local SQLite
-file). The companion ticket in `claude-mpm` is `#557`; data migration is
-out of scope here.
+file). Data migration is out of scope here.
 
 ## Palace as Project
 
@@ -568,9 +567,8 @@ existing palaces.
 ## Web UI
 
 trusty-memory has no HTTP listener or embedded UI of its own — the daemon
-serves one Unix domain socket ([#6286](https://github.com/bobmatnyc/trusty-tools/issues/6286)).
-The admin dashboard moved to the separate `trusty-console` crate
-([#6155](https://github.com/bobmatnyc/trusty-tools/issues/6155)), which reads
+serves one Unix domain socket.
+The admin dashboard moved to the separate `trusty-console` crate, which reads
 the daemon over that socket and serves the dashboard at `/tools/memory/`.
 Install it separately: `cargo install trusty-console`.
 
@@ -635,20 +633,19 @@ Claude Code stdio ◄──JSON-RPC──► `trusty-memory serve --stdio`
 The `engine` module (`crates/trusty-memory/src/engine/`) owns the storage
 engine: `hnsw_rs` for approximate nearest-neighbor search, `redb` for drawer
 metadata and knowledge-graph triples, and `fastembed` for 384-dim text
-embeddings. It lived in trusty-common's `memory-core` feature until #9271. The
+embeddings. It lived in trusty-common's `memory-core` feature until it moved here. The
 MCP server surface is a thin protocol layer on top.
 
-This crate has no embedded UI and no HTTP listener
-([#6286](https://github.com/bobmatnyc/trusty-tools/issues/6286)):
+This crate has no embedded UI and no HTTP listener:
 `trusty_common::uds::server` serves one Unix domain socket, and
 `trusty-console` reads it to render the dashboard — see [Web UI](#web-ui).
 
 ### Palace format guard
 
-The guard moved here from trusty-common with the engine (#9271); it lives in
+The guard moved here from trusty-common with the engine; it lives in
 `engine::store`.
 
-`PalaceStore` refuses a palace whose format marker or `palace.json` `format_version` names a format newer than the binary reads, before any file changes (ADR-0067, #9274). The binary reads format 2. From 0.36.0 (unreleased; ships with the trusty-mpm 1.9.0 train), a writer-intent `PalaceHandle` open, which the daemon makes for every palace at startup, migrates a palace at any older format (0 or 1) to format 2 (#9918). It runs each step k → k+1 in ascending order, behind one verified backup taken before the first step under `<data_root>/backups/format-migration/<palace>/<from>-to-2-<UTC>/`. Each step commits its `kg.redb` change and the new format marker in one transaction, so an interrupted chain leaves the palace at its last committed step, and the next writer open resumes from there behind the same backup. A read-only or observer open of an older palace is refused until the daemon has migrated it. From 0.36.0, an upgrade that skips releases needs no intermediate release (0.35.0 does, see below): trusty-memory 0.32.x and older wrote format 0, 0.33.x wrote format 1, and 0.35.0 and later write format 2. One migration of a palace runs at a time: a second writer open in the process waits for it, and another process fails while it holds the palace directory's lock. `palace_format::palace_format_status` reads a palace's state without writing, and reports `Unverified` when `kg.redb` cannot be read without writing (held by a running daemon, or in need of crash repair). `PalaceStoreError` carries the `FormatTooNew`, `FormatNeedsMigration`, `FormatTooOld`, `FormatMarkerMismatch`, `FormatMarkerUnreadable` and `FormatMigrationFailed` variants and is `#[non_exhaustive]`, so a `match` outside the crate needs a wildcard arm.
+`PalaceStore` refuses a palace whose format marker or `palace.json` `format_version` names a format newer than the binary reads, before any file changes. The binary reads format 2. From 0.36.0 (unreleased; ships with the trusty-mpm 1.9.0 train), a writer-intent `PalaceHandle` open, which the daemon makes for every palace at startup, migrates a palace at any older format (0 or 1) to format 2. It runs each step k → k+1 in ascending order, behind one verified backup taken before the first step under `<data_root>/backups/format-migration/<palace>/<from>-to-2-<UTC>/`. Each step commits its `kg.redb` change and the new format marker in one transaction, so an interrupted chain leaves the palace at its last committed step, and the next writer open resumes from there behind the same backup. A read-only or observer open of an older palace is refused until the daemon has migrated it. From 0.36.0, an upgrade that skips releases needs no intermediate release (0.35.0 does, see below): trusty-memory 0.32.x and older wrote format 0, 0.33.x wrote format 1, and 0.35.0 and later write format 2. One migration of a palace runs at a time: a second writer open in the process waits for it, and another process fails while it holds the palace directory's lock. `palace_format::palace_format_status` reads a palace's state without writing, and reports `Unverified` when `kg.redb` cannot be read without writing (held by a running daemon, or in need of crash repair). `PalaceStoreError` carries the `FormatTooNew`, `FormatNeedsMigration`, `FormatTooOld`, `FormatMarkerMismatch`, `FormatMarkerUnreadable` and `FormatMigrationFailed` variants and is `#[non_exhaustive]`, so a `match` outside the crate needs a wildcard arm.
 
 #### Upgrading from 0.32.x or older to 0.35.0 (FormatTooOld)
 
@@ -670,7 +667,7 @@ the newest 0.33.x release:
 6. Start its daemon. It migrates format 1 to format 2.
 
 trusty-memory 0.36.0, which ships with trusty-mpm 1.9.0, migrates format 0
-directly and adds `trusty-memory palace migrate` (#10094).
+directly and adds `trusty-memory palace migrate`.
 
 ### Upgrading
 
@@ -683,11 +680,11 @@ A format-0 palace on 0.35.0 follows the two-step path above.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `server` | **enabled** | Compiles the daemon, the CLI and both binaries: the socket-serving surface (`transport::uds`, `serve` / `start`), the tool handlers and every server module. Implies `mcp-schema`. Added by [#9269](https://github.com/bobmatnyc/trusty-tools/issues/9269) ([ADR-0066](https://github.com/bobmatnyc/trusty-tools/blob/main/docs/adr/0066-trusty-memory-1x-compatibility-contract.md) D1.4). |
-| `daemon` | via `server` | Alias of `server`, kept for all of 1.x. Named `axum-server` before [#6286](https://github.com/bobmatnyc/trusty-tools/issues/6286) removed the HTTP listener the old name described. |
+| `server` | **enabled** | Compiles the daemon, the CLI and both binaries: the socket-serving surface (`transport::uds`, `serve` / `start`), the tool handlers and every server module. Implies `mcp-schema`.. |
+| `daemon` | via `server` | Alias of `server`, kept for all of 1.x. Formerly named `axum-server`; the daemon has no HTTP listener. |
 | `mcp-schema` | via `server` | Compiles only the MCP tool schema (`tools::tool_definitions*`, `openrpc`) and `MemoryMcpService`, for a host that merges the schema into its own `rpc.discover` without linking the daemon (e.g. `trusty-assistants`). |
 | `embedder-test-support` | off | Test-only. Exposes `engine::retrieval::seed_shared_embedder_with_mock` and the mock-embedder hooks. Never enable it in a production build. |
-| `memory-core-test-support` | off | Test-only. Exposes the format-0 and format-1 palace fixtures under `engine::store` (`format_v0_fixture`, `format_v1_fixture`) for migration tests. Moved here from trusty-common in #9271. |
+| `memory-core-test-support` | off | Test-only. Exposes the format-0 and format-1 palace fixtures under `engine::store` (`format_v0_fixture`, `format_v1_fixture`) for migration tests. Moved here from trusty-common. |
 
 A `--no-default-features` build carries no trusty-mcp, clap or rusqlite and
 compiles no binary.
@@ -702,7 +699,7 @@ trusty-memory = { workspace = true, default-features = false, features = ["mcp-s
 
 ## Migration
 
-### From kuzu-memory (MCP config, issue #278)
+### From kuzu-memory (MCP config)
 
 If you're switching from the legacy `kuzu-memory` Python MCP server, rewrite
 every Claude `mcpServers` config entry in one command:
@@ -715,7 +712,7 @@ trusty-memory migrate kuzu-memory --dry-run
 trusty-memory migrate kuzu-memory
 ```
 
-### Knowledge-graph hygiene (issue #278)
+### Knowledge-graph hygiene
 
 Auto-KG extraction skips drawers tagged `cross-project-qa`, `test`, or
 `fixture` so synthetic content never pollutes the graph. Drawers deleted via
@@ -727,7 +724,7 @@ Every object at a `(subject, predicate)` pair is a separate row, so the object
 is what makes the call name one of them; omitting it is rejected rather than
 closing every object at the pair.
 
-### From kuzu-memory data (issue #277)
+### From kuzu-memory data
 
 Import entities and relations from a kuzu-memory `store.redb` into a
 trusty-memory palace:
@@ -767,7 +764,7 @@ cargo run -p trusty-memory -- serve --foreground
 # Tests
 cargo test -p trusty-memory
 # The run above covers the storage engine (`src/engine/`) too; it moved here
-# from trusty-common's `memory-core` feature in #9271.
+# from trusty-common's `memory-core` feature.
 
 # Check only (faster)
 cargo check -p trusty-memory

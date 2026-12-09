@@ -774,3 +774,7 @@ mod lift_tests;
 #[cfg(test)]
 #[path = "pm_guard_assigned_dest_tests.rs"]
 mod assigned_dest_tests;
+
+#[cfg(test)]
+#[path = "pm_guard_differential_13020_tests.rs"]
+mod differential_13020_tests;

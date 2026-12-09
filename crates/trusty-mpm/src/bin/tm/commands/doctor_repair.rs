@@ -197,13 +197,13 @@ pub(super) const FIX_APPLY_HINT: &str = "tm doctor --fix --yes";
 /// a missing file as nothing to do. An unresolvable home contributes nothing
 /// rather than aborting the repair.
 ///
-/// Plain `tm doctor` walks it too: the `hook-interpreter` row reads this list,
-/// so the diagnostic pays the machine-wide walk on every run. The
+/// #12500: plain `tm doctor` no longer reads this list; its `hook-interpreter`
+/// row walks a bounded copy that skips linked worktrees
+/// (`doctor_settings_walk`), and names what it skipped. The
 /// `hooks_build_tree_binary` probe still stays scoped to the projects the
 /// daemon tracks (see `daemon::doctor_hooks_hygiene::candidate_settings_files`).
 /// `home` is the walk root (`None` contributes nothing).
 /// Test: `machine_wide_settings_files_includes_the_cwd_project`.
-// #10263: plain `tm doctor` now walks this list for the `hook-interpreter` row.
 pub(crate) fn machine_wide_settings_files(
     project_dir: Option<&std::path::Path>,
     home: Option<&std::path::Path>,

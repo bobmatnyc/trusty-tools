@@ -45,17 +45,10 @@ use super::worktree_reclaim_landed::{
 
 // #6561: the `gh` runner lives next door so this file stays under the SLOC cap;
 // the re-import keeps every call site (and `super::*` in the tests) unchanged.
-use super::worktree_reclaim_gh::{
-    GH_TIMEOUT, PR_JSON_FIELDS, gh_pr_list_command, resolve_daemon_gh_env, run_with_timeout,
-};
-// #6867: the single-flight + backoff gate every `gh` poll passes through.
-use super::worktree_reclaim_gh_gate as gh_gate;
+use super::worktree_reclaim_gh::GH_TIMEOUT;
 // #6927: the operator keep-list gate 0 consults.
 pub(crate) use super::worktree_keep_list::KeepList;
 use super::worktree_registry::Admission;
-// #7057: the repository every `gh` call below is pinned to, read from the
-// target directory's own `origin` rather than inferred by `gh`.
-use super::worktree_repo_slug::repo_slug_for;
 use super::worktree_safety::DirtyWorktree;
 // #6507: the verdict vocabulary lives next door so this file stays under the
 // SLOC cap; the re-export keeps every call site (and `super::*` in the tests)
@@ -204,7 +197,7 @@ struct PrRow {
 /// Test: `pr_index_absent_branch_is_no_pr_when_complete`,
 /// `pr_index_truncated_reply_makes_absent_branches_unknown`,
 /// `pr_index_reports_a_failed_lookup_with_its_reason`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct PrIndex {
     /// Branch name → the most blocking state observed for it.
     by_branch: BTreeMap<String, BranchPrState>,
@@ -446,103 +439,9 @@ impl PrIndex {
     }
 }
 
-/// Ask `gh` about ONE branch, for when the bulk index was truncated (#2919).
-///
-/// Why: [`PR_INDEX_LIMIT`] is always exceeded on this repository (4526 pull
-/// requests), so the bulk index cannot reach the OLD worktrees — which are
-/// exactly the ones a reclamation sweep is for. Falling back to a targeted
-/// query for the branches the bulk index could not answer removes that ceiling
-/// without paying one network call per worktree in the common case. It costs
-/// one call per unresolved branch, so only the operator-invoked reclaim path
-/// uses it; the `tm doctor` probe has a 3-second budget and discloses the
-/// truncation instead.
-/// What: `gh pr list --repo <owner/repo> --head <branch> --state all`, with the
-/// slug read from `registry_root`'s own `origin` (#7057). Fork rows are dropped
-/// by [`PrIndex::from_json`] exactly as in the bulk path. A failure or timeout
-/// yields [`BranchPrState::LookupFailed`] carrying `gh`'s own first stderr line
-/// and the repository that was searched (#6561, #7057); it used to yield a
-/// cause-free `Unknown`. Either blocks.
-///
-/// #6561: this resolves a SQUASH-MERGED pull request whose head branch was
-/// deleted at merge. `--head` matches the pull request's recorded
-/// `headRefName`, which outlives the branch, so all three worktrees the issue
-/// names answer `MERGED` here. The deleted branch was never the reason they
-/// read unknown — the `gh` call was.
-/// Test: `pr_state_for_branch_reports_a_failed_call_as_lookup_failed`,
-/// `pr_index_resolves_a_squash_merged_pr_whose_head_branch_was_deleted`.
-pub(crate) fn pr_state_for_branch(registry_root: &Path, branch: &str) -> BranchPrState {
-    pr_state_for_branch_within(registry_root, branch, GH_TIMEOUT)
-}
-
-/// [`pr_state_for_branch`] with the `gh` subprocess bound to `timeout`.
-///
-/// Why: the same bound [`PrIndex::from_gh_within`] exists for, and it matters
-/// more here — this is the SECOND `gh` call a worktree can pay for, so an
-/// unbounded one doubles the overrun past a caller's deadline (#6929).
-/// What: identical to [`pr_state_for_branch`] but for the subprocess bound.
-/// Test: `a_budgeted_survey_answers_within_its_budget`,
-/// `pr_state_for_branch_reports_a_failed_call_as_lookup_failed`.
-pub(crate) fn pr_state_for_branch_within(
-    registry_root: &Path,
-    branch: &str,
-    timeout: Duration,
-) -> BranchPrState {
-    const PER_BRANCH_LIMIT: usize = 50;
-    // #7057: same per-directory resolution as the bulk index, and the same
-    // refusal when it cannot be established.
-    let repo = match repo_slug_for(registry_root) {
-        Ok(repo) => repo,
-        Err(reason) => {
-            tracing::warn!(
-                root = %registry_root.display(),
-                branch = %branch,
-                reason = %reason,
-                "worktree-reclaim: the repository for this root could not be \
-                 established — this branch will block (#7057)"
-            );
-            return BranchPrState::LookupFailed { reason };
-        }
-    };
-    // #6867: keyed by the BRANCH, not merely the root — two branches do not
-    // have the same answer, so sharing one call's stdout between them would
-    // be a correctness bug rather than a saving.
-    let outcome = gh_gate::shared().poll(registry_root, &format!("head:{branch}"), || {
-        // #6623: same resolution as the bulk index — this call has its own
-        // working directory and must not rely on the daemon's bare launchd
-        // environment either.
-        let gh_env = resolve_daemon_gh_env(registry_root, &repo)?;
-        let identity = gh_env.describe();
-        let mut cmd = gh_pr_list_command(registry_root, &gh_env, &repo);
-        cmd.args(["--head", branch, "--state", "all", "--limit"])
-            .arg(PER_BRANCH_LIMIT.to_string())
-            .args(["--json", PR_JSON_FIELDS]);
-        // #6929: bounded by the caller's remaining budget, not a fixed ceiling.
-        run_with_timeout(cmd, timeout).map_err(|f| f.with_identity(identity))
-    });
-    match outcome {
-        Ok(stdout) => PrIndex::from_json(&stdout, PER_BRANCH_LIMIT).state_for(Some(branch)),
-        Err(failure) => {
-            // #6507: WARN, matching `PrIndex::from_gh`. This arm used to be
-            // silent at every level, so a per-branch failure — the path this
-            // repository's 4526-PR history forces every older branch through —
-            // left no trace in the log at all and the survey reported only a
-            // count.
-            tracing::warn!(
-                root = %registry_root.display(),
-                repo = %repo,
-                branch = %branch,
-                reason = %failure,
-                identity = %failure.identity(),
-                "worktree-reclaim: the per-branch pull-request lookup failed — this \
-                 branch will block, and the survey reports this reason (#6507)"
-            );
-            BranchPrState::LookupFailed {
-                // #7057: which repository was asked is part of the reason.
-                reason: format!("{failure} (repository searched: {repo})"),
-            }
-        }
-    }
-}
+// #12640: `pr_state_for_branch` asked GitHub about ONE branch with its own
+// GraphQL call. It now reads the repository's REST listing; it lives in
+// `worktree_pr_rest`.
 
 /// Is `path` a worktree trusty-mpm provisioned and can therefore remove
 /// (#2919)?

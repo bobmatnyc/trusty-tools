@@ -1221,3 +1221,272 @@ async fn actor_backend_exit_error_ends_failed_not_completed() {
     let reason = failed_reason.expect("a Failed event must be broadcast");
     assert!(reason.contains("exit status: 2"), "reason: {reason}");
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #11065 phase 5 (AC4): the debounced PendingDecision push with a masked tail
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// A fake GitHub token the masker must replace, built at runtime so no token literal is committed.
+fn pane_secret_11065() -> String {
+    ["ghp_", "0123456789abcdefABCDEF0123456789abcd"].concat()
+}
+
+/// One tmux-style pane snapshot holding a decision prompt and a secret.
+fn decision_pane_11065(id: &ControlSessionId, step: u32) -> SessionEvent {
+    SessionEvent::Output {
+        session_id: id.clone(),
+        raw: format!(
+            "step {step} of 5\nexport GH_TOKEN={}\nProceed with deletion? [Y/n]:",
+            pane_secret_11065()
+        ),
+        structured: None,
+        ts: Utc::now(),
+    }
+}
+
+/// Every `PendingDecision` broadcast so far, as its wire JSON body.
+fn drain_decisions_11065(rx: &mut broadcast::Receiver<SessionEvent>) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        if matches!(ev, SessionEvent::PendingDecision { .. }) {
+            let v = serde_json::to_value(&ev).expect("a SessionEvent serializes");
+            out.push(v["PendingDecision"].clone());
+        }
+    }
+    out
+}
+
+/// A burst of pane updates for one Decision posts one `PendingDecision`,
+/// after the quiet period, carrying the masked tail of the latest pane.
+///
+/// Why: #11065 AC4: a session never posts once per printed line.
+/// What: five decision snapshots 1 s apart (inside the 5 s quiet window) on
+/// a paused clock; no post during the burst or at 4 s of quiet, exactly one
+/// at 6 s, whose `pane_tail` holds the last snapshot's lines with the token
+/// masked.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+async fn a_burst_of_pane_updates_posts_one_masked_decision_11065() {
+    let id = ControlSessionId::new("pane-push", 0);
+    let (_handle, mut bcast, backend_tx) =
+        spawn_chan_actor(&id, BackendKind::Tmux, SessionActorConfig::default());
+    for step in 1..=5 {
+        if step > 1 {
+            tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+        }
+        backend_tx
+            .send(Some(Ok(vec![decision_pane_11065(&id, step)])))
+            .await
+            .unwrap();
+        let during = drain_decisions_11065(&mut bcast);
+        assert!(during.is_empty(), "posted during the burst: {during:?}");
+    }
+    tokio::time::sleep(tokio::time::Duration::from_secs(4)).await;
+    let early = drain_decisions_11065(&mut bcast);
+    assert!(early.is_empty(), "posted at 4 s of quiet: {early:?}");
+    tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+
+    let posts = drain_decisions_11065(&mut bcast);
+    assert_eq!(
+        posts.len(),
+        1,
+        "a burst of 5 pane updates for one Decision must post exactly one \
+         PendingDecision, got {}",
+        posts.len()
+    );
+    let tail = &posts[0]["pane_tail"];
+    let lines: Vec<&str> = tail["lines"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the pushed PendingDecision carries no pane_tail: {tail}"))
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    let joined = lines.join("\n");
+    assert!(
+        joined.contains("step 5 of 5"),
+        "latest pane expected: {joined}"
+    );
+    assert!(
+        !joined.contains(&pane_secret_11065()),
+        "raw token leaked: {joined}"
+    );
+    assert!(joined.contains("[masked:"), "token not masked: {joined}");
+}
+
+/// After the push, a quiet pane posts nothing more.
+///
+/// Why: #11065 AC4: a quiet pane produces 0 posts.
+/// What: one decision snapshot, 60 s of quiet; exactly one post in total,
+/// and it carries a `pane_tail`.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+async fn a_quiet_pane_posts_nothing_more_11065() {
+    let id = ControlSessionId::new("pane-quiet", 0);
+    let (_handle, mut bcast, backend_tx) =
+        spawn_chan_actor(&id, BackendKind::Tmux, SessionActorConfig::default());
+    backend_tx
+        .send(Some(Ok(vec![decision_pane_11065(&id, 1)])))
+        .await
+        .unwrap();
+    tokio::time::sleep(tokio::time::Duration::from_secs(60)).await;
+
+    let posts = drain_decisions_11065(&mut bcast);
+    assert_eq!(posts.len(), 1, "quiet pane must add no post, got {posts:?}");
+    assert!(
+        posts[0]["pane_tail"]["lines"].is_array(),
+        "the push carries a pane_tail: {}",
+        posts[0]
+    );
+}
+
+/// A decision that leaves the pane before the quiet period ends posts nothing.
+///
+/// Why: #11065 AC4: publish only after a quiet period; a decision already
+/// gone is not a Decision to show.
+/// What: one decision snapshot, then a non-decision snapshot 1 s later, then
+/// 30 s of quiet; no `PendingDecision` post.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+async fn a_decision_cleared_inside_the_window_posts_nothing_11065() {
+    let id = ControlSessionId::new("pane-cleared", 0);
+    let (_handle, mut bcast, backend_tx) =
+        spawn_chan_actor(&id, BackendKind::Tmux, SessionActorConfig::default());
+    backend_tx
+        .send(Some(Ok(vec![decision_pane_11065(&id, 1)])))
+        .await
+        .unwrap();
+    tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+    backend_tx
+        .send(Some(Ok(vec![SessionEvent::Output {
+            session_id: id.clone(),
+            raw: "Tool use: Bash".into(),
+            structured: None,
+            ts: Utc::now(),
+        }])))
+        .await
+        .unwrap();
+    tokio::time::sleep(tokio::time::Duration::from_secs(30)).await;
+
+    let posts = drain_decisions_11065(&mut bcast);
+    assert!(
+        posts.is_empty(),
+        "a cleared decision must not post: {posts:?}"
+    );
+}
+
+/// One plain pane snapshot the parse layer returns `None` for.
+fn plain_pane_11065(id: &ControlSessionId, raw: &str) -> SessionEvent {
+    SessionEvent::Output {
+        session_id: id.clone(),
+        raw: raw.into(),
+        structured: None,
+        ts: Utc::now(),
+    }
+}
+
+/// An answered decision whose next pane parses to nothing posts nothing.
+///
+/// Why: #11065 review: the push must follow the current pane's parse, not
+/// the decision left in metadata, or an answered prompt posts stale.
+/// What: a decision pane, then `hello world` 1 s later, then 30 s of quiet;
+/// no `PendingDecision` post.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+async fn an_unparsed_pane_after_a_decision_posts_nothing_11065() {
+    let id = ControlSessionId::new("pane-unparsed", 0);
+    let (_handle, mut bcast, backend_tx) =
+        spawn_chan_actor(&id, BackendKind::Tmux, SessionActorConfig::default());
+    backend_tx
+        .send(Some(Ok(vec![decision_pane_11065(&id, 1)])))
+        .await
+        .unwrap();
+    tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+    backend_tx
+        .send(Some(Ok(vec![plain_pane_11065(&id, "hello world")])))
+        .await
+        .unwrap();
+    tokio::time::sleep(tokio::time::Duration::from_secs(30)).await;
+
+    let posts = drain_decisions_11065(&mut bcast);
+    assert!(posts.is_empty(), "a stale decision posted: {posts:?}");
+}
+
+/// An auth prompt after a decision posts no `PendingDecision`.
+///
+/// Why: #11065 review: the auth branch never emits a decision, so an armed
+/// push must not survive into `AwaitingAuth`.
+/// What: a decision pane, then an auth pane 1 s later, then 30 s of quiet;
+/// no `PendingDecision` post.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+async fn an_auth_prompt_after_a_decision_posts_nothing_11065() {
+    let id = ControlSessionId::new("pane-auth", 0);
+    let (_handle, mut bcast, backend_tx) =
+        spawn_chan_actor(&id, BackendKind::Tmux, SessionActorConfig::default());
+    backend_tx
+        .send(Some(Ok(vec![decision_pane_11065(&id, 1)])))
+        .await
+        .unwrap();
+    tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+    backend_tx
+        .send(Some(Ok(vec![plain_pane_11065(
+            &id,
+            "Please log in to Claude to continue",
+        )])))
+        .await
+        .unwrap();
+    tokio::time::sleep(tokio::time::Duration::from_secs(30)).await;
+
+    let posts = drain_decisions_11065(&mut bcast);
+    assert!(posts.is_empty(), "posted during auth: {posts:?}");
+}
+
+/// A pane that keeps changing under one decision still posts, by the
+/// maximum wait, stamped with the time the decision first armed.
+///
+/// Why: #11065 review: the tmux backend emits on every changed capture, so a
+/// quiet period alone could hold a live decision back forever.
+/// What: the same decision with a new pane every second for 60 s on a paused
+/// clock; at least one post by 31 s, whose `ts` is no later than the wall
+/// clock read after the first pane.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+async fn a_pane_that_never_goes_quiet_posts_by_the_max_wait_11065() {
+    let id = ControlSessionId::new("pane-busy", 0);
+    let (_handle, mut bcast, backend_tx) =
+        spawn_chan_actor(&id, BackendKind::Tmux, SessionActorConfig::default());
+    backend_tx
+        .send(Some(Ok(vec![decision_pane_11065(&id, 0)])))
+        .await
+        .unwrap();
+    tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+    let after_first = Utc::now();
+    let mut posts = Vec::new();
+    for step in 1..=30 {
+        backend_tx
+            .send(Some(Ok(vec![decision_pane_11065(&id, step)])))
+            .await
+            .unwrap();
+        tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+        posts.extend(drain_decisions_11065(&mut bcast));
+    }
+    assert!(
+        !posts.is_empty(),
+        "a decision on a pane that never goes quiet must post by ~30 s"
+    );
+    let ts: chrono::DateTime<Utc> =
+        serde_json::from_value(posts[0]["ts"].clone()).expect("ts reads");
+    assert!(
+        ts <= after_first,
+        "ts must be when the decision first armed ({ts} > {after_first})"
+    );
+    for step in 31..=60 {
+        backend_tx
+            .send(Some(Ok(vec![decision_pane_11065(&id, step)])))
+            .await
+            .unwrap();
+        tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+    }
+    posts.extend(drain_decisions_11065(&mut bcast));
+    assert!(!posts.is_empty(), "60 s of updates must post at least once");
+}
