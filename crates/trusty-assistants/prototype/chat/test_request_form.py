@@ -174,7 +174,8 @@ const snap = (i) => ({ block: blockOf(i) ? ser(blockOf(i)) : null,
   values: formOf(i) ? [ctl(i, "morning").checked, ctl(i, "Remote?").checked, ctl(i, "Note").value, ctl(i, "Title <b>x</b>").value] : null,
   answer_posts: posts.filter((p) => /request\/answer$/.test(p.url)).length, model: byTurn("r1").request.status });
 const submit = async (i) => { const f = formOf(i); if (f && typeof f.onsubmit === "function") f.onsubmit({ preventDefault() {} }); await tick(); };
-const ownerTexts = () => { const o = []; walk(byId.events, (n) => { if (/\bowner\b/.test(n.className)) o.push(n.textContent); }); return o; };
+// #13112: an owner message's text is its bubble's; its time sits under the bubble.
+const ownerTexts = () => { const o = []; walk(byId.events, (n) => { if (/\bowner\b/.test(n.className)) o.push((n.children.find((c) => c.className === "bubble") || n).textContent); }); return o; };
 const out = {};
 const fails = () => { const o = []; walk(byId.events, (n) => { if (/\bfail\b/.test(n.className || "")) o.push(n.textContent); }); return o; };
 const cancels = () => posts.filter((p) => /chat\/cancel\//.test(p.url)).map((p) => p.url);

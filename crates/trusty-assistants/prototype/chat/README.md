@@ -416,6 +416,11 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   and a copy button that puts the exact original string on the clipboard.
   An unclosed fence stays plain text. Under each answer: copy (browser
   clipboard, no request), branch, clip, then the time. The owner's message is a grey pill.
+  The buttons show on hover or focus; the time always shows (#13112). The
+  pill has its send time under it, and a centred separator ("Today",
+  "Yesterday", else a short date) opens each calendar day in the browser's
+  zone. All three come from the stored turn: the owner's time is `at` (the
+  send time), the answer's is `at` plus `worked_ms`, so a reload shows the same.
   The column spans the window less a 32 px gutter each side (16 px at
   640 px and below); a line of answer prose or of the owner's pill holds at
   most 120 characters (MB183c). The cap is `52em` (884 px at 17 px; the pill

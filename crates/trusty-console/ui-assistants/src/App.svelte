@@ -14,12 +14,14 @@
    * Every model and console string renders as text, never as HTML. A turns or
    * ask answer for an instance no longer selected is dropped. #12866: a view
    * menu switches the pane between Ask and Scheduled Tasks (`Plans.svelte`),
-   * which acts on the selected instance.
+   * which acts on the selected instance. #13112: a date separator opens each
+   * local day and each turn shows its local time of day (`lib/day.js`).
    * Test: `src/App.test.js`, `src/Plans.test.js`.
    */
   import { onMount } from 'svelte';
   import Plans from './Plans.svelte';
   import { createApi, errorLines } from './lib/api.js';
+  import { dayRows } from './lib/day.js';
 
   const VIEWS = [
     ['ask', 'Ask'],
@@ -48,6 +50,9 @@
   let ticket = 0;
 
   const canAsk = $derived(selected !== '' && pending === '' && question.trim() !== '');
+  // #13112: `at` is when ta recorded the answer (ask/turn_log.rs `TurnRecord::now`),
+  // the only time the console turn log carries; the row shows it as the turn's time.
+  const rows = $derived(history ? dayRows(history.turns) : []);
 
   onMount(async () => {
     try {
@@ -200,12 +205,17 @@
                 <p class="empty" data-testid="no-turns">No turns yet. Ask a question below.</p>
               {:else}
                 <ol class="turns" data-testid="turns">
-                  {#each history.turns as turn, i (i)}
+                  {#each rows as row, i (i)}
+                    {#if row.sep}
+                      <li class="day-sep text-xs text-muted" role="separator" data-testid="day-sep">{row.sep}</li>
+                    {:else}
+                    {@const turn = row.turn}
                     <li class="turn" data-testid="turn">
-                      <div class="turn-at text-mono text-xs text-muted">{turn.at}</div>
+                      <time class="turn-at text-mono text-xs text-muted" datetime={turn.at} title={turn.at} data-testid="turn-time">{row.time}</time>
                       <div class="turn-q"><span class="who text-mono">Q</span><p class="text" data-testid="turn-question">{turn.question}</p></div>
                       <div class="turn-a"><span class="who text-mono">A</span><p class="text" data-testid="turn-answer">{turn.answer}</p></div>
                     </li>
+                    {/if}
                   {/each}
                 </ol>
               {/if}
@@ -326,6 +336,23 @@
   }
   .turn:last-child {
     border-bottom: none;
+  }
+  /* #13112: a centred day label between two rules; it wraps on a narrow phone. */
+  .day-sep {
+    display: flex;
+    align-items: center;
+    gap: var(--trusty-space-3);
+    padding: var(--trusty-space-3) 0 var(--trusty-space-1);
+    text-align: center;
+  }
+  .day-sep::before,
+  .day-sep::after {
+    content: '';
+    flex: 1 1 0;
+    border-top: 1px solid var(--trusty-border);
+  }
+  .turn-at {
+    display: block;
   }
   .turn-q,
   .turn-a {

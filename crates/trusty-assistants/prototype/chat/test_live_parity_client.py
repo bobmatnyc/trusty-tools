@@ -171,14 +171,18 @@ class LiveParityClientTests(unittest.TestCase):
 
 
 class ActionRowRuleTests(unittest.TestCase):
-    """#12453: a reply's action row shows only on hover or focus within the reply."""
+    """#12453: a reply's action buttons show only on hover or focus within the reply; #13112: its time always shows."""
 
     page = PAGE.read_text(encoding="utf-8")
 
-    def test_the_row_is_hidden_until_hover_or_focus(self) -> None:
-        self.assertIn("opacity: 0", css_rule(self.page, ".ev.assistant .actions"))
-        self.assertIn("opacity: 1", css_rule(self.page, ".ev.assistant:focus-within .actions"))
-        self.assertRegex(self.page, r"@media \(hover: hover\) \{ \.ev\.assistant:hover \.actions \{ opacity: 1;")
+    def test_the_buttons_are_hidden_until_hover_or_focus(self) -> None:
+        self.assertIn("opacity: 0", css_rule(self.page, ".ev.assistant .actions .act-btn"))
+        self.assertIn("opacity: 1", css_rule(self.page, ".ev.assistant:focus-within .actions .act-btn"))
+        self.assertRegex(self.page, r"@media \(hover: hover\) \{ \.ev\.assistant:hover \.actions \.act-btn \{ opacity: 1;")
+
+    def test_the_reply_time_is_never_hidden(self) -> None:
+        self.assertNotRegex(self.page, r"(?m)^\.ev\.assistant \.actions \{[^}]*opacity")
+        self.assertNotIn("opacity", css_rule(self.page, ".act-time"))
 
 
 if __name__ == "__main__":

@@ -205,7 +205,8 @@ class TranscriptClientTests(unittest.TestCase):
     def test_the_owner_message_is_a_bubble_with_thumbnails_above_it_and_no_row_under_it(self) -> None:
         o = self.got["owner"]
         self.assertIn("owner", o["cls"])
-        self.assertEqual(o["order"], ["thumbs", "bubble"])  # #12453: no meta line, no row under it
+        # #12453: no meta line, no action row under it; #13112: only its send time sits under the bubble.
+        self.assertEqual(o["order"], ["thumbs", "bubble", "own-time"])
         self.assertEqual(o["thumbs"], ["/api/assistants/uat/chat/attachments/att_" + "a" * 16])
 
     def test_the_header_shows_title_host_and_project(self) -> None:
@@ -282,7 +283,7 @@ class SavedThreadInChromeDomTests(unittest.TestCase):
         kinds = [e["kind"] for e in self.got["evs"]]
         self.assertEqual(kinds, ["owner", "assistant", "owner", "assistant"])
         for e in self.got["evs"][0::2]:
-            self.assertEqual(e["order"], ["bubble"], e)
+            self.assertEqual(e["order"], ["bubble", "own-time"], e)  # #13112: the send time, no action row
         for e, clock in zip(self.got["evs"][1::2], self.got["clocks"]):
             self.assertEqual(e["order"], ["fold", "files", "bubble", "extra", "actions"])
             self.assertEqual(e["actions"], ["Copy reply", "Branch from here", "Clip selection", "act-time:" + clock])
