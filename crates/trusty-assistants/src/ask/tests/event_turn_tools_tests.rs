@@ -510,8 +510,9 @@ async fn an_event_turn_prompt_names_only_registered_tools() {
 }
 
 /// #12453 M24: `Cli`, `Mcp`, `Plan` and no origin, granted or not, get the
-/// prompt the code at 2fa2f34224 built, byte for byte, both from
-/// `turn_prompt` and as the model receives it; so does `system_prompt`.
+/// prompt the code at 2fa2f34224 built plus the #12453 palace passage
+/// ([`with_palace`]), byte for byte, both from `turn_prompt` and as the model
+/// receives it; so does `system_prompt`.
 #[tokio::test]
 async fn a_full_turn_prompt_is_unchanged() {
     for granted in [false, true] {
@@ -523,12 +524,56 @@ async fn a_full_turn_prompt_is_unchanged() {
         ] {
             let (_tmp, home, prompt, _) = received(origin, false, granted).await;
             let instructions = home.read_instructions().expect("instructions");
-            let pinned = prompt_at_2fa2f34224(&home, &instructions);
+            let pinned = with_palace(&prompt_at_2fa2f34224(&home, &instructions));
             assert_eq!(prompt, pinned, "{origin:?} granted={granted}");
             assert_eq!(turn_prompt(&home, &instructions, origin), pinned);
             assert_eq!(system_prompt(&home, &instructions), pinned);
         }
     }
+}
+
+/// The #12453 palace passage, as a turn offering `memory_recall` and
+/// `okg_search` receives it.
+const PALACE: &str = "Facts the owner told you earlier live in your memory palace. Call \
+     `mcp__trusty-memory__memory_recall` for them before `okg_search`, and before you say you \
+     do not know.\n";
+
+/// `pinned` with [`PALACE`] right after the Primary OKG line.
+fn with_palace(pinned: &str) -> String {
+    let okg_line = format!("Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n");
+    assert!(pinned.contains(&okg_line), "{pinned}");
+    pinned.replacen(&okg_line, &format!("{okg_line}{PALACE}"), 1)
+}
+
+/// #12453: a turn offered `memory_recall` (a read, so an event turn too) is
+/// told the owner's facts live in its palace and to recall them before
+/// `okg_search`.
+#[tokio::test]
+async fn the_prompt_names_the_palace_when_memory_recall_is_offered() {
+    for origin in [Some(AskOrigin::Cli), Some(AskOrigin::Event)] {
+        let (_tmp, home, _, _) = received(origin, false, false).await;
+        let instructions = home.read_instructions().expect("instructions");
+        let prompt = turn_prompt(&home, &instructions, origin);
+        assert!(prompt.contains(PALACE), "{origin:?}: {prompt}");
+        let palace = prompt.find(PALACE).expect("palace");
+        assert!(
+            prompt.find("Primary OKG").expect("okg") < palace,
+            "{prompt}"
+        );
+    }
+}
+
+/// #12453: a turn not offered `memory_recall` gets the prompt it got before
+/// the palace passage, byte for byte.
+#[tokio::test]
+async fn no_palace_passage_without_memory_recall() {
+    let (_tmp, home, _, _) = received(Some(AskOrigin::Cli), false, false).await;
+    let instructions = home.read_instructions().expect("instructions");
+    let prompt = crate::ask::prompt::prompt_offering(&home, &instructions, |name| {
+        name != "mcp__trusty-memory__memory_recall"
+    });
+    assert!(!prompt.contains("memory palace"), "{prompt}");
+    assert_eq!(prompt, prompt_at_2fa2f34224(&home, &instructions));
 }
 
 /// The system prompt exactly as `ask/mod.rs` built it at 2fa2f34224, copied

@@ -29,6 +29,9 @@ use crate::memory::MemoryScope;
 /// The `servers.toml` name of the trusty-memory MCP server.
 pub const MEMORY_SERVER: &str = "trusty-memory";
 
+/// The recall read; the ask prompt names it (#12453).
+pub const MEMORY_RECALL: &str = "memory_recall";
+
 /// The trusty-memory reads an ask may call; each takes `palace`.
 ///
 /// Why: `memory_recall_all` and `palace_list` cross palaces by design, and
@@ -36,7 +39,7 @@ pub const MEMORY_SERVER: &str = "trusty-memory";
 /// palace with no palace argument, so none of the four can be held to one.
 /// Test: `super::tests::memory_read_tests::cross_palace_memory_reads_are_not_offered`.
 pub const MEMORY_READ_TOOLS: &[&str] = &[
-    "memory_recall",
+    MEMORY_RECALL,
     "memory_list",
     "kg_query",
     "kg_list_subjects",

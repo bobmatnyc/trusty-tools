@@ -9,7 +9,10 @@
 //! Test: `super::tests::event_turn_tools_tests::an_event_turn_prompt_names_only_registered_tools`,
 //! `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`.
 
+use trusty_code::mcp::composed_name;
+
 use super::about_me::is_read_class;
+use super::memory_read::{MEMORY_RECALL, MEMORY_SERVER};
 use super::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
 use super::tools::{ToolScope, scope_for_turn};
 use super::{
@@ -35,7 +38,10 @@ use crate::assistants::{AssistantHome, own_index_id};
 /// #12981: asked for something that needs a tool it does not have, the
 /// assistant says plainly it has no tool for that; a web search is not live
 /// data.
+/// #12453: where `memory_recall` is offered, it names the memory palace and
+/// asks for a recall before the OKG search.
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
+/// `tests::event_turn_tools_tests::the_prompt_names_the_palace_when_memory_recall_is_offered`,
 /// `tests::tools_tests::the_system_prompt_says_when_it_has_no_tool`,
 /// `tests::save_markdown_tests::the_system_prompt_says_when_to_save_markdown`,
 /// `tests::save_markdown_tests::the_prompt_and_tool_steer_to_two_short_saves`,
@@ -95,8 +101,9 @@ fn offered(scope: ToolScope, name: &str) -> bool {
 }
 
 /// The prompt text with the passages naming each tool `offers` holds.
-/// Test: `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`.
-fn prompt_offering(
+/// Test: `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`,
+/// `super::tests::event_turn_tools_tests::no_palace_passage_without_memory_recall`.
+pub(super) fn prompt_offering(
     home: &AssistantHome,
     instructions: &str,
     offers: impl Fn(&str) -> bool,
@@ -117,6 +124,20 @@ fn prompt_offering(
         ));
     }
     out.push('\n');
+    // #12453: offered `memory_recall`, Izzie called only `okg_search`; the
+    // palace passage names the recall first, and only where it is offered.
+    let recall = composed_name(MEMORY_SERVER, MEMORY_RECALL);
+    if offers(recall.as_str()) {
+        let okg = if offers(OKG_SEARCH_TOOL_NAME) {
+            format!(" before `{OKG_SEARCH_TOOL_NAME}`, and")
+        } else {
+            String::new()
+        };
+        out.push_str(&format!(
+            "Facts the owner told you earlier live in your memory palace. Call `{recall}` for \
+             them{okg} before you say you do not know.\n"
+        ));
+    }
     let save = offers(SAVE_MARKDOWN_TOOL_NAME);
     let send = offers(SEND_EMAIL_TOOL_NAME);
     let writes: Vec<String> = [
