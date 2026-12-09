@@ -16,7 +16,7 @@
 //! `non_readonly_profiles_are_never_refused`, and the dispatch-level
 //! `server::scope_tests`.
 
-use crate::api::constants::READONLY_SCOPES;
+use crate::api::constants::{CALENDAR_READONLY_SCOPE, READONLY_CALENDAR_SCOPES};
 use crate::openrpc::scopes_for_tool;
 
 const GMAIL_READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly";
@@ -50,6 +50,21 @@ fn readonly_scope_for_tool(name: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a Calendar tool call only reads, given its `action`.
+///
+/// Why: `manage_calendars` and `manage_events` mix reads and writes under one
+/// tool name, and the read-only scope covers only the `list` action (#13118).
+/// What: `query_free_busy` always reads; the two `manage_*` tools read only
+/// for `action == "list"`; any other tool or action is not a Calendar read.
+/// Test: `calendar_reads_pass_on_readonly_calendar_profile`.
+fn is_calendar_read(tool: &str, action: Option<&str>) -> bool {
+    match tool {
+        "query_free_busy" => true,
+        "manage_calendars" | "manage_events" => action == Some("list"),
+        _ => false,
+    }
+}
+
 /// Tools that touch only local state and never call a Google API.
 fn is_local_tool(name: &str) -> bool {
     matches!(
@@ -75,24 +90,50 @@ fn is_local_tool(name: &str) -> bool {
 /// `read_tools_pass_on_readonly_profile`,
 /// `non_readonly_profiles_are_never_refused`.
 pub fn readonly_refusal(tool: &str, profile: &str, granted: &[String]) -> Option<String> {
+    readonly_refusal_for_call(tool, None, profile, granted)
+}
+
+// #13118: read-only calendar preset (rung 5 of #12453)
+/// [`readonly_refusal`] for a call that carries an `action`.
+///
+/// Why: a Calendar `list` is a read; without the action the guard would
+/// refuse it on a `readonly-calendar` profile.
+/// What: as [`readonly_refusal`], except a Calendar read (see
+/// `is_calendar_read`) needs only `calendar.readonly`. A profile counts as
+/// read-only when every recorded scope is a [`READONLY_CALENDAR_SCOPES`]
+/// member, which holds for both `readonly` and `readonly-calendar` profiles.
+/// Test: `calendar_reads_pass_on_readonly_calendar_profile`,
+/// `calendar_writes_refused_on_readonly_calendar_profile`,
+/// `readonly_profile_without_calendar_scope_refuses_calendar_reads`.
+pub fn readonly_refusal_for_call(
+    tool: &str,
+    action: Option<&str>,
+    profile: &str,
+    granted: &[String],
+) -> Option<String> {
     let is_readonly_profile = !granted.is_empty()
         && granted
             .iter()
-            .all(|s| READONLY_SCOPES.contains(&s.as_str()));
+            .all(|s| READONLY_CALENDAR_SCOPES.contains(&s.as_str()));
     if !is_readonly_profile || is_local_tool(tool) {
         return None;
     }
     let has = |scope: &str| granted.iter().any(|g| g == scope);
-    let missing = match readonly_scope_for_tool(tool) {
+    let read_scope = if is_calendar_read(tool, action) {
+        Some(CALENDAR_READONLY_SCOPE)
+    } else {
+        readonly_scope_for_tool(tool)
+    };
+    let missing = match read_scope {
         Some(read_scope) if has(read_scope) => return None,
         Some(read_scope) => read_scope,
         None => scopes_for_tool(tool).iter().copied().find(|s| !has(s))?,
     };
     Some(format!(
         "tool '{tool}' needs OAuth scope {missing}, which read-only profile '{profile}' \
-         was not granted (it was set up with `--scopes readonly`). Use a profile with \
+         was not granted (it was set up with a read-only `--scopes` preset). Use a profile with \
          the full scope set, or re-run `trusty-gworkspace-mcp setup --profile {profile}` \
-         without `--scopes readonly`."
+         without `--scopes`."
     ))
 }
 
@@ -101,7 +142,17 @@ mod tests {
     use super::*;
 
     fn readonly() -> Vec<String> {
-        READONLY_SCOPES.iter().map(|s| s.to_string()).collect()
+        crate::api::constants::READONLY_SCOPES
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    }
+
+    fn readonly_calendar() -> Vec<String> {
+        READONLY_CALENDAR_SCOPES
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
     }
 
     /// Why: every write tool must be refused on a read-only profile, and the
@@ -116,7 +167,11 @@ mod tests {
         let mut refused = 0;
         for tool in tools["tools"].as_array().unwrap() {
             let name = tool["name"].as_str().unwrap();
-            if is_local_tool(name) || readonly_scope_for_tool(name).is_some() {
+            // #13118: `query_free_busy` is a Calendar read, tested separately.
+            if is_local_tool(name)
+                || readonly_scope_for_tool(name).is_some()
+                || is_calendar_read(name, None)
+            {
                 continue;
             }
             let msg = readonly_refusal(name, "ro", &granted)
@@ -159,6 +214,72 @@ mod tests {
             .collect();
         let msg = readonly_refusal("search_drive_files", "ro", &no_drive).unwrap();
         assert!(msg.contains(DRIVE_READONLY), "{msg}");
+    }
+
+    /// Why: the calendar preset exists so the assistant can read availability.
+    /// What: free/busy and `list` actions pass on a six-scope profile.
+    /// Test: this test.
+    #[test]
+    fn calendar_reads_pass_on_readonly_calendar_profile() {
+        let granted = readonly_calendar();
+        for (tool, action) in [
+            ("query_free_busy", None),
+            ("manage_events", Some("list")),
+            ("manage_calendars", Some("list")),
+            ("search_gmail_messages", None),
+        ] {
+            assert_eq!(
+                readonly_refusal_for_call(tool, action, "rc", &granted),
+                None,
+                "{tool} {action:?}"
+            );
+        }
+    }
+
+    /// Why: no write tool or Calendar write action may be reachable on a
+    /// `readonly-calendar` profile.
+    /// What: every registry tool the read-only profile refuses is also refused
+    /// here, and each Calendar write action (and a missing action) is refused.
+    /// Test: this test.
+    #[test]
+    fn calendar_writes_refused_on_readonly_calendar_profile() {
+        let granted = readonly_calendar();
+        for action in [Some("create"), Some("update"), Some("delete"), None] {
+            for tool in ["manage_events", "manage_calendars"] {
+                let msg = readonly_refusal_for_call(tool, action, "rc", &granted)
+                    .unwrap_or_else(|| panic!("{tool} {action:?} must be refused"));
+                assert!(msg.contains("'rc'"), "{msg}");
+            }
+        }
+        for tool in crate::tools::tool_list_response()["tools"]
+            .as_array()
+            .unwrap()
+        {
+            let name = tool["name"].as_str().unwrap();
+            if is_local_tool(name)
+                || readonly_scope_for_tool(name).is_some()
+                || is_calendar_read(name, Some("list"))
+            {
+                continue;
+            }
+            assert!(
+                readonly_refusal_for_call(name, Some("list"), "rc", &granted).is_some(),
+                "write tool {name} must be refused"
+            );
+        }
+    }
+
+    /// Why: a `readonly` profile has no Calendar scope and keeps refusing
+    /// Calendar calls, now naming the narrow scope that would admit a read.
+    /// What: five-scope grant, free/busy and events list are refused.
+    /// Test: this test.
+    #[test]
+    fn readonly_profile_without_calendar_scope_refuses_calendar_reads() {
+        let granted = readonly();
+        for (tool, action) in [("query_free_busy", None), ("manage_events", Some("list"))] {
+            let msg = readonly_refusal_for_call(tool, action, "ro", &granted).unwrap();
+            assert!(msg.contains(CALENDAR_READONLY_SCOPE), "{msg}");
+        }
     }
 
     /// Why: the default must stay exactly as today.
