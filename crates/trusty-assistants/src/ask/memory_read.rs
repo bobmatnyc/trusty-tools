@@ -15,6 +15,7 @@
 //! refused, never forwarded unscoped.
 //! Test: `super::tests::memory_read_tests` — the whole module.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -51,8 +52,14 @@ pub const MEMORY_READ_TOOLS: &[&str] = &[
 /// `super::tests::memory_read_tests::an_unresolvable_own_palace_refuses_every_memory_read`,
 /// `super::tests::memory_read_tests::a_foreign_palace_is_refused_on_the_bound_registry_path`.
 pub fn own_palace_of(home: &AssistantHome) -> Result<String, String> {
-    let id = home.id().as_str();
-    let stores = crate::stores::binding::load_stores(&crate::agents::agents_dir_candidates(), id);
+    own_palace_in(&crate::agents::agents_dir_candidates(), home)
+}
+
+/// [`own_palace_of`] against explicit agent dirs; an `agent.toml` that exists
+/// but does not parse is an error, never "no bindings" (#12453 M47).
+/// Test: `super::tests::memory_write_tests::a_malformed_agent_toml_refuses_the_own_palace`.
+pub(crate) fn own_palace_in(dirs: &[PathBuf], home: &AssistantHome) -> Result<String, String> {
+    let stores = crate::stores::binding::load_stores_strict(dirs, home.id().as_str())?;
     let config = read_memory_config(home);
     // #12453 M47: one rule with the tools; no `bind_automatic` precondition.
     let (own, _) = own_palace_for(home, stores.as_ref().and_then(|s| s.primary()), &config)

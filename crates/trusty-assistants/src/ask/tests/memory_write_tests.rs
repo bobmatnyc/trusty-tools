@@ -17,8 +17,8 @@ use trusty_code::mcp::McpToolSet;
 
 use super::{Scripted, empty_servers, text, tool_call, tool_names, unbound};
 use crate::ask::about_me::AboutTurn;
-use crate::ask::memory_read::own_palace_of;
-use crate::ask::memory_write::{MEMORY_WRITE_TOOLS, TEST_SOCKET};
+use crate::ask::memory_read::{own_palace_in, own_palace_of};
+use crate::ask::memory_write::{MEMORY_WRITE_TOOLS, TEST_SOCKET, write_palace_in};
 use crate::ask::tools::build_registry_bound;
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
@@ -294,4 +294,133 @@ async fn another_assistants_palace_is_refused() {
     assert!(results[1].contains("refused"), "{results:?}");
     assert!(!results[2].contains("A's fact"), "{results:?}");
     assert_eq!(rows(&drawers), vec![(palace_a, "A's fact".into())]);
+}
+
+/// Why: #12453 M47 — a home copied from `izzie` to `izzie2` carries izzie's
+/// pinned `state.json`. The ask path refuses that pin, so izzie2 neither
+/// reads, writes nor forgets in izzie's palace; izzie's fact survives.
+#[tokio::test]
+async fn a_copied_pin_is_refused_on_the_ask_path() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let izzie = home(&tmp, "izzie");
+    let copy = home(&tmp, "izzie2");
+    let palace = own_palace_of(&izzie).expect("izzie's palace");
+    let pin = format!(
+        r#"{{"assistant_id":"izzie","namespace":"{palace}","revision":"r","cross_palace_query":false}}"#
+    );
+    for h in [&izzie, &copy] {
+        let state = h.path().join("stores/memory-policy/state.json");
+        std::fs::create_dir_all(state.parent().expect("parent")).expect("mkdir");
+        std::fs::write(state, &pin).expect("write pin");
+    }
+    assert_eq!(own_palace_of(&izzie).as_deref(), Ok(palace.as_str()));
+    // The reads and the write tools both take this one resolution.
+    let refused = own_palace_of(&copy).expect_err("a copied pin resolves no palace");
+    assert!(refused.contains("does not match"), "{refused}");
+
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let cli = Some(AskOrigin::Cli);
+    let (_, saved) = ask(
+        &tmp,
+        &izzie,
+        cli,
+        false,
+        daemon.socket(),
+        &[("memory_remember", json!({"text": "Izzie's fact"}))],
+    )
+    .await;
+    assert!(saved[0].contains("stored"), "{saved:?}");
+    let drawer = drawers.lock().expect("lock")[0].1.clone();
+
+    let (_, results) = ask(
+        &tmp,
+        &copy,
+        cli,
+        false,
+        daemon.socket(),
+        &[
+            ("memory_remember", json!({"text": "Copy's fact"})),
+            ("memory_forget", json!({"drawer_id": drawer})),
+            ("memory_list", json!({})),
+        ],
+    )
+    .await;
+    assert_eq!(results.len(), 3, "{results:?}");
+    for result in &results {
+        assert!(result.contains("does not match"), "{results:?}");
+    }
+    assert_eq!(rows(&drawers), vec![(palace, "Izzie's fact".into())]);
+}
+
+/// An agents dir with an `assistant` base and one instance per name.
+fn agents_dir(tmp: &tempfile::TempDir, names: &[&str]) -> std::path::PathBuf {
+    let dir = tmp.path().join("agents");
+    std::fs::create_dir_all(&dir).expect("mkdir agents");
+    let base = "[agent]\nname='assistant'\nrole='assistant'\nmodel='fixture'\ndescription='fixture'\n[llm]\nmax_tokens=128\ntemperature=0.0\n[system_prompt]\ncontent='fixture'\n";
+    std::fs::write(dir.join("assistant.toml"), base).expect("write base");
+    for name in names {
+        let config = base.replace(
+            "name='assistant'",
+            &format!("name='{name}'\nextends='assistant'"),
+        );
+        std::fs::write(dir.join(format!("{name}.toml")), config).expect("write instance");
+    }
+    dir
+}
+
+/// Why: #12453 M47 — an `agent.toml` that exists but does not parse refuses
+/// the own palace, where it used to read as "no bindings" and send a bound
+/// assistant to `assistant-<hash>`; a missing one keeps the derived palace.
+#[test]
+fn a_malformed_agent_toml_refuses_the_own_palace() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let dirs = vec![agents_dir(&tmp, &[])];
+    assert_eq!(
+        own_palace_in(&dirs, &a),
+        Ok(crate::assistants::derived_palace("home-a")),
+        "a missing agent.toml keeps the derived palace"
+    );
+    std::fs::write(
+        dirs[0].join("home-a.toml"),
+        "[[stores]]\nname = 'a'\npalace = 'cto'\n[[stores\n",
+    )
+    .expect("write malformed");
+    let refused = own_palace_in(&dirs, &a).expect_err("a malformed agent.toml is refused");
+    assert!(refused.contains("does not parse"), "{refused}");
+}
+
+/// Why: #12453 M47 (check C3) — two homes naming the same `[memory] palace`
+/// get no usable memory write: the ask path runs the tool path's "also bound
+/// to another assistant" check before the write tools hold a palace.
+#[test]
+fn two_homes_sharing_a_palace_get_no_memory_write() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dirs = vec![agents_dir(&tmp, &["home-a", "home-b"])];
+    // The policy store refuses a symlinked path, such as macOS `/var`.
+    let root = tmp.path().canonicalize().expect("canonical").join("homes");
+    let home = |id: &str| {
+        let home = AssistantHome::under(&root, AssistantInstanceId::new(id).expect("valid id"));
+        home.ensure().expect("ensure");
+        home
+    };
+    let (a, b) = (home("home-a"), home("home-b"));
+    std::fs::write(a.config_path(), "[memory]\npalace = \"shared\"\n").expect("config a");
+    assert_eq!(
+        write_palace_in(&dirs, &a, own_palace_in(&dirs, &a)),
+        Ok("shared".to_string()),
+        "control: an unshared palace is writable"
+    );
+
+    std::fs::write(b.config_path(), "[memory]\npalace = \"shared\"\n").expect("config b");
+    for (me, other) in [(&a, "home-b"), (&b, "home-a")] {
+        let own = own_palace_in(&dirs, me);
+        assert_eq!(own.as_deref(), Ok("shared"));
+        let refused = write_palace_in(&dirs, me, own).expect_err("a shared palace is refused");
+        assert!(
+            refused.contains(&format!("also bound to {other}")),
+            "{refused}"
+        );
+    }
 }

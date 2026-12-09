@@ -4,7 +4,7 @@ use super::{AssistantHome, AssistantInstanceId};
 use crate::knowledge::{KnowledgeError, Result, persistence};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MemoryPolicy {
@@ -86,30 +86,7 @@ fn resolve_at(
         &read_memory_config(&home),
     )
     .map_err(|e| KnowledgeError::InvalidState(e.to_string()))?;
-    for other in instances.iter().filter(|id| id.as_str() != name) {
-        let other_home = AssistantHome::under(root.clone(), other.clone());
-        let stored: Option<MemoryPolicy> =
-            persistence::read(&other_home.path().join("stores/memory-policy/state.json"))?;
-        let other_config = crate::agents::AgentConfig::by_name_in(dirs, other.as_str())
-            .map_err(|e| KnowledgeError::Unavailable(e.to_string()))?;
-        if stored.as_ref().is_some_and(|p| p.namespace == namespace)
-            || other_config
-                .stores
-                .bindings
-                .iter()
-                .any(|b| b.palace.as_deref() == Some(&namespace))
-            || (other_config
-                .stores
-                .bindings
-                .iter()
-                .all(|b| b.palace.is_none())
-                && namespace == derived_namespace(other.as_str()))
-        {
-            return Err(KnowledgeError::InvalidState(format!(
-                "Memory namespace {namespace} is also bound to {other}; repair ownership before using memory"
-            )));
-        }
-    }
+    ensure_unshared(dirs, &instances, &root, name, &namespace)?;
     let mut policy = old.clone().unwrap_or(MemoryPolicy {
         assistant_id: name.into(),
         namespace,
@@ -144,6 +121,44 @@ fn resolve_at(
         persistence::write_bytes(&path, &data)?;
     }
     Ok(policy)
+}
+
+/// Refuse `namespace` when another discovered instance also claims it.
+///
+/// Why: two assistants writing one palace can read, overwrite and forget each
+/// other's facts. What: for every discovered instance but `name`, its pinned
+/// namespace, any `[[stores]] palace`, its `[memory] palace` (#12453 M47), or,
+/// with no binding palace, its derived name equal to `namespace` is an error.
+/// Test: `policy_persists_legacy_binding_and_rejects_stale_revision`,
+/// `crate::ask::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_write`.
+pub(crate) fn ensure_unshared(
+    dirs: &[PathBuf],
+    instances: &[AssistantInstanceId],
+    root: &Path,
+    name: &str,
+    namespace: &str,
+) -> Result<()> {
+    for other in instances.iter().filter(|id| id.as_str() != name) {
+        let other_home = AssistantHome::under(root, other.clone());
+        let stored: Option<MemoryPolicy> = persistence::read(&state_path(&other_home))?;
+        let other_config = crate::agents::AgentConfig::by_name_in(dirs, other.as_str())
+            .map_err(|e| KnowledgeError::Unavailable(e.to_string()))?;
+        let bindings = &other_config.stores.bindings;
+        let configured = read_memory_config(&other_home).palace;
+        if stored.as_ref().is_some_and(|p| p.namespace == namespace)
+            || bindings
+                .iter()
+                .any(|b| b.palace.as_deref() == Some(namespace))
+            || configured.as_deref().map(str::trim) == Some(namespace)
+            || (bindings.iter().all(|b| b.palace.is_none())
+                && namespace == derived_namespace(other.as_str()))
+        {
+            return Err(KnowledgeError::InvalidState(format!(
+                "Memory namespace {namespace} is also bound to {other}; repair ownership before using memory"
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

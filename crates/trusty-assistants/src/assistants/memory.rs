@@ -128,6 +128,15 @@ pub enum OwnPalaceError {
          repair ownership before using memory"
     )]
     PinConflict { pinned: String, bound: String },
+    /// The pin was written for another assistant, e.g. a copied home.
+    #[error(
+        "memory identity does not match this assistant: the pinned namespace \
+         belongs to `{owner}`, not `{home}`; repair ownership before using memory"
+    )]
+    PinForeign { owner: String, home: String },
+    /// The pinned namespace is blank or carries a path or wildcard character.
+    #[error("pinned memory namespace `{0}` is not a valid palace id")]
+    PinInvalid(String),
 }
 
 /// The palace derived from an assistant name: `assistant-<sha256(name)>`,
@@ -178,10 +187,12 @@ pub fn own_palace(
 /// rewrite that no longer runs. One function with no such precondition makes
 /// both resolve the same palace.
 /// What: the namespace pinned in `stores/memory-policy/state.json` when one
-/// is (an error when it disagrees with the binding's palace), else
-/// [`own_palace`]. Reads only; the tools' policy resolve writes the pin.
+/// is (an error when it was written for another assistant, is not a valid
+/// palace id, or disagrees with the binding's palace), else [`own_palace`].
+/// Reads only; the tools' policy resolve writes the pin.
 /// Test: `crate::assistants::memory_policy::tests::chat_and_tool_paths_resolve_one_palace`,
-/// `crate::assistants::memory_policy::tests::a_pinned_namespace_is_kept_by_both_paths`.
+/// `crate::assistants::memory_policy::tests::a_pinned_namespace_is_kept_by_both_paths`,
+/// `crate::ask::tests::memory_write_tests::a_copied_pin_is_refused_on_the_ask_path`.
 pub fn own_palace_for(
     home: &AssistantHome,
     binding: Option<&AgentStoreBinding>,
@@ -197,7 +208,19 @@ pub fn own_palace_for(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(OwnPalaceError::PinUnreadable(e.to_string())),
     };
-    if let Some(pinned) = pinned.map(|p| p.namespace) {
+    if let Some(policy) = pinned {
+        // #12453 M47: a pin is honoured only for the home it was written for,
+        // the check `memory_policy::resolve_at` makes on the tool path.
+        if policy.assistant_id != home.id().as_str() {
+            return Err(OwnPalaceError::PinForeign {
+                owner: policy.assistant_id,
+                home: home.id().as_str().to_string(),
+            });
+        }
+        let pinned = policy.namespace;
+        if pinned.trim().is_empty() || pinned.contains(['/', '\\', '*']) {
+            return Err(OwnPalaceError::PinInvalid(pinned));
+        }
         if let Some(bound) = binding
             .and_then(|b| b.palace.as_deref())
             .and_then(non_blank)

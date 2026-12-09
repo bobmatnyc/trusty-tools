@@ -402,6 +402,8 @@ pub fn build_registry_bound(
     super::skills::register_skills(&mut registry, home); // #12981: this home's own skills.
     // #12453 M47: own-palace remember/list/forget, owner-channel turns only.
     if memory_write::owner_may_write(&turn) {
+        // #12453 M47: refused when another instance claims the palace.
+        let own_for_writes = memory_write::write_palace(home, own_for_writes);
         memory_write::register(&mut registry, assistant, own_for_writes);
     }
     // #12453 M24: before the two listings, so each lists only what stays.

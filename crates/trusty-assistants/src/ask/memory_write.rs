@@ -22,6 +22,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use super::about_me::AboutTurn;
 use super::owner_turns::{AskOrigin, AskTurn};
 use super::tools::{ToolScope, scope_for_turn};
+use crate::assistants::{AssistantHome, memory_policy};
 use crate::tools::assistant_memory::{execute_in_palace, own_palace_schema};
 
 /// Saves a fact, optionally into a `fact_key` slot that a later write replaces.
@@ -69,6 +70,37 @@ pub(crate) fn owner_may_write(turn: &AboutTurn) -> bool {
     // #12453 M47: the #12927 owner-channel rule, and never an event turn.
     AskOrigin::is_owner_channel(turn.origin)
         && scope_for_turn(turn.origin, turn.thread_origin) == ToolScope::Full
+}
+
+/// The palace the write tools use: `own`, unless another instance claims it.
+///
+/// Why: #12453 M47 — two homes naming one `[memory] palace` would write to
+/// and forget from one palace. What: [`write_palace_in`] over the real dirs.
+/// Test: `super::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_write`.
+pub(crate) fn write_palace(
+    home: &AssistantHome,
+    own: Result<String, String>,
+) -> Result<String, String> {
+    write_palace_in(&crate::agents::agents_dir_candidates(), home, own)
+}
+
+/// `own`, refused when [`memory_policy::ensure_unshared`] — the tool path's
+/// collision check — finds another discovered instance claiming it.
+/// Test: `super::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_write`.
+pub(crate) fn write_palace_in(
+    dirs: &[PathBuf],
+    home: &AssistantHome,
+    own: Result<String, String>,
+) -> Result<String, String> {
+    let own = own?;
+    let root = home
+        .path()
+        .parent()
+        .ok_or("the assistant home has no root directory")?;
+    let instances = crate::assistants::discover_instances(dirs);
+    memory_policy::ensure_unshared(dirs, &instances, root, home.id().as_str(), &own)
+        .map(|()| own)
+        .map_err(|e| e.to_string())
 }
 
 /// Register [`MEMORY_WRITE_TOOLS`] for `assistant`, held to `own`.

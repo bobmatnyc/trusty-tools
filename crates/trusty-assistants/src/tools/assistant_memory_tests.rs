@@ -79,6 +79,39 @@ pub(crate) async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon 
     .await
 }
 
+/// Why: #12453 M47 — a `fact_key` write the daemon stores but does not
+/// answer as tier C left the slot's old fact current; the call is an error
+/// that names the stray drawer, so the model can forget it.
+#[tokio::test]
+async fn a_slot_write_the_daemon_did_not_replace_is_an_error() {
+    let one = policy("one");
+    let palace = one.namespace.clone();
+    let daemon = uds_mock::spawn(move |method: &str, _params: Value| {
+        let (method, palace) = (method.to_string(), palace.clone());
+        Box::pin(async move {
+            match method.as_str() {
+                "palace_list" => Ok(json!({ "palaces": [palace] })),
+                "memory_remember" => {
+                    Ok(json!({"status": "stored", "drawer_id": "d-stray", "tier": "E"}))
+                }
+                _ => Err(RpcError::method_not_found(&method, &[])),
+            }
+        })
+    })
+    .await;
+    let error = run(
+        &daemon,
+        &one,
+        "memory_remember",
+        json!({"text": "Favourite colour is teal", "fact_key": "pref:colour/favourite"}),
+    )
+    .await
+    .expect_err("an unreplaced slot is an error")
+    .to_string();
+    assert!(error.contains("did not replace"), "{error}");
+    assert!(error.contains("as drawer d-stray"), "{error}");
+}
+
 /// Run one tool operation for `policy` through the bound argument rules.
 async fn run(
     daemon: &uds_mock::MockMemoryDaemon,

@@ -346,7 +346,12 @@ async fn call(
         // #12453 M47: a slot the daemon refused leaves the old fact current.
         anyhow::ensure!(
             !slot || result.get("tier").and_then(Value::as_str) == Some("C"),
-            "Memory was stored but did not replace the slot's prior fact: {result}"
+            "Memory was stored as drawer {} but did not replace the slot's prior fact; \
+             forget that drawer to keep the old fact current: {result}",
+            result
+                .get("drawer_id")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
         );
     }
     if method == "memory_forget" {
