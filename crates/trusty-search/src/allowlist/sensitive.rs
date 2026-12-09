@@ -1,7 +1,7 @@
 //! Denylist classes and the per-root sensitive-path opt-in.
 //!
-//! Why (#13137): owner ruling 2026-12-09 — authorized user access takes
-//! precedence over the denylist. `index add --allow-sensitive-path` used to
+//! Why: authorized user access takes precedence over the denylist (see
+//! #13137). `index add --allow-sensitive-path` used to
 //! relax only the path-prefix class and was not stored, so a folder under
 //! `~/Library` could never be indexed and every later gate re-checked strictly.
 //! What: [`SensitiveClass`] names the four denylist classes; [`class_denial`]
