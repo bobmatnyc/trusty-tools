@@ -355,8 +355,9 @@ live() {
 fake_bins live-ok ""
 live live-ok 0 "inference=local model=local/fake-model"
 grep -q ": PASS$" "$WORK/live-ok.out" || fail "live-ok: no PASS line"
+LIVE_OK_HOME="$WORK/live-ok-dir/home"  # the faked run's HOME (<dir>/home)
 for id in recall-a recall-b; do
-  grep -qx 'model = "local/fake-model"' "$WORK/live-ok-dir/home/trusty-agents/$id/config.toml" 2>/dev/null \
+  grep -qx 'model = "local/fake-model"' "$LIVE_OK_HOME/trusty-agents/$id/config.toml" 2>/dev/null \
     || fail "live-ok: $id config.toml does not name local/fake-model"
 done
 for sub in ask-daemon mcp-serve ask; do
