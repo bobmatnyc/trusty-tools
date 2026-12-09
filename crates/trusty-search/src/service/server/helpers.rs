@@ -42,7 +42,7 @@ use crate::core::registry::{IndexHandle, IndexId};
 ///
 /// What: in order — (1) rejects empty/non-absolute paths (no I/O); (2)
 /// checks `is_dir` via `tokio::fs::metadata`; (3) canonicalizes via
-/// `tokio::fs::canonicalize`; (4) calls `crate::allowlist::denial_for_root` on
+/// `tokio::fs::canonicalize`; (4) calls `crate::allowlist::daemon_denial_for_root` on
 /// the canonical path (`allow_sensitive_path` skips the prefix class only; a
 /// flagged exact `Explicit` entry overrides every class, #13137) and returns
 /// 400 with the denial reason when matched.
@@ -141,7 +141,7 @@ pub(super) async fn validate_root_path(
     // #13137: the root's own flagged `Explicit` entry overrides every class;
     // the request-body flag still relaxes the prefix class only.
     let denial =
-        crate::allowlist::denial_for_root(&canonical, allowlist_paths, allow_sensitive_path);
+        crate::allowlist::daemon_denial_for_root(&canonical, allowlist_paths, allow_sensitive_path);
     if let Some(reason) = denial {
         tracing::warn!(
             path = %canonical.display(),

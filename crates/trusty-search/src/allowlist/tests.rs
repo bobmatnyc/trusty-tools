@@ -108,6 +108,35 @@ fn plain_index_refusal_names_allow_sensitive_path_hint() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A daemon refusal names the command only for the folder classes.
+///
+/// Why: #13137 — an agent reads daemon responses, so the credential and
+/// `.env` refusals point the user at their own terminal instead; the CLI
+/// keeps the full command for every class.
+/// What: compares `daemon_denial_for_root` with `denial_for_root` per class.
+/// Test: this test.
+#[test]
+fn daemon_denial_names_the_command_only_for_folder_classes() {
+    let dir = tmp_dir("daemon-hint");
+    let paths = super::AllowlistPaths::default()
+        .with_allowlist(allowlist_file(&dir))
+        .with_project_paths(dir.join("no-projects.json"));
+    for path in ["/srv/app/secrets", "/srv/app/.env"] {
+        let path = PathBuf::from(path);
+        let daemon = super::daemon_denial_for_root(&path, &paths, false).unwrap();
+        assert!(!daemon.contains("--allow-sensitive-path"), "got: {daemon}");
+        assert!(!daemon.contains("trusty-search index"), "got: {daemon}");
+        assert!(daemon.contains("refused as sensitive"), "got: {daemon}");
+        assert!(daemon.contains("own terminal"), "got: {daemon}");
+        let cli = super::denial_for_root(&path, &paths, false).unwrap();
+        assert!(cli.contains("--allow-sensitive-path"), "got: {cli}");
+    }
+    let tmp = PathBuf::from("/private/tmp/my-project");
+    let daemon = super::daemon_denial_for_root(&tmp, &paths, false).unwrap();
+    assert!(daemon.contains("--allow-sensitive-path"), "got: {daemon}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// `is_denied_allowing_sensitive_path` permits every OS-temp / app-support
 /// prefix that plain `is_denied` refuses (owner directive: explicit index
 /// requests may opt into indexing a scratch directory).

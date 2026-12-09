@@ -38,6 +38,27 @@ async fn validate_root_path_refuses_library_and_names_flag() {
     }
 }
 
+/// The daemon refusal of a credential-named root gives no command (#13137).
+#[tokio::test]
+async fn validate_root_path_refuses_credential_root_without_the_command() {
+    let cfg = tempfile::tempdir().expect("tempdir");
+    let root = cfg
+        .path()
+        .canonicalize()
+        .expect("canonical")
+        .join("secrets");
+    std::fs::create_dir_all(&root).expect("root");
+    // The body flag skips the prefix class, so the credential class reports.
+    let (status, body) = super::helpers::validate_root_path(&root, true, &empty_paths(cfg.path()))
+        .await
+        .expect_err("a credential-named root is refused");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let error = body["error"].as_str().unwrap_or_default();
+    assert!(error.contains("sensitive component"), "{error}");
+    assert!(!error.contains("--allow-sensitive-path"), "{error}");
+    assert!(error.contains("own terminal"), "{error}");
+}
+
 #[tokio::test]
 async fn validate_root_path_admits_flagged_library_entry_only() {
     let home = FakeHome::new();

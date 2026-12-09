@@ -26,6 +26,37 @@ use super::{
 pub(super) const FLAG_HINT: &str = " (to index this exact folder anyway, approve it with \
      `trusty-search index add --allow-sensitive-path <path>`)";
 
+/// Daemon-surface text for the credential and `.env` classes: no command.
+///
+/// #13137: a daemon (MCP) response reaches an agent, which should not be
+/// handed the command that opens a credential folder; the user approves it.
+pub(super) const TERMINAL_HINT: &str = " (refused as sensitive; the user can approve this \
+     exact folder from their own terminal)";
+
+/// Which approval pointer a denial carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Hint {
+    /// No pointer (log-only callers).
+    Off,
+    /// The CLI: the full command for every class.
+    Cli,
+    /// A daemon response: the command only for the home-folder and
+    /// path-prefix classes; [`TERMINAL_HINT`] for the others.
+    Daemon,
+}
+
+impl Hint {
+    /// The text appended to a denial of `class`.
+    pub(super) fn text(self, class: SensitiveClass) -> &'static str {
+        match (self, class) {
+            (Hint::Off, _) => "",
+            (Hint::Cli, _)
+            | (Hint::Daemon, SensitiveClass::HomeTopDir | SensitiveClass::PathPrefix) => FLAG_HINT,
+            (Hint::Daemon, _) => TERMINAL_HINT,
+        }
+    }
+}
+
 /// One class of the hard denylist.
 ///
 /// Why: an allowlist entry records which classes its opt-in overrode, and
@@ -164,7 +195,31 @@ pub fn sensitive_classes(path: &Path) -> Vec<SensitiveClass> {
 /// Test: `denial_for_root_honours_only_a_flagged_exact_entry`,
 /// `request_body_flag_does_not_admit_library`.
 pub fn denial_for_root(path: &Path, paths: &AllowlistPaths, prefix_opt_in: bool) -> Option<String> {
-    let reason = super::is_denied_inner(path, prefix_opt_in, true)?;
+    denial_with_hint(path, paths, prefix_opt_in, Hint::Cli)
+}
+
+/// [`denial_for_root`] for a daemon (HTTP, socket, MCP) response.
+///
+/// Why (#13137): an agent reads these responses; the credential and `.env`
+/// classes must not hand it the command that approves the folder.
+/// What: same gate; the refusal carries [`Hint::Daemon`] text.
+/// Test: `daemon_denial_names_the_command_only_for_folder_classes`,
+/// `validate_root_path_refuses_library_and_names_flag`.
+pub fn daemon_denial_for_root(
+    path: &Path,
+    paths: &AllowlistPaths,
+    prefix_opt_in: bool,
+) -> Option<String> {
+    denial_with_hint(path, paths, prefix_opt_in, Hint::Daemon)
+}
+
+fn denial_with_hint(
+    path: &Path,
+    paths: &AllowlistPaths,
+    prefix_opt_in: bool,
+    hint: Hint,
+) -> Option<String> {
+    let reason = super::is_denied_inner(path, prefix_opt_in, hint)?;
     if explicit_sensitive_override(path, paths) {
         tracing::debug!(
             path = %path.display(),
