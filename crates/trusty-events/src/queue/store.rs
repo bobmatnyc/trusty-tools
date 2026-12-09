@@ -1,6 +1,12 @@
 //! The queue store interface and its error type (#13151).
 //!
-//! The handlers use a synchronous store on the blocking pool.
+//! Why: the RPC handlers see only [`QueueStore`], so a test can inject a store
+//! whose writes fail and prove a store error never reaches a caller as success.
+//! What: a synchronous trait over [`super::database::RedbStore`]. Every write
+//! commits before it returns `Ok`; the async handlers call it on the blocking
+//! pool.
+//! Test: `super::tests::a_store_write_error_is_an_rpc_error_not_a_success`,
+//! `super::tests::publish_returns_only_after_durable_commit`.
 
 use std::path::PathBuf;
 

@@ -1,4 +1,16 @@
-//! Local durable delivery records and their per-recipient ready index.
+//! The redb queue store: delivery records and their per-recipient pending
+//! index (#13151, plan v3 section C).
+//!
+//! Why: a message must survive a crash between the publish reply and the
+//! stream send, and the record and its index must never disagree. One redb
+//! write transaction per publish or ack gives both.
+//! What: `messages` maps (recipient, id) to the record and its status;
+//! `pending` maps (recipient, seq) to the id of each unacked message, in
+//! publish order; `pending_counts` caps a recipient at [`MAX_PENDING`];
+//! `last_seq` hands out the store-wide sequence. A publish or an ack updates
+//! the record, the index and the count in one commit.
+//! Test: `super::tests`, `tests/daemon_queue.rs`.
+
 use std::fs::{OpenOptions, Permissions};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
@@ -10,22 +22,39 @@ use serde::{Deserialize, Serialize};
 use super::store::{AckOutcome, Published, QueueError, QueueStore};
 use super::wire::{MessageStatus, QueuedMessage};
 
+/// The database file inside the queue directory.
 pub(super) const DATABASE_FILE: &str = "queue.redb";
 const MESSAGES: TableDefinition<(&str, &str), &[u8]> = TableDefinition::new("messages");
 const PENDING: TableDefinition<(&str, u64), &str> = TableDefinition::new("pending");
 const LAST_SEQ: TableDefinition<(), u64> = TableDefinition::new("last_seq");
 const COUNTS: TableDefinition<&str, u64> = TableDefinition::new("pending_counts");
+/// Unacked messages one recipient may hold before a new ID is refused.
+///
+/// Test: `super::tests::full_recipient_keeps_duplicate_receipts_and_other_recipients_available`.
 pub(super) const MAX_PENDING: u64 = 1000;
 
+/// One stored message and its delivery state.
 #[derive(Serialize, Deserialize)]
 struct Record {
     message: QueuedMessage,
     status: MessageStatus,
 }
 
+/// The durable queue store over one redb database.
 pub(super) struct RedbStore(Database);
 
 impl RedbStore {
+    /// Open or create `dir/queue.redb`: the directory 0700, the file 0600
+    /// (narrowed if wider), never through a symlink.
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Dir`] for the directory; [`QueueError::Database`] for a
+    /// file that is not a regular file or does not decode. The file is never
+    /// re-created over a corrupt one.
+    ///
+    /// Test: `super::tests::corrupt_database_is_refused`,
+    /// `super::tests::the_queue_dir_is_0700_and_the_database_0600`.
     pub(super) fn open(dir: &Path) -> Result<Self, QueueError> {
         trusty_common::uds::prepare_socket_dir(dir).map_err(|source| QueueError::Dir {
             path: dir.to_owned(),
