@@ -85,6 +85,9 @@ global.fetch = async (url) => {
   if (/\/api\/threads/.test(url)) body = { threads: [saved] };
   if (url === "/api/assistants/uat/threads/" + saved.id) body = saved;
   if (/chat\/turn$/.test(url)) body = { turn_id: "T1", attachments: [], thread: { id: "thr_1", name: "n", project: "p" } };
+  // #13125: a lost stream re-reads its thread; the turn was saved failed.
+  if (url === "/api/assistants/uat/threads/thr_1") body = { id: "thr_1", assistant: "uat", name: "n", project: "p", updated: 2,
+    turns: [{ turn_id: "T1", text: "qdrop", attachments: [], state: "failed", error: "assistant stopped" }] };
   return { ok: true, status: 200, json: async () => body };
 };
 const tick = () => new Promise((r) => setTimeout(r, 20));
@@ -231,9 +234,10 @@ class ReplyRenderTests(unittest.TestCase):
         self.assertEqual(self.got["fail_send"], [{"cls": "ev fail", "text": "send failed: 503 assistant not running",
                                                   "own_text": "send failed: 503 assistant not running", "role": "alert"}])
 
-    def test_a_stream_that_closes_early_adds_a_transcript_line(self) -> None:
-        fails = [e for e in self.got["fail_stream"] if e["cls"] == "ev fail"]
-        self.assertEqual([(e["own_text"], e["role"]) for e in fails], [("failed: stream closed early", "alert")])
+    def test_a_stream_that_closes_early_shows_the_saved_turn_under_the_owner_message(self) -> None:
+        # #13125: the page reads the saved turn rather than calling the turn failed; this one was saved failed.
+        self.assertIn("failed: assistant stopped", " ".join(e["text"] for e in self.got["fail_stream"]))
+        self.assertEqual([e for e in self.got["fail_stream"] if e["cls"] == "ev fail"], [])
 
     def test_a_failure_event_shows_its_error_text_in_the_turn(self) -> None:
         self.assertIn("failed: protocol mismatch", " ".join(e["text"] for e in self.got["fail_event"]))

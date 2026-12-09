@@ -188,8 +188,9 @@ async function fieldsFlow() {
   // G3 (3): an ordinary owner turn's stream error, first, so nothing before it can differ.
   byId.text.value = "plain"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   let es = sources[sources.length - 1];
+  Object.assign(byTurn("T1"), { state: "failed", error: "assistant stopped" }); // #13125: the error re-reads the saved turn
   es.onerror(); await tick(); await tick();
-  out.g3_plain = { fails: fails(), cancels: cancels(), status: byId.status.textContent,
+  out.g3_plain = { reply: bubbleOf(replies()[replies().length - 1]).textContent, fails: fails(), cancels: cancels(), status: byId.status.textContent,
     send_disabled: byId.send.disabled, activity: byId.activity.dataset.state };
   let seen = fails().length;
   const newFails = () => { const f = fails().slice(seen); seen = fails().length; return f; };
@@ -628,10 +629,12 @@ class FieldNameAndLostStreamTests(unittest.TestCase):
         self.assertIn("Not confirmed", f["text"])
         self.assertIn("stopping its turn failed (Failed to fetch)", f["text"])
 
-    def test_g3_an_ordinary_turn_stream_error_is_unchanged(self) -> None:
-        g = self.got["g3_plain"]  # passes at 19c1100ae9 too: the behaviour this fix keeps
+    def test_g3_an_ordinary_turn_stream_error_shows_its_saved_state_and_cancels_nothing(self) -> None:
+        # #13125: a typed turn's lost stream reads the saved turn (here failed) instead of calling it failed itself.
+        g = self.got["g3_plain"]
+        self.assertIn("failed: assistant stopped", g["reply"])
         self.assertEqual((g["cancels"], g["fails"], g["status"], g["send_disabled"], g["activity"]),
-                         ([], ["failed: stream closed early"], "stream closed early for T1", False, "failed"))
+                         ([], [], "turn T1 failed", False, "failed"))
 
     def test_g10_the_page_count_skips_a_request_it_cannot_render(self) -> None:
         self.assertFalse(self.got["g10_form"])  # g3's malformed request shows no form

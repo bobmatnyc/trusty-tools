@@ -344,14 +344,19 @@ STUB = r"""
   const turn = { turn_id: "t1", at: "09:00", text: ask, attachments: [],
     reply, result: reply, state: "done", worked_ms: 1200, work: [],
     viz: { kind: "table", columns: ["Week", "Open", "Done", "Owner"], rows: [["49", "4", "9", "team"], ["50", "6", "3", "team"], ["51", "2", "1", "team"]], source: "values in this answer" } };
+  const posted = []; // #13125: each sent turn as the server saved it, since a lost stream re-reads its thread
   const json = (body, status) => new Response(JSON.stringify(body), { status: status || 200, headers: { "content-type": "application/json" } });
   window.fetch = async (url) => {
     url = String(url);
     let m;
     if (url === "/api/assistants") return json({ mode: "mock", backend: "fixture", default: A[2].id, assistants: A });
     if ((m = /^\/api\/threads\?assistant=([\w-]+)$/.exec(url))) return json({ threads: [thread(m[1])], assistants: [m[1]], projects: [] });
-    if ((m = /^\/api\/assistants\/([\w-]+)\/threads\/thr_/.exec(url))) return json({ ...thread(m[1]), turns: [turn] });
-    if ((m = /^\/api\/assistants\/([\w-]+)\/chat\/turn$/.exec(url))) return json({ turn_id: "s" + Date.now(), attachments: [], thread: thread(m[1]) });
+    if ((m = /^\/api\/assistants\/([\w-]+)\/threads\/thr_/.exec(url))) return json({ ...thread(m[1]), turns: [turn, ...posted] });
+    if ((m = /^\/api\/assistants\/([\w-]+)\/chat\/turn$/.exec(url))) {
+      const id = "s" + Date.now();
+      posted.push({ turn_id: id, at: "09:01", text: "", attachments: [], state: "open" }); // still running on the server
+      return json({ turn_id: id, attachments: [], thread: thread(m[1]) });
+    }
     if (url === "/api/docs/roots") return json({ roots: [] });
     return json({ error: "not in the stand-in" }, 404);
   };
@@ -599,7 +604,8 @@ class BarBrowserTests(MockCase):
             self.assertNotIn("error", s, f"{k}: {s.get('error')}")
             self.assertIn("streaming", s["streaming"]["cls"], k)
             self.assertEqual(s["failed"]["kids"], ["stream", "failure"], f"{k}: the failure event left no failure line")
-            self.assertTrue(s["fail_note"], f"{k}: the closed stream left no failure note")
+            # #13125: a closed stream re-reads the saved turn; one the server still runs keeps its streamed text, unfailed.
+            self.assertEqual((s["closed"]["kids"], s["fail_note"]), (["stream"], False), f"{k}: a running turn was called failed")
             for state in ("streaming", "failed", "closed"):
                 got = s[state]["lines"]
                 self.assertLessEqual(max(got), 120, f"{k} {state}: a line holds {max(got)} characters")
