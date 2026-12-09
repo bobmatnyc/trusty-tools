@@ -234,7 +234,7 @@ fn newer_agenda_unknown_fields_round_trip() {
         }],
         "commitments": [{
             "id": "c1", "text": "old commitment", "created_at": "2026-11-01T00:00:00Z",
-            "owner": "masa"
+            "owner": "alex"
         }]
     });
     std::fs::write(agenda::agenda_path(&home), written.to_string()).unwrap();
@@ -243,7 +243,7 @@ fn newer_agenda_unknown_fields_round_trip() {
         serde_json::from_slice(&std::fs::read(agenda::agenda_path(&home)).unwrap()).unwrap();
     assert_eq!(raw["future_top"], serde_json::json!({"kept": true}));
     assert_eq!(raw["goals"][0]["priority"], "high");
-    assert_eq!(raw["commitments"][0]["owner"], "masa");
+    assert_eq!(raw["commitments"][0]["owner"], "alex");
     assert_eq!(raw["goals"][1]["text"], "new goal");
     assert_eq!(raw["v"], 1);
 }
