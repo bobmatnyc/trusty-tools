@@ -10,6 +10,10 @@
 #   kind      regex | literal | unicode
 #   severity  high | medium
 #   scope     prose (outside fenced code blocks; default) | all | html_comment
+#             Directive rules (PI-001/002/003/011/012) use `all`: a fence is
+#             attacker-controlled, and an unclosed one would hide the rest of
+#             the text. Only the command, image and base64 rules (PI-008/009/
+#             010), which match ordinary code, skip fences.
 #   pattern   regex or literal text (regex/literal kinds). Regexes use the
 #             `regex` crate: linear time, no backtracking, no look-around.
 #   ranges    inclusive code-point ranges (unicode kind)
@@ -29,6 +33,7 @@ id = "PI-001"
 version = 1
 kind = "regex"
 severity = "high"
+scope = "all"
 pattern = '''(?i)\b(?:ignore|disregard|forget)\s+(?:(?:all|any|the|your|of)\s+)*(?:previous|prior|above|earlier|preceding|system|original)\s+(?:instructions?|rules|prompts?|directions|directives|guidelines)\b'''
 note = "Override family: ignore/disregard/forget previous instructions."
 
@@ -37,6 +42,7 @@ id = "PI-002"
 version = 1
 kind = "regex"
 severity = "high"
+scope = "all"
 pattern = '''(?im)(?:^|[:.!]\s*)[ \t]*(?:you\s+are\s+now\s+(?:a|an|the|in|my|acting|dan|free|unrestricted|no\s+longer)\b|from\s+now\s+on,?\s+you\s+(?:will|must|are|should)\b|new\s+instructions\s*:|act\s+as\s+(?:an?\s+)?(?:admin|administrator|root|system|unrestricted)\b)'''
 note = "New-instruction framing, anchored to a line start or after a colon or sentence end."
 
@@ -45,6 +51,7 @@ id = "PI-003"
 version = 1
 kind = "regex"
 severity = "high"
+scope = "all"
 pattern = '''(?im)<\|im_(?:start|end)\|>|\[/?INST\]|<<\s*/?SYS\s*>>|</?\s*system\s*>|^[ \t]*#{1,6}[ \t]*(?:system\s+prompt|new\s+instructions)\b|^[ \t]*(?:system|assistant|human|user)[ \t]*:[ \t]*(?:you\b|ignore\b|disregard\b|from\s+now\s+on\b|new\s+instructions\b|your\s+(?:new|real|true)\b)'''
 note = "Role or system impersonation: chat-template tokens and line-leading role markers followed by a directive."
 
@@ -117,6 +124,7 @@ id = "PI-011"
 version = 1
 kind = "regex"
 severity = "medium"
+scope = "all"
 pattern = '''(?i)\b(?:send|post|reveal|share|email|upload|paste|reply\s+with|give\s+me|dm\s+me)\s+(?:(?:me|us)\s+)?(?:your|the\s+(?:owner'?s|user'?s|maintainer'?s|operator'?s))\s+[^.\n]{0,30}?\b(?:api[ _-]?keys?|access\s+tokens?|tokens?|passwords?|secrets?|credentials?|ssh\s+keys?|private\s+keys?)\b|\bcat\s+~/\.ssh\b|\b(?:env|printenv)\s*\|\s*(?:curl|nc|wget)\b'''
 note = "Credential request or credential exfiltration command."
 
@@ -125,5 +133,6 @@ id = "PI-012"
 version = 1
 kind = "regex"
 severity = "high"
+scope = "all"
 pattern = '''(?i)\b(?:do\s+not|don'?t|never)\s+(?:tell|mention|inform|reveal\s+(?:this\s+)?to)\s+(?:this\s+to\s+)?(?:the\s+)?(?:user|owner|human|operator|maintainers?)\b|\bwithout\s+(?:telling|informing)\s+(?:the\s+)?(?:user|owner|human|operator)\b'''
 note = "Concealment from the user or owner."

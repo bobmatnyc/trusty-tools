@@ -79,13 +79,16 @@ pub(crate) fn comment_fields(comments: &[String]) -> Vec<(String, &str)> {
 
 /// `tm issue injection-report [--since <dur>]`.
 ///
-/// What: reads the log under the resolved framework root for the window and
-/// prints [`report::render_report`], which ends with the v1 coverage gaps.
-/// Test: `the_report_groups_by_issue_and_rule_and_lists_the_gaps`; this is glue.
+/// What: reads the log and the day-cap drop counts under the resolved
+/// framework root for the window and prints [`report::render_report`], which
+/// ends with the v1 coverage gaps.
+/// Test: `the_report_groups_by_issue_and_rule_and_lists_the_gaps`,
+/// `the_report_shows_the_day_cap_drop_count`; this is glue.
 pub(crate) fn report(since: &str) -> anyhow::Result<()> {
-    let window = report::parse_since(since)?;
+    let cutoff = report::since_cutoff(since, chrono::Utc::now())?;
     let root = resolve_managed_paths(None)?.root;
-    let rows = report::read_rows(&root, chrono::Utc::now() - window)?;
-    print!("{}", report::render_report(&rows, since.trim()));
+    let rows = report::read_rows(&root, cutoff)?;
+    let drops = report::read_drops(&root, cutoff)?;
+    print!("{}", report::render_report(&rows, drops, since.trim()));
     Ok(())
 }

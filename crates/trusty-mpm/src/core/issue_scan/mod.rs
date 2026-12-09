@@ -161,9 +161,17 @@ pub fn scan_text(text: &str) -> Result<TextScan, ScanError> {
     Ok(engine::scan_with(rules::ruleset()?, text))
 }
 
+/// Rule id of the hit a field over [`SCAN_CAP_BYTES`] gets; not a rule in
+/// the rule file, and never named in the banner.
+pub const SCAN_CAP_RULE: &str = "SCAN-CAP";
+
 /// Scan each named field; findings carry their field name and masked excerpt.
 ///
-/// Test: `scan_fields_names_the_field_and_masks_the_excerpt`.
+/// What: a field over [`SCAN_CAP_BYTES`] also gets one [`SCAN_CAP_RULE`] hit
+/// spanning the unscanned tail, so an oversized field is warned about and
+/// logged even when its scanned prefix is clean.
+/// Test: `scan_fields_names_the_field_and_masks_the_excerpt`,
+/// `an_oversized_field_with_a_clean_prefix_warns_and_is_logged`.
 pub fn scan_fields(fields: &[(String, &str)]) -> Result<Vec<FieldHit>, ScanError> {
     let set = rules::ruleset()?;
     let mut hits = Vec::new();
@@ -175,6 +183,24 @@ pub fn scan_fields(fields: &[(String, &str)]) -> Result<Vec<FieldHit>, ScanError
             finding,
             truncated: scan.truncated,
         }));
+        if scan.truncated {
+            let cut = engine::floor_boundary(text, SCAN_CAP_BYTES);
+            hits.push(FieldHit {
+                field: field.clone(),
+                finding: Finding {
+                    rule_id: SCAN_CAP_RULE.to_string(),
+                    rule_version: 1,
+                    severity: Severity::Medium,
+                    start: cut,
+                    end: text.len(),
+                },
+                excerpt: format!(
+                    "<{} bytes past the scan cap, not scanned>",
+                    text.len() - cut
+                ),
+                truncated: true,
+            });
+        }
     }
     Ok(hits)
 }
@@ -201,20 +227,45 @@ pub fn guard_issue(read: &IssueRead<'_>, fields: &[(String, &str)]) -> Guarded {
 
 /// Log `hits` for `read` and build the banner; nothing happens for no hits.
 ///
-/// What: a missing root or a failed write is a warning; the banner is built
-/// either way.
-/// Test: `an_unwritable_log_dir_still_passes_the_text_and_warns`.
+/// What: a missing root, a failed write, a finding dropped at the day cap and
+/// a field over the scan cap are each a warning; the banner names rule hits
+/// only and is built either way.
+/// Test: `an_unwritable_log_dir_still_passes_the_text_and_warns`,
+/// `a_full_day_log_warns_and_is_not_counted_as_written`,
+/// `an_oversized_field_with_a_clean_prefix_warns_and_is_logged`.
 pub fn record_hits(read: &IssueRead<'_>, hits: &[FieldHit]) -> Guarded {
     if hits.is_empty() {
         return Guarded::default();
     }
+    let (capped, ruled): (Vec<&FieldHit>, Vec<&FieldHit>) = hits
+        .iter()
+        .partition(|h| h.finding.rule_id == SCAN_CAP_RULE);
+    let ruled: Vec<FieldHit> = ruled.into_iter().cloned().collect();
     let mut out = Guarded {
-        banner: Some(banner(read.repo, read.issue, hits)),
+        banner: (!ruled.is_empty()).then(|| banner(read.repo, read.issue, &ruled)),
         ..Guarded::default()
     };
+    out.warnings.extend(capped.iter().map(|h| {
+        format!(
+            "warning: {} of {}#{} is over {} KiB; only the first {} KiB was scanned",
+            h.field,
+            read.repo,
+            read.issue,
+            SCAN_CAP_BYTES / 1024,
+            SCAN_CAP_BYTES / 1024
+        )
+    }));
     match read.root {
         Some(root) => match log::record(root, read, hits) {
-            Ok(n) => out.logged = n,
+            Ok(rec) => {
+                out.logged = rec.written;
+                if rec.dropped > 0 {
+                    out.warnings.push(format!(
+                        "warning: issue-scan log for {} is full; {} finding(s) not logged, counted in {}.dropped",
+                        rec.day, rec.dropped, rec.day
+                    ));
+                }
+            }
             Err(e) => out
                 .warnings
                 .push(format!("warning: {e}; finding not logged")),

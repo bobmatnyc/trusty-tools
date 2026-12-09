@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 use super::engine::{floor_boundary, is_invisible};
 use super::{FieldHit, IssueRead, SCANNER, ScanError, Severity, rules};
 use crate::core::savings_opportunity::{
-    OPPORTUNITY_DAY_CAP_BYTES, OPPORTUNITY_KEEP_DAYS, append_day_line, prune_day_files_in,
+    OPPORTUNITY_DAY_CAP_BYTES, OPPORTUNITY_KEEP_DAYS, OpportunityAppend, append_day_line,
+    prune_day_files_in,
 };
 
 /// Characters of context kept either side of a match.
@@ -86,14 +87,28 @@ pub fn log_dir_in(root: &Path) -> PathBuf {
     root.join("usage").join("issue-injection")
 }
 
-/// Append each new finding in `hits` to today's file; returns lines written.
+/// What [`record`] did with the unseen findings it was given.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Recorded {
+    /// Lines now on disk.
+    pub written: usize,
+    /// Findings dropped because the day file reached its cap; each is counted
+    /// in `<day>.dropped` and never in `written`.
+    pub dropped: usize,
+    /// The day the rows were for, `YYYY-MM-DD`.
+    pub day: String,
+}
+
+/// Append each new finding in `hits` to today's file.
 ///
 /// What: creates the directory 0700 and the day file 0600 (pruning old days
 /// first, as the opportunity ledger does), reads the day's keys, and appends
-/// only unseen findings. Any I/O failure is [`ScanError::Log`].
+/// only unseen findings. A finding the day cap refuses counts as `dropped`,
+/// not `written`. Any I/O failure is [`ScanError::Log`].
 /// Test: `a_planted_issue_logs_one_line_and_is_idempotent_per_day`,
-/// `an_unwritable_log_dir_still_passes_the_text_and_warns`.
-pub fn record(root: &Path, read: &IssueRead<'_>, hits: &[FieldHit]) -> Result<usize, ScanError> {
+/// `an_unwritable_log_dir_still_passes_the_text_and_warns`,
+/// `a_full_day_log_warns_and_is_not_counted_as_written`.
+pub fn record(root: &Path, read: &IssueRead<'_>, hits: &[FieldHit]) -> Result<Recorded, ScanError> {
     let dir = log_dir_in(root);
     let ts = crate::core::savings::now_ts();
     let day = ts.get(..10).unwrap_or("unknown-day");
@@ -105,7 +120,10 @@ pub fn record(root: &Path, read: &IssueRead<'_>, hits: &[FieldHit]) -> Result<us
     ensure_private_day_file(&dir, &path).map_err(io(&path))?;
     let mut seen = logged_keys(&path).map_err(io(&path))?;
     let ruleset = rules::ruleset().map(|s| s.version).unwrap_or(0);
-    let mut written = 0;
+    let mut out = Recorded {
+        day: day.to_string(),
+        ..Recorded::default()
+    };
     for hit in hits {
         let row = LogRow {
             ts: ts.clone(),
@@ -127,7 +145,7 @@ pub fn record(root: &Path, read: &IssueRead<'_>, hits: &[FieldHit]) -> Result<us
         if !seen.insert(row.key()) {
             continue;
         }
-        append_day_line(
+        let appended = append_day_line(
             &dir,
             &ts,
             &row,
@@ -135,9 +153,12 @@ pub fn record(root: &Path, read: &IssueRead<'_>, hits: &[FieldHit]) -> Result<us
             OPPORTUNITY_KEEP_DAYS,
         )
         .map_err(io(&path))?;
-        written += 1;
+        match appended {
+            OpportunityAppend::Written => out.written += 1,
+            OpportunityAppend::DayFullMarked | OpportunityAppend::DayFull => out.dropped += 1,
+        }
     }
-    Ok(written)
+    Ok(out)
 }
 
 /// Create `dir` (0700) and `path` (0600) when absent; a new day prunes old ones.
