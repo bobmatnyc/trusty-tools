@@ -15,8 +15,9 @@
 //! listing, so a branch costs no call of its own.
 //!
 //! FAIL CLOSED: a refused, skipped or failed listing answers `LookupFailed`; a
-//! listing the deadline cut short is incomplete, so an absent branch answers
-//! `Unknown`. Both keep the tree.
+//! listing the deadline cut short, or whose `Link` next-page signal could not
+//! be read, is incomplete, so an absent branch answers `Unknown`. Both keep
+//! the tree. Only a page with no `rel="next"` completes a listing.
 //! Test: `worktree_pr_rest_tests`.
 
 use std::collections::HashMap;
@@ -38,7 +39,8 @@ pub(crate) const REST_PAGE_SIZE: usize = 100;
 /// reaches it is incomplete, so a branch it does not hold answers `Unknown`.
 pub(crate) const REST_MAX_PAGES: u32 = 100;
 
-/// One page of a repository's pull requests, as a JSON array in the
+/// One page of a repository's pull requests as `gh api --include` prints it:
+/// the response headers, a blank line, then a JSON array in the
 /// `PR_JSON_FIELDS` shape. Arguments: the registry root, the `[host/]owner/repo`
 /// slug, the 1-based page, and the page's time bound. Production is
 /// [`gh_rest_page`].
@@ -150,8 +152,12 @@ impl RestPrIndexer {
         index
     }
 
-    /// One listing: pages until a short page (complete), the page cap or the
+    /// One listing: pages until a page with no `Link: rel="next"` (complete), a
+    /// page whose next-page signal is missing or garbled, the page cap or the
     /// deadline (incomplete), or the first failed page (failed).
+    /// Test: `a_short_page_with_a_next_link_does_not_end_the_listing_12640`,
+    /// `a_missing_or_garbled_next_page_signal_reads_absent_as_unknown_12640`,
+    /// `a_listing_cut_short_never_reads_absent_as_no_pr_12640`.
     fn list(&self, root: &Path, repo: &str, timeout: Duration) -> PrIndex {
         let deadline = Instant::now() + timeout;
         let mut rows: Vec<serde_json::Value> = Vec::new();
@@ -160,8 +166,8 @@ impl RestPrIndexer {
             if left.is_zero() {
                 return truncated_index(rows, page, repo);
             }
-            let body = match (self.fetch)(root, repo, page, left) {
-                Ok(body) => body,
+            let raw = match (self.fetch)(root, repo, page, left) {
+                Ok(raw) => raw,
                 // #12640: the first failed page ends the listing; no later page
                 // is asked, and the caller arms the pause on a refusal.
                 Err(reason) => {
@@ -178,15 +184,19 @@ impl RestPrIndexer {
                     ));
                 }
             };
-            let Ok(page_rows) = serde_json::from_str::<Vec<serde_json::Value>>(&body) else {
+            let (next, body) = split_include(&raw);
+            let Ok(page_rows) = serde_json::from_str::<Vec<serde_json::Value>>(body) else {
                 return PrIndex::unavailable_because(format!(
                     "`gh api` page {page} of {repo}'s pull requests is not the expected JSON"
                 ));
             };
-            let short = page_rows.len() < REST_PAGE_SIZE;
             rows.extend(page_rows);
-            if short {
-                return PrIndex::from_json(&rows_json(&rows), usize::MAX);
+            // #12640: GitHub's `Link` header, not the page size, says whether
+            // the listing is complete; an unreadable signal fails closed.
+            match next {
+                NextPage::Last => return PrIndex::from_json(&rows_json(&rows), usize::MAX),
+                NextPage::More => {}
+                NextPage::Unknown => return truncated_index(rows, page + 1, repo),
             }
         }
         truncated_index(rows, REST_MAX_PAGES + 1, repo)
@@ -266,6 +276,64 @@ impl RestState {
     }
 }
 
+/// Whether GitHub names a page after this one (#12640).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NextPage {
+    /// The `Link` header names `rel="next"`.
+    More,
+    /// The headers were read and name no next page: the listing is complete.
+    Last,
+    /// No header block, no header end, or a garbled `Link`: completeness is
+    /// not known, so an absent branch must answer `Unknown`.
+    Unknown,
+}
+
+/// Split `gh api --include` output into its next-page signal and its body.
+/// Output that does not open with an HTTP status line is all body, `Unknown`.
+fn split_include(raw: &str) -> (NextPage, &str) {
+    if !raw.starts_with("HTTP/") {
+        return (NextPage::Unknown, raw);
+    }
+    let mut offset = 0;
+    let mut links = Vec::new();
+    for line in raw.split_inclusive('\n') {
+        offset += line.len();
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line.is_empty() {
+            return (next_from_links(&links), &raw[offset..]);
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.trim().eq_ignore_ascii_case("link")
+        {
+            links.push(value.trim());
+        }
+    }
+    (NextPage::Unknown, "")
+}
+
+/// The next-page signal of the `Link` header values: no `Link` is the last
+/// page; any entry that is not `<url>; rel="..."` makes it `Unknown`.
+fn next_from_links(links: &[&str]) -> NextPage {
+    let mut more = false;
+    for entry in links.iter().flat_map(|l| l.split(',')) {
+        let entry = entry.trim();
+        let Some(params) = entry.strip_prefix('<').and_then(|e| e.split_once('>')) else {
+            return NextPage::Unknown;
+        };
+        let rel = params.1.split(';').find_map(|p| {
+            let (key, value) = p.trim().split_once('=')?;
+            key.trim()
+                .eq_ignore_ascii_case("rel")
+                .then(|| value.trim().trim_matches('"'))
+        });
+        let Some(rel) = rel else {
+            return NextPage::Unknown;
+        };
+        more |= rel.split_ascii_whitespace().any(|r| r == "next");
+    }
+    if more { NextPage::More } else { NextPage::Last }
+}
+
 /// The rows as the JSON array `PrIndex::from_json` reads.
 fn rows_json(rows: &[serde_json::Value]) -> String {
     serde_json::Value::Array(rows.to_vec()).to_string()
@@ -291,7 +359,7 @@ fn truncated_index(rows: Vec<serde_json::Value>, next_page: u32, repo: &str) -> 
 /// One REST page of `repo`'s pull requests through `gh api`, newest first.
 ///
 /// What: `gh api [--hostname <host>] repos/<owner>/<repo>/pulls?state=all&...`
-/// with [`REST_ROWS_JQ`], through the #6867 hang gate under a key naming the
+/// with [`REST_ROWS_JQ`] and `--include`, through the #6867 hang gate under a key naming the
 /// page, with the daemon's resolved `gh` identity (#6623).
 /// Test: `rest_page_argv_names_the_repository_and_page_12640`.
 fn gh_rest_page(root: &Path, repo: &str, page: u32, timeout: Duration) -> Result<String, String> {
@@ -321,6 +389,8 @@ pub(crate) fn rest_page_args(repo: &str, page: u32) -> Vec<String> {
          &per_page={REST_PAGE_SIZE}&page={page}"
     ));
     args.extend(["--jq".to_string(), REST_ROWS_JQ.to_string()]);
+    // #12640: `--include` prints the headers, whose `Link` names the next page.
+    args.push("--include".to_string());
     args
 }
 

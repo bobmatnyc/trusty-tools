@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::{REST_PAGE_SIZE, RestPrIndexer, rest_page_args};
+use super::{PageFetch, REST_PAGE_SIZE, RestPrIndexer, rest_page_args};
 use crate::session_manager::worktree_open_pr_budget::{INDEX_MAX_AGE, LookupCounts, REFUSAL_BASE};
 use crate::session_manager::worktree_reclaim::BranchPrState;
 
@@ -56,13 +56,82 @@ fn page_of(first: usize, n: usize) -> String {
     format!("[{}]", rows.join(","))
 }
 
+/// `body` as `gh api --include` prints it: status line, headers (CRLF), a
+/// blank line, then the body. `link` is the `Link` header value, if any.
+fn http(link: Option<&str>, body: &str) -> String {
+    let link = link.map(|l| format!("Link: {l}\r\n")).unwrap_or_default();
+    format!("HTTP/2.0 200 OK\nContent-Type: application/json\r\n{link}\r\n{body}")
+}
+
+/// A `Link` value naming a next page, as GitHub sends it mid-listing.
+const NEXT: &str = r#"<https://api.github.com/repositories/1/pulls?page=2>; rel="next", <https://api.github.com/repositories/1/pulls?page=9>; rel="last""#;
+
+/// A `Link` value on the last page: no `next`.
+const LAST: &str = r#"<https://api.github.com/repositories/1/pulls?page=1>; rel="first", <https://api.github.com/repositories/1/pulls?page=1>; rel="prev""#;
+
 /// Two pages: one full, one of 30 rows — 130 pull requests.
 fn two_pages(_: &Path, repo: &str, page: u32, _: Duration) -> Result<String, String> {
     log_page(repo, page);
     match page {
-        1 => Ok(page_of(1, REST_PAGE_SIZE)),
-        2 => Ok(page_of(REST_PAGE_SIZE + 1, 30)),
-        _ => Ok("[]".to_string()),
+        1 => Ok(http(Some(NEXT), &page_of(1, REST_PAGE_SIZE))),
+        2 => Ok(http(Some(LAST), &page_of(REST_PAGE_SIZE + 1, 30))),
+        _ => Ok(http(None, "[]")),
+    }
+}
+
+/// Page 1 is short (30 rows) yet names a next page; page 2 holds branch
+/// `late`, whose pull request is open.
+fn short_page_then_more(_: &Path, repo: &str, page: u32, _: Duration) -> Result<String, String> {
+    log_page(repo, page);
+    match page {
+        1 => Ok(http(Some(NEXT), &page_of(1, 30))),
+        2 => Ok(http(
+            Some(LAST),
+            r#"[{"number":500,"headRefName":"late","state":"OPEN","isCrossRepository":false}]"#,
+        )),
+        _ => Ok(http(None, "[]")),
+    }
+}
+
+/// A short page whose headers could not be read: no header block at all.
+fn short_page_no_headers(_: &Path, repo: &str, page: u32, _: Duration) -> Result<String, String> {
+    log_page(repo, page);
+    Ok(page_of(1, 30))
+}
+
+/// A short page whose `Link` header is garbled.
+fn short_page_garbled_link(_: &Path, repo: &str, page: u32, _: Duration) -> Result<String, String> {
+    log_page(repo, page);
+    Ok(http(Some("page=2; next"), &page_of(1, 30)))
+}
+
+/// 🔴 #12640: a short page that names a next page does not end the listing;
+/// a branch on the next page answers from it.
+///
+/// Fails on 95b610ba88: page size decided completeness, so `late` was `NoPr`.
+#[test]
+fn a_short_page_with_a_next_link_does_not_end_the_listing_12640() {
+    let rest = RestPrIndexer::new(short_page_then_more, repo_of);
+    let index = rest.index_at(&wt("a", "wt1"), BUDGET, None, Instant::now());
+    assert_eq!(
+        index.state_for(Some("late")),
+        BranchPrState::Open { pr: 500 }
+    );
+    assert_eq!(index.state_for(Some("b1")), BranchPrState::Merged { pr: 1 });
+    // The page with no `next` link ends the listing: absent is `NoPr`.
+    assert_eq!(index.state_for(Some("b-absent")), BranchPrState::NoPr);
+    assert_eq!(pages(), vec![("a".to_string(), 1), ("a".to_string(), 2)]);
+}
+
+/// 🔴 #12640: a page whose next-page signal is missing or garbled leaves the
+/// listing incomplete: an absent branch is `Unknown`, never `NoPr`.
+#[test]
+fn a_missing_or_garbled_next_page_signal_reads_absent_as_unknown_12640() {
+    for fetch in [short_page_no_headers as PageFetch, short_page_garbled_link] {
+        let rest = RestPrIndexer::new(fetch, repo_of);
+        let index = rest.index_at(&wt("a", "wt1"), BUDGET, None, Instant::now());
+        assert_eq!(index.state_for(Some("b1")), BranchPrState::Merged { pr: 1 });
+        assert_eq!(index.state_for(Some("b-absent")), BranchPrState::Unknown);
     }
 }
 
@@ -77,7 +146,7 @@ fn refused(_: &Path, repo: &str, page: u32, _: Duration) -> Result<String, Strin
 fn refused_on_page_two(_: &Path, repo: &str, page: u32, _: Duration) -> Result<String, String> {
     log_page(repo, page);
     match page {
-        1 => Ok(page_of(1, REST_PAGE_SIZE)),
+        1 => Ok(http(Some(NEXT), &page_of(1, REST_PAGE_SIZE))),
         _ => Err(REFUSED.to_string()),
     }
 }
@@ -251,7 +320,7 @@ fn a_listing_cut_short_never_reads_absent_as_no_pr_12640() {
 fn slow_full_page(_: &Path, repo: &str, page: u32, _: Duration) -> Result<String, String> {
     log_page(repo, page);
     std::thread::sleep(Duration::from_millis(40));
-    Ok(page_of(1, REST_PAGE_SIZE))
+    Ok(http(Some(NEXT), &page_of(1, REST_PAGE_SIZE)))
 }
 
 /// The production argv: REST, not GraphQL, naming the repository and page; an
@@ -265,6 +334,8 @@ fn rest_page_argv_names_the_repository_and_page_12640() {
         "{args:?}"
     );
     assert!(args[1].ends_with("&page=3"), "{args:?}");
+    // #12640: the headers carry the `Link` next-page signal.
+    assert!(args.iter().any(|a| a == "--include"), "{args:?}");
     assert!(
         !args.iter().any(|a| a == "graphql" || a == "pr"),
         "{args:?}"
