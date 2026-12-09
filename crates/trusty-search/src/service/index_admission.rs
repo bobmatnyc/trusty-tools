@@ -493,7 +493,7 @@ fn walk_verdict(
 /// that counter; a deferred save is a fresh request.
 /// Test: `a_transient_canonicalize_failure_keeps_chunks_and_schedules_a_rescan`,
 /// `three_undecidable_events_schedule_exactly_one_rescan`.
-fn defer_to_rescan(
+pub(crate) fn defer_to_rescan(
     index_id: &crate::core::registry::IndexId,
     path: &Path,
     reason: &str,
@@ -536,7 +536,7 @@ pub(crate) async fn apply_modified(
     };
     match admits(&handle, path) {
         Admission::Included => {
-            crate::service::watch_loop::handle_modified_in_root(
+            if let Some(err) = crate::service::watch_loop::handle_modified_in_root(
                 path,
                 index_id,
                 watched,
@@ -544,7 +544,17 @@ pub(crate) async fn apply_modified(
                 indexed_files,
                 handle.size_caps,
             )
-            .await;
+            .await
+            {
+                // #13137: a read that failed or timed out (a stalled cloud
+                // folder, or every read slot held) is retried by a rescan.
+                defer_to_rescan(
+                    index_id,
+                    path,
+                    &format!("file could not be read: {err}"),
+                    rescan,
+                );
+            }
         }
         Admission::Excluded => {
             crate::service::watch_loop::handle_removed_in_root(

@@ -122,3 +122,60 @@ fn evicted_file_is_undetermined_so_its_chunks_are_kept() {
         super::Admission::Undetermined
     );
 }
+
+/// With every read slot held by a stalled read, an edit in another index whose
+/// read times out is deferred to a rescan, not dropped.
+#[tokio::test]
+async fn edit_whose_read_times_out_is_deferred_to_rescan_not_dropped() {
+    use crate::core::bounded_io::{run_with_slot, with_test_read_bounds, BoundedError};
+    use crate::core::registry::IndexRegistry;
+    use crate::service::watch_rescan::RescanGate;
+    use tokio::sync::Semaphore;
+
+    let (_dir, root) = canonical_tempdir();
+    let file = root.join("edited.rs");
+    std::fs::write(&file, "fn edited() {}").expect("write");
+    let id = IndexId::new("edited-13137");
+    let indexer = Arc::new(RwLock::new(CodeIndexer::new("edited-13137", &root)));
+    let registry = IndexRegistry::new();
+    registry.register(IndexHandle::bare(id.clone(), indexer.clone(), root.clone()));
+    let files = crate::service::IndexedFiles::new();
+    let watched = crate::service::watch_roots::WatchedRoot::from_pair(&root, &root);
+
+    // A stalled read from some other index holds the only slot.
+    let slots = Arc::new(Semaphore::new(1));
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let stalled = run_with_slot(
+        &slots,
+        move || {
+            let _ = release_rx.recv();
+        },
+        Duration::from_millis(50),
+    )
+    .await;
+    assert!(matches!(stalled, Err(BoundedError::TimedOut(_))));
+
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let gate = RescanGate::new(tx);
+    with_test_read_bounds(
+        Arc::clone(&slots),
+        Duration::from_millis(200),
+        super::apply_modified(
+            &registry,
+            &id,
+            &file,
+            &watched,
+            &indexer,
+            &files,
+            Some(&gate),
+        ),
+    )
+    .await;
+    let _ = release_tx.send(());
+
+    assert!(
+        !gate.request(),
+        "the edit whose read timed out armed no rescan, so it was dropped"
+    );
+    assert!(files.take(Path::new("edited.rs")).await.is_none());
+}

@@ -255,9 +255,11 @@ pub async fn read_content_with_cap(path: &Path, cap: u64) -> Result<String, Stri
 
     let owned = path.to_path_buf();
     let path_str = owned.display().to_string();
-    let extracted =
-        run_extract_with_timeout(move || extract_text_with_cap(&owned, cap), EXTRACT_TIMEOUT)
-            .await?;
+    let extracted = run_extract_with_timeout(
+        move || extract_text_with_cap(&owned, cap),
+        crate::core::bounded_io::read_limit(EXTRACT_TIMEOUT),
+    )
+    .await?;
     if let Some(warning) = extracted.warning {
         tracing::warn!(path = %path_str, %warning, "office document extraction warning");
     }
@@ -277,7 +279,7 @@ pub const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30)
 /// What: [`read_text_within`] with [`READ_TIMEOUT`].
 /// Test: `pascal_sources_are_read_as_text`, `stalled_read_times_out`.
 pub async fn read_text(path: &Path) -> std::io::Result<String> {
-    read_text_within(path, READ_TIMEOUT).await
+    read_text_within(path, crate::core::bounded_io::read_limit(READ_TIMEOUT)).await
 }
 
 /// [`read_text`] with an explicit deadline.
@@ -308,7 +310,7 @@ pub async fn read_text_within(path: &Path, limit: std::time::Duration) -> std::i
         }
         std::fs::read_to_string(&owned)
     };
-    match run_with_slot(read_slots(), read, limit).await {
+    match run_with_slot(&read_slots(), read, limit).await {
         Ok(result) => result,
         Err(BoundedError::TimedOut(_)) => Err(std::io::Error::new(
             std::io::ErrorKind::TimedOut,
@@ -344,7 +346,7 @@ async fn run_extract_with_timeout<F>(f: F, limit: std::time::Duration) -> Result
 where
     F: FnOnce() -> Result<Extracted, ExtractError> + Send + 'static,
 {
-    run_extract_in_slots(crate::core::bounded_io::read_slots(), f, limit).await
+    run_extract_in_slots(&crate::core::bounded_io::read_slots(), f, limit).await
 }
 
 /// [`run_extract_with_timeout`] against an explicit slot semaphore.

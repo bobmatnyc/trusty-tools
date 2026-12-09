@@ -24,9 +24,40 @@ pub const READ_SLOTS: usize = 32;
 static READ_SEMAPHORE: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(READ_SLOTS)));
 
-/// The shared semaphore that caps bounded file reads.
-pub fn read_slots() -> &'static Arc<Semaphore> {
-    &READ_SEMAPHORE
+#[cfg(test)]
+tokio::task_local! {
+    /// Test seam: the read slots and deadline for reads made inside
+    /// [`with_test_read_bounds`], so a test can hold every slot without
+    /// starving reads in other tests.
+    static TEST_READ_BOUNDS: (Arc<Semaphore>, Duration);
+}
+
+/// The semaphore that caps bounded file reads (the shared one outside tests).
+pub fn read_slots() -> Arc<Semaphore> {
+    #[cfg(test)]
+    if let Ok(slots) = TEST_READ_BOUNDS.try_with(|(slots, _)| Arc::clone(slots)) {
+        return slots;
+    }
+    Arc::clone(&READ_SEMAPHORE)
+}
+
+/// The deadline for a bounded read: `default` outside tests.
+pub fn read_limit(default: Duration) -> Duration {
+    #[cfg(test)]
+    if let Ok(limit) = TEST_READ_BOUNDS.try_with(|(_, limit)| *limit) {
+        return limit;
+    }
+    default
+}
+
+/// Test seam: run `fut` with its reads bounded by `slots` and `limit`.
+#[cfg(test)]
+pub(crate) async fn with_test_read_bounds<F: std::future::Future>(
+    slots: Arc<Semaphore>,
+    limit: Duration,
+    fut: F,
+) -> F::Output {
+    TEST_READ_BOUNDS.scope((slots, limit), fut).await
 }
 
 /// Why a bounded closure returned no value.

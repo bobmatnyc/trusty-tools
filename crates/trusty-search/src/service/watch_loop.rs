@@ -316,7 +316,7 @@ pub(crate) fn spawn_watch_loop_for_root(
                     } else {
                         // #11655: no registry means no handle, so no
                         // per-index caps; the defaults apply.
-                        handle_modified_in_root(
+                        if let Some(err) = handle_modified_in_root(
                             &path,
                             &index_id,
                             &watched,
@@ -324,7 +324,17 @@ pub(crate) fn spawn_watch_loop_for_root(
                             &indexed_files,
                             crate::service::size_caps::FileSizeCaps::default(),
                         )
-                        .await;
+                        .await
+                        {
+                            // #13137: a read that failed or timed out is retried
+                            // by a rescan, never dropped.
+                            crate::service::index_admission::defer_to_rescan(
+                                &index_id,
+                                &path,
+                                &format!("file could not be read: {err}"),
+                                Some(&rescan_gate),
+                            );
+                        }
                     }
                 }
                 WatchEvent::Removed(path) => {
@@ -474,8 +484,12 @@ pub async fn handle_modified(
 /// the primary root and one under an additional root, and it decides which
 /// chunks are replaced.
 /// What: the pre-#7434 body keyed by `watched.corpus_path(path)`; for the
-/// primary root that is byte-identical to `watcher_relative_path`.
-/// Test: `modified_file_under_additional_root_updates_its_root_relative_chunks`.
+/// primary root that is byte-identical to `watcher_relative_path`. #13137:
+/// returns the read error when the file could not be read (a timeout, a
+/// cloud-only file), so the caller can defer the edit to a rescan instead of
+/// dropping it; `None` otherwise.
+/// Test: `modified_file_under_additional_root_updates_its_root_relative_chunks`,
+/// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`.
 #[doc(hidden)]
 pub async fn handle_modified_in_root(
     path: &Path,
@@ -485,10 +499,10 @@ pub async fn handle_modified_in_root(
     indexed_files: &IndexedFiles,
     // #11655: the index's own size caps, so a raised cap is honoured here.
     caps: crate::service::size_caps::FileSizeCaps,
-) {
+) -> Option<String> {
     // Skip directories — the watcher fires on parent mtime updates too.
     if path.is_dir() {
-        return;
+        return None;
     }
 
     // Apply the same exclusions as the recursive walker: a file modified
@@ -504,14 +518,14 @@ pub async fn handle_modified_in_root(
     // text-mode coverage.
     if path_in_skipped_dir(path) || should_skip_path_with_caps(path, caps) {
         tracing::debug!(?path, "skip excluded file");
-        return;
+        return None;
     }
     // #10273: the credential rule is judged root-relative, as the walk does;
     // a hidden segment of the root itself must not count.
     let rel = watcher_relative_path(watched.canonical(), watched.raw(), path);
     if Path::new(&rel).is_relative() && rel_path_is_credential(Path::new(&rel)) {
         tracing::debug!(?path, "skip credential path");
-        return;
+        return None;
     }
 
     // Issue #4122: refuse the write outright when this index is
@@ -529,7 +543,7 @@ pub async fn handle_modified_in_root(
     {
         let idx = indexer.read().await;
         if idx.refuse_incremental_write("watcher-modified", &path.display().to_string()) {
-            return;
+            return None;
         }
     }
 
@@ -544,7 +558,7 @@ pub async fn handle_modified_in_root(
     )
     .await
     {
-        return;
+        return None;
     }
 
     // Issue #2923: pdf/docx/xls/xlsx/xlsm route through the office document
@@ -553,10 +567,8 @@ pub async fn handle_modified_in_root(
     // reindex/ingest path behave identically for these formats.
     let content = match crate::core::extract::read_content_with_cap(path, caps.office).await {
         Ok(s) => s,
-        Err(err) => {
-            tracing::debug!(%err, ?path, "skip unreadable file");
-            return;
-        }
+        // #13137: the caller defers this edit to a rescan; it is not dropped.
+        Err(err) => return Some(err),
     };
 
     // Issue #402 — normalize to repo-root-relative path before indexing.
@@ -604,7 +616,7 @@ pub async fn handle_modified_in_root(
                 indexed_files
                     .record(std::path::PathBuf::from(&path_str), stale_ids)
                     .await;
-                return;
+                return None;
             }
         }
     }
@@ -623,7 +635,7 @@ pub async fn handle_modified_in_root(
         outcome,
         Ok(crate::core::indexer::IndexFileOutcome::SopsEncrypted)
     ) {
-        return;
+        return None;
     }
     if let Err(err) = outcome {
         tracing::warn!(?err, ?path, "index_file failed");
@@ -657,7 +669,7 @@ pub async fn handle_modified_in_root(
                 .record(std::path::PathBuf::from(&path_str), landed)
                 .await;
         }
-        return;
+        return None;
     }
     drop(idx);
 
@@ -667,6 +679,7 @@ pub async fn handle_modified_in_root(
     indexed_files
         .record(std::path::PathBuf::from(&path_str), new_ids)
         .await;
+    None
 }
 
 /// Drop every chunk we previously recorded for `path` from the indexer.
