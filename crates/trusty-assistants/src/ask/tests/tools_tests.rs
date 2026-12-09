@@ -55,6 +55,8 @@ const KEPT: &[&str] = &[
     "mcp__trusty-mpm__session_status",
     // #12453: a Slack read tool, registered wrapped.
     "mcp__slack-mcp__slack_read_channel",
+    // #13127: kept by name; `GwScopedTool` runs its `list` action only.
+    "mcp__gworkspace__manage_events",
 ];
 
 /// Tools whose schema takes a local path, or whose server cannot be audited
@@ -71,7 +73,6 @@ const PATH_OR_UNAUDITED: &[(&str, &str)] = &[
 /// Tools a live catalog can carry, excluded, with the reason.
 const EXCLUDED: &[(&str, &str)] = &[
     ("mcp__gworkspace__compose_email", REASON_SENDS),
-    ("mcp__gworkspace__manage_events", REASON_WRITES),
     ("mcp__gworkspace__modify_gmail_messages", REASON_WRITES),
     ("mcp__trusty-mpm__session_send", REASON_SENDS),
     ("mcp__trusty-mpm__agent_delegate", REASON_SENDS),

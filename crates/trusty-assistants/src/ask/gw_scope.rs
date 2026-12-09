@@ -17,6 +17,9 @@
 //! `list_accounts` answers from the set (primary marked when there are
 //! several) and makes no MCP call. A one-account schema loses its `account`
 //! property; a larger set offers it as an enum of the set, not required.
+//! #13127: `manage_events` runs `action: "list"` only; any other action is
+//! refused first, and on a larger set it must name its `account` (required
+//! in its schema) rather than run as the primary.
 //! Test: `super::tests::gw_scope_tests` — the whole module.
 
 use std::sync::Arc;
@@ -49,6 +52,41 @@ pub const NO_BOUND_ACCOUNT: &str =
 /// #12453: answered before any gworkspace call is made.
 pub const ACCOUNT_NOT_IN_SET: &str = "refused: the requested account is not one of this \
      assistant's gworkspace accounts; no gworkspace call was made";
+
+/// The gworkspace tool that reads or writes events by its `action`
+/// argument. #13127: an ask may run its `list` action only.
+pub const MANAGE_EVENTS: &str = "manage_events";
+
+/// The one `manage_events` action an ask may run (#13127).
+pub const LIST_ACTION: &str = "list";
+
+/// The refusal text of a `manage_events` call with no `account` on a binding
+/// of several accounts. #13127: never a fall back to the primary.
+pub const EVENTS_ACCOUNT_REQUIRED: &str = "refused: manage_events needs an explicit `account`, \
+     one of this assistant's gworkspace accounts; no gworkspace call was made";
+
+/// The refusal of a `manage_events` call, or `None` when its action is
+/// exactly `list`.
+///
+/// Why: #13127 — `manage_events` also creates, updates and deletes events,
+/// and the allowlist filters by tool name only.
+/// What: `Some` (naming the action) for any string action but `list`, and
+/// for a missing or non-string action or non-object arguments. There is no
+/// error path: anything not exactly `"list"` is refused.
+/// Test: `manage_events_refuses_every_action_but_list`.
+fn events_action_refusal(args: &Value) -> Option<String> {
+    match args.get("action") {
+        Some(Value::String(action)) if action == LIST_ACTION => None,
+        Some(Value::String(action)) => Some(format!(
+            "refused: manage_events action `{action}` is not allowed; only `{LIST_ACTION}` \
+             may run; no gworkspace call was made"
+        )),
+        _ => Some(format!(
+            "refused: manage_events needs the string action `{LIST_ACTION}`; \
+             no gworkspace call was made"
+        )),
+    }
+}
 
 /// The allowlisted gworkspace tool names, read from [`READ_ONLY_MCP_TOOLS`].
 /// Test: `every_allowlisted_gworkspace_tool_is_wrapped`.
@@ -132,6 +170,25 @@ fn drop_account_param(schema: &mut Value) {
     }
 }
 
+/// Add `account` to a bridged tool schema's `required` list (#13127).
+/// Test: `manage_events_without_an_account_is_refused_or_bound`.
+fn require_account(schema: &mut Value) {
+    let Some(params) = schema
+        .pointer_mut("/function/parameters")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let required = params
+        .entry("required")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if let Some(list) = required.as_array_mut()
+        && !list.iter().any(|name| name.as_str() == Some(ACCOUNT_ARG))
+    {
+        list.push(json!(ACCOUNT_ARG));
+    }
+}
+
 /// One allowlisted gworkspace MCP tool that runs only as the bound account.
 /// Test: `the_model_account_argument_is_overwritten`,
 /// `an_unset_binding_refuses_with_no_mcp_call`.
@@ -156,8 +213,16 @@ impl ToolExecutor for GwScopedTool {
 
     /// Resolve the bound account, then answer or forward as that account.
     /// Test: `list_accounts_returns_only_the_bound_account`,
-    /// `list_accounts_returns_the_whole_set_with_the_primary_marked`.
+    /// `list_accounts_returns_the_whole_set_with_the_primary_marked`,
+    /// `manage_events_refuses_every_action_but_list`,
+    /// `manage_events_without_an_account_is_refused_or_bound`.
     async fn execute(&self, args: Value) -> ToolResult {
+        // #13127: manage_events runs `list` only, checked before anything else.
+        if self.tool == MANAGE_EVENTS
+            && let Some(refusal) = events_action_refusal(&args)
+        {
+            return ToolResult::err(format!("{}: {refusal}", self.name));
+        }
         // See #12453: the set is forced; an unset or unreadable binding refuses.
         let set = match forced_account_set(&*self.binding, &self.assistant, GWORKSPACE_PROVIDER) {
             Ok(set) => set,
@@ -165,6 +230,14 @@ impl ToolExecutor for GwScopedTool {
         };
         if self.tool == LIST_ACCOUNTS {
             return ToolResult::ok(accounts_answer(&set).to_string());
+        }
+        // #13127: with several accounts manage_events must name one; an
+        // omitted account is refused, not run as the primary.
+        if self.tool == MANAGE_EVENTS
+            && set.names().len() > 1
+            && matches!(args.get(ACCOUNT_ARG), None | Some(Value::Null))
+        {
+            return ToolResult::err(format!("{}: {EVENTS_ACCOUNT_REQUIRED}", self.name));
         }
         // #12453: a named account outside the set refuses before any call.
         let Some(account) = chosen_account(&set, &args) else {
@@ -227,6 +300,10 @@ pub(crate) fn wrap(
             match &offered {
                 Some(set) => offer_account_enum(&mut schema, set),
                 None => drop_account_param(&mut schema),
+            }
+            // #13127: execute refuses manage_events without an account here.
+            if offered.is_some() && tool == MANAGE_EVENTS {
+                require_account(&mut schema);
             }
             let wrapped: Arc<dyn ToolExecutor> = Arc::new(GwScopedTool {
                 name,
