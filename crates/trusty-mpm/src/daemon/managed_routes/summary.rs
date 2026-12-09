@@ -18,9 +18,10 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 
+use crate::core::harness_root::HarnessRootMemo;
 use crate::core::manifest::HarnessPlan;
 use crate::core::paths::FrameworkPaths;
-use crate::core::session_assets::session_plan_under;
+use crate::core::session_assets::session_plan_under_memo;
 use crate::core::update_check::{CatalogHashes, DeployedAgentHashes};
 use crate::session_manager::{
     InjectionStatus, ManagedSessionId, ManagedSessionState, ManagedTmuxDriver, NumberedSlot,
@@ -501,9 +502,11 @@ pub(super) fn staleness_inputs_under(
     // different catalogs would need two different snapshots even against the
     // same directory. In practice both maps collapse to a single entry.
     let mut agents: HashMap<(PathBuf, PathBuf, PathBuf), Arc<DeployedAgentHashes>> = HashMap::new();
+    // #13115: one harness-root probe set per workspace for this pass.
+    let mut roots = HarnessRootMemo::default();
     let mut out = Vec::with_capacity(records.len());
     for record in records {
-        let (fw, plan) = session_plan_under(&record, base);
+        let (fw, plan) = session_plan_under_memo(&record, base, &mut roots);
         let key = (plan.agent_source.clone(), plan.skill_source.clone());
         let catalog = cache
             .entry(key.clone())

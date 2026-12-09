@@ -1,0 +1,2 @@
+Performance
+- `tm health` no longer forks `git` once per session record (#13115). The asset-staleness pass behind the session list resolved each record's harness root with up to four `git rev-parse` probes, so N sessions in one workspace forked about 4N times and stalled the daemon's socket handlers. A pass now probes each workspace once and reuses the answer for its other records. The answer lives only for the pass. A failed probe still falls back to the workspace directory for every record, as before.
