@@ -549,14 +549,14 @@ def _survey_reply(path=None, timeout=SIZE_TIMEOUT_S, clock=time.monotonic):
 def survey_sizes(raw):
     """{worktree path: bytes} from one mpm.mcp.dispatch reply; a row with no measured byte count is left out.
     An RPC error, a tool error or any other shape raises (KeyError, TypeError, ValueError, ...), never an empty map.
-    disk_survey has no cache-only mode, so a reply other than `freshness: cached`, `partial: false` raises too (cache-only read).
+    A reply other than `partial: false` with `freshness` live or cached raises too: a cut-short map is never shown as complete.
     Test: tests/test_dashboard_worktrees.py::TestSizes"""
     res = json.loads(raw)["result"]["result"]   # the socket's JSON-RPC result is the whole MCP response
     if res.get("isError"):
         raise ValueError("disk_survey answered with a tool error")
     survey = json.loads(res["content"][0]["text"])
-    if survey.get("freshness") != "cached" or survey.get("partial") is not False:
-        raise ValueError("disk_survey answered with no complete cached pass")
+    if survey.get("freshness") not in ("live", "cached") or survey.get("partial") is not False:
+        raise ValueError("disk_survey answered with no complete pass")
     out = {}
     for p in survey["root"]["projects"] or []:
         for w in p.get("worktrees") or []:

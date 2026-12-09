@@ -593,9 +593,18 @@ class TestSizes(unittest.TestCase):
             self.assertTrue(all("bytes" not in w for w in snap["sessions"][0]["worktrees"]))
             self.assertTrue(all("has-pct" not in r[1] and r[2] is None and r[3] is None for r in self.page(snap)))
 
-    def test_a_live_or_partial_survey_gives_no_bars(self):
+    def test_a_complete_live_survey_gives_bars(self):
+        reply = survey_reply([{"worktrees": [{"path": self.A, "bytes": 4096}]}], freshness="live")   # a fast fleet: never over budget, never cached
+        got = fl.worktree_sizes(fetch=lambda: fl.survey_sizes(reply), clock=lambda: 0.0)
+        self.assertEqual(got, {self.A: 4096})
+        snap = self.snap(got)
+        self.assertEqual(snap["sessions"][0]["worktrees"][0].get("bytes"), 4096)
+        if shutil.which("node"):
+            self.assertIn("has-pct", {r[0]: r for r in self.page(snap)}["app"][1])
+
+    def test_a_partial_survey_gives_no_bars(self):
         rows = [{"worktrees": [{"path": self.A, "bytes": 4096}]}]
-        for over in ({"freshness": "live"}, {"freshness": "partial"}, {"partial": True}, {"freshness": None}, {"partial": None}):
+        for over in ({"freshness": "partial"}, {"partial": True}, {"freshness": "live", "partial": True}, {"freshness": None}, {"partial": None}):
             reply = survey_reply(rows, **over)
             fl._sizes.update(at=None, map={})
             with redirect_stderr(io.StringIO()):
