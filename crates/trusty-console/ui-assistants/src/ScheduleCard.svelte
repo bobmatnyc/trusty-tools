@@ -6,9 +6,10 @@
    * What: given a parsed schedule (`lib/scheduleBlock.js`), it shows the
    * instruction verbatim, the rule in plain words, "Times are in <zone>",
    * and "Drafts only, never sends" when the instruction touches mail or
-   * messages. Before Create is offered it reads the instance's plan list: an
-   * active plan with the same instruction and an equal rule shows "Already
-   * scheduled (plan <id>)" and no Create; a list that cannot be read shows
+   * messages. Before Create is offered it reads the instance's plan list: a
+   * plan in any state but deleted with the same instruction and an equal rule
+   * shows its status (`scheduledStatus`, e.g. "Already scheduled (plan <id>)"
+   * or "Ran on <time> (plan <id>)") and no Create; a list that cannot be read shows
    * why and keeps Create off (fail closed). Create posts
    * `{instruction, rule, title?, tz}` to the existing plan route, the zone
    * from the browser, never from the block, and stays disabled while the
@@ -19,7 +20,7 @@
    */
   import { onMount } from 'svelte';
   import { createApi, errorLines } from './lib/api.js';
-  import { DRAFTS_ONLY, browserZone, describeRule, findScheduled, mentionsMessages } from './lib/scheduleBlock.js';
+  import { DRAFTS_ONLY, browserZone, describeRule, findScheduled, mentionsMessages, scheduledStatus } from './lib/scheduleBlock.js';
 
   let { api = createApi(), instance, schedule, zone = browserZone() } = $props();
 
@@ -40,7 +41,7 @@
       const answer = await api.plans(instance);
       const found = findScheduled(answer?.plans, schedule.plan);
       if (found) {
-        existing = String(found.id);
+        existing = scheduledStatus(found);
         check = 'exists';
       } else {
         check = 'ready';
@@ -83,7 +84,7 @@
       {#if created}
         <p class="sched-done text-sm" role="status" data-testid="schedule-created">Scheduled task created: {created}</p>
       {:else if check === 'exists'}
-        <p class="sched-done text-sm" role="status" data-testid="schedule-exists">Already scheduled (plan {existing})</p>
+        <p class="sched-done text-sm" role="status" data-testid="schedule-exists">{existing}</p>
       {:else}
         {#if check === 'unchecked'}
           <div class="sched-error text-sm" role="alert" data-testid="schedule-check-error">

@@ -329,6 +329,26 @@ describe('schedule card', () => {
     expect(creates(fake)).toHaveLength(1);
   });
 
+  // See #13112: a plan that already ran, or is paused, still holds the block; no Create.
+  test('a complete or paused plan with the same block shows its status and no Create', async () => {
+    const held = (state, extra) => ({ id: 'done1', state, instruction: DAILY_BLOCK.instruction, rule: DAILY_BLOCK.rule, tz: 'UTC', ...extra });
+    for (const [plan, want] of [
+      [held('complete', { last_slot: '2027-01-05T08:00:00Z' }), 'Ran on 2027-01-05 08:00 (plan done1)'],
+      [held('paused'), 'Already scheduled, paused (plan done1)'],
+    ]) {
+      const fake = await open({
+        turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })],
+        plans: () => [200, { plans: [plan] }],
+      });
+      expect(q('schedule-exists')?.textContent).toBe(want);
+      expect(q('schedule-create')).toBeNull();
+      expect(creates(fake)).toHaveLength(0);
+      unmount(app);
+      app = null;
+      target.replaceChildren();
+    }
+  });
+
   test('Create is off while the plan list is read, while the POST runs, and when the list fails', async () => {
     const fake = fakeConsole({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })] });
     const releaseList = fake.hold('plans');
