@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tokio::signal::unix::{SignalKind, signal};
 
 use super::{
-    AskDaemonError, BUSY_LINE, Bound, EngineFactory, READY_LINE, ServeOptions, data_dir,
+    AskDaemonError, BUSY_LINE, Bound, EngineFactory, READY_LINE, ServeExit, ServeOptions, data_dir,
     instance_socket_in, resolve_home,
 };
 use crate::ask::{AskEngine, SharedMcp};
@@ -21,12 +21,57 @@ use crate::ask::{AskEngine, SharedMcp};
 const _: () =
     assert!(trusty_code::mcp::spawn::HANDSHAKE_TIMEOUT.as_secs() < super::START_BUDGET.as_secs());
 
+/// Exit status of a daemon that was signalled (or lost its listener).
+///
+/// Why: #13116 — the LaunchAgent restarts a daemon only on a non-zero exit
+/// (`KeepAlive {SuccessfulExit=false}`), so a signalled daemon must not exit
+/// 0. 143 is the shell's `128 + SIGTERM`; SIGINT shares it.
+pub const EXIT_SIGNALLED: i32 = 143;
+
+/// Why [`run_daemon`] returned `Ok`, and the exit status each earns.
+///
+/// Why: #13116 — "ended for any reason but a recorded stop comes back under
+/// launchd". Only a stop, an idle release or a busy bind end the job for good.
+/// What: [`DaemonExit::exit_code`] maps an outcome to the process status.
+/// Test: `the_exit_code_keeps_only_stop_idle_and_busy_terminal`,
+/// `a_signalled_daemon_exits_143` (`tests/ask_daemon.rs`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DaemonExit {
+    /// Released by its spawner with nothing in flight.
+    Idle,
+    /// Another daemon already serves the instance.
+    Busy,
+    /// The instance is stopped (R11); nothing was bound or served.
+    Stopped,
+    /// SIGTERM, SIGINT or a lost listener ended the serve.
+    Shutdown,
+}
+
+impl DaemonExit {
+    /// The process exit status: 0 for every terminal outcome, otherwise
+    /// [`EXIT_SIGNALLED`].
+    #[must_use]
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            Self::Idle | Self::Busy | Self::Stopped => 0,
+            Self::Shutdown => EXIT_SIGNALLED,
+        }
+    }
+}
+
+/// The error `ta ask-daemon` returns for a non-zero [`DaemonExit`], so
+/// `run_to_completion` can exit with `.0` after the runtime shutdown.
+#[derive(Debug, thiserror::Error)]
+#[error("ask daemon ended with exit status {0}")]
+pub struct DaemonExitCode(pub i32);
+
 /// Run the ask daemon for `raw_id` until it is idle or signalled.
 ///
 /// Why: the process the `ta ask` client starts on demand.
-/// What, in order: refuse an unknown instance, then a stopped one (#12453:
-/// an error before the bind, so the exit is non-zero and the reason is on
-/// stderr, the instance log when spawned); install SIGTERM/SIGINT
+/// What, in order: refuse an unknown instance, then a stopped one (#13116:
+/// the refusal is logged to stderr, the instance log when spawned, and the
+/// daemon returns [`DaemonExit::Stopped`], exit 0, so launchd leaves it down;
+/// #12453 made it an error before the bind); install SIGTERM/SIGINT
 /// handlers; bind the instance socket ([`super::bind`]). `busy` on stdout
 /// means another daemon serves it, and this one exits 0. Otherwise start the
 /// MCP servers every ask shares (#12655; each is bounded by the 10 s
@@ -34,17 +79,22 @@ const _: () =
 /// stdout at `/dev/null`, and serve. The spawner holds the
 /// daemon's stdin; its EOF is the release the idle exit waits for, so a
 /// daemon run by hand from a terminal stays until that terminal closes stdin
-/// or sends a signal. Lifecycle lines go to stderr, the instance log when
-/// spawned. A bind failure is an error before `ready`, which the client
-/// reports with the log path.
+/// or sends a signal; a signal returns [`DaemonExit::Shutdown`] (#13116).
+/// Lifecycle lines go to stderr, the instance log when spawned. A bind
+/// failure is an error before `ready`, which the client reports with the log
+/// path.
 /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle`,
-/// `a_second_ask_reuses_the_running_daemon`, `stopped_stays_stopped` (`tests/ask_daemon.rs`);
+/// `a_second_ask_reuses_the_running_daemon`, `stopped_stays_stopped`,
+/// `a_signalled_daemon_exits_143`, `a_busy_or_idle_daemon_exits_0` (`tests/ask_daemon.rs`);
 /// the shared MCP set is `engines_sharing_the_set_spawn_each_server_once`.
-pub async fn run_daemon(raw_id: &str) -> Result<(), AskDaemonError> {
+pub async fn run_daemon(raw_id: &str) -> Result<DaemonExit, AskDaemonError> {
     init_tracing();
     let home = resolve_home(None, raw_id)?;
     if let Some(reason) = crate::lifecycle::refusal(&home) {
-        return Err(AskDaemonError::Stopped(reason));
+        // #13116: a recorded stop exits 0 so launchd keeps it down; the
+        // reason stays on stderr and nothing is bound.
+        log_line(&reason);
+        return Ok(DaemonExit::Stopped);
     }
     let id = home.id().to_string();
     let socket = instance_socket_in(&data_dir()?, home.id());
@@ -66,7 +116,7 @@ pub async fn run_daemon(raw_id: &str) -> Result<(), AskDaemonError> {
                 "ask daemon `{id}`: busy, another daemon serves {}",
                 socket.display()
             ));
-            return Ok(());
+            return Ok(DaemonExit::Busy);
         }
         Bound::Serving(daemon) => daemon,
     };
@@ -114,7 +164,11 @@ pub async fn run_daemon(raw_id: &str) -> Result<(), AskDaemonError> {
     log_line(&format!(
         "ask daemon `{id}`: pid {pid} exited ({summary:?})"
     ));
-    Ok(())
+    // #13116: only a signal (or a lost listener) is non-terminal.
+    Ok(match summary.exit {
+        ServeExit::Idle => DaemonExit::Idle,
+        ServeExit::Shutdown => DaemonExit::Shutdown,
+    })
 }
 
 /// Milliseconds since the Unix epoch; 0 on a clock before it.

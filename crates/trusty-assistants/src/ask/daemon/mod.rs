@@ -46,7 +46,7 @@ use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 pub use client::{
     DaemonLauncher, START_BUDGET, ask_at, ask_instance, post_to_thread, stop_running_daemon,
 };
-pub use run::run_daemon;
+pub use run::{DaemonExit, DaemonExitCode, EXIT_SIGNALLED, run_daemon};
 pub use server::{Bound, BoundDaemon, EngineFactory, ServeExit, ServeOptions, ServeSummary, bind};
 
 /// The version a request carrying `kind` is sent at.

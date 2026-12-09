@@ -1384,6 +1384,18 @@ fn an_explicit_aws_directive_is_honoured_and_a_bad_rust_log_keeps_the_guard() {
     assert!(out.contains("own-12654"), "fallback is info: {out}");
 }
 
+/// Why: #13116 — launchd restarts a daemon only on a non-zero exit, so only
+/// a stop, an idle release and a busy bind may exit 0.
+/// Test: itself.
+#[test]
+fn the_exit_code_keeps_only_stop_idle_and_busy_terminal() {
+    use super::run::{DaemonExit, EXIT_SIGNALLED};
+    assert_eq!(DaemonExit::Idle.exit_code(), 0);
+    assert_eq!(DaemonExit::Busy.exit_code(), 0);
+    assert_eq!(DaemonExit::Stopped.exit_code(), 0);
+    assert_eq!(DaemonExit::Shutdown.exit_code(), EXIT_SIGNALLED);
+}
+
 /// #12655: the ready line names epoch ms and pid, and none of the substrings
 /// the serving/exit parsers match.
 #[test]
