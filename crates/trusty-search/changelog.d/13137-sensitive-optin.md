@@ -7,13 +7,18 @@ Fixed
   `sensitive_classes` it overrode) and survives a daemon restart. It applies
   to that exact folder only: folders inside it, worktrees under it,
   project-registry roots and the request-body `allow_sensitive_path` flag do
-  not gain it. Without the approval the refusal names
-  `--allow-sensitive-path`. A credential-style folder name prints a warning
+  not gain it. Without the approval the CLI refusal names
+  `--allow-sensitive-path`; a daemon (MCP) refusal names it for home and
+  temporary folders only, and for a credential-style or `.env` path says the
+  user can approve it from their own terminal. A credential-style folder name prints a warning
   that its search results can leave the machine through the model provider.
   `index list --json` shows both fields.
 - Cloud-only files (not downloaded, `SF_DATALESS` on macOS) are skipped
   without being opened or read. `index` prints how many were skipped, and
-  `index_status` reports `skipped_cloud_only_total`.
+  `index_status` reports `skipped_cloud_only_total`. An indexed file that
+  becomes cloud-only keeps its chunks until it is downloaded again.
 - A reindex walk that stalls now fails after `TRUSTY_WALK_DEADLINE_SECS`
   (default 1800, `0` disables) instead of holding its reindex slot forever,
-  and a plain-text read gives up after 30 seconds.
+  and a plain-text read gives up after 30 seconds. While a timed-out walk is
+  still stuck, a new reindex of that index is refused with that reason, and
+  at most 32 file reads (stuck ones included) run at once.
