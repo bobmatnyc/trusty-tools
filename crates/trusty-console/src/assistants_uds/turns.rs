@@ -82,6 +82,10 @@ pub struct Turn {
     /// file (`super::scheduled`); omitted on an ordinary turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// #13112: a scheduled turn's plan id, parsed from its thread key
+    /// `plan_<id>@<slot>` (`super::scheduled`); omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
 }
 
 /// The last turns of one log, with the counts that make a skip visible.
@@ -248,6 +252,7 @@ fn parse_lines(raw: &[u8], limit: usize) -> TurnTail {
             // #13138: the record's own origin is not served; this field is
             // #13112's display origin, absent on an ordinary turn.
             origin: None,
+            plan: None,
         });
     }
     tail.turns = kept.into();

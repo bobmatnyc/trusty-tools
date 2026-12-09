@@ -6,7 +6,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use super::InstanceId;
-use super::plans_cli::{CreateBody, add_args, cli_message, resolve_ta, valid_plan_id};
+use super::plans_cli::{
+    CreateBody, add_args, cli_message, resolve_ta, valid_origin_thread, valid_plan_id,
+};
 
 fn executable(path: &Path) {
     std::fs::write(path, "#!/bin/sh\n").expect("write");
@@ -110,6 +112,38 @@ fn a_create_body_maps_to_ta_plan_add_arguments() {
         serde_json::from_str(r#"{"instruction":"x","rule":{"kind":"every","secs":90}}"#)
             .expect("body");
     assert!(add_args(&id, &part_minute).is_err());
+}
+
+// See #13112: `--origin-thread` only when the body has it, and only a safe id.
+#[test]
+fn origin_thread_passes_only_when_present_and_valid() {
+    let id = InstanceId::parse("izzie").expect("id");
+    let parse = |extra: &str| -> CreateBody {
+        serde_json::from_str(&format!(
+            r#"{{"instruction":"do it","rule":{{"kind":"hourly"}}{extra}}}"#
+        ))
+        .expect("body")
+    };
+    let flag = OsString::from("--origin-thread");
+    let without = add_args(&id, &parse("")).expect("args");
+    assert!(!without.contains(&flag), "{without:?}");
+    let with = add_args(&id, &parse(r#","origin_thread":"thr_0123456789abcdef""#)).expect("args");
+    let tail: Vec<OsString> = ["--origin-thread", "thr_0123456789abcdef", "--json"]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+    assert_eq!(with[with.len() - 3..], tail[..]);
+    let too_long = format!(r#","origin_thread":"{}""#, "a".repeat(65));
+    for bad in [
+        r#","origin_thread":"""#,
+        r#","origin_thread":"thr/../x""#,
+        r#","origin_thread":"thr 1""#,
+        too_long.as_str(),
+    ] {
+        assert!(add_args(&id, &parse(bad)).is_err(), "{bad}");
+    }
+    assert!(valid_origin_thread(&"a".repeat(64)));
+    assert!(!valid_origin_thread("é"));
 }
 
 #[test]

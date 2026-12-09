@@ -312,6 +312,10 @@ async fn create_with_a_malformed_body_is_400_before_ta_runs() {
         r#"{"instruction": "x", "rule": {"kind": "yearly"}}"#,
         r#"{"instruction": "x", "rule": {"kind": "hourly"}, "extra": 1}"#,
         r#"{"instruction": "x", "rule": {"kind": "every", "secs": 90}}"#,
+        // See #13112: a thread link outside 1 to 64 of [A-Za-z0-9_-].
+        r#"{"instruction": "x", "rule": {"kind": "hourly"}, "origin_thread": "thr/../x"}"#,
+        r#"{"instruction": "x", "rule": {"kind": "hourly"}, "origin_thread": ""}"#,
+        r#"{"instruction": "x", "rule": {"kind": "hourly"}, "origin_thread": 5}"#,
     ] {
         let (status, body) = call(case.state(), "POST", PLANS, Some(bad), Some(SELF)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");

@@ -133,7 +133,8 @@ pub async fn create_handler(
             return error(
                 StatusCode::BAD_REQUEST,
                 format!(
-                    "the body must be {{\"instruction\", \"rule\": {{\"kind\", …}}, \"tz\"?, \"title\"?, \"monitor\"?}}: {e}"
+                    "the body must be {{\"instruction\", \"rule\": {{\"kind\", …}}, \"tz\"?, \
+                     \"title\"?, \"monitor\"?, \"origin_thread\"?}}: {e}"
                 ),
             );
         }

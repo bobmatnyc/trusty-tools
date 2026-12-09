@@ -416,6 +416,7 @@ async fn turns_serves_finished_scheduled_turns_with_origin() {
                 "question": "run plan_p1@100",
                 "answer": "ok",
                 "origin": "scheduled",
+                "plan": "p1",
             },
             { "at": "2026-11-23T00:00:30+00:00", "question": "q1", "answer": "a1" },
         ])

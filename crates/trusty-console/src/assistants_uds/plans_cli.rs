@@ -49,6 +49,10 @@ pub struct CreateBody {
     pub tz: Option<String>,
     #[serde(default)]
     pub monitor: bool,
+    /// #13112: the ta-chat thread whose card asks for the plan; checked by
+    /// [`valid_origin_thread`] in [`add_args`].
+    #[serde(default)]
+    pub origin_thread: Option<String>,
     pub rule: RuleBody,
 }
 
@@ -142,8 +146,11 @@ fn every_text(secs: u64) -> Option<String> {
 ///
 /// # Errors
 ///
-/// A message when `rule.secs` is not a whole number of minutes.
-/// Test: `plans_tests::a_create_body_maps_to_ta_plan_add_arguments`.
+/// A message when `rule.secs` is not a whole number of minutes, or when
+/// `origin_thread` is not 1 to 64 of `[A-Za-z0-9_-]`. `--origin-thread` is
+/// passed only when the body has it.
+/// Test: `plans_tests::a_create_body_maps_to_ta_plan_add_arguments`,
+/// `plans_tests::origin_thread_passes_only_when_present_and_valid`.
 pub fn add_args(id: &InstanceId, body: &CreateBody) -> Result<Vec<OsString>, String> {
     let mut args: Vec<String> = vec![
         "plan".into(),
@@ -177,6 +184,13 @@ pub fn add_args(id: &InstanceId, body: &CreateBody) -> Result<Vec<OsString>, Str
     }
     if body.monitor {
         args.push("--monitor".into());
+    }
+    // See #13112: no flag without the field, so an older `ta` keeps working.
+    if let Some(thread) = &body.origin_thread {
+        if !valid_origin_thread(thread) {
+            return Err("origin_thread must be 1 to 64 of A-Z a-z 0-9 _ -".to_owned());
+        }
+        args.extend(["--origin-thread".into(), thread.clone()]);
     }
     args.push("--json".into());
     Ok(args.into_iter().map(OsString::from).collect())
@@ -256,6 +270,16 @@ pub fn cli_message(stderr: &str, root: &Path) -> String {
     } else {
         reason
     }
+}
+
+/// A thread id `ta plan add --origin-thread` accepts: 1 to 64 of
+/// `[A-Za-z0-9_-]` (`trusty-assistants/src/plan/cli.rs` `origin_thread_from`).
+/// Test: `plans_tests::origin_thread_passes_only_when_present_and_valid`.
+pub fn valid_origin_thread(raw: &str) -> bool {
+    (1..=64).contains(&raw.len())
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// A plan id as `ta` mints it, checked before it becomes an argument: 1 to
