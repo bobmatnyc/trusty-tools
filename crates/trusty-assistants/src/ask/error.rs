@@ -18,6 +18,15 @@ use crate::assistants::AssistantError;
 /// Why/What/Test: see this module's doc comment.
 #[derive(Debug, Error)]
 pub enum AskError {
+    /// #12453: the instance is stopped; nothing was read or sent.
+    #[error("{0}")]
+    Stopped(String),
+
+    /// #12453: the saved agenda or the handoff ledger could not be read, so
+    /// the ask does not run as if the instance had no goals or delegations.
+    #[error("cannot read the instance's saved state: {0}")]
+    State(String),
+
     /// The question was empty or whitespace only.
     #[error("the question is empty")]
     EmptyQuestion,

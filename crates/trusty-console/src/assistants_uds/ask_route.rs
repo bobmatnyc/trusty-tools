@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Request, State};
-use axum::http::{StatusCode, header::ORIGIN};
+use axum::http::{HeaderMap, StatusCode, header::ORIGIN};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -28,7 +28,8 @@ use tracing::{info, warn};
 
 use super::ask::{AskFailure, AskLimits, ask_socket_with_surface};
 use super::routes::{
-    blocking, error, instances_or_500, list_handler, turns_handler, unknown_instance,
+    blocking, error, instances_or_500, list_handler, stopped_refusal, turns_handler,
+    unknown_instance,
 };
 use super::{AGENTS_APP_NAME, FilesSession, InstanceId, ReplyErrorKind, plans, socket_path_in};
 use crate::routes::origin_guard::WriteOrigins;
@@ -242,7 +243,8 @@ struct AskLog {
 /// body over [`MAX_ASK_BODY_BYTES`] or question over [`MAX_QUESTION_BYTES`];
 /// `400` malformed body, blank question, a `thread_id` that is not a thread
 /// id, bad `thread_key` or bad `client_surface` (before any dial); `404` an id `ta list` does not
-/// name, with `available`; `503` with a `ta ask-daemon` hint when no daemon serves
+/// name, with `available`; `409` `{"error","kind":"stopped","reason"}` when the
+/// instance was stopped with `ta stop` (#12453), before any dial; `503` with a `ta ask-daemon` hint when no daemon serves
 /// the socket (the console never starts one); `504` on a connect or ask
 /// timeout; `502` with a `kind` for a daemon error or a bad reply; `500` when
 /// the root or data directory cannot be resolved. No body names a path. One
@@ -260,6 +262,7 @@ pub(crate) async fn ask_handler(
     State(state): State<AppState>,
     AxumPath(raw_id): AxumPath<String>,
     admitted: Option<Extension<AdmittedBy>>,
+    headers: HeaderMap,
     // #11754: the raw body, read only after the admission check below.
     body: Body,
 ) -> Response {
@@ -269,10 +272,11 @@ pub(crate) async fn ask_handler(
         question_bytes: None,
         outcome: "unknown",
     };
-    // #12453: from the listener mark alone; no header or body field reaches it.
-    let origin = super::owner_origin::ask_origin(
+    // #12453, #13070: the listener mark, the whois login and the owner token header.
+    let (origin, owner_token) = super::owner_origin::ask_origin(
         admitted.as_ref().map(|e| &e.0),
-        state.assistants_owner_login(),
+        state.assistants_owner(),
+        &headers,
     );
     let response = if admitted.is_some() {
         ask(&state, &raw_id, body, origin, &mut log).await
@@ -294,6 +298,7 @@ pub(crate) async fn ask_handler(
         peer_node = %node,
         // #12453: whether this ask went to the daemon as the owner's.
         owner = origin.is_some(),
+        owner_token = owner_token.as_str(),
         question_bytes = log.question_bytes,
         outcome = log.outcome,
         status = response.status().as_u16(),
@@ -348,6 +353,7 @@ async fn ask(
             return error(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
     };
+    let home = root.join(id.as_str());
     let work_id = id.clone();
     let listed = blocking(move || {
         let available = instances_or_500(&root)?;
@@ -364,6 +370,11 @@ async fn ask(
         } else {
             "list_failed"
         };
+        return resp;
+    }
+    // #12453: a stopped instance is refused before its socket is dialed.
+    if let Some(resp) = stopped_refusal(home, &id).await {
+        log.outcome = "stopped";
         return resp;
     }
     let data_dir = match state.assistants_data_dir() {

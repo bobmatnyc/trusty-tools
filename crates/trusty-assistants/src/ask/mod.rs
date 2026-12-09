@@ -43,6 +43,8 @@
 //! - `recall_concepts` — the concept groups that let recall match a
 //!   paraphrase (#12453 M2).
 //! - `ask_timing` — the `ask timing:` phase lines (#12453 M48).
+//! - `state_block` — the saved goals, commitments and open delegations,
+//!   appended to the system prompt when any are open (#12453).
 //! - `error` — [`AskError`].
 //! - `approval`, `owner_turns` — the write-approval gate and its one source,
 //!   the owner's typed yes in the same thread; each ask turn runs its tools
@@ -114,6 +116,8 @@ pub mod propose_handoff;
 pub mod recall;
 // #12453: concept groups for paraphrase recall.
 pub mod recall_concepts;
+// #12453: goals, commitments and open delegations on every ask.
+pub mod state_block;
 // #12453 M42: trusty-memory reads held to the own palace.
 pub mod memory_read;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
@@ -417,12 +421,14 @@ impl AskEngine {
     /// Why: #11650 — the flag belongs to one ask. An engine-wide flag was never
     /// reset, so one cancel failed every later ask on a long-lived engine.
     ///
-    /// What, in order: refuse an empty question; read `instructions.md`
+    /// What, in order: refuse a stopped instance ([`AskError::Stopped`],
+    /// #12453) before anything else; refuse an empty question; read `instructions.md`
     /// ([`AskError::Instructions`]); read `config.toml` and resolve `[ask]`
     /// for this engine's [`AskKind`], logging [`ask_log_line`];
-    /// load the turn log ([`TurnLog::load`]); load MCP and build the read-only registry; replay
+    /// load the turn log ([`TurnLog::load`]); read the saved state
+    /// ([`state_block::for_home`], [`AskError::State`]); load MCP and build the read-only registry; replay
     /// the newest turns ([`replay_window`]) into a transcript under the system
-    /// prompt, with [`recall_block`] over the older turns appended to the
+    /// prompt, with the state block appended when one is open and [`recall_block`] over the older turns appended to the
     /// system prompt when any of them matches the question (#12453); run the
     /// loop with `cancel`. Only a non-empty final answer is returned and
     /// appended to the log. Every other outcome is an [`AskError`] and leaves
@@ -445,7 +451,8 @@ impl AskEngine {
     /// `tests::engine_tests::a_paraphrased_correction_is_recalled_after_the_original`,
     /// `tests::engine_tests::a_newer_correction_in_the_replay_window_leaves_no_stale_current`,
     /// `tests::engine_tests::paraphrase_recall_never_crosses_into_another_home`,
-    /// `tests::engine_tests::an_open_task_from_thirty_turns_back_is_recalled`.
+    /// `tests::engine_tests::an_open_task_from_thirty_turns_back_is_recalled`,
+    /// `tests::state_tests::a_stopped_engine_refuses_before_the_model`.
     pub async fn ask_with_cancel(
         &self,
         question: &str,
@@ -463,6 +470,11 @@ impl AskEngine {
         question: &str,
         cancel: Arc<AtomicBool>,
     ) -> Result<(String, Vec<String>), AskError> {
+        // #12453: checked on every ask, so a daemon already running when the
+        // instance was stopped refuses its next ask.
+        if let Some(reason) = crate::lifecycle::refusal(&self.home) {
+            return Err(AskError::Stopped(reason));
+        }
         let question = question.trim();
         if question.is_empty() {
             return Err(AskError::EmptyQuestion);
@@ -497,6 +509,9 @@ impl AskEngine {
                 )
                 .await;
         }
+        // #12453: loaded (once per engine) before the prompt, which names an
+        // MCP tool only when this set loaded it (M24).
+        let loaded = self.loaded_mcp(&project_root).await?;
         // #12453 M48: the turn-log load and recall are the pre-model memory read.
         clock.mark(ask_timing::PHASE_MEMORY_RECALL_START, "source=turn_log");
         let recall_started = clock.elapsed_ms();
@@ -508,9 +523,15 @@ impl AskEngine {
         if let Some(key) = self.thread_key.as_deref() {
             turns.retain(|t| t.thread_key.as_deref() == Some(key));
         }
+        // #12453: the saved goals, commitments and open delegations.
+        let state = state_block::for_home(&self.home)?;
 
         // #12453 M24: the prompt offers only what this origin's registry holds.
-        let mut system = turn_prompt(&self.home, &instructions, self.origin);
+        let mut system = turn_prompt(&self.home, &instructions, self.origin, &loaded);
+        if let Some(state) = state {
+            system.push_str("\n---\n");
+            system.push_str(&state);
+        }
         // #11650: replay only the newest turns that fit the limits.
         let window = replay_window(&turns, limits.max_replay_turns, limits.max_replay_chars);
         // #12453: recall matching turns from before the window into the system

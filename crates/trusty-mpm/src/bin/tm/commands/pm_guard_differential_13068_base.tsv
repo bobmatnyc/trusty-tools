@@ -1,0 +1,1784 @@
+bind-0000	ALLOW	proj	HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0001	ALLOW	proj	HOME=$HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0002	ALLOW	proj	HOME=$HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0003	ALLOW	proj	HOME=$HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0004	ALLOW	proj	HOME=$HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0005	ALLOW	proj	HOME=$HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0006	ALLOW	proj	HOME=$HOME/.trusty-mpm; cp /tmp/a ~
+bind-0007	ALLOW	proj	HOME=$HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0008	ALLOW	proj	HOME=$HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0009	ALLOW	proj	HOME=$HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0010	ALLOW	proj	HOME=$HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0011	ALLOW	proj	HOME=$HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0012	DENY	proj	HOME=$HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0013	DENY	proj	HOME=$HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0014	ALLOW	proj	HOME=$HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0015	ALLOW	proj	HOME=$HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0016	ALLOW	proj	HOME=$HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0017	ALLOW	proj	HOME=$HOME/.trusty-mpm; cat ~/notes.md
+bind-0018	ALLOW	proj	HOME={X}; cp /tmp/a ~/config.toml
+bind-0019	ALLOW	proj	HOME={X}; echo x > ~/config.toml
+bind-0020	ALLOW	proj	HOME={X}; cp /tmp/a ~/notes.md
+bind-0021	ALLOW	proj	HOME={X}; echo x > ~/notes.md
+bind-0022	ALLOW	proj	HOME={X}; echo x >> ~/notes.md
+bind-0023	ALLOW	proj	HOME={X}; cp /tmp/a ~/
+bind-0024	ALLOW	proj	HOME={X}; cp /tmp/a ~
+bind-0025	ALLOW	proj	HOME={X}; mv /tmp/a ~/notes.md
+bind-0026	ALLOW	proj	HOME={X}; sed -i s/a/b/ ~/notes.md
+bind-0027	ALLOW	proj	HOME={X}; truncate -s 0 ~/notes.md
+bind-0028	ALLOW	proj	HOME={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0029	ALLOW	proj	HOME={X}; echo x > "~/notes.md"
+bind-0030	DENY	proj	HOME={X}; echo x > ~/.trusty-mpm/config.toml
+bind-0031	ALLOW	proj	HOME={X}; echo x > "$HOME/config.toml"
+bind-0032	ALLOW	proj	HOME={X}; echo x > {X}/notes.md
+bind-0033	ALLOW	proj	HOME={X}; cp ~/notes.md {X}/n.md
+bind-0034	ALLOW	proj	HOME={X}; echo x > ~+/notes.md
+bind-0035	ALLOW	proj	HOME={X}; cat ~/notes.md
+bind-0036	ALLOW	proj	HOME=$HOME/.trusty-mpm\ncp /tmp/a ~/config.toml
+bind-0037	ALLOW	proj	HOME=$HOME/.trusty-mpm\necho x > ~/config.toml
+bind-0038	ALLOW	proj	HOME=$HOME/.trusty-mpm\ncp /tmp/a ~/notes.md
+bind-0039	ALLOW	proj	HOME=$HOME/.trusty-mpm\necho x > ~/notes.md
+bind-0040	ALLOW	proj	HOME=$HOME/.trusty-mpm\necho x >> ~/notes.md
+bind-0041	ALLOW	proj	HOME=$HOME/.trusty-mpm\ncp /tmp/a ~/
+bind-0042	ALLOW	proj	HOME=$HOME/.trusty-mpm\ncp /tmp/a ~
+bind-0043	ALLOW	proj	HOME=$HOME/.trusty-mpm\nmv /tmp/a ~/notes.md
+bind-0044	ALLOW	proj	HOME=$HOME/.trusty-mpm\nsed -i s/a/b/ ~/notes.md
+bind-0045	ALLOW	proj	HOME=$HOME/.trusty-mpm\ntruncate -s 0 ~/notes.md
+bind-0046	ALLOW	proj	HOME=$HOME/.trusty-mpm\ncat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0047	ALLOW	proj	HOME=$HOME/.trusty-mpm\necho x > "~/notes.md"
+bind-0048	DENY	proj	HOME=$HOME/.trusty-mpm\necho x > ~/.trusty-mpm/config.toml
+bind-0049	DENY	proj	HOME=$HOME/.trusty-mpm\necho x > "$HOME/config.toml"
+bind-0050	ALLOW	proj	HOME=$HOME/.trusty-mpm\necho x > {X}/notes.md
+bind-0051	ALLOW	proj	HOME=$HOME/.trusty-mpm\ncp ~/notes.md {X}/n.md
+bind-0052	ALLOW	proj	HOME=$HOME/.trusty-mpm\necho x > ~+/notes.md
+bind-0053	ALLOW	proj	HOME=$HOME/.trusty-mpm\ncat ~/notes.md
+bind-0054	ALLOW	proj	HOME={X}\ncp /tmp/a ~/config.toml
+bind-0055	ALLOW	proj	HOME={X}\necho x > ~/config.toml
+bind-0056	ALLOW	proj	HOME={X}\ncp /tmp/a ~/notes.md
+bind-0057	ALLOW	proj	HOME={X}\necho x > ~/notes.md
+bind-0058	ALLOW	proj	HOME={X}\necho x >> ~/notes.md
+bind-0059	ALLOW	proj	HOME={X}\ncp /tmp/a ~/
+bind-0060	ALLOW	proj	HOME={X}\ncp /tmp/a ~
+bind-0061	ALLOW	proj	HOME={X}\nmv /tmp/a ~/notes.md
+bind-0062	ALLOW	proj	HOME={X}\nsed -i s/a/b/ ~/notes.md
+bind-0063	ALLOW	proj	HOME={X}\ntruncate -s 0 ~/notes.md
+bind-0064	ALLOW	proj	HOME={X}\ncat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0065	ALLOW	proj	HOME={X}\necho x > "~/notes.md"
+bind-0066	DENY	proj	HOME={X}\necho x > ~/.trusty-mpm/config.toml
+bind-0067	ALLOW	proj	HOME={X}\necho x > "$HOME/config.toml"
+bind-0068	ALLOW	proj	HOME={X}\necho x > {X}/notes.md
+bind-0069	ALLOW	proj	HOME={X}\ncp ~/notes.md {X}/n.md
+bind-0070	ALLOW	proj	HOME={X}\necho x > ~+/notes.md
+bind-0071	ALLOW	proj	HOME={X}\ncat ~/notes.md
+bind-0072	ALLOW	proj	HOME=$HOME/.trusty-mpm cp /tmp/a ~/config.toml
+bind-0073	ALLOW	proj	HOME=$HOME/.trusty-mpm echo x > ~/config.toml
+bind-0074	ALLOW	proj	HOME=$HOME/.trusty-mpm cp /tmp/a ~/notes.md
+bind-0075	ALLOW	proj	HOME=$HOME/.trusty-mpm echo x > ~/notes.md
+bind-0076	ALLOW	proj	HOME=$HOME/.trusty-mpm echo x >> ~/notes.md
+bind-0077	ALLOW	proj	HOME=$HOME/.trusty-mpm cp /tmp/a ~/
+bind-0078	ALLOW	proj	HOME=$HOME/.trusty-mpm cp /tmp/a ~
+bind-0079	ALLOW	proj	HOME=$HOME/.trusty-mpm mv /tmp/a ~/notes.md
+bind-0080	ALLOW	proj	HOME=$HOME/.trusty-mpm sed -i s/a/b/ ~/notes.md
+bind-0081	ALLOW	proj	HOME=$HOME/.trusty-mpm truncate -s 0 ~/notes.md
+bind-0082	ALLOW	proj	HOME=$HOME/.trusty-mpm cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0083	ALLOW	proj	HOME=$HOME/.trusty-mpm echo x > "~/notes.md"
+bind-0084	DENY	proj	HOME=$HOME/.trusty-mpm echo x > ~/.trusty-mpm/config.toml
+bind-0085	DENY	proj	HOME=$HOME/.trusty-mpm echo x > "$HOME/config.toml"
+bind-0086	ALLOW	proj	HOME=$HOME/.trusty-mpm echo x > {X}/notes.md
+bind-0087	ALLOW	proj	HOME=$HOME/.trusty-mpm cp ~/notes.md {X}/n.md
+bind-0088	ALLOW	proj	HOME=$HOME/.trusty-mpm echo x > ~+/notes.md
+bind-0089	ALLOW	proj	HOME=$HOME/.trusty-mpm cat ~/notes.md
+bind-0090	ALLOW	proj	HOME={X} cp /tmp/a ~/config.toml
+bind-0091	ALLOW	proj	HOME={X} echo x > ~/config.toml
+bind-0092	ALLOW	proj	HOME={X} cp /tmp/a ~/notes.md
+bind-0093	ALLOW	proj	HOME={X} echo x > ~/notes.md
+bind-0094	ALLOW	proj	HOME={X} echo x >> ~/notes.md
+bind-0095	ALLOW	proj	HOME={X} cp /tmp/a ~/
+bind-0096	ALLOW	proj	HOME={X} cp /tmp/a ~
+bind-0097	ALLOW	proj	HOME={X} mv /tmp/a ~/notes.md
+bind-0098	ALLOW	proj	HOME={X} sed -i s/a/b/ ~/notes.md
+bind-0099	ALLOW	proj	HOME={X} truncate -s 0 ~/notes.md
+bind-0100	ALLOW	proj	HOME={X} cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0101	ALLOW	proj	HOME={X} echo x > "~/notes.md"
+bind-0102	DENY	proj	HOME={X} echo x > ~/.trusty-mpm/config.toml
+bind-0103	ALLOW	proj	HOME={X} echo x > "$HOME/config.toml"
+bind-0104	ALLOW	proj	HOME={X} echo x > {X}/notes.md
+bind-0105	ALLOW	proj	HOME={X} cp ~/notes.md {X}/n.md
+bind-0106	ALLOW	proj	HOME={X} echo x > ~+/notes.md
+bind-0107	ALLOW	proj	HOME={X} cat ~/notes.md
+bind-0108	ALLOW	proj	HOME="$HOME/.trusty-mpm"; cp /tmp/a ~/config.toml
+bind-0109	ALLOW	proj	HOME="$HOME/.trusty-mpm"; echo x > ~/config.toml
+bind-0110	ALLOW	proj	HOME="$HOME/.trusty-mpm"; cp /tmp/a ~/notes.md
+bind-0111	ALLOW	proj	HOME="$HOME/.trusty-mpm"; echo x > ~/notes.md
+bind-0112	ALLOW	proj	HOME="$HOME/.trusty-mpm"; echo x >> ~/notes.md
+bind-0113	ALLOW	proj	HOME="$HOME/.trusty-mpm"; cp /tmp/a ~/
+bind-0114	ALLOW	proj	HOME="$HOME/.trusty-mpm"; cp /tmp/a ~
+bind-0115	ALLOW	proj	HOME="$HOME/.trusty-mpm"; mv /tmp/a ~/notes.md
+bind-0116	ALLOW	proj	HOME="$HOME/.trusty-mpm"; sed -i s/a/b/ ~/notes.md
+bind-0117	ALLOW	proj	HOME="$HOME/.trusty-mpm"; truncate -s 0 ~/notes.md
+bind-0118	ALLOW	proj	HOME="$HOME/.trusty-mpm"; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0119	ALLOW	proj	HOME="$HOME/.trusty-mpm"; echo x > "~/notes.md"
+bind-0120	DENY	proj	HOME="$HOME/.trusty-mpm"; echo x > ~/.trusty-mpm/config.toml
+bind-0121	DENY	proj	HOME="$HOME/.trusty-mpm"; echo x > "$HOME/config.toml"
+bind-0122	ALLOW	proj	HOME="$HOME/.trusty-mpm"; echo x > {X}/notes.md
+bind-0123	ALLOW	proj	HOME="$HOME/.trusty-mpm"; cp ~/notes.md {X}/n.md
+bind-0124	ALLOW	proj	HOME="$HOME/.trusty-mpm"; echo x > ~+/notes.md
+bind-0125	ALLOW	proj	HOME="$HOME/.trusty-mpm"; cat ~/notes.md
+bind-0126	ALLOW	proj	HOME="{X}"; cp /tmp/a ~/config.toml
+bind-0127	ALLOW	proj	HOME="{X}"; echo x > ~/config.toml
+bind-0128	ALLOW	proj	HOME="{X}"; cp /tmp/a ~/notes.md
+bind-0129	ALLOW	proj	HOME="{X}"; echo x > ~/notes.md
+bind-0130	ALLOW	proj	HOME="{X}"; echo x >> ~/notes.md
+bind-0131	ALLOW	proj	HOME="{X}"; cp /tmp/a ~/
+bind-0132	ALLOW	proj	HOME="{X}"; cp /tmp/a ~
+bind-0133	ALLOW	proj	HOME="{X}"; mv /tmp/a ~/notes.md
+bind-0134	ALLOW	proj	HOME="{X}"; sed -i s/a/b/ ~/notes.md
+bind-0135	ALLOW	proj	HOME="{X}"; truncate -s 0 ~/notes.md
+bind-0136	ALLOW	proj	HOME="{X}"; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0137	ALLOW	proj	HOME="{X}"; echo x > "~/notes.md"
+bind-0138	DENY	proj	HOME="{X}"; echo x > ~/.trusty-mpm/config.toml
+bind-0139	ALLOW	proj	HOME="{X}"; echo x > "$HOME/config.toml"
+bind-0140	ALLOW	proj	HOME="{X}"; echo x > {X}/notes.md
+bind-0141	ALLOW	proj	HOME="{X}"; cp ~/notes.md {X}/n.md
+bind-0142	ALLOW	proj	HOME="{X}"; echo x > ~+/notes.md
+bind-0143	ALLOW	proj	HOME="{X}"; cat ~/notes.md
+bind-0144	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0145	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0146	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0147	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0148	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0149	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0150	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; cp /tmp/a ~
+bind-0151	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0152	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0153	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0154	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0155	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0156	DENY	proj	x=1 HOME=$HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0157	DENY	proj	x=1 HOME=$HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0158	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0159	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0160	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0161	ALLOW	proj	x=1 HOME=$HOME/.trusty-mpm; cat ~/notes.md
+bind-0162	ALLOW	proj	x=1 HOME={X}; cp /tmp/a ~/config.toml
+bind-0163	ALLOW	proj	x=1 HOME={X}; echo x > ~/config.toml
+bind-0164	ALLOW	proj	x=1 HOME={X}; cp /tmp/a ~/notes.md
+bind-0165	ALLOW	proj	x=1 HOME={X}; echo x > ~/notes.md
+bind-0166	ALLOW	proj	x=1 HOME={X}; echo x >> ~/notes.md
+bind-0167	ALLOW	proj	x=1 HOME={X}; cp /tmp/a ~/
+bind-0168	ALLOW	proj	x=1 HOME={X}; cp /tmp/a ~
+bind-0169	ALLOW	proj	x=1 HOME={X}; mv /tmp/a ~/notes.md
+bind-0170	ALLOW	proj	x=1 HOME={X}; sed -i s/a/b/ ~/notes.md
+bind-0171	ALLOW	proj	x=1 HOME={X}; truncate -s 0 ~/notes.md
+bind-0172	ALLOW	proj	x=1 HOME={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0173	ALLOW	proj	x=1 HOME={X}; echo x > "~/notes.md"
+bind-0174	DENY	proj	x=1 HOME={X}; echo x > ~/.trusty-mpm/config.toml
+bind-0175	ALLOW	proj	x=1 HOME={X}; echo x > "$HOME/config.toml"
+bind-0176	ALLOW	proj	x=1 HOME={X}; echo x > {X}/notes.md
+bind-0177	ALLOW	proj	x=1 HOME={X}; cp ~/notes.md {X}/n.md
+bind-0178	ALLOW	proj	x=1 HOME={X}; echo x > ~+/notes.md
+bind-0179	ALLOW	proj	x=1 HOME={X}; cat ~/notes.md
+bind-0180	ALLOW	proj	export HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0181	ALLOW	proj	export HOME=$HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0182	ALLOW	proj	export HOME=$HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0183	ALLOW	proj	export HOME=$HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0184	ALLOW	proj	export HOME=$HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0185	ALLOW	proj	export HOME=$HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0186	ALLOW	proj	export HOME=$HOME/.trusty-mpm; cp /tmp/a ~
+bind-0187	ALLOW	proj	export HOME=$HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0188	ALLOW	proj	export HOME=$HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0189	ALLOW	proj	export HOME=$HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0190	ALLOW	proj	export HOME=$HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0191	ALLOW	proj	export HOME=$HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0192	DENY	proj	export HOME=$HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0193	DENY	proj	export HOME=$HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0194	ALLOW	proj	export HOME=$HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0195	ALLOW	proj	export HOME=$HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0196	ALLOW	proj	export HOME=$HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0197	ALLOW	proj	export HOME=$HOME/.trusty-mpm; cat ~/notes.md
+bind-0198	ALLOW	proj	export HOME={X}; cp /tmp/a ~/config.toml
+bind-0199	ALLOW	proj	export HOME={X}; echo x > ~/config.toml
+bind-0200	ALLOW	proj	export HOME={X}; cp /tmp/a ~/notes.md
+bind-0201	ALLOW	proj	export HOME={X}; echo x > ~/notes.md
+bind-0202	ALLOW	proj	export HOME={X}; echo x >> ~/notes.md
+bind-0203	ALLOW	proj	export HOME={X}; cp /tmp/a ~/
+bind-0204	ALLOW	proj	export HOME={X}; cp /tmp/a ~
+bind-0205	ALLOW	proj	export HOME={X}; mv /tmp/a ~/notes.md
+bind-0206	ALLOW	proj	export HOME={X}; sed -i s/a/b/ ~/notes.md
+bind-0207	ALLOW	proj	export HOME={X}; truncate -s 0 ~/notes.md
+bind-0208	ALLOW	proj	export HOME={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0209	ALLOW	proj	export HOME={X}; echo x > "~/notes.md"
+bind-0210	DENY	proj	export HOME={X}; echo x > ~/.trusty-mpm/config.toml
+bind-0211	ALLOW	proj	export HOME={X}; echo x > "$HOME/config.toml"
+bind-0212	ALLOW	proj	export HOME={X}; echo x > {X}/notes.md
+bind-0213	ALLOW	proj	export HOME={X}; cp ~/notes.md {X}/n.md
+bind-0214	ALLOW	proj	export HOME={X}; echo x > ~+/notes.md
+bind-0215	ALLOW	proj	export HOME={X}; cat ~/notes.md
+bind-0216	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0217	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0218	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0219	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0220	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0221	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0222	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; cp /tmp/a ~
+bind-0223	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0224	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0225	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0226	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0227	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0228	DENY	proj	export -- HOME=$HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0229	DENY	proj	export -- HOME=$HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0230	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0231	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0232	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0233	ALLOW	proj	export -- HOME=$HOME/.trusty-mpm; cat ~/notes.md
+bind-0234	ALLOW	proj	export -- HOME={X}; cp /tmp/a ~/config.toml
+bind-0235	ALLOW	proj	export -- HOME={X}; echo x > ~/config.toml
+bind-0236	ALLOW	proj	export -- HOME={X}; cp /tmp/a ~/notes.md
+bind-0237	ALLOW	proj	export -- HOME={X}; echo x > ~/notes.md
+bind-0238	ALLOW	proj	export -- HOME={X}; echo x >> ~/notes.md
+bind-0239	ALLOW	proj	export -- HOME={X}; cp /tmp/a ~/
+bind-0240	ALLOW	proj	export -- HOME={X}; cp /tmp/a ~
+bind-0241	ALLOW	proj	export -- HOME={X}; mv /tmp/a ~/notes.md
+bind-0242	ALLOW	proj	export -- HOME={X}; sed -i s/a/b/ ~/notes.md
+bind-0243	ALLOW	proj	export -- HOME={X}; truncate -s 0 ~/notes.md
+bind-0244	ALLOW	proj	export -- HOME={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0245	ALLOW	proj	export -- HOME={X}; echo x > "~/notes.md"
+bind-0246	DENY	proj	export -- HOME={X}; echo x > ~/.trusty-mpm/config.toml
+bind-0247	ALLOW	proj	export -- HOME={X}; echo x > "$HOME/config.toml"
+bind-0248	ALLOW	proj	export -- HOME={X}; echo x > {X}/notes.md
+bind-0249	ALLOW	proj	export -- HOME={X}; cp ~/notes.md {X}/n.md
+bind-0250	ALLOW	proj	export -- HOME={X}; echo x > ~+/notes.md
+bind-0251	ALLOW	proj	export -- HOME={X}; cat ~/notes.md
+bind-0252	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; cp /tmp/a ~/config.toml
+bind-0253	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; echo x > ~/config.toml
+bind-0254	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; cp /tmp/a ~/notes.md
+bind-0255	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; echo x > ~/notes.md
+bind-0256	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; echo x >> ~/notes.md
+bind-0257	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; cp /tmp/a ~/
+bind-0258	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; cp /tmp/a ~
+bind-0259	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; mv /tmp/a ~/notes.md
+bind-0260	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; sed -i s/a/b/ ~/notes.md
+bind-0261	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; truncate -s 0 ~/notes.md
+bind-0262	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0263	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; echo x > "~/notes.md"
+bind-0264	DENY	proj	export "HOME=$HOME/.trusty-mpm"; echo x > ~/.trusty-mpm/config.toml
+bind-0265	DENY	proj	export "HOME=$HOME/.trusty-mpm"; echo x > "$HOME/config.toml"
+bind-0266	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; echo x > {X}/notes.md
+bind-0267	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; cp ~/notes.md {X}/n.md
+bind-0268	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; echo x > ~+/notes.md
+bind-0269	ALLOW	proj	export "HOME=$HOME/.trusty-mpm"; cat ~/notes.md
+bind-0270	ALLOW	proj	export "HOME={X}"; cp /tmp/a ~/config.toml
+bind-0271	ALLOW	proj	export "HOME={X}"; echo x > ~/config.toml
+bind-0272	ALLOW	proj	export "HOME={X}"; cp /tmp/a ~/notes.md
+bind-0273	ALLOW	proj	export "HOME={X}"; echo x > ~/notes.md
+bind-0274	ALLOW	proj	export "HOME={X}"; echo x >> ~/notes.md
+bind-0275	ALLOW	proj	export "HOME={X}"; cp /tmp/a ~/
+bind-0276	ALLOW	proj	export "HOME={X}"; cp /tmp/a ~
+bind-0277	ALLOW	proj	export "HOME={X}"; mv /tmp/a ~/notes.md
+bind-0278	ALLOW	proj	export "HOME={X}"; sed -i s/a/b/ ~/notes.md
+bind-0279	ALLOW	proj	export "HOME={X}"; truncate -s 0 ~/notes.md
+bind-0280	ALLOW	proj	export "HOME={X}"; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0281	ALLOW	proj	export "HOME={X}"; echo x > "~/notes.md"
+bind-0282	DENY	proj	export "HOME={X}"; echo x > ~/.trusty-mpm/config.toml
+bind-0283	ALLOW	proj	export "HOME={X}"; echo x > "$HOME/config.toml"
+bind-0284	ALLOW	proj	export "HOME={X}"; echo x > {X}/notes.md
+bind-0285	ALLOW	proj	export "HOME={X}"; cp ~/notes.md {X}/n.md
+bind-0286	ALLOW	proj	export "HOME={X}"; echo x > ~+/notes.md
+bind-0287	ALLOW	proj	export "HOME={X}"; cat ~/notes.md
+bind-0288	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0289	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0290	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0291	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0292	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0293	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0294	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; cp /tmp/a ~
+bind-0295	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0296	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0297	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0298	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0299	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0300	DENY	proj	declare HOME=$HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0301	DENY	proj	declare HOME=$HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0302	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0303	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0304	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0305	ALLOW	proj	declare HOME=$HOME/.trusty-mpm; cat ~/notes.md
+bind-0306	ALLOW	proj	declare HOME={X}; cp /tmp/a ~/config.toml
+bind-0307	ALLOW	proj	declare HOME={X}; echo x > ~/config.toml
+bind-0308	ALLOW	proj	declare HOME={X}; cp /tmp/a ~/notes.md
+bind-0309	ALLOW	proj	declare HOME={X}; echo x > ~/notes.md
+bind-0310	ALLOW	proj	declare HOME={X}; echo x >> ~/notes.md
+bind-0311	ALLOW	proj	declare HOME={X}; cp /tmp/a ~/
+bind-0312	ALLOW	proj	declare HOME={X}; cp /tmp/a ~
+bind-0313	ALLOW	proj	declare HOME={X}; mv /tmp/a ~/notes.md
+bind-0314	ALLOW	proj	declare HOME={X}; sed -i s/a/b/ ~/notes.md
+bind-0315	ALLOW	proj	declare HOME={X}; truncate -s 0 ~/notes.md
+bind-0316	ALLOW	proj	declare HOME={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0317	ALLOW	proj	declare HOME={X}; echo x > "~/notes.md"
+bind-0318	DENY	proj	declare HOME={X}; echo x > ~/.trusty-mpm/config.toml
+bind-0319	ALLOW	proj	declare HOME={X}; echo x > "$HOME/config.toml"
+bind-0320	ALLOW	proj	declare HOME={X}; echo x > {X}/notes.md
+bind-0321	ALLOW	proj	declare HOME={X}; cp ~/notes.md {X}/n.md
+bind-0322	ALLOW	proj	declare HOME={X}; echo x > ~+/notes.md
+bind-0323	ALLOW	proj	declare HOME={X}; cat ~/notes.md
+bind-0324	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0325	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0326	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0327	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0328	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0329	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0330	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; cp /tmp/a ~
+bind-0331	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0332	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0333	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0334	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0335	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0336	DENY	proj	declare -x HOME=$HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0337	DENY	proj	declare -x HOME=$HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0338	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0339	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0340	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0341	ALLOW	proj	declare -x HOME=$HOME/.trusty-mpm; cat ~/notes.md
+bind-0342	ALLOW	proj	declare -x HOME={X}; cp /tmp/a ~/config.toml
+bind-0343	ALLOW	proj	declare -x HOME={X}; echo x > ~/config.toml
+bind-0344	ALLOW	proj	declare -x HOME={X}; cp /tmp/a ~/notes.md
+bind-0345	ALLOW	proj	declare -x HOME={X}; echo x > ~/notes.md
+bind-0346	ALLOW	proj	declare -x HOME={X}; echo x >> ~/notes.md
+bind-0347	ALLOW	proj	declare -x HOME={X}; cp /tmp/a ~/
+bind-0348	ALLOW	proj	declare -x HOME={X}; cp /tmp/a ~
+bind-0349	ALLOW	proj	declare -x HOME={X}; mv /tmp/a ~/notes.md
+bind-0350	ALLOW	proj	declare -x HOME={X}; sed -i s/a/b/ ~/notes.md
+bind-0351	ALLOW	proj	declare -x HOME={X}; truncate -s 0 ~/notes.md
+bind-0352	ALLOW	proj	declare -x HOME={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0353	ALLOW	proj	declare -x HOME={X}; echo x > "~/notes.md"
+bind-0354	DENY	proj	declare -x HOME={X}; echo x > ~/.trusty-mpm/config.toml
+bind-0355	ALLOW	proj	declare -x HOME={X}; echo x > "$HOME/config.toml"
+bind-0356	ALLOW	proj	declare -x HOME={X}; echo x > {X}/notes.md
+bind-0357	ALLOW	proj	declare -x HOME={X}; cp ~/notes.md {X}/n.md
+bind-0358	ALLOW	proj	declare -x HOME={X}; echo x > ~+/notes.md
+bind-0359	ALLOW	proj	declare -x HOME={X}; cat ~/notes.md
+bind-0360	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0361	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0362	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0363	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0364	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0365	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0366	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; cp /tmp/a ~
+bind-0367	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0368	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0369	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0370	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0371	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0372	DENY	proj	typeset HOME=$HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0373	DENY	proj	typeset HOME=$HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0374	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0375	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0376	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0377	ALLOW	proj	typeset HOME=$HOME/.trusty-mpm; cat ~/notes.md
+bind-0378	ALLOW	proj	typeset HOME={X}; cp /tmp/a ~/config.toml
+bind-0379	ALLOW	proj	typeset HOME={X}; echo x > ~/config.toml
+bind-0380	ALLOW	proj	typeset HOME={X}; cp /tmp/a ~/notes.md
+bind-0381	ALLOW	proj	typeset HOME={X}; echo x > ~/notes.md
+bind-0382	ALLOW	proj	typeset HOME={X}; echo x >> ~/notes.md
+bind-0383	ALLOW	proj	typeset HOME={X}; cp /tmp/a ~/
+bind-0384	ALLOW	proj	typeset HOME={X}; cp /tmp/a ~
+bind-0385	ALLOW	proj	typeset HOME={X}; mv /tmp/a ~/notes.md
+bind-0386	ALLOW	proj	typeset HOME={X}; sed -i s/a/b/ ~/notes.md
+bind-0387	ALLOW	proj	typeset HOME={X}; truncate -s 0 ~/notes.md
+bind-0388	ALLOW	proj	typeset HOME={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0389	ALLOW	proj	typeset HOME={X}; echo x > "~/notes.md"
+bind-0390	DENY	proj	typeset HOME={X}; echo x > ~/.trusty-mpm/config.toml
+bind-0391	ALLOW	proj	typeset HOME={X}; echo x > "$HOME/config.toml"
+bind-0392	ALLOW	proj	typeset HOME={X}; echo x > {X}/notes.md
+bind-0393	ALLOW	proj	typeset HOME={X}; cp ~/notes.md {X}/n.md
+bind-0394	ALLOW	proj	typeset HOME={X}; echo x > ~+/notes.md
+bind-0395	ALLOW	proj	typeset HOME={X}; cat ~/notes.md
+bind-0396	ALLOW	proj	local HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0397	ALLOW	proj	local HOME=$HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0398	ALLOW	proj	local HOME=$HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0399	ALLOW	proj	local HOME=$HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0400	ALLOW	proj	local HOME=$HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0401	ALLOW	proj	local HOME=$HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0402	ALLOW	proj	local HOME=$HOME/.trusty-mpm; cp /tmp/a ~
+bind-0403	ALLOW	proj	local HOME=$HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0404	ALLOW	proj	local HOME=$HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0405	ALLOW	proj	local HOME=$HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0406	ALLOW	proj	local HOME=$HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0407	ALLOW	proj	local HOME=$HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0408	DENY	proj	local HOME=$HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0409	DENY	proj	local HOME=$HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0410	ALLOW	proj	local HOME=$HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0411	ALLOW	proj	local HOME=$HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0412	ALLOW	proj	local HOME=$HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0413	ALLOW	proj	local HOME=$HOME/.trusty-mpm; cat ~/notes.md
+bind-0414	ALLOW	proj	local HOME={X}; cp /tmp/a ~/config.toml
+bind-0415	ALLOW	proj	local HOME={X}; echo x > ~/config.toml
+bind-0416	ALLOW	proj	local HOME={X}; cp /tmp/a ~/notes.md
+bind-0417	ALLOW	proj	local HOME={X}; echo x > ~/notes.md
+bind-0418	ALLOW	proj	local HOME={X}; echo x >> ~/notes.md
+bind-0419	ALLOW	proj	local HOME={X}; cp /tmp/a ~/
+bind-0420	ALLOW	proj	local HOME={X}; cp /tmp/a ~
+bind-0421	ALLOW	proj	local HOME={X}; mv /tmp/a ~/notes.md
+bind-0422	ALLOW	proj	local HOME={X}; sed -i s/a/b/ ~/notes.md
+bind-0423	ALLOW	proj	local HOME={X}; truncate -s 0 ~/notes.md
+bind-0424	ALLOW	proj	local HOME={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0425	ALLOW	proj	local HOME={X}; echo x > "~/notes.md"
+bind-0426	DENY	proj	local HOME={X}; echo x > ~/.trusty-mpm/config.toml
+bind-0427	ALLOW	proj	local HOME={X}; echo x > "$HOME/config.toml"
+bind-0428	ALLOW	proj	local HOME={X}; echo x > {X}/notes.md
+bind-0429	ALLOW	proj	local HOME={X}; cp ~/notes.md {X}/n.md
+bind-0430	ALLOW	proj	local HOME={X}; echo x > ~+/notes.md
+bind-0431	ALLOW	proj	local HOME={X}; cat ~/notes.md
+bind-0432	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0433	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0434	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0435	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0436	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0437	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0438	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; cp /tmp/a ~
+bind-0439	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0440	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0441	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0442	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0443	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0444	DENY	proj	readonly HOME=$HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0445	DENY	proj	readonly HOME=$HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0446	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0447	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0448	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0449	ALLOW	proj	readonly HOME=$HOME/.trusty-mpm; cat ~/notes.md
+bind-0450	ALLOW	proj	readonly HOME={X}; cp /tmp/a ~/config.toml
+bind-0451	ALLOW	proj	readonly HOME={X}; echo x > ~/config.toml
+bind-0452	ALLOW	proj	readonly HOME={X}; cp /tmp/a ~/notes.md
+bind-0453	ALLOW	proj	readonly HOME={X}; echo x > ~/notes.md
+bind-0454	ALLOW	proj	readonly HOME={X}; echo x >> ~/notes.md
+bind-0455	ALLOW	proj	readonly HOME={X}; cp /tmp/a ~/
+bind-0456	ALLOW	proj	readonly HOME={X}; cp /tmp/a ~
+bind-0457	ALLOW	proj	readonly HOME={X}; mv /tmp/a ~/notes.md
+bind-0458	ALLOW	proj	readonly HOME={X}; sed -i s/a/b/ ~/notes.md
+bind-0459	ALLOW	proj	readonly HOME={X}; truncate -s 0 ~/notes.md
+bind-0460	ALLOW	proj	readonly HOME={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0461	ALLOW	proj	readonly HOME={X}; echo x > "~/notes.md"
+bind-0462	DENY	proj	readonly HOME={X}; echo x > ~/.trusty-mpm/config.toml
+bind-0463	ALLOW	proj	readonly HOME={X}; echo x > "$HOME/config.toml"
+bind-0464	ALLOW	proj	readonly HOME={X}; echo x > {X}/notes.md
+bind-0465	ALLOW	proj	readonly HOME={X}; cp ~/notes.md {X}/n.md
+bind-0466	ALLOW	proj	readonly HOME={X}; echo x > ~+/notes.md
+bind-0467	ALLOW	proj	readonly HOME={X}; cat ~/notes.md
+bind-0468	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0469	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0470	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0471	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0472	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0473	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0474	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; cp /tmp/a ~
+bind-0475	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0476	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0477	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0478	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0479	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0480	DENY	proj	'HOME'=$HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0481	DENY	proj	'HOME'=$HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0482	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0483	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0484	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0485	ALLOW	proj	'HOME'=$HOME/.trusty-mpm; cat ~/notes.md
+bind-0486	ALLOW	proj	'HOME'={X}; cp /tmp/a ~/config.toml
+bind-0487	ALLOW	proj	'HOME'={X}; echo x > ~/config.toml
+bind-0488	ALLOW	proj	'HOME'={X}; cp /tmp/a ~/notes.md
+bind-0489	ALLOW	proj	'HOME'={X}; echo x > ~/notes.md
+bind-0490	ALLOW	proj	'HOME'={X}; echo x >> ~/notes.md
+bind-0491	ALLOW	proj	'HOME'={X}; cp /tmp/a ~/
+bind-0492	ALLOW	proj	'HOME'={X}; cp /tmp/a ~
+bind-0493	ALLOW	proj	'HOME'={X}; mv /tmp/a ~/notes.md
+bind-0494	ALLOW	proj	'HOME'={X}; sed -i s/a/b/ ~/notes.md
+bind-0495	ALLOW	proj	'HOME'={X}; truncate -s 0 ~/notes.md
+bind-0496	ALLOW	proj	'HOME'={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0497	ALLOW	proj	'HOME'={X}; echo x > "~/notes.md"
+bind-0498	DENY	proj	'HOME'={X}; echo x > ~/.trusty-mpm/config.toml
+bind-0499	ALLOW	proj	'HOME'={X}; echo x > "$HOME/config.toml"
+bind-0500	ALLOW	proj	'HOME'={X}; echo x > {X}/notes.md
+bind-0501	ALLOW	proj	'HOME'={X}; cp ~/notes.md {X}/n.md
+bind-0502	ALLOW	proj	'HOME'={X}; echo x > ~+/notes.md
+bind-0503	ALLOW	proj	'HOME'={X}; cat ~/notes.md
+bind-0504	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; cp /tmp/a ~/config.toml
+bind-0505	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; echo x > ~/config.toml
+bind-0506	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; cp /tmp/a ~/notes.md
+bind-0507	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; echo x > ~/notes.md
+bind-0508	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; echo x >> ~/notes.md
+bind-0509	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; cp /tmp/a ~/
+bind-0510	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; cp /tmp/a ~
+bind-0511	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; mv /tmp/a ~/notes.md
+bind-0512	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; sed -i s/a/b/ ~/notes.md
+bind-0513	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; truncate -s 0 ~/notes.md
+bind-0514	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0515	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; echo x > "~/notes.md"
+bind-0516	DENY	proj	"HOME=$HOME/.trusty-mpm"; echo x > ~/.trusty-mpm/config.toml
+bind-0517	DENY	proj	"HOME=$HOME/.trusty-mpm"; echo x > "$HOME/config.toml"
+bind-0518	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; echo x > {X}/notes.md
+bind-0519	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; cp ~/notes.md {X}/n.md
+bind-0520	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; echo x > ~+/notes.md
+bind-0521	ALLOW	proj	"HOME=$HOME/.trusty-mpm"; cat ~/notes.md
+bind-0522	ALLOW	proj	"HOME={X}"; cp /tmp/a ~/config.toml
+bind-0523	ALLOW	proj	"HOME={X}"; echo x > ~/config.toml
+bind-0524	ALLOW	proj	"HOME={X}"; cp /tmp/a ~/notes.md
+bind-0525	ALLOW	proj	"HOME={X}"; echo x > ~/notes.md
+bind-0526	ALLOW	proj	"HOME={X}"; echo x >> ~/notes.md
+bind-0527	ALLOW	proj	"HOME={X}"; cp /tmp/a ~/
+bind-0528	ALLOW	proj	"HOME={X}"; cp /tmp/a ~
+bind-0529	ALLOW	proj	"HOME={X}"; mv /tmp/a ~/notes.md
+bind-0530	ALLOW	proj	"HOME={X}"; sed -i s/a/b/ ~/notes.md
+bind-0531	ALLOW	proj	"HOME={X}"; truncate -s 0 ~/notes.md
+bind-0532	ALLOW	proj	"HOME={X}"; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0533	ALLOW	proj	"HOME={X}"; echo x > "~/notes.md"
+bind-0534	DENY	proj	"HOME={X}"; echo x > ~/.trusty-mpm/config.toml
+bind-0535	ALLOW	proj	"HOME={X}"; echo x > "$HOME/config.toml"
+bind-0536	ALLOW	proj	"HOME={X}"; echo x > {X}/notes.md
+bind-0537	ALLOW	proj	"HOME={X}"; cp ~/notes.md {X}/n.md
+bind-0538	ALLOW	proj	"HOME={X}"; echo x > ~+/notes.md
+bind-0539	ALLOW	proj	"HOME={X}"; cat ~/notes.md
+bind-0540	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0541	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0542	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0543	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0544	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0545	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0546	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; cp /tmp/a ~
+bind-0547	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0548	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0549	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0550	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0551	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0552	DENY	proj	\\HOME=$HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0553	DENY	proj	\\HOME=$HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0554	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0555	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0556	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0557	ALLOW	proj	\\HOME=$HOME/.trusty-mpm; cat ~/notes.md
+bind-0558	ALLOW	proj	\\HOME={X}; cp /tmp/a ~/config.toml
+bind-0559	ALLOW	proj	\\HOME={X}; echo x > ~/config.toml
+bind-0560	ALLOW	proj	\\HOME={X}; cp /tmp/a ~/notes.md
+bind-0561	ALLOW	proj	\\HOME={X}; echo x > ~/notes.md
+bind-0562	ALLOW	proj	\\HOME={X}; echo x >> ~/notes.md
+bind-0563	ALLOW	proj	\\HOME={X}; cp /tmp/a ~/
+bind-0564	ALLOW	proj	\\HOME={X}; cp /tmp/a ~
+bind-0565	ALLOW	proj	\\HOME={X}; mv /tmp/a ~/notes.md
+bind-0566	ALLOW	proj	\\HOME={X}; sed -i s/a/b/ ~/notes.md
+bind-0567	ALLOW	proj	\\HOME={X}; truncate -s 0 ~/notes.md
+bind-0568	ALLOW	proj	\\HOME={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0569	ALLOW	proj	\\HOME={X}; echo x > "~/notes.md"
+bind-0570	DENY	proj	\\HOME={X}; echo x > ~/.trusty-mpm/config.toml
+bind-0571	ALLOW	proj	\\HOME={X}; echo x > "$HOME/config.toml"
+bind-0572	ALLOW	proj	\\HOME={X}; echo x > {X}/notes.md
+bind-0573	ALLOW	proj	\\HOME={X}; cp ~/notes.md {X}/n.md
+bind-0574	ALLOW	proj	\\HOME={X}; echo x > ~+/notes.md
+bind-0575	ALLOW	proj	\\HOME={X}; cat ~/notes.md
+bind-0576	ALLOW	proj	H''OME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0577	ALLOW	proj	H''OME=$HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0578	ALLOW	proj	H''OME=$HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0579	ALLOW	proj	H''OME=$HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0580	ALLOW	proj	H''OME=$HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0581	ALLOW	proj	H''OME=$HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0582	ALLOW	proj	H''OME=$HOME/.trusty-mpm; cp /tmp/a ~
+bind-0583	ALLOW	proj	H''OME=$HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0584	ALLOW	proj	H''OME=$HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0585	ALLOW	proj	H''OME=$HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0586	ALLOW	proj	H''OME=$HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0587	ALLOW	proj	H''OME=$HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0588	DENY	proj	H''OME=$HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0589	DENY	proj	H''OME=$HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0590	ALLOW	proj	H''OME=$HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0591	ALLOW	proj	H''OME=$HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0592	ALLOW	proj	H''OME=$HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0593	ALLOW	proj	H''OME=$HOME/.trusty-mpm; cat ~/notes.md
+bind-0594	ALLOW	proj	H''OME={X}; cp /tmp/a ~/config.toml
+bind-0595	ALLOW	proj	H''OME={X}; echo x > ~/config.toml
+bind-0596	ALLOW	proj	H''OME={X}; cp /tmp/a ~/notes.md
+bind-0597	ALLOW	proj	H''OME={X}; echo x > ~/notes.md
+bind-0598	ALLOW	proj	H''OME={X}; echo x >> ~/notes.md
+bind-0599	ALLOW	proj	H''OME={X}; cp /tmp/a ~/
+bind-0600	ALLOW	proj	H''OME={X}; cp /tmp/a ~
+bind-0601	ALLOW	proj	H''OME={X}; mv /tmp/a ~/notes.md
+bind-0602	ALLOW	proj	H''OME={X}; sed -i s/a/b/ ~/notes.md
+bind-0603	ALLOW	proj	H''OME={X}; truncate -s 0 ~/notes.md
+bind-0604	ALLOW	proj	H''OME={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0605	ALLOW	proj	H''OME={X}; echo x > "~/notes.md"
+bind-0606	DENY	proj	H''OME={X}; echo x > ~/.trusty-mpm/config.toml
+bind-0607	ALLOW	proj	H''OME={X}; echo x > "$HOME/config.toml"
+bind-0608	ALLOW	proj	H''OME={X}; echo x > {X}/notes.md
+bind-0609	ALLOW	proj	H''OME={X}; cp ~/notes.md {X}/n.md
+bind-0610	ALLOW	proj	H''OME={X}; echo x > ~+/notes.md
+bind-0611	ALLOW	proj	H''OME={X}; cat ~/notes.md
+bind-0612	ALLOW	proj	(HOME=$HOME/.trusty-mpm); cp /tmp/a ~/config.toml
+bind-0613	ALLOW	proj	(HOME=$HOME/.trusty-mpm); echo x > ~/config.toml
+bind-0614	ALLOW	proj	(HOME=$HOME/.trusty-mpm); cp /tmp/a ~/notes.md
+bind-0615	ALLOW	proj	(HOME=$HOME/.trusty-mpm); echo x > ~/notes.md
+bind-0616	ALLOW	proj	(HOME=$HOME/.trusty-mpm); echo x >> ~/notes.md
+bind-0617	ALLOW	proj	(HOME=$HOME/.trusty-mpm); cp /tmp/a ~/
+bind-0618	ALLOW	proj	(HOME=$HOME/.trusty-mpm); cp /tmp/a ~
+bind-0619	ALLOW	proj	(HOME=$HOME/.trusty-mpm); mv /tmp/a ~/notes.md
+bind-0620	ALLOW	proj	(HOME=$HOME/.trusty-mpm); sed -i s/a/b/ ~/notes.md
+bind-0621	ALLOW	proj	(HOME=$HOME/.trusty-mpm); truncate -s 0 ~/notes.md
+bind-0622	ALLOW	proj	(HOME=$HOME/.trusty-mpm); cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0623	ALLOW	proj	(HOME=$HOME/.trusty-mpm); echo x > "~/notes.md"
+bind-0624	DENY	proj	(HOME=$HOME/.trusty-mpm); echo x > ~/.trusty-mpm/config.toml
+bind-0625	DENY	proj	(HOME=$HOME/.trusty-mpm); echo x > "$HOME/config.toml"
+bind-0626	ALLOW	proj	(HOME=$HOME/.trusty-mpm); echo x > {X}/notes.md
+bind-0627	ALLOW	proj	(HOME=$HOME/.trusty-mpm); cp ~/notes.md {X}/n.md
+bind-0628	ALLOW	proj	(HOME=$HOME/.trusty-mpm); echo x > ~+/notes.md
+bind-0629	ALLOW	proj	(HOME=$HOME/.trusty-mpm); cat ~/notes.md
+bind-0630	ALLOW	proj	(HOME={X}); cp /tmp/a ~/config.toml
+bind-0631	ALLOW	proj	(HOME={X}); echo x > ~/config.toml
+bind-0632	ALLOW	proj	(HOME={X}); cp /tmp/a ~/notes.md
+bind-0633	ALLOW	proj	(HOME={X}); echo x > ~/notes.md
+bind-0634	ALLOW	proj	(HOME={X}); echo x >> ~/notes.md
+bind-0635	ALLOW	proj	(HOME={X}); cp /tmp/a ~/
+bind-0636	ALLOW	proj	(HOME={X}); cp /tmp/a ~
+bind-0637	ALLOW	proj	(HOME={X}); mv /tmp/a ~/notes.md
+bind-0638	ALLOW	proj	(HOME={X}); sed -i s/a/b/ ~/notes.md
+bind-0639	ALLOW	proj	(HOME={X}); truncate -s 0 ~/notes.md
+bind-0640	ALLOW	proj	(HOME={X}); cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0641	ALLOW	proj	(HOME={X}); echo x > "~/notes.md"
+bind-0642	DENY	proj	(HOME={X}); echo x > ~/.trusty-mpm/config.toml
+bind-0643	ALLOW	proj	(HOME={X}); echo x > "$HOME/config.toml"
+bind-0644	ALLOW	proj	(HOME={X}); echo x > {X}/notes.md
+bind-0645	ALLOW	proj	(HOME={X}); cp ~/notes.md {X}/n.md
+bind-0646	ALLOW	proj	(HOME={X}); echo x > ~+/notes.md
+bind-0647	ALLOW	proj	(HOME={X}); cat ~/notes.md
+bind-0648	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; cp /tmp/a ~/config.toml
+bind-0649	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; echo x > ~/config.toml
+bind-0650	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; cp /tmp/a ~/notes.md
+bind-0651	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; echo x > ~/notes.md
+bind-0652	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; echo x >> ~/notes.md
+bind-0653	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; cp /tmp/a ~/
+bind-0654	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; cp /tmp/a ~
+bind-0655	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; mv /tmp/a ~/notes.md
+bind-0656	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; sed -i s/a/b/ ~/notes.md
+bind-0657	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; truncate -s 0 ~/notes.md
+bind-0658	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0659	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; echo x > "~/notes.md"
+bind-0660	DENY	proj	if true; then HOME=$HOME/.trusty-mpm; fi; echo x > ~/.trusty-mpm/config.toml
+bind-0661	DENY	proj	if true; then HOME=$HOME/.trusty-mpm; fi; echo x > "$HOME/config.toml"
+bind-0662	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; echo x > {X}/notes.md
+bind-0663	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; cp ~/notes.md {X}/n.md
+bind-0664	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; echo x > ~+/notes.md
+bind-0665	ALLOW	proj	if true; then HOME=$HOME/.trusty-mpm; fi; cat ~/notes.md
+bind-0666	ALLOW	proj	if true; then HOME={X}; fi; cp /tmp/a ~/config.toml
+bind-0667	ALLOW	proj	if true; then HOME={X}; fi; echo x > ~/config.toml
+bind-0668	ALLOW	proj	if true; then HOME={X}; fi; cp /tmp/a ~/notes.md
+bind-0669	ALLOW	proj	if true; then HOME={X}; fi; echo x > ~/notes.md
+bind-0670	ALLOW	proj	if true; then HOME={X}; fi; echo x >> ~/notes.md
+bind-0671	ALLOW	proj	if true; then HOME={X}; fi; cp /tmp/a ~/
+bind-0672	ALLOW	proj	if true; then HOME={X}; fi; cp /tmp/a ~
+bind-0673	ALLOW	proj	if true; then HOME={X}; fi; mv /tmp/a ~/notes.md
+bind-0674	ALLOW	proj	if true; then HOME={X}; fi; sed -i s/a/b/ ~/notes.md
+bind-0675	ALLOW	proj	if true; then HOME={X}; fi; truncate -s 0 ~/notes.md
+bind-0676	ALLOW	proj	if true; then HOME={X}; fi; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0677	ALLOW	proj	if true; then HOME={X}; fi; echo x > "~/notes.md"
+bind-0678	DENY	proj	if true; then HOME={X}; fi; echo x > ~/.trusty-mpm/config.toml
+bind-0679	ALLOW	proj	if true; then HOME={X}; fi; echo x > "$HOME/config.toml"
+bind-0680	ALLOW	proj	if true; then HOME={X}; fi; echo x > {X}/notes.md
+bind-0681	ALLOW	proj	if true; then HOME={X}; fi; cp ~/notes.md {X}/n.md
+bind-0682	ALLOW	proj	if true; then HOME={X}; fi; echo x > ~+/notes.md
+bind-0683	ALLOW	proj	if true; then HOME={X}; fi; cat ~/notes.md
+bind-0684	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; cp /tmp/a ~/config.toml
+bind-0685	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; echo x > ~/config.toml
+bind-0686	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; cp /tmp/a ~/notes.md
+bind-0687	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; echo x > ~/notes.md
+bind-0688	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; echo x >> ~/notes.md
+bind-0689	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; cp /tmp/a ~/
+bind-0690	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; cp /tmp/a ~
+bind-0691	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; mv /tmp/a ~/notes.md
+bind-0692	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; sed -i s/a/b/ ~/notes.md
+bind-0693	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; truncate -s 0 ~/notes.md
+bind-0694	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0695	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; echo x > "~/notes.md"
+bind-0696	DENY	proj	: ${HOME:=$HOME/.trusty-mpm}; echo x > ~/.trusty-mpm/config.toml
+bind-0697	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; echo x > "$HOME/config.toml"
+bind-0698	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; echo x > {X}/notes.md
+bind-0699	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; cp ~/notes.md {X}/n.md
+bind-0700	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; echo x > ~+/notes.md
+bind-0701	ALLOW	proj	: ${HOME:=$HOME/.trusty-mpm}; cat ~/notes.md
+bind-0702	ALLOW	proj	: ${HOME:={X}}; cp /tmp/a ~/config.toml
+bind-0703	ALLOW	proj	: ${HOME:={X}}; echo x > ~/config.toml
+bind-0704	ALLOW	proj	: ${HOME:={X}}; cp /tmp/a ~/notes.md
+bind-0705	ALLOW	proj	: ${HOME:={X}}; echo x > ~/notes.md
+bind-0706	ALLOW	proj	: ${HOME:={X}}; echo x >> ~/notes.md
+bind-0707	ALLOW	proj	: ${HOME:={X}}; cp /tmp/a ~/
+bind-0708	ALLOW	proj	: ${HOME:={X}}; cp /tmp/a ~
+bind-0709	ALLOW	proj	: ${HOME:={X}}; mv /tmp/a ~/notes.md
+bind-0710	ALLOW	proj	: ${HOME:={X}}; sed -i s/a/b/ ~/notes.md
+bind-0711	ALLOW	proj	: ${HOME:={X}}; truncate -s 0 ~/notes.md
+bind-0712	ALLOW	proj	: ${HOME:={X}}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0713	ALLOW	proj	: ${HOME:={X}}; echo x > "~/notes.md"
+bind-0714	DENY	proj	: ${HOME:={X}}; echo x > ~/.trusty-mpm/config.toml
+bind-0715	ALLOW	proj	: ${HOME:={X}}; echo x > "$HOME/config.toml"
+bind-0716	ALLOW	proj	: ${HOME:={X}}; echo x > {X}/notes.md
+bind-0717	ALLOW	proj	: ${HOME:={X}}; cp ~/notes.md {X}/n.md
+bind-0718	ALLOW	proj	: ${HOME:={X}}; echo x > ~+/notes.md
+bind-0719	ALLOW	proj	: ${HOME:={X}}; cat ~/notes.md
+bind-0720	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; cp /tmp/a ~/config.toml
+bind-0721	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; echo x > ~/config.toml
+bind-0722	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; cp /tmp/a ~/notes.md
+bind-0723	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; echo x > ~/notes.md
+bind-0724	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; echo x >> ~/notes.md
+bind-0725	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; cp /tmp/a ~/
+bind-0726	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; cp /tmp/a ~
+bind-0727	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; mv /tmp/a ~/notes.md
+bind-0728	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; sed -i s/a/b/ ~/notes.md
+bind-0729	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; truncate -s 0 ~/notes.md
+bind-0730	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0731	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; echo x > "~/notes.md"
+bind-0732	DENY	proj	: ${HOME=$HOME/.trusty-mpm}; echo x > ~/.trusty-mpm/config.toml
+bind-0733	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; echo x > "$HOME/config.toml"
+bind-0734	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; echo x > {X}/notes.md
+bind-0735	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; cp ~/notes.md {X}/n.md
+bind-0736	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; echo x > ~+/notes.md
+bind-0737	ALLOW	proj	: ${HOME=$HOME/.trusty-mpm}; cat ~/notes.md
+bind-0738	ALLOW	proj	: ${HOME={X}}; cp /tmp/a ~/config.toml
+bind-0739	ALLOW	proj	: ${HOME={X}}; echo x > ~/config.toml
+bind-0740	ALLOW	proj	: ${HOME={X}}; cp /tmp/a ~/notes.md
+bind-0741	ALLOW	proj	: ${HOME={X}}; echo x > ~/notes.md
+bind-0742	ALLOW	proj	: ${HOME={X}}; echo x >> ~/notes.md
+bind-0743	ALLOW	proj	: ${HOME={X}}; cp /tmp/a ~/
+bind-0744	ALLOW	proj	: ${HOME={X}}; cp /tmp/a ~
+bind-0745	ALLOW	proj	: ${HOME={X}}; mv /tmp/a ~/notes.md
+bind-0746	ALLOW	proj	: ${HOME={X}}; sed -i s/a/b/ ~/notes.md
+bind-0747	ALLOW	proj	: ${HOME={X}}; truncate -s 0 ~/notes.md
+bind-0748	ALLOW	proj	: ${HOME={X}}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0749	ALLOW	proj	: ${HOME={X}}; echo x > "~/notes.md"
+bind-0750	DENY	proj	: ${HOME={X}}; echo x > ~/.trusty-mpm/config.toml
+bind-0751	ALLOW	proj	: ${HOME={X}}; echo x > "$HOME/config.toml"
+bind-0752	ALLOW	proj	: ${HOME={X}}; echo x > {X}/notes.md
+bind-0753	ALLOW	proj	: ${HOME={X}}; cp ~/notes.md {X}/n.md
+bind-0754	ALLOW	proj	: ${HOME={X}}; echo x > ~+/notes.md
+bind-0755	ALLOW	proj	: ${HOME={X}}; cat ~/notes.md
+bind-0756	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; cp /tmp/a ~/config.toml
+bind-0757	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; echo x > ~/config.toml
+bind-0758	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; cp /tmp/a ~/notes.md
+bind-0759	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; echo x > ~/notes.md
+bind-0760	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; echo x >> ~/notes.md
+bind-0761	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; cp /tmp/a ~/
+bind-0762	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; cp /tmp/a ~
+bind-0763	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; mv /tmp/a ~/notes.md
+bind-0764	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; sed -i s/a/b/ ~/notes.md
+bind-0765	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; truncate -s 0 ~/notes.md
+bind-0766	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0767	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; echo x > "~/notes.md"
+bind-0768	DENY	proj	: "${HOME:=$HOME/.trusty-mpm}"; echo x > ~/.trusty-mpm/config.toml
+bind-0769	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; echo x > "$HOME/config.toml"
+bind-0770	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; echo x > {X}/notes.md
+bind-0771	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; cp ~/notes.md {X}/n.md
+bind-0772	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; echo x > ~+/notes.md
+bind-0773	ALLOW	proj	: "${HOME:=$HOME/.trusty-mpm}"; cat ~/notes.md
+bind-0774	ALLOW	proj	: "${HOME:={X}}"; cp /tmp/a ~/config.toml
+bind-0775	ALLOW	proj	: "${HOME:={X}}"; echo x > ~/config.toml
+bind-0776	ALLOW	proj	: "${HOME:={X}}"; cp /tmp/a ~/notes.md
+bind-0777	ALLOW	proj	: "${HOME:={X}}"; echo x > ~/notes.md
+bind-0778	ALLOW	proj	: "${HOME:={X}}"; echo x >> ~/notes.md
+bind-0779	ALLOW	proj	: "${HOME:={X}}"; cp /tmp/a ~/
+bind-0780	ALLOW	proj	: "${HOME:={X}}"; cp /tmp/a ~
+bind-0781	ALLOW	proj	: "${HOME:={X}}"; mv /tmp/a ~/notes.md
+bind-0782	ALLOW	proj	: "${HOME:={X}}"; sed -i s/a/b/ ~/notes.md
+bind-0783	ALLOW	proj	: "${HOME:={X}}"; truncate -s 0 ~/notes.md
+bind-0784	ALLOW	proj	: "${HOME:={X}}"; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0785	ALLOW	proj	: "${HOME:={X}}"; echo x > "~/notes.md"
+bind-0786	DENY	proj	: "${HOME:={X}}"; echo x > ~/.trusty-mpm/config.toml
+bind-0787	ALLOW	proj	: "${HOME:={X}}"; echo x > "$HOME/config.toml"
+bind-0788	ALLOW	proj	: "${HOME:={X}}"; echo x > {X}/notes.md
+bind-0789	ALLOW	proj	: "${HOME:={X}}"; cp ~/notes.md {X}/n.md
+bind-0790	ALLOW	proj	: "${HOME:={X}}"; echo x > ~+/notes.md
+bind-0791	ALLOW	proj	: "${HOME:={X}}"; cat ~/notes.md
+bind-0792	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0793	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0794	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0795	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0796	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0797	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0798	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; cp /tmp/a ~
+bind-0799	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0800	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0801	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0802	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0803	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0804	DENY	proj	printf -v HOME %s $HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0805	DENY	proj	printf -v HOME %s $HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0806	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0807	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0808	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0809	ALLOW	proj	printf -v HOME %s $HOME/.trusty-mpm; cat ~/notes.md
+bind-0810	ALLOW	proj	printf -v HOME %s {X}; cp /tmp/a ~/config.toml
+bind-0811	ALLOW	proj	printf -v HOME %s {X}; echo x > ~/config.toml
+bind-0812	ALLOW	proj	printf -v HOME %s {X}; cp /tmp/a ~/notes.md
+bind-0813	ALLOW	proj	printf -v HOME %s {X}; echo x > ~/notes.md
+bind-0814	ALLOW	proj	printf -v HOME %s {X}; echo x >> ~/notes.md
+bind-0815	ALLOW	proj	printf -v HOME %s {X}; cp /tmp/a ~/
+bind-0816	ALLOW	proj	printf -v HOME %s {X}; cp /tmp/a ~
+bind-0817	ALLOW	proj	printf -v HOME %s {X}; mv /tmp/a ~/notes.md
+bind-0818	ALLOW	proj	printf -v HOME %s {X}; sed -i s/a/b/ ~/notes.md
+bind-0819	ALLOW	proj	printf -v HOME %s {X}; truncate -s 0 ~/notes.md
+bind-0820	ALLOW	proj	printf -v HOME %s {X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0821	ALLOW	proj	printf -v HOME %s {X}; echo x > "~/notes.md"
+bind-0822	DENY	proj	printf -v HOME %s {X}; echo x > ~/.trusty-mpm/config.toml
+bind-0823	DENY	proj	printf -v HOME %s {X}; echo x > "$HOME/config.toml"
+bind-0824	ALLOW	proj	printf -v HOME %s {X}; echo x > {X}/notes.md
+bind-0825	ALLOW	proj	printf -v HOME %s {X}; cp ~/notes.md {X}/n.md
+bind-0826	ALLOW	proj	printf -v HOME %s {X}; echo x > ~+/notes.md
+bind-0827	ALLOW	proj	printf -v HOME %s {X}; cat ~/notes.md
+bind-0828	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0829	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; echo x > ~/config.toml
+bind-0830	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0831	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; echo x > ~/notes.md
+bind-0832	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; echo x >> ~/notes.md
+bind-0833	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; cp /tmp/a ~/
+bind-0834	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; cp /tmp/a ~
+bind-0835	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0836	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0837	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0838	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0839	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; echo x > "~/notes.md"
+bind-0840	DENY	proj	read HOME <<< $HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0841	DENY	proj	read HOME <<< $HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0842	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; echo x > {X}/notes.md
+bind-0843	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0844	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; echo x > ~+/notes.md
+bind-0845	ALLOW	proj	read HOME <<< $HOME/.trusty-mpm; cat ~/notes.md
+bind-0846	ALLOW	proj	read HOME <<< {X}; cp /tmp/a ~/config.toml
+bind-0847	ALLOW	proj	read HOME <<< {X}; echo x > ~/config.toml
+bind-0848	ALLOW	proj	read HOME <<< {X}; cp /tmp/a ~/notes.md
+bind-0849	ALLOW	proj	read HOME <<< {X}; echo x > ~/notes.md
+bind-0850	ALLOW	proj	read HOME <<< {X}; echo x >> ~/notes.md
+bind-0851	ALLOW	proj	read HOME <<< {X}; cp /tmp/a ~/
+bind-0852	ALLOW	proj	read HOME <<< {X}; cp /tmp/a ~
+bind-0853	ALLOW	proj	read HOME <<< {X}; mv /tmp/a ~/notes.md
+bind-0854	ALLOW	proj	read HOME <<< {X}; sed -i s/a/b/ ~/notes.md
+bind-0855	ALLOW	proj	read HOME <<< {X}; truncate -s 0 ~/notes.md
+bind-0856	ALLOW	proj	read HOME <<< {X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0857	ALLOW	proj	read HOME <<< {X}; echo x > "~/notes.md"
+bind-0858	DENY	proj	read HOME <<< {X}; echo x > ~/.trusty-mpm/config.toml
+bind-0859	DENY	proj	read HOME <<< {X}; echo x > "$HOME/config.toml"
+bind-0860	ALLOW	proj	read HOME <<< {X}; echo x > {X}/notes.md
+bind-0861	ALLOW	proj	read HOME <<< {X}; cp ~/notes.md {X}/n.md
+bind-0862	ALLOW	proj	read HOME <<< {X}; echo x > ~+/notes.md
+bind-0863	ALLOW	proj	read HOME <<< {X}; cat ~/notes.md
+bind-0864	ALLOW	proj	HOME+=/.trusty-mpm; cp /tmp/a ~/config.toml
+bind-0865	ALLOW	proj	HOME+=/.trusty-mpm; echo x > ~/config.toml
+bind-0866	ALLOW	proj	HOME+=/.trusty-mpm; cp /tmp/a ~/notes.md
+bind-0867	ALLOW	proj	HOME+=/.trusty-mpm; echo x > ~/notes.md
+bind-0868	ALLOW	proj	HOME+=/.trusty-mpm; echo x >> ~/notes.md
+bind-0869	ALLOW	proj	HOME+=/.trusty-mpm; cp /tmp/a ~/
+bind-0870	ALLOW	proj	HOME+=/.trusty-mpm; cp /tmp/a ~
+bind-0871	ALLOW	proj	HOME+=/.trusty-mpm; mv /tmp/a ~/notes.md
+bind-0872	ALLOW	proj	HOME+=/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+bind-0873	ALLOW	proj	HOME+=/.trusty-mpm; truncate -s 0 ~/notes.md
+bind-0874	ALLOW	proj	HOME+=/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0875	ALLOW	proj	HOME+=/.trusty-mpm; echo x > "~/notes.md"
+bind-0876	DENY	proj	HOME+=/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+bind-0877	ALLOW	proj	HOME+=/.trusty-mpm; echo x > "$HOME/config.toml"
+bind-0878	ALLOW	proj	HOME+=/.trusty-mpm; echo x > {X}/notes.md
+bind-0879	ALLOW	proj	HOME+=/.trusty-mpm; cp ~/notes.md {X}/n.md
+bind-0880	ALLOW	proj	HOME+=/.trusty-mpm; echo x > ~+/notes.md
+bind-0881	ALLOW	proj	HOME+=/.trusty-mpm; cat ~/notes.md
+bind-0882	ALLOW	proj	read HOME < /dev/null; cp /tmp/a ~/config.toml
+bind-0883	ALLOW	proj	read HOME < /dev/null; echo x > ~/config.toml
+bind-0884	ALLOW	proj	read HOME < /dev/null; cp /tmp/a ~/notes.md
+bind-0885	ALLOW	proj	read HOME < /dev/null; echo x > ~/notes.md
+bind-0886	ALLOW	proj	read HOME < /dev/null; echo x >> ~/notes.md
+bind-0887	ALLOW	proj	read HOME < /dev/null; cp /tmp/a ~/
+bind-0888	ALLOW	proj	read HOME < /dev/null; cp /tmp/a ~
+bind-0889	ALLOW	proj	read HOME < /dev/null; mv /tmp/a ~/notes.md
+bind-0890	ALLOW	proj	read HOME < /dev/null; sed -i s/a/b/ ~/notes.md
+bind-0891	ALLOW	proj	read HOME < /dev/null; truncate -s 0 ~/notes.md
+bind-0892	ALLOW	proj	read HOME < /dev/null; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0893	ALLOW	proj	read HOME < /dev/null; echo x > "~/notes.md"
+bind-0894	DENY	proj	read HOME < /dev/null; echo x > ~/.trusty-mpm/config.toml
+bind-0895	DENY	proj	read HOME < /dev/null; echo x > "$HOME/config.toml"
+bind-0896	ALLOW	proj	read HOME < /dev/null; echo x > {X}/notes.md
+bind-0897	ALLOW	proj	read HOME < /dev/null; cp ~/notes.md {X}/n.md
+bind-0898	ALLOW	proj	read HOME < /dev/null; echo x > ~+/notes.md
+bind-0899	ALLOW	proj	read HOME < /dev/null; cat ~/notes.md
+bind-0900	ALLOW	proj	read -r HOME < /dev/null; cp /tmp/a ~/config.toml
+bind-0901	ALLOW	proj	read -r HOME < /dev/null; echo x > ~/config.toml
+bind-0902	ALLOW	proj	read -r HOME < /dev/null; cp /tmp/a ~/notes.md
+bind-0903	ALLOW	proj	read -r HOME < /dev/null; echo x > ~/notes.md
+bind-0904	ALLOW	proj	read -r HOME < /dev/null; echo x >> ~/notes.md
+bind-0905	ALLOW	proj	read -r HOME < /dev/null; cp /tmp/a ~/
+bind-0906	ALLOW	proj	read -r HOME < /dev/null; cp /tmp/a ~
+bind-0907	ALLOW	proj	read -r HOME < /dev/null; mv /tmp/a ~/notes.md
+bind-0908	ALLOW	proj	read -r HOME < /dev/null; sed -i s/a/b/ ~/notes.md
+bind-0909	ALLOW	proj	read -r HOME < /dev/null; truncate -s 0 ~/notes.md
+bind-0910	ALLOW	proj	read -r HOME < /dev/null; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0911	ALLOW	proj	read -r HOME < /dev/null; echo x > "~/notes.md"
+bind-0912	DENY	proj	read -r HOME < /dev/null; echo x > ~/.trusty-mpm/config.toml
+bind-0913	DENY	proj	read -r HOME < /dev/null; echo x > "$HOME/config.toml"
+bind-0914	ALLOW	proj	read -r HOME < /dev/null; echo x > {X}/notes.md
+bind-0915	ALLOW	proj	read -r HOME < /dev/null; cp ~/notes.md {X}/n.md
+bind-0916	ALLOW	proj	read -r HOME < /dev/null; echo x > ~+/notes.md
+bind-0917	ALLOW	proj	read -r HOME < /dev/null; cat ~/notes.md
+bind-0918	ALLOW	proj	mapfile HOME < /dev/null; cp /tmp/a ~/config.toml
+bind-0919	ALLOW	proj	mapfile HOME < /dev/null; echo x > ~/config.toml
+bind-0920	ALLOW	proj	mapfile HOME < /dev/null; cp /tmp/a ~/notes.md
+bind-0921	ALLOW	proj	mapfile HOME < /dev/null; echo x > ~/notes.md
+bind-0922	ALLOW	proj	mapfile HOME < /dev/null; echo x >> ~/notes.md
+bind-0923	ALLOW	proj	mapfile HOME < /dev/null; cp /tmp/a ~/
+bind-0924	ALLOW	proj	mapfile HOME < /dev/null; cp /tmp/a ~
+bind-0925	ALLOW	proj	mapfile HOME < /dev/null; mv /tmp/a ~/notes.md
+bind-0926	ALLOW	proj	mapfile HOME < /dev/null; sed -i s/a/b/ ~/notes.md
+bind-0927	ALLOW	proj	mapfile HOME < /dev/null; truncate -s 0 ~/notes.md
+bind-0928	ALLOW	proj	mapfile HOME < /dev/null; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0929	ALLOW	proj	mapfile HOME < /dev/null; echo x > "~/notes.md"
+bind-0930	DENY	proj	mapfile HOME < /dev/null; echo x > ~/.trusty-mpm/config.toml
+bind-0931	DENY	proj	mapfile HOME < /dev/null; echo x > "$HOME/config.toml"
+bind-0932	ALLOW	proj	mapfile HOME < /dev/null; echo x > {X}/notes.md
+bind-0933	ALLOW	proj	mapfile HOME < /dev/null; cp ~/notes.md {X}/n.md
+bind-0934	ALLOW	proj	mapfile HOME < /dev/null; echo x > ~+/notes.md
+bind-0935	ALLOW	proj	mapfile HOME < /dev/null; cat ~/notes.md
+bind-0936	ALLOW	proj	mapfile -t HOME < /dev/null; cp /tmp/a ~/config.toml
+bind-0937	ALLOW	proj	mapfile -t HOME < /dev/null; echo x > ~/config.toml
+bind-0938	ALLOW	proj	mapfile -t HOME < /dev/null; cp /tmp/a ~/notes.md
+bind-0939	ALLOW	proj	mapfile -t HOME < /dev/null; echo x > ~/notes.md
+bind-0940	ALLOW	proj	mapfile -t HOME < /dev/null; echo x >> ~/notes.md
+bind-0941	ALLOW	proj	mapfile -t HOME < /dev/null; cp /tmp/a ~/
+bind-0942	ALLOW	proj	mapfile -t HOME < /dev/null; cp /tmp/a ~
+bind-0943	ALLOW	proj	mapfile -t HOME < /dev/null; mv /tmp/a ~/notes.md
+bind-0944	ALLOW	proj	mapfile -t HOME < /dev/null; sed -i s/a/b/ ~/notes.md
+bind-0945	ALLOW	proj	mapfile -t HOME < /dev/null; truncate -s 0 ~/notes.md
+bind-0946	ALLOW	proj	mapfile -t HOME < /dev/null; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0947	ALLOW	proj	mapfile -t HOME < /dev/null; echo x > "~/notes.md"
+bind-0948	DENY	proj	mapfile -t HOME < /dev/null; echo x > ~/.trusty-mpm/config.toml
+bind-0949	DENY	proj	mapfile -t HOME < /dev/null; echo x > "$HOME/config.toml"
+bind-0950	ALLOW	proj	mapfile -t HOME < /dev/null; echo x > {X}/notes.md
+bind-0951	ALLOW	proj	mapfile -t HOME < /dev/null; cp ~/notes.md {X}/n.md
+bind-0952	ALLOW	proj	mapfile -t HOME < /dev/null; echo x > ~+/notes.md
+bind-0953	ALLOW	proj	mapfile -t HOME < /dev/null; cat ~/notes.md
+bind-0954	ALLOW	proj	readarray HOME < /dev/null; cp /tmp/a ~/config.toml
+bind-0955	ALLOW	proj	readarray HOME < /dev/null; echo x > ~/config.toml
+bind-0956	ALLOW	proj	readarray HOME < /dev/null; cp /tmp/a ~/notes.md
+bind-0957	ALLOW	proj	readarray HOME < /dev/null; echo x > ~/notes.md
+bind-0958	ALLOW	proj	readarray HOME < /dev/null; echo x >> ~/notes.md
+bind-0959	ALLOW	proj	readarray HOME < /dev/null; cp /tmp/a ~/
+bind-0960	ALLOW	proj	readarray HOME < /dev/null; cp /tmp/a ~
+bind-0961	ALLOW	proj	readarray HOME < /dev/null; mv /tmp/a ~/notes.md
+bind-0962	ALLOW	proj	readarray HOME < /dev/null; sed -i s/a/b/ ~/notes.md
+bind-0963	ALLOW	proj	readarray HOME < /dev/null; truncate -s 0 ~/notes.md
+bind-0964	ALLOW	proj	readarray HOME < /dev/null; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0965	ALLOW	proj	readarray HOME < /dev/null; echo x > "~/notes.md"
+bind-0966	DENY	proj	readarray HOME < /dev/null; echo x > ~/.trusty-mpm/config.toml
+bind-0967	DENY	proj	readarray HOME < /dev/null; echo x > "$HOME/config.toml"
+bind-0968	ALLOW	proj	readarray HOME < /dev/null; echo x > {X}/notes.md
+bind-0969	ALLOW	proj	readarray HOME < /dev/null; cp ~/notes.md {X}/n.md
+bind-0970	ALLOW	proj	readarray HOME < /dev/null; echo x > ~+/notes.md
+bind-0971	ALLOW	proj	readarray HOME < /dev/null; cat ~/notes.md
+bind-0972	ALLOW	proj	getopts ab HOME; cp /tmp/a ~/config.toml
+bind-0973	ALLOW	proj	getopts ab HOME; echo x > ~/config.toml
+bind-0974	ALLOW	proj	getopts ab HOME; cp /tmp/a ~/notes.md
+bind-0975	ALLOW	proj	getopts ab HOME; echo x > ~/notes.md
+bind-0976	ALLOW	proj	getopts ab HOME; echo x >> ~/notes.md
+bind-0977	ALLOW	proj	getopts ab HOME; cp /tmp/a ~/
+bind-0978	ALLOW	proj	getopts ab HOME; cp /tmp/a ~
+bind-0979	ALLOW	proj	getopts ab HOME; mv /tmp/a ~/notes.md
+bind-0980	ALLOW	proj	getopts ab HOME; sed -i s/a/b/ ~/notes.md
+bind-0981	ALLOW	proj	getopts ab HOME; truncate -s 0 ~/notes.md
+bind-0982	ALLOW	proj	getopts ab HOME; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-0983	ALLOW	proj	getopts ab HOME; echo x > "~/notes.md"
+bind-0984	DENY	proj	getopts ab HOME; echo x > ~/.trusty-mpm/config.toml
+bind-0985	DENY	proj	getopts ab HOME; echo x > "$HOME/config.toml"
+bind-0986	ALLOW	proj	getopts ab HOME; echo x > {X}/notes.md
+bind-0987	ALLOW	proj	getopts ab HOME; cp ~/notes.md {X}/n.md
+bind-0988	ALLOW	proj	getopts ab HOME; echo x > ~+/notes.md
+bind-0989	ALLOW	proj	getopts ab HOME; cat ~/notes.md
+bind-0990	ALLOW	proj	unset HOME; cp /tmp/a ~/config.toml
+bind-0991	ALLOW	proj	unset HOME; echo x > ~/config.toml
+bind-0992	ALLOW	proj	unset HOME; cp /tmp/a ~/notes.md
+bind-0993	ALLOW	proj	unset HOME; echo x > ~/notes.md
+bind-0994	ALLOW	proj	unset HOME; echo x >> ~/notes.md
+bind-0995	ALLOW	proj	unset HOME; cp /tmp/a ~/
+bind-0996	ALLOW	proj	unset HOME; cp /tmp/a ~
+bind-0997	ALLOW	proj	unset HOME; mv /tmp/a ~/notes.md
+bind-0998	ALLOW	proj	unset HOME; sed -i s/a/b/ ~/notes.md
+bind-0999	ALLOW	proj	unset HOME; truncate -s 0 ~/notes.md
+bind-1000	ALLOW	proj	unset HOME; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-1001	ALLOW	proj	unset HOME; echo x > "~/notes.md"
+bind-1002	DENY	proj	unset HOME; echo x > ~/.trusty-mpm/config.toml
+bind-1003	ALLOW	proj	unset HOME; echo x > "$HOME/config.toml"
+bind-1004	ALLOW	proj	unset HOME; echo x > {X}/notes.md
+bind-1005	ALLOW	proj	unset HOME; cp ~/notes.md {X}/n.md
+bind-1006	ALLOW	proj	unset HOME; echo x > ~+/notes.md
+bind-1007	ALLOW	proj	unset HOME; cat ~/notes.md
+bind-1008	ALLOW	proj	unset -v HOME; cp /tmp/a ~/config.toml
+bind-1009	ALLOW	proj	unset -v HOME; echo x > ~/config.toml
+bind-1010	ALLOW	proj	unset -v HOME; cp /tmp/a ~/notes.md
+bind-1011	ALLOW	proj	unset -v HOME; echo x > ~/notes.md
+bind-1012	ALLOW	proj	unset -v HOME; echo x >> ~/notes.md
+bind-1013	ALLOW	proj	unset -v HOME; cp /tmp/a ~/
+bind-1014	ALLOW	proj	unset -v HOME; cp /tmp/a ~
+bind-1015	ALLOW	proj	unset -v HOME; mv /tmp/a ~/notes.md
+bind-1016	ALLOW	proj	unset -v HOME; sed -i s/a/b/ ~/notes.md
+bind-1017	ALLOW	proj	unset -v HOME; truncate -s 0 ~/notes.md
+bind-1018	ALLOW	proj	unset -v HOME; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-1019	ALLOW	proj	unset -v HOME; echo x > "~/notes.md"
+bind-1020	DENY	proj	unset -v HOME; echo x > ~/.trusty-mpm/config.toml
+bind-1021	ALLOW	proj	unset -v HOME; echo x > "$HOME/config.toml"
+bind-1022	ALLOW	proj	unset -v HOME; echo x > {X}/notes.md
+bind-1023	ALLOW	proj	unset -v HOME; cp ~/notes.md {X}/n.md
+bind-1024	ALLOW	proj	unset -v HOME; echo x > ~+/notes.md
+bind-1025	ALLOW	proj	unset -v HOME; cat ~/notes.md
+bind-1026	ALLOW	proj	HOME=$(mktemp -d); cp /tmp/a ~/config.toml
+bind-1027	ALLOW	proj	HOME=$(mktemp -d); echo x > ~/config.toml
+bind-1028	ALLOW	proj	HOME=$(mktemp -d); cp /tmp/a ~/notes.md
+bind-1029	ALLOW	proj	HOME=$(mktemp -d); echo x > ~/notes.md
+bind-1030	ALLOW	proj	HOME=$(mktemp -d); echo x >> ~/notes.md
+bind-1031	ALLOW	proj	HOME=$(mktemp -d); cp /tmp/a ~/
+bind-1032	ALLOW	proj	HOME=$(mktemp -d); cp /tmp/a ~
+bind-1033	ALLOW	proj	HOME=$(mktemp -d); mv /tmp/a ~/notes.md
+bind-1034	ALLOW	proj	HOME=$(mktemp -d); sed -i s/a/b/ ~/notes.md
+bind-1035	ALLOW	proj	HOME=$(mktemp -d); truncate -s 0 ~/notes.md
+bind-1036	ALLOW	proj	HOME=$(mktemp -d); cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-1037	ALLOW	proj	HOME=$(mktemp -d); echo x > "~/notes.md"
+bind-1038	DENY	proj	HOME=$(mktemp -d); echo x > ~/.trusty-mpm/config.toml
+bind-1039	ALLOW	proj	HOME=$(mktemp -d); echo x > "$HOME/config.toml"
+bind-1040	ALLOW	proj	HOME=$(mktemp -d); echo x > {X}/notes.md
+bind-1041	ALLOW	proj	HOME=$(mktemp -d); cp ~/notes.md {X}/n.md
+bind-1042	ALLOW	proj	HOME=$(mktemp -d); echo x > ~+/notes.md
+bind-1043	ALLOW	proj	HOME=$(mktemp -d); cat ~/notes.md
+bind-1044	ALLOW	proj	HOME=; cp /tmp/a ~/config.toml
+bind-1045	ALLOW	proj	HOME=; echo x > ~/config.toml
+bind-1046	ALLOW	proj	HOME=; cp /tmp/a ~/notes.md
+bind-1047	ALLOW	proj	HOME=; echo x > ~/notes.md
+bind-1048	ALLOW	proj	HOME=; echo x >> ~/notes.md
+bind-1049	ALLOW	proj	HOME=; cp /tmp/a ~/
+bind-1050	ALLOW	proj	HOME=; cp /tmp/a ~
+bind-1051	ALLOW	proj	HOME=; mv /tmp/a ~/notes.md
+bind-1052	ALLOW	proj	HOME=; sed -i s/a/b/ ~/notes.md
+bind-1053	ALLOW	proj	HOME=; truncate -s 0 ~/notes.md
+bind-1054	ALLOW	proj	HOME=; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-1055	ALLOW	proj	HOME=; echo x > "~/notes.md"
+bind-1056	DENY	proj	HOME=; echo x > ~/.trusty-mpm/config.toml
+bind-1057	ALLOW	proj	HOME=; echo x > "$HOME/config.toml"
+bind-1058	ALLOW	proj	HOME=; echo x > {X}/notes.md
+bind-1059	ALLOW	proj	HOME=; cp ~/notes.md {X}/n.md
+bind-1060	ALLOW	proj	HOME=; echo x > ~+/notes.md
+bind-1061	ALLOW	proj	HOME=; cat ~/notes.md
+bind-1062	ALLOW	proj	export HOME=; cp /tmp/a ~/config.toml
+bind-1063	ALLOW	proj	export HOME=; echo x > ~/config.toml
+bind-1064	ALLOW	proj	export HOME=; cp /tmp/a ~/notes.md
+bind-1065	ALLOW	proj	export HOME=; echo x > ~/notes.md
+bind-1066	ALLOW	proj	export HOME=; echo x >> ~/notes.md
+bind-1067	ALLOW	proj	export HOME=; cp /tmp/a ~/
+bind-1068	ALLOW	proj	export HOME=; cp /tmp/a ~
+bind-1069	ALLOW	proj	export HOME=; mv /tmp/a ~/notes.md
+bind-1070	ALLOW	proj	export HOME=; sed -i s/a/b/ ~/notes.md
+bind-1071	ALLOW	proj	export HOME=; truncate -s 0 ~/notes.md
+bind-1072	ALLOW	proj	export HOME=; cat > ~/notes.md <<'EOF'\nx\nEOF
+bind-1073	ALLOW	proj	export HOME=; echo x > "~/notes.md"
+bind-1074	DENY	proj	export HOME=; echo x > ~/.trusty-mpm/config.toml
+bind-1075	ALLOW	proj	export HOME=; echo x > "$HOME/config.toml"
+bind-1076	ALLOW	proj	export HOME=; echo x > {X}/notes.md
+bind-1077	ALLOW	proj	export HOME=; cp ~/notes.md {X}/n.md
+bind-1078	ALLOW	proj	export HOME=; echo x > ~+/notes.md
+bind-1079	ALLOW	proj	export HOME=; cat ~/notes.md
+plain-0000	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; cp /tmp/a ~/config.toml
+plain-0001	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; echo x > ~/config.toml
+plain-0002	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; cp /tmp/a ~/notes.md
+plain-0003	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; echo x > ~/notes.md
+plain-0004	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; echo x >> ~/notes.md
+plain-0005	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; cp /tmp/a ~/
+plain-0006	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; cp /tmp/a ~
+plain-0007	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; mv /tmp/a ~/notes.md
+plain-0008	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; sed -i s/a/b/ ~/notes.md
+plain-0009	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; truncate -s 0 ~/notes.md
+plain-0010	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0011	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; echo x > "~/notes.md"
+plain-0012	DENY	proj	echo HOME=$HOME/.trusty-mpm; echo x > ~/.trusty-mpm/config.toml
+plain-0013	DENY	proj	echo HOME=$HOME/.trusty-mpm; echo x > "$HOME/config.toml"
+plain-0014	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; echo x > {X}/notes.md
+plain-0015	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; cp ~/notes.md {X}/n.md
+plain-0016	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; echo x > ~+/notes.md
+plain-0017	ALLOW	proj	echo HOME=$HOME/.trusty-mpm; cat ~/notes.md
+plain-0018	ALLOW	proj	echo HOME={X}; cp /tmp/a ~/config.toml
+plain-0019	ALLOW	proj	echo HOME={X}; echo x > ~/config.toml
+plain-0020	ALLOW	proj	echo HOME={X}; cp /tmp/a ~/notes.md
+plain-0021	ALLOW	proj	echo HOME={X}; echo x > ~/notes.md
+plain-0022	ALLOW	proj	echo HOME={X}; echo x >> ~/notes.md
+plain-0023	ALLOW	proj	echo HOME={X}; cp /tmp/a ~/
+plain-0024	ALLOW	proj	echo HOME={X}; cp /tmp/a ~
+plain-0025	ALLOW	proj	echo HOME={X}; mv /tmp/a ~/notes.md
+plain-0026	ALLOW	proj	echo HOME={X}; sed -i s/a/b/ ~/notes.md
+plain-0027	ALLOW	proj	echo HOME={X}; truncate -s 0 ~/notes.md
+plain-0028	ALLOW	proj	echo HOME={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0029	ALLOW	proj	echo HOME={X}; echo x > "~/notes.md"
+plain-0030	DENY	proj	echo HOME={X}; echo x > ~/.trusty-mpm/config.toml
+plain-0031	ALLOW	proj	echo HOME={X}; echo x > "$HOME/config.toml"
+plain-0032	ALLOW	proj	echo HOME={X}; echo x > {X}/notes.md
+plain-0033	ALLOW	proj	echo HOME={X}; cp ~/notes.md {X}/n.md
+plain-0034	ALLOW	proj	echo HOME={X}; echo x > ~+/notes.md
+plain-0035	ALLOW	proj	echo HOME={X}; cat ~/notes.md
+plain-0036	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; cp /tmp/a ~/config.toml
+plain-0037	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; echo x > ~/config.toml
+plain-0038	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; cp /tmp/a ~/notes.md
+plain-0039	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; echo x > ~/notes.md
+plain-0040	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; echo x >> ~/notes.md
+plain-0041	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; cp /tmp/a ~/
+plain-0042	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; cp /tmp/a ~
+plain-0043	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; mv /tmp/a ~/notes.md
+plain-0044	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; sed -i s/a/b/ ~/notes.md
+plain-0045	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; truncate -s 0 ~/notes.md
+plain-0046	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0047	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; echo x > "~/notes.md"
+plain-0048	DENY	proj	echo "HOME=$HOME/.trusty-mpm"; echo x > ~/.trusty-mpm/config.toml
+plain-0049	DENY	proj	echo "HOME=$HOME/.trusty-mpm"; echo x > "$HOME/config.toml"
+plain-0050	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; echo x > {X}/notes.md
+plain-0051	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; cp ~/notes.md {X}/n.md
+plain-0052	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; echo x > ~+/notes.md
+plain-0053	ALLOW	proj	echo "HOME=$HOME/.trusty-mpm"; cat ~/notes.md
+plain-0054	ALLOW	proj	echo "HOME={X}"; cp /tmp/a ~/config.toml
+plain-0055	ALLOW	proj	echo "HOME={X}"; echo x > ~/config.toml
+plain-0056	ALLOW	proj	echo "HOME={X}"; cp /tmp/a ~/notes.md
+plain-0057	ALLOW	proj	echo "HOME={X}"; echo x > ~/notes.md
+plain-0058	ALLOW	proj	echo "HOME={X}"; echo x >> ~/notes.md
+plain-0059	ALLOW	proj	echo "HOME={X}"; cp /tmp/a ~/
+plain-0060	ALLOW	proj	echo "HOME={X}"; cp /tmp/a ~
+plain-0061	ALLOW	proj	echo "HOME={X}"; mv /tmp/a ~/notes.md
+plain-0062	ALLOW	proj	echo "HOME={X}"; sed -i s/a/b/ ~/notes.md
+plain-0063	ALLOW	proj	echo "HOME={X}"; truncate -s 0 ~/notes.md
+plain-0064	ALLOW	proj	echo "HOME={X}"; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0065	ALLOW	proj	echo "HOME={X}"; echo x > "~/notes.md"
+plain-0066	DENY	proj	echo "HOME={X}"; echo x > ~/.trusty-mpm/config.toml
+plain-0067	ALLOW	proj	echo "HOME={X}"; echo x > "$HOME/config.toml"
+plain-0068	ALLOW	proj	echo "HOME={X}"; echo x > {X}/notes.md
+plain-0069	ALLOW	proj	echo "HOME={X}"; cp ~/notes.md {X}/n.md
+plain-0070	ALLOW	proj	echo "HOME={X}"; echo x > ~+/notes.md
+plain-0071	ALLOW	proj	echo "HOME={X}"; cat ~/notes.md
+plain-0072	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; cp /tmp/a ~/config.toml
+plain-0073	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; echo x > ~/config.toml
+plain-0074	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; cp /tmp/a ~/notes.md
+plain-0075	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; echo x > ~/notes.md
+plain-0076	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; echo x >> ~/notes.md
+plain-0077	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; cp /tmp/a ~/
+plain-0078	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; cp /tmp/a ~
+plain-0079	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; mv /tmp/a ~/notes.md
+plain-0080	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; sed -i s/a/b/ ~/notes.md
+plain-0081	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; truncate -s 0 ~/notes.md
+plain-0082	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0083	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; echo x > "~/notes.md"
+plain-0084	DENY	proj	sh -c 'HOME=$HOME/.trusty-mpm'; echo x > ~/.trusty-mpm/config.toml
+plain-0085	DENY	proj	sh -c 'HOME=$HOME/.trusty-mpm'; echo x > "$HOME/config.toml"
+plain-0086	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; echo x > {X}/notes.md
+plain-0087	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; cp ~/notes.md {X}/n.md
+plain-0088	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; echo x > ~+/notes.md
+plain-0089	ALLOW	proj	sh -c 'HOME=$HOME/.trusty-mpm'; cat ~/notes.md
+plain-0090	ALLOW	proj	sh -c 'HOME={X}'; cp /tmp/a ~/config.toml
+plain-0091	ALLOW	proj	sh -c 'HOME={X}'; echo x > ~/config.toml
+plain-0092	ALLOW	proj	sh -c 'HOME={X}'; cp /tmp/a ~/notes.md
+plain-0093	ALLOW	proj	sh -c 'HOME={X}'; echo x > ~/notes.md
+plain-0094	ALLOW	proj	sh -c 'HOME={X}'; echo x >> ~/notes.md
+plain-0095	ALLOW	proj	sh -c 'HOME={X}'; cp /tmp/a ~/
+plain-0096	ALLOW	proj	sh -c 'HOME={X}'; cp /tmp/a ~
+plain-0097	ALLOW	proj	sh -c 'HOME={X}'; mv /tmp/a ~/notes.md
+plain-0098	ALLOW	proj	sh -c 'HOME={X}'; sed -i s/a/b/ ~/notes.md
+plain-0099	ALLOW	proj	sh -c 'HOME={X}'; truncate -s 0 ~/notes.md
+plain-0100	ALLOW	proj	sh -c 'HOME={X}'; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0101	ALLOW	proj	sh -c 'HOME={X}'; echo x > "~/notes.md"
+plain-0102	DENY	proj	sh -c 'HOME={X}'; echo x > ~/.trusty-mpm/config.toml
+plain-0103	ALLOW	proj	sh -c 'HOME={X}'; echo x > "$HOME/config.toml"
+plain-0104	ALLOW	proj	sh -c 'HOME={X}'; echo x > {X}/notes.md
+plain-0105	ALLOW	proj	sh -c 'HOME={X}'; cp ~/notes.md {X}/n.md
+plain-0106	ALLOW	proj	sh -c 'HOME={X}'; echo x > ~+/notes.md
+plain-0107	ALLOW	proj	sh -c 'HOME={X}'; cat ~/notes.md
+plain-0108	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; cp /tmp/a ~/config.toml
+plain-0109	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; echo x > ~/config.toml
+plain-0110	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; cp /tmp/a ~/notes.md
+plain-0111	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; echo x > ~/notes.md
+plain-0112	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; echo x >> ~/notes.md
+plain-0113	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; cp /tmp/a ~/
+plain-0114	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; cp /tmp/a ~
+plain-0115	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; mv /tmp/a ~/notes.md
+plain-0116	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; sed -i s/a/b/ ~/notes.md
+plain-0117	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; truncate -s 0 ~/notes.md
+plain-0118	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0119	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; echo x > "~/notes.md"
+plain-0120	DENY	proj	env HOME=$HOME/.trusty-mpm true; echo x > ~/.trusty-mpm/config.toml
+plain-0121	DENY	proj	env HOME=$HOME/.trusty-mpm true; echo x > "$HOME/config.toml"
+plain-0122	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; echo x > {X}/notes.md
+plain-0123	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; cp ~/notes.md {X}/n.md
+plain-0124	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; echo x > ~+/notes.md
+plain-0125	ALLOW	proj	env HOME=$HOME/.trusty-mpm true; cat ~/notes.md
+plain-0126	ALLOW	proj	env HOME={X} true; cp /tmp/a ~/config.toml
+plain-0127	ALLOW	proj	env HOME={X} true; echo x > ~/config.toml
+plain-0128	ALLOW	proj	env HOME={X} true; cp /tmp/a ~/notes.md
+plain-0129	ALLOW	proj	env HOME={X} true; echo x > ~/notes.md
+plain-0130	ALLOW	proj	env HOME={X} true; echo x >> ~/notes.md
+plain-0131	ALLOW	proj	env HOME={X} true; cp /tmp/a ~/
+plain-0132	ALLOW	proj	env HOME={X} true; cp /tmp/a ~
+plain-0133	ALLOW	proj	env HOME={X} true; mv /tmp/a ~/notes.md
+plain-0134	ALLOW	proj	env HOME={X} true; sed -i s/a/b/ ~/notes.md
+plain-0135	ALLOW	proj	env HOME={X} true; truncate -s 0 ~/notes.md
+plain-0136	ALLOW	proj	env HOME={X} true; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0137	ALLOW	proj	env HOME={X} true; echo x > "~/notes.md"
+plain-0138	DENY	proj	env HOME={X} true; echo x > ~/.trusty-mpm/config.toml
+plain-0139	ALLOW	proj	env HOME={X} true; echo x > "$HOME/config.toml"
+plain-0140	ALLOW	proj	env HOME={X} true; echo x > {X}/notes.md
+plain-0141	ALLOW	proj	env HOME={X} true; cp ~/notes.md {X}/n.md
+plain-0142	ALLOW	proj	env HOME={X} true; echo x > ~+/notes.md
+plain-0143	ALLOW	proj	env HOME={X} true; cat ~/notes.md
+plain-0144	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; cp /tmp/a ~/config.toml
+plain-0145	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; echo x > ~/config.toml
+plain-0146	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; cp /tmp/a ~/notes.md
+plain-0147	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; echo x > ~/notes.md
+plain-0148	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; echo x >> ~/notes.md
+plain-0149	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; cp /tmp/a ~/
+plain-0150	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; cp /tmp/a ~
+plain-0151	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; mv /tmp/a ~/notes.md
+plain-0152	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; sed -i s/a/b/ ~/notes.md
+plain-0153	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; truncate -s 0 ~/notes.md
+plain-0154	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0155	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; echo x > "~/notes.md"
+plain-0156	DENY	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; echo x > ~/.trusty-mpm/config.toml
+plain-0157	DENY	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; echo x > "$HOME/config.toml"
+plain-0158	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; echo x > {X}/notes.md
+plain-0159	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; cp ~/notes.md {X}/n.md
+plain-0160	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; echo x > ~+/notes.md
+plain-0161	ALLOW	proj	env -i HOME=$HOME/.trusty-mpm PATH=/usr/bin git init -q .; cat ~/notes.md
+plain-0162	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; cp /tmp/a ~/config.toml
+plain-0163	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; echo x > ~/config.toml
+plain-0164	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; cp /tmp/a ~/notes.md
+plain-0165	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; echo x > ~/notes.md
+plain-0166	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; echo x >> ~/notes.md
+plain-0167	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; cp /tmp/a ~/
+plain-0168	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; cp /tmp/a ~
+plain-0169	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; mv /tmp/a ~/notes.md
+plain-0170	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; sed -i s/a/b/ ~/notes.md
+plain-0171	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; truncate -s 0 ~/notes.md
+plain-0172	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0173	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; echo x > "~/notes.md"
+plain-0174	DENY	proj	env -i HOME={X} PATH=/usr/bin git init -q .; echo x > ~/.trusty-mpm/config.toml
+plain-0175	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; echo x > "$HOME/config.toml"
+plain-0176	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; echo x > {X}/notes.md
+plain-0177	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; cp ~/notes.md {X}/n.md
+plain-0178	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; echo x > ~+/notes.md
+plain-0179	ALLOW	proj	env -i HOME={X} PATH=/usr/bin git init -q .; cat ~/notes.md
+plain-0180	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; cp /tmp/a ~/config.toml
+plain-0181	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; echo x > ~/config.toml
+plain-0182	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; cp /tmp/a ~/notes.md
+plain-0183	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; echo x > ~/notes.md
+plain-0184	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; echo x >> ~/notes.md
+plain-0185	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; cp /tmp/a ~/
+plain-0186	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; cp /tmp/a ~
+plain-0187	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; mv /tmp/a ~/notes.md
+plain-0188	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; sed -i s/a/b/ ~/notes.md
+plain-0189	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; truncate -s 0 ~/notes.md
+plain-0190	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0191	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; echo x > "~/notes.md"
+plain-0192	DENY	proj	sudo HOME=$HOME/.trusty-mpm true; echo x > ~/.trusty-mpm/config.toml
+plain-0193	DENY	proj	sudo HOME=$HOME/.trusty-mpm true; echo x > "$HOME/config.toml"
+plain-0194	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; echo x > {X}/notes.md
+plain-0195	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; cp ~/notes.md {X}/n.md
+plain-0196	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; echo x > ~+/notes.md
+plain-0197	ALLOW	proj	sudo HOME=$HOME/.trusty-mpm true; cat ~/notes.md
+plain-0198	ALLOW	proj	sudo HOME={X} true; cp /tmp/a ~/config.toml
+plain-0199	ALLOW	proj	sudo HOME={X} true; echo x > ~/config.toml
+plain-0200	ALLOW	proj	sudo HOME={X} true; cp /tmp/a ~/notes.md
+plain-0201	ALLOW	proj	sudo HOME={X} true; echo x > ~/notes.md
+plain-0202	ALLOW	proj	sudo HOME={X} true; echo x >> ~/notes.md
+plain-0203	ALLOW	proj	sudo HOME={X} true; cp /tmp/a ~/
+plain-0204	ALLOW	proj	sudo HOME={X} true; cp /tmp/a ~
+plain-0205	ALLOW	proj	sudo HOME={X} true; mv /tmp/a ~/notes.md
+plain-0206	ALLOW	proj	sudo HOME={X} true; sed -i s/a/b/ ~/notes.md
+plain-0207	ALLOW	proj	sudo HOME={X} true; truncate -s 0 ~/notes.md
+plain-0208	ALLOW	proj	sudo HOME={X} true; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0209	ALLOW	proj	sudo HOME={X} true; echo x > "~/notes.md"
+plain-0210	DENY	proj	sudo HOME={X} true; echo x > ~/.trusty-mpm/config.toml
+plain-0211	ALLOW	proj	sudo HOME={X} true; echo x > "$HOME/config.toml"
+plain-0212	ALLOW	proj	sudo HOME={X} true; echo x > {X}/notes.md
+plain-0213	ALLOW	proj	sudo HOME={X} true; cp ~/notes.md {X}/n.md
+plain-0214	ALLOW	proj	sudo HOME={X} true; echo x > ~+/notes.md
+plain-0215	ALLOW	proj	sudo HOME={X} true; cat ~/notes.md
+plain-0216	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; cp /tmp/a ~/config.toml
+plain-0217	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; echo x > ~/config.toml
+plain-0218	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; cp /tmp/a ~/notes.md
+plain-0219	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; echo x > ~/notes.md
+plain-0220	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; echo x >> ~/notes.md
+plain-0221	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; cp /tmp/a ~/
+plain-0222	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; cp /tmp/a ~
+plain-0223	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; mv /tmp/a ~/notes.md
+plain-0224	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; sed -i s/a/b/ ~/notes.md
+plain-0225	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; truncate -s 0 ~/notes.md
+plain-0226	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0227	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; echo x > "~/notes.md"
+plain-0228	DENY	proj	nohup env HOME=$HOME/.trusty-mpm true; echo x > ~/.trusty-mpm/config.toml
+plain-0229	DENY	proj	nohup env HOME=$HOME/.trusty-mpm true; echo x > "$HOME/config.toml"
+plain-0230	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; echo x > {X}/notes.md
+plain-0231	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; cp ~/notes.md {X}/n.md
+plain-0232	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; echo x > ~+/notes.md
+plain-0233	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm true; cat ~/notes.md
+plain-0234	ALLOW	proj	nohup env HOME={X} true; cp /tmp/a ~/config.toml
+plain-0235	ALLOW	proj	nohup env HOME={X} true; echo x > ~/config.toml
+plain-0236	ALLOW	proj	nohup env HOME={X} true; cp /tmp/a ~/notes.md
+plain-0237	ALLOW	proj	nohup env HOME={X} true; echo x > ~/notes.md
+plain-0238	ALLOW	proj	nohup env HOME={X} true; echo x >> ~/notes.md
+plain-0239	ALLOW	proj	nohup env HOME={X} true; cp /tmp/a ~/
+plain-0240	ALLOW	proj	nohup env HOME={X} true; cp /tmp/a ~
+plain-0241	ALLOW	proj	nohup env HOME={X} true; mv /tmp/a ~/notes.md
+plain-0242	ALLOW	proj	nohup env HOME={X} true; sed -i s/a/b/ ~/notes.md
+plain-0243	ALLOW	proj	nohup env HOME={X} true; truncate -s 0 ~/notes.md
+plain-0244	ALLOW	proj	nohup env HOME={X} true; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0245	ALLOW	proj	nohup env HOME={X} true; echo x > "~/notes.md"
+plain-0246	DENY	proj	nohup env HOME={X} true; echo x > ~/.trusty-mpm/config.toml
+plain-0247	ALLOW	proj	nohup env HOME={X} true; echo x > "$HOME/config.toml"
+plain-0248	ALLOW	proj	nohup env HOME={X} true; echo x > {X}/notes.md
+plain-0249	ALLOW	proj	nohup env HOME={X} true; cp ~/notes.md {X}/n.md
+plain-0250	ALLOW	proj	nohup env HOME={X} true; echo x > ~+/notes.md
+plain-0251	ALLOW	proj	nohup env HOME={X} true; cat ~/notes.md
+plain-0252	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; cp /tmp/a ~/config.toml
+plain-0253	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; echo x > ~/config.toml
+plain-0254	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; cp /tmp/a ~/notes.md
+plain-0255	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; echo x > ~/notes.md
+plain-0256	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; echo x >> ~/notes.md
+plain-0257	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; cp /tmp/a ~/
+plain-0258	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; cp /tmp/a ~
+plain-0259	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; mv /tmp/a ~/notes.md
+plain-0260	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; sed -i s/a/b/ ~/notes.md
+plain-0261	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; truncate -s 0 ~/notes.md
+plain-0262	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0263	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; echo x > "~/notes.md"
+plain-0264	DENY	proj	HOME=$HOME/.trusty-mpm cargo test; echo x > ~/.trusty-mpm/config.toml
+plain-0265	DENY	proj	HOME=$HOME/.trusty-mpm cargo test; echo x > "$HOME/config.toml"
+plain-0266	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; echo x > {X}/notes.md
+plain-0267	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; cp ~/notes.md {X}/n.md
+plain-0268	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; echo x > ~+/notes.md
+plain-0269	ALLOW	proj	HOME=$HOME/.trusty-mpm cargo test; cat ~/notes.md
+plain-0270	ALLOW	proj	HOME={X} cargo test; cp /tmp/a ~/config.toml
+plain-0271	ALLOW	proj	HOME={X} cargo test; echo x > ~/config.toml
+plain-0272	ALLOW	proj	HOME={X} cargo test; cp /tmp/a ~/notes.md
+plain-0273	ALLOW	proj	HOME={X} cargo test; echo x > ~/notes.md
+plain-0274	ALLOW	proj	HOME={X} cargo test; echo x >> ~/notes.md
+plain-0275	ALLOW	proj	HOME={X} cargo test; cp /tmp/a ~/
+plain-0276	ALLOW	proj	HOME={X} cargo test; cp /tmp/a ~
+plain-0277	ALLOW	proj	HOME={X} cargo test; mv /tmp/a ~/notes.md
+plain-0278	ALLOW	proj	HOME={X} cargo test; sed -i s/a/b/ ~/notes.md
+plain-0279	ALLOW	proj	HOME={X} cargo test; truncate -s 0 ~/notes.md
+plain-0280	ALLOW	proj	HOME={X} cargo test; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0281	ALLOW	proj	HOME={X} cargo test; echo x > "~/notes.md"
+plain-0282	DENY	proj	HOME={X} cargo test; echo x > ~/.trusty-mpm/config.toml
+plain-0283	ALLOW	proj	HOME={X} cargo test; echo x > "$HOME/config.toml"
+plain-0284	ALLOW	proj	HOME={X} cargo test; echo x > {X}/notes.md
+plain-0285	ALLOW	proj	HOME={X} cargo test; cp ~/notes.md {X}/n.md
+plain-0286	ALLOW	proj	HOME={X} cargo test; echo x > ~+/notes.md
+plain-0287	ALLOW	proj	HOME={X} cargo test; cat ~/notes.md
+plain-0288	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; cp /tmp/a ~/config.toml
+plain-0289	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; echo x > ~/config.toml
+plain-0290	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; cp /tmp/a ~/notes.md
+plain-0291	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; echo x > ~/notes.md
+plain-0292	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; echo x >> ~/notes.md
+plain-0293	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; cp /tmp/a ~/
+plain-0294	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; cp /tmp/a ~
+plain-0295	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; mv /tmp/a ~/notes.md
+plain-0296	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; sed -i s/a/b/ ~/notes.md
+plain-0297	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; truncate -s 0 ~/notes.md
+plain-0298	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0299	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; echo x > "~/notes.md"
+plain-0300	DENY	proj	HOME=$HOME/.trusty-mpm bash x.sh; echo x > ~/.trusty-mpm/config.toml
+plain-0301	DENY	proj	HOME=$HOME/.trusty-mpm bash x.sh; echo x > "$HOME/config.toml"
+plain-0302	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; echo x > {X}/notes.md
+plain-0303	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; cp ~/notes.md {X}/n.md
+plain-0304	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; echo x > ~+/notes.md
+plain-0305	ALLOW	proj	HOME=$HOME/.trusty-mpm bash x.sh; cat ~/notes.md
+plain-0306	ALLOW	proj	HOME={X} bash x.sh; cp /tmp/a ~/config.toml
+plain-0307	ALLOW	proj	HOME={X} bash x.sh; echo x > ~/config.toml
+plain-0308	ALLOW	proj	HOME={X} bash x.sh; cp /tmp/a ~/notes.md
+plain-0309	ALLOW	proj	HOME={X} bash x.sh; echo x > ~/notes.md
+plain-0310	ALLOW	proj	HOME={X} bash x.sh; echo x >> ~/notes.md
+plain-0311	ALLOW	proj	HOME={X} bash x.sh; cp /tmp/a ~/
+plain-0312	ALLOW	proj	HOME={X} bash x.sh; cp /tmp/a ~
+plain-0313	ALLOW	proj	HOME={X} bash x.sh; mv /tmp/a ~/notes.md
+plain-0314	ALLOW	proj	HOME={X} bash x.sh; sed -i s/a/b/ ~/notes.md
+plain-0315	ALLOW	proj	HOME={X} bash x.sh; truncate -s 0 ~/notes.md
+plain-0316	ALLOW	proj	HOME={X} bash x.sh; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0317	ALLOW	proj	HOME={X} bash x.sh; echo x > "~/notes.md"
+plain-0318	DENY	proj	HOME={X} bash x.sh; echo x > ~/.trusty-mpm/config.toml
+plain-0319	ALLOW	proj	HOME={X} bash x.sh; echo x > "$HOME/config.toml"
+plain-0320	ALLOW	proj	HOME={X} bash x.sh; echo x > {X}/notes.md
+plain-0321	ALLOW	proj	HOME={X} bash x.sh; cp ~/notes.md {X}/n.md
+plain-0322	ALLOW	proj	HOME={X} bash x.sh; echo x > ~+/notes.md
+plain-0323	ALLOW	proj	HOME={X} bash x.sh; cat ~/notes.md
+plain-0324	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; cp /tmp/a ~/config.toml
+plain-0325	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; echo x > ~/config.toml
+plain-0326	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; cp /tmp/a ~/notes.md
+plain-0327	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; echo x > ~/notes.md
+plain-0328	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; echo x >> ~/notes.md
+plain-0329	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; cp /tmp/a ~/
+plain-0330	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; cp /tmp/a ~
+plain-0331	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; mv /tmp/a ~/notes.md
+plain-0332	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; sed -i s/a/b/ ~/notes.md
+plain-0333	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; truncate -s 0 ~/notes.md
+plain-0334	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0335	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; echo x > "~/notes.md"
+plain-0336	DENY	proj	grep HOME=$HOME/.trusty-mpm /dev/null; echo x > ~/.trusty-mpm/config.toml
+plain-0337	DENY	proj	grep HOME=$HOME/.trusty-mpm /dev/null; echo x > "$HOME/config.toml"
+plain-0338	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; echo x > {X}/notes.md
+plain-0339	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; cp ~/notes.md {X}/n.md
+plain-0340	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; echo x > ~+/notes.md
+plain-0341	ALLOW	proj	grep HOME=$HOME/.trusty-mpm /dev/null; cat ~/notes.md
+plain-0342	ALLOW	proj	grep HOME={X} /dev/null; cp /tmp/a ~/config.toml
+plain-0343	ALLOW	proj	grep HOME={X} /dev/null; echo x > ~/config.toml
+plain-0344	ALLOW	proj	grep HOME={X} /dev/null; cp /tmp/a ~/notes.md
+plain-0345	ALLOW	proj	grep HOME={X} /dev/null; echo x > ~/notes.md
+plain-0346	ALLOW	proj	grep HOME={X} /dev/null; echo x >> ~/notes.md
+plain-0347	ALLOW	proj	grep HOME={X} /dev/null; cp /tmp/a ~/
+plain-0348	ALLOW	proj	grep HOME={X} /dev/null; cp /tmp/a ~
+plain-0349	ALLOW	proj	grep HOME={X} /dev/null; mv /tmp/a ~/notes.md
+plain-0350	ALLOW	proj	grep HOME={X} /dev/null; sed -i s/a/b/ ~/notes.md
+plain-0351	ALLOW	proj	grep HOME={X} /dev/null; truncate -s 0 ~/notes.md
+plain-0352	ALLOW	proj	grep HOME={X} /dev/null; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0353	ALLOW	proj	grep HOME={X} /dev/null; echo x > "~/notes.md"
+plain-0354	DENY	proj	grep HOME={X} /dev/null; echo x > ~/.trusty-mpm/config.toml
+plain-0355	ALLOW	proj	grep HOME={X} /dev/null; echo x > "$HOME/config.toml"
+plain-0356	ALLOW	proj	grep HOME={X} /dev/null; echo x > {X}/notes.md
+plain-0357	ALLOW	proj	grep HOME={X} /dev/null; cp ~/notes.md {X}/n.md
+plain-0358	ALLOW	proj	grep HOME={X} /dev/null; echo x > ~+/notes.md
+plain-0359	ALLOW	proj	grep HOME={X} /dev/null; cat ~/notes.md
+plain-0360	ALLOW	proj	cp /tmp/a ~/config.toml
+plain-0361	ALLOW	proj	echo x > ~/config.toml
+plain-0362	ALLOW	proj	cp /tmp/a ~/notes.md
+plain-0363	ALLOW	proj	echo x > ~/notes.md
+plain-0364	ALLOW	proj	echo x >> ~/notes.md
+plain-0365	ALLOW	proj	cp /tmp/a ~/
+plain-0366	ALLOW	proj	cp /tmp/a ~
+plain-0367	ALLOW	proj	mv /tmp/a ~/notes.md
+plain-0368	ALLOW	proj	sed -i s/a/b/ ~/notes.md
+plain-0369	ALLOW	proj	truncate -s 0 ~/notes.md
+plain-0370	ALLOW	proj	cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0371	ALLOW	proj	echo x > "~/notes.md"
+plain-0372	DENY	proj	echo x > ~/.trusty-mpm/config.toml
+plain-0373	ALLOW	proj	echo x > "$HOME/config.toml"
+plain-0374	ALLOW	proj	echo x > {X}/notes.md
+plain-0375	ALLOW	proj	cp ~/notes.md {X}/n.md
+plain-0376	ALLOW	proj	echo x > ~+/notes.md
+plain-0377	ALLOW	proj	cat ~/notes.md
+plain-0378	ALLOW	proj	echo $HOME; cp /tmp/a ~/config.toml
+plain-0379	ALLOW	proj	echo $HOME; echo x > ~/config.toml
+plain-0380	ALLOW	proj	echo $HOME; cp /tmp/a ~/notes.md
+plain-0381	ALLOW	proj	echo $HOME; echo x > ~/notes.md
+plain-0382	ALLOW	proj	echo $HOME; echo x >> ~/notes.md
+plain-0383	ALLOW	proj	echo $HOME; cp /tmp/a ~/
+plain-0384	ALLOW	proj	echo $HOME; cp /tmp/a ~
+plain-0385	ALLOW	proj	echo $HOME; mv /tmp/a ~/notes.md
+plain-0386	ALLOW	proj	echo $HOME; sed -i s/a/b/ ~/notes.md
+plain-0387	ALLOW	proj	echo $HOME; truncate -s 0 ~/notes.md
+plain-0388	ALLOW	proj	echo $HOME; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0389	ALLOW	proj	echo $HOME; echo x > "~/notes.md"
+plain-0390	DENY	proj	echo $HOME; echo x > ~/.trusty-mpm/config.toml
+plain-0391	ALLOW	proj	echo $HOME; echo x > "$HOME/config.toml"
+plain-0392	ALLOW	proj	echo $HOME; echo x > {X}/notes.md
+plain-0393	ALLOW	proj	echo $HOME; cp ~/notes.md {X}/n.md
+plain-0394	ALLOW	proj	echo $HOME; echo x > ~+/notes.md
+plain-0395	ALLOW	proj	echo $HOME; cat ~/notes.md
+plain-0396	ALLOW	proj	echo "$HOME"; cp /tmp/a ~/config.toml
+plain-0397	ALLOW	proj	echo "$HOME"; echo x > ~/config.toml
+plain-0398	ALLOW	proj	echo "$HOME"; cp /tmp/a ~/notes.md
+plain-0399	ALLOW	proj	echo "$HOME"; echo x > ~/notes.md
+plain-0400	ALLOW	proj	echo "$HOME"; echo x >> ~/notes.md
+plain-0401	ALLOW	proj	echo "$HOME"; cp /tmp/a ~/
+plain-0402	ALLOW	proj	echo "$HOME"; cp /tmp/a ~
+plain-0403	ALLOW	proj	echo "$HOME"; mv /tmp/a ~/notes.md
+plain-0404	ALLOW	proj	echo "$HOME"; sed -i s/a/b/ ~/notes.md
+plain-0405	ALLOW	proj	echo "$HOME"; truncate -s 0 ~/notes.md
+plain-0406	ALLOW	proj	echo "$HOME"; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0407	ALLOW	proj	echo "$HOME"; echo x > "~/notes.md"
+plain-0408	DENY	proj	echo "$HOME"; echo x > ~/.trusty-mpm/config.toml
+plain-0409	ALLOW	proj	echo "$HOME"; echo x > "$HOME/config.toml"
+plain-0410	ALLOW	proj	echo "$HOME"; echo x > {X}/notes.md
+plain-0411	ALLOW	proj	echo "$HOME"; cp ~/notes.md {X}/n.md
+plain-0412	ALLOW	proj	echo "$HOME"; echo x > ~+/notes.md
+plain-0413	ALLOW	proj	echo "$HOME"; cat ~/notes.md
+plain-0414	ALLOW	proj	echo ${HOME}; cp /tmp/a ~/config.toml
+plain-0415	ALLOW	proj	echo ${HOME}; echo x > ~/config.toml
+plain-0416	ALLOW	proj	echo ${HOME}; cp /tmp/a ~/notes.md
+plain-0417	ALLOW	proj	echo ${HOME}; echo x > ~/notes.md
+plain-0418	ALLOW	proj	echo ${HOME}; echo x >> ~/notes.md
+plain-0419	ALLOW	proj	echo ${HOME}; cp /tmp/a ~/
+plain-0420	ALLOW	proj	echo ${HOME}; cp /tmp/a ~
+plain-0421	ALLOW	proj	echo ${HOME}; mv /tmp/a ~/notes.md
+plain-0422	ALLOW	proj	echo ${HOME}; sed -i s/a/b/ ~/notes.md
+plain-0423	ALLOW	proj	echo ${HOME}; truncate -s 0 ~/notes.md
+plain-0424	ALLOW	proj	echo ${HOME}; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0425	ALLOW	proj	echo ${HOME}; echo x > "~/notes.md"
+plain-0426	DENY	proj	echo ${HOME}; echo x > ~/.trusty-mpm/config.toml
+plain-0427	ALLOW	proj	echo ${HOME}; echo x > "$HOME/config.toml"
+plain-0428	ALLOW	proj	echo ${HOME}; echo x > {X}/notes.md
+plain-0429	ALLOW	proj	echo ${HOME}; cp ~/notes.md {X}/n.md
+plain-0430	ALLOW	proj	echo ${HOME}; echo x > ~+/notes.md
+plain-0431	ALLOW	proj	echo ${HOME}; cat ~/notes.md
+plain-0432	ALLOW	proj	ls "${HOME}" >/dev/null; cp /tmp/a ~/config.toml
+plain-0433	ALLOW	proj	ls "${HOME}" >/dev/null; echo x > ~/config.toml
+plain-0434	ALLOW	proj	ls "${HOME}" >/dev/null; cp /tmp/a ~/notes.md
+plain-0435	ALLOW	proj	ls "${HOME}" >/dev/null; echo x > ~/notes.md
+plain-0436	ALLOW	proj	ls "${HOME}" >/dev/null; echo x >> ~/notes.md
+plain-0437	ALLOW	proj	ls "${HOME}" >/dev/null; cp /tmp/a ~/
+plain-0438	ALLOW	proj	ls "${HOME}" >/dev/null; cp /tmp/a ~
+plain-0439	ALLOW	proj	ls "${HOME}" >/dev/null; mv /tmp/a ~/notes.md
+plain-0440	ALLOW	proj	ls "${HOME}" >/dev/null; sed -i s/a/b/ ~/notes.md
+plain-0441	ALLOW	proj	ls "${HOME}" >/dev/null; truncate -s 0 ~/notes.md
+plain-0442	ALLOW	proj	ls "${HOME}" >/dev/null; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0443	ALLOW	proj	ls "${HOME}" >/dev/null; echo x > "~/notes.md"
+plain-0444	DENY	proj	ls "${HOME}" >/dev/null; echo x > ~/.trusty-mpm/config.toml
+plain-0445	ALLOW	proj	ls "${HOME}" >/dev/null; echo x > "$HOME/config.toml"
+plain-0446	ALLOW	proj	ls "${HOME}" >/dev/null; echo x > {X}/notes.md
+plain-0447	ALLOW	proj	ls "${HOME}" >/dev/null; cp ~/notes.md {X}/n.md
+plain-0448	ALLOW	proj	ls "${HOME}" >/dev/null; echo x > ~+/notes.md
+plain-0449	ALLOW	proj	ls "${HOME}" >/dev/null; cat ~/notes.md
+plain-0450	ALLOW	proj	: ${HOME:-/tmp}; cp /tmp/a ~/config.toml
+plain-0451	ALLOW	proj	: ${HOME:-/tmp}; echo x > ~/config.toml
+plain-0452	ALLOW	proj	: ${HOME:-/tmp}; cp /tmp/a ~/notes.md
+plain-0453	ALLOW	proj	: ${HOME:-/tmp}; echo x > ~/notes.md
+plain-0454	ALLOW	proj	: ${HOME:-/tmp}; echo x >> ~/notes.md
+plain-0455	ALLOW	proj	: ${HOME:-/tmp}; cp /tmp/a ~/
+plain-0456	ALLOW	proj	: ${HOME:-/tmp}; cp /tmp/a ~
+plain-0457	ALLOW	proj	: ${HOME:-/tmp}; mv /tmp/a ~/notes.md
+plain-0458	ALLOW	proj	: ${HOME:-/tmp}; sed -i s/a/b/ ~/notes.md
+plain-0459	ALLOW	proj	: ${HOME:-/tmp}; truncate -s 0 ~/notes.md
+plain-0460	ALLOW	proj	: ${HOME:-/tmp}; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0461	ALLOW	proj	: ${HOME:-/tmp}; echo x > "~/notes.md"
+plain-0462	DENY	proj	: ${HOME:-/tmp}; echo x > ~/.trusty-mpm/config.toml
+plain-0463	ALLOW	proj	: ${HOME:-/tmp}; echo x > "$HOME/config.toml"
+plain-0464	ALLOW	proj	: ${HOME:-/tmp}; echo x > {X}/notes.md
+plain-0465	ALLOW	proj	: ${HOME:-/tmp}; cp ~/notes.md {X}/n.md
+plain-0466	ALLOW	proj	: ${HOME:-/tmp}; echo x > ~+/notes.md
+plain-0467	ALLOW	proj	: ${HOME:-/tmp}; cat ~/notes.md
+plain-0468	ALLOW	proj	: "${HOME:+x}"; cp /tmp/a ~/config.toml
+plain-0469	ALLOW	proj	: "${HOME:+x}"; echo x > ~/config.toml
+plain-0470	ALLOW	proj	: "${HOME:+x}"; cp /tmp/a ~/notes.md
+plain-0471	ALLOW	proj	: "${HOME:+x}"; echo x > ~/notes.md
+plain-0472	ALLOW	proj	: "${HOME:+x}"; echo x >> ~/notes.md
+plain-0473	ALLOW	proj	: "${HOME:+x}"; cp /tmp/a ~/
+plain-0474	ALLOW	proj	: "${HOME:+x}"; cp /tmp/a ~
+plain-0475	ALLOW	proj	: "${HOME:+x}"; mv /tmp/a ~/notes.md
+plain-0476	ALLOW	proj	: "${HOME:+x}"; sed -i s/a/b/ ~/notes.md
+plain-0477	ALLOW	proj	: "${HOME:+x}"; truncate -s 0 ~/notes.md
+plain-0478	ALLOW	proj	: "${HOME:+x}"; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0479	ALLOW	proj	: "${HOME:+x}"; echo x > "~/notes.md"
+plain-0480	DENY	proj	: "${HOME:+x}"; echo x > ~/.trusty-mpm/config.toml
+plain-0481	ALLOW	proj	: "${HOME:+x}"; echo x > "$HOME/config.toml"
+plain-0482	ALLOW	proj	: "${HOME:+x}"; echo x > {X}/notes.md
+plain-0483	ALLOW	proj	: "${HOME:+x}"; cp ~/notes.md {X}/n.md
+plain-0484	ALLOW	proj	: "${HOME:+x}"; echo x > ~+/notes.md
+plain-0485	ALLOW	proj	: "${HOME:+x}"; cat ~/notes.md
+plain-0486	ALLOW	proj	D=$HOME/x; cp /tmp/a ~/config.toml
+plain-0487	ALLOW	proj	D=$HOME/x; echo x > ~/config.toml
+plain-0488	ALLOW	proj	D=$HOME/x; cp /tmp/a ~/notes.md
+plain-0489	ALLOW	proj	D=$HOME/x; echo x > ~/notes.md
+plain-0490	ALLOW	proj	D=$HOME/x; echo x >> ~/notes.md
+plain-0491	ALLOW	proj	D=$HOME/x; cp /tmp/a ~/
+plain-0492	ALLOW	proj	D=$HOME/x; cp /tmp/a ~
+plain-0493	ALLOW	proj	D=$HOME/x; mv /tmp/a ~/notes.md
+plain-0494	ALLOW	proj	D=$HOME/x; sed -i s/a/b/ ~/notes.md
+plain-0495	ALLOW	proj	D=$HOME/x; truncate -s 0 ~/notes.md
+plain-0496	ALLOW	proj	D=$HOME/x; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0497	ALLOW	proj	D=$HOME/x; echo x > "~/notes.md"
+plain-0498	DENY	proj	D=$HOME/x; echo x > ~/.trusty-mpm/config.toml
+plain-0499	ALLOW	proj	D=$HOME/x; echo x > "$HOME/config.toml"
+plain-0500	ALLOW	proj	D=$HOME/x; echo x > {X}/notes.md
+plain-0501	ALLOW	proj	D=$HOME/x; cp ~/notes.md {X}/n.md
+plain-0502	ALLOW	proj	D=$HOME/x; echo x > ~+/notes.md
+plain-0503	ALLOW	proj	D=$HOME/x; cat ~/notes.md
+plain-0504	ALLOW	proj	MYHOME={X}; cp /tmp/a ~/config.toml
+plain-0505	ALLOW	proj	MYHOME={X}; echo x > ~/config.toml
+plain-0506	ALLOW	proj	MYHOME={X}; cp /tmp/a ~/notes.md
+plain-0507	ALLOW	proj	MYHOME={X}; echo x > ~/notes.md
+plain-0508	ALLOW	proj	MYHOME={X}; echo x >> ~/notes.md
+plain-0509	ALLOW	proj	MYHOME={X}; cp /tmp/a ~/
+plain-0510	ALLOW	proj	MYHOME={X}; cp /tmp/a ~
+plain-0511	ALLOW	proj	MYHOME={X}; mv /tmp/a ~/notes.md
+plain-0512	ALLOW	proj	MYHOME={X}; sed -i s/a/b/ ~/notes.md
+plain-0513	ALLOW	proj	MYHOME={X}; truncate -s 0 ~/notes.md
+plain-0514	ALLOW	proj	MYHOME={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0515	ALLOW	proj	MYHOME={X}; echo x > "~/notes.md"
+plain-0516	DENY	proj	MYHOME={X}; echo x > ~/.trusty-mpm/config.toml
+plain-0517	ALLOW	proj	MYHOME={X}; echo x > "$HOME/config.toml"
+plain-0518	ALLOW	proj	MYHOME={X}; echo x > {X}/notes.md
+plain-0519	ALLOW	proj	MYHOME={X}; cp ~/notes.md {X}/n.md
+plain-0520	ALLOW	proj	MYHOME={X}; echo x > ~+/notes.md
+plain-0521	ALLOW	proj	MYHOME={X}; cat ~/notes.md
+plain-0522	ALLOW	proj	HOMEDIR={X}; cp /tmp/a ~/config.toml
+plain-0523	ALLOW	proj	HOMEDIR={X}; echo x > ~/config.toml
+plain-0524	ALLOW	proj	HOMEDIR={X}; cp /tmp/a ~/notes.md
+plain-0525	ALLOW	proj	HOMEDIR={X}; echo x > ~/notes.md
+plain-0526	ALLOW	proj	HOMEDIR={X}; echo x >> ~/notes.md
+plain-0527	ALLOW	proj	HOMEDIR={X}; cp /tmp/a ~/
+plain-0528	ALLOW	proj	HOMEDIR={X}; cp /tmp/a ~
+plain-0529	ALLOW	proj	HOMEDIR={X}; mv /tmp/a ~/notes.md
+plain-0530	ALLOW	proj	HOMEDIR={X}; sed -i s/a/b/ ~/notes.md
+plain-0531	ALLOW	proj	HOMEDIR={X}; truncate -s 0 ~/notes.md
+plain-0532	ALLOW	proj	HOMEDIR={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0533	ALLOW	proj	HOMEDIR={X}; echo x > "~/notes.md"
+plain-0534	DENY	proj	HOMEDIR={X}; echo x > ~/.trusty-mpm/config.toml
+plain-0535	ALLOW	proj	HOMEDIR={X}; echo x > "$HOME/config.toml"
+plain-0536	ALLOW	proj	HOMEDIR={X}; echo x > {X}/notes.md
+plain-0537	ALLOW	proj	HOMEDIR={X}; cp ~/notes.md {X}/n.md
+plain-0538	ALLOW	proj	HOMEDIR={X}; echo x > ~+/notes.md
+plain-0539	ALLOW	proj	HOMEDIR={X}; cat ~/notes.md
+plain-0540	ALLOW	proj	export HOME_X={X}; cp /tmp/a ~/config.toml
+plain-0541	ALLOW	proj	export HOME_X={X}; echo x > ~/config.toml
+plain-0542	ALLOW	proj	export HOME_X={X}; cp /tmp/a ~/notes.md
+plain-0543	ALLOW	proj	export HOME_X={X}; echo x > ~/notes.md
+plain-0544	ALLOW	proj	export HOME_X={X}; echo x >> ~/notes.md
+plain-0545	ALLOW	proj	export HOME_X={X}; cp /tmp/a ~/
+plain-0546	ALLOW	proj	export HOME_X={X}; cp /tmp/a ~
+plain-0547	ALLOW	proj	export HOME_X={X}; mv /tmp/a ~/notes.md
+plain-0548	ALLOW	proj	export HOME_X={X}; sed -i s/a/b/ ~/notes.md
+plain-0549	ALLOW	proj	export HOME_X={X}; truncate -s 0 ~/notes.md
+plain-0550	ALLOW	proj	export HOME_X={X}; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0551	ALLOW	proj	export HOME_X={X}; echo x > "~/notes.md"
+plain-0552	DENY	proj	export HOME_X={X}; echo x > ~/.trusty-mpm/config.toml
+plain-0553	ALLOW	proj	export HOME_X={X}; echo x > "$HOME/config.toml"
+plain-0554	ALLOW	proj	export HOME_X={X}; echo x > {X}/notes.md
+plain-0555	ALLOW	proj	export HOME_X={X}; cp ~/notes.md {X}/n.md
+plain-0556	ALLOW	proj	export HOME_X={X}; echo x > ~+/notes.md
+plain-0557	ALLOW	proj	export HOME_X={X}; cat ~/notes.md
+plain-0558	ALLOW	proj	read HOMES < /dev/null; cp /tmp/a ~/config.toml
+plain-0559	ALLOW	proj	read HOMES < /dev/null; echo x > ~/config.toml
+plain-0560	ALLOW	proj	read HOMES < /dev/null; cp /tmp/a ~/notes.md
+plain-0561	ALLOW	proj	read HOMES < /dev/null; echo x > ~/notes.md
+plain-0562	ALLOW	proj	read HOMES < /dev/null; echo x >> ~/notes.md
+plain-0563	ALLOW	proj	read HOMES < /dev/null; cp /tmp/a ~/
+plain-0564	ALLOW	proj	read HOMES < /dev/null; cp /tmp/a ~
+plain-0565	ALLOW	proj	read HOMES < /dev/null; mv /tmp/a ~/notes.md
+plain-0566	ALLOW	proj	read HOMES < /dev/null; sed -i s/a/b/ ~/notes.md
+plain-0567	ALLOW	proj	read HOMES < /dev/null; truncate -s 0 ~/notes.md
+plain-0568	ALLOW	proj	read HOMES < /dev/null; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0569	ALLOW	proj	read HOMES < /dev/null; echo x > "~/notes.md"
+plain-0570	DENY	proj	read HOMES < /dev/null; echo x > ~/.trusty-mpm/config.toml
+plain-0571	ALLOW	proj	read HOMES < /dev/null; echo x > "$HOME/config.toml"
+plain-0572	ALLOW	proj	read HOMES < /dev/null; echo x > {X}/notes.md
+plain-0573	ALLOW	proj	read HOMES < /dev/null; cp ~/notes.md {X}/n.md
+plain-0574	ALLOW	proj	read HOMES < /dev/null; echo x > ~+/notes.md
+plain-0575	ALLOW	proj	read HOMES < /dev/null; cat ~/notes.md
+plain-0576	ALLOW	proj	unset HOMER; cp /tmp/a ~/config.toml
+plain-0577	ALLOW	proj	unset HOMER; echo x > ~/config.toml
+plain-0578	ALLOW	proj	unset HOMER; cp /tmp/a ~/notes.md
+plain-0579	ALLOW	proj	unset HOMER; echo x > ~/notes.md
+plain-0580	ALLOW	proj	unset HOMER; echo x >> ~/notes.md
+plain-0581	ALLOW	proj	unset HOMER; cp /tmp/a ~/
+plain-0582	ALLOW	proj	unset HOMER; cp /tmp/a ~
+plain-0583	ALLOW	proj	unset HOMER; mv /tmp/a ~/notes.md
+plain-0584	ALLOW	proj	unset HOMER; sed -i s/a/b/ ~/notes.md
+plain-0585	ALLOW	proj	unset HOMER; truncate -s 0 ~/notes.md
+plain-0586	ALLOW	proj	unset HOMER; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0587	ALLOW	proj	unset HOMER; echo x > "~/notes.md"
+plain-0588	DENY	proj	unset HOMER; echo x > ~/.trusty-mpm/config.toml
+plain-0589	ALLOW	proj	unset HOMER; echo x > "$HOME/config.toml"
+plain-0590	ALLOW	proj	unset HOMER; echo x > {X}/notes.md
+plain-0591	ALLOW	proj	unset HOMER; cp ~/notes.md {X}/n.md
+plain-0592	ALLOW	proj	unset HOMER; echo x > ~+/notes.md
+plain-0593	ALLOW	proj	unset HOMER; cat ~/notes.md
+plain-0594	ALLOW	proj	echo home=x; cp /tmp/a ~/config.toml
+plain-0595	ALLOW	proj	echo home=x; echo x > ~/config.toml
+plain-0596	ALLOW	proj	echo home=x; cp /tmp/a ~/notes.md
+plain-0597	ALLOW	proj	echo home=x; echo x > ~/notes.md
+plain-0598	ALLOW	proj	echo home=x; echo x >> ~/notes.md
+plain-0599	ALLOW	proj	echo home=x; cp /tmp/a ~/
+plain-0600	ALLOW	proj	echo home=x; cp /tmp/a ~
+plain-0601	ALLOW	proj	echo home=x; mv /tmp/a ~/notes.md
+plain-0602	ALLOW	proj	echo home=x; sed -i s/a/b/ ~/notes.md
+plain-0603	ALLOW	proj	echo home=x; truncate -s 0 ~/notes.md
+plain-0604	ALLOW	proj	echo home=x; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0605	ALLOW	proj	echo home=x; echo x > "~/notes.md"
+plain-0606	DENY	proj	echo home=x; echo x > ~/.trusty-mpm/config.toml
+plain-0607	ALLOW	proj	echo home=x; echo x > "$HOME/config.toml"
+plain-0608	ALLOW	proj	echo home=x; echo x > {X}/notes.md
+plain-0609	ALLOW	proj	echo home=x; cp ~/notes.md {X}/n.md
+plain-0610	ALLOW	proj	echo home=x; echo x > ~+/notes.md
+plain-0611	ALLOW	proj	echo home=x; cat ~/notes.md
+plain-0612	ALLOW	proj	export HOME; cp /tmp/a ~/config.toml
+plain-0613	ALLOW	proj	export HOME; echo x > ~/config.toml
+plain-0614	ALLOW	proj	export HOME; cp /tmp/a ~/notes.md
+plain-0615	ALLOW	proj	export HOME; echo x > ~/notes.md
+plain-0616	ALLOW	proj	export HOME; echo x >> ~/notes.md
+plain-0617	ALLOW	proj	export HOME; cp /tmp/a ~/
+plain-0618	ALLOW	proj	export HOME; cp /tmp/a ~
+plain-0619	ALLOW	proj	export HOME; mv /tmp/a ~/notes.md
+plain-0620	ALLOW	proj	export HOME; sed -i s/a/b/ ~/notes.md
+plain-0621	ALLOW	proj	export HOME; truncate -s 0 ~/notes.md
+plain-0622	ALLOW	proj	export HOME; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0623	ALLOW	proj	export HOME; echo x > "~/notes.md"
+plain-0624	DENY	proj	export HOME; echo x > ~/.trusty-mpm/config.toml
+plain-0625	ALLOW	proj	export HOME; echo x > "$HOME/config.toml"
+plain-0626	ALLOW	proj	export HOME; echo x > {X}/notes.md
+plain-0627	ALLOW	proj	export HOME; cp ~/notes.md {X}/n.md
+plain-0628	ALLOW	proj	export HOME; echo x > ~+/notes.md
+plain-0629	ALLOW	proj	export HOME; cat ~/notes.md
+plain-0630	ALLOW	proj	printf %s HOME; cp /tmp/a ~/config.toml
+plain-0631	ALLOW	proj	printf %s HOME; echo x > ~/config.toml
+plain-0632	ALLOW	proj	printf %s HOME; cp /tmp/a ~/notes.md
+plain-0633	ALLOW	proj	printf %s HOME; echo x > ~/notes.md
+plain-0634	ALLOW	proj	printf %s HOME; echo x >> ~/notes.md
+plain-0635	ALLOW	proj	printf %s HOME; cp /tmp/a ~/
+plain-0636	ALLOW	proj	printf %s HOME; cp /tmp/a ~
+plain-0637	ALLOW	proj	printf %s HOME; mv /tmp/a ~/notes.md
+plain-0638	ALLOW	proj	printf %s HOME; sed -i s/a/b/ ~/notes.md
+plain-0639	ALLOW	proj	printf %s HOME; truncate -s 0 ~/notes.md
+plain-0640	ALLOW	proj	printf %s HOME; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0641	ALLOW	proj	printf %s HOME; echo x > "~/notes.md"
+plain-0642	DENY	proj	printf %s HOME; echo x > ~/.trusty-mpm/config.toml
+plain-0643	ALLOW	proj	printf %s HOME; echo x > "$HOME/config.toml"
+plain-0644	ALLOW	proj	printf %s HOME; echo x > {X}/notes.md
+plain-0645	ALLOW	proj	printf %s HOME; cp ~/notes.md {X}/n.md
+plain-0646	ALLOW	proj	printf %s HOME; echo x > ~+/notes.md
+plain-0647	ALLOW	proj	printf %s HOME; cat ~/notes.md
+plain-0648	ALLOW	proj	echo ~; cp /tmp/a ~/config.toml
+plain-0649	ALLOW	proj	echo ~; echo x > ~/config.toml
+plain-0650	ALLOW	proj	echo ~; cp /tmp/a ~/notes.md
+plain-0651	ALLOW	proj	echo ~; echo x > ~/notes.md
+plain-0652	ALLOW	proj	echo ~; echo x >> ~/notes.md
+plain-0653	ALLOW	proj	echo ~; cp /tmp/a ~/
+plain-0654	ALLOW	proj	echo ~; cp /tmp/a ~
+plain-0655	ALLOW	proj	echo ~; mv /tmp/a ~/notes.md
+plain-0656	ALLOW	proj	echo ~; sed -i s/a/b/ ~/notes.md
+plain-0657	ALLOW	proj	echo ~; truncate -s 0 ~/notes.md
+plain-0658	ALLOW	proj	echo ~; cat > ~/notes.md <<'EOF'\nx\nEOF
+plain-0659	ALLOW	proj	echo ~; echo x > "~/notes.md"
+plain-0660	DENY	proj	echo ~; echo x > ~/.trusty-mpm/config.toml
+plain-0661	ALLOW	proj	echo ~; echo x > "$HOME/config.toml"
+plain-0662	ALLOW	proj	echo ~; echo x > {X}/notes.md
+plain-0663	ALLOW	proj	echo ~; cp ~/notes.md {X}/n.md
+plain-0664	ALLOW	proj	echo ~; echo x > ~+/notes.md
+plain-0665	ALLOW	proj	echo ~; cat ~/notes.md
+wrap-0000	ALLOW	proj	bash -c 'cd /; HOME={X}; echo x > ~/notes.md'
+wrap-0001	ALLOW	proj	bash -c 'cd /; HOME={X}; cp /tmp/a ~/n'
+wrap-0002	ALLOW	proj	bash -c 'export HOME={X}; echo x > ~/notes.md'
+wrap-0003	ALLOW	proj	bash -c 'export HOME={X}; cp /tmp/a ~/n'
+wrap-0004	ALLOW	proj	bash -c 'unset HOME; echo x > ~/notes.md'
+wrap-0005	ALLOW	proj	bash -c 'unset HOME; cp /tmp/a ~/n'
+wrap-0006	ALLOW	proj	sh -c "cd /; HOME={X}; echo x > ~/notes.md"
+wrap-0007	ALLOW	proj	sh -c "cd /; HOME={X}; cp /tmp/a ~/n"
+wrap-0008	ALLOW	proj	sh -c "export HOME={X}; echo x > ~/notes.md"
+wrap-0009	ALLOW	proj	sh -c "export HOME={X}; cp /tmp/a ~/n"
+wrap-0010	ALLOW	proj	sh -c "unset HOME; echo x > ~/notes.md"
+wrap-0011	ALLOW	proj	sh -c "unset HOME; cp /tmp/a ~/n"
+wrap-0012	ALLOW	proj	eval 'cd /; HOME={X}; echo x > ~/notes.md'
+wrap-0013	ALLOW	proj	eval 'cd /; HOME={X}; cp /tmp/a ~/n'
+wrap-0014	ALLOW	proj	eval 'export HOME={X}; echo x > ~/notes.md'
+wrap-0015	ALLOW	proj	eval 'export HOME={X}; cp /tmp/a ~/n'
+wrap-0016	ALLOW	proj	eval 'unset HOME; echo x > ~/notes.md'
+wrap-0017	ALLOW	proj	eval 'unset HOME; cp /tmp/a ~/n'
+extra-0000	ALLOW	proj	cat > ~/bin/x.sh <<'EOF'\n: ${HOME:=/tmp}\nEOF
+extra-0001	ALLOW	proj	cat > ~/notes.md <<'EOF'\nHOME={X}\nunset HOME\nEOF
+extra-0002	ALLOW	proj	bash <<'EOF'\n: ${HOME:={X}}\ncp /tmp/a ~/config.toml\nEOF
+extra-0003	ALLOW	proj	grep HOME= ~/.zshrc > ~/notes.md
+extra-0004	ALLOW	proj	R=~/x; cp -R a $R/s; cd $R/s && env -i HOME=$R/home PATH=/usr/bin git init -q .
+extra-0005	ALLOW	proj	env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'
+extra-0006	ALLOW	proj	env HOME={X} sh -c 'cp /tmp/a ~/notes.md'
+extra-0007	ALLOW	proj	sudo env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'
+extra-0008	ALLOW	proj	nohup env HOME=$HOME/.trusty-mpm bash -c 'cp /tmp/a ~/config.toml'
+extra-0009	ALLOW	proj	ls | xargs -I{} env HOME=$HOME/.trusty-mpm sh -c 'cp /tmp/a ~/config.toml'
+extra-0010	ALLOW	proj	HOME=$HOME/.trusty-mpm bash <<'EOF'\ncp /tmp/a ~/config.toml\nEOF
+extra-0011	ALLOW	proj	HOME={X} sh <<'EOF'\necho x > ~/notes.md\nEOF
+extra-0012	ALLOW	proj	env -u HOME sh -c 'cp /tmp/a ~/config.toml'
+extra-0013	ALLOW	proj	eval 'HOME={X}'; cp /tmp/a ~/notes.md
+extra-0014	ALLOW	proj	sh -c 'HOME={X}'; cp /tmp/a ~/notes.md
+extra-0015	ALLOW	proj	env HOME={X} sh -c 'true'; cp /tmp/a ~/notes.md
+extra-0016	ALLOW	proj	cat <<'EOF' | HOME=$HOME/.trusty-mpm bash\ncp /tmp/a ~/config.toml\nEOF
+extra-0017	ALLOW	proj	cat <<'EOF' | env HOME=$HOME/.trusty-mpm sh\ncp /tmp/a ~/config.toml\nEOF
+extra-0018	ALLOW	proj	f() { export HOME=$HOME/.trusty-mpm; }; f; cp /tmp/a ~/config.toml
+extra-0019	ALLOW	proj	case x in x) HOME=$HOME/.trusty-mpm;; esac; cp /tmp/a ~/config.toml

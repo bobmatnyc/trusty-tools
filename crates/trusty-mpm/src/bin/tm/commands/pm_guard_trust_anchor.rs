@@ -778,3 +778,13 @@ mod assigned_dest_tests;
 #[cfg(test)]
 #[path = "pm_guard_differential_13020_tests.rs"]
 mod differential_13020_tests;
+
+// #13068: a `~` destination after a `HOME` binding is refused.
+#[cfg(test)]
+#[path = "pm_guard_home_rebind_13068_tests.rs"]
+mod home_rebind_13068_tests;
+
+// #13068: the differential gate; a `HOME` binding only tightens `~` writes.
+#[cfg(test)]
+#[path = "pm_guard_differential_13068_tests.rs"]
+mod differential_13068_tests;

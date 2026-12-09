@@ -21,6 +21,42 @@ The running copy is not this directory. The owner's LaunchAgent runs it from
 also holds `enrollment.json` and `origin.txt`. Both are host data and never
 belong in this repo.
 
+## Owner token (#13070)
+
+The gateway adds `X-TA-Owner-Token` to every request it forwards to the chat
+server. The value comes from `owner-token` in the state directory
+(`~/Library/Application Support/Trusty Mobile Gateway/owner-token`, or
+`<--state-dir>/owner-token`), read on each request. The file must be a
+regular file with no group or other permission bit (`0600`) and hold 32 to
+4096 visible ASCII characters; otherwise no header is sent. A header the
+phone sends is never forwarded. The value is never logged.
+
+ta-chat sends an ask that carries the valid token to the console's tailnet
+listener (`<tailnet ip>:7788`), which treats it as the owner's ask only when
+the token also matches the console's `assistants.owner_token_file`. Every
+other request stays on the loopback console.
+
+Setup, once, as the user that runs the gateway, ta-chat and the console:
+
+```bash
+F="$HOME/Library/Application Support/Trusty Mobile Gateway/owner-token"
+(umask 077 && openssl rand -hex 32 > "$F")
+chmod 600 "$F"
+```
+
+Then name the same file and the owner login in
+`~/.trusty-tools/trusty-console/config.yaml`:
+
+```yaml
+assistants:
+  owner_login: <owner-login>
+  owner_token_file: "~/Library/Application Support/Trusty Mobile Gateway/owner-token"
+```
+
+ta-chat reads the same default path (`--owner-token-file`, or
+`TA_OWNER_TOKEN_FILE`). Rotate by writing a new value to the file; nothing
+needs a restart.
+
 ## Access log
 
 One JSON line per request, written after the response, to
@@ -61,7 +97,7 @@ python3 -I mobile_gateway.py log --since 24h
 ## Tests
 
 ```
-python3 -m unittest -v test_access_log
+python3 -m unittest -v test_access_log test_owner_token
 ```
 
 The tests run the gateway on an ephemeral loopback port against a fake chat

@@ -56,6 +56,26 @@ pub(super) async fn blocking<T: Send + 'static>(
     }
 }
 
+/// The `409` for an instance stopped with `ta stop`, or `None` when it runs.
+///
+/// Why: #12453 — the console refuses a stopped instance before it dials.
+/// What: reads the marker on the blocking pool; a failed read counts as stopped.
+/// Test: `ask_to_a_stopped_instance_is_409_and_never_dials` (`tests/assistants_ask.rs`).
+pub(super) async fn stopped_refusal(home: PathBuf, id: &InstanceId) -> Option<Response> {
+    let reason = blocking(move || Ok::<_, Response>(super::stopped_reason(&home)))
+        .await
+        .unwrap_or(Some(
+            "the assistant's stop marker cannot be checked, so it counts as stopped",
+        ))?;
+    let body = json!({
+        "error": "assistant stopped",
+        "kind": "stopped",
+        "instance": id,
+        "reason": reason,
+    });
+    Some((StatusCode::CONFLICT, Json(body)).into_response())
+}
+
 /// The listed instances under `root`, or a `500` naming the read failure.
 pub(super) fn instances_or_500(root: &std::path::Path) -> Result<Vec<InstanceId>, Response> {
     list_instances(root).map_err(|e| {

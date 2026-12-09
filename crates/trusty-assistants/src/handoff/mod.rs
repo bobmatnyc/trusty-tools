@@ -35,6 +35,8 @@ pub mod approvals;
 pub mod architect;
 pub mod clients;
 pub mod ledger;
+// #12453: `ta handoff <instance> --resolve <key>`.
+pub mod resolve;
 // #13006: the nonces `ta handoff verify` has accepted.
 pub mod nonce_store;
 // #13004: the sealed approval proof, platform-neutral.
@@ -43,7 +45,7 @@ pub mod proof;
 pub mod verify_cmd;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::path::PathBuf;
 
@@ -53,7 +55,11 @@ use thiserror::Error;
 pub use approvals::{report_json, shown_result};
 pub use architect::{ArchitectClient, StdioArchitect};
 pub use clients::{CallError, StdioTm, TcClient, TmClient, TmSessionState, UdsTc};
-pub use ledger::{LEDGER_FILE, Ledger, LedgerEntry, LedgerRecord, Outcome, TmSessionUse};
+pub use ledger::{
+    DelegationStatus, LEDGER_FILE, Ledger, LedgerEntry, LedgerRecord, LedgerSnapshot,
+    OpenDelegation, Outcome, TmSessionUse,
+};
+pub use resolve::{ResolveReport, resolve};
 
 use crate::assistants::AssistantHome;
 use crate::assistants::project::read_home_config;
@@ -186,8 +192,17 @@ pub struct HandoffReport {
 #[derive(Debug, Error)]
 pub enum HandoffError {
     /// The command line had no instance.
-    #[error("usage: ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>")]
+    #[error(
+        "usage: ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>\n   \
+         or: ta handoff <instance> --resolve <key> [--note <text>]"
+    )]
     Usage,
+    /// #12453: the instance is stopped; nothing was read, written or sent.
+    #[error("{0}")]
+    Stopped(String),
+    /// #12453: `--resolve` named a key the ledger has never seen.
+    #[error("no handoff with key `{key}` is in the ledger")]
+    UnknownKey { key: String },
     /// `--to` was not given. There is no default target.
     #[error("ta handoff needs `--to tm` or `--to tc`; there is no default target")]
     NoTarget,
@@ -272,7 +287,8 @@ pub struct Clients<'a> {
 
 /// Run one handoff for the instance at `home`.
 ///
-/// What, in order, under the ledger lock: refuse an empty task or bad key;
+/// What, in order: refuse a stopped instance (#12453) before touching the
+/// ledger; then, under the ledger lock: refuse an empty task or bad key;
 /// if the key is known, refuse a different target or task, return a
 /// dispatched key's handle without dispatching (`replayed`), refuse an open
 /// or unknown key as [`HandoffError::OutcomeUnknown`], and retry a failed
@@ -291,7 +307,8 @@ pub async fn handoff(
 /// [`handoff`], with the sealed approval proof `ta approve` hands the
 /// Architect (#13006).
 ///
-/// What: as [`handoff`]; an Architect dispatch passes `proof` (compact JSON)
+/// What: as [`handoff`], including the stopped-instance refusal (#12453);
+/// an Architect dispatch passes `proof` (compact JSON)
 /// to [`ArchitectClient::send`] as its own argument. `proof` is never part of
 /// `args.task`, so the ledger's key-conflict check compares the text alone
 /// and a retry with a fresh proof is no conflict. tm and tc take no proof.
@@ -302,6 +319,10 @@ pub async fn handoff_with_proof(
     proof: Option<&str>,
     clients: Clients<'_>,
 ) -> Result<HandoffReport, HandoffError> {
+    // #12453: a stopped instance hands nothing off, before any ledger access.
+    if let Some(reason) = crate::lifecycle::refusal(home) {
+        return Err(HandoffError::Stopped(reason));
+    }
     if args.task.trim().is_empty() {
         return Err(HandoffError::EmptyTask);
     }
