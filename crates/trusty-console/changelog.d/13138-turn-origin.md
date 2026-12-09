@@ -1,7 +1,8 @@
-Added
+Fixed
 
-- The assistant turn history route serves each turn's `origin` (`cli`, `mcp`,
-  `plan`, `event` or `unknown`) when `ta` recorded one
+- The assistant turn history route keeps `ask-turns.jsonl` lines that carry
+  the new `origin` field `ta` records
   ([#13138](https://github.com/bobmatnyc/trusty-tools/issues/13138)). Without
-  this, the console would skip every new `ask-turns.jsonl` line as having an
-  unknown field; older lines are served unchanged, without `origin`.
+  this, the console would skip every new line as having an unknown field. The
+  route does not serve that value: a log turn still has no `origin`, which
+  stays `"scheduled"` for a finished scheduled run only (#13112).

@@ -228,6 +228,18 @@ describe('day separators', () => {
     expect(second.getAttribute('title')).toBe(old.at);
   });
 
+  // #13112 slice 2: a finished scheduled run is labelled in text; an ordinary turn is not.
+  test('a scheduled turn shows "Sent by scheduled task"; an ordinary turn does not', async () => {
+    const scheduled = { at: '2026-11-20T10:00:00Z', question: 'daily brief', answer: 'done', origin: 'scheduled' };
+    const ordinary = { at: '2026-11-20T10:05:00Z', question: 'q', answer: 'a' };
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [scheduled, ordinary] })] });
+    const rows = all('turn');
+    expect(rows).toHaveLength(2);
+    const label = rows[0].querySelector('[data-testid="turn-origin"]');
+    expect(label?.textContent.trim()).toBe('Sent by scheduled task');
+    expect(rows[1].querySelector('[data-testid="turn-origin"]')).toBeNull();
+  });
+
   test('an answered ask joins today\'s group without a second separator', async () => {
     await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [{ at: new Date().toISOString(), question: 'q', answer: 'a' }] })] });
     type('later');

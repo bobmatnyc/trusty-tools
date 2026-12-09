@@ -646,6 +646,16 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
         return Ok(());
     }
 
+    // #13110: advisory banner for issue text read through Bash. No early
+    // return, unlike PreToolUse: the observer and POST below still run, and
+    // none of them writes stdout (`tests/tm_hook_issue_scan.rs`).
+    if event == "PostToolUse"
+        && let Some(response) =
+            super::hook_issue_scan::post_tool_use_response(stdin_payload.as_ref(), &session_id)
+    {
+        println!("{response}");
+    }
+
     // #10973: measure every tool result and subagent result for compression
     // opportunity. Bounded and fail-open; prints nothing to stdout.
     if event == "PostToolUse" || event == SUBAGENT_STOP_EVENT {

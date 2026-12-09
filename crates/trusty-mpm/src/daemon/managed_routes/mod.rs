@@ -857,6 +857,8 @@ pub(crate) fn dirt_policy(force: bool) -> ProvisioningDirt {
 #[cfg(test)]
 mod answer_route_tests;
 #[cfg(test)]
+mod harness_root_memo_tests;
+#[cfg(test)]
 mod reconcile_server_tests;
 #[cfg(test)]
 mod send_route_tests;

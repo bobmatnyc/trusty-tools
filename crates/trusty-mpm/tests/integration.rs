@@ -110,6 +110,8 @@ mod tm_hook_egress_pm_dm_11194;
 // #9923: the egress guard taints a hook-less id under a live mark.
 mod tm_hook_egress_lazy_taint_9923;
 mod tm_hook_idle_parking;
+// #13110: the PostToolUse issue-injection banner owns stdout alone.
+mod tm_hook_issue_scan;
 // #9167: relays through `tm hook` reach the bus as `message` events.
 mod tm_hook_message_events_9167;
 mod tm_hook_notification_8392;

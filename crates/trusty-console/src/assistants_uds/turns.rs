@@ -54,8 +54,10 @@ struct TurnRecord {
     #[serde(default)]
     thread_key: Option<String>,
     /// #13138: the entry point the ask arrived through (`cli`, `mcp`, `plan`,
-    /// `event`, `unknown`); absent on an older line.
+    /// `event`, `unknown`); absent on an older line. Accepted so a new line is
+    /// not skipped as an unknown field; not served (see [`Turn::origin`]).
     #[serde(default)]
+    #[allow(dead_code)]
     origin: Option<String>,
 }
 
@@ -76,8 +78,8 @@ pub struct Turn {
     /// absent, so an unkeyed turn keeps its old shape.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_key: Option<String>,
-    /// #13138: the entry point `ta` recorded for the turn; omitted for a line
-    /// written before it recorded one.
+    /// #13112: `"scheduled"` for a finished `ta plan` run read from its thread
+    /// file (`super::scheduled`); omitted on an ordinary turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
 }
@@ -202,7 +204,7 @@ pub(super) fn read_window(
 }
 
 /// Open `path` for reading without blocking on a FIFO.
-fn open_nonblocking(path: &Path) -> std::io::Result<File> {
+pub(super) fn open_nonblocking(path: &Path) -> std::io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -243,7 +245,9 @@ fn parse_lines(raw: &[u8], limit: usize) -> TurnTail {
             question: record.question,
             answer: record.answer,
             thread_key: record.thread_key,
-            origin: record.origin,
+            // #13138: the record's own origin is not served; this field is
+            // #13112's display origin, absent on an ordinary turn.
+            origin: None,
         });
     }
     tail.turns = kept.into();
