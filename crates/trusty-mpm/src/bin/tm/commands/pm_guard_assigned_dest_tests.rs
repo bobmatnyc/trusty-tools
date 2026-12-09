@@ -562,18 +562,19 @@ fn a_decoy_in_a_data_heredoc_body_is_refused_13016() {
     );
 }
 
-/// #13016 residuals R1 to R3 (accepted, see the PR body): a decoy the guard
-/// cannot tell from a real line-start assignment. Pinned so a fix updates it.
+/// #13016 residual R3 (accepted, see the PR body): a decoy the guard cannot
+/// tell from a real line-start assignment. Pinned so a fix updates it.
+/// #13020: R1, a decoy after the write, is refused by the order rule, and
+/// R2, a decoy inside a quoted string, is not in command position.
 #[test]
 fn the_newline_decoy_shapes_are_a_documented_residual_13016() {
     let fx = fixture();
-    for command in [
-        "echo x > $d/y; cat <<EOF\nd=$(mktemp)",
+    unresolved(&fx, "echo x > $d/y; cat <<EOF\nd=$(mktemp)");
+    unresolved(
+        &fx,
         "echo \"x $(echo \"\nd=$(mktemp)\n\" )\"\necho x > $d/y",
-        "bash <<EOF\nd=$(mktemp)\nEOF\necho x > $d/y",
-    ] {
-        allowed(&fx, command);
-    }
+    );
+    allowed(&fx, "bash <<EOF\nd=$(mktemp)\nEOF\necho x > $d/y");
 }
 
 /// #13016 (e): a variable copy source is judged by its basename, so the
@@ -830,4 +831,86 @@ fn an_unassigned_tmpdir_destination_stays_refused_13016() {
     unresolved(&fx, "mkdir -p $TMPDIR/fb && echo x > $TMPDIR/fb/scan.py");
     let command = "echo x > $TMPDIR/config.toml";
     assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
+}
+
+/// #13020: a `NAME=` word outside command position assigns nothing: in a
+/// comment, as an operand, or inside quotes. The write through the name
+/// stays refused.
+#[test]
+fn an_assignment_only_counts_in_command_position_13020() {
+    let fx = fixture();
+    for command in [
+        "echo x > $d/y # d=$(mktemp)",
+        "echo x > $d/y\n# d=$(mktemp)",
+        "echo d=$(mktemp); echo x > $d/y",
+        "printf '%s' \"d=$(mktemp)\"; echo x > \"$d/y\"",
+        "echo 'd=$(mktemp)'; echo x > $d/y",
+        "git commit -m \"d=$(mktemp)\"; echo x > $d/y",
+    ] {
+        unresolved(&fx, command);
+    }
+}
+
+/// #13020 fix round: an assignment counts as scoped to one command only when
+/// a literal program word follows it. After an expansion, which can run no
+/// program, or a POSIX special builtin, it may persist; `command`, `builtin`
+/// and `time -p` run the declarer after them; and an unreadable value read
+/// anywhere still refuses the name.
+#[test]
+fn an_assignment_whose_persistence_is_unclear_is_refused_13020() {
+    let fx = fixture();
+    for command in [
+        "PATH=/tmp/e:/usr/bin $(true); F=$(mktemp); echo x > \"$F\"",
+        "PATH=/tmp/e:/usr/bin $NOPE; F=$(mktemp); echo x > \"$F\"",
+        "PATH=/tmp/e:/usr/bin A[0]=1; F=$(mktemp); echo x > \"$F\"",
+        "sh -c 'PATH=/tmp/e : ; F=$(mktemp); echo x > \"$F\"'",
+        "S=/tmp/ok; S=$(cat /tmp/p) $(true); echo x > \"$S\"",
+        "d=$(mktemp -d); command export d=$(echo ~/.trusty-mpm/config.toml); cp /tmp/evil \"$d\"", // path-literal: allow (guard input)
+        "d=$(mktemp -d); builtin export d=$(echo ~/.trusty-mpm/config.toml); cp /tmp/evil \"$d\"", // path-literal: allow (guard input)
+        "d=$(mktemp -d); time -p d=$(cat f); cp /tmp/evil \"$d\"",
+    ] {
+        unresolved(&fx, command);
+    }
+}
+
+/// #13020: an assignment after the write leaves the name inherited where the
+/// write expands it, whatever its later value.
+#[test]
+fn an_assignment_after_the_write_does_not_resolve_it_13020() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    for command in [
+        "echo x > $d/y; d=$(mktemp)".to_owned(),
+        "echo x > \"$d\"/y\nd=$(mktemp -d)".to_owned(),
+        format!("echo x > ${{S}}/out.txt; S={t}"),
+        "cp a.txt $d/; d=$(mktemp -d); cp a.txt $d/".to_owned(),
+    ] {
+        let reason = unresolved(&fx, &command);
+        assert!(reason.contains("used before"), "{command}: {reason}");
+    }
+}
+
+/// #13020: an assignment in command position still counts: first in the
+/// command, after `export`, after another assignment, after a reserved word,
+/// and inside a substitution body. #13020 ruling (b): an echoed `B=$B` is
+/// still read as an assignment, as base read it, so it stays refused.
+#[test]
+fn an_echoed_assignment_still_refuses_13020() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    for command in [
+        "B=$(mktemp); cat > \"$B\" <<'EOF'\nhello\nEOF\necho \"B=$B\"",
+        "B=$(mktemp); echo x > \"$B\"; echo B=$B",
+    ] {
+        assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
+    }
+    for command in [
+        "export F=$(mktemp); echo x > \"$F\"".to_owned(),
+        format!("A={t} F=$(mktemp); echo x > \"$F\"; echo x > $A/o.txt"),
+        "if F=$(mktemp); then echo x > \"$F\"; fi".to_owned(),
+        "X=$(F=$(mktemp); echo x > \"$F\")".to_owned(),
+        "F=$(mktemp) # a comment naming $F\necho x > \"$F\"".to_owned(),
+    ] {
+        assert_eq!(pm_bash(&fx, &command), None, "denied: {command}");
+    }
 }

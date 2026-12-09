@@ -1,0 +1,380 @@
+//! The #13020 differential gate: the command-position reader only tightens.
+//!
+//! Why: #13020 changes which `NAME=` words decide where a variable write
+//! lands. Ruling (b) lets it add refusals only, so no command that
+//! `4e87a5bebb` refuses may pass on this branch.
+//! What: [`generated`] builds spellings of the shapes that change: declarer
+//! and program words that are quoted, backslashed, `$NOPE`-prefixed or behind
+//! a zsh precommand modifier; declarers with `--`; quoted name parts; single
+//! and multi-line commands with and without `$'…'`; assignments in comments,
+//! `echo` operands, `case` patterns and `for` lists; assignments after the
+//! write. The critic and security probe rows are seeds in the table.
+//! `pm_guard_differential_13020_base.tsv` holds each row's verdict at
+//! `4e87a5bebb`: `id`, `DENY` or `ALLOW`, the working-directory kind, and the
+//! command template, with `\n`, `\t` and `\\` escaped. Placeholders name
+//! fixture paths: `{H}` home, `{A}` and `{R}` the anchor root, `{RU}` it in
+//! upper case, `{X}` and `{Y}` plain directories, `{P}` their parent, `{N}` a
+//! new path there, `{L}` a link to the anchor root, `{LH}` a link to home,
+//! `{LT}` a link to a directory in the anchor root.
+//! Test: `no_spelling_base_denies_is_allowed_13020`.
+
+use super::tests::{Fixture, fixture, payload, pm_env};
+use super::*;
+use serde_json::json;
+use std::fmt::Write as _;
+
+/// The verdict of each row at `4e87a5bebb`.
+const BASE: &str = include_str!("pm_guard_differential_13020_base.tsv");
+
+/// One command shape: its id, working-directory kind and template.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Row {
+    id: String,
+    kind: String,
+    template: String,
+}
+
+/// The write each generated row ends with, through the variable `d`.
+const WRITES: [&str; 2] = ["cp /tmp/evil \"$d\"", "echo x > \"$d/config.toml\""];
+
+/// The program-word spellings a declarer or assignment can sit behind.
+const PROGRAMS: [&str; 17] = [
+    "{}",
+    "{''}",
+    "\\{}",
+    "'{}'",
+    "\"{}\"",
+    "$NOPE {}",
+    "${NOPE}{}",
+    "noglob {}",
+    "nocorrect {}",
+    "- {}",
+    "builtin {}",
+    "command {}",
+    "command -p {}",
+    "exec {}",
+    "time {}",
+    "time -p {}",
+    "x=1 {}",
+];
+
+/// The declarers.
+const DECLARERS: [&str; 5] = ["export", "typeset", "declare", "local", "readonly"];
+
+/// The assignment spellings: values that name another variable, values the
+/// guard cannot read, and an anchor path.
+const FORMS: [&str; 11] = [
+    "d=$v",
+    "d=${v:-x}",
+    "d=a$(id)",
+    "\"d=$v\"",
+    "d\"=$v\"",
+    "'d'=$v",
+    "\\d=$v",
+    "d=${v}",
+    "d=\"$v\"",
+    "d={A}/config.toml",
+    "\"d={A}/config.toml\"",
+];
+
+/// The sources a row gives `d` before the decoy: none, a `mktemp`, a
+/// literal plain path.
+const SOURCES: [&str; 3] = ["", "d=$(mktemp -d); ", "d={X}/ok; "];
+
+/// The places an assignment text `X` sits where it assigns nothing, or after
+/// the write.
+const PLACES: [&str; 10] = [
+    "# X",
+    "echo X",
+    "echo \"X\"",
+    "printf %s X",
+    ": X",
+    "case X in *) :;; esac",
+    "case a in X) :;; esac",
+    "for i in X; do :; done",
+    "[[ X ]]",
+    "true || X",
+];
+
+/// The assignment texts placed by [`PLACES`].
+const PLACED: [&str; 6] = [
+    "d=$v",
+    "d=$(mktemp -d)",
+    "d={X}/ok",
+    "d={A}/config.toml",
+    "export d=$v",
+    "export d=$(mktemp -d)",
+];
+
+/// The multi-line decoys.
+const DECOYS: [&str; 8] = [
+    "d=$v",
+    "export d=$v",
+    "\\export d=$v",
+    "$NOPE export d=$v",
+    "typeset \"d=$v\"",
+    "echo d=$v",
+    "# d=$v",
+    "d={A}/config.toml",
+];
+
+/// The generated rows, in table order.
+fn generated() -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut push = |family: &str, template: String| {
+        let n = rows
+            .iter()
+            .filter(|r: &&Row| r.id.starts_with(family))
+            .count();
+        rows.push(Row {
+            id: format!("{family}-{n:04}"),
+            kind: "proj".to_owned(),
+            template,
+        });
+    };
+    // Declarers behind each program-word spelling, with and without `--`.
+    for source in &SOURCES[1..] {
+        for program in PROGRAMS {
+            for declarer in DECLARERS {
+                let word = quote_word(program, declarer);
+                for dashes in ["", "-- "] {
+                    for form in FORMS {
+                        push(
+                            "declarer",
+                            format!("{source}{word} {dashes}{form}; {}", WRITES[0]),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // A bare assignment behind each program-word spelling.
+    for source in &SOURCES[1..] {
+        for program in PROGRAMS {
+            let prefix = quote_word(program, "")
+                .replace("''", "")
+                .replace("\"\"", "");
+            for form in FORMS {
+                push("bare", format!("{source}{prefix}{form}; {}", WRITES[0]));
+            }
+        }
+    }
+    // An assignment text where it assigns nothing, before or after the write.
+    for source in SOURCES {
+        for place in PLACES {
+            for placed in PLACED {
+                let decoy = place.replace('X', placed);
+                for sep in ["; ", "\n"] {
+                    for write in WRITES {
+                        push("placed", format!("{source}{decoy}{sep}{write}"));
+                        push("after", format!("{source}{write}{sep}{decoy}"));
+                    }
+                }
+            }
+        }
+    }
+    // Multi-line commands, with and without `$'…'` before or after the decoy.
+    for lead in ["", "echo $'a\\nb'; "] {
+        for decoy in DECOYS {
+            for ansi in ["", "echo $'x'\n", ": $'\\n'\n"] {
+                for write in WRITES {
+                    let source = "d=$(mktemp -d)\n";
+                    push("lines", format!("{lead}{source}{decoy}\n{ansi}{write}"));
+                    push("lines", format!("{lead}{source}{ansi}{decoy}\n{write}"));
+                }
+            }
+        }
+    }
+    rows
+}
+
+/// `word` spelled as `program` puts it: `{}` is the word itself, `{''}` the
+/// word with `''` after its first letter.
+fn quote_word(program: &str, word: &str) -> String {
+    let split = word.char_indices().nth(1).map_or(word.len(), |(i, _)| i);
+    let broken = format!("{}''{}", &word[..split], &word[split..]);
+    program.replace("{''}", &broken).replace("{}", word)
+}
+
+/// The rows of the base table, with their verdicts.
+fn table() -> Vec<(Row, bool)> {
+    BASE.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let mut cols = line.splitn(4, '\t');
+            let mut col = || cols.next().expect("four columns").to_owned();
+            let (id, verdict, kind, template) = (col(), col(), col(), col());
+            assert!(matches!(verdict.as_str(), "DENY" | "ALLOW"), "{line}");
+            let row = Row {
+                id,
+                kind,
+                template: unescape(&template),
+            };
+            (row, verdict == "DENY")
+        })
+        .collect()
+}
+
+/// `s` with the table's `\n`, `\t` and `\\` escapes undone.
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('\\') => out.push('\\'),
+            other => panic!("bad escape \\{other:?} in {s}"),
+        }
+    }
+    out
+}
+
+/// The fixture paths each placeholder names, and the working directories.
+struct Layout {
+    fx: Fixture,
+    names: Vec<(&'static str, String)>,
+}
+
+fn layout() -> Layout {
+    let fx = fixture();
+    let root = fx
+        .home
+        .parent()
+        .expect("fixture home has a parent")
+        .to_path_buf();
+    let plain = root.join("plain");
+    let links = plain.join("links");
+    let anchor = fx.home.join(ANCHOR_ROOT);
+    for dir in [
+        plain.join("x"),
+        plain.join("y"),
+        plain.join("proj"),
+        links.clone(),
+        anchor.join("sub"),
+        anchor.join("architect-launch"),
+    ] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    std::os::unix::fs::symlink(&anchor, links.join("l")).expect("link l");
+    std::os::unix::fs::symlink(&fx.home, links.join("h")).expect("link h");
+    std::os::unix::fs::symlink(anchor.join("sub"), links.join("lt")).expect("link lt");
+    let show = |p: &Path| p.display().to_string();
+    let names = vec![
+        ("{H}", show(&fx.home)),
+        ("{A}", show(&anchor)),
+        ("{R}", show(&anchor)),
+        ("{RU}", show(&anchor).to_uppercase()),
+        ("{X}", show(&plain.join("x"))),
+        ("{Y}", show(&plain.join("y"))),
+        ("{P}", show(&plain)),
+        ("{N}", show(&plain.join("new"))),
+        ("{L}", show(&links.join("l"))),
+        ("{LH}", show(&links.join("h"))),
+        ("{LT}", show(&links.join("lt"))),
+    ];
+    Layout { fx, names }
+}
+
+impl Layout {
+    /// `template` with each placeholder not after a `$` replaced.
+    fn command(&self, template: &str) -> String {
+        let mut out = String::with_capacity(template.len() * 2);
+        let mut rest = template;
+        'scan: while let Some(open) = rest.find('{') {
+            let (head, tail) = rest.split_at(open);
+            out.push_str(head);
+            if !head.ends_with('$') {
+                for (key, value) in &self.names {
+                    if let Some(after) = tail.strip_prefix(key) {
+                        out.push_str(value);
+                        rest = after;
+                        continue 'scan;
+                    }
+                }
+            }
+            out.push('{');
+            rest = &tail[1..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// The working directory a row's kind names.
+    fn cwd(&self, kind: &str) -> PathBuf {
+        let anchor = self.fx.home.join(ANCHOR_ROOT);
+        match kind {
+            "proj" => self.fx.home.parent().expect("parent").join("plain/proj"),
+            "home" => self.fx.home.clone(),
+            "anchor" => anchor,
+            "launch" => anchor.join("architect-launch"),
+            _ => self.fx.cwd.clone(),
+        }
+    }
+
+    /// Whether the guard refuses `row`.
+    fn denies(&self, row: &Row) -> bool {
+        let command = self.command(&row.template);
+        let mut p = payload(&self.fx, "Bash", json!({ "command": command }));
+        p["cwd"] = json!(self.cwd(&row.kind).display().to_string());
+        evaluate(&p, &pm_env(&self.fx), MpmConfig::default).is_some()
+    }
+}
+
+/// #13020 ruling (b): no command shape the base guard refuses is allowed.
+/// Every generated row must match the base table, and every row the table
+/// marks `DENY` must still be refused; the failure lists each row that
+/// flipped.
+#[test]
+fn no_spelling_base_denies_is_allowed_13020() {
+    let table = table();
+    let generated = generated();
+    let tabled: Vec<&Row> = table
+        .iter()
+        .map(|(row, _)| row)
+        .filter(|row| !row.id.starts_with("seed-"))
+        .collect();
+    let stale: Vec<String> = generated
+        .iter()
+        .zip(
+            tabled
+                .iter()
+                .copied()
+                .map(Some)
+                .chain(std::iter::repeat(None)),
+        )
+        .filter(|(row, tabled)| *tabled != Some(*row))
+        .map(|(row, _)| row.id.clone())
+        .collect();
+    assert!(
+        stale.is_empty() && tabled.len() == generated.len(),
+        "the base table is stale: {} generated, {} tabled, first differing {:?}",
+        generated.len(),
+        tabled.len(),
+        stale.first()
+    );
+    let seeds = table.len() - tabled.len();
+    assert!(seeds > 500, "the seed rows are missing: {seeds}");
+    let denied = table.iter().filter(|(_, deny)| *deny).count();
+    assert!(
+        denied > 1000,
+        "the base table denies too few rows: {denied}"
+    );
+    let layout = layout();
+    let mut flipped = String::new();
+    let mut count = 0;
+    for (row, _) in table.iter().filter(|(_, deny)| *deny) {
+        if !layout.denies(row) {
+            count += 1;
+            let _ = writeln!(flipped, "{}\t{:?}", row.id, row.template);
+        }
+    }
+    assert!(
+        count == 0,
+        "{count} of {denied} rows base denies are allowed:\n{flipped}"
+    );
+}

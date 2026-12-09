@@ -1,0 +1,2 @@
+Fixed
+- pm-guard GP-006: a write through a variable now resolves only when an assignment in command position, outside quotes and comments, resolves it as well; a commented `NAME=$(mktemp)` no longer counts as a `mktemp`, and a variable used before the command assigns it is refused as inherited. The earlier reading of every `NAME=` word still applies, so this only adds refusals: an echoed `NAME=` word still counts (#13020).

@@ -49,6 +49,10 @@ pub(crate) const TOO_MANY_READINGS: UnplaceableWrite =
 pub(crate) struct Assigned {
     /// Each assigned name and its distinct literal values, in command order.
     values: BTreeMap<String, Vec<String>>,
+    /// #13020: the values of [`Self::values`] that a real source gives: an
+    /// assignment in command position, a `mktemp`, a `for` word. The
+    /// command-position reading resolves a name through these.
+    sourced: BTreeMap<String, Vec<String>>,
     /// #12322: each assigned name and the kinds of source it has.
     kinds: BTreeMap<String, sources::Kinds>,
     /// #12322 fix round: whether the command defines `mktemp` itself.
@@ -56,6 +60,15 @@ pub(crate) struct Assigned {
     /// #12322 fix round: each name a `mktemp` in `$TMPDIR` assigns, with the
     /// file name it creates there.
     in_tmpdir: Vec<(String, String)>,
+    /// #13020: a `PATH=` word appears anywhere in the command.
+    path_set: bool,
+    /// #13020 ruling (b): this is the base reading, which takes every
+    /// `NAME=` word anywhere as a source ([`Self::of_base`]).
+    base_mode: bool,
+    /// #13020 ruling (b): the base reading of the same command; a name it
+    /// cannot resolve stays refused, so the command-position reader only adds
+    /// refusals.
+    base: Option<Box<Assigned>>,
 }
 
 impl Assigned {
@@ -69,11 +82,38 @@ impl Assigned {
     /// value appended to each value already seen. The string a `sh -c`,
     /// `bash -c`, `eval` or `xargs` wrapper runs is read the same way, up to
     /// [`MAX_DEPTH`] wrappers deep, as the write readers reach its writes.
+    /// #13020: a name resolves only when both readings resolve it: the one
+    /// from assignments in command position ([`Self::add_sources`]), and the
+    /// base reading of every word ([`Self::of_base`]), whose values stay
+    /// readings too. So the command-position reading only adds refusals.
     pub(crate) fn of(command: &str) -> Self {
         let mut assigned = Self::default();
         assigned.scan(command, 0);
         // #12322 fix round: a `$TMPDIR` the command sets decides where a
         // default `mktemp` lands, and a `PATH` it sets decides which runs.
+        assigned.finish_mktemp();
+        // #13020 ruling (b): every base reading stays a reading.
+        let base = Self::of_base(command);
+        for (name, values) in &base.values {
+            for value in values {
+                push_assigned(&mut assigned.values, name, value.clone(), false);
+            }
+        }
+        assigned.base = Some(Box::new(base));
+        assigned
+    }
+
+    /// The reading `4e87a5bebb` took (#13020 ruling b): every `NAME=` word
+    /// anywhere is a source, a value the guard cannot read marks its name
+    /// unreadable, and every `NAME=$(…)` in the raw text is a `mktemp` or
+    /// unreadable source.
+    /// Test: `no_spelling_base_denies_is_allowed_13020`.
+    fn of_base(command: &str) -> Self {
+        let mut assigned = Self {
+            base_mode: true,
+            ..Self::default()
+        };
+        assigned.scan(command, 0);
         assigned.finish_mktemp();
         assigned
     }
@@ -99,7 +139,13 @@ impl Assigned {
             // #12322: `read`, `for` and the other assigning builtins.
             self.add_line_sources(&words);
         }
-        self.add_substitutions(&text);
+        // #13020: the command-position reading takes its sources from the
+        // lexed assignments; the base reading takes every `NAME=$(…)`.
+        if self.base_mode {
+            self.add_substitutions(&text);
+        } else {
+            self.add_sources(&text);
+        }
         if depth >= MAX_DEPTH {
             return;
         }
@@ -109,7 +155,13 @@ impl Assigned {
         }
     }
 
-    /// Record `word` when it is a literal assignment.
+    /// Record the value of `word` when it is a literal assignment.
+    ///
+    /// What: any word, wherever it sits, adds its value as a reading, which
+    /// can only add a refusal. #13020: in the command-position reading the
+    /// sources come from [`Self::add_sources`], and a `PATH` or `TMPDIR` word
+    /// anywhere still counts; in the base reading ([`Self::of_base`]) every
+    /// word is a source, as `4e87a5bebb` read it.
     fn add(&mut self, word: &str) {
         let word = word.trim_start_matches(['(', '{']);
         let Some((left, value)) = word.split_once('=') else {
@@ -122,31 +174,29 @@ impl Assigned {
         if !is_shell_name(name) {
             return;
         }
-        let Some(value) = literal_value(value) else {
-            // #12322: an unreadable value leaves the name unresolvable.
-            self.mark_unreadable(name, value);
+        if self.base_mode {
+            self.add_base(name, value, append);
+            return;
+        }
+        let literal = literal_value(value);
+        // #13020: these two change which `mktemp` runs and where it writes.
+        match (name, &literal) {
+            ("PATH", _) => self.path_set = true,
+            ("TMPDIR", Some(_)) => self.mark_literal(name),
+            ("TMPDIR", None) => self.mark_opaque(name),
+            _ => {}
+        }
+        let Some(value) = literal else {
             return;
         };
-        self.mark_literal(name);
-        let slot = self.values.entry(name.to_owned()).or_default();
-        let new: Vec<String> = if append {
-            slot.iter().map(|v| format!("{v}{value}")).collect()
-        } else {
-            vec![value]
-        };
-        for value in new {
-            if !slot.contains(&value) {
-                slot.push(value);
-            }
-        }
+        push_assigned(&mut self.values, name, value, append);
     }
 
-    /// Add `value` to `name`'s values unless it is there already.
+    /// Add `value` to `name`'s values, and to its sourced values, unless it
+    /// is there already.
     fn push_value(&mut self, name: &str, value: String) {
-        let slot = self.values.entry(name.to_owned()).or_default();
-        if !slot.contains(&value) {
-            slot.push(value);
-        }
+        push_assigned(&mut self.sourced, name, value.clone(), false);
+        push_assigned(&mut self.values, name, value, false);
     }
 
     /// Whether the command assigns no literal value at all.
@@ -371,6 +421,22 @@ fn reading_name(reading: String, parents: bool) -> String {
     }
 }
 
+/// Add `value` to `name`'s slot in `map`, or, with `append`, add it to each
+/// value already there.
+fn push_assigned(map: &mut BTreeMap<String, Vec<String>>, name: &str, value: String, append: bool) {
+    let slot = map.entry(name.to_owned()).or_default();
+    let new: Vec<String> = if append {
+        slot.iter().map(|v| format!("{v}{value}")).collect()
+    } else {
+        vec![value]
+    };
+    for value in new {
+        if !slot.contains(&value) {
+            slot.push(value);
+        }
+    }
+}
+
 /// `readings` mapped into one [`AnchorWrite`] shape.
 fn map(readings: Vec<String>, shape: fn(String) -> AnchorWrite) -> Vec<AnchorWrite> {
     readings.into_iter().map(shape).collect()
@@ -414,6 +480,10 @@ fn is_shell_name(s: &str) -> bool {
 // #12322: the source of each assigned name, and the unresolved-destination rule.
 #[path = "assigned_sources.rs"]
 mod sources;
+
+// #13020: the assignments a command makes in command position.
+#[path = "assigned_words.rs"]
+mod words;
 pub(crate) use sources::{mktemp_value, opaque_dest};
 
 #[cfg(test)]
