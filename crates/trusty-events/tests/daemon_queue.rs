@@ -119,3 +119,126 @@ async fn an_unopenable_queue_directory_exits_non_zero() {
         daemon.stderr_text()
     );
 }
+
+/// A queue database that does not decode stops the daemon with a non-zero
+/// exit, and the file is left as found (fail closed, like #10052).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_corrupt_queue_database_exits_non_zero() {
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let queue_dir = tmp.path().join("queue");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&queue_dir)
+        .expect("create queue dir");
+    let database = queue_dir.join("queue.redb");
+    std::fs::write(&database, b"not a redb database").expect("write corrupt database");
+    std::fs::set_permissions(&database, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+
+    let mut daemon = spawn(tmp.path(), "daemon", &[]);
+    let status = daemon.wait_exit(BOUND).await.unwrap_or_else(|| {
+        panic!(
+            "the daemon ran on over a corrupt queue: {}",
+            daemon.stderr_text()
+        )
+    });
+    assert!(
+        !status.success(),
+        "a corrupt queue is a failure exit, got {status}"
+    );
+    let stderr = daemon.stderr_text();
+    assert!(stderr.contains("open the trusty-events queue"), "{stderr}");
+    assert_eq!(
+        std::fs::read(&database).expect("read"),
+        b"not a redb database",
+        "the corrupt file is left as found"
+    );
+}
+
+/// Publish `id` and report whether the daemon confirmed it; a connection
+/// error (the daemon was killed) is `false`, never a panic.
+async fn try_publish(socket: &Path, id: &str) -> bool {
+    let request = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "events.queue.publish",
+        "params": {"recipient": RECIPIENT, "message_id": id, "payload": {"n": id}},
+    });
+    let response: Result<Value, _> = send_framed_request(socket, &request, BOUND).await;
+    matches!(response, Ok(response) if response.get("result").is_some())
+}
+
+/// The redb counterpart of the journal's torn-tail test (plan P1a: an
+/// interrupted transaction leaves the record and its index consistent). A
+/// SIGKILL lands while four publishers commit. After a restart every
+/// confirmed message is pending, and the pending index (what a stream sends)
+/// holds exactly the stored records: a message the stream did not send is
+/// new to the store, and one it sent is a duplicate.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kill_during_publishes_leaves_records_and_index_consistent() {
+    use std::collections::BTreeSet;
+    use std::sync::{Arc, Mutex};
+
+    const PUBLISHERS: usize = 4;
+    const PER_PUBLISHER: usize = 100;
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let mut first = start(tmp.path(), &[]).await;
+    let confirmed = Arc::new(Mutex::new(BTreeSet::new()));
+    let mut tasks = Vec::new();
+    for p in 0..PUBLISHERS {
+        let (socket, confirmed) = (first.socket.clone(), Arc::clone(&confirmed));
+        tasks.push(tokio::spawn(async move {
+            for n in 0..PER_PUBLISHER {
+                let id = format!("p{p}-{n:03}");
+                if !try_publish(&socket, &id).await {
+                    return;
+                }
+                confirmed.lock().expect("lock").insert(id);
+            }
+        }));
+    }
+    let deadline = tokio::time::Instant::now() + BOUND;
+    while confirmed.lock().expect("lock").len() < 40 {
+        assert!(tokio::time::Instant::now() < deadline, "publishes stalled");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    first.kill(); // mid-burst; no shutdown path runs
+    for task in tasks {
+        task.await.expect("publisher task");
+    }
+    let confirmed = confirmed.lock().expect("lock").clone();
+    drop(first);
+
+    let second = start(tmp.path(), &[]).await;
+    let mut reader = stream(&second.socket).await;
+    let mut streamed = BTreeSet::new();
+    while let Ok(Some(Ok(item))) =
+        tokio::time::timeout(Duration::from_millis(500), reader.next_frame()).await
+    {
+        let id = item["message_id"]
+            .as_str()
+            .expect("a message id")
+            .to_string();
+        assert!(streamed.insert(id.clone()), "{id} sent twice on one stream");
+    }
+    drop(reader);
+    assert!(
+        confirmed.is_subset(&streamed),
+        "a confirmed publish was lost: {:?}",
+        confirmed.difference(&streamed).collect::<Vec<_>>()
+    );
+    for p in 0..PUBLISHERS {
+        for n in 0..PER_PUBLISHER {
+            let id = format!("p{p}-{n:03}");
+            let reply = call(
+                &second.socket,
+                "events.queue.publish",
+                json!({"recipient": RECIPIENT, "message_id": id, "payload": {"n": id}}),
+            )
+            .await;
+            assert_eq!(
+                reply["duplicate"],
+                json!(streamed.contains(&id)),
+                "{id}: stored record and pending index disagree"
+            );
+        }
+    }
+}

@@ -35,6 +35,21 @@ fn database_queue(dir: &Path) -> Queue {
     Queue::open(dir).expect("open the queue")
 }
 
+/// Reopen the queue in `dir` as a restart would, retrying while a stream task
+/// that is still closing holds the database open.
+async fn reopened(dir: &Path) -> Queue {
+    let deadline = tokio::time::Instant::now() + BOUND;
+    loop {
+        match Queue::open(dir) {
+            Ok(queue) => return queue,
+            Err(e) => {
+                assert!(tokio::time::Instant::now() < deadline, "reopen: {e}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    }
+}
+
 /// Write one request line on a fresh connection; the reader of its answer.
 async fn request(shared: &Arc<Connection>, method: &str, params: Value) -> BufReader<UnixStream> {
     let (mut client, served) = UnixStream::pair().expect("socket pair");
@@ -166,6 +181,12 @@ async fn publish_then_stream_then_ack_leaves_nothing_pending() {
 
     let duplicate = publish(&shared, "m1", json!({"prompt":"hi"})).await;
     assert_eq!(result(&duplicate)["status"], "delivered");
+
+    // After a restart the acked message is gone from alice's stream.
+    drop(shared);
+    let restarted = served(reopened(tmp.path()).await);
+    let mut reader = stream(&restarted, ALICE).await;
+    assert_quiet(&mut reader).await;
 }
 
 #[tokio::test]
@@ -219,6 +240,13 @@ async fn dropped_stream_frame_redelivers_once_on_reopen() {
     assert_eq!(message.message_id, "m1");
     assert_quiet(&mut reader).await; // once, not twice
     drop(reader);
+
+    // And after a restart, from the database alone.
+    drop(shared);
+    let restarted = served(reopened(tmp.path()).await);
+    let (mut reader, message) = first_message_retrying(&restarted, ALICE).await;
+    assert_eq!(message.message_id, "m1");
+    assert_quiet(&mut reader).await;
 }
 
 #[tokio::test]
@@ -400,11 +428,30 @@ async fn a_store_write_error_is_an_rpc_error_not_a_success() {
     assert_eq!(ended["stream"], "error", "{ended}");
 }
 
+/// A database whose header no longer decodes fails the open and is left
+/// byte-for-byte as it was: the store never re-creates it over the old data.
 #[test]
 fn corrupt_database_is_refused() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    std::fs::write(tmp.path().join(DATABASE_FILE), b"invalid database").unwrap();
-    assert!(RedbStore::open(tmp.path()).is_err());
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let store = RedbStore::open(tmp.path()).expect("open");
+    store.publish(ALICE, "kept", json!(1)).expect("publish");
+    drop(store);
+    let path = tmp.path().join(DATABASE_FILE);
+    let mut bytes = std::fs::read(&path).expect("read");
+    bytes[..64].fill(0xA5);
+
+    for corrupt in [bytes.clone(), b"invalid database".to_vec()] {
+        std::fs::write(&path, &corrupt).expect("write corrupt database");
+        match RedbStore::open(tmp.path()) {
+            Ok(_) => panic!("a corrupt database must fail the open"),
+            Err(e) => assert!(e.to_string().contains(DATABASE_FILE), "{e}"),
+        }
+        assert_eq!(
+            std::fs::read(&path).expect("read"),
+            corrupt,
+            "left as found"
+        );
+    }
 }
 
 #[tokio::test]
@@ -433,19 +480,43 @@ async fn an_unknown_request_field_is_refused() {
     assert!(error_message(&refused).contains("not_before"), "{refused}");
 }
 
-#[test]
-fn full_recipient_keeps_duplicate_receipts_and_other_recipients_available() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let store = RedbStore::open(tmp.path()).unwrap();
+/// At 1,000 pending messages a recipient refuses new IDs with a retryable
+/// `queue_full` error; existing IDs still answer their state, other recipients
+/// still publish, and an ack frees a slot. A reused ID with other content is
+/// an `invalid_params` error.
+#[tokio::test]
+async fn full_recipient_keeps_duplicate_receipts_and_other_recipients_available() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let store = RedbStore::open(tmp.path()).expect("open");
     for n in 0..super::database::MAX_PENDING {
-        store.publish(ALICE, &n.to_string(), json!(0)).unwrap();
+        store
+            .publish(ALICE, &n.to_string(), json!(0))
+            .expect("publish");
     }
     assert!(matches!(
         store.publish(ALICE, "overflow", json!(1)),
         Err(QueueError::Full)
     ));
-    assert!(store.publish(ALICE, "0", json!(0)).unwrap().duplicate);
-    store.publish("assistant:bob", "other", json!(1)).unwrap();
-    store.ack(ALICE, "0").unwrap();
-    store.publish(ALICE, "overflow", json!(1)).unwrap();
+    drop(store);
+
+    let shared = served(database_queue(tmp.path()));
+    let full = publish(&shared, "overflow", json!(1)).await;
+    assert!(error_message(&full).starts_with("queue_full"), "{full}");
+    assert_eq!(
+        result(&publish(&shared, "0", json!(0)).await)["duplicate"],
+        true
+    );
+    let conflict = publish(&shared, "0", json!("other")).await;
+    assert_eq!(
+        conflict["error"]["code"],
+        trusty_common::uds::server::CODE_INVALID_PARAMS,
+        "{conflict}"
+    );
+    let other = json!({"recipient": "assistant:bob", "message_id": "other", "payload": 1});
+    result(&call(&shared, METHOD_QUEUE_PUBLISH, other).await);
+    result(&ack(&shared, "0").await);
+    assert_eq!(
+        result(&publish(&shared, "overflow", json!(1)).await)["status"],
+        "queued"
+    );
 }
