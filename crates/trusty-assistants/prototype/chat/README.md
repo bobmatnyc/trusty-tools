@@ -327,6 +327,13 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   it opens a new untitled one: an empty view the first message turns into a
   thread file (#12453). A thread with no name of its own yet (`name_source`
   `new`) shows as "Untitled thread".
+- Session snapshot (#12453): the page keeps bounded snapshots of the
+  assistant list, the thread lists, opened threads (their last 80 turns) and
+  the selected thread in `sessionStorage` (key `trusty.chat.session.v1`, this
+  origin and tab only). A reload draws the selected thread from it at once,
+  then the server's answers replace it; a snapshot holding a turn still
+  `open` is never drawn. A thread opened with no snapshot holds Send until it
+  has loaded.
 - Project titles (#12453): each project in the Projects view and in the
   project dialog shows a formal title and, under it, its home folder. Both
   come from the `ta` project registry, `~/.trusty-agents/projects.json`,
