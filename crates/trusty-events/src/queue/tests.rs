@@ -1,0 +1,503 @@
+//! Tests for the durable per-recipient queue (#13151).
+
+use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+
+use super::journal::{COMPACT_TEMP_FILE, JOURNAL_FILE, JournalStore};
+use super::store::{AckOutcome, Published, QueueError, QueueStore};
+use super::wire::{
+    METHOD_QUEUE_ACK, METHOD_QUEUE_PUBLISH, METHOD_QUEUE_STREAM, MessageStatus, QueuedMessage,
+};
+use super::{MAX_QUEUE_STREAMS, Queue, STREAM_BUSY};
+use crate::bus::{EventBus, EventBusConfig};
+use crate::serve::{Connection, ServeLimits, handle_connection};
+
+const BOUND: Duration = Duration::from_secs(5);
+const ALICE: &str = "assistant:alice";
+
+/// A connection whose router serves `queue`.
+fn served(queue: Queue) -> Arc<Connection> {
+    let bus = Arc::new(EventBus::new(EventBusConfig::default()));
+    Arc::new(Connection::with_queue(
+        bus,
+        ServeLimits::default(),
+        Some(Arc::new(queue)),
+    ))
+}
+
+fn journal_queue(dir: &Path) -> Queue {
+    Queue::open(dir).expect("open the queue")
+}
+
+/// Write one request line on a fresh connection; the reader of its answer.
+async fn request(shared: &Arc<Connection>, method: &str, params: Value) -> BufReader<UnixStream> {
+    let (mut client, served) = UnixStream::pair().expect("socket pair");
+    let shared = Arc::clone(shared);
+    tokio::spawn(async move { handle_connection(served, &shared).await });
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let mut line = serde_json::to_vec(&request).expect("encode request");
+    line.push(b'\n');
+    client.write_all(&line).await.expect("write request");
+    BufReader::new(client)
+}
+
+async fn frame(reader: &mut BufReader<UnixStream>) -> Value {
+    let mut line = String::new();
+    let read = tokio::time::timeout(BOUND, reader.read_line(&mut line))
+        .await
+        .expect("a frame within the bound")
+        .expect("read frame");
+    assert!(read > 0, "the connection closed without a frame");
+    serde_json::from_str(&line).expect("frame is JSON")
+}
+
+/// A unary call's whole response frame.
+async fn call(shared: &Arc<Connection>, method: &str, params: Value) -> Value {
+    frame(&mut request(shared, method, params).await).await
+}
+
+async fn publish(shared: &Arc<Connection>, id: &str, payload: Value) -> Value {
+    let params = json!({"recipient": ALICE, "message_id": id, "payload": payload});
+    call(shared, METHOD_QUEUE_PUBLISH, params).await
+}
+
+async fn ack(shared: &Arc<Connection>, id: &str) -> Value {
+    let params = json!({"recipient": ALICE, "message_id": id});
+    call(shared, METHOD_QUEUE_ACK, params).await
+}
+
+async fn stream(shared: &Arc<Connection>, recipient: &str) -> BufReader<UnixStream> {
+    request(shared, METHOD_QUEUE_STREAM, json!({"recipient": recipient})).await
+}
+
+async fn next_message(reader: &mut BufReader<UnixStream>) -> QueuedMessage {
+    let frame = frame(reader).await;
+    assert_eq!(frame["stream"], "item", "expected an item frame: {frame}");
+    serde_json::from_value(frame["result"].clone()).expect("a QueuedMessage")
+}
+
+/// Open a stream for `recipient` and read its first message, retrying while
+/// the server has not yet seen a previous stream for it close.
+async fn first_message_retrying(
+    shared: &Arc<Connection>,
+    recipient: &str,
+) -> (BufReader<UnixStream>, QueuedMessage) {
+    let deadline = tokio::time::Instant::now() + BOUND;
+    loop {
+        let mut reader = stream(shared, recipient).await;
+        let first = frame(&mut reader).await;
+        if first["stream"] == "item" {
+            let message = serde_json::from_value(first["result"].clone()).expect("a message");
+            return (reader, message);
+        }
+        let busy = first["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with(STREAM_BUSY));
+        assert!(busy, "expected a message or a busy refusal: {first}");
+        assert!(tokio::time::Instant::now() < deadline, "stream stayed busy");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// No frame arrives on `reader` within a short wait.
+async fn assert_quiet(reader: &mut BufReader<UnixStream>) {
+    let mut line = String::new();
+    let read = tokio::time::timeout(Duration::from_millis(200), reader.read_line(&mut line)).await;
+    assert!(read.is_err(), "expected no frame, got {line}");
+}
+
+fn result(response: &Value) -> &Value {
+    assert!(response.get("error").is_none(), "{response}");
+    &response["result"]
+}
+
+fn error_message(response: &Value) -> String {
+    assert!(
+        response.get("result").is_none(),
+        "expected an error: {response}"
+    );
+    response["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn pending(store: &JournalStore) -> Vec<String> {
+    store
+        .pending(ALICE, 0, 100)
+        .expect("read pending")
+        .into_iter()
+        .map(|m| m.message_id)
+        .collect()
+}
+
+#[tokio::test]
+async fn publish_then_stream_then_ack_leaves_nothing_pending() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let shared = served(journal_queue(tmp.path()));
+    let reply = publish(&shared, "m1", json!({"prompt": "hi"})).await;
+    assert_eq!(result(&reply)["status"], "queued");
+    assert_eq!(result(&reply)["duplicate"], false);
+    let other = json!({"recipient": "assistant:bob", "message_id": "b1", "payload": 1});
+    result(&call(&shared, METHOD_QUEUE_PUBLISH, other).await);
+
+    let mut reader = stream(&shared, ALICE).await;
+    let message = next_message(&mut reader).await;
+    assert_eq!(
+        (message.message_id.as_str(), &message.payload),
+        ("m1", &json!({"prompt": "hi"}))
+    );
+    assert_quiet(&mut reader).await; // bob's message is not alice's
+
+    let acked = ack(&shared, "m1").await;
+    assert_eq!(result(&acked)["status"], "delivered");
+    assert_eq!(result(&acked)["already_delivered"], false);
+    let again = ack(&shared, "m1").await;
+    assert_eq!(result(&again)["already_delivered"], true);
+    drop(reader);
+
+    let reopened = JournalStore::open(tmp.path()).expect("reopen");
+    assert!(pending(&reopened).is_empty(), "an acked message is gone");
+    let duplicate = publish(&shared, "m1", json!("again")).await;
+    assert_eq!(result(&duplicate)["status"], "delivered");
+}
+
+#[tokio::test]
+async fn an_unacked_message_is_redelivered_on_the_next_stream() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let shared = served(journal_queue(tmp.path()));
+    result(&publish(&shared, "m1", json!(1)).await);
+    let mut first = stream(&shared, ALICE).await;
+    assert_eq!(next_message(&mut first).await.message_id, "m1");
+    assert_quiet(&mut first).await; // sent once per stream
+    drop(first);
+
+    let (_second, again) = first_message_retrying(&shared, ALICE).await;
+    assert_eq!(again.message_id, "m1");
+}
+
+#[tokio::test]
+async fn publish_returns_only_after_durable_append() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let shared = served(journal_queue(tmp.path()));
+    result(&publish(&shared, "durable", json!("x")).await);
+    // A second reader of the directory, as a restart would be, with the first
+    // store still open: the record is on disk once publish answered.
+    let reader = JournalStore::open(tmp.path()).expect("open beside");
+    assert_eq!(pending(&reader), ["durable"]);
+}
+
+#[tokio::test]
+async fn kill_between_append_and_stream_send_delivers_once_after_restart() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let store = JournalStore::open(tmp.path()).expect("open");
+    store.publish(ALICE, "m1", json!(1)).expect("publish");
+    drop(store); // the daemon dies before any stream sends it
+
+    let shared = served(journal_queue(tmp.path()));
+    let mut reader = stream(&shared, ALICE).await;
+    assert_eq!(next_message(&mut reader).await.message_id, "m1");
+    assert_quiet(&mut reader).await;
+}
+
+#[tokio::test]
+async fn dropped_stream_frame_redelivers_once_on_reopen() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let shared = served(journal_queue(tmp.path()));
+    result(&publish(&shared, "m1", json!(1)).await);
+    // The stream sends the frame; the recipient goes away without reading it.
+    let mut lost = stream(&shared, ALICE).await;
+    assert_eq!(next_message(&mut lost).await.message_id, "m1");
+    drop(lost);
+
+    let (mut reader, message) = first_message_retrying(&shared, ALICE).await;
+    assert_eq!(message.message_id, "m1");
+    assert_quiet(&mut reader).await; // once, not twice
+    drop(reader);
+
+    // And after a restart, from the journal alone.
+    drop(shared);
+    let restarted = served(journal_queue(tmp.path()));
+    let (mut reader, message) = first_message_retrying(&restarted, ALICE).await;
+    assert_eq!(message.message_id, "m1");
+    assert_quiet(&mut reader).await;
+}
+
+#[tokio::test]
+async fn backlog_drains_in_order_on_reconnect() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let store = JournalStore::open(tmp.path()).expect("open");
+    // More than one stream batch.
+    let ids: Vec<String> = (0..150).map(|n| format!("m{n:03}")).collect();
+    for id in &ids {
+        store.publish(ALICE, id, json!(id)).expect("publish");
+    }
+    drop(store);
+
+    let shared = served(journal_queue(tmp.path()));
+    let mut reader = stream(&shared, ALICE).await;
+    let mut seen = Vec::new();
+    for _ in &ids {
+        seen.push(next_message(&mut reader).await.message_id);
+    }
+    assert_eq!(seen, ids, "publish order");
+    assert_quiet(&mut reader).await;
+}
+
+#[tokio::test]
+async fn second_stream_for_one_recipient_is_refused() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let shared = served(journal_queue(tmp.path()));
+    result(&publish(&shared, "m1", json!(1)).await);
+    let mut first = stream(&shared, ALICE).await;
+    assert_eq!(next_message(&mut first).await.message_id, "m1");
+
+    let mut second = stream(&shared, ALICE).await;
+    let refused = frame(&mut second).await;
+    assert_eq!(refused["stream"], "error", "{refused}");
+    let message = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(message.starts_with(STREAM_BUSY), "{refused}");
+
+    // Another recipient is not affected.
+    let bob = json!({"recipient": "assistant:bob", "message_id": "b1", "payload": 2});
+    result(&call(&shared, METHOD_QUEUE_PUBLISH, bob).await);
+    let mut other = stream(&shared, "assistant:bob").await;
+    assert_eq!(next_message(&mut other).await.message_id, "b1");
+
+    // A new message goes to the one open stream only.
+    result(&publish(&shared, "m2", json!(2)).await);
+    assert_eq!(next_message(&mut first).await.message_id, "m2");
+    drop(first);
+    let (_reader, again) = first_message_retrying(&shared, ALICE).await;
+    assert_eq!(
+        again.message_id, "m1",
+        "the next stream opens once the first closes"
+    );
+}
+
+#[tokio::test]
+async fn a_message_published_while_streaming_arrives_live() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let shared = served(journal_queue(tmp.path()));
+    let mut reader = stream(&shared, ALICE).await;
+    assert_quiet(&mut reader).await;
+    result(&publish(&shared, "live", json!(2)).await);
+    assert_eq!(next_message(&mut reader).await.message_id, "live");
+}
+
+#[test]
+fn a_restart_keeps_an_unacked_message() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let store = JournalStore::open(tmp.path()).expect("open");
+    store.publish(ALICE, "kept", json!("p")).expect("publish");
+    store.publish(ALICE, "done", json!("q")).expect("publish");
+    assert_eq!(
+        store.ack(ALICE, "done").expect("ack"),
+        AckOutcome::Delivered
+    );
+    drop(store);
+
+    let reopened = JournalStore::open(tmp.path()).expect("reopen");
+    assert_eq!(pending(&reopened), ["kept"]);
+    let next = reopened.publish(ALICE, "new", json!(0)).expect("publish");
+    assert!(!next.duplicate);
+    let seqs: Vec<u64> = reopened
+        .pending(ALICE, 0, 10)
+        .expect("pending")
+        .iter()
+        .map(|m| m.seq)
+        .collect();
+    assert!(seqs.windows(2).all(|w| w[0] < w[1]), "seq grows: {seqs:?}");
+}
+
+#[test]
+fn a_duplicate_publish_is_stored_once() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let store = JournalStore::open(tmp.path()).expect("open");
+    let first = store.publish(ALICE, "m", json!("first")).expect("publish");
+    let second = store.publish(ALICE, "m", json!("second")).expect("publish");
+    assert_eq!(
+        (first.duplicate, second.duplicate, second.status),
+        (false, true, MessageStatus::Queued)
+    );
+    let journal = std::fs::read_to_string(tmp.path().join(JOURNAL_FILE)).expect("read");
+    assert_eq!(journal.lines().count(), 1, "one record: {journal}");
+    let stored = store.pending(ALICE, 0, 10).expect("pending");
+    assert_eq!((stored.len(), &stored[0].payload), (1, &json!("first")));
+}
+
+#[test]
+fn the_queue_dir_is_0700_and_the_journal_0600() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let dir = tmp.path().join("trusty-events").join("queue");
+    let store = JournalStore::open(&dir).expect("open");
+    store.publish(ALICE, "m", json!(1)).expect("publish");
+    let mode = |p: &Path| std::fs::metadata(p).expect("stat").permissions().mode() & 0o777;
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(mode(&dir.join(JOURNAL_FILE)), 0o600);
+    drop(store);
+
+    // A journal left wider is narrowed on open.
+    let journal = dir.join(JOURNAL_FILE);
+    std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o644)).expect("widen");
+    drop(JournalStore::open(&dir).expect("reopen"));
+    assert_eq!(mode(&journal), 0o600);
+}
+
+#[tokio::test]
+async fn an_ack_of_an_unknown_id_is_an_error_and_changes_nothing() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let shared = served(journal_queue(tmp.path()));
+    result(&publish(&shared, "m1", json!(1)).await);
+    let before = std::fs::read(tmp.path().join(JOURNAL_FILE)).expect("read");
+
+    let refused = ack(&shared, "never-published").await;
+    assert!(
+        error_message(&refused).contains("never-published"),
+        "{refused}"
+    );
+    assert_eq!(
+        std::fs::read(tmp.path().join(JOURNAL_FILE)).expect("read"),
+        before,
+        "nothing written"
+    );
+    let mut reader = stream(&shared, ALICE).await;
+    assert_eq!(next_message(&mut reader).await.message_id, "m1");
+}
+
+/// A store whose every write fails.
+struct FailingStore;
+
+impl QueueStore for FailingStore {
+    fn publish(&self, _: &str, _: &str, _: Value) -> Result<Published, QueueError> {
+        Err(QueueError::Io {
+            action: "append to",
+            path: "queue.ndjson".into(),
+            source: std::io::Error::other("injected write failure"),
+        })
+    }
+
+    fn pending(&self, _: &str, _: u64, _: usize) -> Result<Vec<QueuedMessage>, QueueError> {
+        Err(QueueError::Broken {
+            path: "queue.ndjson".into(),
+        })
+    }
+
+    fn ack(&self, _: &str, _: &str) -> Result<AckOutcome, QueueError> {
+        Err(QueueError::Broken {
+            path: "queue.ndjson".into(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_store_write_error_is_an_rpc_error_not_a_success() {
+    let shared = served(Queue::new(Arc::new(FailingStore), MAX_QUEUE_STREAMS));
+    let published = publish(&shared, "m1", json!(1)).await;
+    assert!(
+        error_message(&published).contains("injected write failure"),
+        "{published}"
+    );
+    assert!(error_message(&ack(&shared, "m1").await).contains("refused writes"));
+    let mut reader = stream(&shared, ALICE).await;
+    let ended = frame(&mut reader).await;
+    assert_eq!(ended["stream"], "error", "{ended}");
+}
+
+#[test]
+fn a_torn_final_record_is_skipped_and_earlier_records_kept() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let store = JournalStore::open(tmp.path()).expect("open");
+    store.publish(ALICE, "a", json!(1)).expect("publish");
+    store.publish(ALICE, "b", json!(2)).expect("publish");
+    store.ack(ALICE, "a").expect("ack");
+    drop(store);
+    let journal = tmp.path().join(JOURNAL_FILE);
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&journal)
+        .expect("open journal");
+    file.write_all(br#"{"op":"publish","seq":9,"recipient":"assis"#)
+        .expect("tear");
+    drop(file);
+
+    let reopened = JournalStore::open(tmp.path()).expect("a torn tail is not fatal");
+    assert_eq!(pending(&reopened), ["b"]);
+    assert_eq!(
+        reopened
+            .publish(ALICE, "a", json!(0))
+            .expect("publish")
+            .status,
+        MessageStatus::Delivered
+    );
+    reopened
+        .publish(ALICE, "c", json!(3))
+        .expect("append after the tear");
+    drop(reopened);
+    let again = JournalStore::open(tmp.path()).expect("the rewrite left no torn line");
+    assert_eq!(pending(&again), ["b", "c"]);
+}
+
+#[test]
+fn a_corrupt_record_before_the_last_fails_the_open() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let store = JournalStore::open(tmp.path()).expect("open");
+    store.publish(ALICE, "a", json!(1)).expect("publish");
+    drop(store);
+    let journal = tmp.path().join(JOURNAL_FILE);
+    let text = std::fs::read_to_string(&journal).expect("read");
+    std::fs::write(&journal, format!("not json\n{text}")).expect("corrupt");
+    match JournalStore::open(tmp.path()) {
+        Err(QueueError::Corrupt { line: 1, .. }) => {}
+        Err(other) => panic!("expected Corrupt at line 1, got {other}"),
+        Ok(_) => panic!("a corrupt middle record must fail the open"),
+    }
+}
+
+#[test]
+fn a_leftover_compaction_temp_file_is_discarded_on_open() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let store = JournalStore::open(tmp.path()).expect("open");
+    store.publish(ALICE, "a", json!(1)).expect("publish");
+    drop(store);
+    // A crash after the temp write and before the rename leaves this behind.
+    let temp = tmp.path().join(COMPACT_TEMP_FILE);
+    std::fs::write(&temp, b"{\"op\":\"publish\",\"seq\":1,\"recip").expect("leave temp");
+
+    let reopened = JournalStore::open(tmp.path()).expect("recover");
+    assert!(!temp.exists(), "the leftover temp file is removed");
+    assert_eq!(pending(&reopened), ["a"]);
+}
+
+#[tokio::test]
+async fn an_empty_or_oversized_name_is_refused() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let shared = served(journal_queue(tmp.path()));
+    let long = "x".repeat(super::wire::MAX_NAME_BYTES + 1);
+    for (recipient, id) in [
+        ("", "m"),
+        (ALICE, ""),
+        (long.as_str(), "m"),
+        (ALICE, "a\nb"),
+    ] {
+        let params = json!({"recipient": recipient, "message_id": id, "payload": 1});
+        let refused = call(&shared, METHOD_QUEUE_PUBLISH, params).await;
+        assert!(!error_message(&refused).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_request_field_is_refused() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let shared = served(journal_queue(tmp.path()));
+    let params = json!({"recipient": ALICE, "message_id": "m", "payload": 1, "not_before": 5});
+    let refused = call(&shared, METHOD_QUEUE_PUBLISH, params).await;
+    assert!(error_message(&refused).contains("not_before"), "{refused}");
+}

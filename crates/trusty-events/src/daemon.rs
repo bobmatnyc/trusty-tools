@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use crate::bus::{DEFAULT_CAPACITY, EventBus, EventBusConfig};
 use crate::log::{DEFAULT_RETAIN_DAYS, DurableLog, LogConfig, LogError};
+use crate::queue::{Queue, QueueError};
 use crate::serve::{self, ServeError, ServeLimits};
 
 /// Ring capacity when none is given (DOC-73 §4.3).
@@ -53,14 +54,19 @@ pub struct DaemonConfig {
     pub retain_days: u32,
     /// Events held in memory for live readers.
     pub ring_capacity: usize,
+    /// The queue journal's directory, created 0700 (#13151). Defaults to
+    /// [`default_queue_dir_beside`] the log directory.
+    pub queue_dir: PathBuf,
 }
 
 impl DaemonConfig {
     /// A configuration with these paths and the default counts.
     pub fn new(socket: PathBuf, log_dir: PathBuf) -> Self {
+        let queue_dir = default_queue_dir_beside(&log_dir);
         Self {
             socket,
             log_dir,
+            queue_dir,
             retain_days: DEFAULT_LOG_RETAIN_DAYS,
             ring_capacity: DEFAULT_RING_CAPACITY,
         }
@@ -76,12 +82,29 @@ pub fn default_log_dir() -> Result<PathBuf, LogError> {
     LogConfig::resolve_default().map(|config| config.dir)
 }
 
+/// The queue directory beside `log_dir`: `<data dir>/trusty-events/queue/`
+/// for the default log directory (#13151).
+///
+/// Why: a test that points the log into a tempdir gets its queue there too,
+/// never in the live data directory.
+/// Test: `tests/daemon_queue.rs::a_queued_message_survives_a_restart_until_its_ack`.
+pub fn default_queue_dir_beside(log_dir: &Path) -> PathBuf {
+    match log_dir.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(QUEUE_SUBDIR),
+        _ => log_dir.join(QUEUE_SUBDIR),
+    }
+}
+
+/// The queue directory's name beside the log directory.
+const QUEUE_SUBDIR: &str = "queue";
+
 /// Why the daemon stopped with an error.
 ///
 /// Why: the binary exits non-zero on every arm and prints the chain; each arm
 /// names a different thing for an operator to fix.
 /// What: `Serve` for the socket (bind refused, accept loop exhausted), `Log`
-/// for opening the durable log, `LogWriter` for a log write that failed while
+/// for opening the durable log, `Queue` for opening the queue journal,
+/// `LogWriter` for a log write that failed while
 /// serving, `DrainTimeout` for a writer that did not finish at shutdown.
 /// Test: `tests/daemon_exit.rs`.
 #[derive(Debug, thiserror::Error)]
@@ -93,6 +116,9 @@ pub enum DaemonError {
     /// The durable log could not be opened.
     #[error("open the trusty-events log: {0}")]
     Log(#[from] LogError),
+    /// The queue journal could not be opened (#13151).
+    #[error("open the trusty-events queue: {0}")]
+    Queue(#[from] QueueError),
     /// The log writer failed while serving (#9075).
     #[error("the trusty-events log writer failed: {reason}")]
     LogWriter {
@@ -116,7 +142,8 @@ pub enum DaemonError {
 /// # Errors
 ///
 /// [`DaemonError::Serve`] when the socket is refused or the accept loop gives
-/// up; [`DaemonError::Log`] when the log cannot be opened. `Ok` after a clean
+/// up; [`DaemonError::Log`] when the log cannot be opened;
+/// [`DaemonError::Queue`] when the queue journal cannot be opened. `Ok` after a clean
 /// shutdown.
 ///
 /// Test: `tests/daemon_exit.rs::a_second_instance_exits_non_zero_while_the_first_serves`,
@@ -127,6 +154,24 @@ pub async fn run(
     shutdown: impl Future<Output = ()> + Send,
 ) -> Result<(), DaemonError> {
     let listener = serve::bind(&config.socket).await?;
+    // #13151: the queue fails closed like the log; it opens first so a
+    // refusal leaves no log writer to drain.
+    let queue_dir = config.queue_dir.clone();
+    let queue = match tokio::task::spawn_blocking(move || Queue::open(&queue_dir)).await {
+        Ok(Ok(queue)) => Arc::new(queue),
+        Ok(Err(e)) => {
+            unlink_socket(&config.socket);
+            return Err(e.into());
+        }
+        Err(e) => {
+            unlink_socket(&config.socket);
+            return Err(DaemonError::Queue(QueueError::Io {
+                action: "open (task ended)",
+                path: config.queue_dir.clone(),
+                source: std::io::Error::other(e.to_string()),
+            }));
+        }
+    };
     let log_config = LogConfig {
         dir: config.log_dir.clone(),
         retain_days: config.retain_days,
@@ -142,6 +187,7 @@ pub async fn run(
     tracing::info!(
         socket = %config.socket.display(),
         log_dir = %config.log_dir.display(),
+        queue_dir = %config.queue_dir.display(),
         next_seq = recovered.next_seq,
         "trusty-events serving"
     );
@@ -163,7 +209,14 @@ pub async fn run(
             }
         }
     };
-    let served = serve::serve_with(&listener, Arc::clone(&bus), ServeLimits::default(), stop).await;
+    let served = serve::serve_with_queue(
+        &listener,
+        Arc::clone(&bus),
+        Some(queue),
+        ServeLimits::default(),
+        stop,
+    )
+    .await;
 
     // #9075: stop handing out seq, then let the writer drain what it holds,
     // so every seq already handed out is on disk for the next start.

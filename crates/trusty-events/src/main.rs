@@ -3,12 +3,13 @@
 //! Why: ADR-0065 runs the bus as its own launchd-supervised process. This is
 //! that process's entry point; the library holds the behaviour.
 //! What: parses `serve [--socket P] [--log-dir P] [--retain-days N]
-//! [--ring-capacity N]`, defaulting the paths to
-//! `control_bus::events_socket_path()` and
-//! `<data dir>/trusty-events/event_log/`, logs to stderr (`RUST_LOG`,
+//! [--ring-capacity N] [--queue-dir P]`, defaulting the paths to
+//! `control_bus::events_socket_path()`,
+//! `<data dir>/trusty-events/event_log/` and the `queue/` directory beside
+//! the log (#13151), logs to stderr (`RUST_LOG`,
 //! default `info`), and serves until SIGTERM or SIGINT. Exit 0 after a clean
 //! shutdown; exit 1, with the error chain on stderr, when the socket is held
-//! by another instance or cannot be bound, the log cannot be opened, or the
+//! by another instance or cannot be bound, the log or the queue cannot be opened, or the
 //! accept loop gives up; exit 2 on a usage error.
 //! Test: `tests/daemon_exit.rs`, `tests/daemon_wire.rs`.
 
@@ -51,6 +52,10 @@ struct ServeArgs {
     /// Events held in memory for live readers.
     #[arg(long, default_value_t = DEFAULT_RING_CAPACITY)]
     ring_capacity: usize,
+    /// Queue journal directory (#13151). Default: `queue/` beside the log
+    /// directory.
+    #[arg(long)]
+    queue_dir: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -100,6 +105,9 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     let mut config = DaemonConfig::new(socket, log_dir);
     config.retain_days = args.retain_days;
     config.ring_capacity = args.ring_capacity;
+    if let Some(queue_dir) = args.queue_dir {
+        config.queue_dir = queue_dir;
+    }
     run(config, trusty_common::shutdown_signal())
         .await
         .context("trusty-events stopped")

@@ -13,7 +13,9 @@
 //! connection decides which it is. The bus assigns one `seq` to every accepted
 //! event, keeps a bounded ring for live readers, and appends each event to a
 //! day-rotated NDJSON log under `<data dir>/trusty-events/event_log/` so `seq`
-//! and replay survive a restart.
+//! and replay survive a restart. The same socket serves an opt-in durable
+//! per-recipient queue, `events.queue.*`, journaled under
+//! `<data dir>/trusty-events/queue/` (#13151).
 //!
 //! The Rust API is internal to trusty-*, carries no stability promise, and no
 //! other workspace crate links it (ADR-0065 decision 1). The wire contract
@@ -34,6 +36,8 @@ pub mod daemon;
 mod health;
 mod ingest;
 mod log;
+// See #13151: the durable per-recipient queue.
+mod queue;
 mod serve;
 mod subscribe;
 
@@ -46,4 +50,5 @@ mod tests;
 
 pub use daemon::{DaemonConfig, DaemonError, run};
 pub use log::LogError;
+pub use queue::QueueError;
 pub use serve::ServeError;
