@@ -277,7 +277,7 @@ fn list_thread_files(home: &Path, out: &mut Scheduled) -> Option<(PathBuf, Vec<P
         found.push((modified, entry.path()));
     }
     // Newest first, so the file cap and the byte budget drop the oldest.
-    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.sort_by_key(|a| std::cmp::Reverse(a.0));
     if found.len() > MAX_THREAD_FILES {
         found.truncate(MAX_THREAD_FILES);
         out.truncated = true;
