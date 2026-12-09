@@ -264,12 +264,51 @@ async fn forget_removes_own_drawers_and_refuses_another_assistants() {
     );
 }
 
+/// Why: #12453 — the launcher's own PATH search found no binary on EVO, whose
+/// wrapper cannot pass `TA_M47_TRUSTY_MEMORY_BIN`, and the test then polled
+/// for minutes before it failed.
+/// What: returns `TA_M47_TRUSTY_MEMORY_BIN` as given; else the first
+/// executable of `$CARGO_TARGET_DIR/debug/trusty-memory` (the workspace
+/// `target/debug/trusty-memory` when unset), then `trusty-memory` on PATH
+/// outside a `shims` dir; panics at once, naming all three, when none exists.
+/// Test: `a_fact_survives_a_daemon_restart`.
+fn trusty_memory_bin() -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(bin) = std::env::var_os("TA_M47_TRUSTY_MEMORY_BIN") {
+        return std::path::PathBuf::from(bin);
+    }
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
+    let mut candidates = vec![target.join("debug/trusty-memory")];
+    if let Some(path) = std::env::var_os("PATH") {
+        candidates.extend(
+            std::env::split_paths(&path)
+                .map(|dir| dir.join("trusty-memory"))
+                .filter(|bin| !bin.components().any(|c| c.as_os_str() == "shims")),
+        );
+    }
+    let executable = |bin: &std::path::Path| {
+        std::fs::metadata(bin)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    match candidates.iter().find(|bin| executable(bin.as_path())) {
+        Some(bin) => bin.clone(),
+        None => panic!(
+            "no trusty-memory binary: TA_M47_TRUSTY_MEMORY_BIN is unset, {} is not an \
+             executable file, and PATH has none outside a shims dir. Supply one: set \
+             TA_M47_TRUSTY_MEMORY_BIN=<path>, or `cargo build -p trusty-memory` into that \
+             target dir, or put trusty-memory on PATH",
+            candidates[0].display()
+        ),
+    }
+}
+
 /// Start the sandbox daemon in `dir` through the repo launcher; wait for RPC.
 async fn start_sandbox(launcher: &std::path::Path, dir: &std::path::Path) -> tokio::process::Child {
     let mut command = tokio::process::Command::new(launcher);
-    if let Some(bin) = std::env::var_os("TA_M47_TRUSTY_MEMORY_BIN") {
-        command.arg("--bin").arg(bin);
-    }
+    // #12453: resolve the binary here, so a miss fails before the launcher spawns.
+    command.arg("--bin").arg(trusty_memory_bin());
     let child = command
         .arg("--dir")
         .arg(dir)
@@ -317,9 +356,11 @@ async fn stop_sandbox(
 /// is recalled from the same assistant palace; its correction stays the
 /// current value after the restart too.
 #[tokio::test]
-#[ignore = "needs sandbox trusty-memory daemon: TA_M47_TRUSTY_MEMORY_BIN=<trusty-memory binary> \
-            cargo test -p trusty-assistants --lib -- --ignored a_fact_survives_a_daemon_restart; \
-            the test starts and stops it only via scripts/sandbox_memory_daemon.sh"]
+#[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
+            $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
+            outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
+            a_fact_survives_a_daemon_restart; the test starts and stops the daemon only via \
+            scripts/sandbox_memory_daemon.sh"]
 async fn a_fact_survives_a_daemon_restart() {
     let launcher = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../scripts/sandbox_memory_daemon.sh");
