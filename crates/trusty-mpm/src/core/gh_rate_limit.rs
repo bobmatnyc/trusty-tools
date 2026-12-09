@@ -18,6 +18,7 @@ use crate::core::gh_session_shim::{
     RATE_LIMIT_REFUSAL_MARKER, RATE_LIMIT_RESET_EPOCH_OPEN, RATE_LIMIT_SHORT_WINDOW_MARKER,
     RATE_LIMIT_UNKNOWN_KIND_MARKER,
 };
+use crate::core::gh_shim_cooldown::GRAPHQL_COOLDOWN_MARKER;
 
 /// Consecutive rate-limited polls that end the wait with an error.
 ///
@@ -47,13 +48,20 @@ pub struct RateLimited {
 /// short-window line ([`RATE_LIMIT_SHORT_WINDOW_MARKER`]) also gives
 /// `reset_epoch: None`, so [`backoff_secs`] backs off exponentially instead
 /// of sleeping to the hourly reset, and so does the unknown-kind line
-/// ([`RATE_LIMIT_UNKNOWN_KIND_MARKER`]). No marker gives `None`.
+/// ([`RATE_LIMIT_UNKNOWN_KIND_MARKER`]). The shared-cooldown line
+/// ([`GRAPHQL_COOLDOWN_MARKER`]) reads its `(epoch N)` as the reset, so the
+/// caller waits out the cooldown (#13083). No marker gives `None`.
 /// Test: `classify_reads_the_shim_refusal_and_its_reset_epoch`,
+/// `classify_reads_the_cooldown_line_as_a_backoff_until_its_epoch`,
 /// `classify_reads_the_short_window_line_as_a_backoff_with_no_reset`,
 /// `classify_reads_the_unknown_kind_line_as_a_backoff_with_no_reset`.
 pub fn classify(err: &anyhow::Error) -> Option<RateLimited> {
     let text = format!("{err:#}");
-    let Some(at) = text.find(RATE_LIMIT_REFUSAL_MARKER) else {
+    // #13083: the cooldown line carries the stamp's epoch, read like a reset.
+    let marked = text
+        .find(RATE_LIMIT_REFUSAL_MARKER)
+        .or_else(|| text.find(GRAPHQL_COOLDOWN_MARKER));
+    let Some(at) = marked else {
         // #11233: quota left — a short-window limit, never a sleep to the reset.
         // #11803: an unread quota is a short backoff too.
         return (text.contains(RATE_LIMIT_SHORT_WINDOW_MARKER)
@@ -76,13 +84,16 @@ pub fn classify(err: &anyhow::Error) -> Option<RateLimited> {
 /// lookup failed has no epoch either.
 /// What: the short-window name when [`RATE_LIMIT_SHORT_WINDOW_MARKER`] is in
 /// the error chain, the unknown-kind name for [`RATE_LIMIT_UNKNOWN_KIND_MARKER`]
-/// (#11803), else the primary name.
-/// Test: `classify_reads_the_short_window_line_as_a_backoff_with_no_reset`,
+/// (#11803), the cooldown name for [`GRAPHQL_COOLDOWN_MARKER`] (#13083), else
+/// the primary name.
+/// Test: `classify_reads_the_cooldown_line_as_a_backoff_until_its_epoch`, `classify_reads_the_short_window_line_as_a_backoff_with_no_reset`,
 /// `classify_reads_the_unknown_kind_line_as_a_backoff_with_no_reset`,
 /// `a_short_window_refusal_is_not_reported_as_the_primary_limit`.
 pub fn limit_name(err: &anyhow::Error) -> &'static str {
     let text = format!("{err:#}");
-    if text.contains(RATE_LIMIT_SHORT_WINDOW_MARKER) {
+    if text.contains(GRAPHQL_COOLDOWN_MARKER) {
+        "shared GraphQL cooldown after a secondary rate limit"
+    } else if text.contains(RATE_LIMIT_SHORT_WINDOW_MARKER) {
         "short-window or secondary GraphQL rate limit"
     } else if text.contains(RATE_LIMIT_UNKNOWN_KIND_MARKER) {
         "GraphQL rate limit of unknown kind"
@@ -203,16 +214,15 @@ mod tests {
              1797027000), after a short-window or secondary rate-limit refusal; REST calls \
              still run. tm did not call gh."
         );
-        let until = Some(RateLimited {
+        let hit = RateLimited {
             reset_epoch: Some(1_797_027_000),
-        });
-        assert_eq!(classify(&err), until);
-        assert_eq!(classify_any(&err), until);
+        };
+        assert_eq!(classify(&err), Some(hit));
+        assert_eq!(classify_any(&err), Some(hit));
         assert_eq!(
             limit_name(&err),
             "shared GraphQL cooldown after a secondary rate limit"
         );
-        let hit = until.expect("classified");
         assert_eq!(backoff_secs(hit, 1_797_026_900, 20, 1), 100);
     }
 

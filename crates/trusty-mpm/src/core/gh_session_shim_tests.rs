@@ -166,6 +166,7 @@ fn the_shim_script_names_the_login_and_never_a_token() {
     let script = shim_script(
         &verified("github.com", Path::new("/home/me/.config/gh")),
         Path::new("/opt/homebrew/bin/gh"),
+        Path::new("/state/gh-shim"),
         5,
     )
     .expect("script");
@@ -191,6 +192,7 @@ fn a_ghes_shim_exports_gh_enterprise_token() {
     let script = shim_script(
         &verified("ghe.corp", Path::new("/gh")),
         Path::new("/bin/gh"),
+        Path::new("/state/gh-shim"),
         5,
     )
     .expect("script");
@@ -203,14 +205,22 @@ fn a_ghes_shim_exports_gh_enterprise_token() {
 fn the_shim_refuses_a_login_it_cannot_quote() {
     let mut bad = verified("github.com", Path::new("/gh"));
     bad.login = "octo'; rm -rf ~; '".into();
-    assert!(shim_script(&bad, Path::new("/bin/gh"), 5).is_err());
+    assert!(shim_script(&bad, Path::new("/bin/gh"), Path::new("/state/gh-shim"), 5).is_err());
     let dir = verified("github.com", Path::new("/it's/gh"));
-    assert!(shim_script(&dir, Path::new("/bin/gh"), 5).is_err());
+    assert!(shim_script(&dir, Path::new("/bin/gh"), Path::new("/state/gh-shim"), 5).is_err());
     let leading_dash = VerifiedLogin {
         login: "-u".into(),
         ..verified("github.com", Path::new("/gh"))
     };
-    assert!(shim_script(&leading_dash, Path::new("/bin/gh"), 5).is_err());
+    assert!(
+        shim_script(
+            &leading_dash,
+            Path::new("/bin/gh"),
+            Path::new("/state/gh-shim"),
+            5
+        )
+        .is_err()
+    );
 }
 
 /// Two pins for one login on one host but different dirs never share a shim.
