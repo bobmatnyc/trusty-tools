@@ -145,12 +145,15 @@ fn skip_heads(raw: &[String]) -> usize {
                 Some(offset) => at += offset + 1,
                 None => break,
             }
-        } else if word.ends_with(')')
+        } else if
+        // A case-arm pattern: ends in `)`, does not assign, and follows `in`
+        // or opens the segment (after `;;`).
+        (word.ends_with(')')
             && !is_assignment(inside)
-            && (at == 0 || matches!(raw[at - 1].as_str(), "in" | ";;"))
+            && (at == 0 || matches!(raw[at - 1].as_str(), "in" | ";;")))
+            // A lone `{` or `(` opening a body, or a `;;` closing an arm.
+            || matches!(word.as_str(), "{" | "(" | ";;")
         {
-            at += 1;
-        } else if matches!(word.as_str(), "{" | "(" | ";;") {
             at += 1;
         } else {
             break;
