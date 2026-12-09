@@ -187,7 +187,8 @@ fn the_wire_structs_match_the_source() {
         // #12633: #12624 added `usage_log`; #12453 added `kind`.
         // #12453 M23: `thread`, sent at protocol 3; the console sends none.
         // #12832 Dc4: `files_session`, sent at protocol 4; mirrored.
-        // #12453: `origin`; the console sends none, so its turns are not owner turns.
+        // #12453: `origin`; the console sends `cli` only for the configured
+        // tailnet owner (`owner_origin::ask_origin`), else none.
         [
             "protocol: u32",
             "question: String",
@@ -291,6 +292,7 @@ fn the_wire_shapes_are_pinned() {
         files_session: None,
         thread_key: None,
         client_surface: None,
+        origin: None,
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
@@ -305,6 +307,22 @@ fn the_wire_shapes_are_pinned() {
         serde_json::to_value(&surfaced).expect("ser"),
         json!({"protocol": 1, "question": "q", "client_surface": "tui"})
     );
+    // #12453: the owner origin goes as `"origin": "cli"`, the one value
+    // trusty-assistants' owner-channel rule accepts; `None` is omitted above.
+    let owner = AskRequest {
+        origin: Some(AskOrigin::Cli),
+        client_surface: None,
+        ..surfaced
+    };
+    assert_eq!(
+        serde_json::to_value(&owner).expect("ser"),
+        json!({"protocol": 1, "question": "q", "origin": "cli"})
+    );
+    declares(
+        OWNER_TURNS,
+        "#[serde(rename_all = \"snake_case\")]\npub enum AskOrigin {\n    /// `ta ask` at the owner's terminal: the owner channel.\n    Cli,",
+    );
+    declares(OWNER_TURNS, "matches!(origin, Some(Self::Cli))");
     let answer = AskReply {
         protocol: 1,
         daemon_pid: 7,
@@ -350,6 +368,7 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         files_session: None,
         thread_key: None,
         client_surface: None,
+        origin: None,
     };
     let line = serde_json::to_string(&req).expect("ser");
     assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);
@@ -381,6 +400,7 @@ fn a_files_session_goes_at_version_4_and_a_bad_one_is_refused() {
         files_session: Some(session),
         thread_key: None,
         client_surface: None,
+        origin: None,
     };
     let wire = json!({"protocol": 4, "question": "q", "files_session": "thr_0123456789abcdef"});
     assert_eq!(serde_json::to_value(&req).expect("ser"), wire);
