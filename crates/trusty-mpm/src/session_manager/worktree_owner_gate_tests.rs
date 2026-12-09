@@ -547,3 +547,46 @@ fn host_tree_gate_permits_an_unowned_unlocked_tree() {
         Ok(())
     );
 }
+
+// ── #13115: the live probe stays live; a missing list refuses ────────────────
+
+#[test]
+fn lock_liveness_in_refuses_a_list_that_could_not_be_read() {
+    let v = lock_liveness_in(Path::new("/nowhere"), None);
+    assert!(matches!(&v, LockLiveness::Refused(why) if why.contains("could not be asked")));
+}
+
+/// The destructive reclaim (`agent_ownership_blocks`) and `tm pr cleanup`
+/// (`OwnerGate::host`) must read git on EVERY call. A memo would answer the
+/// second call from the first: the tree would still read unlocked after an
+/// operator locked it between the two.
+#[test]
+fn the_live_gate_asks_git_again_on_every_call() {
+    let fx = GitWorktreeFixture::new();
+    let wt = agent_tree(&fx, "agent-live");
+    let owners = SessionOwners::default();
+    let session = |_: &str| SessionEnd::Caller;
+    let host = OwnerGate::host(&no_agent, &session);
+
+    assert_eq!(owner_refusal(&wt, &host), None, "unlocked: no refusal");
+    assert_eq!(
+        crate::session_manager::worktree_reclaim_ownership::agent_ownership_blocks(
+            &wt, &no_agent, &owners
+        ),
+        None
+    );
+
+    fx.lock_worktree(&wt);
+
+    assert!(
+        owner_refusal(&wt, &host).is_some(),
+        "`OwnerGate::host` (pr_cleanup) must see the lock added since the last call"
+    );
+    assert!(
+        crate::session_manager::worktree_reclaim_ownership::agent_ownership_blocks(
+            &wt, &no_agent, &owners
+        )
+        .is_some(),
+        "the reclaim gate must see the lock added since the last call"
+    );
+}

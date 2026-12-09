@@ -31,14 +31,14 @@ use super::survey::{
     PrRef, Reason, ReasonCode, SizeNote, TierCounts, WorktreeFacts, WorktreeTier, classify_tier,
     group_by_session,
 };
+use super::worktree_list_memo::{WorktreeListMemo, WorktreeLister};
 use crate::session_manager::worktree_keep_list::KeepList;
-use crate::session_manager::worktree_owner_gate::lock_liveness_in;
 use crate::session_manager::worktree_ownership::{SentinelOwner, read_sentinel_owner};
 use crate::session_manager::worktree_reclaim::{
     AgentStateProbe, BranchPrState, LiveClaims, ReclaimGate, ReclaimVerdict, classify_with_lock,
 };
 use crate::session_manager::worktree_registry::{
-    RegisteredWorktree, ScannedWorktree, list_registered_worktrees, scan_registered_worktrees,
+    ScannedWorktree, list_registered_worktrees, scan_registered_worktrees,
 };
 use crate::session_manager::worktree_safety::DirtyWorktree;
 
@@ -218,10 +218,6 @@ pub(crate) fn run(
     )
 }
 
-/// What the survey asks git for: the worktrees registered for the repository
-/// that owns the anchor path (#13115).
-pub(crate) type WorktreeLister<'a> = &'a dyn Fn(&Path) -> Option<Vec<RegisteredWorktree>>;
-
 /// [`run`], with the `git worktree list` probe injected (#13115).
 ///
 /// Why: the survey's lock check (#7771 condition a) lists a repository's
@@ -257,6 +253,8 @@ pub(crate) fn run_with_lister(
             Budget::Left(left) => Measured::Figure((probes.measure)(path, left)),
         }
     };
+    // #13115: the registered-worktree lists, one per repository, for THIS pass.
+    let list_memo = WorktreeListMemo::new(lister);
     let mut grouped: BTreeMap<PathBuf, Vec<DiskWorktree>> = BTreeMap::new();
     let cache: RefCell<HashMap<PathBuf, Option<DirtyWorktree>>> = RefCell::new(HashMap::new());
     // One dirt probe per worktree, shared by the reclaim classifier and the
@@ -294,7 +292,7 @@ pub(crate) fn run_with_lister(
                 probes,
                 &probe_dirt,
                 &measure,
-                lister,
+                &list_memo,
                 left,
             ),
         };
@@ -387,15 +385,16 @@ fn inspect(
     probes: &DiskProbes<'_>,
     probe_dirt: &dyn Fn(&Path) -> Option<DirtyWorktree>,
     measure: &dyn Fn(&Path) -> Measured,
-    lister: WorktreeLister<'_>,
+    list_memo: &WorktreeListMemo<'_>,
     left: Option<Duration>,
 ) -> DiskWorktree {
     // #6929: the lookup is the expensive probe and the only one that reaches
     // the network, so it is the one the remaining budget has to bound.
     let pr = (probes.pr_state)(scanned, left);
     let claim = probes.claims.claim_state(&scanned.path);
-    // #13115: gates 1 and 4 ask who holds the tree's git lock through `lister`.
-    let lock = |path: &Path| lock_liveness_in(path, lister(path).as_deref());
+    // #13115: gates 1 and 4 ask who holds the tree's git lock, answered from the
+    // pass's one list of this repository instead of a `git` fork per tree.
+    let lock = |path: &Path| list_memo.lock_liveness(&scanned.registry_root, path);
     let verdict = classify_with_lock(
         &scanned.path,
         scanned.admission,

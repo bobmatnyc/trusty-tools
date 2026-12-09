@@ -567,7 +567,7 @@ fn survey_fixture_via(
     keep_patterns: &[String],
     deadline: Option<Instant>,
     group_by: GroupBy,
-    lister: survey_run::WorktreeLister<'_>,
+    lister: crate::disk::worktree_list_memo::WorktreeLister<'_>,
 ) -> super::DiskSurvey {
     let keep_list = KeepList::from_patterns(keep_patterns);
     let pr_state = |_: &ScannedWorktree, _: Option<Duration>| fixed.pr.clone();
