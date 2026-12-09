@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::json;
 
-use super::{Scripted, empty_servers, instance, text, tool_call};
+use super::{Scripted, empty_servers, instance, text, tool_call, without_date_line};
 use crate::agents::FALLBACK_MODEL;
 use crate::ask::{
     AskEngine, AskError, AskKind, OKG_SEARCH_TOOL_NAME, TurnLog, TurnRecord, ask_log_line,
@@ -402,7 +402,11 @@ async fn no_match_leaves_the_system_prompt_unchanged() {
 
     let system = system_for(&home, &tmp, "What is the weather like on Mars?").await;
     let instructions = home.read_instructions().unwrap();
-    assert_eq!(system, crate::ask::system_prompt(&home, &instructions));
+    // #12453: the model also gets the date line; the rest is the pinned prompt.
+    assert_eq!(
+        without_date_line(&system),
+        crate::ask::system_prompt(&home, &instructions)
+    );
 }
 
 /// The recall entry line of `system` that contains `needle`.

@@ -209,6 +209,19 @@ pub(super) fn instance(tmp: &tempfile::TempDir) -> AssistantHome {
     home
 }
 
+/// #12453: `prompt` without its `Current date and time:` line, so a test can
+/// pin the rest of the system prompt byte for byte. Panics when the line is
+/// absent, which is itself the assertion that the model received one.
+pub(super) fn without_date_line(prompt: &str) -> String {
+    let start = prompt
+        .find("\nCurrent date and time:")
+        .expect("the system prompt carries the current date and time");
+    let end = prompt[start + 1..]
+        .find('\n')
+        .map_or(prompt.len(), |at| start + 1 + at);
+    format!("{}{}", &prompt[..start], &prompt[end..])
+}
+
 /// #12453: grant `home` the `send_email` tool, as `[grants] send_email =
 /// "approve"`. Call it at most once, and not beside another `[grants]` table.
 pub(super) fn grant_send_email(home: &AssistantHome) {

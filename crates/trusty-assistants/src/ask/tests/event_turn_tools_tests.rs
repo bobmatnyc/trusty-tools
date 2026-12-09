@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::{Scripted, empty_servers, instance, text, tool_names, unbound};
+use super::{Scripted, empty_servers, instance, text, tool_names, unbound, without_date_line};
 use crate::ask::about_me::{AboutTurn, is_read_class};
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
@@ -525,6 +525,8 @@ async fn a_full_turn_prompt_is_unchanged() {
             None,
         ] {
             let (_tmp, home, prompt, _) = received(origin, false, granted).await;
+            // #12453: every turn also carries the date line; pin the rest.
+            let prompt = without_date_line(&prompt);
             let instructions = home.read_instructions().expect("instructions");
             let pinned = prompt_at_2fa2f34224(&home, &instructions);
             assert_eq!(prompt, pinned, "{origin:?} granted={granted}");
@@ -537,6 +539,27 @@ async fn a_full_turn_prompt_is_unchanged() {
             );
         }
     }
+}
+
+/// #12453: the helper renders weekday, date, time and offset of a fixed
+/// instant, and a model-received system message carries the line.
+#[tokio::test]
+async fn the_current_time_line_names_weekday_date_time_and_offset() {
+    let at = chrono::DateTime::parse_from_rfc3339("2026-12-09T10:30:45+05:30").expect("instant");
+    let line = crate::ask::current_time_line(&at);
+    assert!(
+        line.starts_with("Current date and time: Wednesday, 2026-12-09 10:30 (UTC+05:30)."),
+        "{line}"
+    );
+    assert!(!line.contains('\n'), "{line}");
+    let utc = chrono::DateTime::parse_from_rfc3339("2026-01-14T00:05:00+00:00").expect("instant");
+    assert!(
+        crate::ask::current_time_line(&utc)
+            .starts_with("Current date and time: Wednesday, 2026-01-14 00:05 (UTC+00:00)."),
+    );
+    let (_tmp, _home, system, _) = received(Some(AskOrigin::Cli), false, false).await;
+    assert!(system.contains("Current date and time:"), "{system}");
+    assert!(!without_date_line(&system).contains("Current date and time:"));
 }
 
 /// The composed name of the trusty-memory recall tool, built at run time.

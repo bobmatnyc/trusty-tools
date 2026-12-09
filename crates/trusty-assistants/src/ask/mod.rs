@@ -190,7 +190,7 @@ pub use error::AskError;
 pub use mail::{SEND_EMAIL_TOOL_NAME, SendEmailTool};
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
 pub use owner_turns::AskOrigin;
-pub use prompt::{system_prompt, turn_prompt, turn_prompt_in}; // #12453 F3: thread-scoped prompt.
+pub use prompt::{current_time_line, system_prompt, turn_prompt, turn_prompt_in}; // #12453 F3: thread-scoped prompt.
 pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
 pub use save_markdown::{FilesSession, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
@@ -532,6 +532,10 @@ impl AskEngine {
             system.push_str("\n---\n");
             system.push_str(&state);
         }
+        // #12453: the model gets the host-local date and time every turn, after
+        // the state block and before recall.
+        system.push('\n');
+        system.push_str(&current_time_line(&chrono::Local::now().fixed_offset()));
         // #11650: replay only the newest turns that fit the limits.
         let window = replay_window(&turns, limits.max_replay_turns, limits.max_replay_chars);
         // #12453: recall matching turns from before the window into the system
