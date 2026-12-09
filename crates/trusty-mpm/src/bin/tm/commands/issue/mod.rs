@@ -25,7 +25,7 @@ pub(crate) mod audit;
 pub(crate) mod board;
 pub(crate) mod config;
 pub(crate) mod epic;
-// ar-Tfw: the prompt-injection scan at every issue-text read, and its report.
+// Issue-injection scan: the prompt-injection scan at every issue-text read, and its report.
 pub(crate) mod injection;
 // `tm issue next`: the factory intake by status signal.
 pub(crate) mod next;
@@ -72,7 +72,7 @@ pub(crate) fn issue(cmd: IssueCmd, system: TicketSystemKind) -> anyhow::Result<(
     if let IssueCmd::Board(board_cmd) = cmd {
         return board::run_cli(board_cmd, system);
     }
-    // ar-Tfw: the report reads the local log only; no `gh` identity needed.
+    // Issue-injection scan: the report reads the local log only; no `gh` identity needed.
     if let IssueCmd::InjectionReport { since } = &cmd {
         return injection::report(since);
     }
@@ -259,7 +259,7 @@ fn dispatch<S: TicketSystem>(
                 },
             )?;
         }
-        // ar-Tfw: routed before backend construction in `issue`.
+        // Issue-injection scan: routed before backend construction in `issue`.
         IssueCmd::InjectionReport { since } => injection::report(&since)?,
         IssueCmd::Repair { issue, config } => {
             let (model, source) = load_model_with_source(config.as_deref(), lifecycle)?;

@@ -726,7 +726,7 @@ fn refresh_bypasses_and_rewrites_the_cache() {
     assert_eq!(hit, newer, "--refresh did not rewrite the cache");
 }
 
-/// ar-Tfw: a planted issue read through `cached_snapshot` and scanned as `run`
+/// Issue-injection scan: a planted issue read through `cached_snapshot` and scanned as `run`
 /// does — once fresh, once from the cache — writes one log line in total, and
 /// the snapshot and the rendered list are byte-identical to an unscanned read;
 /// the banner is the only addition and goes to stderr.

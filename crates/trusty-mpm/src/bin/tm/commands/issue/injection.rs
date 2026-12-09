@@ -1,5 +1,5 @@
 //! `tm issue injection-report`, and the read-site hook every `tm issue` verb
-//! that reads issue text calls (owner task ar-Tfw).
+//! that reads issue text calls.
 //!
 //! Why: the scan lives in the library ([`trusty_mpm::core::issue_scan`]); the
 //! binary owns the framework-root resolution and the stderr output.

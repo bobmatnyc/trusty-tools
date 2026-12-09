@@ -486,7 +486,7 @@ impl<R: CommandRunner> EpicBackend for GhEpicBackend<R> {
         let parsed: BodyOnly = serde_json::from_str(&text).map_err(|e| {
             anyhow::anyhow!("failed to parse `gh issue view` body for #{issue}: {e}")
         })?;
-        // ar-Tfw: advisory scan; the body is returned unchanged.
+        // Issue-injection scan: advisory scan; the body is returned unchanged.
         guard(
             "tm-issue-epic",
             issue,
@@ -542,7 +542,7 @@ impl<R: CommandRunner> EpicBackend for GhEpicBackend<R> {
             let detail: BodyAndLabels = serde_json::from_str(&text).map_err(|e| {
                 anyhow::anyhow!("failed to parse `gh issue view` for child #{n}: {e}")
             })?;
-            // ar-Tfw: advisory scan; title and body are kept unchanged.
+            // Issue-injection scan: advisory scan; title and body are kept unchanged.
             let fields = [
                 ("title".to_string(), node.title.as_str()),
                 ("body".to_string(), detail.body.as_str()),
@@ -662,7 +662,7 @@ impl<R: CommandRunner> EpicBackend for GhEpicBackend<R> {
         let parsed: CommentList = serde_json::from_str(&text)
             .map_err(|e| anyhow::anyhow!("failed to parse the comment list for #{issue}: {e}"))?;
         let bodies: Vec<String> = parsed.comments.into_iter().map(|c| c.body).collect();
-        // ar-Tfw: advisory scan; the comment bodies are returned unchanged.
+        // Issue-injection scan: advisory scan; the comment bodies are returned unchanged.
         guard(
             "tm-issue-epic",
             issue,

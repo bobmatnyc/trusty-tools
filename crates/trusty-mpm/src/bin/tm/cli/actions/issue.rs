@@ -115,7 +115,7 @@ pub(crate) enum IssueCmd {
         #[arg(long)]
         refresh: bool,
     },
-    /// Print the prompt-injection scan's positives, grouped by issue and rule (ar-Tfw).
+    /// Print the prompt-injection scan's positives, grouped by issue and rule.
     ///
     /// Reads the local log only. Ends with the read paths the scan does not cover.
     InjectionReport {

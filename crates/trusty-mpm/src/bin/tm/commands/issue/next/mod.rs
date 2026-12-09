@@ -137,7 +137,7 @@ pub(crate) fn run(runner: &dyn CommandRunner, args: NextArgs) -> anyhow::Result<
     let cache = fetch::cache_path(&repo);
     let (snap, cached) =
         fetch::cached_snapshot(&source, &repo, cache.as_deref(), now, args.refresh)?;
-    // ar-Tfw: banner and warnings go to stderr before the list; text unchanged.
+    // Issue-injection scan: banner and warnings go to stderr before the list; text unchanged.
     let root = super::injection::scan_root();
     for line in scan_snapshot(
         root.as_deref(),
@@ -159,7 +159,7 @@ pub(crate) fn run(runner: &dyn CommandRunner, args: NextArgs) -> anyhow::Result<
 
 /// Scan every issue's title and body in `snap`; the lines to print on stderr.
 ///
-/// Why (ar-Tfw): a cache hit is scanned too — the cache was written before
+/// Why (issue-injection scan): a cache hit is scanned too — the cache was written before
 /// any scan existed, and the agent can read it directly.
 /// What: [`issue_scan::guard_issue`] per issue, source `cache` or
 /// `tm-issue-next`. The snapshot is only read, never changed.

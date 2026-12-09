@@ -122,7 +122,7 @@ pub(crate) async fn doctor(
             print_check(&check);
         }
     }
-    // ar-Tfw: issue prompt-injection positives in the last 7 days; reads the local log.
+    // Issue-injection scan: issue prompt-injection positives in the last 7 days; reads the local log.
     if let Some(root) = super::issue::injection::scan_root() {
         let check = trusty_mpm::core::issue_scan::report::doctor_row(&root, chrono::Utc::now());
         overall = overall.worst(check.status);

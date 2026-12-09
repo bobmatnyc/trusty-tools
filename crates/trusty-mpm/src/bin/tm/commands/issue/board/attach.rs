@@ -237,7 +237,7 @@ pub(crate) fn add(
                         .collect()
                 })
                 .unwrap_or_default();
-            // ar-Tfw: advisory scan; the comment bodies are returned unchanged.
+            // Issue-injection scan: advisory scan; the comment bodies are returned unchanged.
             let fields = crate::commands::issue::injection::comment_fields(&bodies);
             crate::commands::issue::injection::guard(
                 "tm-issue-board",

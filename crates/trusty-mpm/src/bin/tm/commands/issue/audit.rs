@@ -100,7 +100,7 @@ pub(crate) fn run(
     // #7182: widen from the live `gh` label set, which is right even when the
     // Cargo.toml read above was not (see the module doc).
     let components = widen_with_live_crate_labels(components, runner);
-    // ar-Tfw: advisory scan of each read issue's text; the facts are unchanged.
+    // Issue-injection scan: advisory scan of each read issue's text; the facts are unchanged.
     let scan_runner = RealCommandRunner::with_gh_env(gh_env);
     let repo =
         || repo_slug(&BoardClient::new(&scan_runner), None).unwrap_or_else(|_| "unknown".into());
@@ -144,7 +144,7 @@ pub(crate) fn run(
     exit_result(&audits)
 }
 
-/// Scan one audited issue's title, body and comments (ar-Tfw).
+/// Scan one audited issue's title, body and comments.
 fn scan_facts(facts: &IssueFacts, repo: &dyn Fn() -> String) {
     let mut fields = vec![
         ("title".to_string(), facts.title.as_str()),

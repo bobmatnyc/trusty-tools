@@ -265,7 +265,7 @@ pub mod ipc;
 // `issue_audit_recent` doctor check runs from the library.
 pub mod issue_audit;
 pub mod issue_audit_gh;
-// ar-Tfw: deterministic prompt-injection scan of issue text read by `tm issue`.
+// Issue-injection scan: deterministic prompt-injection scan of issue text read by `tm issue`.
 pub mod issue_scan;
 // #8988: per-owner launch config — owner discovery, schema, extends, last-good.
 // #10102: the sandbox-aware launch home, shared by `tm` and the daemon.

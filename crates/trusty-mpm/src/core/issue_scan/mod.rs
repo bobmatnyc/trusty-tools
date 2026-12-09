@@ -1,6 +1,6 @@
 //! Deterministic prompt-injection scan of issue text read by `tm issue` verbs.
 //!
-//! Why (owner task ar-Tfw): the ticketing agent reads issue titles, bodies and
+//! Why: the ticketing agent reads issue titles, bodies and
 //! comments that anyone with a GitHub account can write. A planted instruction
 //! in that text reaches the agent as if it were data. This module flags such
 //! text so the agent is warned and the owner can see it afterwards.
