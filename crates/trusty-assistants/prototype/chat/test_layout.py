@@ -202,6 +202,40 @@ class RuleTests(unittest.TestCase):
         self.assertIn('id="pending"', re.search(r'<form id="compose">.*?</form>', page, re.S).group(0))
 
 
+def css_rule(page: str, selector: str) -> str:
+    """The declarations of the first rule whose selector list is exactly ``selector``."""
+    m = re.search(r"(?m)^" + re.escape(selector) + r" \{([^}]*)\}", page)
+    assert m is not None, f"no rule for {selector}"
+    return m.group(1)
+
+
+class PaneRuleTests(unittest.TestCase):
+    """ar-Tf9: a long thread scrolls inside its pane with an always-drawn thin indicator; the page never scrolls.
+
+    The rendered check is ``test_pane_scroll_browser``.
+    """
+
+    page = PAGE.read_text(encoding="utf-8")
+
+    def test_the_page_is_fixed_and_the_panes_carry_the_scroll(self) -> None:
+        self.assertIn("overflow: hidden", css_rule(self.page, "html, body"))
+        for pane in ("#events", "#threads-list"):
+            with self.subTest(pane=pane):
+                rule = css_rule(self.page, pane)
+                for decl in ("flex: 1", "min-height: 0", "overflow-y: auto", "overscroll-behavior: contain"):
+                    self.assertIn(decl, rule)
+
+    def test_the_panes_draw_a_thin_scroll_indicator_in_every_engine(self) -> None:
+        panes = "#events, #threads-list"
+        self.assertRegex(css_rule(self.page, f"{panes.replace(', ', '::-webkit-scrollbar, ')}::-webkit-scrollbar"), r"width: \d+px")
+        thumb = css_rule(self.page, f"{panes.replace(', ', '::-webkit-scrollbar-thumb, ')}::-webkit-scrollbar-thumb")
+        self.assertIn("background", thumb)
+        firefox = re.search(r"@supports \(-moz-appearance: none\) \{(.*?)\n\}", self.page, re.S)
+        self.assertIsNotNone(firefox, "no Firefox scroll bar rule")
+        self.assertIn("scrollbar-width: thin", firefox.group(1))
+        self.assertIn("scrollbar-color:", firefox.group(1))
+
+
 @unittest.skipUnless(chrome(), "Chrome is not installed")
 class BrowserTests(MockCase):
     got: dict

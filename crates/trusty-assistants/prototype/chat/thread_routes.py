@@ -29,6 +29,7 @@ What:
 - ``GET <prefix>/threads/<id>`` answers the whole thread, turns included,
   from its file, so it opens after a restart of the server or the console;
   its finished turns are known to the assistant again, so clips work (#12616).
+  A ``thread-name:`` line a saved text still holds is stripped (``hide_names``, ar-Tf9).
 - ``POST <prefix>/chat/cancel/<turn_id>`` (#12453 I7, ``ta tui``'s Ctrl-C):
   a turn never streamed is saved ``interrupted`` and never runs; a running
   live ask has its console connection closed, so the console drops its daemon
@@ -36,7 +37,7 @@ What:
   or ``cancelling`` when the turn is still ``open`` after ``CANCEL_WAIT``.
 
 Test: ``test_threads.ProjectTests``, ``test_threads_view.ThreadRouteTests``, ``test_cancel``,
-``test_header_projects.ProjectRouteTests``.
+``test_header_projects.ProjectRouteTests``, ``test_name_hidden.StoredLineTests``.
 
 All custom prototype code will be ported to Tauri and Rust.
 """
@@ -51,6 +52,7 @@ import urllib.parse
 from http import HTTPStatus
 from typing import Any, Optional
 
+import pending_action
 import project_registry
 from app_dirs import check_assistant_id
 from threads import UNSORTED, ThreadError, check_project, root_project
@@ -171,6 +173,22 @@ def serve_get(handler: Any, assistant: Any, path: str) -> bool:
     return True
 
 
+def hide_names(turn: dict[str, Any]) -> None:
+    """Strip ``thread-name:`` lines from every text of a saved turn the page draws: reply, result, work text, viz takeaway.
+
+    Test: ``test_name_hidden.StoredLineTests``.
+    """
+    for key in ("reply", "result"):
+        if isinstance(turn.get(key), str):
+            turn[key] = pending_action.hide_names(turn[key])
+    for step in turn.get("work") or []:
+        if isinstance(step, dict) and isinstance(step.get("text"), str):
+            step["text"] = pending_action.hide_names(step["text"])
+    viz = turn.get("viz")
+    if isinstance(viz, dict) and isinstance(viz.get("text"), str):
+        viz["text"] = pending_action.hide_names(viz["text"])
+
+
 def open_thread(assistant: Any, tid: str) -> dict[str, Any]:
     """The whole thread; its finished turns re-enter the assistant's turn table (#12616).
 
@@ -180,6 +198,7 @@ def open_thread(assistant: Any, tid: str) -> dict[str, Any]:
     """
     item = assistant.threads.get(tid)
     for t in item["turns"]:
+        hide_names(t)  # ar-Tf9: a stored name line never reaches the page
         if t.get("reply"):
             assistant.new_turn(t["text"], t["attachments"], t["turn_id"], t["reply"], t.get("viz"), thread_id=item["id"])
     return item

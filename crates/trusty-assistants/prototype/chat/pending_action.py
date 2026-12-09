@@ -82,6 +82,19 @@ def _join(out: str, block: str, head: str) -> str:
     return out + block if out == head and out.strip() else attach(out, block)
 
 
+def hide_names(text: str) -> str:
+    """``text`` with every ``thread-name:`` line before the block removed; clean text comes back unchanged.
+
+    Why: a saved reply is served again on every thread read, and one saved by an
+    older build or another writer may still hold its name line (ar-Tf9).
+    What: the same head-only strip ``process`` makes, with no viz extraction.
+    Test: ``test_name_hidden.StoredLineTests``.
+    """
+    head, block = split(text)
+    body, _ = thread_names.split_name(head)
+    return _join(body, block, head) if block else body
+
+
 def process(reply: str) -> tuple[str, Optional[dict[str, Any]], Optional[str]]:
     """A whole reply as ``(text to show, viz, thread name)``; only the text before the block is transformed."""
     head, block = split(reply)
