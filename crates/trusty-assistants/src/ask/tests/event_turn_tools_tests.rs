@@ -562,6 +562,38 @@ async fn the_current_time_line_names_weekday_date_time_and_offset() {
     assert!(!without_date_line(&system).contains("Current date and time:"));
 }
 
+/// Why: #13138 — the date line follows the profile `timezone`, not the host.
+/// Two zones 25 hours apart cannot both match the host's date, so at least
+/// one assertion fails on a host-local line; a bad or blank zone is local.
+#[test]
+fn the_date_line_uses_the_profile_zone_and_falls_back_to_local() {
+    use crate::ask::prompt_now;
+    let at = chrono::DateTime::parse_from_rfc3339("2026-12-09T03:30:00Z")
+        .expect("instant")
+        .to_utc();
+    for (zone, expected) in [
+        (
+            "Pacific/Kiritimati",
+            "Wednesday, 2026-12-09 17:30 (UTC+14:00).",
+        ),
+        (
+            "Pacific/Pago_Pago",
+            "Tuesday, 2026-12-08 16:30 (UTC-11:00).",
+        ),
+    ] {
+        let line = crate::ask::current_time_line(&prompt_now(Some(zone), at));
+        assert!(
+            line.starts_with(&format!("Current date and time: {expected}")),
+            "{zone}: {line}"
+        );
+    }
+    let local = at.with_timezone(&chrono::Local).fixed_offset();
+    for zone in [None, Some(""), Some("  "), Some("Mars/Olympus_Mons")] {
+        assert_eq!(prompt_now(zone, at), local, "{zone:?}");
+        assert_eq!(prompt_now(zone, at).offset(), local.offset(), "{zone:?}");
+    }
+}
+
 /// The composed name of the trusty-memory recall tool, built at run time.
 fn recall_name() -> String {
     trusty_code::mcp::composed_name("trusty-memory", "memory_recall")
