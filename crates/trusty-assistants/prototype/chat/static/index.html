@@ -141,6 +141,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .rq-values dd { margin: 0 0 var(--trusty-space-1); white-space: pre-wrap; }
 .wait-badge { display: inline-block; margin-left: var(--trusty-space-1); padding: 0 6px; border-radius: var(--trusty-radius-sm); background: var(--trusty-accent-soft); color: var(--trusty-text-primary); font-family: var(--trusty-font); font-size: 11px; font-weight: 600; }
 .ev.assistant.streaming .bubble:not(:has(> .stream))::after, .ev.assistant.streaming .bubble > .stream::after { content: "\258D"; animation: blink 1s steps(1) infinite; color: var(--trusty-text-muted); }
+/* issue 12453: Send turns into a spinner while a turn is sent or answered (refreshHeader). */
+#send[aria-busy="true"] svg { display: none; }
+#send[aria-busy="true"]::after { content: ""; display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: send-pending .85s linear infinite; }
+@keyframes send-pending { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #send[aria-busy="true"]::after { animation: none; } }
 @keyframes blink { 50% { opacity: 0; } }
 /* issue 12453: copy, branch and clip as icons under each message, then the time. */
 .actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; color: var(--trusty-text-muted); }
@@ -986,6 +991,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   function refreshHeader() {
     const v = current && views.get(current);
     const busy = !v || v.inflight > 0 || !!v.opening || !!v.unconfirmed; // #12453: no send before the server confirms the thread
+    // #12453: while a turn runs, Send is a spinner that says whether the message is still going out.
+    const sending = !!v && v.inflight > 0, label = sending ? (v.submitting ? "Sending message" : "Receiving reply") : "Send";
+    $("send").setAttribute("aria-busy", String(sending)); $("send").setAttribute("aria-label", label); $("send").title = label;
     $("send").disabled = busy; $("attach-btn").disabled = busy; $("docs-btn").disabled = busy;
     $("stop-btn").hidden = !v || !v.running.size; // #12984: only while a known turn of this assistant runs
     const answering = !!v && (v.inflight > 0 || (v.info && v.info.answering > 0));
@@ -1827,6 +1835,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   async function send(aid, text, atts) {
     const v = view(aid);
     v.openRequest = (v.openRequest || 0) + 1; // #12453: an open still loading does not replace this thread
+    v.submitting = true; // #12453: Send reads "Sending message" until the server takes the turn
     v.inflight += 1; refreshHeader(); renderSelector();
     setActivity(aid, "waiting");
     const started = Date.now();
@@ -1839,10 +1848,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       const d = await api(aid, "/api/chat/turn", body);
       turnId = d.turn_id; setThread(aid, d.thread); turnThread = d.thread && d.thread.id;
       if (aid === current && turnThread) remember("selected", { aid, tid: turnThread }); // #12453
+      v.submitting = false; refreshHeader();
     } catch (e) {
       say("send failed: " + e.message, aid); setActivity(aid, "failed", "failed · send: " + e.message);
       failNote(v.thread, "send failed: " + e.message); // #12453: in the transcript, not only in More
-      v.inflight -= 1; refreshHeader(); renderSelector(); return;
+      v.submitting = false; v.inflight -= 1; refreshHeader(); renderSelector(); return;
     }
     streamTurn(aid, turnId, turnThread, started);
   }
