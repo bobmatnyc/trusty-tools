@@ -39,10 +39,10 @@
 /* issue 12453: the page never scrolls; #events and #threads-list scroll inside themselves. */
 html, body { height: 100%; overflow: hidden; }
 /* issue 12453 reading layout: one background, no frames. The column that the answers, the user pills and the
-   composer share is the window less the two gutters (MB183c). issue 13125: --gutter grows with the window, 20 px on a
-   320 px phone to 32 px from about 533 px up (tablet and desktop unchanged); --side-l and --side-r add the
+   composer share is the window less the two gutters (MB183c). issue 13125: --gutter grows with the window, 24 px on a
+   320 px phone to 32 px from about 457 px up (tablet and desktop unchanged); --side-l and --side-r add the
    notch's safe-area inset, so every bar, the transcript and the composer share one column edge. */
-:root { --gutter: clamp(20px, 6vw, 32px); --side-l: calc(var(--gutter) + env(safe-area-inset-left, 0px)); --side-r: calc(var(--gutter) + env(safe-area-inset-right, 0px)); }
+:root { --gutter: clamp(24px, 7vw, 32px); --side-l: calc(var(--gutter) + env(safe-area-inset-left, 0px)); --side-r: calc(var(--gutter) + env(safe-area-inset-right, 0px)); }
 body { background: var(--trusty-content-bg); color: var(--trusty-text-primary); font-family: var(--trusty-font); font-size: 15px; line-height: 1.45; display: flex; flex-direction: column; height: 100dvh; }
 /* issue 12453 (MB183c): bar 1 is the selected assistant, full width, filled with its colour (--ta-color, set on
    #chrome by the script); its text and icons are --ta-ink, black or white by WCAG contrast. Bar 2 is the
@@ -287,12 +287,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 /* issue 12616: thread selection covers the whole screen; back returns to the open thread. */
 #threads-screen { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--trusty-content-bg); padding-top: env(safe-area-inset-top); }
 #threads-screen[hidden] { display: none; }
-.ts-bar { display: flex; flex-wrap: wrap; gap: var(--trusty-space-2); align-items: center; padding: var(--trusty-space-2) var(--trusty-space-4); border-bottom: 1.5px solid var(--trusty-border); background: var(--trusty-surface-raised); }
+.ts-bar { display: flex; flex-wrap: wrap; gap: var(--trusty-space-2); align-items: center; padding: var(--trusty-space-2) var(--side-r) var(--trusty-space-2) var(--side-l); border-bottom: 1.5px solid var(--trusty-border); background: var(--trusty-surface-raised); }
 .ts-bar h2 { font-family: var(--trusty-display); font-size: var(--trusty-fs-md); margin: 0 auto 0 0; }
 .ts-bar #threads-assistant { width: auto; max-width: 12rem; padding: 4px 8px; }
-.ts-tabs { display: flex; gap: var(--trusty-space-2); padding: var(--trusty-space-2) var(--trusty-space-4) 0; }
+.ts-tabs { display: flex; gap: var(--trusty-space-2); padding: var(--trusty-space-2) var(--side-r) 0 var(--side-l); }
 .ts-tabs button[aria-selected="true"] { border-color: var(--trusty-accent); color: var(--trusty-accent); }
-#threads-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--trusty-space-2) var(--trusty-space-4); max-width: 820px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+#threads-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--trusty-space-2) var(--side-r) var(--trusty-space-2) var(--side-l); max-width: 820px; width: 100%; margin: 0 auto; box-sizing: border-box; }
 #threads-list h3 { font-family: var(--trusty-display); font-size: 13px; margin: var(--trusty-space-3) 0 var(--trusty-space-1); }
 #threads-list ul { list-style: none; margin: 0; padding-left: 0; }
 #threads-list ul ul { padding-left: var(--trusty-space-4); border-left: 1.5px solid var(--trusty-border); }

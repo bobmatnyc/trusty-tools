@@ -336,7 +336,7 @@ STUB = r"""
   // #12453: a code block whose one line is wider than the column; it must keep the full column.
   const code = "```text\n" + "release-check --fixture refreshed --week 50 ".repeat(8) + "\n```";
   // #13125: an unbroken URL longer than a phone is wide; it must wrap, never widen the page.
-  const url = "See https://example.com/" + "release-check-fixture-refreshed-".repeat(8) + "week-50 for the log.";
+  const url = "See https://example.com/" + "releasecheckfixturerefreshed".repeat(8) + "week50 for the log."; // no hyphen: no break point
   const reply = [para.repeat(6), "Second, the owner asked for the table below; it lists the open items by week.", code, url, para.repeat(2)].join("\n\n");
   const thread = (aid) => ({ id: "thr_" + "1".repeat(16), assistant: aid, name: "Week plan for " + aid, name_source: "model",
     project: "notes", project_source: "root", parent: null, created: 1, updated: 2, turn_count: 1 });
@@ -444,6 +444,7 @@ function measure(id) {
       label: t.querySelector(".ab-label").textContent, label_w: t.querySelector(".ab-label").getBoundingClientRect().width,
       shadow: cs(t).boxShadow, bg: cs(t).backgroundColor })),
     strip: box($("assistant")), side: parseFloat(cs($("events")).paddingLeft), thread: box(th),
+    events_scroll: { sw: $("events").scrollWidth, cw: $("events").clientWidth },
     para: { box: box(p), max: cs(p).maxWidth, lines: lines(p), all: ps.flatMap(lines), size: cs(p).fontSize, align: cs(p).textAlign },
     owner: { box: box(ob), lines: lines(ob) }, code: code ? box(code) : null, viz: viz ? box(viz) : null, compose: box($("compose-box")),
     drawer_inner: box(d.querySelector("#drawer .inner")), drawer_pad: parseFloat(cs(d.querySelector("#drawer .inner")).paddingLeft),
@@ -543,6 +544,9 @@ class BarBrowserTests(MockCase):
             narrow = g["inner"] <= 820
             self.assertTrue(all((t["label_w"] <= 1) == narrow for t in g["tabs"]), f"{k}: tab names {'shown' if narrow else 'hidden'}")
             self.assertLessEqual(g["page_scroll_w"], g["inner"], f"{k}: the page scrolls sideways")
+            # #13125: the transcript pane itself must not scroll sideways (long URL, code line, table).
+            es = g["events_scroll"]
+            self.assertLessEqual(es["sw"], es["cw"], f"{k}: #events scrolls sideways: {es}")
             self.assertLessEqual(g["strip"]["right"], g["inner"], f"{k}: the strip leaves the window")
             sel = next(t for t in g["tabs"] if t["selected"] == "true")
             self.assertIn(rgb(palette()[slot("uat")]), sel["shadow"], f"{k}: no selected-tab mark in the assistant colour")
@@ -556,11 +560,11 @@ class BarBrowserTests(MockCase):
         color = rgb(palette()[slot("mock-a")])
         self.assertEqual((k["bar_bg"], k["line"]), (color, color), "a switch must recolour bar 1 and the line")
 
-    def test_the_column_spans_the_window_less_the_gutters_20px_on_phones_to_32px(self) -> None:
-        # #13125: --gutter is clamp(20px, 6vw, 32px): 20 px at 320, 23.4 px at 390, 32 px at 768 and up.
+    def test_the_column_spans_the_window_less_the_gutters_24px_on_phones_to_32px(self) -> None:
+        # #13125: --gutter is clamp(24px, 7vw, 32px): 24 px at 320, 27.3 px at 390, 32 px from about 457 px up.
         for k in WIDTHS:
             g = self.got[k]
-            side = min(max(20, 0.06 * g["inner"]), 32)
+            side = min(max(24, 0.07 * g["inner"]), 32)
             self.assertAlmostEqual(g["side"], side, delta=0.1, msg=k)
             self.assertAlmostEqual(g["thread"]["left"], side, delta=0.5, msg=k)
             self.assertAlmostEqual(g["thread"]["w"], g["inner"] - 2 * side, delta=0.5, msg=k)

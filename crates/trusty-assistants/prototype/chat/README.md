@@ -421,9 +421,10 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   "Yesterday", else a short date) opens each calendar day in the browser's
   zone. All three come from the stored turn: the owner's time is `at` (the
   send time), the answer's is `at` plus `worked_ms`, so a reload shows the same.
-  The column spans the window less a gutter each side, `clamp(20px, 6vw,
-  32px)` plus the notch's safe-area inset: 20 px on a 320 px phone, 23 px at
-  390 px, 32 px from about 533 px up (#13125); a line of answer prose or of the owner's pill holds at
+  The column spans the window less a gutter each side, `clamp(24px, 7vw,
+  32px)` plus the notch's safe-area inset: 24 px on a 320 px phone, 27.3 px
+  at 390 px, 30.1 px at 430 px, 32 px from about 457 px up; the threads list
+  uses the same gutter (#13125). A line of answer prose or of the owner's pill holds at
   most 120 characters (MB183c). The cap is `52em` (884 px at 17 px; the pill
   adds its 44 px of padding), calibrated on English prose: IBM Plex Sans
   and the system-ui fallback (SF on macOS) both average about 0.45em
