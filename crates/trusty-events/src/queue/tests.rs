@@ -610,3 +610,28 @@ fn a_different_content_republish_after_ack_is_a_conflict_across_a_reopen() {
     drop(reopened);
     assert_receipt_without_payload(tmp.path(), "m");
 }
+
+/// A `queue.redb` that is a symlink fails the open, and the file it points at
+/// is left byte-for-byte as it was.
+#[test]
+fn a_symlinked_queue_database_is_refused() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let target = tmp.path().join("elsewhere.bin");
+    let original = b"not a queue database".to_vec();
+    std::fs::write(&target, &original).expect("write the target");
+    let dir = tmp.path().join("queue");
+    std::fs::create_dir(&dir).expect("queue dir");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("0700");
+    std::os::unix::fs::symlink(&target, dir.join(DATABASE_FILE)).expect("plant the symlink");
+
+    match RedbStore::open(&dir) {
+        Ok(_) => panic!("a symlinked queue database must fail the open"),
+        Err(e) => assert!(e.to_string().contains(DATABASE_FILE), "{e}"),
+    }
+    assert_eq!(std::fs::read(&target).expect("read the target"), original);
+    let link = std::fs::symlink_metadata(dir.join(DATABASE_FILE)).expect("lstat");
+    assert!(
+        link.file_type().is_symlink(),
+        "the symlink is left in place"
+    );
+}
