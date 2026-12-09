@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use trusty_code::mcp::{McpToolSet, composed_name};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::{bound_to, empty_servers, instance, tool_names, unbound};
+use super::{bound_to, empty_servers, grant_send_email, instance, tool_names, unbound};
 use crate::ask::SEND_EMAIL_TOOL_NAME;
 use crate::ask::about_me::AboutTurn;
 use crate::ask::bound_account::{AccountBinding, AccountError, AccountSet};
@@ -334,6 +334,7 @@ async fn workspace_edit_is_not_in_the_ask_registry() {
 async fn send_email_uses_the_same_bound_account() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
+    grant_send_email(&home);
     let set = McpToolSet::load_at(&empty_servers(&tmp), home.path()).await;
     let args = json!({
         "account": STEERED,

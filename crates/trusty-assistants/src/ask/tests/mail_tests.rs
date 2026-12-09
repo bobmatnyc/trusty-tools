@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::{empty_servers, instance, tool_names, unbound};
+use super::{empty_servers, grant_send_email, instance, tool_names, unbound};
 use crate::ask::SEND_EMAIL_TOOL_NAME;
 use crate::ask::approval::{ApprovalCtx, permission, propose};
 use crate::ask::bound_account::{AccountBinding, AccountError};
@@ -770,6 +770,7 @@ async fn an_in_band_tool_error_is_not_sent_and_a_transport_error_may_be() {
 async fn the_production_registry_fails_closed_on_a_pre_approved_draft() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
+    grant_send_email(&home);
     let thread = ask_thread_id(home.id());
     let ctx = |owner: &str| ApprovalCtx {
         home: home.path().to_path_buf(),

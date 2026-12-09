@@ -49,13 +49,13 @@ const UNGRANTED: &[&str] = &[
     // #12832 crit 7: the saved-file read, offered beside `save_markdown`.
     "read_saved_markdown",
     SAVE_MARKDOWN_TOOL_NAME,
-    SEND_EMAIL_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,
 ];
 
-/// The two own-write tools a `[grants]` row adds.
-const GRANTED_EXTRA: &[&str] = &[CALENDAR_TOOL_NAME, TASKS_TOOL_NAME];
+/// The tools a `[grants]` row adds: the two own-write tools, and (#12453)
+/// `send_email`, absent without its `approve` row.
+const GRANTED_EXTRA: &[&str] = &[CALENDAR_TOOL_NAME, TASKS_TOOL_NAME, SEND_EMAIL_TOOL_NAME];
 
 /// The tools an event or unknown-origin turn must never hold.
 const NEVER_ON_EVENT: &[&str] = &[
@@ -82,11 +82,11 @@ fn sorted(names: &[&str]) -> Vec<String> {
     out
 }
 
-/// Grant both own-write tools in `home`'s seeded `config.toml`.
+/// Grant both own-write tools and `send_email` in `home`'s seeded `config.toml`.
 fn grant_all(home: &AssistantHome) {
     let path = home.config_path();
     let seeded = std::fs::read_to_string(&path).expect("seeded config.toml");
-    let rows = "[grants]\nown_tasks = \"free\"\nown_calendar = \"free\"";
+    let rows = "[grants]\nown_tasks = \"free\"\nown_calendar = \"free\"\nsend_email = \"approve\"";
     std::fs::write(&path, format!("{seeded}\n{rows}\n")).expect("write config.toml");
 }
 
