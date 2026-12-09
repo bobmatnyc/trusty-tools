@@ -748,6 +748,10 @@ TrustyPages.commands = deps => {
     VIEW.every(k => Number.isFinite(v[k]));
   // #11211: base64 characters a capture may carry, so the reply stays under the 1 MiB native frame limit.
   const CAPTURE_BUDGET = 700000;
+  // #12983: the tab group and marks (indicator.js); a harness that stubs the indicator has none.
+  const marks = globalThis.TrustyControlIndicator ?? {};
+  // #12983: tab ops that only look at the tab, or end it, do not mark it as worked in.
+  const UNMARKED = ["page_tab","page_downloads","page_close_tab"];
   const SPECS = {
     page_tabs:{}, page_tab:{tab}, page_click:{tab, document:doc, ref:actRef, dialog},
     page_drag:{tab, document:doc, ref, target:ref},
@@ -1500,6 +1504,8 @@ TrustyPages.commands = deps => {
       if (row.scope === "tab") throw refuse("OutOfScope");
       if (!urlAllowed(req.url)) throw refuse("InvalidUrl");
       const made = await chrome.tabs.create({url:req.url, active:false});
+      // #12983: the new tab joins the agent's group at once; this never fails the op.
+      await marks.working?.(made.id, req.grant);
       try {
         const wait = settle(made.id, 5000, true);
         try { if ((await chrome.tabs.get(made.id)).status === "complete") wait.cancel(); } catch { wait.cancel(); }
@@ -1596,6 +1602,8 @@ TrustyPages.commands = deps => {
       if (row.scope === "tab" && req.tab !== row.tab) throw refuse("OutOfScope", {tab:req.tab});
       try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
       await TrustyEmulation.guard(req); // #11371: another grant never sees this tab emulated.
+      // #12983: the tab the agent acts on joins its group; this never fails the op.
+      if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant);
     }
     const result = await run[req.op](req, row);
     return {id:req.id, ok:true, email:req.email, result, ...("tab" in spec ? {tab:req.tab} : {})};

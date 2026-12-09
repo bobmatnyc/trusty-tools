@@ -57,5 +57,32 @@ globalThis.TrustyControlIndicator = (() => {
       await badge();
     });
   }
-  return {update, clear, clearAll, grants};
+  // Why: the user must see which tabs the agent works in (#12983).
+  // What: puts the tab in this window's one group titled GROUP.title, found by title on every call, so a group
+  //   the user ungrouped or closed is made again and a restarted worker reuses its group. A pinned tab stays
+  //   pinned and ungrouped. Calls run one at a time, so two tabs never make two groups; a refusal (a popup or
+  //   app window, no tabGroups permission) is swallowed.
+  // Test: tests/js/agent_marks.test.mjs `the agent's tabs share one titled group per window`,
+  //   `a group the user removed is made again and a refused grouping never fails the op`.
+  const GROUP = {title:"trusty-browser", color:"orange"};
+  let grouping = Promise.resolve();
+  function group(tabId) {
+    const step = grouping.then(async () => {
+      if (typeof chrome.tabs.group !== "function" || typeof chrome.tabGroups?.query !== "function") return;
+      const tab = await chrome.tabs.get(tabId);
+      if (tab.pinned) return;
+      const [mine] = await chrome.tabGroups.query({windowId:tab.windowId, title:GROUP.title});
+      if (mine && tab.groupId === mine.id) return;
+      const groupId = await chrome.tabs.group(mine ? {tabIds:[tabId], groupId:mine.id}
+        : {tabIds:[tabId], createProperties:{windowId:tab.windowId}});
+      if (!mine) await chrome.tabGroups.update(groupId, GROUP);
+    });
+    grouping = step.catch(() => {});
+    return grouping;
+  }
+  // #12983: the agent starts or goes on working in `tabId` under `claim` (its grant); never rejects.
+  async function working(tabId, claim) {
+    await group(tabId);
+  }
+  return {update, clear, clearAll, grants, working};
 })();

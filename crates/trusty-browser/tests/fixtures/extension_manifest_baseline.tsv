@@ -2,7 +2,7 @@
 # Chrome offers a changed permission to an installed copy only with a new version, so a change to
 # permissions, host_permissions or optional_host_permissions bumps `version`, then is recorded here.
 # Checked by tests/install.rs `extension_permissions_change_only_with_a_version_bump`.
-version	0.2.1
+version	0.2.2
 optional_host_permissions	http://127.0.0.1/*
 optional_host_permissions	http://localhost/*
 optional_host_permissions	https://*/*
@@ -15,3 +15,4 @@ permissions	identity.email
 permissions	nativeMessaging
 permissions	scripting
 permissions	storage
+permissions	tabGroups
