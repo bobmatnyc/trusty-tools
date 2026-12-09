@@ -5,7 +5,7 @@ A library of wire types for the trusty-mpm delegation guard: `dg.event.v1`, the 
 Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
 
 Wire types for the trusty-mpm focused delegation guard, a SHADOW-only
-observer of Agent/Task dispatches ([#10892](https://github.com/bobmatnyc/trusty-tools/issues/10892)).
+observer of Agent/Task dispatches.
 
 The `types` feature (default, and the only feature today) defines:
 

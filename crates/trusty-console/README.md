@@ -16,7 +16,7 @@ shows a home page with a card per service.
 - `GET /api/console/services` JSON API
 - Unix socket `{data_dir}/trusty-console.sock` (`0600`, owner uid only):
   JSON-RPC `console.health` and `console.fleet_status` (the same snapshot as
-  `GET /api/console/services`). Types: `trusty_common::console_rpc` (#10902)
+  `GET /api/console/services`). Types: `trusty_common::console_rpc`
 
 ## Usage
 
@@ -31,7 +31,7 @@ trusty-console serve --http 127.0.0.1:9000 --open
 trusty-console serve --tailscale
 ```
 
-Do not bind `0.0.0.0` (ADR-0018). A wildcard listener has no tailnet address
+Do not bind `0.0.0.0`. A wildcard listener has no tailnet address
 of its own, so the peer gate (below) refuses every request on it, local ones
 included. Use `--tailscale` for tailnet access.
 
@@ -64,7 +64,7 @@ and is untagged, the `Host` header names that listener exactly, and any
 
 Only the primary (loopback) address is written to the discovery file.
 
-### Owner asks (`TRUSTY_CONSOLE_OWNER_LOGIN`, #12453)
+### Owner asks (`TRUSTY_CONSOLE_OWNER_LOGIN`)
 
 An assistant ask goes to the ask daemon as the owner's, which lets it propose
 and approve owner-only actions such as sending mail, only when all of these

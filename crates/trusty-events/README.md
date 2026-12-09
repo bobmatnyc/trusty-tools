@@ -9,15 +9,12 @@ Set it up and configure it through the Architect: run the installer, then `tm ar
 The event bus for the trusty-* tools, run as its own daemon. Producers push
 `HarnessEvent` frames to it; readers subscribe to the ordered stream.
 
-Design: [ADR-0065](../../docs/adr/0065-trusty-events-process-placement.md) and
-[DOC-73](../../docs/specs/DOC-73-unified-mpm-code-agents-dashboard.md) §4.
-Tracking: epic [#9074](https://github.com/bobmatnyc/trusty-tools/issues/9074),
-[#9075](https://github.com/bobmatnyc/trusty-tools/issues/9075).
+Design: [DOC-73](../../docs/specs/DOC-73-unified-mpm-code-agents-dashboard.md) §4.
 
 ## Install and run
 
 trusty-events is internal and optional. It is not published to crates.io
-(owner ruling 2026-10-02, [#10130](https://github.com/bobmatnyc/trusty-tools/issues/10130)),
+(owner ruling 2026-10-02),
 so `tctl install` and `tctl upgrade` skip it. With the binary on `PATH`, run:
 
 ```bash
@@ -32,16 +29,14 @@ With the binary on `PATH`, `tctl start trusty-events` writes its LaunchAgent
 and starts it, and `tctl stop trusty-events` and `tctl restart trusty-events` manage it.
 `tctl status` takes no member; it prints the one-line stack summary.
 `tm doctor` reports the socket in its `events` row, and the console lists it
-as Trusty Events
-([#10042](https://github.com/bobmatnyc/trusty-tools/issues/10042)). A host
+as Trusty Events. A host
 without the bus is a supported setup: the row reads
-`info: trusty-events: not installed (internal, optional)`
-([#10975](https://github.com/bobmatnyc/trusty-tools/issues/10975)).
+`info: trusty-events: not installed (internal, optional)`.
 
 ## The socket
 
 One Unix socket, `<data dir>/trusty-events/trusty-events.sock`, mode `0600`,
-peer uid checked. It never binds TCP (ADR-0032). Clients resolve the path with
+peer uid checked. It never binds TCP. Clients resolve the path with
 `trusty_common::control_bus::events_socket_path()`.
 
 The first line of a connection decides what it is:
@@ -82,7 +77,7 @@ console's old `trusty-console/event_log/` directory is not read.
 
 ### Under launchd
 
-The LaunchAgent `tctl` writes (#10042) runs `trusty-events serve` with
+The LaunchAgent `tctl` writes runs `trusty-events serve` with
 `KeepAlive` set, so launchd restarts it after any exit, at most every 10 s
 (`ThrottleInterval`). `tctl stop trusty-events` unloads the job, so it stays
 stopped. If another
