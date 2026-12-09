@@ -300,6 +300,60 @@ async fn another_assistants_palace_is_refused() {
     assert_eq!(rows(&drawers), vec![(palace_a, "A's fact".into())]);
 }
 
+/// Why: #13138 — an assistant forgets its own fact: after `memory_forget` by
+/// the drawer id it was stored as, neither the ask's `memory_list` nor a
+/// recall in its own palace returns it. The recall before the forget is the
+/// control that it was there.
+#[tokio::test]
+async fn an_assistant_forgets_its_own_fact_and_recall_no_longer_returns_it() {
+    use crate::tools::assistant_memory::execute_in_palace;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let cli = Some(AskOrigin::Cli);
+    let recall = || async {
+        let query = json!({"query": "parking spot"});
+        match execute_in_palace(daemon.socket(), "home-a", &own, "memory_recall", query).await {
+            trusty_agents_common::ToolResult::Success(text) => text,
+            other => panic!("recall failed: {other:?}"),
+        }
+    };
+
+    let (_, saved) = ask(
+        &tmp,
+        &a,
+        cli,
+        false,
+        daemon.socket(),
+        &[("memory_remember", json!({"text": "Parking spot is B12"}))],
+    )
+    .await;
+    assert!(saved[0].contains("stored"), "{saved:?}");
+    let drawer = drawers.lock().expect("lock")[0].1.clone();
+    assert!(recall().await.contains("Parking spot is B12"));
+
+    let (_, results) = ask(
+        &tmp,
+        &a,
+        cli,
+        false,
+        daemon.socket(),
+        &[
+            ("memory_forget", json!({"drawer_id": drawer})),
+            ("memory_list", json!({})),
+        ],
+    )
+    .await;
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert!(results[0].contains("deleted"), "{results:?}");
+    assert!(!results[1].contains("Parking spot is B12"), "{results:?}");
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+    let after = recall().await;
+    assert!(!after.contains("Parking spot is B12"), "{after}");
+}
+
 /// Why: #12453 M47 — a home copied from `izzie` to `izzie2` carries izzie's
 /// pinned `state.json`. The ask path refuses that pin, so izzie2 neither
 /// reads, writes nor forgets in izzie's palace; izzie's fact survives.
