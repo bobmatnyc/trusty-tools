@@ -1,0 +1,89 @@
+name: Issue label check
+
+# Flags a new or relabelled issue that lacks the labels TICKETING.md requires:
+# exactly one type, a component (or a `no-component-label:` comment), and a
+# `ws/*` label. On a miss it adds `needs-triage` and keeps ONE marker comment
+# naming what is missing; once the issue passes it edits that comment and
+# removes `needs-triage` (only when the marker comment exists, so a
+# human-set `needs-triage` stays). Bot-authored issues and issues carrying
+# `ci-red-main`, `auto-reported` or `version-drift-main` are exempt and
+# get no writes. Decision logic: scripts/check_issue_labels.py.
+
+on:
+  issues:
+    types: [opened, labeled, unlabeled]
+
+# Read-only by default; the one job that writes issues asks for it.
+permissions: {}
+
+# One run per issue at a time, so `opened` and a quick `labeled` cannot both
+# post the marker comment.
+concurrency:
+  group: issue-label-check-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check issue labels
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      # Default branch: TICKETING.md and the scripts come from there.
+      - uses: actions/checkout@v5
+
+      - name: Selftest (planted cases)
+        run: ./scripts/check_issue_labels_selftest.sh
+
+      # Fresh read, not the event payload: labels applied right after `opened`
+      # are missing from it.
+      - name: Fetch issue and comments
+        run: |
+          gh api "repos/${REPO}/issues/${ISSUE}" > "${RUNNER_TEMP}/issue.json"
+          gh api --paginate "repos/${REPO}/issues/${ISSUE}/comments" \
+            | jq -s 'add // []' > "${RUNNER_TEMP}/comments.json"
+
+      - name: Decide
+        id: decide
+        run: |
+          python3 -I scripts/check_issue_labels.py \
+            --ticketing TICKETING.md \
+            --issue "${RUNNER_TEMP}/issue.json" \
+            --comments "${RUNNER_TEMP}/comments.json" \
+            --body-out "${RUNNER_TEMP}/body.md" | tee "${RUNNER_TEMP}/decision.txt"
+          # `missing=` is free text; keep it out of the step outputs.
+          grep -v '^missing=' "${RUNNER_TEMP}/decision.txt" >> "${GITHUB_OUTPUT}"
+
+      - name: Add label and post or update the marker comment
+        if: steps.decide.outputs.action == 'flag'
+        env:
+          ADD_LABEL: ${{ steps.decide.outputs.add_label }}
+          COMMENT_ID: ${{ steps.decide.outputs.marker_comment_id }}
+        run: |
+          if [ "${ADD_LABEL}" = "yes" ]; then
+            gh api -X POST "repos/${REPO}/issues/${ISSUE}/labels" -f 'labels[]=needs-triage'
+          fi
+          if [ -n "${COMMENT_ID}" ]; then
+            gh api -X PATCH "repos/${REPO}/issues/comments/${COMMENT_ID}" \
+              -F "body=@${RUNNER_TEMP}/body.md"
+          else
+            gh api -X POST "repos/${REPO}/issues/${ISSUE}/comments" \
+              -F "body=@${RUNNER_TEMP}/body.md"
+          fi
+
+      - name: Clear the flag and update the marker comment
+        if: steps.decide.outputs.action == 'clear'
+        env:
+          REMOVE_LABEL: ${{ steps.decide.outputs.remove_label }}
+          COMMENT_ID: ${{ steps.decide.outputs.marker_comment_id }}
+        run: |
+          if [ "${REMOVE_LABEL}" = "yes" ]; then
+            gh api -X DELETE "repos/${REPO}/issues/${ISSUE}/labels/needs-triage"
+          fi
+          gh api -X PATCH "repos/${REPO}/issues/comments/${COMMENT_ID}" \
+            -F "body=@${RUNNER_TEMP}/body.md"
