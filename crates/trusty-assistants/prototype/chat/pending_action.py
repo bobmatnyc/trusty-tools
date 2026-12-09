@@ -91,7 +91,7 @@ def split_block_name(block: str) -> tuple[str, Optional[str]]:
 
     Why: the model is asked to END its reply with the name line, so a name line
     after the block, or after a header the model wrote itself, falls inside the
-    block (ar-Tf9).
+    block (#12453).
     What: a line of three or more backticks opens a fence and the same line
     closes it; a line inside a fence is never touched, nor is the header line.
     Every other name line is dropped; when one was dropped, blank lines left at
@@ -124,7 +124,7 @@ def hide_names(text: str) -> str:
     """``text`` with every ``thread-name:`` line outside the block's fences removed; clean text comes back unchanged.
 
     Why: a saved reply is served again on every thread read, and one saved by an
-    older build or another writer may still hold its name line (ar-Tf9).
+    older build or another writer may still hold its name line (#12453).
     What: the same strip ``process`` makes, with no viz extraction.
     Test: ``test_name_hidden.StoredLineTests``, ``test_name_hidden.BlockTailTests``.
     """
@@ -140,7 +140,7 @@ def process(reply: str) -> tuple[str, Optional[dict[str, Any]], Optional[str]]:
     text, found = viz.extract(body)
     if not block:
         return text, found, name
-    block, late = split_block_name(block)  # ar-Tf9: a name line after the block is the later one
+    block, late = split_block_name(block)  # #12453: a name line after the block is the later one
     name = late or name
     if found is not None and "text" in found:  # a table viz: the page redraws the reply from this takeaway
         found = {**found, "text": attach(found["text"], block)}

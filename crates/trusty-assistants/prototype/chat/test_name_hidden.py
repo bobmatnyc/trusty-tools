@@ -1,4 +1,4 @@
-"""No ``thread-name:`` line reaches the page, on any read or stream path (#12453, ar-Tf9).
+"""No ``thread-name:`` line reaches the page, on any read or stream path (#12453).
 
 Why: the owner saw the thread name inline in a reply. The console stores the
 raw answer with its name line, so every path that serves reply text must
@@ -183,7 +183,7 @@ class PageTests(unittest.TestCase):
 
 
 class BlockTailTests(LiveCase):
-    """ar-Tf9: a name line after the Pending action block is dropped and names the thread; the block stays."""
+    """#12453: a name line after the Pending action block is dropped and names the thread; the block stays."""
 
     def test_a_streamed_answer_drops_a_name_line_after_the_block(self) -> None:
         for line in LINES:

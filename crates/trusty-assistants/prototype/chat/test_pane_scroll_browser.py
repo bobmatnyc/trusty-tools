@@ -1,4 +1,4 @@
-"""A long thread scrolls inside its pane, in headless Chrome (#12453, ar-Tf9).
+"""A long thread scrolls inside its pane, in headless Chrome (#12453).
 
 Why: the owner asked for a long thread to scroll inside its message pane, with
 the header and the composer in place and a visible scroll indicator, as the

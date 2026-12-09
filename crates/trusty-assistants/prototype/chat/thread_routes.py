@@ -29,7 +29,7 @@ What:
 - ``GET <prefix>/threads/<id>`` answers the whole thread, turns included,
   from its file, so it opens after a restart of the server or the console;
   its finished turns are known to the assistant again, so clips work (#12616).
-  A ``thread-name:`` line a saved text still holds is stripped (``hide_names``, ar-Tf9).
+  A ``thread-name:`` line a saved text still holds is stripped (``hide_names``).
 - ``POST <prefix>/chat/cancel/<turn_id>`` (#12453 I7, ``ta tui``'s Ctrl-C):
   a turn never streamed is saved ``interrupted`` and never runs; a running
   live ask has its console connection closed, so the console drops its daemon
@@ -198,7 +198,7 @@ def open_thread(assistant: Any, tid: str) -> dict[str, Any]:
     """
     item = assistant.threads.get(tid)
     for t in item["turns"]:
-        hide_names(t)  # ar-Tf9: a stored name line never reaches the page
+        hide_names(t)  # #12453: a stored name line never reaches the page
         if t.get("reply"):
             assistant.new_turn(t["text"], t["attachments"], t["turn_id"], t["reply"], t.get("viz"), thread_id=item["id"])
     return item

@@ -210,7 +210,7 @@ def css_rule(page: str, selector: str) -> str:
 
 
 class PaneRuleTests(unittest.TestCase):
-    """ar-Tf9: a long thread scrolls inside its pane with an always-drawn thin indicator; the page never scrolls.
+    """#12453: a long thread scrolls inside its pane with an always-drawn thin indicator; the page never scrolls.
 
     The rendered check is ``test_pane_scroll_browser``.
     """

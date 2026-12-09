@@ -152,7 +152,7 @@ def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
     def show_head(text: str) -> None:
         nonlocal shown
         text, found = viz.extract(text)
-        if found is not None and isinstance(found.get("text"), str):  # ar-Tf9: a table takeaway drops the name line too
+        if found is not None and isinstance(found.get("text"), str):  # #12453: a table takeaway drops the name line too
             found = {**found, "text": thread_names.split_name(found["text"])[0]}
         shown = shown or found
         send(names.feed(text))
