@@ -65,8 +65,9 @@ use crate::channels::accounts::ConfigAccountBinding;
 /// Why: derived by reading each server's tool dispatch in this workspace
 /// (`trusty-search`, `trusty-memory`, `trusty-mpm`, `trusty-gworkspace`). A
 /// tool is listed only when every call is a read; a tool that reads or writes
-/// by an `action` argument (`manage_events`) is not listed. A renamed server
-/// loses its tools, which is the safe direction.
+/// by an `action` argument is not listed, except `manage_events` (#13127),
+/// which [`super::gw_scope`] admits for `action: "list"` only. A renamed
+/// server loses its tools, which is the safe direction.
 ///
 /// Schema audit (#11650 fix round): every listed tool's `inputSchema` was read
 /// for a path, destination, output, file or URL-to-write argument. None of
@@ -140,6 +141,8 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
             "get_slides",
             "list_tasks",
             "query_free_busy",
+            // #13127: `list` only; `GwScopedTool` refuses every other action.
+            "manage_events",
         ],
     ),
     // #12453: read tools only; wrapped by `slack_read`.

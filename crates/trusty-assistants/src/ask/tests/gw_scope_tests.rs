@@ -124,7 +124,9 @@ async fn every_allowlisted_gworkspace_tool_is_wrapped() {
     expected.sort();
     assert_eq!(tool_names(&registry), expected);
     for name in &expected {
-        let message = refused(&registry, name, json!({ "account": STEERED })).await;
+        // #13127: `action` passes manage_events' own check to reach the binding.
+        let args = json!({ "account": STEERED, "action": "list" });
+        let message = refused(&registry, name, args).await;
         assert!(message.contains(NO_BOUND_ACCOUNT), "{name}: {message}");
         let schema = registry.schema_for(name).expect("schema");
         let params = &schema["function"]["parameters"];
@@ -286,7 +288,13 @@ async fn a_multi_account_set_offers_an_account_enum() {
             json!(["acct-a", "acct-b"]),
             "{name}"
         );
-        assert_eq!(params["required"], json!(["query"]), "{name}");
+        // #13127: manage_events alone requires its account.
+        let required = if name.ends_with("__manage_events") {
+            json!(["query", "account"])
+        } else {
+            json!(["query"])
+        };
+        assert_eq!(params["required"], required, "{name}");
     }
 }
 
@@ -376,4 +384,88 @@ async fn send_email_uses_the_same_bound_account() {
     let draft = out["draft"].as_str().expect("draft text");
     assert!(draft.contains(&format!("account: {BOUND}")), "{draft}");
     assert!(!draft.contains(STEERED), "{draft}");
+}
+
+// #13127: `manage_events` is offered for `action: "list"` only.
+
+/// The composed `manage_events` name.
+fn manage_events() -> String {
+    composed_name(GWORKSPACE_SERVER, "manage_events")
+}
+
+/// Every action but `list` is refused, on a one-account and a two-account
+/// binding and whatever account is named, with an error naming the action
+/// and no call reaching the stub. A missing or non-string action and
+/// non-object arguments refuse too. `list` itself runs.
+#[tokio::test]
+async fn manage_events_refuses_every_action_but_list() {
+    let name = manage_events();
+    for binding in [bound_to(BOUND), two_accounts()] {
+        let (registry, calls) = view(&binding);
+        assert!(registry.contains(&name), "manage_events is not offered");
+        for action in ["create", "update", "delete", "LIST", " list", "list ", ""] {
+            for account in [BOUND, "acct-a", "acct-b"] {
+                let args = json!({ "action": action, "account": account, "query": "q" });
+                let message = refused(&registry, &name, args).await;
+                assert!(message.contains("refused"), "{action}: {message}");
+                assert!(
+                    message.contains(&format!("`{action}`")),
+                    "{action}: {message}"
+                );
+            }
+        }
+        for args in [
+            json!({ "account": "acct-a", "query": "q" }),
+            json!({ "action": null, "account": "acct-a" }),
+            json!({ "action": 7, "account": "acct-a" }),
+            json!({ "action": ["list"], "account": "acct-a" }),
+            json!("list"),
+            json!(null),
+        ] {
+            let message = refused(&registry, &name, args.clone()).await;
+            assert!(message.contains("refused"), "{args}: {message}");
+            assert!(message.contains("action"), "{args}: {message}");
+        }
+        assert!(recorded(&calls).is_empty(), "{:?}", recorded(&calls));
+        let list = json!({ "action": "list", "account": "acct-a", "query": "q" });
+        answered(&registry, &name, list).await;
+        assert_eq!(recorded(&calls).len(), 1);
+    }
+}
+
+/// On a two-account binding a `list` with no (or a null) `account` refuses
+/// rather than falling back to the primary, and the schema marks `account`
+/// required; a named member runs as named. On a one-account binding the call
+/// runs as that one bound account.
+#[tokio::test]
+async fn manage_events_without_an_account_is_refused_or_bound() {
+    let name = manage_events();
+    let (registry, calls) = view(&two_accounts());
+    for args in [
+        json!({ "action": "list", "query": "q" }),
+        json!({ "action": "list", "account": null, "query": "q" }),
+    ] {
+        let message = refused(&registry, &name, args.clone()).await;
+        assert!(message.contains("refused"), "{args}: {message}");
+        assert!(message.contains("account"), "{args}: {message}");
+    }
+    assert!(recorded(&calls).is_empty(), "{:?}", recorded(&calls));
+    let schema = registry.schema_for(&name).expect("schema");
+    let required = &schema["function"]["parameters"]["required"];
+    assert!(
+        required
+            .as_array()
+            .is_some_and(|r| r.contains(&json!("account"))),
+        "{required}"
+    );
+    let list = json!({ "action": "list", "account": "acct-b" });
+    answered(&registry, &name, list.clone()).await;
+    assert_eq!(recorded(&calls), vec![(name.clone(), list)]);
+
+    let (single, calls) = view(&bound_to(BOUND));
+    answered(&single, &name, json!({ "action": "list" })).await;
+    assert_eq!(
+        recorded(&calls),
+        vec![(name, json!({ "action": "list", "account": BOUND }))]
+    );
 }
