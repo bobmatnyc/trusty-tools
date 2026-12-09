@@ -22,6 +22,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE))
 from gateway import Gateway, ThreadingHTTPServer, InvalidSignature, public, verify, routes, upload_route
+import access_log
 
 DEFAULT_STATE = Path.home() / "Library/Application Support/Trusty Mobile Gateway"
 HEX = re.compile(r"[a-f0-9]{64}")
@@ -230,9 +231,96 @@ class Sessions:
             return 200
 
 
+class _Counted:
+    """Byte-counting proxy over the handler's rfile or wfile; everything else passes through."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.count = 0
+
+    def _add(self, data):
+        self.count += len(data) if data else 0
+        return data
+
+    def read(self, *args):
+        return self._add(self.stream.read(*args))
+
+    def readline(self, *args):
+        return self._add(self.stream.readline(*args))
+
+    def write(self, data):
+        written = self.stream.write(data)
+        self.count += written if isinstance(written, int) else len(data)
+        return written
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
 class MobileGateway(Gateway):
     timeout = 15
     speech_limit = 64 * 1024
+
+    # M50 (#12453): one redacted access-log line per request, after the response.
+    def setup(self):
+        super().setup()
+        self.rfile, self.wfile = _Counted(self.rfile), _Counted(self.wfile)
+
+    def handle_one_request(self):
+        self.raw_requestline, self.command, self.path, self.headers = b"", None, "", None
+        self.log_started, self.log_status, self.log_device = time.monotonic(), None, None
+        self.log_handle, self.log_fail, self.log_body_from = None, None, None
+        out_from = self.wfile.count
+        try:
+            super().handle_one_request()
+        finally:
+            if self.raw_requestline:
+                self.write_access_log(out_from)
+
+    def parse_request(self):
+        parsed = super().parse_request()
+        self.log_body_from = self.rfile.count
+        return parsed
+
+    def send_response_only(self, code, message=None):
+        self.log_status = code
+        super().send_response_only(code, message)
+
+    def note_key(self, key):
+        with contextlib.suppress(Exception):
+            self.log_device = fingerprint(key)
+
+    def size_fail(self):
+        """True when a 400/413 came from the body-size or framing checks."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except (TypeError, ValueError, AttributeError):
+            return True
+        if self.headers.get("Transfer-Encoding"):
+            return True
+        control = self.path in ("/mobile/enroll", "/mobile/challenge", "/mobile/session")
+        speech = self.path == "/api/speech"
+        limit = 4096 if control else self.speech_limit if speech else (
+            5 * 1024 * 1024 if upload_route.fullmatch(self.path or "") else 1024 * 1024)
+        return not (1 if control else 0) <= length <= limit
+
+    def write_access_log(self, out_from):
+        log = getattr(self.server, "access_log", None)
+        if log is None:
+            return
+        try:
+            fail = self.log_fail
+            if fail is None and self.log_status in (400, 413) and self.headers is not None:
+                fail = "size" if self.size_fail() else "malformed"
+            body_from = self.log_body_from if self.log_body_from is not None else self.rfile.count
+            log.write(access_log.entry(
+                headers=getattr(self, "headers", None) or {}, method=self.command or "", path=self.path or "",
+                status=self.log_status, started=self.log_started, bytes_in=self.rfile.count - body_from,
+                bytes_out=self.wfile.count - out_from, device=self.log_device, handle=self.log_handle,
+                auth_fail=fail,
+            ))
+        except Exception as error:  # noqa: BLE001 - a logging failure never alters the request
+            log.warn(error)
 
     def speak(self, body):
         if not self.server.speech_slots.acquire(blocking=False):
@@ -246,14 +334,25 @@ class MobileGateway(Gateway):
 
     def authenticate(self, body):
         handle = self.headers.get("X-TA-Session", "")
-        result = self.server.sessions.authorize(
-            handle,
-            self.headers.get("X-TA-Nonce", ""),
-            self.command,
-            self.path,
-            body,
-            self.headers.get("X-TA-Signature", ""),
-        )
+        nonce = self.headers.get("X-TA-Nonce", "")
+        with self.server.sessions.lock:
+            row = self.server.sessions.sessions.get(handle)
+        if row:
+            self.note_key(row["key"])
+        try:
+            result = self.server.sessions.authorize(
+                handle,
+                nonce,
+                self.command,
+                self.path,
+                body,
+                self.headers.get("X-TA-Signature", ""),
+            )
+        except (InvalidSignature, ValueError, TypeError):
+            self.log_fail = "bad_sig"
+            raise
+        if result != 200:
+            self.log_fail = {409: "replay"}.get(result, "malformed" if not NONCE.fullmatch(nonce) else "expired")
         if result == 200:
             self.server.track(self.connection, handle)
         return result
@@ -270,7 +369,9 @@ class MobileGateway(Gateway):
             ):
                 return self.send_error(404)
             if not HEX.fullmatch(self.headers.get("X-TA-Session", "")):
+                self.log_fail = "malformed"
                 return self.send_error(401)
+            self.log_handle = self.headers.get("X-TA-Session")
             return super().forward()
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -278,15 +379,25 @@ class MobileGateway(Gateway):
                 return self.send_error(400)
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict) or any(not isinstance(v, str) for v in data.values()):
+                self.log_fail = "malformed"
                 return self.send_error(400)
+            self.note_key(data.get("key"))
             if self.path == "/mobile/enroll":
                 status, result = self.server.sessions.store.enroll(data["token"], data["key"])
             elif self.path == "/mobile/challenge":
                 status, result = self.server.sessions.issue(data["key"])
             else:
                 status, result = self.server.sessions.open(data["key"], data["challenge"], data["proof"])
-        except (KeyError, ValueError, TypeError, InvalidSignature):
+        except InvalidSignature:
+            self.log_fail = "bad_sig"
             return self.send_error(403)
+        except (KeyError, ValueError, TypeError):
+            self.log_fail = "malformed"
+            return self.send_error(403)
+        if status == 403:
+            self.log_fail = {"/mobile/enroll": "unknown_invite", "/mobile/challenge": "unknown_key"}.get(
+                self.path, "expired")
+        self.log_handle = result.get("session") if status == 200 else None
         body = json.dumps(result).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -299,7 +410,8 @@ class MobileGateway(Gateway):
 
 
 class MobileServer(ThreadingHTTPServer):
-    def __init__(self, port, store):
+    def __init__(self, port, store, access_log_path=access_log.DEFAULT_PATH):
+        self.access_log = access_log.AccessLog(access_log_path)
         self.slots = threading.BoundedSemaphore(32)
         self.speech_slots = threading.BoundedSemaphore(2)
         self.sessions = Sessions(store)
@@ -344,6 +456,7 @@ def main():
     bundled = HERE / "enrollment.json"
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--state-dir", type=Path, default=DEFAULT_STATE)
+    cli.add_argument("--access-log", type=Path, default=access_log.DEFAULT_PATH)
     cli.add_argument(
         "--enrollment",
         type=Path,
@@ -358,10 +471,18 @@ def main():
         commands.add_parser(cmd)
     for cmd in ("approve", "revoke"):
         commands.add_parser(cmd).add_argument("id")
+    commands.add_parser("log").add_argument("--since", default="24h", help="90s, 15m, 24h or 7d")
     args = cli.parse_args()
+    if args.cmd == "log":
+        try:
+            seconds = access_log.parse_duration(args.since)
+        except ValueError as error:
+            cli.error(str(error))
+        print(access_log.table(access_log.read_since(access_log.AccessLog(args.access_log), seconds)))
+        return
     store = Store(args.state_dir, json.loads(args.enrollment.read_text()))
     if args.cmd == "serve":
-        with MobileServer(args.port, store) as server:
+        with MobileServer(args.port, store, args.access_log) as server:
             server.serve_forever()
         return
     if args.cmd == "invite":
