@@ -11,7 +11,8 @@ regular file with no group or other permission bit, 32 to 4096 visible ASCII
 bytes after trailing whitespace). ``OwnerRoute.pick`` compares the request's
 ``X-TA-Owner-Token`` with it in constant time; a match picks the tailnet
 backend (``<tailnet ip>:7788``, the ip from ``tailscale ip -4`` on first use,
-or ``--owner-console IP:PORT``), anything else the loopback backend. ``pick``
+or ``--owner-console IP:PORT``; the CLI is found on PATH, else at fixed install
+paths, because a LaunchAgent's PATH is bare), anything else the loopback backend. ``pick``
 records the turn's backend so ``OwnerRoute.cancel`` reaches the one running it.
 The token value is never logged; only ``owner token: rejected`` style facts.
 Test: ``test_owner_route.py``.
@@ -24,6 +25,7 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -80,10 +82,34 @@ def check_tailnet_host(host: str) -> str:
     return host
 
 
+# Where the CLI lives when it is not on PATH, in the order tried: the Intel-Mac
+# and Homebrew-on-Intel install, Homebrew on Apple silicon, the macOS app's CLI.
+# A LaunchAgent runs with PATH=/usr/bin:/bin, which finds none of them (#12453).
+TAILSCALE_CANDIDATES: tuple[str, ...] = (
+    "/usr/local/bin/tailscale",
+    "/opt/homebrew/bin/tailscale",
+    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+)
+
+
+def find_tailscale() -> Optional[str]:
+    """``tailscale`` on PATH, else the first ``TAILSCALE_CANDIDATES`` file that is executable; None if neither."""
+    found = shutil.which("tailscale")
+    if found:
+        return found
+    for path in TAILSCALE_CANDIDATES:
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
 def detect_tailnet_ip() -> Optional[str]:
     """This Mac's tailnet IPv4 from ``tailscale ip -4``, as the console finds it; None on failure."""
     try:
-        out = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=5, check=True)
+        exe = find_tailscale()
+        if exe is None:
+            raise FileNotFoundError("tailscale")
+        out = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=5, check=True)
         return check_tailnet_host(out.stdout.strip().splitlines()[0].strip())
     except (OSError, subprocess.SubprocessError, ValueError, IndexError) as e:
         print(f"owner route: no tailnet ip ({type(e).__name__}); owner asks go to loopback", file=sys.stderr)
