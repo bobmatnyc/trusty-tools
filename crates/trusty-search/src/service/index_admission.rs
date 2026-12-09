@@ -331,7 +331,7 @@ fn path_filter_admits(handle: &IndexHandle, path: &Path) -> bool {
     })
 }
 fn tombstone_file(path: &Path) -> bool {
-    if path.extension().and_then(|e| e.to_str()) != Some("md") {
+    if path.extension().and_then(|e| e.to_str()) != Some("md") || is_cloud_only(path) {
         return false;
     }
     use std::io::Read;
@@ -342,6 +342,11 @@ fn tombstone_file(path: &Path) -> bool {
     file.take(65 * 1024).read_to_end(&mut prefix).is_ok()
         && trusty_common::knowledge_document::is_tombstone(&String::from_utf8_lossy(&prefix))
 }
+/// #13137: whether `path` is a cloud-only (dataless) file; reads metadata only.
+fn is_cloud_only(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| crate::core::cloud_file::is_dataless(&m))
+}
+
 /// Whether the live policy indexes a path — or whether that could not be decided.
 ///
 /// Why (#7396): [`apply_modified`] routes a negative answer into the REMOVAL
@@ -398,6 +403,10 @@ pub(crate) fn admits(handle: &IndexHandle, path: &Path) -> Admission {
         Ok(path) => path,
         Err(err) => return resolve_failure(path, &err),
     };
+    // #13137: decided from metadata alone, before any check that opens the file.
+    if is_cloud_only(&path) {
+        return Admission::Excluded;
+    }
     if !configured_file(handle, &path) {
         return Admission::Excluded;
     }
