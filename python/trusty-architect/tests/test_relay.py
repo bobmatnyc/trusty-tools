@@ -84,6 +84,9 @@ class Stub:
         env["PATH"] = f"{self.dir / 'bin'}:{env.get('PATH', '')}"
         # #12897: the task check reads this tm config dir, never the operator's.
         env["TRUSTY_MPM_CONFIG_DIR"] = str(self.dir / "cfg")
+        # #13061: a sent relay appends to inbox/relays.jsonl; keep it in the stub dir,
+        # never the sub-project (conftest already points DASHBOARD_ROOT at a tmp store).
+        env["ARCHITECT_INBOX_DIR"] = str(self.dir / "inbox")
         env.update(env_extra or {})
         return subprocess.run(["bash", script, *args], env=env, cwd=self.cwd,
                               capture_output=True, text=True, timeout=30)
