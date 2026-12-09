@@ -509,6 +509,37 @@ pub(crate) fn defer_to_rescan(
     );
 }
 
+/// Settle a watcher edit whose file could not be read.
+///
+/// Why (#13137): a read that timed out (a stalled cloud folder, or every read
+/// slot held) can succeed later, so dropping it loses the edit; a read that
+/// can never succeed (bad encoding, a corrupt document, no permission) must
+/// not arm a rescan on every save.
+/// What: `Transient` defers to a rescan; `Permanent` warns and skips the edit.
+/// Test: `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
+/// `non_utf8_save_does_not_arm_a_rescan`.
+pub(crate) fn settle_read_failure(
+    index_id: &crate::core::registry::IndexId,
+    path: &Path,
+    failure: crate::core::extract::ReadFailure,
+    rescan: Option<&RescanGate>,
+) {
+    use crate::core::extract::ReadFailure;
+    match failure {
+        ReadFailure::Transient(err) => {
+            defer_to_rescan(
+                index_id,
+                path,
+                &format!("file could not be read: {err}"),
+                rescan,
+            );
+        }
+        ReadFailure::Permanent(err) => {
+            tracing::warn!(index_id = %index_id, %err, ?path, "skip unreadable file");
+        }
+    }
+}
+
 /// Read live policy for each delivered modification, including updates after watcher startup.
 ///
 /// Why (#7396): an undecidable admission must not reach `handle_removed`.
@@ -546,14 +577,7 @@ pub(crate) async fn apply_modified(
             )
             .await
             {
-                // #13137: a read that failed or timed out (a stalled cloud
-                // folder, or every read slot held) is retried by a rescan.
-                defer_to_rescan(
-                    index_id,
-                    path,
-                    &format!("file could not be read: {err}"),
-                    rescan,
-                );
+                settle_read_failure(index_id, path, err, rescan);
             }
         }
         Admission::Excluded => {

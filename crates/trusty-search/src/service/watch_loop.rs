@@ -326,12 +326,10 @@ pub(crate) fn spawn_watch_loop_for_root(
                         )
                         .await
                         {
-                            // #13137: a read that failed or timed out is retried
-                            // by a rescan, never dropped.
-                            crate::service::index_admission::defer_to_rescan(
+                            crate::service::index_admission::settle_read_failure(
                                 &index_id,
                                 &path,
-                                &format!("file could not be read: {err}"),
+                                err,
                                 Some(&rescan_gate),
                             );
                         }
@@ -485,9 +483,9 @@ pub async fn handle_modified(
 /// chunks are replaced.
 /// What: the pre-#7434 body keyed by `watched.corpus_path(path)`; for the
 /// primary root that is byte-identical to `watcher_relative_path`. #13137:
-/// returns the read error when the file could not be read (a timeout, a
-/// cloud-only file), so the caller can defer the edit to a rescan instead of
-/// dropping it; `None` otherwise.
+/// returns the typed read failure when the file could not be read, so the
+/// caller settles it with `index_admission::settle_read_failure` (a
+/// transient one is deferred to a rescan); `None` otherwise.
 /// Test: `modified_file_under_additional_root_updates_its_root_relative_chunks`,
 /// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`.
 #[doc(hidden)]
@@ -499,7 +497,7 @@ pub async fn handle_modified_in_root(
     indexed_files: &IndexedFiles,
     // #11655: the index's own size caps, so a raised cap is honoured here.
     caps: crate::service::size_caps::FileSizeCaps,
-) -> Option<String> {
+) -> Option<crate::core::extract::ReadFailure> {
     // Skip directories — the watcher fires on parent mtime updates too.
     if path.is_dir() {
         return None;
@@ -565,9 +563,9 @@ pub async fn handle_modified_in_root(
     // extractor instead of being treated as UTF-8 text — mirrors
     // `service::reindex::batch`'s dispatch so the watcher and the
     // reindex/ingest path behave identically for these formats.
-    let content = match crate::core::extract::read_content_with_cap(path, caps.office).await {
+    let content = match crate::core::extract::read_content_classified(path, caps.office).await {
         Ok(s) => s,
-        // #13137: the caller defers this edit to a rescan; it is not dropped.
+        // #13137: the caller settles it by kind (rescan or warn-and-skip).
         Err(err) => return Some(err),
     };
 

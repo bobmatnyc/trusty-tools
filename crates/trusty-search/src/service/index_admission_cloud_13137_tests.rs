@@ -179,3 +179,40 @@ async fn edit_whose_read_times_out_is_deferred_to_rescan_not_dropped() {
     );
     assert!(files.take(Path::new("edited.rs")).await.is_none());
 }
+
+/// A save of a file that can never be read (here: not UTF-8) is skipped with a
+/// warning and arms no rescan, so it cannot cause a rescan on every save.
+#[tokio::test]
+async fn non_utf8_save_does_not_arm_a_rescan() {
+    use crate::core::registry::IndexRegistry;
+    use crate::service::watch_rescan::RescanGate;
+
+    let (_dir, root) = canonical_tempdir();
+    let file = root.join("latin1.txt");
+    std::fs::write(&file, b"caf\xe9 au lait\n").expect("write");
+    let id = IndexId::new("latin1-13137");
+    let indexer = Arc::new(RwLock::new(CodeIndexer::new("latin1-13137", &root)));
+    let registry = IndexRegistry::new();
+    let handle = registry.register(IndexHandle::bare(id.clone(), indexer.clone(), root.clone()));
+    assert_eq!(super::admits(&handle, &file), super::Admission::Included);
+    let files = crate::service::IndexedFiles::new();
+    let watched = crate::service::watch_roots::WatchedRoot::from_pair(&root, &root);
+
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let gate = RescanGate::new(tx);
+    super::apply_modified(
+        &registry,
+        &id,
+        &file,
+        &watched,
+        &indexer,
+        &files,
+        Some(&gate),
+    )
+    .await;
+
+    assert!(
+        gate.request(),
+        "a permanent read failure armed the rescan gate"
+    );
+}
