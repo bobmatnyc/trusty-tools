@@ -11,7 +11,12 @@
 //! shutdown; exit 1, with the error chain on stderr, when the socket is held
 //! by another instance or cannot be bound, the log or the queue cannot be opened, or the
 //! accept loop gives up; exit 2 on a usage error.
-//! Test: `tests/daemon_exit.rs`, `tests/daemon_wire.rs`.
+//! `queue list` prints the durable queue's per-recipient state
+//! (`queue_cli`, #13150 P1b).
+//! Test: `tests/daemon_exit.rs`, `tests/daemon_wire.rs`,
+//! `tests/daemon_queue.rs::queue_list_cli_shows_a_pending_message`.
+
+mod queue_cli;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -36,6 +41,9 @@ struct Cli {
 enum Command {
     /// Serve the bus socket until SIGTERM or SIGINT.
     Serve(ServeArgs),
+    /// Inspect the durable queue (#13150 P1b).
+    #[command(subcommand)]
+    Queue(queue_cli::QueueCommand),
 }
 
 #[derive(Args)]
@@ -77,8 +85,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let Command::Serve(args) = cli.command;
-    let result = runtime.block_on(serve(args));
+    let result = match cli.command {
+        Command::Serve(args) => runtime.block_on(serve(args)),
+        // #13150 P1b: `trusty-events queue list`.
+        Command::Queue(command) => runtime.block_on(queue_cli::run(command)),
+    };
     // #9075: a log writer stuck in a blocking file call must not hold the exit
     // open; the drain bound has already decided the outcome.
     runtime.shutdown_timeout(std::time::Duration::from_secs(1));

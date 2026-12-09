@@ -242,3 +242,63 @@ async fn a_kill_during_publishes_leaves_records_and_index_consistent() {
         }
     }
 }
+
+/// #13150 P1b over the real binary: a message with a future `not_before_unix`
+/// is held while a due one is sent, and `trusty-events queue list` prints
+/// both as pending for the recipient.
+#[tokio::test(flavor = "multi_thread")]
+async fn queue_list_cli_shows_a_pending_message() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let daemon = start(tmp.path(), &[]).await;
+    let later = chrono::Utc::now().timestamp() + 3_600;
+    for (id, not_before) in [("slot-later", Some(later)), ("slot-now", None)] {
+        let mut params = json!({"recipient": RECIPIENT, "message_id": id, "payload": {}});
+        if let Some(at) = not_before {
+            params["not_before_unix"] = json!(at);
+        }
+        call(&daemon.socket, "events.queue.publish", params).await;
+    }
+    let mut reader = stream(&daemon.socket).await;
+    assert_eq!(next_id(&mut reader).await, "slot-now");
+    let held = tokio::time::timeout(Duration::from_millis(500), reader.next_frame()).await;
+    assert!(held.is_err(), "the scheduled message was sent early");
+
+    let socket = daemon.socket.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_trusty-events"))
+            .args(["queue", "list", "--socket"])
+            .arg(&socket)
+            .output()
+    })
+    .await
+    .expect("join")
+    .expect("run queue list");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout} {stderr}");
+    assert!(
+        stdout.contains(&format!("{RECIPIENT}  pending=2")),
+        "{stdout}"
+    );
+    assert!(stdout.contains("queued slot-later  attempts=0"), "{stdout}");
+    assert!(stdout.contains("queued slot-now  attempts=1"), "{stdout}");
+}
+
+/// `trusty-events queue list` against a socket nobody serves is a failure
+/// exit with the reason on stderr, never an empty listing.
+#[test]
+fn queue_list_cli_fails_when_the_daemon_is_unreachable() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_trusty-events"))
+        .args(["queue", "list", "--socket"])
+        .arg(tmp.path().join("absent.sock"))
+        .output()
+        .expect("run queue list");
+    assert!(!output.status.success(), "an unreachable daemon must fail");
+    assert!(output.stdout.is_empty(), "no listing is printed");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("ask trusty-events for its queue"),
+        "{stderr}"
+    );
+}
