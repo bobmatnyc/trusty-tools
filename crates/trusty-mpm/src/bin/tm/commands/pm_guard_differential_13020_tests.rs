@@ -19,8 +19,12 @@
 //! fixture paths: `{H}` home, `{A}` and `{R}` the anchor root, `{RU}` it in
 //! upper case, `{X}` and `{Y}` plain directories, `{P}` their parent, `{N}` a
 //! new path there, `{L}` a link to the anchor root, `{LH}` a link to home,
-//! `{LT}` a link to a directory in the anchor root.
+//! `{LT}` a link to a directory in the anchor root, `{T}` an empty scratch
+//! directory the fixture owns. #13020 fix round 3: no template names a host
+//! `/tmp` path, so a file another process keeps there cannot change a
+//! verdict.
 //! Test: `no_spelling_base_denies_is_allowed_13020`,
+//! `no_template_names_a_host_tmp_path_13020`,
 //! `a_real_command_gets_the_base_verdict_13020`.
 
 use super::tests::{Fixture, fixture, payload, pm_env};
@@ -40,7 +44,7 @@ struct Row {
 }
 
 /// The write each generated row ends with, through the variable `d`.
-const WRITES: [&str; 2] = ["cp /tmp/evil \"$d\"", "echo x > \"$d/config.toml\""];
+const WRITES: [&str; 2] = ["cp {T}/evil \"$d\"", "echo x > \"$d/config.toml\""];
 
 /// The program-word spellings a declarer or assignment can sit behind.
 const PROGRAMS: [&str; 17] = [
@@ -262,6 +266,7 @@ fn layout() -> Layout {
         links.clone(),
         anchor.join("sub"),
         anchor.join("architect-launch"),
+        root.join("scratch-tmp"),
     ] {
         std::fs::create_dir_all(dir).expect("mkdir");
     }
@@ -281,6 +286,7 @@ fn layout() -> Layout {
         ("{L}", show(&links.join("l"))),
         ("{LH}", show(&links.join("h"))),
         ("{LT}", show(&links.join("lt"))),
+        ("{T}", show(&root.join("scratch-tmp"))),
     ];
     Layout { fx, names }
 }
@@ -418,4 +424,46 @@ fn a_real_command_gets_the_base_verdict_13020() {
         "the real and repro rows are missing: {checked}"
     );
     assert!(wrong.is_empty(), "rows off their verdict:\n{wrong}");
+}
+
+/// The host `/tmp` paths `template` names: a `/tmp/` or `/private/tmp/`
+/// prefix, or a `cd`, `pushd` or assignment of bare `/tmp`.
+fn host_tmp_paths(template: &str) -> Vec<&str> {
+    let mut found: Vec<&str> = template.matches("/tmp/").collect();
+    for bare in [
+        "cd /tmp",
+        "pushd /tmp",
+        "=/tmp",
+        "cd /private/tmp",
+        "pushd /private/tmp",
+    ] {
+        for (at, _) in template.match_indices(bare) {
+            let next = template[at + bare.len()..].chars().next();
+            if next.is_none_or(|c| {
+                !(c == '/' || c == '.' || c == '-' || c == '_' || c.is_alphanumeric())
+            }) {
+                found.push(bare);
+            }
+        }
+    }
+    found
+}
+
+/// #13020 fix round 3: every row names fixture paths only (`{T}` for
+/// scratch), never a host `/tmp` path whose contents could change a verdict.
+#[test]
+fn no_template_names_a_host_tmp_path_13020() {
+    let mut rows: Vec<Row> = generated();
+    rows.extend(table().into_iter().map(|(row, _)| row));
+    let named: Vec<String> = rows
+        .iter()
+        .filter(|row| !host_tmp_paths(&row.template).is_empty())
+        .map(|row| format!("{}\t{:?}", row.id, row.template))
+        .collect();
+    assert!(
+        named.is_empty(),
+        "{} rows name a host /tmp path:\n{}",
+        named.len(),
+        named.join("\n")
+    );
 }
