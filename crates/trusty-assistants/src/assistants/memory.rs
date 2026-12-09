@@ -201,10 +201,9 @@ pub fn own_palace_for(
         if let Some(bound) = binding
             .and_then(|b| b.palace.as_deref())
             .and_then(non_blank)
+            .filter(|bound| *bound != pinned)
         {
-            if bound != pinned {
-                return Err(OwnPalaceError::PinConflict { pinned, bound });
-            }
+            return Err(OwnPalaceError::PinConflict { pinned, bound });
         }
         return Ok((pinned, PalaceSource::Pinned));
     }
