@@ -167,6 +167,8 @@ pub(crate) mod hook_notify;
 pub(crate) mod hook_bash_decision;
 // #10973: the per-tool-result compression-opportunity observer.
 pub(crate) mod hook_observer;
+// #13110: the PostToolUse issue-injection banner for issue text read via Bash.
+pub(crate) mod hook_issue_scan;
 pub(crate) mod hook_payload;
 pub(crate) mod il_auto_apply; // See G0b IL auto-apply
 pub(crate) mod il_auto_apply_ilio; // See G0b IL auto-apply
