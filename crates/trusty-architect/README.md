@@ -7,11 +7,9 @@ Setup of these tools goes through the Architect: run the installer, then `tm arc
 Leaf library for the trusty-mpm Architect, the one fleet session per user that
 watches the other Claude Code sessions in tmux.
 
-Phases A1 and A2 of [#9171](https://github.com/bobmatnyc/trusty-tools/issues/9171)
-are here: the crate skeleton with its leaf contracts, and Rust ports of the
-poller's pure logic. The poller loop itself is ported in A3 and reached through
-`tm architect <verb>`. The crate's 37 `trusty-architect-*` binaries ship in
-the release archives and `tctl install` places them in `$CARGO_HOME/bin` (#12265).
+The crate holds the leaf contracts and Rust ports of the poller's pure logic.
+The poller loop is reached through `tm architect <verb>`. The crate's 37 `trusty-architect-*` binaries ship in
+the release archives and `tctl install` places them in `$CARGO_HOME/bin`.
 
 ## Parity baseline
 
@@ -28,9 +26,9 @@ regeneration command. The prototype's tests that pass against `fleet-poll.py`
 are ported by name in `tests/classify_ported.rs`, `tests/quiet_ported.rs` and
 `tests/self_ctx_ported.rs`.
 
-### Golden sources (#12433)
+### Golden sources
 
-Each golden of a script in the #12433 sweep records the commit it was
+Each golden of a swept script records the commit it was
 recorded from: `source` (an Architect freeze, checked by
 `golden_source::source_problems`) or `bundled_source` (the bundled
 `python/trusty-architect/scripts`, checked by `bundled_source_problems`).
@@ -128,7 +126,7 @@ schema validation before every write, one `write` per log append. A refused or
 failed write exits 2 with the ledger unchanged. `apply` writes the ledger only;
 the dashboard store and steering log stay in Python. `hook`, `check-dispatch`
 and `stamp` are ported as library functions (`il::hook`, `il::dispatch`,
-`il::stamp`, #12298), replayed against freeze `2b2096bf06` goldens; the CLI
+`il::stamp`), replayed against freeze `2b2096bf06` goldens; the CLI
 still refuses them. `tests/il_golden.rs` replays a scripted session
 against the Python's output; `tests/il_parity.rs` (ignored) does the same on
 copies of the live ledgers.
@@ -136,13 +134,13 @@ copies of the live ledgers.
 Departures from the Python (freeze `2b2096bf06`):
 
 - The hook's ambient task mode is `[pm] task_ref_mode` in tm's `config.toml`
-  (`tasks::track::tag_mode::read_mode`, #12897), not `$TASK_TAG_MODE` or
+  (`tasks::track::tag_mode::read_mode`), not `$TASK_TAG_MODE` or
   `local/task-mode`; `tests/fixtures/hook/gen.py` sets the first, and
   `tests/hook_parity.rs` writes the same mode to the config.
 
 `park-archive [--id ID ..] [--dry-run]` moves parked tasks without a live
 reminder to `parked.json` beside `state.json`; `park-restore ID` brings one
-back unchanged (#12294). No new id reuses one that `parked.json` holds.
+back unchanged. No new id reuses one that `parked.json` holds.
 `tests/il_park_parity.rs` replays goldens from the frozen script
 (`il/park/golden.json`, freeze `57cb71a473`), including a stop between the
 two file writes. `datg_store.py` needs no port: `datg.py` takes only its two
@@ -230,7 +228,7 @@ rule.
 
 Departures from the Python:
 
-- `effort-send` sends no keys (#12289 AC1): after both gates pass it prints
+- `effort-send` sends no keys: after both gates pass it prints
   the two `send-keys` calls it would make, `<session> SKIP dry run`, exit 1,
   and commits nothing, until the Architect clears a live sender.
 - `turn-active` computes the turn state its docstring describes; the frozen
@@ -250,7 +248,7 @@ Departures from the Python:
 
 ## Clear cycle (`session::ctx_cycle`, `trusty-architect-session ctx-cycle`)
 
-The port of `ctx-cycle.py` (#12289, W3a-3): the gated `/clear` plus IL
+The port of `ctx-cycle.py`: the gated `/clear` plus IL
 resume for one session. It checks eight gates, writes the `datg digest`
 checkpoint, and with `--live` re-gates, types `/clear`, verifies the reset,
 types the resume line and verifies the resume. No poller or schedule runs it.
@@ -270,7 +268,7 @@ replays the frozen script's goldens (`tests/fixtures/ctxcycle/gen.py`).
 
 Departures from the Python:
 
-- The binary wires the dry-run sender (#12289 AC1): `--live` runs every
+- The binary wires the dry-run sender: `--live` runs every
   gate, the checkpoint and the re-gate, then stops before the first key
   with exit 8, the two `send-keys` calls it would make on stderr, and the
   row logged at step `clear`.
@@ -294,11 +292,11 @@ Departures from the Python:
   a capture that is not UTF-8 is read lossily (the script crashes).
 - With no variable and no checkout, a default path refuses the run (exit 1);
   the session registry and transcripts default under the install's config
-  dir (#11821), not `~`.
+  dir, not `~`.
 
 ## Clear signals (`ctxwatch`, `trusty-architect-il-jobs ctx-watch`)
 
-The port of `ctx-watch.py` (#12294): the clear signals S1-S5 per session of
+The port of `ctx-watch.py`: the clear signals S1-S5 per session of
 `local/il-schedule.json`, from the session's live registry entry, its
 transcript, its IL `state.json` and `ctx-cycle.jsonl`. It writes only the
 debounce state (`<inbox>/ctx-watch-state.json`, `.tmp` and rename, the bytes
@@ -312,10 +310,10 @@ trusty-architect-il-jobs ctx-watch [--json] [--now ISO] [--no-state] [--session 
 The script's variables (`IL_SCHEDULE`, `SESSIONS_DIR`, `TRANSCRIPT_BASE`,
 `SUPERVISOR_INBOX_DIR`, `CTX_PROXY_LOG`, `CTX_CYCLE_JSONL`) override the
 defaults. `tests/ctxwatch_parity.rs` replays the bundled script's goldens
-(`python/trusty-architect/scripts` at `6ef3c3d5ad`, #12433).
+(`python/trusty-architect/scripts` at `6ef3c3d5ad`).
 
 The built-in bar is the bundled copy's: `bar_ctx` 250,000 and
-`approach_ctx` 220,000 (#12433). An installation sets its own in the
+`approach_ctx` 220,000. An installation sets its own in the
 schedule's `thresholds` (`bar_ctx`, `approach_ctx`), and a schedule entry's
 own `thresholds` win over the schedule's.
 `ctx-cycle` (W3a-3) uses the library readers: `iso`, `parse_iso`,
@@ -325,9 +323,9 @@ own `thresholds` win over the schedule's.
 Departures from the Python:
 
 - The session registry and transcripts default under the install's config
-  dir (#11821), not `~`; a default under the checkout with no checkout
+  dir, not `~`; a default under the checkout with no checkout
   refuses the run (exit 1).
-- The debounce state fails closed (#12294 ruling, Architect 12:14Z): when
+- The debounce state fails closed: when
   `ctx-watch-state.json` exists but does not load (unreadable, bad JSON, not
   an object), the port does not write it, withholds the S2 and S4
   candidates (and drops them from the proxy row's `fired`), prints one
@@ -348,7 +346,7 @@ Departures from the Python:
   `ctx-watch: <Class>: <text>` line, exit 1, with nothing written; the
   script prints a traceback.
 - The `pane_idle` argument of `evaluate` is not ported: no caller passes it.
-- #12433: the port keeps what the bundled copy removed from the P2 freeze,
+- The port keeps what the bundled copy removed from the P2 freeze,
   because `ctx-cycle` and `il-cron` need it:
   - The Architect-only bar: for the `ARCHITECT_SESSION` entry, a positive
     integer `thresholds.architect_bar_ctx` sets its bar, approach and guard
@@ -362,7 +360,7 @@ Departures from the Python:
 
 ## Archive to memory (`ilarchive`, `trusty-architect-il-jobs il-archive`)
 
-The port of `il-archive.py` (#12294 W3e-2): Intent Ledger items go to
+The port of `il-archive.py`: Intent Ledger items go to
 trusty-memory first, and leave the dashboard store or the per-PM
 `archive.jsonl` only after their note was written.
 
@@ -394,7 +392,7 @@ Departures from the Python:
 - A dashboard note's items are counted by item. The script re-splits the
   note body, so a line break in `created` lets one note delete the next
   note's first item before that note is written.
-- #12433: `dashboard retire --keep-free` defaults to a quarter of the id
+- `dashboard retire --keep-free` defaults to a quarter of the id
   space, 289 of 1,156. Ids are a prefix letter plus two base-34 digits (owner
   id-scheme ruling, 2026-11-12). The bundled `il-archive.py` default of 64
   predates that scheme: it is a quarter of the 256-id hex space. The bundled
@@ -405,7 +403,7 @@ Departures from the Python:
 
 ## Cadence jobs (`ilcron`, `trusty-architect-il-jobs il-cron`)
 
-The port of `il-cron.py` (#12294 W3e-2): the deterministic scheduler for
+The port of `il-cron.py`: the deterministic scheduler for
 the Intent Ledger cadence jobs (SPEC-IL-01 section 4). It runs each due job
 of the schedule's `jobs` at most once per cycle (3500 s, unless `--force`),
 retries a failed job every cycle and raises it once after three failures.
@@ -447,7 +445,7 @@ Departures from the Python:
   and no variable refuses, exit 1.
 - The command line exits 1 when a cycle raised an error or config alert, and
   `--list` of a state that does not load exits 1; the script exits 0.
-- #12433: the port keeps what the bundled copy removed from the P2 freeze,
+- The port keeps what the bundled copy removed from the P2 freeze,
   and its goldens stay recorded from `0fbbc81eed`:
   - `prune` also runs `il-archive pm-ledger prune` per initialized project
     (SPEC-IL-01 section 3.4); the bundled copy skips that memory step.
@@ -460,7 +458,7 @@ Departures from the Python:
 
 ## Dashboard sync (`ilsync`, `trusty-architect-il-jobs il-dashboard-sync`)
 
-The port of `il_dashboard_sync.py` (#12294 W3e-3): the one-way sync from
+The port of `il_dashboard_sync.py`: the one-way sync from
 the Architect's Intent Ledger to the dashboard items. In the script's order
 it pushes token actuals onto the IL, closes IL D/A items answered on the
 page, creates D/B items for open IL questions and actions and T items for
@@ -504,7 +502,7 @@ Departures from the Python:
 
 ## System-maintenance ledger (`metail`)
 
-The port of `meta_il.py` (#12294 W3e-3): `ensure`, `tasks` and `update` on
+The port of `meta_il.py`: `ensure`, `tasks` and `update` on
 the `sys` ledger at `local/meta/il`, one task per registry job with a
 `check` section under the goal `sys-G01`. The bytes of `state.json` are the
 script's. `tests/metail_parity.rs` replays the frozen script's goldens
@@ -514,7 +512,7 @@ at 10 s (the script waits forever) and the clock is a parameter.
 
 ## Fleet report (`bootstrap::hydrate`, `trusty-architect-il-jobs hydrate`)
 
-The port of `hydrate.py` (#12290 W3b-1): one compact report of what changed
+The port of `hydrate.py`: one compact report of what changed
 in the fleet since the owner's last chat turn. Read-only. It reads the
 Architect IL (`local/il`), every live `tm-*` tmux session's IL (grouped by
 state directory), the dashboard's open D and B items and the unread MCP
@@ -554,9 +552,9 @@ Departures from the Python:
 
 ## MCP bridge (`mcp`, `trusty-architect-mcp`)
 
-The port of `architect-mcp.py` (#12300 W4c): the local stdio MCP server an
+The port of `architect-mcp.py`: the local stdio MCP server an
 outside agent uses to message the Architect, and the Architect-side verbs.
-No network listener (ADR-0032).
+No network listener.
 
 ```text
 trusty-architect-mcp serve                      # JSON-RPC 2.0, one object per line, on stdio
@@ -594,7 +592,7 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
 ## Per-turn hooks (`hooks`, `trusty-architect-hooks`)
 
 The ports of `dash-footer-stop.py`, `ilio-start.py`, `ilio-stop.py` and
-`pending_hook_dedupe.py` (#12291), one verb each. The binary reads the hook
+`pending_hook_dedupe.py`, one verb each. The binary reads the hook
 JSON on stdin, prints the hook's stdout, writes warnings to stderr and
 always exits 0, as the `|| exit 0` wrappers do. No hook config names it
 yet; the `.sh` wrappers still run the Python.
@@ -623,10 +621,10 @@ Departures from the Python:
 
 ## Checkout setup (`bootstrap`, `trusty-architect-session init | doctor | architect-start`)
 
-The ports of `init.sh`, `doctor.sh` and `architect-start.sh` (#12290 W3b-1),
+The ports of `init.sh`, `doctor.sh` and `architect-start.sh`,
 run against the checkout at or above the working directory. `architect-start`
 and `architect-config` follow the bundled `python/trusty-architect/scripts`
-copy (#12433).
+copy.
 
 ```text
 trusty-architect-session init [--start]          # create local/, owner/, ledgers; merge two settings keys; doctor
@@ -675,7 +673,7 @@ Departures from the scripts:
 ## Task tracking (`tasks::track`, `trusty-architect-tasks`)
 
 The ports of `task_progress.py`, `task_tokens.py`, `track_gh.py` and
-`task_ingest.py` (#12292), one verb each, with the scripts' arguments:
+`task_ingest.py`, one verb each, with the scripts' arguments:
 
 ```
 trusty-architect-tasks task-progress [--dry-run] [--no-sync] [--task TASK] [--override-pm]
@@ -689,11 +687,10 @@ Until the poller flip every verb writes only under
 `task-tokens-state.json`, `track-gh.json` and the trial IL ledger `il/`
 (seeded once from the live `state.json`). A `--db` naming any other file is
 refused with exit 2. Live files are read only. In the shadow phase
-`task-progress` never starts `il_dashboard_sync.py` (#12292 item 3).
+`task-progress` never starts `il_dashboard_sync.py`.
 It computes the arguments the script would start it with, and the tests pin
 them: `--only TASK` after a `--task` run, `--pm-sweep` after a full run that
-moved a task, nothing with `--dry-run` or `--no-sync`. Stated deviation from `task_progress.py`
-(#12294): when `local/cache/tasks.db` cannot be read (missing, corrupt,
+moved a task, nothing with `--dry-run` or `--no-sync`. Stated deviation from `task_progress.py`: when `local/cache/tasks.db` cannot be read (missing, corrupt,
 locked past the timeout, no `events` table) `task-progress` fails closed: it
 writes no figure and no cursor, prints one `task_progress: tasks.db
 unreadable: <cause>` line on stderr, exits 1 and starts no sync, `--task`
@@ -709,12 +706,12 @@ from the help it records, so the golden has no id. Watched repos and gh config d
 table; the checkouts root from `local/architect.json` `projects_root`.
 `task-ingest --sweep` and `--backfill` print progress to stderr only: the
 fresh file count at the start, then `task_ingest: sweep N/M files, K rows,
-Xs` every 50 files or 5 s and once at the end; nothing when no file is fresh (#12497). Their stdout is the
+Xs` every 50 files or 5 s and once at the end; nothing when no file is fresh. Their stdout is the
 script's.
 
 ## Read-only database queries (`secrets_client::dbro`, `trusty-architect-cli-profile db-ro`)
 
-The port of `db-ro.py` (#12295 W3f-1): one read-only Postgres statement,
+The port of `db-ro.py`: one read-only Postgres statement,
 `whereis`, or one command run under a read-only URL, without the caller ever
 reading the credential.
 
@@ -747,7 +744,7 @@ Departures from the Python:
 
 ## Secrets in a child's environment (`secrets_client::secret_run`, `trusty-architect-cli-profile secret-run`)
 
-The port of `secret-run.py` (#12295 W3f-1): one command runs with secrets
+The port of `secret-run.py`: one command runs with secrets
 only in its environment, and its output is scrubbed before it is printed.
 
 ```text
@@ -777,7 +774,7 @@ Departures from the Python:
 
 ## Doc sync and the share route (`share::doc_sync`, `share::dashboard`)
 
-The ports of `doc_sync.py` and `dashboard_share.py` (#12296 W3g).
+The ports of `doc_sync.py` and `dashboard_share.py`.
 
 ```text
 trusty-architect-share-requests doc-sync register ID --master M --gdoc G --account A --title T

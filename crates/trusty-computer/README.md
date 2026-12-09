@@ -116,7 +116,7 @@ trusty-computer grant <bundle-id> --pid N --window N [--ttl 30m] [--idle-ttl 5m]
 A grant is scoped to one process: the bounded daemon's manifest names the
 exact pid and window, never the bundle id. cua-driver 0.23.2 admits a
 `bundle_id` entry by the claimed id alone, so any local build reusing the id
-would pass (#11697). At mint the broker reads the pid's claimed bundle id from
+would pass. At mint the broker reads the pid's claimed bundle id from
 LaunchServices (`lsappinfo`) and refuses a mismatch; it does not verify the
 code signature. The operator's choice of pid is the only identity control.
 A relaunched app has a new pid and needs a rescope.
@@ -205,8 +205,7 @@ is omitted. A repeated id is answered from the journal and not run again.
   8 s and sends the drag once the banner clears. An alert-style notification
   stays until dismissed; the drag is then refused
   `drag_blocked_by_notification`, and an operator must dismiss the
-  notification. The agent cannot: the notification belongs to another process
-  (#11813).
+  notification. The agent cannot: the notification belongs to another process.
 - **Cua Driver telemetry is on by default.** The broker starts every daemon
   and every `cua-driver` client with `CUA_DRIVER_RS_TELEMETRY_ENABLED=false`,
   `CUA_TELEMETRY_ENABLED=false` and `CUA_DRIVER_RS_UPDATE_CHECK=false`. A
@@ -219,7 +218,7 @@ is omitted. A repeated id is answered from the journal and not run again.
 Live checks run only through `scripts/sandbox_computer_daemon.sh`, which gives
 the broker a temporary HOME, so it never reaches the live `~/.cua-driver`.
 Tests drive fakes of `launchctl`, `codesign` and the driver. The build plan is
-`docs/plans/trusty-computer-phase2.md` (issue #11460).
+`docs/plans/trusty-computer-phase2.md`.
 
 ## License
 
