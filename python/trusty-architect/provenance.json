@@ -113,7 +113,7 @@
     "scripts/rc-restore.sh": "b185c82683104c2c8aaf7901bcb207c13ff86c54ccfb7d3a53f11643c43be463",
     "scripts/relaunch_brief.py": "fc274e9f4e202ce3f8ec49d4787f64e10523703cc5879296b8a84f2ccdc019f2",
     "scripts/relay-marker.py": "220317e728079d07d6903ae0cc2b5df45730a877812c43c69daa8cb37f5cefdf",
-    "scripts/relay.sh": "ee3a537364be3ecf34d236bbe851c3837a5d09587d81c95cfad56da2e5c66521",
+    "scripts/relay.sh": "51cf1009cf04854fc2e69ab3dcc654342b9bb078b8d6fa2f5ccf7e1e5ede2bcf",
     "scripts/relay_provenance.py": "1940fab0fea4a799ee6c503a010aa6f5a3bddeaa2d79310b60410797503d77cb",
     "scripts/relay_supersession.py": "b188acfad26033a789eabf6c5ac480e59746a1d112e7f82ab65184760d0d364a",
     "scripts/self-clear.sh": "37982396b2416446d607b65aaa7c5150326415b62c5e69a0431f7f1d37c00def",

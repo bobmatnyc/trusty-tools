@@ -75,7 +75,7 @@ while [ $# -gt 0 ]; do
     --no-wait) nowait=1; shift ;;
     --wait-max)
       case "${2:-}" in ''|*[!0-9]*) echo "$USAGE" >&2; exit 2 ;; esac
-      WAIT_MAX_S=$((10#$2)); shift 2 ;;
+      WAIT_MAX_S=$2; shift 2 ;;
     --check) check=1; shift ;;
     --*) echo "$USAGE" >&2; exit 2 ;;
     *) break ;;
