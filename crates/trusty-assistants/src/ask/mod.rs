@@ -501,7 +501,11 @@ impl AskEngine {
         let log = TurnLog::for_home(&self.home);
         // #11650: `load` moves a corrupt last line aside (and warns) instead of
         // refusing every later ask; mid-file corruption is still an error.
-        let turns = log.load()?.turns;
+        let mut turns = log.load()?.turns;
+        // #12453: a keyed ask replays and recalls only its own thread's turns.
+        if let Some(key) = self.thread_key.as_deref() {
+            turns.retain(|t| t.thread_key.as_deref() == Some(key));
+        }
 
         // #12453 M24: the prompt offers only what this origin's registry holds.
         let mut system = turn_prompt(&self.home, &instructions, self.origin);
