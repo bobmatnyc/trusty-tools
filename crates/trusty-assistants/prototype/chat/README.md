@@ -327,6 +327,15 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   it opens a new untitled one: an empty view the first message turns into a
   thread file (#12453). A thread with no name of its own yet (`name_source`
   `new`) shows as "Untitled thread".
+- Session snapshot (#12453): the page keeps bounded snapshots of the
+  assistant list, the thread lists, opened threads (their last 80 turns) and
+  the selected thread in `sessionStorage` (key `trusty.chat.session.v1`, this
+  origin and tab only). A reload draws the selected thread from it at once,
+  then the server's answers replace it; a snapshot holding a turn still
+  `open` is never drawn. Send stays held until the server's read of the
+  thread lands, a drawn snapshot included. A 404 clears the snapshot's thread
+  from view and from storage; any other read failure keeps Send held over the
+  snapshot and says the open failed.
 - Project titles (#12453): each project in the Projects view and in the
   project dialog shows a formal title and, under it, its home folder. Both
   come from the `ta` project registry, `~/.trusty-agents/projects.json`,
@@ -935,6 +944,8 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /api/threads?assistant=<id>` | `{"threads": [summary], "assistants", "projects": [entry]}`, every registered assistant's threads (or one's), newest first, no turns; each summary carries `turn_count` and `waiting` (open requests); `projects` has one `{"name", "title", "path"}` per document root and per project the threads use |
 | `GET /api/projects` | `{"projects": [...], "entries": [{"name", "title", "path"}]}`: the document roots, the assistant's default, `Unsorted` and the projects in use; `path` is `~/...` or null |
 | `POST /api/threads/<id>/project` `{"project"}` | the thread's summary, project chosen `manual`; 400 for a project not in the list |
+| `POST /api/threads/<id>/name` `{"name"}` | the thread's summary, `name_source` `manual`; a later model name never replaces it; 400 for a blank, multi-line or over-200-character title. The page's header title is a button that opens an inline editor: Enter saves, Escape cancels |
+| `POST /api/threads/<id>/delete` `{}` | `{"deleted": "<id>"}`; the file becomes `<id>.json.deleted` and is not loaded again; a child thread keeps its copied turns; 409 while a turn is open, 404 for an unknown thread |
 | `POST /api/threads` `{"parent"?, "from_turn"?, "from_part"?, "origin"?}` | a new thread's summary; a parent makes it a child (`branch` by default, or `task`); a branch with `from_turn` holds the parent's turns up to and including it (`from_part` `reply`, the default, or `message`: the owner's message only, state `unanswered`); 404 for another assistant's parent or a turn it lacks, 400 for another `from_part` |
 | `GET /api/threads/<id>` | the whole thread with its turns, from its file; 404 for an unknown or another assistant's thread. A turn may carry `request` (see "Requests for a response") |
 | `POST /api/threads/<id>/turns/<turn id>/request/answer` `{"id", "values"}` | the answer turn's `{"turn_id", "attachments", "thread", "request"}`; see "Requests for a response" for the refusals |

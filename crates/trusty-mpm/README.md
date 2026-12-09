@@ -186,13 +186,13 @@ tm fleet init                       # resumes the Architect's prior Claude conve
 The `tm statusline` bar ends with a 💸 segment showing two whole-number
 percents: `💸34%/29%` is the **latest** savings row's own reduction, then the
 **mean** across every savings row this session recorded (owner ruling
-2026-09-15, #8063). Each row's percent is `tokens_saved / tokens_before` for
+2026-09-15). Each row's percent is `tokens_saved / tokens_before` for
 that row alone, so the badge reports what the last tool call actually saved
 instead of diluting it across everything the session sent. With one row
 recorded, both figures are that row's. Three producers write the saved side to
 a ledger: instruction sources folded into one compiled prompt, bulk reads
 diverted to a cheap worker, and bash or gate output shrunk by `tm compress` —
-the segment itself folds the last two (#7867). A `divert` row's tokens are the
+the segment itself folds the last two. A `divert` row's tokens are the
 diverted files' count minus the returned summary's; a `compress` row's are the
 input's minus the compressed form's, and a run that returned its input
 unchanged writes none. The segment reads `💸—` when nothing has been recorded
@@ -206,7 +206,7 @@ beside it. Mechanism, per-technique basis, and how to read the ledger:
 ## GUI Note
 
 There is no desktop GUI. The Tauri client (`trusty-mpm-gui`) and `tm gui` were
-retired (#7964); the fleet dashboard is hosted by trusty-console (#6924).
+retired; the fleet dashboard is hosted by trusty-console.
 
 ## Upgrading / Migration
 
@@ -223,7 +223,7 @@ subcommands of the single `tm` binary:
 **Update any external references** (launchd LaunchAgent plists, systemd units,
 Docker `CMD`, shell aliases, CI scripts) that reference `trusty-mpmd` to use
 `tm daemon` instead. The daemon binds no TCP port and needs no `--addr`: 2.0.x
-accepts the flag and ignores it, and 3.0.0 removes it (#12267). No symlink or
+accepts the flag and ignores it, and 3.0.0 removes it. No symlink or
 wrapper shim is provided — this is a clean break with a documented migration path.
 
 Example launchd plist update:
@@ -238,7 +238,7 @@ Example launchd plist update:
 ```
 
 A plist that still passes `--addr` turns the `tm doctor` row `launchd_addr_flag`
-red, and `tm doctor --fix --yes` removes the flag (#12468).
+red, and `tm doctor --fix --yes` removes the flag.
 
 ## Architecture
 

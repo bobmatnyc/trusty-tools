@@ -35,6 +35,10 @@ async fn doctor_row<F>(handler: F, name: &str) -> DoctorCheck
 where
     F: Fn(&str, serde_json::Value) -> MockFuture + Send + Sync + 'static,
 {
+    // #12689: the rest of the battery reaches no `$HOME`, live socket or real
+    // `gh`; the search socket is then repointed at the mock, and the guard
+    // restores it on drop.
+    let _env = super::hang_tests::HermeticDoctorEnv::enter();
     let daemon = uds_mock::spawn(handler).await;
     // SAFETY: `#[serial]` on every caller keeps env writers apart.
     unsafe {

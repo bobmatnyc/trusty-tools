@@ -48,6 +48,8 @@
 {"epoch": 1795173641, "prog": "datg", "args": ["act", "--who", "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww", "--what", "x"], "stdin": null}
 {"epoch": 1795173642, "prog": "datg", "args": ["add", "D", "--title", "Five options", "--goal", "fx-G01", "--opts", "a,b,c,d,e"], "stdin": null}
 {"epoch": 1795173643, "prog": "datg", "args": ["add", "D", "--title", "Long option label", "--goal", "fx-G01", "--opts", "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy*,n"], "stdin": null}
+{"epoch": 1795173644, "prog": "datg", "args": ["add", "D", "--title", "Semicolon options", "--goal", "fx-G01", "--opts", "Fast*;Slow"], "stdin": null}
+{"epoch": 1795173645, "prog": "datg", "args": ["add", "A", "--title", "One option", "--goal", "fx-G01", "--opts", "done*"], "stdin": null}
 {"epoch": 1795173650, "prog": "datg", "args": ["close", "fx-T04", "--outcome", ""], "stdin": null}
 {"epoch": 1795173660, "prog": "datg", "args": ["session", "set", "--wait", "bad:thing"], "stdin": null}
 {"epoch": 1795173670, "prog": "datg", "args": ["session", "set", "--owe", "x=latest@r"], "stdin": null}

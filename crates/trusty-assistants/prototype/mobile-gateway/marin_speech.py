@@ -1,0 +1,294 @@
+"""Signed gateway speech relay and its short-lived, credential-scoped synthesis worker."""
+import base64
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import select
+import socket
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+
+MODEL = "gpt-realtime-2.1-mini"
+REPO = Path.home() / "trusty-mpm-projects/bobmatnyc/trusty-tools"
+TM = Path.home() / ".cargo/bin/tm"
+SPEECH_KEY = "OPENAI_API_KEY=OPENAI.OPENAI-TRUSTY-ASSISTANTS-SPEECH"
+UNAVAILABLE = "Marin is unavailable. Try again shortly."
+INTERRUPTED = "Marin’s audio stream was interrupted. Try reading the reply again."
+
+
+def line(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
+
+
+def passages(text, limit=600):
+    """Bound each generation while keeping paragraphs, sentences and words together."""
+    text = text.strip()
+    offset = 0
+    while len(text) - offset > limit:
+        window = text[offset:offset + limit]
+        split = window.rfind("\n\n")
+        if split <= 0:
+            endings = list(re.finditer(r"(?<=[.!?。！？])\s+", window))
+            split = endings[-1].start() if endings else window.rfind(" ")
+        if split <= 0:
+            split = limit
+        yield window[:split]
+        offset += split
+        while offset < len(text) and text[offset].isspace():
+            offset += 1
+    if offset < len(text):
+        yield text[offset:]
+
+
+@contextmanager
+def provider_connection():
+    # Import only in the short-lived worker that has received the speech grant.
+    from websockets.sync.client import connect
+
+    with connect("wss://api.openai.com/v1/realtime?model=" + MODEL,
+                 additional_headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]},
+                 open_timeout=12, close_timeout=1) as ws:
+        if json.loads(ws.recv(timeout=10)).get("type") != "session.created":
+            raise ValueError("No realtime session")
+        yield ws
+
+
+def synthesize(text):
+    with provider_connection() as ws:
+        yield from render(ws, text)
+
+
+def spoken_words(text):
+    return re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold().replace("’", "").replace("'", ""))
+
+
+def render(ws, text):
+    for passage in passages(text, limit=240):
+        if not spoken_words(passage):
+            continue
+        for attempt in range(2):
+            audio = render_passage(ws, passage)
+            if audio is not None:
+                break
+        else:
+            raise ValueError("Speech did not match the reply")
+        for start in range(0, len(audio), 8192):
+            yield {"audio": base64.b64encode(audio[start:start + 8192]).decode("ascii")}
+
+
+def render_passage(ws, passage):
+    ws.send(json.dumps({"type": "response.create", "response": {
+        "conversation": "none", "output_modalities": ["audio"], "max_output_tokens": 4096,
+        "audio": {"output": {"voice": "marin", "format": {"type": "audio/pcm", "rate": 24000}}},
+        "instructions": "Speak exactly the supplied text, from its first word to its last.",
+        "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": passage}]}],
+    }}))
+    # Audio deltas have no word boundaries. Release a short passage only once
+    # the provider confirms the words associated with that same audio output.
+    audio = bytearray()
+    deadline = time.monotonic() + 120
+    while True:
+        event = json.loads(ws.recv(timeout=max(0, deadline - time.monotonic())))
+        if event["type"] == "response.output_audio.delta":
+            audio.extend(base64.b64decode(event["delta"], validate=True))
+        elif event["type"] == "error":
+            raise ValueError("Provider refused speech")
+        elif event["type"] == "response.done":
+            response = event["response"]
+            if response["status"] != "completed" or not audio or len(audio) % 2:
+                raise ValueError("Speech incomplete")
+            transcripts = [part.get("transcript") for item in response.get("output", [])
+                           for part in item.get("content", []) if part.get("type") in ("audio", "output_audio")]
+            if transcripts and all(isinstance(t, str) and t.strip() for t in transcripts):
+                if spoken_words(" ".join(transcripts)) == spoken_words(passage):
+                    return audio
+            return None
+
+def worker(fd):
+    with socket.socket(fileno=fd) as channel:
+        # The verifier exclusively owns the peer. Disconnects, crashes, and
+        # session lock close it, including during key resolution / WS handshake.
+        def watch_peer():
+            try:
+                channel.recv(1)
+            finally:
+                os._exit(0)  # dedicated worker; the OS closes the provider socket
+
+        produced = False
+        try:
+            with provider_connection() as ws:
+                with channel.makefile("rb") as reader:
+                    raw = reader.readline(1024 * 1024 + 2)
+                if not raw:
+                    return
+                request = json.loads(raw)
+                threading.Thread(target=watch_peer, daemon=True).start()
+                for event in render(ws, request["text"]):
+                    channel.sendall(line(event))
+                    produced = True
+            channel.sendall(line({"done": True}))
+        except Exception:
+            channel.sendall(line({"error": INTERRUPTED if produced else UNAVAILABLE}))
+
+
+def start_worker(channel):
+    # Use GUI-independent paths. The project scope and only the speech key
+    # are resolved by tm. No text, audio or credential travels in argv.
+    return subprocess.Popen([str(TM), "secrets", "exec", "--env", SPEECH_KEY, "--",
+                             sys.executable, "-I", str(Path(__file__).resolve()), str(channel.fileno())],
+                            cwd=REPO, pass_fds=(channel.fileno(),), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def open_worker():
+    relay, child = socket.socketpair()
+    try:
+        with child:
+            return relay, start_worker(child)
+    except BaseException:
+        relay.close()
+        raise
+
+
+class PreparedVoice:
+    """One unused, text-free connection per unlocked native session."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.slot = None
+        self.timer = None
+
+    def prepare(self):
+        with self.lock:
+            if self.slot is not None:
+                return
+            self.slot = open_worker()
+            self.timer = threading.Timer(30, self.expire, args=(self.slot,))
+            self.timer.daemon = True
+            self.timer.start()
+
+    def expire(self, expected):
+        with self.lock:
+            if self.slot is not expected:
+                return
+            self.slot = None
+        relay, worker = expected
+        relay.close()
+        worker.wait()
+
+    def take(self):
+        with self.lock:
+            slot = self.slot
+            if slot is None:
+                return None
+            self.slot = None
+            self.timer.cancel()
+        relay, worker = slot
+        # A failed handshake may have already sent an error or closed its end.
+        if select.select([relay], [], [], 0)[0] or worker.poll() is not None:
+            relay.close()
+            threading.Thread(target=worker.wait, daemon=True).start()
+            return None
+        return slot
+
+
+def response(handler, code, message):
+    body = line({"error": message})
+    handler.send_response(code)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def serve(handler, body):
+    try:
+        value = json.loads(body)
+        text = value["text"]
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError
+    except (KeyError, IndexError, TypeError, ValueError, RecursionError):
+        return response(handler, 400, "Supply nonempty text to read aloud.")
+
+    started = False
+    proc = None
+    try:
+        prepared = getattr(handler.server, "prepared_voice", None)
+        relay, proc = (prepared.take() if prepared else None) or open_worker()
+        with relay:
+            relay.setblocking(False)
+            # Sending in the select loop also permits cancellation before the
+            # worker is ready to read a large reply from the local socket.
+            pending = memoryview(line({"text": text}))
+            buffer = bytearray()
+            deadline = time.monotonic() + 45
+            handler.connection.settimeout(20)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                readable, writable, _ = select.select([relay, handler.connection], [relay] if pending else [], [], remaining)
+                if handler.connection in readable:
+                    return  # EOF (or unexpected pipelined input) ends this speech request
+                if writable:
+                    pending = pending[relay.send(pending):]
+                if relay not in readable:
+                    continue
+                packet = relay.recv(65536)
+                if not packet:
+                    raise OSError("Speech worker closed")
+                buffer.extend(packet)
+                while (end := buffer.find(b"\n")) >= 0:
+                    frame = bytes(buffer[:end + 1])
+                    del buffer[:end + 1]
+                    event = json.loads(frame)
+                    if not handler.may_deliver():
+                        return
+                    if event.get("error"):
+                        raise OSError("Speech worker failed")
+                    if not started:
+                        if not event.get("audio"):
+                            raise OSError("No speech available")
+                        handler.send_response(200)
+                        handler.send_header("Content-Type", "application/x-ndjson")
+                        handler.send_header("Cache-Control", "no-store")
+                        handler.end_headers()
+                        started = True
+                    handler.wfile.write(frame)
+                    handler.wfile.flush()
+                    if event.get("done") is True:
+                        return
+                    deadline = time.monotonic() + 125
+                if len(buffer) > 32768:
+                    raise ValueError("Oversize worker frame")
+    except (OSError, ValueError):
+        try:
+            if started:
+                handler.wfile.write(line({"error": INTERRUPTED}))
+                handler.wfile.flush()
+            else:
+                response(handler, 503, UNAVAILABLE)
+        except OSError:
+            pass  # the client already closed its end
+    finally:
+        if proc is not None:
+            # Peer EOF releases the worker (including its live provider socket).
+            # Give tm time to close the grant before terminating a stuck launcher.
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+
+if __name__ == "__main__":
+    worker(int(sys.argv[1]))

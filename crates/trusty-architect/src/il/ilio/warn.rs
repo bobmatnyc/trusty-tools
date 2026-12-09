@@ -4,9 +4,10 @@
 //! refused only above 400 (Architect `ilio.py` at `57cb71a473`), so long lines
 //! per day can be counted without failing the turn.
 //! What: [`warn_all`] (ilio `warn_all`), [`warn_row`] (one `log_warnings` row)
-//! and [`log_warnings`] (the rows appended to `metrics.jsonl`).
+//! and [`log_warnings`] (the rows appended to `metrics.jsonl`); #13005 adds
+//! [`log_rejects`], the `reject` rows of `check` and `apply`.
 //! Test: `ilio_stop_matches_python_goldens` (`long-*` cases),
-//! `ilio_check_warns_on_a_long_line_and_refuses_over_400`.
+//! `ilio_check_warns_on_a_long_line_and_refuses_over_400`, `rejects_are_logged_to_metrics`.
 
 use std::io::Write as _;
 use std::path::Path;
@@ -105,6 +106,58 @@ pub fn log_warnings(
         .open(dir.join("metrics.jsonl"))?;
     for ln in lines {
         writeln!(f, "{}", warn_row(verb, session, ln, text, now))?;
+    }
+    Ok(())
+}
+
+/// One ilio `log_rejects` row for reject `line` of block `text`, as JSON (#13005).
+fn reject_row(verb: &str, session: &str, line: &str, text: &str, now: f64) -> String {
+    let parts: Vec<&str> = line.splitn(4, ' ').collect();
+    let (code, field) = if parts.len() > 2 {
+        (parts[1], parts[2].trim_end_matches(':'))
+    } else {
+        ("", "")
+    };
+    let n = |v: usize| PyValue::Int(PyInt::Small(i64::try_from(v).unwrap_or(i64::MAX)));
+    let fields = parse_block(text).map_or(0, |r| r.len());
+    let row = PyValue::Dict(vec![
+        ("ts".into(), PyValue::Str(fmt_sec(now as i64))),
+        ("event".into(), PyValue::Str("reject".into())),
+        ("verb".into(), PyValue::Str(verb.into())),
+        ("session".into(), PyValue::Str(session.into())),
+        ("valid".into(), PyValue::Bool(false)),
+        ("reject".into(), PyValue::Str(code.into())),
+        ("code".into(), PyValue::Str(code.into())),
+        ("field".into(), PyValue::Str(field.into())),
+        ("chars".into(), n(text.chars().count())),
+        ("fields".into(), n(fields)),
+    ]);
+    dumps(&row, None, true)
+}
+
+/// Why: rejects per day are counted from the metrics file (#13005).
+/// What: ilio `log_rejects`: creates `dir`, opens `<dir>/metrics.jsonl` for
+/// append (even for no lines, as the script does) and writes one
+/// [`reject_row`] per `IL-REJECT` line.
+/// Test: `rejects_are_logged_to_metrics`.
+///
+/// # Errors
+/// The directory or file cannot be created or written.
+pub fn log_rejects(
+    dir: &Path,
+    verb: &str,
+    session: &str,
+    lines: &[String],
+    text: &str,
+    now: f64,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("metrics.jsonl"))?;
+    for ln in lines {
+        writeln!(f, "{}", reject_row(verb, session, ln, text, now))?;
     }
     Ok(())
 }

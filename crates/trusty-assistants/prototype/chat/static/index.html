@@ -36,7 +36,8 @@
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/design/fonts/ibm-plex-mono-400.woff2') format('woff2'); }
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 500; font-display: swap; src: url('/design/fonts/ibm-plex-mono-500.woff2') format('woff2'); }
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 600; font-display: swap; src: url('/design/fonts/ibm-plex-mono-600.woff2') format('woff2'); }
-html, body { height: 100%; }
+/* issue 12453: the page never scrolls; #events and #threads-list scroll inside themselves. */
+html, body { height: 100%; overflow: hidden; }
 /* issue 12453 reading layout: one background, no frames; --side is the page's side gutter. The column
    that the answers, the user pills and the composer share is the window less the two gutters (MB183c). */
 :root { --side: 32px; }
@@ -78,8 +79,17 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .muted { font-size: 13px; color: var(--trusty-text-muted); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--trusty-text-muted); margin-right: var(--trusty-space-1); }
 .dot.on { background: var(--trusty-success); }
-#events { flex: 1; overflow-y: auto; padding: var(--trusty-space-4) var(--side); -webkit-overflow-scrolling: touch; }
+#events { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--trusty-space-4) var(--side); -webkit-overflow-scrolling: touch; }
 .thread { min-width: 0; }
+/* issue 12453: a thin scroll bar, drawn whenever a pane overflows, as the native app shows it. Styling the WebKit bar
+   makes Chrome and Safari draw it always, not as a macOS overlay bar that hides at rest. Firefox takes the
+   standard properties; they sit behind @supports so Chrome, which would let them override these, never sees them. */
+#events::-webkit-scrollbar, #threads-list::-webkit-scrollbar { width: 8px; }
+#events::-webkit-scrollbar-track, #threads-list::-webkit-scrollbar-track { background: transparent; }
+#events::-webkit-scrollbar-thumb, #threads-list::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--trusty-text-muted) 60%, transparent); border-radius: 4px; }
+@supports (-moz-appearance: none) {
+  #events, #threads-list { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--trusty-text-muted) 60%, transparent) transparent; }
+}
 .ev { margin: 0 0 40px; display: flex; flex-direction: column; }
 .ev .meta { font-size: 12px; color: var(--trusty-text-muted); margin-bottom: 2px; }
 .bubble { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -131,10 +141,19 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .rq-values dd { margin: 0 0 var(--trusty-space-1); white-space: pre-wrap; }
 .wait-badge { display: inline-block; margin-left: var(--trusty-space-1); padding: 0 6px; border-radius: var(--trusty-radius-sm); background: var(--trusty-accent-soft); color: var(--trusty-text-primary); font-family: var(--trusty-font); font-size: 11px; font-weight: 600; }
 .ev.assistant.streaming .bubble:not(:has(> .stream))::after, .ev.assistant.streaming .bubble > .stream::after { content: "\258D"; animation: blink 1s steps(1) infinite; color: var(--trusty-text-muted); }
+/* issue 12453: Send turns into a spinner while a turn is sent or answered (refreshHeader). */
+#send[aria-busy="true"] svg { display: none; }
+#send[aria-busy="true"]::after { content: ""; display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: send-pending .85s linear infinite; }
+@keyframes send-pending { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #send[aria-busy="true"]::after { animation: none; } }
 @keyframes blink { 50% { opacity: 0; } }
 /* issue 12453: copy, branch and clip as icons under each message, then the time. */
 .actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; color: var(--trusty-text-muted); }
 .actions:empty { display: none; }
+/* issue 12453: a reply's row shows on hover or keyboard focus (the reply is focusable, addEvent). */
+.ev.assistant .actions { opacity: 0; pointer-events: none; }
+.ev.assistant:focus-within .actions { opacity: 1; pointer-events: auto; }
+@media (hover: hover) { .ev.assistant:hover .actions { opacity: 1; pointer-events: auto; } }
 .act-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: var(--trusty-text-muted); cursor: pointer; }
 .act-btn svg { width: 22px; height: 22px; }
 .act-btn:hover { color: var(--trusty-text-primary); }
@@ -224,6 +243,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 #hdr-project[hidden], #project-row[hidden] { display: none; }
 #project-row { display: flex; align-items: center; gap: var(--trusty-space-1); }
 #project-btn { all: unset; cursor: pointer; font-size: 13px; padding: 1px var(--trusty-space-2); border: 1px solid var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); color: var(--trusty-text-secondary); background: var(--trusty-card-bg); }
+/* issue 12453: the title is a button that opens an inline editor; Enter saves, Escape cancels. */
+#thread-heading { margin: 0; min-width: 0; font: inherit; }
+#thread-title { display: block; max-width: 100%; text-align: start; cursor: pointer; color: inherit; border: 0; background: transparent; padding: 0; }
+#thread-name-edit { max-width: 100%; min-width: 0; width: 28ch; font: inherit; color: inherit; }
 #thread-title { margin: 0; font-family: var(--trusty-font); font-size: 17px; font-weight: 700; line-height: 1.3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* issue 12615: the header shows the thread title and, beneath it, the host and the thread's project. */
 #hdr-thread { flex: 1; display: flex; flex-direction: column; min-width: 0; margin-left: var(--trusty-space-1); }
@@ -236,6 +259,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .ev .work summary::-webkit-details-marker { display: none; }
 .ev .work summary::after { content: ""; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s ease; }
 .ev .work[open] summary::after { transform: rotate(45deg); }
+/* issue 12453: the fold's counts ("2 tool calls · 1 delegation") sit after its line, before the chevron. */
+.ev .work summary[data-activity]::before { content: "· " attr(data-activity); order: 1; }
+.ev .work summary[data-activity]::after { order: 2; }
 .ev .work ol { margin: var(--trusty-space-2) 0 0; padding-left: var(--trusty-space-4); font-size: 14px; }
 .ev .work li { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 2px; }
 .ev .files { display: flex; flex-direction: column; gap: var(--trusty-space-1); margin-bottom: var(--trusty-space-1); }
@@ -258,7 +284,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .ts-bar #threads-assistant { width: auto; max-width: 12rem; padding: 4px 8px; }
 .ts-tabs { display: flex; gap: var(--trusty-space-2); padding: var(--trusty-space-2) var(--trusty-space-4) 0; }
 .ts-tabs button[aria-selected="true"] { border-color: var(--trusty-accent); color: var(--trusty-accent); }
-#threads-list { flex: 1; overflow-y: auto; padding: var(--trusty-space-2) var(--trusty-space-4); max-width: 820px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+#threads-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--trusty-space-2) var(--trusty-space-4); max-width: 820px; width: 100%; margin: 0 auto; box-sizing: border-box; }
 #threads-list h3 { font-family: var(--trusty-display); font-size: 13px; margin: var(--trusty-space-3) 0 var(--trusty-space-1); }
 #threads-list ul { list-style: none; margin: 0; padding-left: 0; }
 #threads-list ul ul { padding-left: var(--trusty-space-4); border-left: 1.5px solid var(--trusty-border); }
@@ -291,7 +317,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 <header>
   <button type="button" class="icon-btn" id="menu-btn" aria-label="Threads" title="All threads" aria-controls="threads-screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
   <button type="button" class="icon-btn" id="back-btn" aria-label="Back to threads" title="Back to threads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg></button>
-  <div id="hdr-thread"><div id="hdr-line"><h1 id="thread-title"></h1></div><span id="thread-sub"><span id="hdr-host"></span><span id="hdr-project" hidden></span></span></div>
+  <div id="hdr-thread"><div id="hdr-line"><h1 id="thread-heading"><button type="button" id="thread-title" title="Rename thread"></button></h1><input id="thread-name-edit" aria-label="Thread title" maxlength="200" hidden></div><span id="thread-sub"><span id="hdr-host"></span><span id="hdr-project" hidden></span></span></div>
   <div class="hdr-pill">
     <button type="button" class="icon-btn" id="new-btn" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
     <button type="button" class="icon-btn" id="more-btn" aria-label="More" title="More" aria-haspopup="true" aria-expanded="false" aria-controls="more"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
@@ -397,6 +423,44 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // ("/api/assistants/<id>/chat/turn"), the same split the server's _target makes.
   const route = (aid, path) => "/api/assistants/" + encodeURIComponent(aid) + path.slice(4);
 
+  // #12453: a tab-session snapshot of server answers (thread lists, opened threads, the assistant list and the
+  // selected thread), so a reload paints the last conversation before the server answers; every snapshot is
+  // replaced by the fresh answer. This prototype has no account ID: sessionStorage is confined to this origin
+  // and tab session, and only bounded snapshots of server responses are kept.
+  const cacheKey = "trusty.chat.session.v1";
+  let snapshots = new Map();
+  try { snapshots = new Map(JSON.parse(sessionStorage.getItem(cacheKey) || "[]")); } catch (_) { /* no storage */ }
+  function remember(key, value) {
+    if (Array.isArray(value?.turns)) {
+      let budget = 360000;
+      const recent = [];
+      for (const turn of value.turns.slice(-80).reverse()) {
+        budget -= JSON.stringify(turn).length;
+        if (budget < 0) break;
+        recent.push(turn);
+      }
+      value = { ...value, turns: recent.reverse() };
+    }
+    if (value !== undefined && JSON.stringify(value).length > 700000) return;
+    snapshots.delete(key);
+    if (value !== undefined) snapshots.set(key, value);
+    while (snapshots.size > 24) snapshots.delete(snapshots.keys().next().value);
+    try {
+      let data = JSON.stringify([...snapshots]);
+      while (data.length > 850000 && snapshots.size) {
+        snapshots.delete(snapshots.keys().next().value);
+        data = JSON.stringify([...snapshots]);
+      }
+      sessionStorage.setItem(cacheKey, data);
+    } catch (_) { /* private browsing, storage quota, or disabled storage */ }
+  }
+  const threadURL = (aid, tid) => route(aid, "/api/threads/" + encodeURIComponent(tid));
+  // A snapshot is shown only for its own thread and never with a turn still open: an open turn is the
+  // server's to resume (#12985), so only the fresh read may show it.
+  const restorable = (t, aid, tid) => !!t && t.id === tid && t.assistant === aid && Array.isArray(t.turns) &&
+    !t.turns.some((x) => x && x.state === "open");
+  let listRequest = 0;
+
   function view(aid) {
     let v = views.get(aid);
     if (!v) {
@@ -428,6 +492,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const ev = el("div", "ev " + kind), bubble = el("div", "bubble");
     const reply = /\bassistant\b/.test(kind);
     if (reply) {
+      ev.tabIndex = 0; // #12453: focus shows the hidden action row to keyboard users
       ev.acts = {}; ev.actions = el("div", "actions"); ev.extra = el("div", "extra");
       ev.actTime = el("span", "act-time"); ev.actTime.textContent = clock(at); paintActs(ev);
       ev.append(bubble, ev.extra, ev.actions);
@@ -470,11 +535,36 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const at = raw.startsWith(PENDING_HEADER) ? 0 : nl < 0 ? -1 : nl + 1;
     return at < 0 ? [raw, ""] : [raw.slice(0, at), raw.slice(at)];
   }
+  // #12453: the same line rule as thread_names.py (_LINE_RE). The server strips the name line on every path;
+  // this drops one a reply still holds, so it never draws. Text with no name line comes back unchanged.
+  const NAME_LINE_RE = /^\s*(?:[-+]\s+|>\s*)*[*_`]{0,3}thread-name[*_`]{0,3}:[*_`]{0,3}\s*(.*?)\s*$/i;
+  function hideNames(s) {
+    const lines = s.split("\n"), kept = lines.filter((l) => !NAME_LINE_RE.test(l));
+    return kept.length === lines.length ? s : kept.join("\n").replace(/\s+$/, "");
+  }
+  // #12453: the same rule as pending_action.split_block_name: a name line outside the block's backtick fences
+  // (after the block, or after a header the model wrote) is dropped; fenced lines and the header stay as stored.
+  const FENCE_LINE_RE = /^`{3,}$/;
+  function hideBlockNames(block) {
+    const lines = block.split("\n"), kept = [];
+    let fence = null;
+    for (const l of lines) {
+      if (fence === null) {
+        if (kept.length && NAME_LINE_RE.test(l)) continue;
+        if (FENCE_LINE_RE.test(l)) fence = l;
+      } else if (l === fence) fence = null;
+      kept.push(l);
+    }
+    if (kept.length === lines.length) return block;
+    while (fence === null && kept.length && !kept[kept.length - 1].trim()) kept.pop();
+    return kept.join("\n");
+  }
   // #12453: every reply draw (history, the stream's end, a viz takeaway) comes through here; the block is text in a pre.
   function renderReply(bubble, text) {
     const raw = String(text);
-    bubble.rawText = raw;
-    const [head, block] = splitPending(raw);
+    const [rawHead, rawBlock] = splitPending(raw);
+    const head = hideNames(rawHead), block = hideBlockNames(rawBlock); // #12453: fenced block text stays as stored (#12453)
+    bubble.rawText = head === rawHead && block === rawBlock ? raw : block ? (head.trim() ? head.replace(/\s+$/, "") + "\n\n" + block : block) : head;
     const parts = replyParts(head), rq = reqOf.get(bubble), n = parts.length;
     // #12453: a stored request's form takes the place of the reply's closing ta-request fence.
     const formAt = rq && n >= 3 && parts[n - 2].lang === "ta-request" && !parts[n - 1].trim() ? n - 2 : -1;
@@ -701,7 +791,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     // #12453: the answer is an owner turn; the assistant reads it only when the page streams it.
     const v = view(rq.aid);
     v.inflight += 1; refreshHeader(); renderSelector(); setActivity(rq.aid, "waiting");
-    addOwnerTurn(rq.aid, v.thread, "you", answerText(rq.req, values), []);
+    addOwnerTurn(rq.aid, v.thread, "you", answerText(rq.req, values), [], Date.now() / 1000);
     answerTurns.set(d.turn_id, rq); // #12453: a lost stream on this turn is settled with the server
     streamTurn(rq.aid, d.turn_id, rq.tid, Date.now());
   }
@@ -737,6 +827,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     let t;
     try { t = await getJson(route(aid, "/api/threads/" + encodeURIComponent(tid))); }
     catch (e) { say("request refresh failed: " + e.message, aid); return; }
+    const saved = snapshots.get(threadURL(aid, tid)); // #12453: the finished turn into the snapshot, never an older read
+    if (t && t.id === tid && t.assistant === aid && Array.isArray(t.turns) && !(saved && saved.updated > t.updated)) {
+      remember(threadURL(aid, tid), t);
+    }
     const turns = Array.isArray(t.turns) ? t.turns : [], v = view(aid);
     noteWaiting(aid, { id: tid, waiting: turns.filter((x) => x && storedRequest(x.request) && x.request.status === "open").length });
     if (v.threadId !== tid) return;
@@ -808,18 +902,39 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // tool step, and each tool step (content hidden: the stream carries none).
   const took = (ms) => { const n = Math.max(1, Math.round(ms / 1000)); return n < 60 ? n + "s" : Math.floor(n / 60) + "m " + String(n % 60).padStart(2, "0") + "s"; };
   function foldTurn({ ev, bubble }) {
-    const fold = document.createElement("details"); fold.className = "work";
+    // #12453: the fold stays hidden until a tool step or a delegation runs; a turn with neither has none.
+    const fold = document.createElement("details"); fold.className = "work"; fold.hidden = true;
     const summary = document.createElement("summary"); summary.textContent = "Working\u2026";
     const steps = document.createElement("ol");
     fold.append(summary, steps);
     const files = document.createElement("div"); files.className = "files";
     ev.replaceChildren(fold, files, bubble, ev.extra, ev.actions);
-    return { ev, bubble, fold, summary, steps, files, tools: 0 };
+    return { ev, bubble, fold, summary, steps, files, tools: 0, delegations: 0 };
   }
   function addStep(t, text) { const li = document.createElement("li"); li.textContent = text; t.steps.append(li); return li; }
+  // #12453: "N tool calls · N delegations" on the fold's line, which shows once either count is above zero.
+  function activityCounts(t) {
+    const counts = [t.tools && (t.tools + (t.tools === 1 ? " tool call" : " tool calls")),
+      t.delegations && (t.delegations + (t.delegations === 1 ? " delegation" : " delegations"))].filter(Boolean);
+    if (!counts.length) return;
+    t.fold.hidden = false;
+    t.summary.dataset.activity = counts.join(" \u00b7 ");
+    t.summary.setAttribute("aria-label", t.summary.textContent + " \u00b7 " + t.summary.dataset.activity);
+  }
+  // #12453: a step's own name when the stream or the saved turn gives one; a delegation or handoff
+  // names its target ("Delegated to qa · check the build"). A nameless tool step stays "Tool step N".
+  function stepLabel(st, index) {
+    const name = typeof st.name === "string" ? st.name : typeof st.tool === "string" ? st.tool : "";
+    if (st.kind === "delegation" || st.kind === "handoff") {
+      const target = st.agent || st.target || st.assignee;
+      return "Delegated" + (target ? " to " + target : "") + (name || st.text ? " · " + (name || st.text) : "");
+    }
+    return name || "Tool step " + index;
+  }
   function settleFold(t, ms) {
+    if (!t.tools && !t.delegations) { t.fold.remove(); return; }
     t.summary.textContent = typeof ms === "number" ? "Worked for " + took(ms) : "Worked";
-    if (!t.steps.children.length) addStep(t, "No tool steps reported");
+    activityCounts(t);
   }
   function addFile(t, f) {
     if (!f || typeof f.url !== "string" || !f.url.startsWith("/api/")) return; // same-origin links only
@@ -832,8 +947,13 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   const isImage = (name) => /\.(png|jpe?g|gif|webp)$/i.test(String(name));
   // #12615: the owner's message is a right-aligned bubble with its attachments above it.
-  function addOwnerTurn(aid, thread, who, text, atts) {
+  // #12453: submittedAt (epoch seconds) becomes the bubble's "Submitted <time>" tooltip.
+  function addOwnerTurn(aid, thread, who, text, atts, submittedAt) {
     const own = addEvent(thread, "owner", who, text);
+    if (Number.isFinite(submittedAt)) {
+      own.bubble.title = "Submitted " + new Date(submittedAt * 1000).toLocaleString();
+      own.bubble.setAttribute("aria-description", own.bubble.title);
+    }
     if (atts && atts.length) {
       const row = document.createElement("div"); row.className = "thumbs";
       row.append(...atts.map((a) => {
@@ -904,7 +1024,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // Header and composer reflect the assistant on screen only.
   function refreshHeader() {
     const v = current && views.get(current);
-    const busy = !v || v.inflight > 0;
+    const busy = !v || v.inflight > 0 || !!v.opening || !!v.unconfirmed; // #12453: no send before the server confirms the thread
+    // #12453: while a turn runs, Send is a spinner that says whether the message is still going out.
+    const sending = !!v && v.inflight > 0, label = sending ? (v.submitting ? "Sending message" : "Receiving reply") : "Send";
+    $("send").setAttribute("aria-busy", String(sending)); $("send").setAttribute("aria-label", label); $("send").title = label;
     $("send").disabled = busy; $("attach-btn").disabled = busy; $("docs-btn").disabled = busy;
     $("stop-btn").hidden = !v || !v.running.size; // #12984: only while a known turn of this assistant runs
     const answering = !!v && (v.inflight > 0 || (v.info && v.info.answering > 0));
@@ -926,9 +1049,50 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const UNTITLED = "Untitled thread";
   const threadName = (t) => (!t.name || t.name_source === "new" ? UNTITLED : t.name);
   const HOW = { root: "from a document folder", "assistant-default": "the assistant's default", manual: "chosen by you", unsorted: "no folder or default" };
+  // #12453: a tap on the title edits it in place; Enter saves it as the owner's title, Escape cancels.
+  let titleEdit = null;
+  function closeTitleEditor() {
+    titleEdit = null;
+    $("thread-name-edit").hidden = true;
+    $("thread-heading").hidden = false;
+  }
+  $("thread-title").onclick = () => {
+    const v = current && views.get(current);
+    if (!v || !v.threadInfo) return;
+    titleEdit = { aid: current, id: v.threadId };
+    const field = $("thread-name-edit");
+    field.disabled = false;
+    field.value = $("thread-title").textContent;
+    field.setCustomValidity("");
+    $("thread-heading").hidden = true;
+    field.hidden = false;
+    field.focus();
+    field.select();
+  };
+  $("thread-name-edit").onkeydown = async (e) => {
+    if (e.isComposing || !titleEdit) return;
+    if (e.key === "Escape") { closeTitleEditor(); $("thread-title").focus(); return; }
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const edit = titleEdit, field = e.currentTarget, name = field.value.trim();
+    if (!name) { field.setCustomValidity("Enter a thread title."); field.reportValidity(); return; }
+    field.disabled = true;
+    try {
+      const saved = await api(edit.aid, "/api/threads/" + encodeURIComponent(edit.id) + "/name", { name });
+      updateThread(edit.aid, saved);
+      if (titleEdit === edit) { closeTitleEditor(); $("thread-title").focus(); }
+      await loadThreads();
+    } catch (err) {
+      if (titleEdit !== edit) return;
+      field.disabled = false; field.focus(); field.setCustomValidity(err.message); field.reportValidity();
+    }
+  };
+  $("thread-name-edit").oninput = (e) => e.currentTarget.setCustomValidity("");
   function paintThread() {
     const v = current && views.get(current);
     const t = v && v.threadInfo;
+    if (titleEdit && (titleEdit.aid !== current || titleEdit.id !== (t && t.id))) closeTitleEditor();
+    $("thread-title").disabled = !t;
     $("thread-title").textContent = t ? threadName(t) : v ? UNTITLED : "";
     $("hdr-host").textContent = typeof location !== "undefined" && location.hostname ? location.hostname : ""; // #12615
     $("hdr-project").hidden = !t; $("hdr-project").textContent = t ? t.project : ""; // #12453: "host \u2022 project"
@@ -1037,13 +1201,25 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     list.replaceChildren(tree(roots));
   }
   async function loadThreads() {
-    const want = $("threads-assistant").value;
-    try {
-      const d = await getJson("/api/threads" + (want ? "?assistant=" + encodeURIComponent(want) : ""));
+    const want = $("threads-assistant").value || "";
+    const url = "/api/threads" + (want ? "?assistant=" + encodeURIComponent(want) : "");
+    const request = ++listRequest, saved = snapshots.get(url); // #12453: the snapshot paints first
+    const apply = (d) => {
       tv.items = Array.isArray(d.threads) ? d.threads : [];
       tv.entries = Array.isArray(d.projects) ? d.projects : []; tv.projects = entryMap(tv.entries);
-    } catch (e) { tv.items = []; tv.entries = []; say("thread list failed: " + e.message); }
-    paintThreads();
+      paintThreads();
+    };
+    if (saved) apply(saved);
+    try {
+      const d = await getJson(url);
+      if (request !== listRequest) return;
+      remember(url, d);
+      apply(d);
+    } catch (e) {
+      if (request !== listRequest) return;
+      if (!saved) apply({});
+      say("thread list failed: " + e.message);
+    }
   }
   function fillThreadFilter() {
     const sel = $("threads-assistant"), keep = sel.value;
@@ -1061,24 +1237,33 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   $("tab-threads").onclick = () => { tv.tab = "threads"; paintThreads(); };
 
   // Show one thread in its assistant's view: the transcript from the server, never the console.
-  function showThread(aid, t) {
+  // #12453: `snapshot` marks a sessionStorage copy; Send stays held over it until the server's read lands.
+  function showThread(aid, t, snapshot) {
     const v = view(aid);
     v.thread.replaceChildren();
     v.threadId = null; v.threadInfo = null; v.bubbles = new Map(); // #12453
+    v.unconfirmed = !!snapshot;
     setThread(aid, t);
+    if (Array.isArray(t.turns)) remember(threadURL(aid, t.id), t); // #12453
     (t.turns || []).forEach((turn) => renderTurn(aid, t.id, turn));
+    if (aid === current) remember("selected", { aid, tid: t.id });
     if (aid === current) { paintThread(); scrollEnd(v.thread); }
   }
   // #12615: a saved turn's work steps and produced files into its fold.
   function addWork(a, turn) {
-    let n = 0;
-    (Array.isArray(turn.work) ? turn.work : []).forEach((st) => { if (st.kind === "tool") { n += 1; addStep(a, "Tool step " + n + " · done" + (typeof st.ms === "number" ? " · " + took(st.ms) : "")); } else addStep(a, String(st.text || "")); });
+    (Array.isArray(turn.work) ? turn.work : []).forEach((st) => {
+      if (st.kind === "tool") {
+        a.tools += 1;
+        addStep(a, stepLabel(st, a.tools) + " · " + (st.state || "done") + (typeof st.ms === "number" ? " · " + took(st.ms) : ""));
+      } else if (st.kind === "delegation" || st.kind === "handoff") { a.delegations += 1; addStep(a, stepLabel(st, 0)); } // #12453
+      else if (st.text) addStep(a, String(st.text));
+    });
     (Array.isArray(turn.files) ? turn.files : []).forEach((f) => addFile(a, f));
   }
   const savedText = (turn) => (typeof turn.result === "string" ? turn.result : (turn.reply || ""));
   function renderTurn(aid, tid, turn) {
     const v = view(aid);
-    addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || []); // #12453: no row under it
+    addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || [], turn.at); // #12453: no row under it
     if (turn.state === "unanswered") return; // #12616: a branch cut at the owner's message has no reply yet
     if (turn.state === "open") { resumeTurn(aid, tid, turn); return; } // #12985: still running, never a blank reply
     // #12615: the saved work and files; a turn saved before them shows its whole reply as the result.
@@ -1104,13 +1289,36 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     setActivity(aid, "working", "working · turn still running on the server");
     streamTurn(aid, turn.turn_id, tid, Date.now(), true);
   }
-  async function openThread(aid, tid) {
-    showThreads(false);
+  // #12453: Send is held until the server's read lands, a snapshot drawn first included, so a send never
+  // goes out against turns the server did not confirm. `background` (the reload's refresh) keeps the tab and screen.
+  async function openThread(aid, tid, background) {
+    if (!background) showThreads(false);
     const v = view(aid);
+    const request = v.openRequest = (v.openRequest || 0) + 1; // #12453: a later open, or a send, wins
+    const url = threadURL(aid, tid), saved = snapshots.get(url);
+    const cached = !v.running.size && restorable(saved, aid, tid); // never over a turn this page streams
     v.loaded = true; // an opened thread replaces the console history view
-    if (aid !== current) select(aid);
-    try { showThread(aid, await getJson(route(aid, "/api/threads/" + encodeURIComponent(tid)))); say("opened thread", aid); }
-    catch (e) { say("thread open failed: " + e.message, aid); }
+    v.opening = true;
+    if (cached) showThread(aid, saved, true);
+    refreshHeader();
+    if (!background && aid !== current) select(aid);
+    let fresh = null, failed = null;
+    try { fresh = await getJson(url); } catch (e) { failed = e; }
+    if (v.openRequest !== request) return;
+    v.opening = false;
+    const confirmed = !failed && fresh.id === tid && fresh.assistant === aid;
+    if (confirmed) v.unconfirmed = false; // the composer frees before the thread draws, as a plain open leaves it
+    if (failed && failed.status === 404) { // #12453: the thread is gone; its snapshot goes with it
+      remember(url, undefined);
+      if (v.threadId === tid && v.unconfirmed) {
+        v.thread.replaceChildren(); v.threadId = null; v.threadInfo = null; v.bubbles = new Map(); v.unconfirmed = false;
+        if (aid === current) paintThread();
+      }
+    }
+    refreshHeader(); // a snapshot the server did not confirm keeps Send held (v.unconfirmed)
+    if (failed) { say("thread open failed: " + failed.message, aid); return; }
+    if (confirmed) showThread(aid, fresh);
+    say("opened thread", aid);
   }
   async function startThread(aid, body) {
     try {
@@ -1118,8 +1326,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       // #12616: a branch holds the parent's transcript; read it back so its turns are known for clips.
       if (t.turn_count) t = await getJson(route(aid, "/api/threads/" + encodeURIComponent(t.id)));
       showThreads(false);
-      view(aid).loaded = true;
-      if (aid !== current) select(aid);
+      const v = view(aid);
+      v.loaded = true;
+      v.openRequest = (v.openRequest || 0) + 1; v.opening = false; v.unconfirmed = false; // #12453: an open still loading does not replace it
+      if (aid !== current) select(aid); else refreshHeader();
       showThread(aid, t);
       say(body.parent ? "branched into a new thread" : "new thread", aid);
     } catch (e) { say("new thread failed: " + e.message, aid); }
@@ -1150,10 +1360,13 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // First visit to an assistant: its last used thread (the newest by "updated", the server's order),
   // else an untitled one that the first message creates (#12453). A later switch keeps the open one.
   async function openLatest(aid) {
-    view(aid).loaded = true;
+    const v = view(aid), request = v.openRequest = (v.openRequest || 0) + 1;
+    v.loaded = true;
     let items = [];
-    try { const d = await getJson("/api/threads?assistant=" + encodeURIComponent(aid)); items = Array.isArray(d.threads) ? d.threads : []; }
+    const url = "/api/threads?assistant=" + encodeURIComponent(aid);
+    try { const d = await getJson(url); remember(url, d); items = Array.isArray(d.threads) ? d.threads : []; }
     catch (e) { items = []; }
+    if (v.openRequest !== request || v.inflight || aid !== current) { if (!v.threadId) v.loaded = false; return; } // #12453
     const newest = items.find((t) => t.assistant === aid);
     if (newest) openThread(aid, newest.id);
   }
@@ -1559,10 +1772,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   async function getJson(url) {
     const r = await fetch(url);
     const d = await r.json();
-    if (!r.ok) throw new Error(r.status + " " + (d.error || ""));
+    if (!r.ok) throw Object.assign(new Error(r.status + " " + (d.error || "")), { status: r.status }); // #12453: 404 is told apart
     return d;
   }
-  const line = (tag, text) => { const n = document.createElement(tag); n.textContent = text; return n; };
+  const line =(tag, text) => { const n = document.createElement(tag); n.textContent = text; return n; };
   // The links are built here from the assistant id and brief id, so a link can only be same-origin.
   function renderBriefLinks(aid, d) {
     const list = $("brief-links");
@@ -1660,10 +1873,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // aid is fixed when the owner presses send; switching assistant later does not change it.
   async function send(aid, text, atts) {
     const v = view(aid);
+    v.openRequest = (v.openRequest || 0) + 1; // #12453: an open still loading does not replace this thread
+    v.submitting = true; // #12453: Send reads "Sending message" until the server takes the turn
     v.inflight += 1; refreshHeader(); renderSelector();
     setActivity(aid, "waiting");
     const started = Date.now();
-    addOwnerTurn(aid, v.thread, "you", text, atts); // #12615; #12453: no row under it
+    addOwnerTurn(aid, v.thread, "you", text, atts, started / 1000); // #12615; #12453: no row under it
     if (atts.length && live) say("attachments stay on this machine; the assistant gets the question only", aid);
     let turnId, turnThread = v.threadId;
     try {
@@ -1671,10 +1886,19 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (v.threadId) body.thread_id = v.threadId; // #12617: the turn lands in the open thread; none makes one
       const d = await api(aid, "/api/chat/turn", body);
       turnId = d.turn_id; setThread(aid, d.thread); turnThread = d.thread && d.thread.id;
+      if (aid === current && turnThread) remember("selected", { aid, tid: turnThread }); // #12453
+      v.submitting = false; refreshHeader();
     } catch (e) {
       say("send failed: " + e.message, aid); setActivity(aid, "failed", "failed · send: " + e.message);
       failNote(v.thread, "send failed: " + e.message); // #12453: in the transcript, not only in More
-      v.inflight -= 1; refreshHeader(); renderSelector(); return;
+      // #12453: the text and attachments go back into the message box, unless the owner moved on or typed again.
+      if (aid === current && v.threadId === turnThread && !$("text").value) {
+        $("text").value = text; fitText();
+        const pendingIDs = new Set(v.pending.map((a) => a.id));
+        v.pending.unshift(...atts.filter((a) => !pendingIDs.has(a.id)));
+        renderPending();
+      }
+      v.submitting = false; v.inflight -= 1; refreshHeader(); renderSelector(); return;
     }
     streamTurn(aid, turnId, turnThread, started);
   }
@@ -1690,7 +1914,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const turnView = foldTurn(addEvent(owner().thread, "assistant streaming", v.info ? v.info.name : aid, "")); // #12615: fold + files + result
     const { ev, bubble } = turnView;
     if (owner().threadId === turnThread) owner().bubbles.set(turnId, bubble); // #12453: for a request it may raise
-    let marker = null, toolStart = 0;
+    let marker = null, toolStart = 0, toolLabel = "";
     let failed = false, opened = false, noted = false;
     const es = new EventSource(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
     const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
@@ -1721,18 +1945,29 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     // #12617: the model's name for the thread arrives as its own event; the name line is never in a chunk.
     es.addEventListener("thread", (e) => { try { updateThread(turnOwner.get(turnId), JSON.parse(e.data)); } catch (err) { /* ignore */ } });
     es.addEventListener("tool", (e) => {
-      const st = JSON.parse(e.data).state;
+      const step = JSON.parse(e.data), st = step.state;
       // #12615: the text so far was work, not the result; it moves into the fold with the step.
       if (st === "running") {
         const said = segment.map((n) => n.textContent).join("");
         if (said.trim()) addStep(turnView, said);
         segment.length = 0; bubble.replaceChildren(); prose = null;
-        turnView.tools += 1; toolStart = Date.now();
-        marker = addStep(turnView, "Tool step " + turnView.tools + " \u00b7 running (content hidden)");
+        turnView.tools += 1; toolStart = Date.now(); activityCounts(turnView); // #12453: the fold shows from the first step
+        toolLabel = stepLabel(step, turnView.tools); // #12453: the tool's name when the event carries one
+        marker = addStep(turnView, toolLabel + " \u00b7 running (content hidden)");
         act("working", "working · tool step (content hidden)");
-      } else if (marker) { marker.textContent = "Tool step " + turnView.tools + " \u00b7 done \u00b7 " + took(Date.now() - toolStart); marker = null; }
+      } else if (marker) { marker.textContent = toolLabel + " \u00b7 done \u00b7 " + took(Date.now() - toolStart); marker = null; }
       scrollEnd(owner().thread);
     });
+    // #12453: a delegation or handoff is one step in the fold and one in its count.
+    const delegated = (e) => {
+      let d = null;
+      try { d = JSON.parse(e.data); } catch (err) { return; }
+      turnView.delegations += 1; activityCounts(turnView);
+      addStep(turnView, stepLabel({ ...d, kind: "delegation" }, 0));
+      scrollEnd(owner().thread);
+    };
+    es.addEventListener("delegation", delegated);
+    es.addEventListener("handoff", delegated);
     const finish = (msg) => {
       if (settled) return; // #12984: one settle per turn, whichever paths reach it
       es.close(); ev.classList.remove("streaming"); answerTurns.delete(turnId); // #12453
@@ -1879,7 +2114,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     ev.preventDefault();
     const v = current && views.get(current);
     const text = $("text").value.trim();
-    if (!v || (!text && !v.pending.length) || v.inflight) return;
+    if (!v || (!text && !v.pending.length) || v.inflight || v.opening || v.unconfirmed) return;
     const atts = v.pending;
     v.pending = [];
     renderPending();
@@ -1895,6 +2130,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     views.forEach((v, id) => { v.thread.hidden = id !== aid; });
     const v = view(aid);
     v.unread = false;
+    if (v.threadId) remember("selected", { aid, tid: v.threadId }); // #12453
     if (!v.loaded) openLatest(aid); // #12453: the last used thread, else an untitled one
     renderPending(); refreshHeader(); renderSelector(); paintStatus(); paintActivity();
     clearDrawer(); if (drawerOpen) loadDrawer(aid);
@@ -1922,11 +2158,15 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       live = d.mode === "console";
       if (d.label) { $("build").textContent = d.label; $("build").hidden = false; }
       $("mode").textContent = "(prototype · " + (live ? "live: " : "") + d.backend + ")";
+      remember("assistants", d.assistants.map(({ id, name, look }) => ({ id, name, look }))); // #12453
       d.assistants.forEach((a) => { view(a.id).info = a; });
       const ids = d.assistants.map((a) => a.id);
+      for (const [id, v] of views) if (!ids.includes(id)) { v.thread.remove(); if (v.tab) v.tab.tab.remove(); views.delete(id); }
+      if (!ids.length) { current = null; remember("selected", undefined); refreshHeader(); renderSelector(); return; }
       select(current && ids.includes(current) ? current : ids.includes(d.default) ? d.default : ids[0]);
     } catch (e) {
       $("mode").textContent = "(prototype · backend unavailable)";
+      if (current && views.get(current)?.threadId) { say("Showing saved conversation; refresh failed.", current); return; } // #12453
       const box = document.createElement("div");
       box.className = "thread";
       $("events").append(box);
@@ -1934,8 +2174,36 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     }
   }
   refreshHeader();
-  loadAssistants();
-  loadDocRoots();
+  // #12453: the selected thread's snapshot paints at once; the server's answers replace it once the page has painted.
+  const last = snapshots.get("selected"), agents = snapshots.get("assistants");
+  let restored = false;
+  if (last && Array.isArray(agents) && agents.some((a) => a.id === last.aid)) {
+    const history = snapshots.get(threadURL(last.aid, last.tid));
+    if (restorable(history, last.aid, last.tid)) {
+      agents.forEach((a) => { view(a.id).info = a; });
+      view(last.aid).loaded = true;
+      select(last.aid);
+      showThread(last.aid, history, true); refreshHeader(); // Send held until the server's read lands
+      restored = true;
+    }
+  }
+  function start() {
+    loadAssistants().then(() => {
+      const v = restored && views.get(last.aid); // #12453: the snapshot is always re-read; only a later open replaces it
+      if (v && v.threadId === last.tid && !v.openRequest) openThread(last.aid, last.tid, true);
+    });
+    loadDocRoots();
+  }
+  // Background webviews can pause animation frames until made visible; the timer starts the page anyway.
+  let booted = false;
+  function startOnce() {
+    if (booted) return;
+    booted = true;
+    clearTimeout(startupTimer);
+    start();
+  }
+  const startupTimer = setTimeout(startOnce, typeof requestAnimationFrame === "function" ? 100 : 0);
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(startOnce, 0));
 })();
 </script>
 </body>

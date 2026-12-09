@@ -134,6 +134,15 @@ state and not a fault to diagnose. Prefer the native server wherever one is
 registered over its hosted fallback — `mcp__claude_ai_G*` for Google
 Workspace, `mcp__claude_ai_Slack__*` for Slack (ADR-0014, a soft preference).
 
+<!-- #13060: moved verbatim from the PM prompt's non-overridable-rules
+     section, which the 23,200-byte cap governs; the prompt keeps a pointer
+     here. -->
+
+- The Google Workspace and Slack connectors are OPT-IN: prefer the native
+  server where registered over the hosted one (ADR-0014, soft). Never diagnose
+  their absence or hunt for a lookalike package. Prefixes, credentials,
+  registration: `Skill(skill="tm-cli-operations")`.
+
 | Connector | Crate | Binary | Install |
 |---|---|---|---|
 | Google Workspace | `crates/trusty-gworkspace` | `trusty-gworkspace-mcp` | `cargo install --path crates/trusty-gworkspace --locked` |

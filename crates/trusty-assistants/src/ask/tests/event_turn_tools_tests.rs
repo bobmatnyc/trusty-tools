@@ -24,6 +24,7 @@ use crate::ask::about_me::{AboutTurn, is_read_class};
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
+use crate::ask::memory_write::MEMORY_WRITE_TOOLS;
 use crate::ask::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
 use crate::ask::skills::catalog::{TRAIN_ALERTS_TOOL, TRAIN_SCHEDULE_TOOL};
 use crate::ask::skills::{INSTRUCTIONS_FILE, MANIFEST_FILE, SKILLS_DIR};
@@ -154,14 +155,21 @@ async fn assert_read_only(origin: AskOrigin) {
 }
 
 /// Assert `origin` keeps the full registry: [`UNGRANTED`] with no grant, and
-/// [`UNGRANTED`] plus [`GRANTED_EXTRA`] with both granted.
+/// [`UNGRANTED`] plus [`GRANTED_EXTRA`] with both granted; an owner-channel
+/// origin also holds [`MEMORY_WRITE_TOOLS`] (#12453 M47).
 fn assert_unchanged(origin: Option<AskOrigin>) {
+    let memory: &[&str] = if AskOrigin::is_owner_channel(origin) {
+        MEMORY_WRITE_TOOLS
+    } else {
+        &[]
+    };
+    let ungranted: Vec<&str> = UNGRANTED.iter().chain(memory).copied().collect();
     assert_eq!(
         names_for(origin, false),
-        sorted(UNGRANTED),
+        sorted(&ungranted),
         "{origin:?} ungranted"
     );
-    let granted: Vec<&str> = UNGRANTED.iter().chain(GRANTED_EXTRA).copied().collect();
+    let granted: Vec<&str> = ungranted.iter().chain(GRANTED_EXTRA).copied().collect();
     assert_eq!(
         names_for(origin, true),
         sorted(&granted),
@@ -227,7 +235,7 @@ impl ToolExecutor for Named {
 
 /// The read-only set is derived from the tool class: over any registry it
 /// keeps exactly the names `is_read_class` passes, and the production event
-/// registry is every `Cli` read and nothing else.
+/// registry is every `Cli` read but the owner-only memory set, and nothing else.
 #[tokio::test]
 async fn the_read_only_set_is_derived_from_the_tool_class() {
     let mut mixed = ToolRegistry::new();
@@ -247,7 +255,11 @@ async fn the_read_only_set_is_derived_from_the_tool_class() {
         assert!(is_read_class(name), "{name} is not a read");
     }
     let cli = names_for(Some(AskOrigin::Cli), true);
-    let cli_reads: Vec<String> = cli.into_iter().filter(|n| is_read_class(n)).collect();
+    // #12453 M47: `memory_list` is a read registered on owner-channel turns only.
+    let cli_reads: Vec<String> = cli
+        .into_iter()
+        .filter(|n| is_read_class(n) && !MEMORY_WRITE_TOOLS.contains(&n.as_str()))
+        .collect();
     assert_eq!(event, cli_reads);
 }
 

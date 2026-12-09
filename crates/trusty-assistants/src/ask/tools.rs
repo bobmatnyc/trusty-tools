@@ -44,6 +44,7 @@ use super::invite::register_invite_tools;
 use super::live_state::ToolCalls;
 use super::mail::{GworkspaceSender, SendEmailTool};
 use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
+use super::memory_write;
 use super::okg_search::OkgSearchTool;
 use super::owner_turns::AskOrigin;
 use super::propose_handoff::ProposeHandoffTool;
@@ -87,9 +88,15 @@ use crate::channels::accounts::ConfigAccountBinding;
 /// #12453 M42: `trusty-memory` contributes only the reads that take a
 /// `palace` ([`MEMORY_READ_TOOLS`]), registered through
 /// [`super::memory_read`], which holds each to the instance's own palace.
+/// #12981 (Architect option A): `metro-north` contributes its two named
+/// reads; the server is Izzie-owned and outside this repo, bound per
+/// instance by its `[mcp]` table and instance-scoped (`mcp_scope`).
 /// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`,
 /// `super::tests::tools_tests::path_argument_tools_are_never_registered`,
-/// `super::tests::connector_scope_tests::a_trusty_things_tool_off_the_read_list_is_refused`.
+/// `super::tests::connector_scope_tests::a_trusty_things_tool_off_the_read_list_is_refused`,
+/// `super::tests::metro_north_scope_tests::an_instance_defining_metro_north_is_offered_its_two_reads`,
+/// `super::tests::metro_north_scope_tests::a_third_metro_north_tool_is_still_dropped`,
+/// `super::tests::metro_north_scope_tests::a_global_only_metro_north_reaches_no_instance`.
 pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
     (
         "trusty-search",
@@ -138,7 +145,15 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
     (SLACK_SERVER, SLACK_READ_TOOLS),
     // #12453 M39: home-status reads; every control or write is refused.
     (THINGS_SERVER, THINGS_READ_TOOLS),
+    // #12981: Izzie's read-only Metro-North server; these two tools only.
+    (
+        METRO_NORTH_SERVER,
+        &["metro_north_departures", "metro_north_alerts"],
+    ),
 ];
+
+/// Izzie's read-only Metro-North server name (#12981); instance-scoped.
+pub const METRO_NORTH_SERVER: &str = "metro-north";
 
 /// The home-status connector's server name (#12453 M39).
 pub const THINGS_SERVER: &str = "trusty-things";
@@ -338,6 +353,8 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> 
 /// `service_directory` is registered just before it, over the same registry.
 /// #12453 M24: before both, [`scope_for_turn`] over `turn.origin` and
 /// `turn.thread_origin` may cut the registry to [`reads_only`].
+/// #12453 M47: an owner-channel turn ([`memory_write::owner_may_write`])
+/// also gets the own-palace memory writes.
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
 /// `super::tests::event_turn_tools_tests::an_unknown_origin_gets_the_read_only_set`,
 /// `super::tests::service_directory_tests::the_tool_is_registered_through_the_gate`,
@@ -366,6 +383,8 @@ pub fn build_registry_bound(
     let own = memory_read::own_palace_of(home);
     // #12945: `about_me` names the palace the memory reads are held to.
     let palace = own.clone().ok();
+    // #12453 M47: the memory writes use the palace the reads are held to.
+    let own_for_writes = own.clone();
     let (mut registry, excluded) = read_only_view(&scratch, &loaded, &binding, assistant, own);
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #12832 crit 7: reads this session's saved files; cut where `save_markdown` is.
@@ -395,6 +414,12 @@ pub fn build_registry_bound(
         sender,
     )));
     super::skills::register_skills(&mut registry, home); // #12981: this home's own skills.
+    // #12453 M47: own-palace remember/list/forget, owner-channel turns only.
+    if memory_write::owner_may_write(&turn) {
+        // #12453 M47: refused when another instance claims the palace.
+        let own_for_writes = memory_write::write_palace(home, own_for_writes);
+        memory_write::register(&mut registry, assistant, own_for_writes);
+    }
     // #12453 M24: before the two listings, so each lists only what stays.
     // #12453 F3: an `event` thread is read-only whatever the request origin.
     let mut registry = match scope_for_turn(turn.origin, turn.thread_origin) {

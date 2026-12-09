@@ -58,7 +58,7 @@ Requires Rust 1.94 or later ([install Rust](https://rustup.rs/)).
 cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-search --locked
 ```
 
-This builds from the latest commit on `main` and installs `trusty-search`, `trusty-embedderd` and `trusty-embedderd-py` to `~/.cargo/bin/`. Make sure `~/.cargo/bin/` is on your PATH. If you earlier ran `cargo install trusty-embedderd-py`, run `cargo uninstall trusty-embedderd-py` first (#9468).
+This builds from the latest commit on `main` and installs `trusty-search`, `trusty-embedderd` and `trusty-embedderd-py` to `~/.cargo/bin/`. Make sure `~/.cargo/bin/` is on your PATH. If you earlier ran `cargo install trusty-embedderd-py`, run `cargo uninstall trusty-embedderd-py` first.
 
 To install a specific release, replace `<version>` with its tag version:
 ```bash
@@ -95,7 +95,7 @@ Homebrew provides:
 
 - **macOS with Apple Silicon (M1/M2/M3/M4)**: CoreML GPU acceleration is enabled automatically. No configuration needed. The startup log will confirm: `provider=CoreML (Metal GPU / ANE)`.
 
-#### AL2023 / glibc < 2.38 hosts (issue #2222)
+#### AL2023 / glibc < 2.38 hosts
 
 `cargo install trusty-search` (no flags) defaults to the `bundled-ort`
 feature, which statically links an ONNX Runtime build that requires
@@ -106,7 +106,7 @@ to start the embedding daemon. Two working options, in order of preference:
 1. **Use the prebuilt AL2023 GitHub Release tarball for your architecture** —
    it ships the `load-dynamic` build already configured, no flags needed.
    Both `x86_64-linux-al2023` (Intel/AMD) and `aarch64-linux-al2023`
-   (Graviton — added by the #2533 follow-up to PR #4822) are published:
+   (Graviton) are published:
    ```bash
    # ARCH=x86_64 on Intel/AMD, aarch64 on Graviton
    ARCH="$(uname -m)"
@@ -115,14 +115,14 @@ to start the embedding daemon. Two working options, in order of preference:
    ```
    Do **not** substitute the `aarch64-unknown-linux-gnu` asset on AL2023
    arm64: it is built on Ubuntu 24.04 and carries a glibc 2.39 floor, so it
-   fails to load on AL2023's glibc 2.34 (measured in PR #4822).
+   fails to load on AL2023's glibc 2.34.
 2. **Build from source / crates.io with `load-dynamic`**, then point
    `ORT_DYLIB_PATH` at a host-compatible `libonnxruntime.so` from the ONNX
    Runtime **1.24.x** line (e.g. the official ORT 1.24.2 `linux-x64`
    release — or `linux-aarch64` on Graviton — whose library needs only
    glibc 2.27, so it runs on AL2023's glibc 2.34). The `ort` crate this
    build uses (2.0.0-rc.12, `api-24`) refuses any older runtime with
-   `expected version >= '1.24.x'` (#8612):
+   `expected version >= '1.24.x'`:
    ```bash
    cargo install trusty-search --no-default-features --features load-dynamic --locked
    curl -fsSL https://github.com/microsoft/onnxruntime/releases/download/v1.24.2/onnxruntime-linux-x64-1.24.2.tgz | tar xz -C /opt
@@ -132,7 +132,7 @@ to start the embedding daemon. Two working options, in order of preference:
 Both ONNX Runtime binaries this crate installs (`trusty-search` and the
 bundled `trusty-embedderd` sidecar) honour the same feature selection — you
 do not need to configure them separately. The third binary, the
-`trusty-embedderd-py` Python/MPS sidecar launcher (#9468), links no ONNX
+`trusty-embedderd-py` Python/MPS sidecar launcher, links no ONNX
 Runtime; install nothing else to get it. If you install the default `bundled-ort`
 build on a glibc < 2.38 host anyway, the daemon now fails fast at startup
 with an explicit glibc-version error (instead of hanging for up to
@@ -237,8 +237,8 @@ Add trusty-search as an MCP server with `claude mcp add`, or in the Claude Deskt
 
 ### No HTTP/SSE transport
 
-`serve` speaks MCP over stdio only. #9542 retired `--with-http`, `--http` and
-`--port`: each exits 1 naming the issue and binds nothing. MCP clients that
+`serve` speaks MCP over stdio only. `--with-http`, `--http` and
+`--port` are retired: each exits 1 and binds nothing. MCP clients that
 need HTTP have no trusty-search endpoint: trusty-console has no MCP route, only a REST proxy
 at `/api/{service}/{*path}`. Use stdio (`trusty-search serve`) or the daemon's Unix
 socket (`<TRUSTY_DATA_DIR>/trusty-search.sock`, or `TRUSTY_SEARCH_SOCKET`).
@@ -323,7 +323,7 @@ Or use the `--lexical-only` flag with the CLI:
 trusty-search index /path/to/project --name myproject --lexical-only
 ```
 
-### Skip-KG mode (`--no-kg`) — issue #313
+### Skip-KG mode (`--no-kg`)
 
 A `skip_kg` index runs Stages 1 and 2 (BM25 + vector embed) normally but
 permanently skips the Phase 3 Knowledge Graph rebuild (tree-sitter symbol
@@ -373,7 +373,7 @@ trusty-search index /path/to/project --name myproject
 `skip_kg` and `lexical_only` are orthogonal (D1) — setting both suppresses
 both the embedder (Stage 2) and the KG rebuild (Stage 3), leaving only BM25.
 
-## File size caps (#11655)
+## File size caps
 
 The indexer skips a file larger than its size cap and lists it in the index
 status `skipped_files` with reason `exceeds_size_limit`. Two caps can be set
@@ -454,7 +454,7 @@ The classifier is a sub-ms regex over the query text. KG expansion is gated
 to `Usage` intent only — caller/callee chains are scored at 70% of the
 trigger chunk's RRF score.
 
-## Opt-in index allowlist (default-deny, issue #767)
+## Opt-in index allowlist (default-deny)
 
 **trusty-search indexes nothing by default.** Before a path can be registered
 (via `POST /indexes`, `trusty-search index`, `PATCH /indexes/:id`, a reindex
@@ -592,7 +592,7 @@ trusty-search service install --no-auto-discover     # macOS: bake the above int
 trusty-search service restart                        # macOS: bootout + bootstrap that also stops a
                                                      # daemon detached from launchd on the unit's
                                                      # data dir, then checks /health reports this
-                                                     # binary's version (#8686)
+                                                     # binary's version
 trusty-search stop                                   # stop daemon (SIGTERM via PID lockfile)
 trusty-search index [path] [--name <id>] [--force]   # register + index (primary command)
                                                      # updates settings on an existing allowlist
@@ -606,7 +606,7 @@ trusty-search status                                 # daemon + index overview (
 trusty-search doctor [--fix]                         # 6-check diagnostic + auto-repair
 trusty-search ui [--port N]                          # open web management UI in browser
 trusty-search convert project|all [--dry-run]        # migrate from mcp-vector-search
-trusty-search serve                                  # MCP stdio (#9542: no HTTP/SSE)
+trusty-search serve                                  # MCP stdio
 trusty-search port                                   # print daemon port to stdout (bare: 7878)
 trusty-search port --addr                            # print host:port (127.0.0.1:7878)
 trusty-search port --json                            # print {"addr":"127.0.0.1","port":7878}
@@ -634,7 +634,7 @@ this table is generated from it, not maintained by hand.
 | `add_root` | `index_id`, `roots` | Add one or more directory trees to an existing index, so one index covers several roots. |
 | `chat` | `index_id`, `api_key?`, `history?`, `message?`, `model?`, `question?`, `top_k?` | Ask a natural-language question about the indexed codebase. |
 | `console_metrics` | — | Return a ConsoleMetricsReport with daemon health and index aggregate statistics (index_count, warm_boot_degraded, index list with… |
-| `create_index` | `id`, `root_path`, `exclude_globs?`, `follow_links?`, `office_file_max_bytes?`, `source_file_max_bytes?` | Register a new (empty) index. |
+| `create_index` | `id`, `root_path`, `exclude_globs?`, `extra_extensions?`, `follow_links?`, `office_file_max_bytes?`, `source_file_max_bytes?` | Register a new (empty) index. |
 | `delete_index` | `index_id`, `delete_data?` | Delete a registered index and all its on-disk data. |
 | `embed_missing` | `index_id`, `dry_run?` | Embed only the chunks of an index that have no vector, then settle its semantic stage. |
 | `ensure_project` | `project_key`, `name`, `root`, `exclude?`, `profile?` | Find or create the one index of a trusty-mpm project and pin it for its group. |
@@ -657,7 +657,7 @@ this table is generated from it, not maintained by hand.
 | `typeahead` | `query`, `index_id?`, `limit?`, `mode?`, `project?` | Fast per-keystroke autocomplete suggestions for an index. |
 <!-- END GENERATED: mcp-tools -->
 
-### `search_kg` — `refine_query` parameter (issue #147)
+### `search_kg` — `refine_query` parameter
 
 `search_kg` performs a graph-walk expanding the KG neighbourhood of each top
 hit. When the seed chunk is a weak or wrong match, the unfiltered neighbourhood
@@ -682,7 +682,7 @@ fused list are never filtered.
 When `refine_query` is absent the behaviour is identical to the previous version
 (fully backward-compatible).
 
-### `index_status` — walk diagnostic fields (issue #280)
+### `index_status` — walk diagnostic fields
 
 `GET /indexes/:id/status` (and the `index_status` MCP tool) now include four
 fields that let operators diagnose why a reindex produced zero chunks:
@@ -702,7 +702,7 @@ something different from all three of the above: **no walk has ever run for
 this index in this daemon's lifetime**. That is a stuck index, not an empty
 one — see below.
 
-### `/health` — stuck (never-walked) indexes (issue #4680)
+### `/health` — stuck (never-walked) indexes
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -724,7 +724,7 @@ index *slots*, not populated ones — a daemon can report `222/222` loaded while
 221 of those indexes hold no data. `indexes_stuck_empty` is the field that
 distinguishes the two.
 
-## Network-mounted deployments (EFS/NFS/SMB) — issue #3408
+## Network-mounted deployments (EFS/NFS/SMB)
 
 **`POST /indexes/:id/index-file` / `POST /indexes/:id/remove-file` (and the
 equivalent `index_file` / `remove_file` MCP tools) are the officially
@@ -736,7 +736,7 @@ boxes only read + query it).
 The native file watcher cannot be used there: inotify (Linux) and FSEvents
 (macOS) are local-host kernel mechanisms that cannot observe a write made by a
 *different* host onto a shared mount — this is an OS-level limitation, not a
-bug in this crate. As of issue #3408 the daemon detects a network-mounted
+bug in this crate. The daemon detects a network-mounted
 index root at watcher-start time and refuses to start the watcher for that
 index (rather than starting it and silently never firing), surfacing the
 condition on `GET /health` (`indexes_watcher_network_degraded`) and
@@ -872,8 +872,7 @@ To fix:
    trusty-search start --foreground
    ```
    The label is `com.trusty.search` — not `com.trusty.trusty-search`, which
-   older installers wrote and which `trusty-search service install` now evicts
-   ([#4868](https://github.com/bobmatnyc/trusty-tools/issues/4868)).
+   older installers wrote and which `trusty-search service install` now evicts.
    Note: indexes restored when running manually will NOT be available when the
    daemon is later restarted via launchd unless Full Disk Access is granted.
 

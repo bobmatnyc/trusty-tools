@@ -44,8 +44,12 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #12838: the popup (setup.html, setup.css, setup.js) drops the mascot and Forget link, and its header badge
 /// is the one connection indicator;
 /// #12982: the popup shows the loaded version_name and whether it is the build the service expects, which
-/// worker.js returns in `status` and clears whenever a link ends, a refusal's stamp kept until the next hello.
-const EMBEDDED_SIGNATURE: &str = "af693dfeaf3d53025f5c30967448e671998071395c484bb8a16731b3b1dc4478";
+/// worker.js returns in `status` and clears whenever a link ends, a refusal's stamp kept until the next hello;
+/// #12983: the manifest (0.2.2) adds tabGroups, and indicator.js groups the tabs page_open_tab opens, shows
+/// indicator_content.js's border and working banner in each tab pages.js acts on, hidden for
+/// page_screenshot (best effort; a failed conceal never refuses the capture), and pages.js has it draw a
+/// pointer at each click and type point; tab grouping is bounded and retried once.
+const EMBEDDED_SIGNATURE: &str = "2cddf1e083110ea613b27b6fd4443e5f5a4aa2d9b11a210b5d1bdc54c07b48bd";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

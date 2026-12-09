@@ -376,6 +376,10 @@ pub struct WalkOptions {
     /// #11655: the per-index source and office/PDF caps. Default 1 MiB and
     /// 10 MiB. `data_file_max_bytes` still applies on top for [`DATA_EXTS`].
     pub size_caps: crate::service::size_caps::FileSizeCaps,
+    /// #12936: extensions (no leading dot, matched without case) admitted on
+    /// top of [`SOURCE_EXTS`], e.g. `["sql"]`. Default empty: no change.
+    /// Name skips, doc exclusion and size caps still apply to them.
+    pub extra_extensions: Vec<String>,
 }
 
 impl Default for WalkOptions {
@@ -394,6 +398,7 @@ impl Default for WalkOptions {
             extra_skip_dirs: default_extra_skip_dirs(),
             data_file_max_bytes: DEFAULT_DATA_FILE_MAX_BYTES,
             size_caps: crate::service::size_caps::FileSizeCaps::default(),
+            extra_extensions: Vec::new(),
         }
     }
 }
@@ -983,7 +988,10 @@ fn path_admission(root: &Path, path: &Path, opts: &WalkOptions) -> Admission {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return Admission::Rejected;
     };
-    if !SOURCE_EXTS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
+    // #12936: the index's opt-in `extra_extensions` widen this list. A
+    // hand-edited `indexes.toml` entry may carry a leading dot.
+    let listed = |e: &str| e.trim().trim_start_matches('.').eq_ignore_ascii_case(ext);
+    if !SOURCE_EXTS.iter().any(|e| listed(e)) && !opts.extra_extensions.iter().any(|e| listed(e)) {
         return Admission::Rejected;
     }
     // Path-level skip: minified filenames, binaries.

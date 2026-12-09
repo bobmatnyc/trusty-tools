@@ -15,6 +15,7 @@
 // #12299: W4b slice 4.
 
 use crate::pystr::{digit_value, is_digit, is_space, is_word};
+use crate::writers::brief_ids::grammar::is_id_token;
 
 /// `re.search(r"^#\s+(.+?)\s*$", text, re.M).group(1)`.
 ///
@@ -85,25 +86,27 @@ pub(crate) fn replaces_ids(line: &str) -> Vec<String> {
     }
 }
 
-/// `ID_RE.findall(text)`: every `\bM?B[0-9a-f]{4}\b`, left to right.
+/// `ID_RE.findall(text)`: every `\b` + `brief_ids.ID_PATTERN` + `\b`, left to right.
+///
+/// A token is `MB` / `MR` and four base-34 digits, or `B` and four hex
+/// digits ([`is_id_token`]); a word character on either side rejects it.
+// #12294: the 2b2096bf06 `ID_RE` reads base-34 `MB` and `MR` ids, not only `M?B` + hex.
 pub(crate) fn ids(text: &str) -> Vec<String> {
     let t: Vec<char> = text.chars().collect();
-    let hex = |c: Option<&char>| c.is_some_and(|c| c.is_ascii_digit() || ('a'..='f').contains(c));
     let mut out = Vec::new();
     let mut i = 0;
     while i < t.len() {
-        let lead = if t[i] == 'M' && t.get(i + 1) == Some(&'B') {
-            2
-        } else if t[i] == 'B' {
-            1
-        } else {
-            0
+        let len = match t[i] {
+            'M' => 6,
+            'B' => 5,
+            _ => 0,
         };
-        let end = i + lead + 4;
-        let hit = lead > 0
+        let end = i + len;
+        let hit = len > 0
+            && end <= t.len()
             && (i == 0 || !is_word(t[i - 1]))
-            && (i + lead..end).all(|k| hex(t.get(k)))
-            && !t.get(end).is_some_and(|c| is_word(*c));
+            && !t.get(end).is_some_and(|c| is_word(*c))
+            && is_id_token(&t[i..end].iter().collect::<String>());
         if hit {
             out.push(t[i..end].iter().collect());
             i = end;
@@ -193,8 +196,8 @@ pub(crate) fn lower(s: &str) -> String {
     s.to_lowercase()
 }
 
-/// Why: `brief_ids.number(bid)` is `int(bid[-4:], 16)`, and a registry row
-/// can give a brief any id string.
+/// Why: `brief_ids.number(bid)` reads a `B`-led or all-hex tail as
+/// `int(bid[-4:], 16)`, and a row can give a brief any id string.
 /// What: Python's `int(s, 16)` over the last four characters: whitespace
 /// around, a sign, an optional `0x`, single underscores between digits,
 /// Unicode decimal digits; `Err(message)` is the `ValueError` text.
@@ -268,6 +271,11 @@ mod tests {
             ["MB0a1f", "B1234"]
         );
         assert_eq!(ids("éB0000 (MB00ff)"), ["MB00ff"]);
+        // #12294: base-34 MB and MR read; a bare B stays hex; `l` and `o` are not digits.
+        assert_eq!(
+            ids("MB000g MRzzzz B000g MB00lo xMR0001 MR0001."),
+            ["MB000g", "MRzzzz", "MR0001"]
+        );
     }
 
     #[test]

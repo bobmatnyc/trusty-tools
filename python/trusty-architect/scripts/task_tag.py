@@ -114,10 +114,16 @@ def mode_in(text):
     mode everywhere. `#` and blank lines are skipped; a `[a.b]` header opens that table (`[[name]]` opens none); a key
     line `k.j = v` names `<table>.k.j`. The key is pm.task_ref_mode by a `[pm]` table, a dotted key or a
     `pm = { ... }` inline table; its value is one basic or literal string, `warn` or `refuse`, then nothing or a `#`
-    comment. A reason for a bad value, the key set twice, pm defined twice, or a header with no closing `]`.
+    comment. A leading BOM is dropped, and the lines a value spans (a multi-line array or a triple-quoted
+    string, see _Open) are skipped, never read as headers or keys. A reason for a bad value, the key set twice, pm defined
+    twice, a header with no closing `]`, or a value still open at the end of the text.
     """
-    table, pm_defined, found = [], False, None
-    for raw in text.split("\n"):
+    table, pm_defined, found, open_ = [], False, None, _Open()
+    # #12968: a BOM is not whitespace, so it would hide the first `[pm]`.
+    for raw in text.removeprefix("\ufeff").split("\n"):
+        if open_.is_open():
+            open_.feed(raw)
+            continue
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -135,7 +141,10 @@ def mode_in(text):
                 pm_defined = True
             continue
         key, sep, value = line.partition("=")
-        if table is None or not sep:
+        if not sep:
+            continue
+        open_.feed(value)
+        if table is None:
             continue
         path, value = table + _key_path(key), value.strip()
         if path == ["pm", "task_ref_mode"]:
@@ -155,7 +164,50 @@ def mode_in(text):
         if found:
             return None, f"{SETTING} is set more than once"
         found = mode
+    if open_.is_open():
+        return None, "a value (an array or a multi-line string) is not closed"
     return found, None
+
+
+class _Open:
+    """What a value leaves open at the end of a line: bracket depth and a multi-line string's closing delimiter.
+
+    #12968: a header-looking line inside a multi-line array (`[1, 2],`) or a triple-quoted string (`[pm]`) is value
+    text; read as a header it moves the scan to another table and `refuse` degrades to `warn`. Twin of the Rust
+    tag_mode::Open."""
+
+    def __init__(self):
+        self.depth, self.string = 0, None
+
+    def is_open(self):
+        return self.depth > 0 or self.string is not None
+
+    def feed(self, text):
+        i = 0
+        while i < len(text):
+            c = text[i]
+            if self.string:
+                if self.string == '"' * 3 and c == "\\":
+                    i += 2
+                elif text.startswith(self.string, i):
+                    self.string, i = None, i + 3
+                else:
+                    i += 1
+                continue
+            if c == "#":
+                return
+            if c in "\"'":
+                if text.startswith(c * 3, i):
+                    self.string, i = c * 3, i + 3
+                    continue
+                i += 1
+                while i < len(text) and text[i] != c:
+                    i += 2 if c == '"' and text[i] == "\\" else 1
+            elif c in "[{":
+                self.depth += 1
+            elif c in "]}":
+                self.depth = max(0, self.depth - 1)
+            i += 1
 
 
 def _key_path(key):

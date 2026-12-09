@@ -304,6 +304,7 @@ impl<L: Launcher> Broker<L> {
             (true, "grants") => inner.list_grants(rec, now),
             (true, "lease") => inner.lease_view(rec),
             (true, "revoke") => inner.revoke(id, rec, ctx, now),
+            (true, "abort") => inner.abort(id, rec, ctx, now),
             (false, "grants") => inner.session_grants(rec, ctx, now),
             (false, "disconnect") => {
                 let moved = inner.lease.release(&ctx.session, now);
@@ -510,9 +511,21 @@ impl<L: Launcher> Inner<L> {
             Some(n) => json!({"lease": "queued", "position": n}),
             None => json!({"lease": "none"}),
         };
+        // #12941: each grant this session redeemed, with its cap and what is left.
+        let actions: Vec<Value> = self
+            .consent
+            .grants_of(&ctx.session)
+            .iter()
+            .filter_map(|id| self.grants.get(id))
+            .map(|g| {
+                json!({"grant": g.id, "max_actions": g.max_actions,
+                    "actions_used": g.actions_used, "actions_remaining": g.actions_remaining()})
+            })
+            .collect();
         self.audited(
             rec,
-            json!({"ok": true, "result": {"driver_version": version, "lease": lease}}),
+            json!({"ok": true, "result": {"driver_version": version, "lease": lease,
+                "actions": actions}}),
         )
     }
 

@@ -121,7 +121,9 @@ impl LivePanes {
                     "the tmux listing budget is spent",
                 ));
             }
-            trusty_mpm::core::tmux::run_tmux_argv_bounded(argv, budget)
+            // #12689: the bounded runner now takes the binary.
+            let bin = trusty_mpm::core::tmux::resolve_tmux_binary_or_bare();
+            trusty_mpm::core::tmux::run_tmux_argv_bounded(&bin, argv, budget)
         })
     }
 

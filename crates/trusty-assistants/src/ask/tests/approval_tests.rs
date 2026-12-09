@@ -494,20 +494,30 @@ async fn the_engine_turn_reaches_a_tool_and_falls_back_outside_it() {
         (ask_thread().as_str(), None, false)
     );
     let plain = crate::ask::turn_for(&ada, None, None, "yes", OWNER);
-    assert_eq!(plain, engine_turn(&ask_thread(), Some("yes")));
+    // #12453 control 5: the turn records its origin for the audit line.
+    assert_eq!(
+        plain,
+        engine_turn(&ask_thread(), Some("yes")).with_origin(OWNER)
+    );
     let seen = in_turn(plain.clone(), async {
         AskTurn::current_or("unused".into())
     })
     .await;
     assert_eq!(seen, plain);
     let keyed = crate::ask::turn_for(&ada, None, Some("win-1"), "yes", OWNER);
-    assert_eq!(keyed, engine_turn("ta-ask:ada:win-1", Some("yes")));
+    assert_eq!(
+        keyed,
+        engine_turn("ta-ask:ada:win-1", Some("yes")).with_origin(OWNER)
+    );
     let thread = ThreadRef {
         origin: Origin::Owner,
         key: "k1".into(),
     };
     let threaded = crate::ask::turn_for(&ada, Some(&thread), None, "yes", OWNER);
-    assert_eq!(threaded, engine_turn(&thread_id(Origin::Owner, "k1"), None));
+    assert_eq!(
+        threaded,
+        engine_turn(&thread_id(Origin::Owner, "k1"), None).with_origin(OWNER)
+    );
 }
 
 #[tokio::test]
@@ -643,6 +653,53 @@ fn an_event_origin_turn_can_neither_propose_nor_grant() {
             id: event_pending.id.clone()
         })
     );
+}
+
+/// #12453 control 5: an owner-origin propose and its grant each write one
+/// audit line with time, instance, kind, id, thread and origin. A thread-
+/// local subscriber plus a second dispatcher keeps the callsite interest
+/// per thread (see `crate::test_env::CaptureWriter`, #12830).
+#[test]
+fn an_owner_propose_and_grant_each_write_one_audit_line() {
+    let capture = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::callsite::rebuild_interest_cache();
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut ctx = at(&dir, DRAFT_ASK);
+    ctx.turn = ctx.turn.with_origin(OWNER);
+    let pending = propose(&ctx, MAIL, &mail()).expect("propose");
+    log_turn(&ctx, DRAFT_ASK, &pending.display);
+    let mut yes = at(&dir, "yes");
+    yes.turn = yes.turn.with_origin(OWNER);
+    permission(&yes, MAIL, &pending.id, &mail()).expect("granted");
+
+    let out = capture.contents();
+    let lines: Vec<&str> = out
+        .lines()
+        .filter(|l| l.contains("owner action audit"))
+        .collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    for (line, event) in lines.iter().zip(["propose", "grant"]) {
+        for field in [
+            crate::ask::owner_audit::AUDIT_TARGET.to_string(),
+            "at=20".to_string(),
+            format!("event=\"{event}\""),
+            "instance=ada".to_string(),
+            "kind=\"send_mail\"".to_string(),
+            format!("id=\"{}\"", pending.id),
+            format!("thread=\"{}\"", ask_thread()),
+            "origin=\"cli\"".to_string(),
+        ] {
+            assert!(line.contains(&field), "`{field}` missing from: {line}");
+        }
+    }
 }
 
 /// #12453: the one owner-channel rule, and how the wire value reads.

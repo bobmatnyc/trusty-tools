@@ -132,6 +132,10 @@ PARSE_FILES = {
     "b/replaces-mixed.md": "<!-- replaces: xB0001 MB00ff -->\n<!--replaces:-->\n<!-- replaces: MB0002 --> trailing\n"
                            "<!-- for-owner --> x\n<!--  REPLACES: MB0004 -->\n",
     "b/marker-only.md": "<!-- brief-id: B1234 -->\nno heading\n",
+    # #12294: base-34 brief ids (MB000g is one past MBffff) and an MR request id, at the 2b2096bf06 freeze.
+    "b/base34.md": ("<!-- brief-id: MB000g -->\n<!-- replaces: MB00ff, MB000h MR0001 xMB000j MBzzzz MB00lo -->\n"
+                    "# MB000g: Base 34 title\nwords\n"),
+    "b/request.md": "# MR000z: A request\nwords\n",
     "b/empty.md": "",
     "b/dir.md": {"dir": True},
     "b/locked.md": {"repeat": "# x\n", "count": 1, "mode": 0},
@@ -139,7 +143,7 @@ PARSE_FILES = {
 PARSE_PATHS = ["$ROOT/b/" + n for n in ["plain.md", "front.md", "h1id.md", "blank-h1.md", "noh1.md", "crlf.md",
                                         "late-marks.md", "bad-utf8.md", "unicode-ws.md", "eof-space.md",
                                         "open-front.md", "replaces-mixed.md", "marker-only.md", "empty.md",
-                                        "missing.md", "dir.md", "locked.md"]]
+                                        "missing.md", "dir.md", "locked.md", "base34.md", "request.md"]]
 
 # ---------------------------------------------------------------- briefs: mark
 
@@ -181,6 +185,19 @@ ITEMS = [{"title": "see MB0011 and briefs/2025-11-30-plan.md.", "n": 3},
          {"detail": "ref notes/briefs/sub/linked.md: done", "list": ["B0050"]},
          {"title": "café MB0042x and (MB0021)"}]
 MARK_CALL = {"kind": "mark", "rows": ROWS, "registry": "$ROOT/reg.jsonl"}
+B34_ROWS = [
+    row("notes/briefs/next.md", 50, "MB000h", "Next", ["MB000g"]),
+    row("notes/briefs/first.md", 40, "MB000g", "First base 34"),
+    row("notes/briefs/hex.md", 30, "MB0010", "Hex sixteen"),
+    row("notes/briefs/ask.md", 20, "MR0010", "Request"),
+    row("notes/briefs/old.md", 10, "B0011", "Legacy"),
+]
+B34_REGISTRY = "\n".join(json.dumps(r) for r in [
+    {"id": "MB000g", "for_owner": True, "replaces": "MB0010 MR0010"},
+    {"id": "MR0010", "for_owner": True},
+    {"id": "MBffff"},
+]) + "\n"
+B34_ITEMS = [{"title": "see MB000h and MR0010"}, {"title": "xMB0011 B0011"}]
 BRIEFS = [
     {"name": "parse-variants", "files": PARSE_FILES, "call": {"kind": "parse", "paths": PARSE_PATHS}},
     {"name": "mark-replaced", "files": {"reg.jsonl": REGISTRY}, "call": MARK_CALL},
@@ -197,6 +214,9 @@ BRIEFS = [
     {"name": "mark-id-loose-hex", "files": {},
      "call": dict(MARK_CALL, rows=[row("notes/briefs/x.md", 2, "id-0x1f", replaces=["MB001f"]),
                                    row("notes/briefs/y.md", 1, "MB001f")])},
+    # #12294: MB000g (number 65552) must not collide with MB0010 (16), nor MR0010 with either.
+    {"name": "mark-base34", "files": {"reg.jsonl": B34_REGISTRY},
+     "call": dict(MARK_CALL, rows=B34_ROWS, items=B34_ITEMS, pinned=[])},
     {"name": "mark-missing-mtime", "files": {},
      "call": dict(MARK_CALL, rows=[{"project": "architect", "path": "notes/briefs/x.md", "brief_id": None}])},
     {"name": "mark-missing-path", "files": {},

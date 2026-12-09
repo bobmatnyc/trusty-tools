@@ -189,7 +189,7 @@ $R replay $D/stale-tasks/*.json -- <target>/debug/examples/replay_port stale-tas
 
 ## state-archive, aliases and brief-id (#12028 P1e)
 
-Eighty-six runs of the frozen Python reference, recorded on 2026-11-27 and
+Ninety-seven runs of the frozen Python reference, recorded on 2026-11-27 and
 replayed in `tests/replay_writers.rs` against `examples/replay_port.rs`. These
 scripts write files, so each recording's `writes` holds the bytes the run
 wrote, and a clean replay proves them. Every input is a sample built with
@@ -211,7 +211,7 @@ sample names only.
   host given `--github`, the check refusal, a `KeyError` that prints the
   help, a bad table, a `.tmp` path that is a directory) and the argparse
   paths.
-- `brief-id/`: `driver.py`, twenty-six recordings with `--clock 1795784400`.
+- `brief-id/`: `driver.py`, thirty-seven recordings with `--clock 1795784400`.
   `brief_ids.py` takes `REPO` from its own location, outside a sandbox; the
   driver points the module paths and the function defaults bound at import
   at the working directory and runs `brief-id.py` unchanged. Recorded:
@@ -219,6 +219,19 @@ sample names only.
   frontmatter, no H1, a marker the registry lacks or has, a path the
   registry knows, a fenced H1, CRLF), `find`, `list`, `check` and the
   argparse paths.
+  #12294: `next-empty`, `next-mixed`, `dashes-before-command`, `assign-new`,
+  `assign-no-h1` and `assign-fence` (the runs that allocate an id) were
+  re-recorded at the Architect freeze `2b2096bf06` with the updated
+  `driver.py`. The C2 CLI slice re-recorded `help`, `help-assign` and
+  `bad-arg-assign-path` at the same freeze; every other P1e recording
+  replays unchanged against it. The C2 CLI slice added eleven freeze runs:
+  `help-next`, `next --request` (empty, past `MR000z`), `assign --request
+  --link` (linked, a link id the registry lacks, two brief ids), a brief
+  marker given `--request`, a registry line that is not JSON (a caught
+  `ValueError`: the message alone, exit 1), `find` printing the `request:`
+  or `brief:` link, and `list` with `\t-> ID`. The same freeze re-recorded
+  `dashboard_ids/functions.json` and `floor.json`, whose only change is the
+  brief id `brief_next` prints.
 
 Not recorded: a run that ends in a traceback (a missing state or brief
 file, a bad registry line, ids exhausted past `MBffff`, a table whose lists

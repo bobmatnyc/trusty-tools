@@ -4,14 +4,14 @@
 
 Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
 
-Formerly `trusty-agents`; #11632 renamed the crate and its binary (`tagent`
-is now `ta`, and `tagent` stays as a deprecated alias for one release).
+Formerly `trusty-agents`. The binary is `ta`; `tagent` stays as a deprecated
+alias for one release.
 
 The assistant core of the trusty-* tools: per-assistant homes and OKG stores,
 channels and listeners, memory and knowledge, plus one serving surface — a
 stdio MCP server.
 
-#11632 cut the agent harness this crate used to be: the PM orchestrator and
+The crate has no agent harness. It has no PM orchestrator and
 CTRL controller, sub-agent subprocesses and their NDJSON IPC, the REPL, the
 workflow engine, the tmux manager, the HTTP API (`tagent --api`, `--serve`,
 `--port`), its Svelte/Tauri desktop UI, the Slack and Telegram bot gateways,
@@ -130,7 +130,7 @@ An assistant can also propose a handoff to the Architect (`propose_handoff` targ
 
 ## Where it keeps data
 
-The rename did not move any data (#11632, owner ruling Dcm):
+The rename did not move any data:
 
 | What | Path |
 |---|---|
@@ -151,7 +151,7 @@ The rename did not move any data (#11632, owner ruling Dcm):
 
 ## Install
 
-Install `ta` only, with `scripts/install-trusty-assistants-signed.sh` (#11650).
+Install `ta` only, with `scripts/install-trusty-assistants-signed.sh`.
 It runs `cargo install ... --bin ta --locked`, signs `ta` alone, and exits 1 if
 the `tagent` in the install root changed. Never install the `tagent` alias:
 the `tagent` in `~/.cargo/bin` comes from the older `trusty-agents` package and
@@ -171,7 +171,7 @@ TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role cto cto-
 ```
 
 `scripts/e2e_assistants_recovery.sh` checks that one conversation survives a
-switch of transport and a restart (#12453). It sends turns through the
+switch of transport and a restart. It sends turns through the
 console HTTP API and the MCP `chat` tool, restarts the console, the MCP client
 and the daemon, and asserts the order of the turn log. It runs offline with
 the echo mock, in an empty sandbox. `scripts/e2e_assistants_recovery_selftest.sh`

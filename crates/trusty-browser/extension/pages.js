@@ -748,6 +748,10 @@ TrustyPages.commands = deps => {
     VIEW.every(k => Number.isFinite(v[k]));
   // #11211: base64 characters a capture may carry, so the reply stays under the 1 MiB native frame limit.
   const CAPTURE_BUDGET = 700000;
+  // #12983: the tab group and marks (indicator.js); a harness that stubs the indicator has none.
+  const marks = globalThis.TrustyControlIndicator ?? {};
+  // #12983: tab ops that only look at the tab, or end it, do not mark it as worked in.
+  const UNMARKED = ["page_tab","page_downloads","page_close_tab"];
   const SPECS = {
     page_tabs:{}, page_tab:{tab}, page_click:{tab, document:doc, ref:actRef, dialog},
     page_drag:{tab, document:doc, ref, target:ref},
@@ -1204,11 +1208,21 @@ TrustyPages.commands = deps => {
       // #11808: a child's point is in its own viewport; CDP maps it through the owner iframe's quad, and the
       //   child must then confirm a trusted pointer event reached the target.
       if (frame) stage = "frame_locate";
-      const at = frame ? await frameActs.locate(req, frame, point, raw) : point;
+      // #12983: locate's DOM.getNodeForLocation hit-tests pointer-events:none elements too, so the marks would
+      //   cover the owner iframe; they are hidden while the child's point is located.
+      let at = point;
+      if (frame) {
+        await marks.conceal?.(req.tab, req.document, true);
+        try { at = await frameActs.locate(req, frame, point, raw); } finally {
+          await marks.conceal?.(req.tab, req.document, false);
+        }
+      }
       // #12255: no witness is installed once act() has returned.
       if (frame) stage = "frame_watch";
       const witness = frame ? await frameActs.watch(req, frame, () => aborted) : null;
       let seen = null;
+      // #12983: the agent's pointer at the point, drawn before the input; it takes no pointer events.
+      await marks.point?.(req.tab, req.document, at);
       try {
         await drive(send, at);
         stage = "settle";
@@ -1225,6 +1239,17 @@ TrustyPages.commands = deps => {
       }
       if (seen && !seen.hit) throw unknown("click_not_witnessed", "act.witness", {landed:seen.landed});
     }
+  }
+
+  // #12983: page_type has no click point, so the pointer goes to the ref's centre, read by pageTarget as a click
+  //   reads it. Only a top-document ref; a failure draws nothing and never fails the typing.
+  async function pointAtRef(req) {
+    if (!marks.point || req.document === null || !REF.test(req.ref)) return;
+    try {
+      const [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
+        func:pageTarget, args:[req.ref]});
+      if (hit?.result?.ok === true && hit.documentId === req.document) await marks.point(req.tab, req.document, hit.result);
+    } catch { /* The pointer is advisory. */ }
   }
 
   // The ref's centre in the target document (the lease's, or a frame-scoped ref's child), via pageTarget.
@@ -1274,6 +1299,8 @@ TrustyPages.commands = deps => {
     const target = frame ? frame.document : req.document;
     let point;
     try { point = await (aim || (() => targetOf(req, frame)))(); } catch (error) { throw unclicked(refused, error); }
+    // #12983: a child frame's point is in its own viewport, so only a top-document click shows the pointer.
+    if (!frame) await marks.point?.(req.tab, req.document, point);
     let hit, timer;
     const bound = new Promise(done => { timer = setTimeout(() => done(null), SCRIPT_WAIT); });
     try {
@@ -1358,7 +1385,14 @@ TrustyPages.commands = deps => {
     async function shoot() {
       const metrics = await viewOf(req);
       const region = {x:0, y:0, width:metrics.css_width, height:metrics.css_height};
-      const shot = await shotOf({format:"png", captureBeyondViewport:false});
+      // #12983: the capture tries to show the page without the agent's marks; a failed conceal never refuses it.
+      let shot;
+      try {
+        await marks.conceal?.(req.tab, req.document, true);
+        shot = await shotOf({format:"png", captureBeyondViewport:false});
+      } finally {
+        await marks.conceal?.(req.tab, req.document, false);
+      }
       if (typeof shot?.data !== "string") throw new Error("capture");
       // #11211 AC4: the first capture over the budget is refused; no downscale retry.
       if (shot.data.length > CAPTURE_BUDGET) throw refuse("CaptureTooLarge", {tab:req.tab});
@@ -1504,6 +1538,8 @@ TrustyPages.commands = deps => {
         const wait = settle(made.id, 5000, true);
         try { if ((await chrome.tabs.get(made.id)).status === "complete") wait.cancel(); } catch { wait.cancel(); }
         await wait.done;
+        // #12983: once loaded, the tab joins the agent's group and shows the banner; this never fails the op.
+        await marks.working?.(made.id, req.grant, {opened:true});
         await deps.remember(made.id, new URL(req.url).origin);
         const {access, document, origin, title} = await probe(made.id);
         return {tab:made.id, window:made.windowId, access, document, origin, title};
@@ -1519,7 +1555,10 @@ TrustyPages.commands = deps => {
       try { await chrome.tabs.remove(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
       return {closed:true};
     },
-    page_type:req => inject(req, pageKeys, at => [at, "type", req.text]),
+    async page_type(req) {
+      await pointAtRef(req); // #12983
+      return inject(req, pageKeys, at => [at, "type", req.text]);
+    },
     page_press:req => inject(req, pageKeys, at => [at, "press", {key:req.key, modifiers:req.modifiers}]),
     page_scroll(req) {
       if ((req.to === "element") !== (req.ref !== null)) throw refuse("InvalidRequest");
@@ -1588,6 +1627,7 @@ TrustyPages.commands = deps => {
       // grant_end refuses only a malformed frame or another account; an unknown grant is already ended.
       try { await deps.ended(req.grant, req.last); } catch { /* The next acknowledgement prunes the row. */ }
       await TrustyEmulation.resetGrant(req.grant); // #11371
+      await marks.ended?.(req.grant); // #12983: the grant's work ends, so its banners go.
       return {id:req.id, ok:true, email:req.email, result:"ended"};
     }
     const row = await deps.grant(req.grant);
@@ -1596,6 +1636,8 @@ TrustyPages.commands = deps => {
       if (row.scope === "tab" && req.tab !== row.tab) throw refuse("OutOfScope", {tab:req.tab});
       try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
       await TrustyEmulation.guard(req); // #11371: another grant never sees this tab emulated.
+      // #12983: the tab the agent acts on shows the banner but keeps its own group (AC3); this never fails the op.
+      if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant);
     }
     const result = await run[req.op](req, row);
     return {id:req.id, ok:true, email:req.email, result, ...("tab" in spec ? {tab:req.tab} : {})};

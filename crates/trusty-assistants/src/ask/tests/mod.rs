@@ -10,6 +10,8 @@
 mod about_me_tests;
 // #12841: no unbacked creation claim, no source file as an artifact.
 mod artifact_claims_tests;
+// #12453 M48: timing spans for cold-start measurement.
+mod ask_timing_tests;
 // #12869: a catch-up search keeps files holding fewer of its terms.
 mod catch_up_retrieval_tests;
 // #12831: a cited file must exist.
@@ -33,11 +35,17 @@ mod live_state_unit_tests;
 mod mail_tests;
 // #12453 M42: trusty-memory reads held to the own palace.
 mod memory_read_tests;
+// #12453 M47: own-palace memory writes on an owner-channel ask.
+mod memory_write_tests;
 // #12453: the instance's `[mcp]` table in an ask.
 mod mcp_scope_tests;
 // #12655: MCP startup before the first model request.
 mod mcp_startup_tests;
+// #12981: the `metro-north` read-only MCP server, exactly two tools.
+mod metro_north_scope_tests;
 mod recall_tests;
+// #12881: a relayed task's status comes only from the source.
+mod relayed_status_tests;
 // #12518: the per-request usage log.
 mod request_usage_tests;
 // #12832 crit 7: `read_saved_markdown` and the reread of an edited article.

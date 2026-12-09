@@ -18,7 +18,8 @@ use aws_sdk_bedrockruntime::config::Credentials;
 use super::{BedrockProvider, DEFAULT_BEDROCK_MODEL};
 use crate::ChatMessage;
 use crate::bedrock_attempt::bedrock_attempt_tests::{
-    GUARD, SIGNING_ATTEMPT, SIGV4_WINDOW, assert_resigned_default_attempts, stalled_endpoint,
+    GUARD, SIGNING_ATTEMPT, SIGV4_WINDOW, assert_resigned_default_attempts, proxy_env_guard,
+    stalled_endpoint,
 };
 use crate::bedrock_attempt::{ATTEMPT_TIMEOUT, stream_attempt_override};
 use crate::chat::{ChatEvent, ChatProvider};
@@ -93,7 +94,9 @@ async fn provider_stream_attempt_bound_is_inside_the_sigv4_window() {
 /// SDK's 3 attempts, each with its own `Authorization` header.
 /// Test: this test.
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // current_thread runtime; nothing it drives takes ENV_LOCK
 async fn stalled_provider_stream_is_retried_with_fresh_signatures_then_times_out() {
+    let _env = proxy_env_guard(); // #12965: no HTTP_PROXY export mid-dial
     let (url, heads) = stalled_endpoint().await;
     let provider = provider_for(&url, SIGNING_ATTEMPT).await;
     let (tx, _rx) = tokio::sync::mpsc::channel::<ChatEvent>(8);

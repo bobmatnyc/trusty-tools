@@ -212,7 +212,7 @@ fn test_decision_without_task_is_created_once() {
     w.init();
     let goal = w.id("G01");
     let out = w.datg(&[
-        "add", "D", "--goal", &goal, "--title", "pick one", "--opts", "a*|b",
+        "add", "D", "--goal", &goal, "--title", "pick one", "--opts", "a*,b",
     ]);
     assert!(
         out.status.success(),
@@ -364,7 +364,7 @@ fn test_end_to_end_dry_run_then_create_once() {
             "--title",
             "pm question",
             "--opts",
-            "a*|b",
+            "a*,b",
         ],
     );
     assert!(

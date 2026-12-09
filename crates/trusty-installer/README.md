@@ -114,10 +114,6 @@ On first use, the installer can migrate the former
 non-destructive.
 
 The behavior contract is [SPEC-INSTALLER-01](../../docs/specs/SPEC-INSTALLER-01.md).
-The rename and CLI-contract decisions are recorded in
-[ADR-0013](../../docs/adr/0013-rename-trusty-controller-to-trusty-installer.md),
-[ADR-0007](../../docs/adr/0007-tool-contract-versioning-and-verb-model.md), and
-[ADR-0008](../../docs/adr/0008-project-identity-convention.md).
 
 ## Development
 

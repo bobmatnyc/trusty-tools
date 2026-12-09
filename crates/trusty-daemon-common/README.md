@@ -4,8 +4,7 @@ A library used by trusty-browser and trusty-computer for shared macOS broker-dae
 
 Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
 
-Shared plumbing for the `trusty-browser` and `trusty-computer` broker daemons
-(issue #11692):
+Shared plumbing for the `trusty-browser` and `trusty-computer` broker daemons:
 
 - `private` — owner-only (0700 / 0600) directory and file checks.
 - `peer` — the uid the kernel recorded for a Unix-socket peer.

@@ -20,6 +20,30 @@ const HOLD_LOCK_PATH_ENV: &str = "TRUSTY_COMMON_FILE_LOCK_TEST_HOLD";
 /// unterminated `test <name> ... ` progress text shares the line.
 const HELD_MARKER: &str = "TRUSTY-FILE-LOCK-HELD";
 
+/// A tempdir for a many-holder lock race: tmpfs when the host has one.
+///
+/// Why: #12967 — each holder opens the sidecar and truncates and rewrites its
+/// pid inside the critical section. On the remote Linux build host's shared
+/// ext4 disk, where the gate runner points `TMPDIR`, a concurrent container
+/// lane's writeback can stall that I/O, and 40 serialised sections then
+/// outlast the 10 s acquisition bound. The test asserts mutual exclusion, not
+/// disk latency (the #12006 and #12176 fixes, same host, same class).
+/// What: a fresh tempdir under `/dev/shm` when that directory exists and
+/// accepts one; otherwise the platform default (macOS has no `/dev/shm`).
+/// `flock` behaves the same on tmpfs.
+/// Test: `with_exclusive_lock_serialises_separate_descriptors`.
+fn lock_race_tempdir() -> TempDir {
+    let shm = Path::new("/dev/shm");
+    if shm.is_dir()
+        && let Ok(dir) = tempfile::Builder::new()
+            .prefix("trusty-common-file-lock-")
+            .tempdir_in(shm)
+    {
+        return dir;
+    }
+    TempDir::new().expect("tempdir")
+}
+
 /// The sidecar sits next to the guarded file and is named after it.
 #[test]
 fn lock_path_is_a_sidecar() {
@@ -36,11 +60,14 @@ fn lock_path_is_a_sidecar() {
 /// opens its OWN descriptor, which is exactly the conflict a separate process
 /// produces; no in-process mutex is involved.
 /// What: 8 threads × 5 rounds each increment a shared counter while asserting
-/// that no other thread is inside the section.
+/// that no other thread is inside the section. A failed acquisition names its
+/// kind (timeout or I/O error), so it never reads as an exclusion violation
+/// (#12967).
 /// Test: this IS the test.
 #[test]
 fn with_exclusive_lock_serialises_separate_descriptors() {
-    let dir = TempDir::new().expect("tempdir");
+    // #12967: tmpfs, so host disk latency cannot time the holders out.
+    let dir = lock_race_tempdir();
     let path = dir.path().join("guarded.toml");
     let inside = AtomicUsize::new(0);
     let total = AtomicUsize::new(0);
@@ -52,7 +79,7 @@ fn with_exclusive_lock_serialises_separate_descriptors() {
             let total = &total;
             scope.spawn(move || {
                 for _ in 0..5 {
-                    with_exclusive_lock(&path, || {
+                    let outcome = with_exclusive_lock(&path, || {
                         assert_eq!(
                             inside.fetch_add(1, Ordering::SeqCst),
                             0,
@@ -61,8 +88,14 @@ fn with_exclusive_lock_serialises_separate_descriptors() {
                         std::thread::yield_now();
                         total.fetch_add(1, Ordering::SeqCst);
                         inside.fetch_sub(1, Ordering::SeqCst);
-                    })
-                    .expect("lock acquisition");
+                    });
+                    // #12967: name the failure kind; neither is an overlap.
+                    if let Err(e) = outcome {
+                        if e.kind() == std::io::ErrorKind::TimedOut {
+                            panic!("lock acquisition TIMED OUT, not an exclusion violation: {e}");
+                        }
+                        panic!("lock I/O error, not a timeout or an exclusion violation: {e:?}");
+                    }
                 }
             });
         }

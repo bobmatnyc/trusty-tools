@@ -183,7 +183,9 @@ const RELAY_MSG: &str =
 /// #12897: one config.toml, one mode on every surface: `(file, mode, fault
 /// named)`. The same rows run in trusty-mpm `core::task_ref` (daemon and PM
 /// hook) and in `python/trusty-architect/tests/test_task_tag.py` (relay.sh).
-const MODE_CASES: [(Option<&str>, &str, bool); 11] = [
+/// #12968: the last four rows are values that span lines, a BOM, and an
+/// unclosed value.
+const MODE_CASES: [(Option<&str>, &str, bool); 15] = [
     (Some("[pm]\ntask_ref_mode = \"refuse\"\n"), "refuse", false),
     (Some("pm.task_ref_mode = \"refuse\"\n"), "refuse", false),
     (
@@ -212,6 +214,26 @@ const MODE_CASES: [(Option<&str>, &str, bool); 11] = [
     (Some("[pm\ntask_ref_mode = \"refuse\"\n"), "warn", true),
     (
         Some("[pm]\ntask_ref_mode = \"refuse\"\ntask_ref_mode = \"warn\"\n"),
+        "warn",
+        true,
+    ),
+    (
+        Some("[pm]\nl = [\n  [1, 2],\n  \"a]\",\n]\ntask_ref_mode = \"refuse\"\n"),
+        "refuse",
+        false,
+    ),
+    (
+        Some("[tool]\ndoc = \"\"\"\n[pm]\nx = 1\n\"\"\"\n[pm]\ntask_ref_mode = \"refuse\"\n"),
+        "refuse",
+        false,
+    ),
+    (
+        Some("\u{feff}[pm]\ntask_ref_mode = \"refuse\"\n"),
+        "refuse",
+        false,
+    ),
+    (
+        Some("[pm]\ndoc = \"\"\"\ntask_ref_mode = \"refuse\"\n"),
         "warn",
         true,
     ),
@@ -251,6 +273,18 @@ fn mode_in_reads_the_pm_key_only() {
     for (text, want) in cases {
         assert_eq!(mode_in(text), Ok(want), "{text:?}");
     }
+}
+
+// #12968: lines inside a multi-line array or string are value text, never headers.
+#[test]
+fn mode_in_follows_values_that_span_lines() {
+    let arr = "[pm]\nl = [\n  [1, 2],\n]\ntask_ref_mode = \"refuse\"\n";
+    assert_eq!(mode_in(arr), Ok(Some("refuse")));
+    let lit = "[pm]\nd = \'\'\'\n[x]\n\'\'\'\ntask_ref_mode = \"refuse\"\n";
+    assert_eq!(mode_in(lit), Ok(Some("refuse")));
+    let hidden = "[pm]\nd = \"\"\"\ntask_ref_mode = \"refuse\"\n\"\"\"\n";
+    assert_eq!(mode_in(hidden), Ok(None));
+    assert!(mode_in("[pm]\nl = [\n1,\n").is_err());
 }
 
 // #12897: a value other than a quoted `warn` or `refuse` is malformed.

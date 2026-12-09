@@ -14,6 +14,7 @@ pub mod apply;
 pub mod check;
 pub mod cli;
 pub mod collapse;
+pub mod dry; // #13005: check_all and the dry run of the apply path.
 pub mod idre;
 pub mod loose; // #12294: loose and over-long `remind:` values (2b2096bf06).
 pub mod newline;

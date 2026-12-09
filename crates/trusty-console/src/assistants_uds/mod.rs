@@ -25,6 +25,8 @@ pub mod ask;
 pub mod ask_route;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.
 pub mod handoffs;
+// #12453: which asks the console forwards as the owner's.
+pub mod owner_origin;
 // #12865: the plan routes, run through `ta plan`.
 pub mod plans;
 pub mod plans_cli;
@@ -35,6 +37,8 @@ pub mod turns;
 mod ask_tests;
 #[cfg(all(test, unix))]
 mod gate_tests;
+#[cfg(all(test, unix))]
+mod owner_origin_tests;
 #[cfg(all(test, unix))]
 mod plans_tests;
 #[cfg(test)]
@@ -150,6 +154,20 @@ pub enum AskKind {
     Brief,
 }
 
+/// The entry point an ask names (`ask/owner_turns.rs` `AskOrigin`, #12453).
+///
+/// Why: #12453 — the console sends an origin only for the configured owner
+/// on the tailnet; it mirrors the one value it may send.
+/// What: only `cli`, which trusty-assistants' `AskOrigin::is_owner_channel`
+/// accepts. The console never sends any other value; no origin is the default.
+/// Test: `tests::the_wire_structs_match_the_source`, `tests::the_wire_shapes_are_pinned`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskOrigin {
+    /// The owner channel.
+    Cli,
+}
+
 /// The assistants-root override `ta` reads first (`assistants/home.rs`).
 /// Test: `tests::the_mirrored_constants_match_the_source`.
 pub const ASSISTANTS_DIR_ENV: &str = "TA_ASSISTANTS_DIR";
@@ -234,6 +252,11 @@ pub struct AskRequest {
     /// Test: `tests::the_wire_shapes_are_pinned`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_surface: Option<String>,
+    /// #12453: the owner origin, set only by `owner_origin::ask_origin`; `None`
+    /// (every loopback and non-owner ask) is omitted from the wire.
+    /// Test: `tests::the_wire_shapes_are_pinned`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<AskOrigin>,
 }
 
 /// The daemon's one reply on a connection.

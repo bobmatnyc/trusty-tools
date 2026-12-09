@@ -10,30 +10,9 @@
 //! `stamp_floor_dropped_after_a_newer_write`.
 
 use super::json::Json;
+use super::stamp::{read_json, to_epoch};
 use super::store::{Paths, load_state};
 use super::time::parse_ts;
-use std::fs;
-
-fn read_json_obj(path: &std::path::Path) -> Json {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|t| Json::parse(&t).ok())
-        .filter(|j| matches!(j, Json::Obj(_)))
-        .unwrap_or(Json::Obj(Vec::new()))
-}
-
-/// `_to_epoch`: an ISO minute/second string or an integer epoch, as seconds.
-fn to_epoch(v: &str) -> Result<f64, String> {
-    if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) {
-        return v.parse::<f64>().map_err(|e| e.to_string());
-    }
-    parse_ts(v).map(|t| t as f64).ok_or_else(|| {
-        format!(
-            "bad time {}; use ISO YYYY-MM-DDTHH:MMZ or epoch seconds",
-            crate::pystr::py_repr(v)
-        )
-    })
-}
 
 fn num(j: &Json) -> Option<f64> {
     match j {
@@ -50,7 +29,7 @@ pub fn fresh(paths: &Paths, since: Option<&str>, max_age: Option<f64>, now: f64)
         Err(e) => return (2, format!("unreadable: {e}")),
     };
     let ses = st.get("session").cloned().unwrap_or(Json::Obj(Vec::new()));
-    let stamp = read_json_obj(&paths.stamp);
+    let stamp = read_json(&paths.stamp); // #12298: one `_read_json`, in il::stamp
     let mut floor = match since {
         Some(s) => match to_epoch(s) {
             Ok(f) => Some(f),
@@ -93,6 +72,7 @@ pub fn fresh(paths: &Paths, since: Option<&str>, max_age: Option<f64>, now: f64)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn paths(state: &str, stamp: Option<&str>) -> (tempfile::TempDir, Paths) {
         let t = tempfile::tempdir().unwrap();

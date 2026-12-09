@@ -287,6 +287,8 @@ pub(crate) async fn restore_index_on_demand(
         include_paths,
         exclude_globs: entry.exclude_globs,
         extensions,
+        // #12936: the opt-in extra extensions come back from `indexes.toml`.
+        extra_extensions: entry.extra_extensions,
         domain_terms: entry.domain_terms,
         include_docs: entry.include_docs,
         respect_gitignore: entry.respect_gitignore,

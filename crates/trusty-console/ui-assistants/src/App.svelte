@@ -12,11 +12,19 @@
    * (or shows it in a notice when no history is loaded, and reloads the
    * history after a reselection mid-ask); a failure shows `errorLines` (the 503 hint verbatim, the busy text on 429).
    * Every model and console string renders as text, never as HTML. A turns or
-   * ask answer for an instance no longer selected is dropped.
-   * Test: `src/App.test.js`.
+   * ask answer for an instance no longer selected is dropped. #12866: a view
+   * menu switches the pane between Ask and Scheduled Tasks (`Plans.svelte`),
+   * which acts on the selected instance.
+   * Test: `src/App.test.js`, `src/Plans.test.js`.
    */
   import { onMount } from 'svelte';
+  import Plans from './Plans.svelte';
   import { createApi, errorLines } from './lib/api.js';
+
+  const VIEWS = [
+    ['ask', 'Ask'],
+    ['plans', 'Scheduled Tasks'],
+  ];
 
   /** Turns asked for per instance; the console caps it at 200. */
   const TURN_LIMIT = 50;
@@ -27,6 +35,7 @@
   let listed = $state(false);
   let listError = $state(null);
   let selected = $state('');
+  let view = $state('ask');
   let history = $state(null);
   let historyError = $state(null);
   let question = $state('');
@@ -115,6 +124,17 @@
   <header class="topbar">
     <h1 class="display">Trusty Assistants</h1>
     <p class="text-muted text-sm">Read an assistant's history and ask it a question. Answers come from the assistant's running ask daemon.</p>
+    <nav class="views" aria-label="Views">
+      {#each VIEWS as [key, label] (key)}
+        <button
+          class="btn btn-sm"
+          class:btn-primary={view === key}
+          aria-current={view === key ? 'page' : undefined}
+          data-testid="view-{key}"
+          onclick={() => (view = key)}>{label}</button
+        >
+      {/each}
+    </nav>
   </header>
 
   <div class="body">
@@ -147,7 +167,9 @@
     </nav>
 
     <main class="pane">
-      {#if selected}
+      {#if view === 'plans'}
+        <Plans {api} instance={selected} />
+      {:else if selected}
         <section class="card" aria-label="History">
           <div class="card-header">
             <span class="text-mono">History · {selected}</span>
@@ -248,6 +270,11 @@
   }
   .topbar p {
     margin: 0;
+  }
+  .views {
+    display: flex;
+    gap: var(--trusty-space-2);
+    margin-top: var(--trusty-space-3);
   }
   .body {
     display: flex;

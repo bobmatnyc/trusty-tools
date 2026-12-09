@@ -13,7 +13,8 @@ on a copy and kept in memory only once its file is written; a failed write
 is a ``ThreadError`` 500. Thread ids match
 ``THREAD_RE`` before they are joined to a path. A thread's name starts as the
 start of its first message (``name_source: "first-message"``) and becomes the
-model's name once a reply carries one (``"model"``). Its project is set at
+model's name once a reply carries one (``"model"``); a title the owner sets
+(``"manual"``, ``set_name``) is never replaced by a model name. Its project is set at
 creation from the assistant's default or ``Unsorted``, raised to a document
 root's name by the first root-bearing file (``"root"``), and set by the owner
 (``"manual"``); ``AUTO_RANK`` makes an automatic choice replace only a weaker
@@ -47,6 +48,7 @@ THREAD_RE = re.compile(r"^thr_[0-9a-f]{16}$")
 UNSORTED = "Unsorted"
 MAX_PROJECT = 80
 MAX_TITLE_START = 60
+MAX_TITLE = 200  # #12453: an owner-set thread title
 # #12617: automatic sources by strength; "manual" is not automatic and is never replaced by one.
 AUTO_RANK = {"unsorted": 0, "assistant-default": 1, "root": 2}
 SUMMARY_KEYS = ("id", "assistant", "name", "name_source", "project", "project_source", "parent", "origin",
@@ -344,7 +346,7 @@ class ThreadStore:
             item = self._copy(tid)
             turn = _turn(item, turn_id)
             turn.update(reply=reply, state=state, **extra)
-            if name:
+            if name and item.get("name_source") != "manual":  # #12453: the owner's title is kept
                 item["name"], item["name_source"] = name, "model"
             if state != "done":  # #12453 Part F: the assistant never read the answer
                 _reopen(item, turn_id)
@@ -362,11 +364,45 @@ class ThreadStore:
             self._save(item)
             return {"request": copy.deepcopy(req), "thread": self._summary(item)}
 
+    def delete(self, tid: Any) -> dict[str, str]:
+        """#12453: retire one thread; its file is renamed ``.json.deleted``, so a restart never loads it.
+
+        Why: the owner removes a thread from the list for good; a child thread keeps its own copied turns.
+        What: a thread with a turn still ``open`` is a 409, a failed rename a 500 that keeps it in memory.
+        Test: ``test_threads.ProjectTests.test_deleting_one_thread_preserves_its_fork_and_survives_restart``.
+        """
+        with self._lock:
+            item = self._get(tid)
+            if any(t.get("state") == "open" for t in item["turns"]):
+                raise ThreadError(409, "Finish or stop the active turn before deleting this thread.")
+            path = self.folder / f"{item['id']}.json"
+            try:
+                os.replace(path, path.with_suffix(".json.deleted"))  # _load reads thr_*.json only
+            except OSError as error:
+                raise ThreadError(500, "Could not delete the thread") from error
+            del self._items[item["id"]]
+            return {"deleted": item["id"]}
+
     def request_of(self, tid: Any, turn_id: Any) -> Optional[dict[str, Any]]:
         """A copy of one turn's request, None when it has none; 404 for an unknown thread or turn."""
         with self._lock:
             turn = _turn(self._get(tid), turn_id)
             return copy.deepcopy(turn.get("request"))
+
+    def set_name(self, tid: Any, name: Any) -> dict[str, Any]:
+        """#12453: the owner's title, recorded as ``manual``; a later model name never replaces it.
+
+        What: one printable line of 1 to 200 characters after trimming, else a ``ThreadError`` 400.
+        Test: ``test_threads_view.ThreadRouteTests.test_manual_title_survives_reply_and_restart``.
+        """
+        title = name.strip() if isinstance(name, str) else ""
+        if not title or len(title) > MAX_TITLE or not title.isprintable():
+            raise ThreadError(400, "Enter a single-line thread title of 1 to 200 characters.")
+        with self._lock:
+            item = self._copy(tid)
+            item["name"], item["name_source"] = title, "manual"
+            self._save(item)
+            return self._summary(item)
 
     def set_project(self, tid: Any, project: Any) -> dict[str, Any]:
         """The owner's choice; recorded as ``manual`` and kept from then on.
