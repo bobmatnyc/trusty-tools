@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.request
 from contextlib import redirect_stderr
@@ -22,6 +23,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
+sys.path.insert(0, HERE)
 import dashboard_fleet as fl  # noqa: E402
 import dashboard_harness as dh  # noqa: E402
 import dashboard_store as ds  # noqa: E402
@@ -496,6 +498,145 @@ class TestRootPage(unittest.TestCase):
         self.assertIn("detached 4444444", got["ag"])
         self.assertEqual(got["bound"], [["swt:d", False]])   # the list is persisted like every other details element, so an opened one survives a render
         self.assertEqual(got["g"].strip("|"), "1 agent worktree")
+
+
+def _no_subprocess(*a, **k):
+    raise AssertionError("a size read ran a subprocess: %r" % (a,))
+
+
+def survey_reply(projects, **over):
+    """One mpm.mcp.dispatch reply as tm's socket sends it: the MCP response inside the JSON-RPC result."""
+    body = dict({"freshness": "cached", "partial": False, "root": {"projects": projects}}, **over)
+    return json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": json.dumps(body)}], "isError": False}}})
+
+
+class TestSizes(unittest.TestCase):
+    """The Worktrees view's size bars come from the tm daemon's cached disk survey, never from a walk or a subprocess."""
+    A, B, C = "/w/app", "/w/app/.claude/worktrees/agent-a1", "/w/app/.claude/worktrees/agent-b2"
+
+    def setUp(self):
+        fl._sizes.update(at=None, map={})
+        fl._WT_LOGGED.clear()
+        self.addCleanup(fl._sizes.update, at=None, map={})
+
+    def snap(self, sizes):
+        rows = [dict(r, current=r["path"] == self.A) for r in fl.parse_worktrees(
+            "worktree %s\nHEAD %s\nbranch refs/heads/main\n\nworktree %s\nHEAD %s\nbranch refs/heads/a1\n\nworktree %s\nHEAD %s\nbranch refs/heads/b2\n"
+            % (self.A, "1" * 40, self.B, "2" * 40, self.C, "3" * 40))]
+        with tempfile.TemporaryDirectory() as t:
+            inbox, proj = os.path.join(t, "inbox"), os.path.join(t, "projects")
+            os.makedirs(inbox)
+            os.makedirs(proj)
+            json.dump({"tm-a": {"state": "idle", "idle_min": 1}}, open(os.path.join(inbox, "dashboard-live.json"), "w"))
+            return dh.build(inbox, proj, [], [], now=1792576800, worktrees={"tm-a": rows}, sizes=sizes)
+
+    def page(self, snap):
+        """[[dir, class, --pct, title]] of the Worktrees view's rows for `snap`, built by the page code under node."""
+        from test_dashboard_worktree_view import BLOCK, DOM, STATE
+        prelude = DOM + 'Object.defineProperty(N.prototype, "style", {get() { const n = this; return n._st || (n._st = {setProperty(k, v) { n.attrs[k] = v; }}); }});\n'
+        body = ("const es = worktreeEntries(%s); const ctx = {session: () => null, items: () => [], goals: () => [], scale: wtScale(es)};\n"
+                "const out = es.map((e) => { const d = worktreeRowEl(e, ctx), s = d.children[0]; return [e.dir, d.className, d.attrs['--pct'] || null, s.title || null]; });\n"
+                "console.log(JSON.stringify(out));" % json.dumps(snap))
+        r = subprocess.run(["node", "-e", prelude + STATE + "\n" + BLOCK + "\n" + body], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_survey_sizes_reads_the_reply_and_refuses_other_shapes(self):
+        reply = survey_reply([{"worktrees": [{"path": self.A, "bytes": 4096}, {"path": self.B, "bytes": None}, {"path": self.C, "bytes": True}]}])
+        self.assertEqual(fl.survey_sizes(reply), {self.A: 4096})   # unmeasured and non-integer counts are left out, never guessed
+        for bad in ("", "not json", json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"code": -32000, "message": "x"}}),
+                    json.dumps({"result": {"result": {"isError": True, "content": [{"text": "boom"}]}}})):
+            with self.assertRaises(Exception, msg=bad):
+                fl.survey_sizes(bad)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_stubbed_sizes_reach_the_rows_scaled_to_the_largest(self):
+        stub = survey_reply([{"worktrees": [{"path": self.A, "bytes": 4 << 30}, {"path": self.B, "bytes": 1 << 30}, {"path": "/elsewhere", "bytes": 9 << 30}]}])
+        clock = iter([0.0, 10.0, 400.0]).__next__
+        calls = []
+        fetch = lambda: calls.append(1) or fl.survey_sizes(stub)   # noqa: E731
+        with mock.patch.object(subprocess, "run", _no_subprocess), mock.patch.object(subprocess, "Popen", _no_subprocess):
+            sizes = fl.worktree_sizes(fetch=fetch, clock=clock)
+            self.assertIs(fl.worktree_sizes(fetch=fetch, clock=clock), sizes)   # 10 s later: the cached map, no read
+            fl.worktree_sizes(fetch=fetch, clock=clock)   # past the 300 s TTL: read again, lazily, on the request
+            snap = self.snap(sizes)
+        self.assertEqual(len(calls), 2)
+        s = snap["sessions"][0]
+        self.assertEqual({w["path"]: w.get("bytes") for w in s["worktrees"]}, {self.A: 4 << 30, self.B: 1 << 30, self.C: None})
+        self.assertEqual([w.get("bytes") for w in s["agent_worktrees"]], [])   # no subagent of tm-a: the agent rows are not attributed here
+        snap["sessions"][0]["agent_worktrees"] = [dict(w, era="current") for w in s["worktrees"] if w["path"] != self.A]
+        rows = {r[0]: r for r in self.page(snap)}
+        self.assertIn("has-pct", rows["app"][1])
+        self.assertEqual((rows["app"][2], rows["agent-a1"][2]), ("100%", "25%"))   # relative to the largest shown, not to the disk
+        self.assertEqual(rows["app"][3], "4.0 GB · 80.0% of the 5.0 GB shown")
+        self.assertEqual(rows["agent-a1"][3], "1.0 GB · 20.0% of the 5.0 GB shown")
+        self.assertNotIn("has-pct", rows["agent-b2"][1])   # not measured: no bar and no number, never a guess
+        self.assertIsNone(rows["agent-b2"][3])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_an_empty_or_failed_size_map_gives_rows_without_bars_and_no_subprocess(self):
+        def boom():
+            raise ConnectionRefusedError("tm is down")
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {"TM_HEALTH_SOCKET": os.path.join(t, "absent.sock")}), \
+                mock.patch.object(subprocess, "run", _no_subprocess), mock.patch.object(subprocess, "Popen", _no_subprocess), \
+                redirect_stderr(io.StringIO()) as err:
+            failed = fl.worktree_sizes(fetch=boom, clock=lambda: 0.0)
+            fl._sizes.update(at=None)
+            fl.worktree_sizes(fetch=boom, clock=lambda: 0.0)
+            fl._sizes.update(at=None)
+            real = fl.worktree_sizes(clock=lambda: 0.0)   # the real socket read against a socket that is not there
+            snaps = [self.snap(m) for m in (failed, real, {}, None)]
+        self.assertEqual((failed, real), ({}, {}))
+        self.assertEqual(err.getvalue().count("disk survey unavailable (ConnectionRefusedError)"), 1)   # one line, however often it fails
+        self.assertIn("disk survey unavailable (FileNotFoundError)", err.getvalue())
+        for snap in snaps:
+            self.assertTrue(all("bytes" not in w for w in snap["sessions"][0]["worktrees"]))
+            self.assertTrue(all("has-pct" not in r[1] and r[2] is None and r[3] is None for r in self.page(snap)))
+
+    def test_a_live_or_partial_survey_gives_no_bars(self):
+        rows = [{"worktrees": [{"path": self.A, "bytes": 4096}]}]
+        for over in ({"freshness": "live"}, {"freshness": "partial"}, {"partial": True}, {"freshness": None}, {"partial": None}):
+            reply = survey_reply(rows, **over)
+            fl._sizes.update(at=None, map={})
+            with redirect_stderr(io.StringIO()):
+                got = fl.worktree_sizes(fetch=lambda: fl.survey_sizes(reply), clock=lambda: 0.0)
+            self.assertEqual(got, {}, over)   # only a complete cached pass is read: never a live walk's or a cut-short map
+            self.assertEqual(self.snap(got)["sessions"][0]["worktrees"][0].get("bytes"), None, over)
+
+    def test_a_hung_or_trickling_daemon_is_cut_off_at_one_deadline(self):
+        stop = threading.Event()
+
+        def peer(srv, trickle):
+            c, _ = srv.accept()
+            with c:
+                for _ in range(30):   # gives up after 3 s, so the pre-fix per-recv timeout ends too, late
+                    if stop.wait(0.1):
+                        break
+                    if trickle:   # a byte every 0.1 s and no newline: each recv succeeds, so only a total deadline ends it
+                        c.sendall(b"x")
+        import socket
+        with tempfile.TemporaryDirectory() as t:
+            for trickle in (False, True):
+                stop.clear()
+                path = os.path.join(t, "tm-%d.sock" % trickle)
+                srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                srv.bind(path)
+                srv.listen(1)
+                th = threading.Thread(target=peer, args=(srv, trickle), daemon=True)
+                th.start()
+                fl._sizes.update(at=None, map={})
+                fl._WT_LOGGED.clear()
+                t0 = time.monotonic()
+                with redirect_stderr(io.StringIO()) as err:
+                    got = fl.worktree_sizes(fetch=lambda: fl.survey_sizes(fl._survey_reply(path=path, timeout=0.5)), clock=lambda: 0.0)
+                took = time.monotonic() - t0
+                stop.set()
+                th.join(2)
+                srv.close()
+                self.assertEqual(got, {}, trickle)
+                self.assertLess(took, 1.0, "trickle=%s took %.2fs against a 0.5 s deadline" % (trickle, took))
+                self.assertIn("TimeoutError", err.getvalue())
+        self.assertLessEqual(fl.SIZE_TIMEOUT_S, 2.0)
 
 
 if __name__ == "__main__":
