@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::action_cap::DEFAULT_MAX_ACTIONS;
 use crate::manifest::LeaseScope;
 use crate::policy::{self, Scope, Verdict};
 use crate::private;
@@ -84,6 +85,15 @@ pub enum GrantError {
     /// The grant expired, went idle or was revoked.
     #[error("grant_expired: {0}")]
     Expired(String),
+    /// The operator aborted the grant (#12940); only a new grant re-enables.
+    #[error("operator_abort: {0}")]
+    Aborted(String),
+    /// `max_actions` must be at least 1 (#12941).
+    #[error("bad_max_actions: max_actions must be at least 1")]
+    BadMaxActions,
+    /// The grant used its counted actions (#12941).
+    #[error("action_cap_reached: {0}")]
+    CapReached(String),
     /// `grants.json` could not be read or written.
     #[error("grant_store: {0}")]
     Store(#[from] io::Error),
@@ -98,6 +108,9 @@ impl GrantError {
             GrantError::BadTtl => "bad_ttl",
             GrantError::Unknown(_) => "no_grant",
             GrantError::Expired(_) => "grant_expired",
+            GrantError::Aborted(_) => "operator_abort",
+            GrantError::BadMaxActions => "bad_max_actions",
+            GrantError::CapReached(_) => "action_cap_reached",
             GrantError::Store(_) => "grant_store",
         }
     }
@@ -117,6 +130,8 @@ pub struct OperatorMint {
     pub allow_sensitive: bool,
     /// Start time of the resolved process (#11460 pid reuse).
     pub started_us: u64,
+    /// Counted actions the grant allows (#12941).
+    pub max_actions: u32,
 }
 
 impl OperatorMint {
@@ -130,6 +145,7 @@ impl OperatorMint {
             idle_ttl: req.idle_ttl,
             allow_sensitive: req.allow_sensitive,
             started_us: req.started_us,
+            max_actions: req.max_actions,
         }
     }
 }
@@ -149,9 +165,20 @@ pub struct Grant {
     pub sensitive: bool,
     /// Start time of the process the grant names; a pid with another one is another app.
     pub started_us: u64,
+    /// Revoked by the operator's `abort` (#12940); answers `operator_abort`, not `grant_expired`.
+    pub aborted: bool,
+    /// Counted actions allowed (#12941); see [`crate::action_cap::is_counted`].
+    pub max_actions: u32,
+    /// Counted actions already run; persisted before the call runs.
+    pub actions_used: u32,
 }
 
 impl Grant {
+    /// Counted actions left.
+    pub fn actions_remaining(&self) -> u32 {
+        self.max_actions.saturating_sub(self.actions_used)
+    }
+
     /// The policy scope: this grant's pid and bundle id.
     pub fn policy_scope(&self) -> Scope {
         Scope {
@@ -162,7 +189,9 @@ impl Grant {
 
     /// Why the grant cannot be used at `now`, if it cannot.
     pub fn dead_reason(&self, now: f64) -> Option<&'static str> {
-        if self.revoked {
+        if self.aborted {
+            Some("aborted")
+        } else if self.revoked {
             Some("revoked")
         } else if now >= self.expires_at {
             Some("expired")
@@ -177,7 +206,8 @@ impl Grant {
         json!({"id": self.id, "bundle_id": self.bundle_id, "pid": self.scope.pid,
             "window_id": self.scope.window_id, "tools": self.tools, "expires_at": self.expires_at,
             "idle_ttl": self.idle_ttl, "revoked": self.revoked, "sensitive": self.sensitive,
-            "started_us": self.started_us})
+            "started_us": self.started_us, "aborted": self.aborted,
+            "max_actions": self.max_actions, "actions_used": self.actions_used})
     }
 
     fn from_json(v: &Value, now: f64) -> Option<Grant> {
@@ -202,6 +232,21 @@ impl Grant {
             sensitive: v.get("sensitive")?.as_bool()?,
             // #11460: a row from before the start time is 0, refused at the first call.
             started_us: v.get("started_us").and_then(Value::as_u64).unwrap_or(0),
+            // #12940, #12941: a key that is absent (a row from before these fields) takes
+            // the default; one that is present but malformed drops the row, so the load
+            // refuses it like a bad `revoked` and never un-aborts or resets a count.
+            aborted: match v.get("aborted") {
+                None => false,
+                Some(b) => b.as_bool()?,
+            },
+            max_actions: match v.get("max_actions") {
+                None => DEFAULT_MAX_ACTIONS,
+                Some(n) => u32::try_from(n.as_u64()?).ok()?,
+            },
+            actions_used: match v.get("actions_used") {
+                None => 0,
+                Some(n) => u32::try_from(n.as_u64()?).ok()?,
+            },
         })
     }
 }
@@ -278,6 +323,9 @@ impl Grants {
             last_used: now,
             revoked: false,
             started_us: req.started_us,
+            aborted: false,
+            max_actions: req.max_actions,
+            actions_used: 0,
         };
         let mut next = self.grants.clone();
         next.insert(grant.id.clone(), grant.clone());
@@ -294,6 +342,9 @@ impl Grants {
         let valid = |t: f64| t.is_finite() && t > 0.0;
         if !valid(req.ttl) || !valid(req.idle_ttl) {
             return Err(GrantError::BadTtl);
+        }
+        if req.max_actions == 0 {
+            return Err(GrantError::BadMaxActions);
         }
         let mut tools: BTreeSet<String> = DEFAULT_TOOLS.iter().map(|t| (*t).to_owned()).collect();
         for tool in &req.extra_tools {
@@ -341,6 +392,52 @@ impl Grants {
         Ok(())
     }
 
+    /// Abort `id` (#12940): revoked, and later calls answer `operator_abort`.
+    ///
+    /// Why: the operator's stop signal must read differently from an expiry.
+    /// What: as [`Grants::revoke`], and the reason is persisted with the row so
+    /// the code survives a restart. Refused at once even when the write fails.
+    /// Test: `abort_refuses_later_calls_with_operator_abort`,
+    /// `abort_is_audited_with_session_and_time_and_survives_a_restart`.
+    pub fn abort(&mut self, id: &str) -> Result<(), GrantError> {
+        let grant = self
+            .grants
+            .get_mut(id)
+            .ok_or_else(|| GrantError::Unknown(id.to_owned()))?;
+        grant.revoked = true;
+        grant.aborted = true;
+        self.persist(&self.grants)?;
+        Ok(())
+    }
+
+    /// Use one counted action of `id`; it counts only once `grants.json` holds the new count.
+    ///
+    /// Why: the cap must survive a restart, and a count that could not be
+    /// written must not let the call run (fail closed, #12941).
+    /// What: `CapReached` at the cap; else writes the count first and keeps it
+    /// in memory only after the write; a failed write leaves the count as it was.
+    /// Test: `persist_failure_on_the_counter_refuses_the_call`,
+    /// `the_count_survives_a_restart_and_status_reports_it`.
+    pub fn count_action(&mut self, id: &str) -> Result<(), GrantError> {
+        let grant = self
+            .grants
+            .get(id)
+            .ok_or_else(|| GrantError::Unknown(id.to_owned()))?;
+        if grant.actions_remaining() == 0 {
+            return Err(GrantError::CapReached(format!(
+                "{id} used {} of {} actions",
+                grant.actions_used, grant.max_actions
+            )));
+        }
+        let mut next = self.grants.clone();
+        if let Some(g) = next.get_mut(id) {
+            g.actions_used += 1;
+        }
+        self.persist(&next)?;
+        self.grants = next;
+        Ok(())
+    }
+
     /// Revoke every grant (the lockout); refused at once even when the write fails.
     pub fn revoke_all(&mut self) -> Result<(), GrantError> {
         for g in self.grants.values_mut() {
@@ -368,6 +465,11 @@ impl Grants {
             .grants
             .get(id)
             .ok_or_else(|| GrantError::Unknown(id.to_owned()))?;
+        if grant.aborted {
+            return Err(GrantError::Aborted(format!(
+                "{id} was aborted by the operator"
+            )));
+        }
         match grant.dead_reason(now) {
             Some(why) => Err(GrantError::Expired(format!("{id} {why}"))),
             None => Ok(grant),

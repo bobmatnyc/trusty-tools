@@ -211,6 +211,8 @@ pub(crate) mod worktree_reclaim_branch;
 // #7889: the bounded `git fetch` that makes gate 6's landing refs current, so a
 // squash-merged branch is not misread as holding unsaved work.
 pub(crate) mod worktree_landing_refresh;
+// #12500: what a deadline-stopped inventory scan established before it stopped.
+pub(crate) mod worktree_inventory_scan;
 pub(crate) mod worktree_reconcile;
 pub(crate) mod worktree_registry;
 // #7885: the one audit line every removal route writes before it deletes.

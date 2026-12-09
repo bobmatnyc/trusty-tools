@@ -291,6 +291,9 @@ const TRUSTY_TOOLS: ShippedSkill = ShippedSkill {
         // #12441: the text that called the trusty-search memory-limit default
         // "scaled to the machine"; the compiled-in default is 8192 MB.
         "453b8b783de48c4108e8d2b580a93c375e7a611ba3f10ae64e010b3e23004f9f",
+        // #12441: the text that said `tm architect` creates the Architect
+        // project; the installer's `tm fleet init --no-launch` does.
+        "fdaf584c7c3e036200cf777944af2cb0850ef30954ea05e23ee865435e803ad6",
     ],
 };
 

@@ -147,8 +147,33 @@ Browsers, terminals, Finder, System Settings and password managers need
 `--allow-sensitive`. Grants persist in `grants.json` (0600) until they expire
 or are revoked. Default TTL 30 min, idle TTL 5 min.
 
-Operator verbs: `grants`, `revoke <grant-id>`, `status`, `lease`, and
-`lockout`. `lockout` revokes every grant, drops every code and the lease,
+Operator verbs: `grants`, `revoke <grant-id>`, `abort [grant-id]`, `status`,
+`lease`, and `lockout`.
+
+`abort` is the stop signal (#12940). It ends one grant, or every live grant
+when no id is given, through the revoke path. Every later call on an aborted
+grant is refused `operator_abort` (not `grant_expired`) and reaches no driver
+call. The abort is audited under op `abort` with the session and time, and it
+holds even when the audit write fails. The reason is stored in `grants.json`,
+so the code survives a broker restart. There is no un-abort: a new grant with
+a new dialog code re-enables. No MCP tool reaches `abort`; it exists only on
+`operator.sock`.
+
+Action cap (#12941): each grant allows a maximum number of counted actions.
+The default is 200, set by `DEFAULT_MAX_ACTIONS`; it is provisional, a
+judgement of about one action per 9 s over the default TTL, not derived from
+audit data. The operator sets another value at grant time with
+`--max-actions N` (N of 0 is refused `bad_max_actions`). Counted tools are
+every tool except the read-only ones (`list_apps`, `list_windows`,
+`get_window_state`, `verify_state`, `get_screen_size`, `get_session`,
+`list_sessions`, `check_permissions`, `screenshot_window`, `read_clipboard`),
+which stay usable at the cap. A counted call past the cap is refused
+`action_cap_reached`, audited, and reaches no driver call. A replay from the
+journal does not count again. The count is written to `grants.json` before the
+call runs; if that write fails the call is refused. `computer_status` and
+`computer_grants` report `max_actions`, `actions_used` and `actions_remaining`.
+
+`lockout` revokes every grant, drops every code and the lease,
 stops the daemon and exits the broker.
 
 ## MCP tools
@@ -156,10 +181,10 @@ stops the daemon and exits the broker.
 | Tool | What it does |
 |---|---|
 | `computer_connect` | Redeem a `tc-` code for a grant and ask for the desktop lease (held or queued). |
-| `computer_status` | Lease state, queue position, grant TTL, driver version, telemetry state. |
+| `computer_status` | Lease state, queue position, grant TTL, driver version, telemetry state, and per grant the action cap and actions remaining. |
 | `computer_release` | Give up the lease for the next grant. |
 | `computer_disconnect` | End the session and drop its grant bindings. |
-| `computer_grants` | This session's grants (app, tools, expiry), never other sessions' grants. |
+| `computer_grants` | This session's grants (app, tools, expiry, action cap and actions remaining), never other sessions' grants. |
 | `computer_apps` | Running pids of the granted app. |
 | `computer_windows` | Windows of the granted app. |
 | `computer_read` | AX tree of a granted window, menu bar removed, element tokens included; with an `invoke_menu` grant, also the allowed menu paths. |
