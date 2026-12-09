@@ -6,11 +6,11 @@ Nothing to configure here. Setup of the tools that use it goes through the Archi
 
 ## Use
 
-Add the crate to `Cargo.toml`:
+The crate is not on crates.io; depend on it from the repository:
 
 ```toml
 [dependencies]
-trusty-delegation-guard = "0.1.0"
+trusty-delegation-guard = { git = "https://github.com/bobmatnyc/trusty-tools" }
 ```
 
 Hash a session id the way a stored event does:
