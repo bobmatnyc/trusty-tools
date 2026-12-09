@@ -1259,6 +1259,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     try { fresh = await getJson(url); } catch (e) { failed = e; }
     if (v.openRequest !== request) return;
     v.opening = false;
+    const confirmed = !failed && fresh.id === tid && fresh.assistant === aid;
+    if (confirmed) v.unconfirmed = false; // the composer frees before the thread draws, as a plain open leaves it
     if (failed && failed.status === 404) { // #12453: the thread is gone; its snapshot goes with it
       remember(url, undefined);
       if (v.threadId === tid && v.unconfirmed) {
@@ -1268,7 +1270,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     }
     refreshHeader(); // a snapshot the server did not confirm keeps Send held (v.unconfirmed)
     if (failed) { say("thread open failed: " + failed.message, aid); return; }
-    if (fresh.id === tid && fresh.assistant === aid) { showThread(aid, fresh); refreshHeader(); }
+    if (confirmed) showThread(aid, fresh);
     say("opened thread", aid);
   }
   async function startThread(aid, body) {
@@ -1279,9 +1281,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       showThreads(false);
       const v = view(aid);
       v.loaded = true;
-      v.openRequest = (v.openRequest || 0) + 1; v.opening = false; // #12453: an open still loading does not replace it
-      if (aid !== current) select(aid);
-      showThread(aid, t); refreshHeader();
+      v.openRequest = (v.openRequest || 0) + 1; v.opening = false; v.unconfirmed = false; // #12453: an open still loading does not replace it
+      if (aid !== current) select(aid); else refreshHeader();
+      showThread(aid, t);
       say(body.parent ? "branched into a new thread" : "new thread", aid);
     } catch (e) { say("new thread failed: " + e.message, aid); }
   }
