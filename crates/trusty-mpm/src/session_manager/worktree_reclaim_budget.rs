@@ -32,15 +32,11 @@ use crate::core::bounded_proc::with_deadline;
 /// reach is reported as not inspected and kept, never as removable.
 pub(crate) const PREVIEW_CLASSIFY_BUDGET: Duration = Duration::from_secs(600);
 
-/// How many pull requests the reclaim survey's single listing asks for (#8301).
-///
-/// Why: the 400-row index is truncated on this repository (4101 pull requests
-/// on 2026-10-03), so every branch outside it cost one `gh pr list --head` call
-/// and one more for its round stem. One full listing took 16.5 s, and a
-/// complete index answers both lookups locally.
-pub(crate) const RECLAIM_PR_INDEX_LIMIT: usize = 10_000;
+// #12640: the listing's row ceiling (10 000, #8301) is now
+// `worktree_pr_rest::REST_MAX_PAGES` pages of `REST_PAGE_SIZE`.
 
-/// The ceiling on that listing (#8301). The preview's deadline can shorten it.
+/// The ceiling on the reclaim survey's one listing (#8301). The preview's
+/// deadline can shorten it.
 pub(crate) const RECLAIM_INDEX_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// The refusal for a candidate whose inspection the deadline interrupted.
@@ -72,19 +68,16 @@ impl SurveyBudget {
     }
 }
 
-/// The reclaim survey's pull-request index: every pull request, in one call
-/// (#8301).
+/// The reclaim survey's pull-request index: every pull request, in one
+/// listing (#8301).
 ///
+/// #12640: one paginated REST listing per repository, taken by this call,
+/// which stops at the first refused page; see `worktree_pr_rest`.
 /// Test: `worktree_8301_a_complete_index_answers_the_round_stem_without_gh`
-/// covers what a complete index saves; the call itself is
-/// `pr_index_from_gh_reads_this_repository`'s.
+/// covers what a complete index saves; the listing is
+/// `n_branches_in_one_repo_cost_one_listing_plus_its_pages_12640`'s.
 pub(crate) fn reclaim_index(registry_root: &Path) -> PrIndex {
-    PrIndex::from_gh_listing(
-        registry_root,
-        "all",
-        RECLAIM_PR_INDEX_LIMIT,
-        RECLAIM_INDEX_TIMEOUT,
-    )
+    super::worktree_pr_rest::fresh_rest_index(registry_root, RECLAIM_INDEX_TIMEOUT)
 }
 
 // #12640: moved here from `worktree_reclaim` (SLOC cap) and given a `state`.

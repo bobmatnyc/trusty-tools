@@ -519,7 +519,8 @@ fn gh_pr_list_command_names_the_repository_before_its_filters() {
 /// here spawns `gh`: the refusal happens before the poll.
 #[test]
 fn an_unresolvable_repository_blocks_instead_of_answering() {
-    use crate::session_manager::worktree_reclaim::{BranchPrState, PrIndex, pr_state_for_branch};
+    use crate::session_manager::worktree_pr_rest::pr_state_for_branch;
+    use crate::session_manager::worktree_reclaim::{BranchPrState, PrIndex};
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let repo = checkout_with_origin(tmp.path(), "local-remote", "/tmp/fixtures/remote.git");

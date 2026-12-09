@@ -1,0 +1,2 @@
+Fixed
+- The worktree-reclaim survey and the Disk view read pull-request state from one paginated REST listing per repository instead of one `gh pr list --head <branch>` GraphQL call per branch. A rate-limit refusal ends the listing at that page and pauses every later survey lookup, including the merged-commit search, for the Retry-After or the back-off; a failed listing is not retried per branch. Each pass writes one count line ([#12640](https://github.com/bobmatnyc/trusty-tools/issues/12640))

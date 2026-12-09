@@ -472,6 +472,33 @@ fn resolve_with_index_retries_a_truncated_index_per_branch() {
     assert_eq!(probe.calls(), vec!["head:fix/7267-mine".to_string()]);
 }
 
+/// 🔴 #12640: a REFUSED bulk listing sends no lookup per branch.
+///
+/// Fails on `origin/main`: a failed index retried every branch through
+/// `state_for_head` (`gh pr list --head`), so five branches under one refused
+/// listing cost five more refused calls.
+#[test]
+fn a_refused_index_sends_no_lookup_per_branch_12640() {
+    let refused = PrIndex::unavailable_because(
+        "`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1.".to_string(),
+    );
+    let probe = FakeProbe::default();
+    for n in 0..5 {
+        let branch = format!("feat/12640-{n}");
+        let out = resolve_with_index(worktree(), root(), Some(&branch), &refused, true, &probe);
+        assert!(
+            matches!(out.landing, BranchPrState::LookupFailed { .. }),
+            "a refused listing must block; got {:?}",
+            out.landing
+        );
+    }
+    assert!(
+        probe.calls().is_empty(),
+        "no per-branch call: {:?}",
+        probe.calls()
+    );
+}
+
 /// A COMPLETE index that answers `NoPr` is still widened — the renamed-branch
 /// case has nothing to do with the index being truncated (#7267).
 #[test]
