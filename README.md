@@ -15,7 +15,7 @@ of the projects you name, relays between them and you, and does not implement.
 It also does the configuration that needs judgment, such as which projects to
 watch and per-project skills and agents.
 
-Setup takes two steps. You do not configure any crate by hand.
+Setup takes three steps. You do not configure any crate by hand.
 
 1. **Run the installer.** It sets up the harness (`trusty-mpm` and the
    services it needs) and the Architect's files. It does not start a session.
@@ -38,14 +38,15 @@ Setup takes two steps. You do not configure any crate by hand.
    ===================================================================
    ```
 
-2. **Start the Architect.** Run the command the box names:
+2. **Run `tm architect`.** This is the command the box names. It starts the
+   Architect and attaches to it:
 
    ```bash
    tm architect
    ```
 
-   The Architect configures the rest. It knows which crate does what, and it
-   changes settings for you on request.
+3. **Ask the Architect to configure the rest.** It knows which crate does
+   what, and it changes settings for you on request.
 
 If you are an AI agent, read the [AI agents](#ai-agents) section first.
 
@@ -56,9 +57,8 @@ If you are an AI agent, read the [AI agents](#ai-agents) section first.
   install. `tm architect sched` names the missing binary and the fix: run
   `tctl install` or `cargo install trusty-architect`.
 - **Linux.** The installer supports Linux x86_64 and Linux arm64. `tctl
-  install` places no Linux service units yet
-  ([#12469](https://github.com/bobmatnyc/trusty-tools/issues/12469)). See
-  [Installation](#installation) for the prerequisites.
+  install` places no Linux service units. See [Installation](#installation) for the
+  prerequisites.
 
 | Crate | What it is | Install (the installer does this for you) |
 |---|---|---|
@@ -262,7 +262,7 @@ package to its manifest, source, and documentation, use the
 
 | Crate | Description |
 |---|---|
-| `trusty-installer` | Install/upgrade orchestrator (bins: `trusty-installer`, `tctl` alias; ADR-0013) |
+| `trusty-installer` | Install/upgrade orchestrator (bins: `trusty-installer`, `tctl` alias) |
 | `trusty-okf` | OKF knowledge-bundle builder: format, profiles, build, import (bin: `trusty-okf`) |
 | `trusty-publish-guard` | Internal release parity checker |
 | `trusty-sld-lint` | Spec-linked documentation linter |
@@ -378,7 +378,7 @@ tm content install --from <dir>/<content-vX.Y.Z tag>.tar.gz
 
 The release's `.sha256` sidecar must sit beside the bundle, so download both assets into `<dir>`.
 
-`tctl install` places no Linux service units yet; that is tracked in [#12469](https://github.com/bobmatnyc/trusty-tools/issues/12469).
+`tctl install` places no Linux service units.
 
 **Supported platforms:** macOS (Apple Silicon), Linux x86_64, and Linux arm64 (`aarch64-unknown-linux-gnu`). macOS Intel is not supported — build from source with `cargo install trusty-installer`.
 

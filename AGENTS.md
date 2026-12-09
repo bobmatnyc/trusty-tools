@@ -15,13 +15,14 @@ the projects you name, relays between them and you, and does not implement.
    curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh -s -- -y
    ```
 
-2. Start the Architect, as the installer prints as its next step:
+2. Run `tm architect`, as the installer prints as its next step. It starts
+   the Architect and attaches to it:
 
    ```bash
    tm architect
    ```
 
-   The Architect configures the rest. It knows what each crate does and
+3. Ask the Architect to configure the rest. It knows what each crate does and
    changes settings on request.
 
 If `tm architect sched` reports a missing `trusty-architect-sched` binary, run
