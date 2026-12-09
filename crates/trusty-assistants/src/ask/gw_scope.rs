@@ -82,8 +82,7 @@ pub fn scoped_args(args: Value, account: &str) -> Value {
 /// trim) is that member, and anything else (a non-member, blank or non-string
 /// value) is `None`: the caller refuses and no call is made.
 /// Test: `an_account_outside_the_set_is_refused_with_no_call`,
-/// `an_omitted_account_runs_as_the_primary`,
-/// `a_member_account_is_forwarded_as_named`.
+/// `a_member_account_is_forwarded_as_named` (an omitted account is the primary).
 fn chosen_account(set: &AccountSet, args: &Value) -> Option<String> {
     if set.names().len() == 1 {
         return Some(set.primary().to_string());
