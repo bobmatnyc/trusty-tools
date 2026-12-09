@@ -20,6 +20,11 @@ What:
   formal title and home folder (#12453, ``project_registry.py``).
 - ``POST <prefix>/threads/<id>/project`` ``{"project"}`` is the owner's
   choice, one of those projects; it is recorded as ``manual``.
+- ``POST <prefix>/threads/<id>/delete`` retires the thread (``ThreadStore.delete``):
+  ``{"deleted": <id>}``, or 409 while one of its turns is open (#12453).
+- ``POST <prefix>/threads/<id>/name`` ``{"name"}`` is the owner's title
+  (``ThreadStore.set_name``), recorded as ``manual``; 400 for a blank,
+  multi-line or over-200-character title (#12453).
 - ``POST <prefix>/threads`` ``{"parent"?, "from_turn"?, "from_part"?, "origin"?}``
   makes a thread with no project question; with a parent it is a child
   (``origin`` ``branch`` by default, or ``task``). A branch with
@@ -57,6 +62,8 @@ import project_registry
 from app_dirs import check_assistant_id
 from threads import UNSORTED, ThreadError, check_project, root_project
 
+DELETE_RE = re.compile(r"^/api/threads/(thr_[0-9a-f]{16})/delete$")
+NAME_RE = re.compile(r"^/api/threads/(thr_[0-9a-f]{16})/name$")
 PROJECT_RE = re.compile(r"^/api/threads/([A-Za-z0-9_]{1,64})/project$")
 THREAD_PATH_RE = re.compile(r"^/api/threads/([^/]{1,80})$")
 CANCEL_RE = re.compile(r"^/api/chat/cancel/([A-Za-z0-9_-]{1,64})$")
@@ -253,6 +260,16 @@ def serve_post(handler: Any, assistant: Any, path: str) -> bool:
         default = _defaults(handler.server).get(assistant.id)
         handler._json(HTTPStatus.OK, assistant.threads.create(default, parent, origin, body.get("from_turn"),
                                                               body.get("from_part") or "reply"))  # #12616
+        return True
+    deletion = DELETE_RE.match(path)
+    if deletion:  # #12453: retire a thread
+        handler._read_json()
+        handler._json(HTTPStatus.OK, assistant.threads.delete(deletion.group(1)))
+        return True
+    rename = NAME_RE.match(path)
+    if rename:  # #12453: the owner's title, kept from then on
+        body = handler._read_json()
+        handler._json(HTTPStatus.OK, assistant.threads.set_name(rename.group(1), body.get("name")))
         return True
     m = PROJECT_RE.match(path)
     if m is None:

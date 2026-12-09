@@ -31,6 +31,20 @@ from test_threads_client import PAGE
 
 
 class ThreadRouteTests(ChatCase):
+    def test_manual_title_survives_reply_and_restart(self) -> None:
+        receipt = self.turn("mock-a", "First message")
+        tid = receipt["thread"]["id"]
+        route = f"/api/assistants/mock-a/threads/{tid}/name"
+        self.assertEqual(self.call(route, {"name": " "})[0], 400)
+        self.assertEqual(self.call(route, {"name": "two\nlines"})[0], 400)
+        self.assertEqual(self.call(route, {"name": "x" * 201})[0], 400)
+        status, summary = self.call(route, {"name": "  New title  "})
+        self.assertEqual((status, summary["name"], summary["name_source"]), (200, "New title", "manual"))
+        self.stream("mock-a", receipt["turn_id"])  # the mock reply names the thread; the owner's title stays
+        self.restart()
+        self.assertEqual(self.call("/api/threads")[1]["threads"][0]["name"], "New title")
+        self.assertEqual(self.call(route[:-5])[1]["name"], "New title")
+
     def test_a_child_thread_records_its_parent(self) -> None:
         d = self.turn("mock-a", "hello")
         parent = d["thread"]["id"]
@@ -171,6 +185,18 @@ VIEW_STEPS = r"""
   rowFor("thr_p").onclick(); await tick();
   out.opened = { hidden: byId["threads-screen"].hidden, title: byId["thread-title"].textContent,
     url: calls.filter((c) => /\/threads\/thr_p$/.test(c.url)).map((c) => c.url)[0], text: byId.events.textContent };
+  const field = byId["thread-name-edit"];
+  field.focus = field.select = field.setCustomValidity = byId["thread-title"].focus = () => {};
+  byId["thread-title"].onclick();
+  out.editing = { heading: byId["thread-heading"].hidden, field: field.hidden, value: field.value };
+  field.value = "Discard";
+  await field.onkeydown({ key: "Escape" });
+  out.cancelTitle = byId["thread-title"].textContent;
+  byId["thread-title"].onclick();
+  field.value = "New title";
+  await field.onkeydown({ key: "Enter", currentTarget: field, preventDefault() {} });
+  out.savedTitle = byId["thread-title"].textContent;
+  out.renameBody = calls.find((c) => c.url.endsWith("/threads/thr_p/name")).body;
   byId.text.value = "next"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   out.next_turn_thread = calls.filter((c) => /chat\/turn$/.test(c.url)).pop().body.thread_id;
   fire(sources[sources.length - 1], "done", {}); await tick();
@@ -195,6 +221,7 @@ def view_harness() -> str:
     h = BASE_HARNESS.replace("const calls = [];", "const calls = []; let listBody = null, threadBody = null, newN = 0;")
     h = h.replace("""  if (url.startsWith("/api/threads")) body = { threads: [], assistants: ["uat"] };""",
                   """  if (url.startsWith("/api/threads")) body = listBody || { threads: [], assistants: ["uat"] };
+  if (url.endsWith("/threads/thr_p/name")) body = { ...threadBody, name: JSON.parse(opts.body).name, name_source: "manual" };
   if (/\\/threads\\/thr_p$/.test(url)) body = threadBody;
   if (/\\/threads$/.test(url) && opts && opts.method === "POST") { newN += 1; const p = JSON.parse(opts.body);
     body = { id: "thr_n" + newN, assistant: "uat", name: "New thread", project: "Unsorted", project_source: "unsorted",
@@ -215,6 +242,12 @@ class ThreadsViewClientTests(unittest.TestCase):
         if run.returncode != 0:
             raise AssertionError(run.stderr)
         cls.got = json.loads(run.stdout.strip().splitlines()[-1])
+
+    def test_header_title_can_be_edited_or_cancelled(self) -> None:
+        self.assertEqual(self.got["editing"], {"heading": True, "field": False, "value": "Parent"})
+        self.assertEqual(self.got["cancelTitle"], "Parent")
+        self.assertEqual(self.got["savedTitle"], "New title")
+        self.assertEqual(self.got["renameBody"], {"name": "New title"})
 
     def test_the_menu_opens_a_full_screen_view_and_back_closes_it(self) -> None:
         self.assertTrue(self.got["screen_open"])
