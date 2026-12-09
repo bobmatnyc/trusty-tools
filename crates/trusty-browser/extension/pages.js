@@ -1221,6 +1221,8 @@ TrustyPages.commands = deps => {
       if (frame) stage = "frame_watch";
       const witness = frame ? await frameActs.watch(req, frame, () => aborted) : null;
       let seen = null;
+      // #12983: the agent's pointer at the point, drawn before the input; it takes no pointer events.
+      await marks.point?.(req.tab, req.document, at);
       try {
         await drive(send, at);
         stage = "settle";
@@ -1237,6 +1239,17 @@ TrustyPages.commands = deps => {
       }
       if (seen && !seen.hit) throw unknown("click_not_witnessed", "act.witness", {landed:seen.landed});
     }
+  }
+
+  // #12983: page_type has no click point, so the pointer goes to the ref's centre, read by pageTarget as a click
+  //   reads it. Only a top-document ref; a failure draws nothing and never fails the typing.
+  async function pointAtRef(req) {
+    if (!marks.point || req.document === null || !REF.test(req.ref)) return;
+    try {
+      const [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
+        func:pageTarget, args:[req.ref]});
+      if (hit?.result?.ok === true && hit.documentId === req.document) await marks.point(req.tab, req.document, hit.result);
+    } catch { /* The pointer is advisory. */ }
   }
 
   // The ref's centre in the target document (the lease's, or a frame-scoped ref's child), via pageTarget.
@@ -1286,6 +1299,8 @@ TrustyPages.commands = deps => {
     const target = frame ? frame.document : req.document;
     let point;
     try { point = await (aim || (() => targetOf(req, frame)))(); } catch (error) { throw unclicked(refused, error); }
+    // #12983: a child frame's point is in its own viewport, so only a top-document click shows the pointer.
+    if (!frame) await marks.point?.(req.tab, req.document, point);
     let hit, timer;
     const bound = new Promise(done => { timer = setTimeout(() => done(null), SCRIPT_WAIT); });
     try {
@@ -1538,7 +1553,10 @@ TrustyPages.commands = deps => {
       try { await chrome.tabs.remove(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
       return {closed:true};
     },
-    page_type:req => inject(req, pageKeys, at => [at, "type", req.text]),
+    async page_type(req) {
+      await pointAtRef(req); // #12983
+      return inject(req, pageKeys, at => [at, "type", req.text]);
+    },
     page_press:req => inject(req, pageKeys, at => [at, "press", {key:req.key, modifiers:req.modifiers}]),
     page_scroll(req) {
       if ((req.to === "element") !== (req.ref !== null)) throw refuse("InvalidRequest");

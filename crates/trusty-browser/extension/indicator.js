@@ -123,5 +123,12 @@ globalThis.TrustyControlIndicator = (() => {
     if (claims.get(tabId)?.documentId !== documentId) return;
     await bounded(chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator", action:"conceal", on}, {documentId}));
   }
-  return {update, clear, clearAll, grants, working, ended, conceal};
+  // #12983: the pointer and ring at `at` (viewport CSS pixels) in the claimed document; never rejects.
+  async function point(tabId, documentId, at) {
+    const item = claims.get(tabId);
+    if (item?.documentId !== documentId) return;
+    await bounded(chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator", action:"point", claim:item.claim,
+      x:at.x, y:at.y}, {documentId}));
+  }
+  return {update, clear, clearAll, grants, working, ended, conceal, point};
 })();

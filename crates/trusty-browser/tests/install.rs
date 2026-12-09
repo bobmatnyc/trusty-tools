@@ -46,8 +46,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #12982: the popup shows the loaded version_name and whether it is the build the service expects, which
 /// worker.js returns in `status` and clears whenever a link ends, a refusal's stamp kept until the next hello;
 /// #12983: the manifest (0.2.2) adds tabGroups, and indicator.js groups the tabs pages.js acts on and shows
-/// indicator_content.js's border and working banner there, hidden for page_screenshot.
-const EMBEDDED_SIGNATURE: &str = "64e64812b9323795d19ee20366bb249da40dc5a4b992547f8ef358689d61d0fe";
+/// indicator_content.js's border and working banner there, hidden for page_screenshot, and pages.js has it
+/// draw a pointer at each click and type point.
+const EMBEDDED_SIGNATURE: &str = "6d82737ddfdb93383de4cce16ca9d6b3d20fddf06a964c78ee35351a25af0eb2";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

@@ -1,0 +1,69 @@
+// #12983: the agent's tab group, working banner and pointer, against real Chromium.
+// Why: the fake-Chrome tests cannot show that Chromium groups the tab, that the marks take no part in the hit
+//   test a trusted click goes through, or that page_screenshot leaves them out of its pixels.
+// What: opens background_click.html in a background tab, reads it (the tab joins the group and shows the banner),
+//   clicks the button through the marks, then compares page_screenshot, taken within the pointer's second, with
+//   raw captures taken with the marks shown and after they are cleared.
+// Run: node --test crates/trusty-browser/tests/extension/test_agent_marks.mjs
+// Test: `the agent's tab is grouped and its marks pass clicks through and stay out of screenshots`.
+import assert from "node:assert/strict";
+import test from "node:test";
+import {fileURLToPath} from "node:url";
+import {OPEN, withChromium} from "./lib/chromium.mjs";
+
+const FIXTURE = fileURLToPath(new URL("fixtures/background_click.html", import.meta.url));
+
+// One page op through TrustyPages.commands, as the native port drives it; a refusal comes back as the reply.
+const OP = `async ask => {
+  const req = {id:1, email:"qa@example.org", grant:"g", ...ask};
+  let reply;
+  try { reply = await __qa.command(req); } catch (error) { reply = __qa.failure(req, error); }
+  const [seen] = await chrome.scripting.executeScript({target:{tabId:ask.tab},
+    func:() => document.body.dataset.clicks || "[]"});
+  return {reply, clicks:JSON.parse(seen.result)};
+}`;
+// A viewport PNG taken straight over the debugger, with no concealment of the marks.
+const RAW = `async tab => {
+  await chrome.debugger.attach({tabId:tab}, "1.3");
+  try {
+    return (await chrome.debugger.sendCommand({tabId:tab}, "Page.captureScreenshot",
+      {format:"png", captureBeyondViewport:false})).data;
+  } finally { await chrome.debugger.detach({tabId:tab}); }
+}`;
+
+test("the agent's tab is grouped and its marks pass clicks through and stay out of screenshots", {timeout:90000}, t =>
+  withChromium(t, FIXTURE, async ({run, url}) => {
+    const {tab} = await run(OPEN, url);
+    const read = await run(OP, {op:"page_read", tab, document:null, scope_ref:null, max_chars:50000,
+      viewport_only:false, include_text:false});
+    assert.equal(read.reply.ok, true, JSON.stringify(read.reply));
+    const document = read.reply.result.document;
+    const button = read.reply.result.elements.find(e => e.name === "Next photo")?.ref;
+    assert.ok(button, JSON.stringify(read.reply.result.elements));
+
+    const group = await run(`async tab => {
+      const {groupId} = await chrome.tabs.get(tab);
+      if (groupId < 0) return null;
+      const {title, color} = await chrome.tabGroups.get(groupId);
+      return {title, color};
+    }`, tab);
+    assert.deepEqual(group, {title:"trusty-browser", color:"orange"});
+
+    const host = await run(`async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => {
+      const el = document.documentElement.lastElementChild, css = getComputedStyle(el);
+      return {tag:el.localName, pointer:css.pointerEvents, border:css.borderTopWidth, open:el.shadowRoot !== null};
+    }}))[0].result`, tab);
+    assert.deepEqual(host, {tag:"div", pointer:"none", border:"3px", open:false});
+
+    const click = await run(OP, {op:"page_click", tab, document, ref:button, dialog:"dismiss"});
+    assert.equal(click.reply.ok, true, JSON.stringify(click.reply));
+    assert.deepEqual(click.clicks, [{id:"button", trusted:true}], "the click did not reach the page through the marks");
+
+    const shot = await run(OP, {op:"page_screenshot", tab, document});
+    assert.equal(shot.reply.ok, true, JSON.stringify(shot.reply).slice(0, 500));
+    const marked = await run(RAW, tab);
+    await run(`async () => { await TrustyControlIndicator.clearAll(); await new Promise(done => setTimeout(done, 1500)); }`);
+    const bare = await run(RAW, tab);
+    assert.notEqual(marked, bare, "the marks never reached the page's pixels");
+    assert.ok(shot.reply.result.data === bare, "page_screenshot shows the agent's marks");
+  }));

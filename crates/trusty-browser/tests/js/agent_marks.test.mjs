@@ -174,3 +174,51 @@ test("the content banner sits in a closed shadow root and takes no pointer event
   for (const {fn} of [...page.timers.values()]) fn();
   assert.equal(page.hosts().length, 0);
 });
+
+test("each click and type-into shows the pointer at its point before the input", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  viewable(f);
+  // The order of pointer messages and input events.
+  const order = [], message = f.chrome.tabs.sendMessage, cmd = f.chrome.debugger.sendCommand;
+  f.chrome.tabs.sendMessage = async (tab, m, o) => {
+    if (m.action === "point") order.push(["point", m.x, m.y, m.claim]);
+    return message(tab, m, o);
+  };
+  f.chrome.debugger.sendCommand = async (d, method, params) => {
+    if (method.startsWith("Input.") && params?.type !== "mouseMoved") order.push([method]);
+    return cmd(d, method, params);
+  };
+  const base = {grant, tab:7, document:"doc-7"};
+  const at = {...base, x:150, y:80, metrics:{css_width:800, css_height:600, device_pixel_ratio:2, zoom:1, scroll_x:0,
+    scroll_y:40}, dialog:"dismiss"};
+  f.tabs.get(7).byFunc = {pageTarget:{ok:true, x:10, y:20}, pageFocus:{ok:true}, pageKeys:{ok:true}};
+  for (const [op, req] of [["page_click", {...base, ref:"1.0", dialog:"dismiss"}], ["page_click_at", at],
+    ["page_type_at", {...at, text:"x"}], ["page_type", {...base, ref:"1.0", text:"x"}]]) {
+    const r = await f.command(op, req);
+    assert.equal(r.ok, true, op + " " + JSON.stringify(r));
+  }
+  assert.deepEqual(order, [
+    ["point", 10, 20, grant], ["Input.dispatchMouseEvent"], ["Input.dispatchMouseEvent"],
+    ["point", 150, 80, grant], ["Input.dispatchMouseEvent"], ["Input.dispatchMouseEvent"],
+    ["point", 150, 80, grant], ["Input.dispatchMouseEvent"], ["Input.dispatchMouseEvent"], ["Input.insertText"],
+    ["point", 10, 20, grant]]);
+});
+
+test("the content pointer marks the point for a second and only under the shown claim", () => {
+  const page = contentPage();
+  page.send({action:"show", claim:"g-1", workflow:"agent", ttl_ms:60000});
+  const root = page.hosts()[0].shadow, timer = page.timers.size;
+  assert.deepEqual(plain(page.send({action:"point", claim:"g-2", x:5, y:6})), {shown:false});
+  assert.deepEqual(plain(page.send({action:"point", claim:"g-1", x:150, y:80})), {shown:true});
+  const drawn = root.children.slice(2);
+  assert.deepEqual(drawn.map(m => [m.className, m.style.cssText]),
+    [["ring", "left: 150px; top: 80px;"], ["pointer", "left: 150px; top: 80px;"]]);
+  // The stylesheet keeps both out of hit testing, and they go after POINT_MS.
+  assert.match(root.children[0].textContent, /\.ring \{[^}]*position: fixed/);
+  const [, gone] = [...page.timers].at(-1);
+  assert.equal(gone.ms, 1000);
+  assert.equal(page.timers.size, timer + 1);
+  gone.fn();
+  assert.equal(root.children.length, 2);
+});
