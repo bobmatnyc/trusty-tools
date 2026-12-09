@@ -1117,7 +1117,6 @@ crates/trusty-search/src/service/server/indexes.rs	OPERATOR_PATH	1
 crates/trusty-search/tests/benchmark_open_mpm.rs	OPERATOR_PATH	1
 crates/trusty-secrets/CHANGELOG.md	HOSTNAME	1
 crates/trusty-secrets/CHANGELOG.md	RULING_DATED	2
-crates/trusty-secrets/README.md	HOSTNAME	1
 crates/trusty-secrets/src/ancestry_tests.rs	OPERATOR_PATH	1
 crates/trusty-secrets/src/api/bridge.rs	RULING_DATED	1
 crates/trusty-secrets/src/api/copy_source.rs	RULING_DATED	1
