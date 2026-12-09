@@ -750,3 +750,32 @@ fn an_unanswerable_repository_denies_when_no_other_found_a_merge() {
     assert!(err.contains("fork/r"), "{err}");
     assert_eq!(first_merged(&repos, |_| Ok(0), |c| *c > 0), Ok(0));
 }
+
+/// 🔴 #12640: a rate-limit refusal ends the merged-PR search at that
+/// repository; the next one is not asked, and the lookup denies.
+///
+/// Fails on `origin/main`: `first_merged` went on to the push remote after a
+/// refusal, so one removal check sent a second refused call.
+#[test]
+fn a_refusal_stops_the_merged_search_at_that_repository_12640() {
+    let repos = vec!["org/r".to_string(), "fork/r".to_string()];
+    let mut asked = Vec::new();
+    let err = first_merged(
+        &repos,
+        |repo| {
+            asked.push(repo.to_string());
+            Err::<u64, _>(
+                "`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1."
+                    .to_string(),
+            )
+        },
+        |count| *count > 0,
+    )
+    .expect_err("a refused lookup must deny");
+    assert!(err.contains("rate limit"), "{err}");
+    assert_eq!(
+        asked,
+        vec!["org/r".to_string()],
+        "no call after the refusal"
+    );
+}

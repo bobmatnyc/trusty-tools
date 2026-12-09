@@ -1,2 +1,3 @@
 Fixed
 - The worktree-reclaim survey and the Disk view read pull-request state from one paginated REST listing per repository instead of one `gh pr list --head <branch>` GraphQL call per branch. A rate-limit refusal ends the listing at that page and pauses every later survey lookup, including the merged-commit search, for the Retry-After or the back-off; a failed listing is not retried per branch. Each pass writes one count line ([#12640](https://github.com/bobmatnyc/trusty-tools/issues/12640))
+- The ADR-0057 worktree-removal check asks no further repository after GitHub refuses its merged-pull-request lookup for a rate limit, and makes no lookup while the refusal pause holds in that process ([#12640](https://github.com/bobmatnyc/trusty-tools/issues/12640))
