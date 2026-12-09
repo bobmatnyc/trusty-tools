@@ -270,7 +270,10 @@ pub(crate) async fn ask_handler(
         outcome: "unknown",
     };
     // #12453: from the listener mark alone; no header or body field reaches it.
-    let origin = super::owner_origin::ask_origin(admitted.as_ref().map(|e| &e.0));
+    let origin = super::owner_origin::ask_origin(
+        admitted.as_ref().map(|e| &e.0),
+        state.assistants_owner_login(),
+    );
     let response = if admitted.is_some() {
         ask(&state, &raw_id, body, origin, &mut log).await
     } else {
