@@ -24,7 +24,7 @@ POLL_S = 15
 DEFAULT_WAIT_S = 105
 LIMIT = 600
 
-BODY = "Architect answer: merge on green (basis: ruling D04)"
+BODY = "Architect answer: merge on green (basis: CI green)"
 STAMP = "[Ada Architect 08:41Z]"
 STAMPED = f"{STAMP} {BODY}"
 SUPERVISOR = "[Ada supervisor 13:18Z] the old marker"
@@ -240,3 +240,74 @@ def test_check_names_the_default_brief_path_and_writes_nothing(tmp_path):
     assert f"{MARK} {briefs}/2026-12-09-" in out.stdout, out
     assert stub.sends() == []
     assert (sorted(os.listdir(briefs)) if os.path.isdir(briefs) else None) == before
+
+
+# --- error arms (#13061 critic round) ----------------------------------------------
+
+# A `date` that fails for the marker time only; every other format runs the real one.
+DATE_FAILS_STUB = """#!/bin/sh
+case "$*" in
+  *%H:%MZ*) exit 1 ;;
+  *) exec /bin/date "$@" ;;
+esac
+"""
+
+
+def test_a_failing_date_never_types_a_timeless_marker(tmp_path):
+    stub = SendStub(tmp_path, [box(), box(f"[Ada Architect ] {BODY}")])
+    (stub.dir / "bin" / "date").write_text(DATE_FAILS_STUB)
+    out = stub.send("--stamp", "tm-api", BODY)
+    assert out.returncode == 1 and "tm-api STAMP date failed; nothing typed" in out.stdout, out
+    assert stub.sends() == []
+
+
+@pytest.mark.parametrize("config,why", [
+    ("{not json", "owner-name"),               # architect_config.py owner-name exits 2
+    (json.dumps({"owner_name": "Ada3"}), "not a marker name"),
+])
+def test_an_unusable_owner_name_refuses_the_stamp(tmp_path, config, why):
+    stub = SendStub(tmp_path, [box(), box(STAMPED)])
+    stub.config.write_text(config)
+    out = stub.send("--stamp", "tm-api", BODY)
+    assert out.returncode == 1 and "tm-api STAMP" in out.stdout and why in out.stdout, out
+    assert stub.sends() == []
+
+
+def test_an_unwritable_brief_dir_types_nothing(tmp_path):
+    blocker = tmp_path / "a-file"
+    blocker.write_text("")
+    stub = SendStub(tmp_path, [box(), box(f"{MARK} brief path")])
+    out = stub.send("tm-api", long_text(LIMIT + 1), env_extra={"RELAY_BRIEF_DIR": str(blocker / "briefs")})
+    assert out.returncode == 1 and "tm-api BRIEF-WRITE-FAILED" in out.stdout, out
+    assert stub.sends() == []
+
+
+# Runs the base stub after creating, on the first capture only, the file named in "{dir}/race".
+RACE_TMUX = """#!/bin/sh
+if [ "$1" = capture-pane ] && [ -f "{dir}/race" ]; then
+  target=$(cat "{dir}/race"); rm -f "{dir}/race"; echo "another relay's brief" > "$target"
+fi
+exec "{dir}/tmux-base" "$@"
+"""
+
+
+def test_a_brief_name_taken_during_the_wait_is_never_overwritten(tmp_path):
+    text = long_text(LIMIT + 1)
+    stub = SendStub(tmp_path, [box(), box(f"{MARK} brief path")])
+    probe = stub.send("--check", "tm-api", text)   # learn the name the relay will pick
+    first = re.search(r"would write (\S+\.md)", probe.stdout).group(1)
+    stub.briefs.mkdir(parents=True)
+    (stub.dir / "n").unlink()                      # restart the capture sequence
+    (stub.dir / "bin" / "tmux").rename(stub.dir / "tmux-base")
+    race = stub.dir / "bin" / "tmux"
+    race.write_text(RACE_TMUX.format(dir=stub.dir))
+    race.chmod(0o755)
+    (stub.dir / "race").write_text(first)          # a concurrent relay takes it mid-wait
+    out = stub.send("tm-api", text)
+    assert out.returncode == 0, out
+    with open(first, encoding="utf-8") as f:
+        assert f.read() == "another relay's brief\n"
+    path = re.search(r" -l \S+ \S+ \S+ (\S+\.md)", stub.sends()[0]).group(1)
+    assert path == first[:-len(".md")] + "-2.md", stub.sends()
+    with open(path, encoding="utf-8") as f:
+        assert f.read() == text + "\n"
