@@ -76,6 +76,7 @@ import design_assets
 import doc_routes
 import doc_write_routes
 import drawer_routes
+import owner_route
 import pending_action
 import request_routes
 import thread_names
@@ -129,6 +130,7 @@ class ChatServer(ThreadingHTTPServer):
         self.delay = delay
         self.label = label
         self.backend = backend  # None: mock stream (tests only)
+        self.owner_route = owner_route.OwnerRoute(None)  # #13070: no token file, every ask on loopback
         self.assistants_dir: Optional[Path] = None  # ta homes; the delegated-tasks ledger fallback (drawer_routes)
         self.doc_roots = doc_routes.DocRoots(())  # #12595: --doc-root folders; none by default
         self.default_projects: dict[str, str] = {}  # #12617: --default-project, per assistant
@@ -402,11 +404,13 @@ class ChatHandler(BaseHTTPRequestHandler):
         try:
             if self.server.backend is None:  # #12617: both emitters strip the thread-name line
                 turn_stream.emit_script(self, assistant, turn_id)
-            else:
-                turn_stream.emit_live(self, assistant, turn_id, self.server.backend)
+            else:  # #13070: a valid owner token picks the console's tailnet listener
+                backend = self.server.owner_route.pick(self.headers, self.server.backend, turn_id)
+                turn_stream.emit_live(self, assistant, turn_id, backend)
         except (BrokenPipeError, ConnectionResetError):
             pass  # the browser went away mid-turn; the reply is already stored
         finally:
+            self.server.owner_route.release(turn_id)
             assistant.end()
 
     def _send_event(self, event: str, data: dict[str, Any]) -> None:
@@ -466,6 +470,7 @@ def build(argv: Optional[list[str]] = None) -> tuple[ChatServer, Optional[Path]]
                         help="ta assistants dir (default $TA_ASSISTANTS_DIR): the read-only delegated-tasks ledger fallback")
     doc_routes.add_args(parser)
     thread_routes.add_args(parser)
+    owner_route.add_args(parser)  # #13070
     args = parser.parse_args(argv)
     allow = [a.strip() for a in args.assistants.split(",") if a.strip()] if args.assistants else None
     try:
@@ -486,6 +491,7 @@ def build(argv: Optional[list[str]] = None) -> tuple[ChatServer, Optional[Path]]
     )
     srv.assistants_dir, srv.doc_roots = args.assistants_dir, doc_routes.configure(parser, args.doc_root)
     srv.default_projects = thread_routes.configure(parser, args.default_project)  # #12617
+    srv.owner_route = owner_route.configure(parser, args)  # #13070: owner asks to the tailnet console
     srv.registry_home = Path.home()  # #12453: project titles and folders (project_registry.py)
     thread_routes.check_state_dir(parser, srv.doc_roots, plan.run_dir)  # #12617: never under a root
     return srv, plan.pid_file

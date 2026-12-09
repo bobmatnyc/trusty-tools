@@ -443,6 +443,11 @@ async fn an_ask_never_forwards_another_instances_palace_id_to_trusty_memory() {
         !calls.contains("home-b"),
         "a foreign palace reached the server: {calls}"
     );
-    assert!(calls.contains(r#""palace":"home-a""#), "{calls}");
+    // #12453 M47: the own palace is the derived `assistant-<hash>`.
+    let own = format!(
+        r#""palace":"{}""#,
+        crate::assistants::derived_palace("home-a")
+    );
+    assert!(calls.contains(&own), "{calls}");
     assert_eq!(calls.lines().count(), 1, "{calls}");
 }

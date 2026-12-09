@@ -106,7 +106,8 @@ mime_guess         = { workspace = true }
 # console and its TCP clients share.
 # #6517: `host-metrics` adds the whole-machine sampler + the
 # `console_metrics::machine_status` aggregation the machine-status route serves.
-trusty-common      = { workspace = true, features = ["stdio-mcp-client", "console-metrics", "host-metrics", "config-cli", "axum-server", "uds", "memory-rpc", "uds-supervisor", "webhook-hmac", "webhook-relay", "daemon-token"] }
+# #13070: `crate-config` reads the owner-ask settings from the console's config.yaml.
+trusty-common     = { workspace = true, features = ["stdio-mcp-client", "console-metrics", "host-metrics", "config-cli", "crate-config", "axum-server", "uds", "memory-rpc", "uds-supervisor", "webhook-hmac", "webhook-relay", "daemon-token"] }
 reqwest            = { workspace = true }
 # #6155: `TryStreamExt::inspect_err` on the proxied upstream body, so a
 # mid-stream failure is logged instead of reaching the browser as a silent

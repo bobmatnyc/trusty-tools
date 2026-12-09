@@ -24,6 +24,7 @@ use crate::ask::about_me::{AboutTurn, is_read_class};
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
+use crate::ask::memory_write::MEMORY_WRITE_TOOLS;
 use crate::ask::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
 use crate::ask::skills::catalog::{TRAIN_ALERTS_TOOL, TRAIN_SCHEDULE_TOOL};
 use crate::ask::skills::{INSTRUCTIONS_FILE, MANIFEST_FILE, SKILLS_DIR};
@@ -154,14 +155,21 @@ async fn assert_read_only(origin: AskOrigin) {
 }
 
 /// Assert `origin` keeps the full registry: [`UNGRANTED`] with no grant, and
-/// [`UNGRANTED`] plus [`GRANTED_EXTRA`] with both granted.
+/// [`UNGRANTED`] plus [`GRANTED_EXTRA`] with both granted; an owner-channel
+/// origin also holds [`MEMORY_WRITE_TOOLS`] (#12453 M47).
 fn assert_unchanged(origin: Option<AskOrigin>) {
+    let memory: &[&str] = if AskOrigin::is_owner_channel(origin) {
+        MEMORY_WRITE_TOOLS
+    } else {
+        &[]
+    };
+    let ungranted: Vec<&str> = UNGRANTED.iter().chain(memory).copied().collect();
     assert_eq!(
         names_for(origin, false),
-        sorted(UNGRANTED),
+        sorted(&ungranted),
         "{origin:?} ungranted"
     );
-    let granted: Vec<&str> = UNGRANTED.iter().chain(GRANTED_EXTRA).copied().collect();
+    let granted: Vec<&str> = ungranted.iter().chain(GRANTED_EXTRA).copied().collect();
     assert_eq!(
         names_for(origin, true),
         sorted(&granted),
@@ -227,7 +235,7 @@ impl ToolExecutor for Named {
 
 /// The read-only set is derived from the tool class: over any registry it
 /// keeps exactly the names `is_read_class` passes, and the production event
-/// registry is every `Cli` read and nothing else.
+/// registry is every `Cli` read but the owner-only memory set, and nothing else.
 #[tokio::test]
 async fn the_read_only_set_is_derived_from_the_tool_class() {
     let mut mixed = ToolRegistry::new();
@@ -247,7 +255,11 @@ async fn the_read_only_set_is_derived_from_the_tool_class() {
         assert!(is_read_class(name), "{name} is not a read");
     }
     let cli = names_for(Some(AskOrigin::Cli), true);
-    let cli_reads: Vec<String> = cli.into_iter().filter(|n| is_read_class(n)).collect();
+    // #12453 M47: `memory_list` is a read registered on owner-channel turns only.
+    let cli_reads: Vec<String> = cli
+        .into_iter()
+        .filter(|n| is_read_class(n) && !MEMORY_WRITE_TOOLS.contains(&n.as_str()))
+        .collect();
     assert_eq!(event, cli_reads);
 }
 
@@ -268,7 +280,7 @@ async fn an_unlisted_tool_is_cut_from_an_event_turn() {
     );
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
-    let prompt = turn_prompt(&home, "be brief", Some(AskOrigin::Event));
+    let prompt = turn_prompt(&home, "be brief", Some(AskOrigin::Event), &[]);
     assert!(
         !prompt.contains(&format!("`{WEB_SEARCH_TOOL_NAME}`")),
         "{prompt}"
@@ -344,12 +356,12 @@ async fn web_search_is_not_offered_on_a_read_only_turn() {
             !names.iter().any(|n| n == WEB_SEARCH_TOOL_NAME),
             "{origin:?}: {names:?}"
         );
-        let prompt = turn_prompt(&home, "be brief", Some(origin));
+        let prompt = turn_prompt(&home, "be brief", Some(origin), &[]);
         assert!(!prompt.contains(&named), "{origin:?}: {prompt}");
     }
     let cli = names_for(Some(AskOrigin::Cli), true);
     assert!(cli.iter().any(|n| n == WEB_SEARCH_TOOL_NAME), "{cli:?}");
-    let prompt = turn_prompt(&home, "be brief", Some(AskOrigin::Cli));
+    let prompt = turn_prompt(&home, "be brief", Some(AskOrigin::Cli), &[]);
     assert!(prompt.contains(&named), "{prompt}");
 }
 
@@ -387,7 +399,7 @@ async fn an_event_thread_is_read_only_whatever_the_origin() {
         }
         assert!(prompt.contains("Your tools are read-only: "), "{prompt}");
         let instructions = home.read_instructions().expect("instructions");
-        let event_prompt = turn_prompt_in(&home, &instructions, origin, Some(Origin::Event));
+        let event_prompt = turn_prompt_in(&home, &instructions, origin, Some(Origin::Event), &[]);
         assert!(prompt.starts_with(&event_prompt), "{origin:?}: {prompt}");
     }
 }
@@ -499,9 +511,12 @@ async fn an_event_turn_prompt_names_only_registered_tools() {
 
 /// #12453 M24: `Cli`, `Mcp`, `Plan` and no origin, granted or not, get the
 /// prompt the code at 2fa2f34224 built, byte for byte, both from
-/// `turn_prompt` and as the model receives it; so does `system_prompt`.
+/// `turn_prompt` and as the model receives it with no MCP server; so does
+/// `system_prompt`. #12453: with `memory_recall` loaded, `turn_prompt` is
+/// that prompt plus the palace passage ([`with_palace`]).
 #[tokio::test]
 async fn a_full_turn_prompt_is_unchanged() {
+    let loaded = [recall_name()];
     for granted in [false, true] {
         for origin in [
             Some(AskOrigin::Cli),
@@ -513,9 +528,77 @@ async fn a_full_turn_prompt_is_unchanged() {
             let instructions = home.read_instructions().expect("instructions");
             let pinned = prompt_at_2fa2f34224(&home, &instructions);
             assert_eq!(prompt, pinned, "{origin:?} granted={granted}");
-            assert_eq!(turn_prompt(&home, &instructions, origin), pinned);
+            assert_eq!(turn_prompt(&home, &instructions, origin, &[]), pinned);
             assert_eq!(system_prompt(&home, &instructions), pinned);
+            assert_eq!(
+                turn_prompt(&home, &instructions, origin, &loaded),
+                with_palace(&pinned),
+                "{origin:?} granted={granted}"
+            );
         }
+    }
+}
+
+/// The composed name of the trusty-memory recall tool, built at run time.
+fn recall_name() -> String {
+    trusty_code::mcp::composed_name("trusty-memory", "memory_recall")
+}
+
+/// The #12453 palace passage, as a turn holding `memory_recall` and
+/// `okg_search` receives it.
+fn palace() -> String {
+    format!(
+        "Facts the owner told you earlier live in your memory palace. Call `{}` for them \
+         before `{OKG_SEARCH_TOOL_NAME}`, and before you say you do not know.\n",
+        recall_name()
+    )
+}
+
+/// `pinned` with [`palace`] right after the Primary OKG line.
+fn with_palace(pinned: &str) -> String {
+    let okg_line = format!("Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n");
+    assert!(pinned.contains(&okg_line), "{pinned}");
+    pinned.replacen(&okg_line, &format!("{okg_line}{}", palace()), 1)
+}
+
+/// #12453: a turn whose MCP set loaded `memory_recall` (a read, so an event
+/// turn too) is told the owner's facts live in its palace and to recall them
+/// before `okg_search`.
+#[tokio::test]
+async fn the_prompt_names_the_palace_when_memory_recall_is_offered() {
+    let loaded = [recall_name()];
+    for origin in [Some(AskOrigin::Cli), Some(AskOrigin::Event)] {
+        let (_tmp, home, _, _) = received(origin, false, false).await;
+        let instructions = home.read_instructions().expect("instructions");
+        let prompt = turn_prompt(&home, &instructions, origin, &loaded);
+        let at = prompt.find(&palace()).expect("palace passage");
+        assert!(prompt.find("Primary OKG").expect("okg") < at, "{prompt}");
+    }
+}
+
+/// #12453: a turn not offered `memory_recall` gets the prompt it got before
+/// the palace passage, byte for byte.
+#[tokio::test]
+async fn no_palace_passage_without_memory_recall() {
+    let (_tmp, home, _, _) = received(Some(AskOrigin::Cli), false, false).await;
+    let instructions = home.read_instructions().expect("instructions");
+    let recall = recall_name();
+    let prompt =
+        crate::ask::prompt::prompt_offering(&home, &instructions, |name| name != recall.as_str());
+    assert!(!prompt.contains("memory palace"), "{prompt}");
+    assert_eq!(prompt, prompt_at_2fa2f34224(&home, &instructions));
+}
+
+/// #12453 M24: a home with no trusty-memory server holds no `memory_recall`,
+/// so the prompt the model receives, on a full and on an event turn, names
+/// neither the palace nor the tool.
+#[tokio::test]
+async fn a_home_without_trusty_memory_shows_no_palace_passage() {
+    for origin in [Some(AskOrigin::Cli), Some(AskOrigin::Event)] {
+        let (_tmp, _, prompt, offered) = received(origin, false, false).await;
+        assert!(!offered.contains(&recall_name()), "{offered:?}");
+        assert!(!prompt.contains("memory palace"), "{origin:?}: {prompt}");
+        assert!(!prompt.contains(&recall_name()), "{origin:?}: {prompt}");
     }
 }
 

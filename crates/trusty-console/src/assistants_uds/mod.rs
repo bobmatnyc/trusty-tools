@@ -25,6 +25,8 @@ pub mod ask;
 pub mod ask_route;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.
 pub mod handoffs;
+// #13070: the owner login and owner token file, from config.yaml.
+pub mod owner_config;
 // #12453: which asks the console forwards as the owner's.
 pub mod owner_origin;
 // #12865: the plan routes, run through `ta plan`.
@@ -39,6 +41,8 @@ mod ask_tests;
 mod gate_tests;
 #[cfg(all(test, unix))]
 mod owner_origin_tests;
+#[cfg(all(test, unix))]
+mod owner_token_tests;
 #[cfg(all(test, unix))]
 mod plans_tests;
 #[cfg(test)]

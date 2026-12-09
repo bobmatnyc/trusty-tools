@@ -104,6 +104,14 @@ const FILENAME_EXTENSIONS: &[&str] = &[
     "yaml", "yml", "json", "sh", "sql", "svelte", "txt",
 ];
 
+/// Delphi source extensions that read as a filename in any case.
+///
+/// Why: Delphi trees commonly carry upper-case names (`PROJECT.DPR`), so a
+/// case-sensitive match left them without the floor (#13035 review).
+/// What: matched case-insensitively; [`FILENAME_EXTENSIONS`] stays exact.
+/// Test: `a_pascal_filename_earns_the_floor_in_any_case`.
+const PASCAL_FILENAME_EXTENSIONS: &[&str] = &["pas", "dpr", "dpk", "inc"];
+
 /// Which query shape earned the floor.
 ///
 /// Why: the shapes differ in what they match against — content for three of
@@ -253,7 +261,11 @@ fn is_filename_token(tok: &str) -> bool {
     let Some((stem, ext)) = tok.rsplit_once('.') else {
         return false;
     };
-    if stem.is_empty() || !FILENAME_EXTENSIONS.contains(&ext) {
+    let known = FILENAME_EXTENSIONS.contains(&ext)
+        || PASCAL_FILENAME_EXTENSIONS
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(ext));
+    if stem.is_empty() || !known {
         return false;
     }
     stem.chars()

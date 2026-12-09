@@ -120,6 +120,8 @@ pub mod recall_concepts;
 pub mod state_block;
 // #12453 M42: trusty-memory reads held to the own palace.
 pub mod memory_read;
+// #12453 M47: own-palace memory writes on an owner-channel ask.
+pub mod memory_write;
 // #12881: a relayed task's status comes only from the source.
 pub mod relayed_status;
 // #12518: per-request provider usage as JSON Lines.
@@ -507,6 +509,9 @@ impl AskEngine {
                 )
                 .await;
         }
+        // #12453: loaded (once per engine) before the prompt, which names an
+        // MCP tool only when this set loaded it (M24).
+        let loaded = self.loaded_mcp(&project_root).await?;
         // #12453 M48: the turn-log load and recall are the pre-model memory read.
         clock.mark(ask_timing::PHASE_MEMORY_RECALL_START, "source=turn_log");
         let recall_started = clock.elapsed_ms();
@@ -522,7 +527,7 @@ impl AskEngine {
         let state = state_block::for_home(&self.home)?;
 
         // #12453 M24: the prompt offers only what this origin's registry holds.
-        let mut system = turn_prompt(&self.home, &instructions, self.origin);
+        let mut system = turn_prompt(&self.home, &instructions, self.origin, &loaded);
         if let Some(state) = state {
             system.push_str("\n---\n");
             system.push_str(&state);

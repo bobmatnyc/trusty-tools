@@ -64,22 +64,62 @@ and is untagged, the `Host` header names that listener exactly, and any
 
 Only the primary (loopback) address is written to the discovery file.
 
-### Owner asks (`TRUSTY_CONSOLE_OWNER_LOGIN`)
+### Owner asks (owner login and owner token)
 
 An assistant ask goes to the ask daemon as the owner's, which lets it propose
 and approve owner-only actions such as sending mail, only when all of these
 hold:
 
 - the tailnet listener's peer gate admitted the request (not loopback);
-- `tailscale whois` reports an untagged node whose login equals
-  `TRUSTY_CONSOLE_OWNER_LOGIN`.
+- `tailscale whois` reports an untagged node whose login equals the
+  configured owner login;
+- the request carries one `X-TA-Owner-Token` header equal to the content of
+  the owner token file, compared in constant time.
 
-`TRUSTY_CONSOLE_OWNER_LOGIN` is read once at startup. Unset or blank (the
-default) means no ask is ever the owner's. A request on the loopback listener
-is never the owner's, whatever headers it carries; `tailscale serve`
-forwards to that listener, so serve traffic is never the owner's either. The
-console ignores any client-supplied origin and refuses an `origin` field in
-the ask body with `400`.
+The host's own node is untagged, so any local process that dials the tailnet
+address carries the owner's whois identity. The token is what tells the
+owner's mobile gateway apart from such a process (#13070).
+
+Both settings live in `~/.trusty-tools/trusty-console/config.yaml`, so
+`trusty-console service install` (which rewrites the launchd plist with no
+environment) keeps them:
+
+```yaml
+assistants:
+  owner_login: <owner-login>
+  owner_token_file: "~/Library/Application Support/Trusty Mobile Gateway/owner-token"
+```
+
+`TRUSTY_CONSOLE_OWNER_LOGIN` and `TRUSTY_CONSOLE_OWNER_TOKEN_FILE`, when set
+and not blank, override the two keys. Both are read once at startup; the
+token file is read on each owner ask, so a rotated token needs no restart.
+
+The token file lives in the mobile gateway's state directory, because the
+gateway holds it; the console, the gateway and ta-chat run as the same user
+and each read it there. Create it once, as that user:
+
+```bash
+F="$HOME/Library/Application Support/Trusty Mobile Gateway/owner-token"
+(umask 077 && openssl rand -hex 32 > "$F")
+chmod 600 "$F"
+```
+
+The console never creates or prints it. The mobile gateway adds it as the
+header; ta-chat checks it and forwards it only on an owner ask
+(`crates/trusty-assistants/prototype/mobile-gateway/README.md`).
+
+Every failure is "not the owner's", and the ask still runs as a non-owner
+ask: owner login or token file not configured, a broken `config.yaml`, no
+header, a wrong or wrong-length token, a repeated header, a token file that
+is missing, not a regular file, shorter than 32 bytes, or carries any group
+or other permission bit (use `0600`), a tagged node, another login, or the
+loopback listener. A request on the loopback listener is never the owner's,
+whatever headers it carries, the token included; `tailscale serve` forwards
+to that listener, so serve traffic is never the owner's either. The console
+ignores any client-supplied origin and refuses an `origin` field in the ask
+body with `400`. The per-ask log line records `owner` and an `owner_token`
+fact (`not_checked`, `absent`, `rejected`, `unavailable`, `accepted`); it
+never records the token, and the startup line never records the login.
 
 If `tailscale ip -4` fails (Tailscale not installed / not running), a warning
 is logged and the server falls back to localhost-only — it does **not** crash.

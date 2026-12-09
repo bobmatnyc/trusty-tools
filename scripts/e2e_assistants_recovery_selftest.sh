@@ -38,6 +38,10 @@
 #     bounded-*    a command past its limit is stopped (rc 124); a command
 #                  that finishes keeps its own status and output
 #     usage-commit --commit without a value exits 2; with a value it is accepted
+#     live-ok      a full --local-model run against fake binaries passes; each
+#                  config.toml names the model; every launched process has
+#                  OLLAMA_HOST and no TCODE_MOCK_LLM
+#     live-wrongN  a wrong answer to recall question N fails the run, no PASS
 #
 # Usage: ./scripts/e2e_assistants_recovery_selftest.sh
 # Exit:  0 when every case behaves; 1 naming each case that does not.
@@ -210,7 +214,7 @@ echo "ok: commit-*"
 
 # bounded-*: a command past its limit is stopped and reported as 124; one that
 # finishes returns its own status.
-printf '#!/bin/sh\nsleep 30\n' > "$WORK/slow"
+printf '#!/bin/sh\nexec sleep 30\n' > "$WORK/slow"
 chmod +x "$WORK/slow"
 bounded() { bash -c '. "$1"; shift; bounded_run "$@"; echo "rc=$?"' _ "$CHECKS" "$@"; }
 start="$(date +%s)"
@@ -221,6 +225,159 @@ elapsed=$(( $(date +%s) - start ))
 got="$(bounded 50 "$WORK/b.out" "$WORK/b.err" sh -c 'echo hi; exit 3')"
 [ "$got" = "rc=3" ] && [ "$(cat "$WORK/b.out")" = "hi" ] || fail "bounded-status: got [$got]"
 echo "ok: bounded-*"
+
+# The optional live mode must stay on the intended host and preserve the
+# sandbox. Dry runs never contact a provider.
+args=(--ta-bin "$TA" --console-bin "$CONSOLE" --bind "$BIND" --dir "$DRY" --dry-run)
+expect bad-model 1 "expected local/MODEL" "${args[@]}" --local-model provider/model
+OLLAMA_HOST=http://example.invalid:8080 expect bad-host 1 "expected loopback" "${args[@]}" --local-model local/test
+OLLAMA_HOST=http://127.0.0.1:65536 expect bad-port 1 "port out of range" "${args[@]}" --local-model local/test
+OLLAMA_HOST=http://127.0.0.1:8000 expect local-plan 0 "local model=local/test" "${args[@]}" --local-model local/test
+[ ! -e "$WORK/ta.ran" ] && [ ! -e "$WORK/console.ran" ] || fail "local-plan: stub ran"
+
+helper="$SCRIPT_DIR/assistants_recovery_local.py"
+printf '%s\n' '{"answer":"amber"}' > "$WORK/http.json"
+printf '%s\n' '{"id":1,"result":{}}' '{"id":2,"result":{"isError":false,"content":[{"type":"text","text":"violet"}]}}' > "$WORK/mcp.json"
+python3 -I "$helper" http "$WORK/http.json" amber || fail "HTTP recall"
+python3 -I "$helper" mcp "$WORK/mcp.json" violet || fail "MCP recall"
+if python3 -I "$helper" http "$WORK/http.json" violet; then fail "HTTP accepted wrong fact"; fi
+if python3 -I "$helper" mcp "$WORK/mcp.json" amber; then fail "MCP accepted wrong fact"; fi
+# Use only synthetic inputs to exercise the subprocess environment boundary.
+TCODE_MOCK_LLM=echo TRUSTY_LOCAL_API_KEY=fixture python3 -I "$helper" launch PATH=/usr/bin:/bin /bin/sh -c \
+  '[ -z "${TCODE_MOCK_LLM+x}" ] && [ "$TRUSTY_LOCAL_API_KEY" = fixture ]' || fail "provider environment"
+
+# A worker that holds its lease but never becomes ready must fail the run,
+# release the FIFO, and exit. This needs no Unix socket or provider.
+cat > "$WORK/unready-ta" <<'STUB'
+#!/bin/sh
+case "$1" in
+  --version) echo fixture ;;
+  ask-daemon)
+    echo "$$" > "$TRUSTY_DATA_DIR_OVERRIDE/worker.pid"
+    cat >/dev/null
+    echo released > "$TRUSTY_DATA_DIR_OVERRIDE/worker.exit"
+    ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod +x "$WORK/unready-ta"
+MID="$(empty_dir mid-run)"
+E2E_WAIT_SECS=1 expect unready-worker 1 "made no socket" --ta-bin "$WORK/unready-ta" \
+  --console-bin "$WORK/unready-ta" --dir "$MID" --bind "$BIND"
+[ -f "$MID/data/worker.exit" ] || fail "unready worker never observed lease release"
+[ ! -e "$MID/daemon.stdin" ] || fail "unready worker left its FIFO"
+if [ -s "$MID/data/worker.pid" ] && kill -0 "$(cat "$MID/data/worker.pid")" 2>/dev/null; then
+  fail "unready worker is still running"
+fi
+
+# #12453: run the whole script live in --local-model mode against a fake `ta`
+# and console (loopback only; no model, no network, no real daemon). The fake
+# model recalls a code only from its own instance's turn log and only when
+# config.toml names a local model; FAKE_WRONG makes it lie for one question.
+cat > "$WORK/fake.py" <<'FAKE'
+import json, os, re, socket, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+role, record, wrong, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+data = os.path.join(os.environ.get("TRUSTY_DATA_DIR_OVERRIDE", "/nonexistent"), "trusty-agents")
+def dump(obj): return json.dumps(obj, separators=(",", ":"))
+def log(inst, line):
+    with open(os.path.join(data, "trusty-agents-%s.log" % inst), "a") as f: f.write("fake-ta: %s\n" % line)
+def turn(inst, q):
+    home = os.path.join(os.environ["HOME"], "trusty-agents", inst)
+    os.makedirs(os.path.join(home, "stores"), exist_ok=True)
+    path = os.path.join(home, "stores", "ask-turns.jsonl")
+    cold = not os.path.exists(os.path.join(data, "trusty-agents-%s.sock" % inst))
+    if cold: log(inst, "serving %s as pid %d" % (inst, os.getpid()))
+    seen = [json.loads(l)["question"] for l in open(path)] if os.path.exists(path) else []
+    try: cfg = open(os.path.join(home, "config.toml")).read()
+    except OSError: cfg = ""
+    color = re.search(r"(amber|violet) code", q)
+    if 'model = "local/' not in cfg: a = q
+    elif q == wrong: a = "0000000000000000"
+    elif q.startswith("Remember") or not color: a = "OK"
+    else:
+        codes = [m.group(1) for h in seen for m in [re.search(r"Remember the %s code (\w+)\." % color.group(1), h)] if m]
+        a = codes[-1] if codes else "UNKNOWN"
+    with open(path, "a") as f: f.write(dump({"question": q, "answer": a}) + "\n")
+    if cold: log(inst, "pid %d exited (idle)" % os.getpid())
+    return a
+if role == "ta" and args and args[0] in ("ask-daemon", "mcp-serve", "ask"):
+    with open(record, "a") as f:
+        f.write("%s OLLAMA_HOST=%s TCODE_MOCK_LLM=%s\n" % (args[0], os.environ.get("OLLAMA_HOST", "-"), os.environ.get("TCODE_MOCK_LLM", "-")))
+if args == ["--version"]: print("fake-%s v0.0.0" % role)
+elif role == "ta" and args[0] == "ask-daemon":
+    sock_path = os.path.join(data, "trusty-agents-%s.sock" % args[1])
+    s = socket.socket(socket.AF_UNIX); s.bind(sock_path)
+    log(args[1], "serving %s as pid %d" % (args[1], os.getpid()))
+    print("ready", flush=True)
+    sys.stdin.read()
+    os.unlink(sock_path); log(args[1], "pid %d exited (idle)" % os.getpid())
+elif role == "ta" and args[0] == "ask": print(turn(args[1], args[2]))
+elif role == "ta" and args[0] == "mcp-serve":
+    for line in sys.stdin:
+        req = json.loads(line)
+        if req.get("id") == 1: print(dump({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2024-11-05", "capabilities": {}}}))
+        if req.get("id") == 2:
+            p = req["params"]["arguments"]
+            print(dump({"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": turn(p["instance"], p["question"])}], "isError": False}}))
+elif role == "console" and args[:2] == ["serve", "--http"]:
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def reply(self, body):
+            raw = body.encode(); self.send_response(200); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+        def do_GET(self): self.reply("[]")
+        def do_POST(self):
+            inst = self.path.split("/")[4]
+            q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["question"]
+            self.reply(dump({"answer": turn(inst, q)}))
+    host, port = args[2].rsplit(":", 1)
+    ThreadingHTTPServer((host, int(port)), H).serve_forever()
+else: sys.exit(2)
+FAKE
+PY="$(command -v python3)"
+LIVE_PORT="$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
+# fake_bins TAG WRONG: write $WORK/TAG-ta and $WORK/TAG-console.
+fake_bins() {
+  for role in ta console; do
+    printf "#!/bin/sh\nexec '%s' -I '%s' %s '%s' '%s' \"\$@\"\n" "$PY" "$WORK/fake.py" "$role" "$WORK/$1-env.log" "$2" > "$WORK/$1-$role"
+    chmod +x "$WORK/$1-$role"
+  done
+}
+# live TAG RC PATTERN: one bounded --local-model run with TAG's fakes; the
+# caller's TCODE_MOCK_LLM must not reach the launched processes.
+live() {
+  local dir
+  dir="$(empty_dir "$1-dir")"
+  TCODE_MOCK_LLM=echo OLLAMA_HOST=http://127.0.0.1:9 E2E_WAIT_SECS=10 expect "$1" "$2" "$3" \
+    --ta-bin "$WORK/$1-ta" --console-bin "$WORK/$1-console" --dir "$dir" \
+    --bind "127.0.0.1:$LIVE_PORT" --local-model local/fake-model
+}
+fake_bins live-ok ""
+live live-ok 0 "inference=local model=local/fake-model"
+grep -q ": PASS$" "$WORK/live-ok.out" || fail "live-ok: no PASS line"
+LIVE_OK_HOME="$WORK/live-ok-dir/home"  # the faked run's HOME (<dir>/home)
+for id in recall-a recall-b; do
+  grep -qx 'model = "local/fake-model"' "$LIVE_OK_HOME/trusty-agents/$id/config.toml" 2>/dev/null \
+    || fail "live-ok: $id config.toml does not name local/fake-model"
+done
+for sub in ask-daemon mcp-serve ask; do
+  grep -q "^$sub " "$WORK/live-ok-env.log" 2>/dev/null || fail "live-ok: $sub was never launched"
+done
+if grep -v "OLLAMA_HOST=http://127.0.0.1:9 TCODE_MOCK_LLM=-$" "$WORK/live-ok-env.log"; then
+  fail "live-ok: a launched process lacks OLLAMA_HOST or has TCODE_MOCK_LLM"
+fi
+# One negative run per recall check: a wrong answer to that question alone
+# must fail the run, so dropping any recall argument turns this red.
+n=0
+for q in "Reply with just the amber code." "Reply with just the violet code." \
+  "Give the amber code or reply UNKNOWN if you never received it. Reply with only the value." \
+  "After the restart give only the violet code." "After the restart give only the amber code."; do
+  n=$((n + 1))
+  fake_bins "live-wrong$n" "$q"
+  live "live-wrong$n" 1 "recall mismatch"
+  if grep -q ": PASS" "$WORK/live-wrong$n.out"; then fail "live-wrong$n: printed PASS"; fi
+done
+if pgrep -f "$WORK/fake.py" > /dev/null; then fail "live: a fake process outlived its run"; fi
 
 if [ -n "$FAILED" ]; then
   echo "e2e_assistants_recovery_selftest: FAILED:$FAILED" >&2

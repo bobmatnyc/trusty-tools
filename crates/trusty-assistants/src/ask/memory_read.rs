@@ -11,10 +11,11 @@
 //! call, any other palace (fan-out palaces included), refuses any other
 //! palace-selecting argument, and inserts the own palace when none is given.
 //! [`own_palace_of`] resolves that palace by the one rule,
-//! [`crate::assistants::own_palace`]; when it cannot, every memory read is
+//! [`crate::assistants::own_palace_for`]; when it cannot, every memory read is
 //! refused, never forwarded unscoped.
 //! Test: `super::tests::memory_read_tests` — the whole module.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -22,11 +23,14 @@ use serde_json::{Value, json};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use crate::assistants::{AssistantHome, own_palace, read_memory_config};
+use crate::assistants::{AssistantHome, memory_policy, own_palace_for, read_memory_config};
 use crate::memory::MemoryScope;
 
 /// The `servers.toml` name of the trusty-memory MCP server.
 pub const MEMORY_SERVER: &str = "trusty-memory";
+
+/// The recall read; the ask prompt names it (#12453).
+pub const MEMORY_RECALL: &str = "memory_recall";
 
 /// The trusty-memory reads an ask may call; each takes `palace`.
 ///
@@ -35,7 +39,7 @@ pub const MEMORY_SERVER: &str = "trusty-memory";
 /// palace with no palace argument, so none of the four can be held to one.
 /// Test: `super::tests::memory_read_tests::cross_palace_memory_reads_are_not_offered`.
 pub const MEMORY_READ_TOOLS: &[&str] = &[
-    "memory_recall",
+    MEMORY_RECALL,
     "memory_list",
     "kg_query",
     "kg_list_subjects",
@@ -44,19 +48,38 @@ pub const MEMORY_READ_TOOLS: &[&str] = &[
 
 /// The instance's own palace, or why it cannot be resolved.
 ///
-/// What: the home's `[[stores]]` binding palace, else its `[memory] palace`,
-/// else its instance id ([`own_palace`]), validated by [`MemoryScope::new`].
-/// `[memory] fan_out` is not read: an ask reads its own palace only.
+/// What: [`own_palace_for`] — the palace the memory tools use too (#12453
+/// M47) — validated by [`MemoryScope::new`]. `[memory] fan_out` is not read:
+/// an ask reads its own palace only.
 /// Test: `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`,
-/// `super::tests::memory_read_tests::an_unresolvable_own_palace_refuses_every_memory_read`.
+/// `super::tests::memory_read_tests::an_unresolvable_own_palace_refuses_every_memory_read`,
+/// `super::tests::memory_read_tests::a_foreign_palace_is_refused_on_the_bound_registry_path`.
 pub fn own_palace_of(home: &AssistantHome) -> Result<String, String> {
-    let id = home.id().as_str();
-    let stores = crate::stores::binding::load_stores(&crate::agents::agents_dir_candidates(), id);
+    own_palace_in(&crate::agents::agents_dir_candidates(), home)
+}
+
+/// [`own_palace_of`] against explicit agent dirs; an `agent.toml` that exists
+/// but does not parse is an error, never "no bindings" (#12453 M47); a palace
+/// another instance claims is refused, as the write path does.
+/// Test: `super::tests::memory_write_tests::a_malformed_agent_toml_refuses_the_own_palace`,
+/// `super::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_read`.
+pub(crate) fn own_palace_in(dirs: &[PathBuf], home: &AssistantHome) -> Result<String, String> {
+    let stores = crate::stores::binding::load_stores_strict(dirs, home.id().as_str())?;
     let config = read_memory_config(home);
-    let (own, _) = own_palace(stores.as_ref().and_then(|s| s.primary()), &config, id);
-    let own = own.ok_or_else(|| format!("instance `{id}` resolves to no palace"))?;
-    MemoryScope::new(&own)
+    // #12453 M47: one rule with the tools; no `bind_automatic` precondition.
+    let (own, _) = own_palace_for(home, stores.as_ref().and_then(|s| s.primary()), &config)
+        .map_err(|e| e.to_string())?;
+    let own = MemoryScope::new(&own)
         .map(|scope| scope.as_str().to_string())
+        .map_err(|e| e.to_string())?;
+    // #12453 M47: a shared palace is refused for reads as for writes.
+    let root = home
+        .path()
+        .parent()
+        .ok_or("the assistant home has no root directory")?;
+    let instances = crate::assistants::discover_instances(dirs);
+    memory_policy::ensure_unshared(dirs, &instances, root, home.id().as_str(), &own)
+        .map(|()| own)
         .map_err(|e| e.to_string())
 }
 

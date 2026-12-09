@@ -1,9 +1,10 @@
 //! Assistant-owned durable memory binding and revisioned read policy (#7360).
+use super::memory::{derived_palace as derived_namespace, own_palace_for, read_memory_config};
 use super::{AssistantHome, AssistantInstanceId};
 use crate::knowledge::{KnowledgeError, Result, persistence};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MemoryPolicy {
@@ -13,8 +14,10 @@ pub struct MemoryPolicy {
     #[serde(default)]
     pub cross_palace_query: bool,
 }
-fn derived_namespace(name: &str) -> String {
-    format!("assistant-{:x}", Sha256::digest(name.as_bytes()))[..58].into()
+
+/// Where `home`'s policy, and so its pinned namespace, is persisted.
+pub(crate) fn state_path(home: &AssistantHome) -> PathBuf {
+    home.path().join("stores/memory-policy/state.json")
 }
 
 /// Why: identity cannot come from tool arguments or the active project.
@@ -67,44 +70,23 @@ fn resolve_at(
         ));
     }
     let home = AssistantHome::under(root.clone(), id);
-    let directory = home.path().join("stores/memory-policy");
+    let path = state_path(&home);
+    let directory = path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| home.path().to_path_buf());
     persistence::private_dir(&directory)?;
     let _guard = persistence::lock(&root.join("memory-bindings.lock"))?;
-    let path = directory.join("state.json");
     let old: Option<MemoryPolicy> = persistence::read(&path)?;
-    let namespace = old
-        .as_ref()
-        .map(|p| p.namespace.clone())
-        .unwrap_or_else(|| {
-            palaces
-                .first()
-                .map(|p| (*p).to_owned())
-                .unwrap_or_else(|| derived_namespace(name))
-        });
-    for other in instances.iter().filter(|id| id.as_str() != name) {
-        let other_home = AssistantHome::under(root.clone(), other.clone());
-        let stored: Option<MemoryPolicy> =
-            persistence::read(&other_home.path().join("stores/memory-policy/state.json"))?;
-        let other_config = crate::agents::AgentConfig::by_name_in(dirs, other.as_str())
-            .map_err(|e| KnowledgeError::Unavailable(e.to_string()))?;
-        if stored.as_ref().is_some_and(|p| p.namespace == namespace)
-            || other_config
-                .stores
-                .bindings
-                .iter()
-                .any(|b| b.palace.as_deref() == Some(&namespace))
-            || (other_config
-                .stores
-                .bindings
-                .iter()
-                .all(|b| b.palace.is_none())
-                && namespace == derived_namespace(other.as_str()))
-        {
-            return Err(KnowledgeError::InvalidState(format!(
-                "Memory namespace {namespace} is also bound to {other}; repair ownership before using memory"
-            )));
-        }
-    }
+    // #12453 M47: the one rule the ask read path uses too — pin, binding,
+    // `[memory] palace`, then `assistant-<hash>`.
+    let (namespace, _) = own_palace_for(
+        &home,
+        config.stores.bindings.first(),
+        &read_memory_config(&home),
+    )
+    .map_err(|e| KnowledgeError::InvalidState(e.to_string()))?;
+    ensure_unshared(dirs, &instances, &root, name, &namespace)?;
     let mut policy = old.clone().unwrap_or(MemoryPolicy {
         assistant_id: name.into(),
         namespace,
@@ -139,6 +121,44 @@ fn resolve_at(
         persistence::write_bytes(&path, &data)?;
     }
     Ok(policy)
+}
+
+/// Refuse `namespace` when another discovered instance also claims it.
+///
+/// Why: two assistants writing one palace can read, overwrite and forget each
+/// other's facts. What: for every discovered instance but `name`, its pinned
+/// namespace, any `[[stores]] palace`, its `[memory] palace` (#12453 M47), or,
+/// with no binding palace, its derived name equal to `namespace` is an error.
+/// Test: `policy_persists_legacy_binding_and_rejects_stale_revision`,
+/// `crate::ask::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_write`.
+pub(crate) fn ensure_unshared(
+    dirs: &[PathBuf],
+    instances: &[AssistantInstanceId],
+    root: &Path,
+    name: &str,
+    namespace: &str,
+) -> Result<()> {
+    for other in instances.iter().filter(|id| id.as_str() != name) {
+        let other_home = AssistantHome::under(root, other.clone());
+        let stored: Option<MemoryPolicy> = persistence::read(&state_path(&other_home))?;
+        let other_config = crate::agents::AgentConfig::by_name_in(dirs, other.as_str())
+            .map_err(|e| KnowledgeError::Unavailable(e.to_string()))?;
+        let bindings = &other_config.stores.bindings;
+        let configured = read_memory_config(&other_home).palace;
+        if stored.as_ref().is_some_and(|p| p.namespace == namespace)
+            || bindings
+                .iter()
+                .any(|b| b.palace.as_deref() == Some(namespace))
+            || configured.as_deref().map(str::trim) == Some(namespace)
+            || (bindings.iter().all(|b| b.palace.is_none())
+                && namespace == derived_namespace(other.as_str()))
+        {
+            return Err(KnowledgeError::InvalidState(format!(
+                "Memory namespace {namespace} is also bound to {other}; repair ownership before using memory"
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -199,5 +219,47 @@ mod tests {
         )
         .unwrap();
         assert!(resolve_at(&dirs, root, "one", None).is_err());
+    }
+
+    /// The chat (ask/plan) palace of `name`, resolved with no binding.
+    fn chat_palace(dirs: &[PathBuf], root: &std::path::Path, name: &str) -> Option<String> {
+        super::super::memory::resolve_palace_plan_in(dirs, root, name, None).own
+    }
+
+    /// Why: #12453 M47 P2 — the chat path and the memory tools resolve the
+    /// same palace for one assistant, before and after the tools pin it, with
+    /// no binding rewrite in between; the name is the kept `assistant-<hash>`.
+    #[test]
+    fn chat_and_tool_paths_resolve_one_palace() {
+        let (_tmp, dirs, root) = fixture();
+        let before = chat_palace(&dirs, &root, "one");
+        let tool = resolve_at(&dirs, root.clone(), "one", None).unwrap();
+        assert_eq!(before.as_deref(), Some(tool.namespace.as_str()));
+        assert_eq!(tool.namespace, derived_namespace("one"));
+        assert_eq!(chat_palace(&dirs, &root, "one"), Some(tool.namespace));
+    }
+
+    /// Why: #12453 M47 P2 — a namespace already pinned in `state.json` keeps
+    /// resolving on both paths, even after `[memory] palace` names another,
+    /// so no palace moves.
+    #[test]
+    fn a_pinned_namespace_is_kept_by_both_paths() {
+        let (_tmp, dirs, root) = fixture();
+        let home = AssistantHome::under(root.clone(), AssistantInstanceId::new("one").unwrap());
+        std::fs::create_dir_all(home.path().join("stores/memory-policy")).unwrap();
+        let legacy = "assistant-0123456789abcdef";
+        std::fs::write(
+            state_path(&home),
+            format!(
+                r#"{{"assistant_id":"one","namespace":"{legacy}","revision":"r","cross_palace_query":false}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(home.config_path(), "[memory]\npalace = \"moved\"\n").unwrap();
+
+        let tool = resolve_at(&dirs, root.clone(), "one", None).unwrap();
+        assert_eq!(tool.namespace, legacy);
+        assert_eq!(tool.revision, "r", "a pinned policy is not rewritten");
+        assert_eq!(chat_palace(&dirs, &root, "one").as_deref(), Some(legacy));
     }
 }

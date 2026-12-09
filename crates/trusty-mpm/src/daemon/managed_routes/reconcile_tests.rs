@@ -71,10 +71,11 @@ async fn reconcile_inventory_reports_without_mutating_anything() {
     );
 }
 
-/// An inventory whose deadline has passed answers `None`, not a partial
-/// report, and the same scan with no deadline answers in full (#12218).
+/// An inventory whose deadline has passed answers a stopped scan, never a
+/// report, and the same scan with no deadline answers in full (#12218, #12500).
 #[tokio::test]
-async fn an_inventory_past_its_deadline_answers_none() {
+async fn an_inventory_past_its_deadline_answers_a_partial_scan() {
+    use crate::session_manager::worktree_inventory_scan::{InventoryScan, PartialInventory};
     let fx = GitWorktreeFixture::new();
     let wt = fx.add_worktree("deadline-candidate");
     let root = crate::test_support::hermetic_temp_dir();
@@ -83,16 +84,23 @@ async fn an_inventory_past_its_deadline_answers_none() {
 
     let past = std::time::Instant::now();
     let stopped = mgr
-        .reconcile_worktree_inventory_until(&fx.repos_root, &[], Some(past))
+        .reconcile_worktree_inventory_until(&fx.repos_root, &[], Some(past), Default::default())
         .await
         .expect("a stopped scan is not an error");
-    assert!(stopped.is_none(), "a passed deadline must yield no report");
+    match stopped {
+        // Stopped before the registry was listed: nothing counted, nothing known.
+        InventoryScan::Stopped(p) => assert_eq!(p, PartialInventory::default()),
+        InventoryScan::Complete(r) => panic!("a passed deadline must yield no report: {r:?}"),
+    }
 
-    let full = mgr
-        .reconcile_worktree_inventory_until(&fx.repos_root, &[], None)
+    let full = match mgr
+        .reconcile_worktree_inventory_until(&fx.repos_root, &[], None, Default::default())
         .await
         .expect("inventory must not error")
-        .expect("no deadline, a full report");
+    {
+        InventoryScan::Complete(report) => report,
+        InventoryScan::Stopped(p) => panic!("no deadline, a full report; got {p:?}"),
+    };
     assert_eq!(full.counts.admitted, 1, "{:?}", full.entries);
     assert!(wt.is_dir(), "the scan reads only");
 }

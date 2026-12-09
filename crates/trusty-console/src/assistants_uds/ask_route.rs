@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Request, State};
-use axum::http::{StatusCode, header::ORIGIN};
+use axum::http::{HeaderMap, StatusCode, header::ORIGIN};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -262,6 +262,7 @@ pub(crate) async fn ask_handler(
     State(state): State<AppState>,
     AxumPath(raw_id): AxumPath<String>,
     admitted: Option<Extension<AdmittedBy>>,
+    headers: HeaderMap,
     // #11754: the raw body, read only after the admission check below.
     body: Body,
 ) -> Response {
@@ -271,10 +272,11 @@ pub(crate) async fn ask_handler(
         question_bytes: None,
         outcome: "unknown",
     };
-    // #12453: from the listener mark alone; no header or body field reaches it.
-    let origin = super::owner_origin::ask_origin(
+    // #12453, #13070: the listener mark, the whois login and the owner token header.
+    let (origin, owner_token) = super::owner_origin::ask_origin(
         admitted.as_ref().map(|e| &e.0),
-        state.assistants_owner_login(),
+        state.assistants_owner(),
+        &headers,
     );
     let response = if admitted.is_some() {
         ask(&state, &raw_id, body, origin, &mut log).await
@@ -296,6 +298,7 @@ pub(crate) async fn ask_handler(
         peer_node = %node,
         // #12453: whether this ask went to the daemon as the owner's.
         owner = origin.is_some(),
+        owner_token = owner_token.as_str(),
         question_bytes = log.question_bytes,
         outcome = log.outcome,
         status = response.status().as_u16(),

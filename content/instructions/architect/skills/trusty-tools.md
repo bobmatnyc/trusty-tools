@@ -69,8 +69,12 @@ Crates (34 workspace packages):
 
 - First install: the user runs the installer one-liner from the repository
   README. It installs `trusty-installer` (alias `tctl`) and runs
-  `trusty-installer install`, which installs the stable set. Then
-  `tm architect` creates the Architect project when none exists and attaches.
+  `trusty-installer install`, which installs the stable set. The order:
+  1. Once trusty-mpm is in place, the installer runs `tm content update`,
+     then `tm install`, then `tm fleet init --no-launch`. That creates the
+     Architect project and starts no session.
+  2. The installer prints the next-steps box, which names `tm architect`.
+  3. The user runs `tm architect`, which starts the Architect and attaches.
 - The stable set: trusty-search, trusty-memory, trusty-analyze, trusty-review,
   tga, trusty-events, trusty-console, trusty-architect, trusty-summarizer,
   trusty-mpm and trusty-installer. `tctl install` skips trusty-events, which is

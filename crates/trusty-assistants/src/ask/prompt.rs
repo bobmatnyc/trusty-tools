@@ -9,7 +9,10 @@
 //! Test: `super::tests::event_turn_tools_tests::an_event_turn_prompt_names_only_registered_tools`,
 //! `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`.
 
+use trusty_code::mcp::composed_name;
+
 use super::about_me::is_read_class;
+use super::memory_read::{MEMORY_RECALL, MEMORY_SERVER};
 use super::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
 use super::tools::{ToolScope, scope_for_turn};
 use super::{
@@ -35,7 +38,10 @@ use crate::assistants::{AssistantHome, own_index_id};
 /// #12981: asked for something that needs a tool it does not have, the
 /// assistant says plainly it has no tool for that; a web search is not live
 /// data.
+/// #12453: this is a full turn with no MCP tool loaded, so it names no MCP
+/// tool (the palace passage needs `memory_recall` loaded; [`turn_prompt`]).
 /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
+/// `tests::event_turn_tools_tests::a_home_without_trusty_memory_shows_no_palace_passage`,
 /// `tests::tools_tests::the_system_prompt_says_when_it_has_no_tool`,
 /// `tests::save_markdown_tests::the_system_prompt_says_when_to_save_markdown`,
 /// `tests::save_markdown_tests::the_prompt_and_tool_steer_to_two_short_saves`,
@@ -46,20 +52,27 @@ use crate::assistants::{AssistantHome, own_index_id};
 /// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`,
 /// `tests::mail_tests::the_system_prompt_says_drafts_wait_for_a_typed_yes`.
 pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
-    prompt_offering(home, instructions, |_| true)
+    prompt_offering(home, instructions, |name| {
+        offered(ToolScope::Full, name, &[])
+    })
 }
 
-/// The system prompt of a turn from `origin`.
+/// The system prompt of a turn from `origin` whose MCP set loaded `loaded`.
 ///
 /// Why: #12453 M24 — an event or unknown-origin turn runs with the read-only
 /// registry, so its prompt must not offer a write, a send or a proposal.
 /// What: [`system_prompt`]'s text with each tool-naming passage kept only
 /// when [`offered`] says the turn's registry holds that tool. A full-registry
-/// origin gets [`system_prompt`] byte for byte.
+/// origin with no MCP tool loaded gets [`system_prompt`] byte for byte.
 /// Test: `super::tests::event_turn_tools_tests::an_event_turn_prompt_names_only_registered_tools`,
 /// `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`.
-pub fn turn_prompt(home: &AssistantHome, instructions: &str, origin: Option<AskOrigin>) -> String {
-    turn_prompt_in(home, instructions, origin, None)
+pub fn turn_prompt(
+    home: &AssistantHome,
+    instructions: &str,
+    origin: Option<AskOrigin>,
+    loaded: &[String],
+) -> String {
+    turn_prompt_in(home, instructions, origin, None, loaded)
 }
 
 /// The system prompt of a turn from `origin` in a thread from `thread`.
@@ -67,7 +80,8 @@ pub fn turn_prompt(home: &AssistantHome, instructions: &str, origin: Option<AskO
 /// Why: #12453 F3 — a turn in an `event` thread runs with the read-only
 /// registry whatever its request origin, so its prompt must match.
 /// What: [`turn_prompt`]'s text under [`scope_for_turn`]; `thread: None` is
-/// [`turn_prompt`] exactly.
+/// [`turn_prompt`] exactly. `loaded` is the composed names of the MCP tools
+/// the engine's set loaded.
 /// Test: `super::tests::event_turn_tools_tests::an_event_thread_is_read_only_whatever_the_origin`,
 /// `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`.
 pub fn turn_prompt_in(
@@ -75,19 +89,26 @@ pub fn turn_prompt_in(
     instructions: &str,
     origin: Option<AskOrigin>,
     thread: Option<Origin>,
+    loaded: &[String],
 ) -> String {
     // #12453 F3: the same scope `build_registry_bound` cuts the registry by.
     let scope = scope_for_turn(origin, thread);
-    prompt_offering(home, instructions, |name| offered(scope, name))
+    prompt_offering(home, instructions, |name| offered(scope, name, loaded))
 }
 
-/// Whether a turn under `scope` holds the tool `name`.
+/// Whether a turn under `scope`, whose MCP set loaded `loaded`, holds `name`.
 ///
 /// What: the cut `build_registry_bound` makes, from the same [`scope_for_turn`]
 /// scope and [`is_read_class`] class, so a tool classed as a non-read later
-/// drops out of the read-only prompt with no edit here.
-/// Test: `super::tests::event_turn_tools_tests::an_event_turn_prompt_names_only_registered_tools`.
-fn offered(scope: ToolScope, name: &str) -> bool {
+/// drops out of the read-only prompt with no edit here. #12453: an MCP tool
+/// (`mcp__<server>__<tool>`) is held only when the set loaded it.
+/// Test: `super::tests::event_turn_tools_tests::an_event_turn_prompt_names_only_registered_tools`,
+/// `super::tests::event_turn_tools_tests::a_home_without_trusty_memory_shows_no_palace_passage`.
+fn offered(scope: ToolScope, name: &str, loaded: &[String]) -> bool {
+    // #12453: M24 — never name an MCP tool no server loaded for this turn.
+    if name.starts_with("mcp__") && !loaded.iter().any(|l| l == name) {
+        return false;
+    }
     match scope {
         ToolScope::Full => true,
         ToolScope::ReadOnly => is_read_class(name),
@@ -95,8 +116,9 @@ fn offered(scope: ToolScope, name: &str) -> bool {
 }
 
 /// The prompt text with the passages naming each tool `offers` holds.
-/// Test: `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`.
-fn prompt_offering(
+/// Test: `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`,
+/// `super::tests::event_turn_tools_tests::no_palace_passage_without_memory_recall`.
+pub(super) fn prompt_offering(
     home: &AssistantHome,
     instructions: &str,
     offers: impl Fn(&str) -> bool,
@@ -117,6 +139,20 @@ fn prompt_offering(
         ));
     }
     out.push('\n');
+    // #12453: offered `memory_recall`, Izzie called only `okg_search`; the
+    // palace passage names the recall first, and only where it is offered.
+    let recall = composed_name(MEMORY_SERVER, MEMORY_RECALL);
+    if offers(recall.as_str()) {
+        let okg = if offers(OKG_SEARCH_TOOL_NAME) {
+            format!(" before `{OKG_SEARCH_TOOL_NAME}`, and")
+        } else {
+            String::new()
+        };
+        out.push_str(&format!(
+            "Facts the owner told you earlier live in your memory palace. Call `{recall}` for \
+             them{okg} before you say you do not know.\n"
+        ));
+    }
     let save = offers(SAVE_MARKDOWN_TOOL_NAME);
     let send = offers(SEND_EMAIL_TOOL_NAME);
     let writes: Vec<String> = [

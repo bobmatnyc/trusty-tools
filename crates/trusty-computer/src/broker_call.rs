@@ -26,6 +26,10 @@
 //! A clipboard call (#11696 Phase C) needs its own grant flag and is run by
 //! [`clipboard::run`] on the broker's pasteboard (size cap, redaction), not
 //! by the daemon.
+//! A counted call (#12941, [`action_cap::is_counted`]) past the grant's cap is
+//! refused `action_cap_reached` after the scope gates; one that passes every
+//! gate writes its count to `grants.json` just before `forward`, and a failed
+//! write refuses it. A replay answers before this point, so it never counts.
 //! A manifest idle-timeout lockout restarts the daemon; a read-only call is
 //! then retried once and a mutating one is answered `driver_restarted`, not run.
 //! Test: `tests/broker_spike.rs`, `tests/broker_fail_closed.rs`.
@@ -34,6 +38,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use crate::action_cap;
 use crate::app_identity::check_same;
 use crate::app_quit;
 use crate::audit::summarize_args;
@@ -272,6 +277,15 @@ impl<L: Launcher> Inner<L> {
                 "window_id is not the granted window",
             );
         }
+        // #12941: a counted call past the cap is refused before the daemon is scoped or called.
+        let counted = action_cap::is_counted(&tool);
+        if counted && grant.actions_remaining() == 0 {
+            let detail = format!(
+                "{} of {} counted actions used",
+                grant.actions_used, grant.max_actions
+            );
+            return self.refuse(rec, "action_cap_reached", &detail);
+        }
         // #11460: the pid must still be the granted process, or the grant dies.
         if let Err(e) = check_same(
             &*self.resolver,
@@ -331,6 +345,10 @@ impl<L: Launcher> Inner<L> {
                 }
                 Err((code, detail)) => return self.refuse(rec, code, &detail),
             }
+        }
+        // #12941: the count is written before the call runs; a failed write refuses it.
+        if counted && let Err(e) = self.grants.count_action(grant_id) {
+            return self.refuse(rec, e.code(), &e.to_string());
         }
         // 5. Audit `forward`; a failure refuses before the daemon is called.
         let mut forward = rec.clone();
