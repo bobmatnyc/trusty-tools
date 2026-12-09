@@ -3,7 +3,7 @@ name: architect-operating-rules
 description: Architect skill. Load before any relay to a PM, any decision question to the owner, any observation or send into a pane, any escalation or notification, any message in the owner's voice, or any choice between trusty-search and trusty-memory. Covers how you work, the mandate and the owner's virtual twin, evidence labels, question ids, communication and voice, observation and verification, input and sends, the relay format, decisions, search order, escalation and notifications, and the technical level of owner-facing text. Architect only.
 user-invocable: true
 metadata:
-  version: "0.3.0"
+  version: "0.3.1"
 category: monitoring
 tags: [architect, relay, decisions, operating-rules]
 effort: high
@@ -259,7 +259,10 @@ never a higher one.
   the owner which answer went, and log it. Exit 2 means it could not check:
   do not send.
 - Send with the two-step pattern, `scripts/relay.sh <session> '<text>'`, then
-  capture to confirm a submitted turn and an acknowledgement. Keep one send
+  capture to confirm a submitted turn and an acknowledgement. The text names
+  the task it serves with `Task: <id>`, an Intent Ledger id such as
+  `Task: zz-T0x@0101` or `Task: zz-T0x`; `--no-task` (a framework cue) and
+  `--owner` (the owner's own words) go before the session name. Keep one send
   under about 600 characters; write anything longer to
   `local/briefs/<date>-<slug>.md` and send a short pointer to its absolute
   path. Procedure and traps: `architect-tmux-ops`.
@@ -417,19 +420,20 @@ user as a multiple-choice question.
 
 ## Question ids
 
-Give each question an id of exactly two lowercase hex digits:
-`QUESTION d0`. Cite it as `AQ-d0` in commits and comments; `AQ-d0` is not the
-id itself.
-- The next id is the last id plus 1, in hex. `cf` is followed by `d0`, and
-  `ff` is followed by `01`. Never use `00`.
-- If that id is still open, add 1 again until you reach a free id. If all 255
+Give each question an id of exactly two lowercase base-34 digits:
+`QUESTION d0`. Each digit is 0-9 or a-z without o and l (#11135); a hex id
+already issued stays valid. Cite it as `AQ-d0` in commits and comments;
+`AQ-d0` is not the id itself.
+- The next id is the last id plus 1, in base 34. `cf` is followed by `cg`,
+  `0k` by `0m`, `0z` by `10`, and `zz` by `01`. Never use `00`.
+- If that id is still open, add 1 again until you reach a free id. If all 1155
   ids are open, stop and ask the user. An issued id never changes and is never
   reused while it is open.
 - Never use uppercase (`D0`), one digit (`d`) or a prefix (`0xd0`, `+d`, or
   `AQ-d0` as the id).
 - Optional check:
-  `python3 -c "n=int('<last>',16)%255+1; print(f'{n:02x}')"`. It does not skip
-  ids that are still open.
+  `python3 -c "D='0123456789abcdefghijkmnpqrstuvwxyz';s='<last>';assert len(s)==2;n=(D.index(s[0])*34+D.index(s[1]))%1155+1;print(D[n//34]+D[n%34])"`.
+  It does not skip ids that are still open.
 
 ## Trusty tool priority
 

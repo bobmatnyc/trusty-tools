@@ -169,7 +169,7 @@ name = "trusty-common"
 # 0.69.1: patch — 0.69.0 is live on crates.io (release #11028); post-release bump so pending `src/**` PRs clear the #4421 check.
 # 0.70.5 (Refs #11519): patch — 0.70.4 is live on crates.io; this PR edits src/**.
 # 0.70.9 (Refs #11821): patch — additive `install_paths` module; `thiserror` and `toml` become unconditional; 0.70.8 is live on crates.io.
-version = "0.70.12"
+version = "0.71.3"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -252,6 +252,9 @@ lanes = [
         # #8261: memory-pressure joins the machine-reading lane beside
         # load-average — both are builder-admission inputs.
         "memory-pressure",
+        # #12975: the presence check reads the host's LocalAuthentication; it
+        # sits with the other modules that read this machine.
+        "presence-local",
         # #8378: the content resolver (ADR-0064) and the sha256 check it
         # shares with trusty-installer's pinned downloads.
         "integrity",
@@ -530,6 +533,13 @@ version = "=2.0.0-rc.12"
 default-features = false
 features = ["std", "api-24"]
 optional = true
+
+# #12975: the `presence-local` feature asks LocalAuthentication (Touch ID or the
+# login password) through the Objective-C runtime. macOS only, optional, and
+# pulled in by that feature alone; moved here from trusty-mpm.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+block2 = { version = "0.6", optional = true }
 
 # macOS-specific: add the `coreml` feature so the runtime can build a
 # CoreML EP on Apple Silicon. Only takes effect when the `embedder`
@@ -970,6 +980,11 @@ load-average = []
 # the Linux path is plain file reads; a feature only because `thiserror` is
 # optional here.
 memory-pressure = []
+# #12975: the `presence_local` module — the Touch ID / password presence check,
+# moved from trusty-mpm. `objc2` and `block2` are macOS-only optional deps, so
+# on Linux this feature adds no crate and the check answers `Unavailable`.
+# Both crates are already in the lockfile.
+presence-local = ["dep:objc2", "dep:block2"]
 # #6820: machine-tier detection + proportional memory budget, hoisted out of
 # trusty-search so trusty-memory reads the same numbers. Zero new dependencies —
 # the RAM read is `sysctl`/`/proc` + the cgroup files, deliberately NOT sysinfo
@@ -1029,7 +1044,8 @@ log-drain = [
 # `toml` (`FileKeyStore`'s on-disk format), and `dotenvy` (the `.env.local`
 # loader) — all already optional workspace deps. Does NOT pull in the OS
 # keychain backend; see `keyring-store` for that.
-credentials = ["dep:dotenvy"]
+# #12739: `dep:regex` for `credentials::shape_redact` (moved from trusty-delegation-guard).
+credentials = ["dep:dotenvy", "dep:regex"]
 # #9123: `credentials::test_sandbox` — the shared test-only credential sandbox
 # (empty credential env, temp HOME/config dirs, latched `.env.local` loader)
 # and the redacting `assert_secret_eq`. It mutates the process environment, so
@@ -1080,6 +1096,8 @@ bedrock-client = [
     "dep:aws-smithy-types",
     # #10892: `CredentialsError`, to type a missing-credential send failure.
     "dep:aws-credential-types",
+    # #12661: `RawValue`, so the canonical request body copies scalars verbatim.
+    "serde_json/raw_value",
 ]
 # Enables the `inference::config` module (issue #2404, epic #2400 Wave 1): the
 # universal `config` clap command (`ConfigCommand`) that any binary mounts with

@@ -769,6 +769,85 @@ fn every_script_a_seeded_script_loads_by_path_is_seeded() {
     assert!(checked >= 4, "found only {checked} load-by-path calls");
 }
 
+/// Script names seeded text may cite that the seed does not ship. Each entry
+/// needs a `// reason` comment; this list only shrinks.
+// #12249: listed so the guard catches a new unshipped name without first
+// rewriting every older dashboard note.
+// #12254: empty; the seeded text no longer names any of the eight.
+const KNOWN_UNSHIPPED_SCRIPTS: &[&str] = &[];
+
+/// Every `scripts/<name>.py` or `.sh` that `text` names, at a word boundary.
+fn script_names_in(text: &str) -> Vec<&str> {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let mut names = Vec::new();
+    for (at, _) in text.match_indices("scripts/") {
+        if text[..at].chars().next_back().is_some_and(word) {
+            continue;
+        }
+        let rest = &text[at + "scripts/".len()..];
+        let end = rest
+            .find(|c: char| !(word(c) || c == '.'))
+            .unwrap_or(rest.len());
+        let name = rest[..end].trim_end_matches('.');
+        if name.ends_with(".py") || name.ends_with(".sh") {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Why: seeded `pm_cursor.py` told the Architect to run
+/// `scripts/architect-mcp.py`, which the seed does not ship (#12249).
+/// What: every `scripts/<name>` a seeded file names is a seeded `scripts/`
+/// row, except the prototype's test files (`test_*`, `conftest.py`, never
+/// seeded) and [`KNOWN_UNSHIPPED_SCRIPTS`], each of which must still be cited.
+/// Test: `every_script_a_seeded_file_names_is_seeded`,
+/// `script_names_in_finds_names_at_a_word_boundary_only`.
+#[test]
+fn every_script_a_seeded_file_names_is_seeded() {
+    let files = seeded_files();
+    let seeded: Vec<&str> = files.iter().map(|f| f.dest.as_str()).collect();
+    let mut unshipped = Vec::new();
+    let mut cited_known = std::collections::BTreeSet::new();
+    let mut checked = 0;
+    for file in &files {
+        for name in script_names_in(file.contents) {
+            checked += 1;
+            if seeded.contains(&format!("scripts/{name}").as_str())
+                || name.starts_with("test_")
+                || name == "conftest.py"
+            {
+                continue;
+            }
+            if KNOWN_UNSHIPPED_SCRIPTS.contains(&name) {
+                cited_known.insert(name);
+                continue;
+            }
+            unshipped.push(format!("{} names scripts/{name}", file.dest));
+        }
+    }
+    assert!(
+        unshipped.is_empty(),
+        "seeded text names scripts tm fleet init does not seed:\n{}",
+        unshipped.join("\n")
+    );
+    let stale: Vec<_> = KNOWN_UNSHIPPED_SCRIPTS
+        .iter()
+        .filter(|n| !cited_known.contains(*n))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "no seeded file names {stale:?} any more; drop it from KNOWN_UNSHIPPED_SCRIPTS"
+    );
+    assert!(checked >= 50, "found only {checked} scripts/ references");
+}
+
+#[test]
+fn script_names_in_finds_names_at_a_word_boundary_only() {
+    let text = "run `python3 scripts/a-b.py x`, $DIR/scripts/c_d.sh. myscripts/e.py scripts/f.json";
+    assert_eq!(script_names_in(text), ["a-b.py", "c_d.sh"]);
+}
+
 #[test]
 fn an_edited_seed_or_script_is_never_overwritten() {
     let fx = Fixture::new();

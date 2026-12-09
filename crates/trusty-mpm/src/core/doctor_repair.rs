@@ -229,7 +229,10 @@ pub fn repair_hooks_contamination(project_dir: &Path, mode: RepairMode) -> Vec<R
 /// The `tm doctor` check [`repair_statusline`] answers.
 const STATUSLINE_CHECK: &str = "statusline";
 
-/// Seed or repair the `statusLine` entry in every settings tier (#7617).
+/// Seed or repair the `statusLine` entry in the settings files the caller names
+/// (#7617). #12077: `tm doctor --fix` names only tm's managed tier; every tm
+/// launch carries `statusLine` on its `--settings` body, so no project or user
+/// file is seeded.
 ///
 /// Why: the `💸` savings segment has gone dark three times, and the owner ruled
 /// it must be core setup guaranteed by the framework rather than something a
@@ -244,9 +247,8 @@ const STATUSLINE_CHECK: &str = "statusline";
 /// reason and left byte-for-byte alone, never replaced: it is the operator's
 /// settings file, and every other key in it would go with the rewrite.
 ///
-/// Scope is the caller's, as it is for [`repair_build_tree_binary`] — the
-/// driver passes every settings file on the machine plus the user tier, because
-/// which tier Claude Code resolves first is not this function's to decide.
+/// Scope is the caller's, as it is for [`repair_build_tree_binary`]; the
+/// driver passes the managed tier alone (#12077).
 /// Test: `statusline_repair_seeds_a_missing_entry`,
 /// `statusline_repair_dry_run_changes_nothing`,
 /// `statusline_repair_is_silent_for_a_wired_file`,

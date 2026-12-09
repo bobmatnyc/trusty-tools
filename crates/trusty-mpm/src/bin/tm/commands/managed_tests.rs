@@ -865,7 +865,7 @@ async fn session_resume_headless_dead_runtime_reconciles_and_restarts() {
 /// `/resume` genuinely attempts to spawn a runtime (real `claude`/`tcode`
 /// process) — an environment-dependent step this hermetic daemon does not
 /// mock (mirrors the established convention in
-/// `resume_managed_backfills_missing_status_line`/
+/// `resume_managed_writes_no_status_line_12077`/
 /// `resume_managed_launches_despite_incomplete_deployment`,
 /// `tests/session_manager_mvp.rs`: "the runtime adapter spawn itself is
 /// allowed to fail in CI \[no real tmux/claude binary\]"). What this test DOES

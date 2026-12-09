@@ -212,3 +212,38 @@ fn the_body_and_the_managed_file_never_differ_on_a_tm_command_12077() {
         }
     }
 }
+
+/// #12077 (b): every profile's carrier body carries tm's `statusLine`, naming
+/// the launch's stable binary, and the project tier stays unwritten.
+#[test]
+fn the_carrier_body_carries_tms_statusline_12077() {
+    for profile in [SessionProfile::Pm, SessionProfile::Architect] {
+        let fx = Fx::new();
+        let body = body(&fx.provision(profile).expect("provisions"));
+        assert_eq!(
+            body["statusLine"],
+            json!({
+                "type": "command",
+                "command": format!("{STABLE_HOOK_EXE} statusline"),
+                "padding": 0,
+            }),
+            "{body}"
+        );
+        assert!(!fx.project.join(".claude").join("settings.json").exists());
+    }
+}
+
+/// #12077 (d): an operator's `statusLine` in a project file keeps winning, so
+/// the body, which outranks it, carries none; the file is not touched.
+#[test]
+fn an_operator_project_statusline_keeps_winning_over_the_body_12077() {
+    for name in ["settings.json", "settings.local.json"] {
+        let fx = Fx::new();
+        let path = fx.project.join(".claude").join(name);
+        let text = "{\"statusLine\": {\"type\": \"command\", \"command\": \"bash mine.sh\"}}";
+        std::fs::write(&path, text).expect("write");
+        let body = body(&fx.provision(SessionProfile::Pm).expect("provisions"));
+        assert!(body.get("statusLine").is_none(), "{name}: {body}");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), text);
+    }
+}

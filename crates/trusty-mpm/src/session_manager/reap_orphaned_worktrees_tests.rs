@@ -38,6 +38,12 @@ async fn reap_orphaned_worktrees_removes_orphan_preserves_live() {
     let mgr = SessionManager::new(store_dir.path(), FakeTmuxDriver::new())
         .await
         .expect("manager");
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(
+        mgr.install_pr_state_probe(
+            crate::session_manager::worktree_open_pr_gate::tests::no_open_pr
+        )
+    );
 
     // #4207: both worktrees are REAL `git worktree add`s. Discovery is now
     // derived from git's registry, so a `mkdir` is not a candidate and the
@@ -170,6 +176,12 @@ async fn reap_spares_a_stopped_records_workspace() {
     let mgr = SessionManager::new(store_dir.path(), FakeTmuxDriver::new())
         .await
         .expect("manager");
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(
+        mgr.install_pr_state_probe(
+            crate::session_manager::worktree_open_pr_gate::tests::no_open_pr
+        )
+    );
 
     let fx = GitWorktreeFixture::new();
     let wt = fx.add_worktree("stopped-but-live");

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "argv": [
+    "{ROOT}/r"
+  ],
+  "stdin": "",
+  "env": {
+    "ARCHITECT_PROJECTS_ROOT": "/p",
+    "CLAUDE_CONFIG_DIR": "/c"
+  },
+  "files": {
+    ".trusty-tools/install.toml": "bogus = \"/x\"\n",
+    "r/local/architect.json": "{\"schema_version\": 1, \"owner_name\": \"Sample Owner\"}\n"
+  },
+  "reads": [
+    "r/local/architect.json"
+  ],
+  "stdout": "default_path: {ROOT}/r/local/architect.json\ndefault_claude_config_dir: /c\npath: {ROOT}/r/local/architect.json\nowner_name: Sample Owner\nmemory_palace: \ndashboard_port: 7890\ntailnet_url: \nunknown: \nprojects_root: /p\nclaude_config_dir: /c\npoll_interval_s: 60\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {}
+}

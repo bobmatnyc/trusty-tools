@@ -2,94 +2,51 @@
 //!
 //! Why: `il_agent.py handback` derives a strict `Task:` pulse line and keeps it
 //! only when `task_tag.parse_pulse` accepts it; `dispatch` prints a shell line
-//! built with `shlex.quote`. The crate has no regex engine, so both are hand
-//! matchers.
+//! built with `shlex.quote`. The grammar is `tasks::track::tag_pulse` (#12293).
 //! What: [`pulse_ok`] (`parse_pulse(text)[0] == "ok"`: the last non-empty line
 //! matches `STRICT_RE`) and [`shell_quote`].
 //! Test: `pulse_ok_follows_the_strict_grammar`, `shell_quote_matches_shlex`.
 
-use crate::pystr::{is_digit, rstrip, splitlines, strip};
+use crate::tasks::track::tag_pulse::{self, Parsed};
 
-/// `[0-9a-km-np-z]`: a base-34 id digit.
-fn id_digit(c: char) -> bool {
-    c.is_ascii_digit() || (c.is_ascii_lowercase() && c != 'l' && c != 'o')
+/// The groups `STRICT_RE` captures after the id: `done`, `est`,
+/// `remaining` (in that order) and `pct`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PulseFields {
+    /// `done`, `est`, `remaining`.
+    pub fields: [Option<String>; 3],
+    /// `min(100, int(pct))`.
+    pub pct: Option<i64>,
 }
 
-/// `[a-z][a-z0-9]{1,7}-T[0-9a-km-np-z]{2}@\d{4}` at the start of `t`: its length.
-fn il_id(t: &[char]) -> Option<usize> {
-    let code = t
-        .iter()
-        .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        .count();
-    let ok = t.first().is_some_and(char::is_ascii_lowercase)
-        && (2..=8).contains(&code)
-        && t.get(code) == Some(&'-')
-        && t.get(code + 1) == Some(&'T')
-        && t.get(code + 2..code + 4)
-            .is_some_and(|p| p.iter().all(|c| id_digit(*c)))
-        && t.get(code + 4) == Some(&'@')
-        && t.get(code + 5..code + 9)
-            .is_some_and(|p| p.iter().all(|c| is_digit(*c)));
-    ok.then_some(code + 9)
+/// A strict pulse line: the task id (`il` or `dash` group) and its fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pulse {
+    /// The id, without the `@MMDD` stamp.
+    pub id: String,
+    /// The groups after the id.
+    pub groups: PulseFields,
 }
 
-const FIELDS: [(&str, usize); 3] = [("done", 200), ("est", 60), ("remaining", 200)];
-
-/// The optional ` | key: value` groups of `STRICT_RE` from group `from`, then `$`.
-fn tail(t: &[char], from: usize) -> bool {
-    if t.is_empty() {
-        return true;
+/// `task_tag.parse_pulse(text)` when it answers `ok`: the parsed tag.
+// #12292: the tasks slice reads the id, `done` and `pct` of a hand-back.
+pub fn parse_pulse(text: &str) -> Option<Pulse> {
+    // #12293: one strict grammar, shared with `tasks::track::tag_pulse`.
+    match tag_pulse::parse_pulse(text) {
+        Parsed::Ok(p) => Some(Pulse {
+            id: p.id,
+            groups: PulseFields {
+                fields: [p.done, p.est, p.remaining],
+                pct: p.pct,
+            },
+        }),
+        Parsed::None | Parsed::Reject(_) => None,
     }
-    let starts = |s: &str| {
-        let p: Vec<char> = s.chars().collect();
-        t.starts_with(&p).then_some(p.len())
-    };
-    for (i, (name, max)) in FIELDS.iter().enumerate().skip(from) {
-        let Some(at) = starts(&format!(" | {name}: ")) else {
-            continue;
-        };
-        let run = t[at..]
-            .iter()
-            .take_while(|c| **c != '|' && **c != '\n')
-            .count();
-        if (1..=run.min(*max)).any(|n| tail(&t[at + n..], i + 1)) {
-            return true;
-        }
-    }
-    let Some(at) = starts(" | pct: ") else {
-        return false;
-    };
-    let digits = t[at..].iter().take_while(|c| is_digit(**c)).count();
-    let rest = &t[at + digits.min(3)..];
-    (1..=3).contains(&digits) && (rest.is_empty() || rest == ['%'])
-}
-
-/// `STRICT_RE.match(line)`.
-fn strict(line: &str) -> bool {
-    let t: Vec<char> = line.chars().collect();
-    let Some(body) = t.strip_prefix(&['T', 'a', 's', 'k', ':', ' ']) else {
-        return false;
-    };
-    if let Some(n) = il_id(body)
-        && tail(&body[n..], 0)
-    {
-        return true;
-    }
-    // `T[0-9a-km-np-z]{2,4}`, greedy, then backtracking.
-    let run = body.iter().skip(1).take_while(|c| id_digit(**c)).count();
-    body.first() == Some(&'T') && (2..=run.min(4)).rev().any(|n| tail(&body[1 + n..], 0))
 }
 
 /// `task_tag.parse_pulse(text)[0] == "ok"`.
 pub fn pulse_ok(text: &str) -> bool {
-    let lines: Vec<&str> = splitlines(text)
-        .into_iter()
-        .filter(|l| !strip(l).is_empty())
-        .map(rstrip)
-        .collect();
-    lines
-        .last()
-        .is_some_and(|last| last.starts_with("Task:") && strict(last))
+    parse_pulse(text).is_some()
 }
 
 /// `shlex.quote(s)`.
@@ -127,6 +84,22 @@ mod tests {
         )));
         assert!(!pulse_ok("Task: qx-Tl1@1115 | pct: 4"));
         assert!(!pulse_ok(""));
+    }
+
+    #[test]
+    fn parse_pulse_captures_id_done_and_pct() {
+        let p = parse_pulse("x\nTask: qx-T01@1115 | done: a | b | pct: 140%");
+        assert_eq!(p, None, "a `|` inside done breaks the grammar");
+        let p = parse_pulse("intro\nTask: qx-T01@1115 | done: shipped it | pct: 140%  ");
+        let p = p.expect("strict line");
+        assert_eq!(p.id, "qx-T01");
+        assert_eq!(p.groups.fields[0].as_deref(), Some("shipped it"));
+        assert_eq!(p.groups.pct, Some(100));
+        let d = parse_pulse("Task: T93a | est: 1h").expect("dash id");
+        assert_eq!(
+            (d.id.as_str(), d.groups.fields[1].as_deref(), d.groups.pct),
+            ("T93a", Some("1h"), None)
+        );
     }
 
     #[test]

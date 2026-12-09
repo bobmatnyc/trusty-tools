@@ -16,13 +16,16 @@ mod replay_support;
 /// Replays every recording in `fixtures/replay/<script>` against
 /// `replay_port <script>`; returns the sorted file names.
 fn replay_all(script: &str) -> Vec<String> {
+    replay_dir(script, &|_| script.to_owned())
+}
+
+/// Replays every recording in `fixtures/replay/<dir>` against `replay_port
+/// <port(file name)>` (#12433: one directory, two ports); returns the sorted file names.
+fn replay_dir(dir: &str, port: &dyn Fn(&str) -> String) -> Vec<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/replay")
-        .join(script);
-    let target = Target {
-        program: replay_support::build_example("replay_port"),
-        prefix: vec![script.to_owned()],
-    };
+        .join(dir);
+    let program = replay_support::build_example("replay_port");
     let parent = BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap_or_default())]);
     let mut names = Vec::new();
     for entry in std::fs::read_dir(&dir).unwrap() {
@@ -31,9 +34,14 @@ fn replay_all(script: &str) -> Vec<String> {
             continue;
         }
         let rec = load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let target = Target {
+            program: program.clone(),
+            prefix: vec![port(&name)],
+        };
         let found = replay(&rec, &target, &parent, Duration::from_secs(30)).unwrap();
         assert!(found.is_empty(), "{}: {found:?}", path.display());
-        names.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        names.push(name);
     }
     names.sort();
     names
@@ -92,6 +100,47 @@ fn architect_config_recordings_replay_clean_against_the_port() {
             "repo-field-type.json",
             "tailnet-not-http.json",
             "top-not-object.json",
+        ]
+    );
+}
+
+/// #12433: `architect_config.py` from the bundled `python/trusty-architect/scripts`
+/// (`source.txt` names the commit): install-path defaults, `schema_version`
+/// and the `poll-interval|owner-name` command line (`cli-*`).
+#[test]
+fn architect_config_bundled_recordings_replay_clean_against_the_port() {
+    let source = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/replay/architect_config_bundled/source.txt"),
+    )
+    .unwrap();
+    assert!(
+        source.contains("commit: 6ef3c3d5ada7955f6fab54f114d2a09b26fa525d\n"),
+        "{source}"
+    );
+    let port = |name: &str| {
+        if name.starts_with("cli-") {
+            "architect_config_cli".to_owned()
+        } else {
+            "architect_config".to_owned()
+        }
+    };
+    assert_eq!(
+        replay_dir("architect_config_bundled", &port),
+        [
+            "cli-bad-usage.json",
+            "cli-config-error.json",
+            "cli-owner-name.json",
+            "cli-poll-interval.json",
+            "cli-unknown-name.json",
+            "install-broken-but-decided.json",
+            "install-env-relative.json",
+            "install-env-tilde.json",
+            "install-env.json",
+            "install-file-relative.json",
+            "install-file-unknown-key.json",
+            "install-file.json",
+            "schema-version.json",
         ]
     );
 }

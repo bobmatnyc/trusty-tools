@@ -1,0 +1,174 @@
+//! The guard's file reads and writes, with Python's error text (#12286).
+//!
+//! Why: every write the guard makes is its audit trail or its live state; a
+//! failed write must surface as the exception the script raises, never pass
+//! as success.
+//! What: [`read_text`] (`Path.read_text()`), [`write_text`], [`unlink`],
+//! [`append_row`] (`_append`: `flock`, one `json.dumps(row, sort_keys=True)`
+//! line, `fsync`) and [`rewrite`] (`_prune`'s locked read, truncate and
+//! write). Errors are [`PyErr`]s naming the path.
+//! Departure (#12286, rule 2): [`append_row`] ends a torn last line with a
+//! newline before it appends, so the new row stays parseable; the script
+//! glued the row onto the torn line and `_read_rows` then skipped both.
+//! Test: `append_terminates_a_torn_last_line`, `append_reports_an_unwritable_log`.
+
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::fd::AsRawFd;
+use std::path::Path;
+
+use super::pyerr::PyErr;
+use crate::pyjson_load::PyValue;
+
+fn shown(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// `PyErr::os` for `e` on `path`.
+pub(crate) fn os(path: &Path) -> impl Fn(std::io::Error) -> PyErr + '_ {
+    move |e| PyErr::os(&e, &shown(path))
+}
+
+/// Decodes `bytes` as a text-mode read does (UTF-8, universal newlines).
+pub(crate) fn decode(bytes: &[u8]) -> Result<String, PyErr> {
+    let text = std::str::from_utf8(bytes).map_err(|e| PyErr::unicode(bytes, &e))?;
+    Ok(crate::writers::universal_newlines(text.to_owned()))
+}
+
+/// `path.read_text()`.
+pub(crate) fn read_text(path: &Path) -> Result<String, PyErr> {
+    decode(&std::fs::read(path).map_err(os(path))?)
+}
+
+/// `path.write_text(text)` (no fsync, as the script).
+pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), PyErr> {
+    std::fs::write(path, text).map_err(os(path))
+}
+
+/// `path.unlink(missing_ok=missing_ok)`.
+pub(crate) fn unlink(path: &Path, missing_ok: bool) -> Result<(), PyErr> {
+    match std::fs::remove_file(path) {
+        Err(e) if missing_ok && e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other.map_err(os(path)),
+    }
+}
+
+/// `path.exists()` (any error reads as absent).
+pub(crate) fn exists(path: &Path) -> bool {
+    path.exists()
+}
+
+/// An exclusive `flock` on an open file's fd, held until the guard drops.
+struct Locked(std::os::fd::RawFd);
+
+impl Locked {
+    fn new(file: &File, path: &Path) -> Result<Self, PyErr> {
+        let fd = file.as_raw_fd();
+        // SAFETY: `fd` belongs to `file`, which outlives this guard in every caller.
+        if unsafe { libc::flock(fd, libc::LOCK_EX) } != 0 {
+            return Err(os(path)(std::io::Error::last_os_error()));
+        }
+        Ok(Self(fd))
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        // SAFETY: as in `new`; the guard is dropped before its file closes.
+        unsafe { libc::flock(self.0, libc::LOCK_UN) };
+    }
+}
+
+fn fsync(file: &File, path: &Path) -> Result<(), PyErr> {
+    // `os.fsync` is fsync(2); Rust's `sync_all` is F_FULLFSYNC on macOS.
+    // SAFETY: the fd belongs to `file`, open for this call.
+    if unsafe { libc::fsync(file.as_raw_fd()) } != 0 {
+        return Err(os(path)(std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+/// `_append(path, row)`: one sorted-key JSON line under an exclusive lock.
+///
+/// # Errors
+/// The `OSError` of the open, lock, write or fsync.
+pub(crate) fn append_row(path: &Path, row: &PyValue) -> Result<(), PyErr> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)
+        .map_err(os(path))?;
+    let lock = Locked::new(&file, path)?;
+    let mut line = crate::pyval::dumps(row, None, true);
+    line.push('\n');
+    // #12286: a torn last line gets its newline first (module doc).
+    let len = file.seek(SeekFrom::End(0)).map_err(os(path))?;
+    if len > 0 {
+        file.seek(SeekFrom::End(-1)).map_err(os(path))?;
+        let mut last = [0u8; 1];
+        file.read_exact(&mut last).map_err(os(path))?;
+        if last[0] != b'\n' {
+            line.insert(0, '\n');
+        }
+    }
+    file.write_all(line.as_bytes()).map_err(os(path))?;
+    fsync(&file, path)?;
+    drop(lock);
+    Ok(())
+}
+
+/// `_prune`'s body: under an exclusive lock, read the text, let `keep`
+/// choose the lines, write them back (each with `\n`) and fsync.
+///
+/// # Errors
+/// The `OSError` of any step, or a `UnicodeDecodeError` before any write.
+pub(crate) fn rewrite(path: &Path, keep: impl FnOnce(&str) -> Vec<String>) -> Result<(), PyErr> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(os(path))?;
+    let lock = Locked::new(&file, path)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(os(path))?;
+    let kept = keep(&decode(&bytes)?);
+    let body: String = kept.iter().map(|k| format!("{k}\n")).collect();
+    file.seek(SeekFrom::Start(0)).map_err(os(path))?;
+    file.set_len(0).map_err(os(path))?;
+    file.write_all(body.as_bytes()).map_err(os(path))?;
+    fsync(&file, path)?;
+    drop(lock);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row() -> PyValue {
+        PyValue::Dict(vec![("a".into(), PyValue::Str("é".into()))])
+    }
+
+    #[test]
+    fn append_terminates_a_torn_last_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("audit.jsonl");
+        std::fs::write(&p, "{\"torn\": ").unwrap();
+        append_row(&p, &row()).unwrap();
+        append_row(&p, &row()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "{\"torn\": \n{\"a\": \"\\u00e9\"}\n{\"a\": \"\\u00e9\"}\n"
+        );
+    }
+
+    #[test]
+    fn append_reports_an_unwritable_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("missing").join("audit.jsonl");
+        let e = append_row(&p, &row()).unwrap_err();
+        assert_eq!(e.class, "FileNotFoundError");
+        assert!(e.text.starts_with("[Errno 2] No such file or directory: '"));
+    }
+}

@@ -91,7 +91,8 @@ fn tmux_command(pane: &str) -> Command {
     cmd
 }
 
-fn tmux_session(pane: &str) -> Option<String> {
+/// The tmux session of `pane`, bounded at 5 s (`datg._tmux_session`).
+pub(crate) fn tmux_session(pane: &str) -> Option<String> {
     session_from(tmux_command(pane), TMUX_WAIT)
 }
 
@@ -335,6 +336,8 @@ pub fn shape_ok(st: &Json) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // #12153: the crate's one stub writer, declared in `lib.rs`.
+    use crate::exec_stub;
 
     fn tmp() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()
@@ -412,11 +415,10 @@ mod tests {
 
     /// Writes an executable `tmux` running `body` into a fresh directory.
     fn stub_tmux(body: &str) -> tempfile::TempDir {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tmp();
         let path = dir.path().join("tmux");
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        // #12153: no write fd a sibling test's fork can inherit, so exec never ETXTBSYs.
+        exec_stub::write_executable(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         dir
     }
 
@@ -431,6 +433,23 @@ mod tests {
             Some("pm-1")
         );
 
+        // #12355: a loaded host can SIGKILL the stub before `echo $$`; the lookup
+        // has reaped it on return, so the pid file is final and a longer bound retries.
+        let pid = [300, 1_000, 3_000, 10_000]
+            .into_iter()
+            .find_map(|ms| hung_lookup_pid(Duration::from_millis(ms)))
+            .expect("the hung stub never wrote its pid before any bound");
+        // SAFETY: signal 0 only probes; a reaped pid answers ESRCH.
+        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "child {pid} not reaped");
+    }
+
+    /// Why: the reap probe needs the hung stub's pid, which only a stub that
+    /// ran past `echo $$` before the bound can report (#12355).
+    /// What: runs the lookup against a stub that writes its pid then hangs,
+    /// asserts it answers `None` within `bound`, and returns the pid it wrote,
+    /// or `None` when the kill came first (file absent or empty).
+    /// Test: `tmux_session_lookup_is_bounded_and_reaps_the_child`.
+    fn hung_lookup_pid(bound: Duration) -> Option<i32> {
         let pid_dir = tmp();
         let pid_file = pid_dir.path().join("pid");
         let hung = stub_tmux(&format!(
@@ -439,7 +458,6 @@ mod tests {
         ));
         let mut cmd = tmux_command("%1");
         cmd.env("PATH", hung.path());
-        let bound = Duration::from_millis(300);
         let (tx, rx) = std::sync::mpsc::channel();
         let start = Instant::now();
         std::thread::spawn(move || {
@@ -448,12 +466,11 @@ mod tests {
         let got = rx.recv_timeout(bound + Duration::from_secs(2));
         assert_eq!(got, Ok(None), "lookup did not end within the bound");
         assert!(start.elapsed() < bound + Duration::from_secs(1));
-        let pid: i32 = fs::read_to_string(&pid_file)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        // SAFETY: signal 0 only probes; a reaped pid answers ESRCH.
-        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "child {pid} not reaped");
+        match fs::read_to_string(&pid_file) {
+            Ok(text) if text.trim().is_empty() => None,
+            Ok(text) => Some(text.trim().parse().expect("stub pid is a number")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => panic!("reading {}: {e}", pid_file.display()),
+        }
     }
 }

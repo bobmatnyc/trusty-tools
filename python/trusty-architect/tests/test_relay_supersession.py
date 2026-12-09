@@ -55,7 +55,7 @@ def answer(p, iid, turn, **op):
 def relay(tmp_path, turn, name, slot="Ada", at=None):
     text = f'[Ada Architect 11:00Z] User ruling ({slot}): "{turn["text"]}" (owner turn: {at or cite(turn)})'
     stub = Stub(tmp_path / name, [box(), box(text)])
-    return stub, stub.run(RELAY, "tm-api", text)
+    return stub, stub.run(RELAY, "--owner", "tm-api", text)   # #12897: the owner's words, exempt from the task check
 
 
 def sent(stub, out):

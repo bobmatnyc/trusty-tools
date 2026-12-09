@@ -95,7 +95,7 @@ on:
     # `ready_for_review` covers a draft being marked ready. Matches ci.yml.
     #
     # No `paths` / `paths-ignore` here — see the header comment above.
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, edited]
     branches: [main]
   # Merge queue (owner ruling Dpu). Every required context must also report,
   # under the same name, on the queue commit. On this event the diff base is

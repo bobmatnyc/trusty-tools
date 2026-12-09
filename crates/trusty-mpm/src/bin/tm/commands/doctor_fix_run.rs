@@ -25,7 +25,6 @@ use trusty_mpm::core::stray_mcp::quarantine_strays;
 
 use super::doctor_repair::{
     machine_wide_settings_files, output_style_steps, print_steps, skill_steps,
-    statusline_settings_files,
 };
 
 /// Every repair `tm doctor --fix` runs, named by the check it answers, in run
@@ -54,9 +53,13 @@ pub(crate) const FIX_REPAIR_IDS: &[&str] = &[
     "stray_mcp_json",
     "launchd_secrets",
     "launchd_process_type",
+    // #12849: enables and loads the console launchd job.
+    "console_launchd",
     "claude_json_secrets",
     "notification_hook",
     "worktree_markers",
+    // #12267: last, because it restarts the daemon once its plist is rewritten.
+    "launchd_addr_flag",
 ];
 
 /// What one repair produced.
@@ -159,10 +162,11 @@ pub(crate) fn dispatch(id: &str) -> Option<RepairFn> {
                 ),
             )
         },
-        "statusline" => |c| {
-            let files = statusline_settings_files(c.project.as_deref(), c.home.as_deref());
-            RepairRun::Evaluated(repair_statusline(&files, c.mode))
-        },
+        // #12077: only tm's managed tier; every launch's `--settings` body
+        // carries `statusLine`, so no project or user file is seeded.
+        "statusline" => {
+            |c| c.with_managed(|d| repair_statusline(&[d.join("settings.json")], c.mode))
+        }
         "hooks_contamination" => |c| c.with_project(|p| repair_hooks_contamination(p, c.mode)),
         "push_guard" => |c| c.with_project(|p| repair_push_guard(p, c.mode)),
         "session_scope" => |c| {
@@ -226,6 +230,12 @@ pub(crate) fn dispatch(id: &str) -> Option<RepairFn> {
                 )
             })
         },
+        // #12849: enable, then bootstrap or install; never rewrites a plist.
+        "console_launchd" => |c| {
+            c.with_home(|h| {
+                trusty_mpm::daemon::doctor_console_launchd::repair_console_launchd(h, c.mode)
+            })
+        },
         "claude_json_secrets" => |c| {
             c.with_managed(|d| {
                 // #11195: the legacy root is tightened alongside the current one.
@@ -261,6 +271,12 @@ pub(crate) fn dispatch(id: &str) -> Option<RepairFn> {
                 ),
                 Err(e) => RepairRun::NotEvaluated(format!("repos root unresolved: {e}")),
             }
+        },
+        // #12267: drops `--addr` from the daemon plist; the file only (#8562).
+        "launchd_addr_flag" => |c| {
+            c.with_home(|h| {
+                trusty_mpm::daemon::doctor_launchd_addr_flag::repair_launchd_addr_flag(h, c.mode)
+            })
         },
         _ => return None,
     };

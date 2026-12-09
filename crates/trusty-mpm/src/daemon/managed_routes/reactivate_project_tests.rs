@@ -116,6 +116,7 @@ async fn an_inplace_reactivate_leaves_an_unbound_decommissioned_project_alone() 
             project_key: Some("acme/gadget".into()),
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("register gadget");

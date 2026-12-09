@@ -1,0 +1,199 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "datg.py": "e43212e509d767af466e7585fd2d827bf264a67d",
+   "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",
+   "ilio-stop.py": "4e0a5abbf3fe00a4fee3456a69cc65187e3bd2ff",
+   "ilio.py": "7d340ee6425006dd299d1c4217d344d010eb7685",
+   "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
+   "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce",
+   "pending_hook_dedupe.py": "6c02e3a37a6a186ad57c176d837a697662b8ad68",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "now": 1790000000.5,
+ "state": {
+  "code": "aq",
+  "v": 3,
+  "next": {
+   "G": 2,
+   "D": 1,
+   "A": 1,
+   "T": 3
+  },
+  "config": {},
+  "goals": [
+   {
+    "id": "aq-G01",
+    "rank": 1,
+    "title": "Port the hooks",
+    "finish": "",
+    "status": "active",
+    "maps": ""
+   }
+  ],
+  "items": [],
+  "tasks": [
+   {
+    "id": "aq-T01",
+    "goal": "aq-G01",
+    "title": "Port the stop hook",
+    "status": "running",
+    "pct": 10,
+    "est": "",
+    "remaining": "",
+    "progress_note": "",
+    "created": "2026-11-30T10:00Z"
+   },
+   {
+    "id": "aq-T02",
+    "goal": "aq-G01",
+    "title": "Port the dedupe",
+    "status": "open",
+    "pct": 0,
+    "est": "",
+    "remaining": "",
+    "progress_note": "",
+    "created": "2026-11-30T10:00Z"
+   }
+  ],
+  "session": {}
+ },
+ "stop": [
+  {
+   "name": "plan-new-t-no-done-when",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnew: T \\\"Port the rest\\\"\\nnext: port the counter\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT APPLY new: new: T needs done_when=\\\"acceptance criteria\\\" (one line, `;`-separated): T \\\"Port the rest\\\"\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"APPLY\", \"chars\": 108, \"fields\": 5, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "plan-pct-stale",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported more\\npct: 10\\nnext: port the counter\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT PCT-STALE pct: pct 10 is unchanged for aq-T01 but done: claims progress; move pct or give remaining:\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"PCT-STALE\", \"chars\": 79, \"fields\": 4, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "dry-run-remaining-long",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nremaining: rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\\nnext: port the counter\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT LONG remaining: 86 > 80\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"LONG\", \"chars\": 183, \"fields\": 5, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "session-record-3k",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: port the counter\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 3}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the stop hook\", \"status\": \"running\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-11-30T10:00Z\"}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the dedupe\", \"status\": \"open\", \"pct\": 0, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-11-30T10:00Z\"}], \"session\": {\"refs\": [{\"key\": \"p00\", \"value\": \"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}, {\"key\": \"p01\", \"value\": \"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}, {\"key\": \"p02\", \"value\": \"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}, {\"key\": \"p03\", \"value\": \"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}, {\"key\": \"p04\", \"value\": \"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}, {\"key\": \"p05\", \"value\": \"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}, {\"key\": \"p06\", \"value\": \"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}, {\"key\": \"p07\", \"value\": \"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}, {\"key\": \"p08\", \"value\": \"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}, {\"key\": \"p09\", \"value\": \"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}, {\"key\": \"p10\", \"value\": \"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}, {\"key\": \"p11\", \"value\": \"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"}]}}",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 85, \"fields\": 4, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "grammar-first",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported\\npct: 101\\nnew: T \\\"Port the rest\\\"\\nnext: more\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT PCT pct: an integer 0-100, got '101'\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"PCT\", \"chars\": 86, \"fields\": 5, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "valid",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: port the counter\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 85, \"fields\": 4, \"free\": false}\n"
+   }
+  }
+ ]
+}

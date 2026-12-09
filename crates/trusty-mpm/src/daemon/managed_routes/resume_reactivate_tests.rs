@@ -91,6 +91,7 @@ fn project(name: &str, repo_url: &str, key: &str) -> Project {
         project_key: Some(key.into()),
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 

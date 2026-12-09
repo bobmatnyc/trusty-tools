@@ -1,0 +1,53 @@
+{
+  "version": 3,
+  "argv": [
+    "--force"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/cache/shadow/owner-queue/sessions/S01.json": "{\n \"name\": \"pm-alpha\",\n \"version\": 2\n}\n",
+    "local/cache/shadow/owner-queue/sessions/S02.json": "{\n \"name\": \"pm-beta\",\n \"version\": 1\n}\n",
+    "local/cache/shadow/owner-queue/sessions/S03.json": "{\n \"name\": \"pm-gamma\",\n \"version\": 5\n}\n",
+    "local/rig.json": "{\n \"boards\": [\n  {\n   \"key\": \"owner-a/45\",\n   \"owner\": \"owner-a\",\n   \"kind\": \"user\",\n   \"number\": 45,\n   \"gh_config\": \"gh-a\",\n   \"min_interval_s\": 3600,\n   \"url\": \"https://host.example.com/users/owner-a/projects/45\",\n   \"sessions\": [\n    \"pm-alpha\",\n    \"pm-beta\"\n   ]\n  },\n  {\n   \"key\": \"org-b/2\",\n   \"owner\": \"org-b\",\n   \"number\": 2,\n   \"gh_config\": \"gh-b\",\n   \"url\": \"https://host.example.com/orgs/org-b/projects/2\",\n   \"sessions\": [\n    \"pm-gamma\"\n   ]\n  },\n  {\n   \"key\": \"org-b/3\",\n   \"owner\": \"org-b\",\n   \"number\": 3,\n   \"gh_config\": \"gh-b\",\n   \"url\": \"https://host.example.com/orgs/org-b/projects/2\",\n   \"sessions\": [\n    \"pm-alpha\"\n   ]\n  }\n ]\n}\n"
+  },
+  "reads": [
+    "local/rig.json"
+  ],
+  "stdout": "board_feed: owner-a/45 skipped: GraphQL remaining 500 < 1000; keeping old data\nboard_feed: org-b/2 skipped: GraphQL remaining 500 < 1000; keeping old data\nboard_feed: org-b/3 skipped: GraphQL remaining 500 < 1000; keeping old data\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": {},\n \"last_run\": 1795784400.0\n}"
+  },
+  "fakes": {
+    "stubs": {
+      "gh": [
+        {
+          "argv": [
+            "api",
+            "rate_limit"
+          ],
+          "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 500}}}",
+          "stderr": "",
+          "exit": 0
+        }
+      ]
+    },
+    "calls": [
+      [
+        "gh",
+        "api",
+        "rate_limit"
+      ],
+      [
+        "gh",
+        "api",
+        "rate_limit"
+      ]
+    ]
+  },
+  "clock": 1795784400
+}

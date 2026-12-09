@@ -74,6 +74,8 @@ pub(crate) enum Nargs {
     Optional,
     /// `nargs="*"`.
     Star,
+    /// `nargs="+"` (#12300: `architect-mcp.py ack ids`): one or more, required.
+    Plus,
     /// A subparsers action (`A...`): the command and everything after it.
     Parser,
 }
@@ -254,6 +256,21 @@ pub(crate) fn parse_known(
     pos: &[Pos],
     check: &dyn Fn(usize, &str) -> Result<(), String>,
 ) -> Parsed {
+    parse_known_required(args, opts, pos, &[], check)
+}
+
+/// [`parse_known`] with `required=True` options: `required` holds their
+/// indexes in `opts`, and one never given joins the `the following arguments
+/// are required` list after the positionals (#12029 P2g: `dashboard-db.py
+/// set --json`). Precondition: the parser adds its positionals before its
+/// required options, so that is argparse's `_actions` order.
+pub(crate) fn parse_known_required(
+    args: &[String],
+    opts: &[Opt],
+    pos: &[Pos],
+    required: &[usize],
+    check: &dyn Fn(usize, &str) -> Result<(), String>,
+) -> Parsed {
     let mut kinds = Vec::with_capacity(args.len());
     let mut rest = false;
     for a in args {
@@ -286,12 +303,22 @@ pub(crate) fn parse_known(
     match st.run() {
         Ok(true) => Parsed::Help,
         Ok(false) => {
-            let missing: Vec<&str> = pos
+            let mut missing: Vec<String> = pos
                 .iter()
                 .zip(&st.out.pos)
-                .filter(|(p, v)| v.is_none() && (p.required || p.nargs == Nargs::One))
-                .map(|(p, _)| p.name)
+                .filter(|(p, v)| {
+                    v.is_none() && (p.required || matches!(p.nargs, Nargs::One | Nargs::Plus))
+                })
+                .map(|(p, _)| p.name.to_owned())
                 .collect();
+            missing.extend(
+                required
+                    .iter()
+                    .filter(|i| {
+                        st.out.all.get(**i).is_some_and(Vec::is_empty) && !st.out.flags[**i]
+                    })
+                    .map(|i| label(&opts[*i])),
+            );
             if !missing.is_empty() {
                 let names = missing.join(", ");
                 return Parsed::Error(format!("the following arguments are required: {names}"));
@@ -365,6 +392,12 @@ impl State<'_> {
             }
             i
         };
+        let run_end = |mut k: usize| {
+            while matches!(self.kinds.get(k), Some(Kind::Plain | Kind::Dashes)) {
+                k += 1;
+            }
+            k
+        };
         let mut counts = Vec::new();
         let mut i = start;
         for p in &self.pos[self.next_pos..] {
@@ -373,13 +406,10 @@ impl State<'_> {
                 Nargs::One if plain(j) => dashes(j + 1),
                 Nargs::One => break,
                 Nargs::Optional => dashes(if plain(j) { j + 1 } else { j }),
-                Nargs::Star => {
-                    let mut k = j;
-                    while matches!(self.kinds.get(k), Some(Kind::Plain | Kind::Dashes)) {
-                        k += 1;
-                    }
-                    k
-                }
+                Nargs::Star => run_end(j),
+                // #12300: `+` takes what `*` takes, but needs a plain argument first.
+                Nargs::Plus if plain(j) => run_end(j),
+                Nargs::Plus => break,
                 Nargs::Parser if plain(j) => self.kinds.len(),
                 Nargs::Parser => break,
             };

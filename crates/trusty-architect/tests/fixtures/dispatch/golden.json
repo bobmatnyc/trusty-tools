@@ -1,0 +1,2112 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "datg.py": "e43212e509d767af466e7585fd2d827bf264a67d",
+   "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",
+   "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
+   "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "cases": [
+  {
+   "name": "mode-default-after-block-date",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "mode-default-before-block-date",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1791811799999999,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "warn"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "mode-default-at-block-date",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1791811800000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "mode-config-warn",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"mode\": \"warn\"}}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "warn"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "mode-config-block",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"mode\": \"block\", \"block_after\": \"2999-01-01T00:00Z\"}}",
+   "prompt": "",
+   "now_us": 0,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "mode-config-unknown",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"mode\": \"refuse\", \"block_after\": \"2999-01-01T00:00Z\"}}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "warn"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "mode-config-mode-list",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"mode\": [\"warn\"]}}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "mode-block-after-future",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"block_after\": \"2999-01-01T00:00Z\"}}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "warn"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "mode-block-after-past",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"block_after\": \"2001-01-01T00:00Z\"}}",
+   "prompt": "",
+   "now_us": 0,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "warn"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "mode-block-after-lowercase",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"block_after\": \"2999-01-01t00:00z\"}}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "warn"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "mode-block-after-one-digit",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"block_after\": \"2999-1-1T0:0Z\"}}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "warn"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "mode-block-after-seconds",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"block_after\": \"2999-01-01T00:00:00Z\"}}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "mode-block-after-bad",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"block_after\": \"soon\"}}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "mode-block-after-bad-day",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"block_after\": \"2999-02-30T00:00Z\"}}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "mode-block-after-empty",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"block_after\": \"\"}}",
+   "prompt": "",
+   "now_us": 1791811799999999,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "warn"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "mode-block-after-int",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"block_after\": 5}}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "error": "TypeError: strptime() argument 1 must be str, not int"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "error": "TypeError: strptime() argument 1 must be str, not int"
+   },
+   "verb": {
+    "error": "TypeError: strptime() argument 1 must be str, not int"
+   }
+  },
+  {
+   "name": "mode-config-null",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": null}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "mode-config-empty-list",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": []}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "mode-config-list",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": [\"warn\"]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "error": "AttributeError: 'list' object has no attribute 'get'"
+   },
+   "task_mode": {
+    "error": "AttributeError: 'list' object has no attribute 'get'"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "error": "AttributeError: 'list' object has no attribute 'get'"
+   },
+   "verb": {
+    "error": "AttributeError: 'list' object has no attribute 'get'"
+   }
+  },
+  {
+   "name": "mode-config-string",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": \"block\"}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   },
+   "task_mode": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   },
+   "verb": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   }
+  },
+  {
+   "name": "task-mode-config-refuse",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"task_mode\": \"refuse\"}}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "refuse"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "task-mode-config-refuse-before-block",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"task_mode\": \"refuse\", \"block_after\": \"2999-01-01T00:00Z\"}}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "warn"
+   },
+   "task_mode": {
+    "ok": "refuse"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "task-mode-env-refuse",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "refuse",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "refuse"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "task-mode-env-bogus-file-refuse",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "refuse",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "refuse"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "task-mode-config-warn-over-env",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"task_mode\": \"warn\"}}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "refuse",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "task-mode-config-bogus",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"task_mode\": \"off\"}}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "refuse",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "refuse"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "allow-no-active-goal",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"done\", \"rank\": 1}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "verb": {
+    "ok": [
+     "allow",
+     0
+    ]
+   }
+  },
+  {
+   "name": "allow-no-goals",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "hello",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "verb": {
+    "ok": [
+     "allow",
+     0
+    ]
+   }
+  },
+  {
+   "name": "allow-goal-and-task",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Task: zq-T01@1108\nGoal: zq-G01\nDo the work.",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "verb": {
+    "ok": [
+     "allow",
+     0
+    ]
+   }
+  },
+  {
+   "name": "allow-task-only",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Task: zq-T01@1108 do it",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "verb": {
+    "ok": [
+     "allow",
+     0
+    ]
+   }
+  },
+  {
+   "name": "allow-task-unstamped",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Task: zq-T01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "verb": {
+    "ok": [
+     "allow",
+     0
+    ]
+   }
+  },
+  {
+   "name": "allow-task-no-created",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Task: zq-T02@1234",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "verb": {
+    "ok": [
+     "allow",
+     0
+    ]
+   }
+  },
+  {
+   "name": "allow-foreign-task",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Task: xx-T01@0101",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "verb": {
+    "ok": [
+     "allow",
+     0
+    ]
+   }
+  },
+  {
+   "name": "allow-dashboard-task",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Task: T93",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "verb": {
+    "ok": [
+     "allow",
+     0
+    ]
+   }
+  },
+  {
+   "name": "empty-prompt",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "empty-prompt-warn-date",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": {\"block_after\": \"2999-01-01T00:00Z\"}}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "warn"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "goal-only",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal: zq-G01 do it",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "goal-non-active",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal: zq-G03\nTask: zq-T01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names non-active goal zq-G03. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02)."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names non-active goal zq-G03. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02).",
+     2
+    ]
+   }
+  },
+  {
+   "name": "goal-unknown",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal: zq-G99 Task: zq-T01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names non-active goal zq-G99. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02)."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names non-active goal zq-G99. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02).",
+     2
+    ]
+   }
+  },
+  {
+   "name": "goal-whitespace-run",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal:\n\t  zq-G03 Task: zq-T01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names non-active goal zq-G03. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02)."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names non-active goal zq-G03. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02).",
+     2
+    ]
+   }
+  },
+  {
+   "name": "goal-no-space",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal:zq-G03 Task: zq-T01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names non-active goal zq-G03. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02)."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names non-active goal zq-G03. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02).",
+     2
+    ]
+   }
+  },
+  {
+   "name": "goal-run-on",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal: zq-G03x Task: zq-T01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "verb": {
+    "ok": [
+     "allow",
+     0
+    ]
+   }
+  },
+  {
+   "name": "goal-letter-l",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal: zq-G0l",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "goal-other-code",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal: xx-G01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "goal-second-occurrence",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal: none\nGoal: zq-G03\nTask: zq-T01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names non-active goal zq-G03. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02)."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names non-active goal zq-G03. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02).",
+     2
+    ]
+   }
+  },
+  {
+   "name": "goal-unicode-space",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal:　zq-G03 Task: zq-T01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names non-active goal zq-G03. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02)."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names non-active goal zq-G03. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02).",
+     2
+    ]
+   }
+  },
+  {
+   "name": "goal-followed-by-unicode-letter",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal: zq-G03é Task: zq-T01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "verb": {
+    "ok": [
+     "allow",
+     0
+    ]
+   }
+  },
+  {
+   "name": "task-wrong-stamp",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Task: zq-T01@1109",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names zq-T01@1109 but that id was created @1108 (a reused id?)"
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names zq-T01@1109 but that id was created @1108 (a reused id?)."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names zq-T01@1109 but that id was created @1108 (a reused id?).",
+     0
+    ]
+   }
+  },
+  {
+   "name": "task-unknown",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Task: zq-T99",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names unknown or closed task zq-T99"
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names unknown or closed task zq-T99."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names unknown or closed task zq-T99.",
+     0
+    ]
+   }
+  },
+  {
+   "name": "task-closed",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Task: zq-T03@1108",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names unknown or closed task zq-T03"
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names unknown or closed task zq-T03."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names unknown or closed task zq-T03.",
+     0
+    ]
+   }
+  },
+  {
+   "name": "task-second-unknown",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Task: zq-T01 and Task: zq-T98",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names unknown or closed task zq-T98"
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names unknown or closed task zq-T98."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names unknown or closed task zq-T98.",
+     0
+    ]
+   }
+  },
+  {
+   "name": "task-foreign-then-unknown",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Task: xx-T01 Task: zq-T97",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names unknown or closed task zq-T97"
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names unknown or closed task zq-T97."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names unknown or closed task zq-T97.",
+     0
+    ]
+   }
+  },
+  {
+   "name": "task-run-on-token",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Task: zq-T01x",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "task-unicode-stamp",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"２０２６-１１-０８\"}]}",
+   "prompt": "Task: zq-T01@1108",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names zq-T01@1108 but that id was created @１１０８ (a reused id?)"
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names zq-T01@1108 but that id was created @１１０８ (a reused id?)."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names zq-T01@1108 but that id was created @１１０８ (a reused id?).",
+     0
+    ]
+   }
+  },
+  {
+   "name": "task-created-int",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": 20261108}]}",
+   "prompt": "Task: zq-T01@1108",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "verb": {
+    "ok": [
+     "allow",
+     0
+    ]
+   }
+  },
+  {
+   "name": "task-created-short",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11\"}]}",
+   "prompt": "Task: zq-T01@1108",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "verb": {
+    "ok": [
+     "allow",
+     0
+    ]
+   }
+  },
+  {
+   "name": "no-task-example-stamped",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "no-task-example-unstamped",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T05\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}]}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T05), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T05), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T05), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "no-task-no-open-task",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task, "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no task id. Add 'Task: <id>' for an open task, ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no task id. Add 'Task: <id>' for an open task, .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "no-task-no-tasks",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": []}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task, "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task, ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G02). dispatch names no task id. Add 'Task: <id>' for an open task, .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "top-goal-rank-tie",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G05\", \"title\": \"goal zq-G05\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G06\", \"title\": \"goal zq-G06\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G05). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G05). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "top-goal-rank-float",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G05\", \"title\": \"goal zq-G05\", \"status\": \"active\", \"rank\": 1.5}, {\"id\": \"zq-G06\", \"title\": \"goal zq-G06\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G07\", \"title\": \"goal zq-G07\", \"status\": \"active\", \"rank\": true}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G06). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G06). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "top-goal-rank-str",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G05\", \"title\": \"goal zq-G05\", \"status\": \"active\", \"rank\": \"b\"}, {\"id\": \"zq-G06\", \"title\": \"goal zq-G06\", \"status\": \"active\", \"rank\": \"a\"}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G06). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G06). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "top-goal-one-rank-null",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G05\", \"title\": \"goal zq-G05\", \"status\": \"active\", \"rank\": null}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "block",
+     "DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G05). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "block: DATG: dispatch names no goal id. Start it with 'Task: <id>@MMDD' (primary), or name an active goal (e.g. zq-G05). dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     2
+    ]
+   }
+  },
+  {
+   "name": "fault-goal-no-status",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"rank\": 1}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "error": "KeyError: 'status'"
+   },
+   "verb": {
+    "error": "KeyError: 'status'"
+   }
+  },
+  {
+   "name": "fault-goal-no-id",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "error": "KeyError: 'id'"
+   },
+   "verb": {
+    "error": "KeyError: 'id'"
+   }
+  },
+  {
+   "name": "fault-goal-list-id",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": [\"zq-G01\"], \"title\": \"goal ['zq-G01']\", \"status\": \"active\", \"rank\": 1}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "error": "TypeError: cannot use 'list' as a set element (unhashable type: 'list')"
+   },
+   "verb": {
+    "error": "TypeError: cannot use 'list' as a set element (unhashable type: 'list')"
+   }
+  },
+  {
+   "name": "fault-goal-not-object",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [\"zq-G01\"], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "error": "TypeError: string indices must be integers, not 'str'"
+   },
+   "verb": {
+    "error": "TypeError: string indices must be integers, not 'str'"
+   }
+  },
+  {
+   "name": "fault-goal-no-rank",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"status\": \"active\"}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "error": "KeyError: 'rank'"
+   },
+   "verb": {
+    "error": "KeyError: 'rank'"
+   }
+  },
+  {
+   "name": "fault-goal-no-rank-unread",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"status\": \"active\"}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "Task: zq-T01@1108\nGoal: zq-G01\nDo the work.",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": null
+   },
+   "check_dispatch": {
+    "ok": [
+     "allow",
+     ""
+    ]
+   },
+   "verb": {
+    "ok": [
+     "allow",
+     0
+    ]
+   }
+  },
+  {
+   "name": "fault-goal-ranks-mixed",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G05\", \"title\": \"goal zq-G05\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G06\", \"title\": \"goal zq-G06\", \"status\": \"active\", \"rank\": \"1\"}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "error": "TypeError: '<' not supported between instances of 'str' and 'int'"
+   },
+   "verb": {
+    "error": "TypeError: '<' not supported between instances of 'str' and 'int'"
+   }
+  },
+  {
+   "name": "fault-goal-ranks-null",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G05\", \"title\": \"goal zq-G05\", \"status\": \"active\", \"rank\": null}, {\"id\": \"zq-G06\", \"title\": \"goal zq-G06\", \"status\": \"active\", \"rank\": null}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}]}",
+   "prompt": "",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "error": "TypeError: '<' not supported between instances of 'NoneType' and 'NoneType'"
+   },
+   "verb": {
+    "error": "TypeError: '<' not supported between instances of 'NoneType' and 'NoneType'"
+   }
+  },
+  {
+   "name": "fault-task-no-status",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\"}]}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "error": "KeyError: 'status'"
+   },
+   "check_dispatch": {
+    "error": "KeyError: 'status'"
+   },
+   "verb": {
+    "error": "KeyError: 'status'"
+   }
+  },
+  {
+   "name": "fault-task-no-status-after-open",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\"}]}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "ok": [
+     "warn",
+     "DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), ."
+    ]
+   },
+   "verb": {
+    "ok": [
+     "warn: DATG: dispatch names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), .",
+     0
+    ]
+   }
+  },
+  {
+   "name": "fault-task-no-id",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"status\": \"open\"}]}",
+   "prompt": "Task: zq-T01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "error": "KeyError: 'id'"
+   },
+   "check_dispatch": {
+    "error": "KeyError: 'id'"
+   },
+   "verb": {
+    "error": "KeyError: 'id'"
+   }
+  },
+  {
+   "name": "fault-task-open-no-id",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"status\": \"open\"}]}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "error": "KeyError: 'id'"
+   },
+   "check_dispatch": {
+    "error": "KeyError: 'id'"
+   },
+   "verb": {
+    "error": "KeyError: 'id'"
+   }
+  },
+  {
+   "name": "fault-task-not-object",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [7]}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "ok": "block"
+   },
+   "task_mode": {
+    "ok": "warn"
+   },
+   "task_problem": {
+    "error": "TypeError: 'int' object is not subscriptable"
+   },
+   "check_dispatch": {
+    "error": "TypeError: 'int' object is not subscriptable"
+   },
+   "verb": {
+    "error": "TypeError: 'int' object is not subscriptable"
+   }
+  },
+  {
+   "name": "fault-config-not-object-task-path",
+   "state": "{\"code\": \"zq\", \"v\": 1, \"next\": {}, \"goals\": [{\"id\": \"zq-G01\", \"title\": \"goal zq-G01\", \"status\": \"active\", \"rank\": 2}, {\"id\": \"zq-G02\", \"title\": \"goal zq-G02\", \"status\": \"active\", \"rank\": 1}, {\"id\": \"zq-G03\", \"title\": \"goal zq-G03\", \"status\": \"done\", \"rank\": 0}], \"items\": [], \"tasks\": [{\"id\": \"zq-T01\", \"goal\": \"zq-G01\", \"status\": \"open\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}, {\"id\": \"zq-T02\", \"goal\": \"zq-G01\", \"status\": \"running\", \"title\": \"ship the widget\"}, {\"id\": \"zq-T03\", \"goal\": \"zq-G01\", \"status\": \"done\", \"title\": \"ship the widget\", \"created\": \"2026-11-08T09:00Z\"}], \"config\": [\"x\"]}",
+   "prompt": "Goal: zq-G01",
+   "now_us": 1796256000000000,
+   "ambient": "warn",
+   "dispatch_mode": {
+    "error": "AttributeError: 'list' object has no attribute 'get'"
+   },
+   "task_mode": {
+    "error": "AttributeError: 'list' object has no attribute 'get'"
+   },
+   "task_problem": {
+    "ok": "names no task id. Add 'Task: <id>' for an open task (e.g. zq-T01@1108), "
+   },
+   "check_dispatch": {
+    "error": "AttributeError: 'list' object has no attribute 'get'"
+   },
+   "verb": {
+    "error": "AttributeError: 'list' object has no attribute 'get'"
+   }
+  }
+ ]
+}

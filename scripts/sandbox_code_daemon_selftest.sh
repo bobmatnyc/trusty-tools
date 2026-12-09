@@ -30,6 +30,13 @@
 #                 pass; an installed-style stub passes with a notice
 #                 the override is announced, and ignored with a warning
 #                 unless BIN_FRESH_TEST=1
+#     content-*   (#11793) a stubbed run installs a bundle packaged from the
+#                 repo's content/ and a content-lock.toml that verifies (sha256,
+#                 manifest first, tag); under --config-dir it lands there
+#                 instead; a planted $HOME/.trusty-mpm/content is not
+#                 copied; a copy of the launcher whose tree
+#                 has no content/, or whose packaging fails, exits 1 naming the
+#                 cause and starts nothing
 #
 # Usage: ./scripts/sandbox_code_daemon_selftest.sh
 # Exit:  0 when every case behaves; 1 naming each case that does not.
@@ -55,6 +62,11 @@ FAILED=""
 fail() {
   echo "FAIL: $1" >&2
   FAILED="$FAILED $1"
+}
+# fail_out NAME FILE: fail NAME and show the launcher output in FILE once.
+fail_out() {
+  fail "$1"
+  sed 's/^/    | /' "$2" >&2
 }
 
 command -v python3 >/dev/null || { echo "sandbox_code_daemon_selftest: needs python3" >&2; exit 1; }
@@ -83,6 +95,82 @@ chmod +x "$STUB"
 export GITHUB_TOKEN=fake-gh OPENROUTER_API_KEY=fake-or TELEGRAM_BOT_TOKEN=fake-tg
 export TCODE_MOCK_LLM=echo
 
+# verify_content NAME CACHE: CACHE holds a content-lock.toml (only `tag` and
+# `sha256`) whose sha256 is that of CACHE/<tag>.tar.gz, a bundle whose first
+# entry is bundle-manifest.toml naming the same tag, and agents/BASE-AGENT.md
+# (trusty-common content/lock.rs and bundle.rs).
+verify_content() {
+  local name="$1" cache="$2" why
+  # shellcheck disable=SC2016  # a python program, not shell
+  why="$("$PY" -I -c 'import hashlib, os, re, sys, tarfile
+cache = sys.argv[1]
+lock = os.path.join(cache, "content-lock.toml")
+if not os.path.isfile(lock):
+    sys.exit(f"no {lock}")
+keys = {}
+for line in open(lock, encoding="utf-8"):
+    line = line.strip()
+    if not line or line.startswith("#"):
+        continue
+    m = re.fullmatch(r"([a-z0-9_]+) = \"([^\"]*)\"", line)
+    if not m:
+        sys.exit(f"lock line not `key = \"value\"`: {line!r}")
+    keys[m.group(1)] = m.group(2)
+if set(keys) != {"tag", "sha256"}:
+    sys.exit(f"lock keys {sorted(keys)}, want [sha256, tag]")
+tag, want = keys["tag"], keys["sha256"]
+if not re.fullmatch(r"content-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?", tag):
+    sys.exit(f"lock tag {tag!r} is not content-vX.Y.Z")
+if not re.fullmatch(r"[0-9a-f]{64}", want):
+    sys.exit(f"lock sha256 {want!r} is not 64 hex")
+bundle = os.path.join(cache, f"{tag}.tar.gz")
+got = hashlib.sha256(open(bundle, "rb").read()).hexdigest()
+if got != want:
+    sys.exit(f"{bundle} sha256 {got} != lock {want}")
+with tarfile.open(bundle, "r:gz") as t:
+    names = t.getnames()
+    if not names or names[0] != "bundle-manifest.toml":
+        sys.exit(f"first entry {names[:1]}, want bundle-manifest.toml")
+    manifest = t.extractfile("bundle-manifest.toml").read().decode()
+if f"tag = \"{tag}\"" not in manifest or "schema_major = 1" not in manifest:
+    sys.exit("manifest does not name the lock tag and schema_major 1")
+if "agents/BASE-AGENT.md" not in names:
+    sys.exit("bundle has no agents/BASE-AGENT.md")' "$cache" 2>&1)" || fail "$name ($why)"
+}
+
+# run_bounded OUT ARGS...: run the launcher in the background for at most
+# 15 s; a launcher still running then is stopped and reported as exit 124.
+RB_RC=0
+run_bounded() {
+  local out="$1" pid i=0
+  shift
+  "$LAUNCHER" "$@" > "$out" 2>&1 &
+  pid=$!
+  while [ "$i" -lt 150 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    RB_RC=124
+    return 0
+  fi
+  RB_RC=0
+  wait "$pid" || RB_RC=$?
+}
+
+# start_stubbed OUT DIR ARGS...: start the launcher on the stub, set SS_PID and
+# wait for its socket line; the caller stops it with --stop DIR.
+SS_PID=""
+start_stubbed() {
+  local out="$1" dir="$2"
+  shift 2
+  "$LAUNCHER" --bin "$STUB" --dir "$dir" "$@" > "$out" 2>&1 &
+  SS_PID=$!
+  for _ in $(seq 1 100); do
+    grep -q "serving socket\|refused" "$out" 2>/dev/null && break
+    sleep 0.1
+  done
+}
+
 # allowlist + argv (dry run)
 D1="$WORK/d1"; mkdir -p "$D1"
 out="$("$LAUNCHER" --bin "$STUB" --dir "$D1" --dry-run 2>&1)" || fail "dry-run exit"
@@ -108,6 +196,8 @@ grep -q "serving socket: $D2/data/trusty-code/trusty-code.sock" "$WORK/run.out" 
 if grep -qE 'GITHUB_TOKEN|OPENROUTER|TELEGRAM' "$D2/stub.env" 2>/dev/null; then fail "allowlist (stub received a secret)"; fi
 grep -q '^TRUSTY_DATA_DIR_OVERRIDE='"$D2"'/data$' "$D2/stub.env" || fail "allowlist (data dir override missing)"
 [ "$(cat "$D2/stub.cwd" 2>/dev/null)" = "$D2/home" ] || fail "cwd (child ran in $(cat "$D2/stub.cwd" 2>/dev/null))"
+# #11793: the bundle and lock are in place under the default config dir.
+verify_content content-lock "$D2/home/.trusty-mpm/content"
 "$LAUNCHER" --stop "$D2" >/dev/null 2>&1 || fail "stop-owned (--stop failed)"
 wait "$LPID" 2>/dev/null || true
 [ ! -f "$D2/sandbox.pid" ] || fail "stop-owned (sandbox.pid kept)"
@@ -207,6 +297,58 @@ case "$out" in *"refused: cannot judge the freshness of $TGT/debug/tcode"*) ;; *
 mkdir -p "$WORK/not-a-repo"
 fresh_case bin-fresh-no-source 1 "no source file of trusty-code found by git" \
   "$TREE" "$WORK/not-a-repo" --bin "$TGT/release/tcode" --dir "$D5" --dry-run
+
+# content-config-dir (#11793): --config-dir moves the bundle with the config dir.
+D6="$WORK/d6"; mkdir -p "$D6"
+start_stubbed "$WORK/run6.out" "$D6" --config-dir "$D6/cfg"
+grep -q "serving socket" "$WORK/run6.out" || fail_out "content-config-dir (no socket)" "$WORK/run6.out"
+verify_content content-config-dir "$D6/cfg/.trusty-mpm/content"
+[ ! -e "$D6/home/.trusty-mpm/content" ] || fail "content-config-dir (bundle also under <dir>/home)"
+"$LAUNCHER" --stop "$D6" >/dev/null 2>&1 || fail "content-config-dir (--stop failed)"
+wait "$SS_PID" 2>/dev/null || true
+
+# content-real-home (#11793): a planted, readable $HOME/.trusty-mpm/content is
+# not copied: its marker and tag reach nothing under <dir> or the output.
+FH="$WORK/fakehome/.trusty-mpm/content"; mkdir -p "$FH"
+printf 'tag = "content-v1.2.3"\nsha256 = "%s"\n' "$(printf 'f%.0s' $(seq 1 64))" > "$FH/content-lock.toml"
+echo "REALHOME-MARKER" > "$FH/content-v1.2.3.tar.gz"
+D7="$WORK/d7"; mkdir -p "$D7"
+HOME="$WORK/fakehome" start_stubbed "$WORK/run7.out" "$D7"
+grep -q "serving socket" "$WORK/run7.out" || fail_out "content-real-home (no socket)" "$WORK/run7.out"
+verify_content content-real-home "$D7/home/.trusty-mpm/content"
+if grep -rqE 'REALHOME-MARKER|content-v1\.2\.3' "$D7" "$WORK/run7.out" 2>/dev/null; then
+  fail "content-real-home (the planted real-home content reached the sandbox)"
+fi
+"$LAUNCHER" --stop "$D7" >/dev/null 2>&1 || fail "content-real-home (--stop failed)"
+wait "$SS_PID" 2>/dev/null || true
+[ "$(cat "$FH/content-v1.2.3.tar.gz")" = "REALHOME-MARKER" ] || fail "content-real-home (planted bundle changed)"
+
+# content-missing / content-pack-fail (#11793): a copy of the launcher in a
+# tree with no content/, or with content/ the packer refuses, exits 1 naming
+# the cause and starts nothing.
+for t in norepo badrepo; do
+  mkdir -p "$WORK/$t/scripts"
+  cp "$LAUNCHER" "$SCRIPT_DIR/package_content.sh" "$WORK/$t/scripts/"
+  cp -R "$SCRIPT_DIR/lib" "$WORK/$t/scripts/lib"
+done
+mkdir -p "$WORK/badrepo/content/agents" "$WORK/badrepo/content/skills"
+echo "# agent" > "$WORK/badrepo/content/agents/BASE-AGENT.md"
+LAUNCHER_REAL="$LAUNCHER"
+LAUNCHER="$WORK/norepo/scripts/sandbox_code_daemon.sh"
+D8="$WORK/d8"; mkdir -p "$D8"
+run_bounded "$WORK/run8.out" --bin "$STUB" --dir "$D8"
+[ "$RB_RC" -eq 1 ] || fail_out "content-missing (exit $RB_RC, want 1)" "$WORK/run8.out"
+grep -q "refused: no content tree at $WORK/norepo/content" "$WORK/run8.out" || fail_out "content-missing (cause not named)" "$WORK/run8.out"
+[ ! -e "$D8/stub.env" ] || fail "content-missing (the daemon started)"
+LAUNCHER="$WORK/badrepo/scripts/sandbox_code_daemon.sh"
+D9="$WORK/d9"; mkdir -p "$D9"
+run_bounded "$WORK/run9.out" --bin "$STUB" --dir "$D9"
+[ "$RB_RC" -eq 1 ] || fail_out "content-pack-fail (exit $RB_RC, want 1)" "$WORK/run9.out"
+grep -q "refused: packaging $WORK/badrepo/content failed" "$WORK/run9.out" || fail_out "content-pack-fail (cause not named)" "$WORK/run9.out"
+grep -q "package_content: source directory for 'skills' holds no files" "$WORK/run9.out" || fail_out "content-pack-fail (packer error not shown)" "$WORK/run9.out"
+[ ! -e "$D9/stub.env" ] || fail "content-pack-fail (the daemon started)"
+[ ! -e "$D9/home/.trusty-mpm/content/content-lock.toml" ] || fail "content-pack-fail (a lock was written)"
+LAUNCHER="$LAUNCHER_REAL"
 
 if [ -n "$FAILED" ]; then
   echo "sandbox_code_daemon_selftest: FAILED:$FAILED" >&2

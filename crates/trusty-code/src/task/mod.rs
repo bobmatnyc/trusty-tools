@@ -32,6 +32,8 @@ pub mod protocol;
 /// the `session::TaskResult` a caller reads back. Private to this module —
 /// `executor` is its only caller.
 mod result_capture;
+// #12518: the field-retry log masks provider reason text the same way.
+pub(crate) use result_capture::redact_error;
 pub mod sink;
 /// (#8235) The `todo_write` tool's concrete `TodoStore` — writes a validated
 /// checklist onto one session's roster row.

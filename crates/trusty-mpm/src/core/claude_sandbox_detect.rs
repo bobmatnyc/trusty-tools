@@ -192,6 +192,14 @@ pub(super) fn entry_label(entry: &Value) -> String {
 
 /// The JSON object in `path`; `None` when the file does not exist.
 pub(super) fn read_object(path: &Path) -> Result<Option<Value>, SandboxSettingsError> {
+    Ok(read_text_object(path)?.map(|(_, value)| value))
+}
+
+/// [`read_object`] with the text it parsed, for an order-keeping rewrite
+/// (#12077).
+pub(super) fn read_text_object(
+    path: &Path,
+) -> Result<Option<(String, Value)>, SandboxSettingsError> {
     let bad = |why: String| SandboxSettingsError::Unreadable {
         path: path.to_path_buf(),
         why,
@@ -202,7 +210,7 @@ pub(super) fn read_object(path: &Path) -> Result<Option<Value>, SandboxSettingsE
         Err(e) => return Err(bad(e.to_string())),
     };
     match serde_json::from_str::<Value>(&text) {
-        Ok(value) if value.is_object() => Ok(Some(value)),
+        Ok(value) if value.is_object() => Ok(Some((text, value))),
         Ok(_) => Err(bad("not a JSON object".to_owned())),
         Err(e) => Err(bad(e.to_string())),
     }

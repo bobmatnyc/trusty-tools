@@ -198,3 +198,41 @@ fn worktree_registry_row_warns_on_a_hook_ingest_failure() {
     clear_ingest_failure(&ledger).unwrap();
     assert_eq!(check_worktree_registry(home.path()).status, CheckStatus::Ok);
 }
+
+/// 🔴 #12664: a failure record shows its age and its error text, and says
+/// whether only a backfill clears it.
+///
+/// Fails on `origin/main`: the row printed the timestamp alone, so a marker
+/// ten days old read like a fresh one.
+#[test]
+fn worktree_registry_row_names_the_failure_age_12664() {
+    use crate::core::worktree_ledger::hook_ingest::{IngestFailure, ingest_failure_path};
+    let home = tempfile::tempdir().unwrap();
+    let ledger = WorktreeLedger::under_home(home.path());
+    ledger
+        .append(&created(
+            "/nonexistent-12664/r/.worktrees/a",
+            "/nonexistent-12664/r",
+        ))
+        .unwrap();
+    let record = IngestFailure {
+        ts: chrono::Utc::now() - chrono::TimeDelta::hours(50),
+        error: "cannot resolve `git worktree remove` path `$R/x`".to_string(),
+        failures: 14,
+        sticky: true,
+    };
+    std::fs::write(
+        ingest_failure_path(&ledger),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    let row = check_worktree_registry(home.path());
+    assert_eq!(row.status, CheckStatus::Warn, "{}", row.message);
+    assert!(row.message.contains("(2d 2h ago"), "{}", row.message);
+    assert!(
+        row.message.contains("only a clean `tm worktrees` backfill"),
+        "{}",
+        row.message
+    );
+    assert!(row.message.contains("`$R/x`"), "{}", row.message);
+}

@@ -1,0 +1,4 @@
+Fixed
+- `trusty-computer grant` and `unlock` now say where the one-time code was shown (the grant or unlock dialog), that it is not shown again, and how to recover: press Enter and re-run the command. A blank entry, or no entry before the code expires (the broker's new `code_expires_in`, 120 s), ends the command at once with exit 1 and sends no confirm, so it costs no strike. A refused `no_code`, `code_expired`, `bad_code`, `bad_challenge` or `dialog_timeout` prints the same recovery step. The code is never re-shown (#12942).
+- The code is read with terminal echo off, and a half-typed code is discarded when the wait ends (#12942).
+- The consent dialog's script now reaches `osascript` on stdin instead of `-e`, so the code is no longer in a process argument any same-user process can read with `ps` (#12942).

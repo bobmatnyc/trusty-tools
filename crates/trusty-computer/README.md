@@ -1,17 +1,26 @@
 # trusty-computer
 
+`trusty-computer` is a broker and MCP server that lets local AI agents drive one granted macOS app through a bounded cua-driver daemon.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 A broker that lets local AI agents drive one operator-granted macOS app
 through a bounded [Cua Driver](https://github.com/trycua/cua) 0.23.2 daemon.
 An agent reads the app's Accessibility (AX) tree with the menu bar removed and
 acts on elements by token. The broker checks, audits and journals every call.
-It never returns a screenshot or pixels, except the bounded window screenshot.
+It returns pixels only through `computer_screenshot`: one image of the granted
+window, when the grant names `screenshot_window`. The image carries no menu bar
+and no AX tree. The broker refuses it while the window shows a password field
+or when it cannot rule one out (see "MCP tools"). The read tools never attach
+an image.
 The clipboard is read only under the `clipboard_read` grant flag, capped at
-100 KiB and with passwords, API keys and tokens replaced by `[REDACTED]`.
+100 KiB and with passwords, API keys, tokens and private keys replaced by
+`[REDACTED]`.
 
 macOS only. Two binaries:
 
 - `trusty-computer` runs the broker and the operator verbs.
-- `trusty-computer-mcp` is a stdio MCP server with 20 `computer_*` tools. It
+- `trusty-computer-mcp` is a stdio MCP server with 30 `computer_*` tools. It
   talks only to the broker.
 
 ## What it does: Option B
@@ -27,11 +36,14 @@ driver, with the driver's bounded mode as its daemon-side limit. In detail:
   `agent.sock`, the operator to `operator.sock`. Both are 0600 in a 0700 state
   directory, and a peer with another uid is refused.
 - Each call passes the pipeline: `request_id` journal replay, the policy for
-  all 56 driver tools (unscoped screenshots, desktop state and the clipboard
-  are denied; `invoke_menu` needs a grant that names it and takes only a path the
+  all 56 driver tools (the driver's own full-display screenshot, zoom, clipboard,
+  window-frame, bring-to-front and kill tools are denied; the broker offers a
+  bounded form of most of them as a broker tool behind its own grant flag;
+  `invoke_menu` needs a grant that names it and takes only a path the
   window's last read listed: never the Apple or app menu, nor Quit, Close,
-  Log Out, Shut Down, Restart, Force Quit, Move to Trash, Print, Export,
-  Save As, Services, Open With, Share or System Settings; a menu call activates the
+  Log Out, Shut Down, Restart, Force Quit, Move to Trash, Hide Others,
+  Show All, Print, Export, Save As, Services, Open With, Recent Items, Share,
+  System Settings or System Preferences; a menu call activates the
   target app, so granting `invoke_menu` lets the agent bring it to the front),
   the grant's scope, the one desktop lease, the element
   token gate, an audit line, the driver call, menu-bar removal, and a
@@ -104,7 +116,7 @@ trusty-computer grant <bundle-id> --pid N --window N [--ttl 30m] [--idle-ttl 5m]
 A grant is scoped to one process: the bounded daemon's manifest names the
 exact pid and window, never the bundle id. cua-driver 0.23.2 admits a
 `bundle_id` entry by the claimed id alone, so any local build reusing the id
-would pass (#11697). At mint the broker reads the pid's claimed bundle id from
+would pass. At mint the broker reads the pid's claimed bundle id from
 LaunchServices (`lsappinfo`) and refuses a mismatch; it does not verify the
 code signature. The operator's choice of pid is the only identity control.
 A relaunched app has a new pid and needs a rescope.
@@ -121,6 +133,16 @@ A relaunched app has a new pid and needs a rescope.
    grants it redeemed.
 4. Five bad codes in 60 s lock out minting and redeeming.
 
+A grant covers the default tools only. Every other tool needs its name in
+`--tools`. The broker tools are `screenshot_window`, `invoke_menu`, `coordinate_input` (click and
+drag at a coordinate), `window_management` (focus, move, resize),
+`clipboard_read`, `clipboard_write` and `app_quit`. The driver tools are
+`type_text`, `press_key`, `hotkey`, `set_value`, `launch_app`, `get_screen_size`,
+`get_session`, `list_sessions`, `start_session`, `end_session` and
+`check_permissions`. The broker refuses a
+grant that names `click_at`, `drag_at`, `focus_window`, `move_window`,
+`resize_window`, `read_clipboard`, `write_clipboard` or `quit_app` directly.
+
 Browsers, terminals, Finder, System Settings and password managers need
 `--allow-sensitive`. Grants persist in `grants.json` (0600) until they expire
 or are revoked. Default TTL 30 min, idle TTL 5 min.
@@ -135,13 +157,14 @@ stops the daemon and exits the broker.
 |---|---|
 | `computer_connect` | Redeem a `tc-` code for a grant and ask for the desktop lease (held or queued). |
 | `computer_status` | Lease state, queue position, grant TTL, driver version, telemetry state. |
-| `computer_release` | Give up the lease to the next grant. |
+| `computer_release` | Give up the lease for the next grant. |
 | `computer_disconnect` | End the session and drop its grant bindings. |
-| `computer_grants` | This session's grants (app, tools, expiry), never other grants. |
+| `computer_grants` | This session's grants (app, tools, expiry), never other sessions' grants. |
 | `computer_apps` | Running pids of the granted app. |
 | `computer_windows` | Windows of the granted app. |
-| `computer_read` | AX tree of a granted window, menu bar removed, element tokens included. |
+| `computer_read` | AX tree of a granted window, menu bar removed, element tokens included; with an `invoke_menu` grant, also the allowed menu paths. |
 | `computer_verify` | Check a predicate on window state. |
+| `computer_screenshot` | Image of the granted window only (PNG or JPEG, at most 8 MiB base64), when the grant names `screenshot_window`. Returns `window_id`, `pid`, `mime_type`, `width`, `height` and `image`, with no element, token or markdown. Refused when the AX tree is incomplete, a secure text field or a text field with a `value_description` shows, the capture is not proven to be the granted window, or the image is too large. A replay from the journal returns a note, not the image. |
 | `computer_click` | Click an element by token in the background; `confirmed` by read-back. |
 | `computer_double_click` | As click, double. |
 | `computer_right_click` | As click, secondary button. |
@@ -151,6 +174,15 @@ stops the daemon and exits the broker.
 | `computer_key` | One key to the granted app; quit, close, hide and switch chords refused. |
 | `computer_hotkey` | A chord to the granted app, same refusals. |
 | `computer_launch` | Launch the granted bundle id in the background. |
+| `computer_invoke_menu` | Invoke a menu item by its label path (2 to 16 labels, a menu and an item, each up to 200 characters), when the grant names `invoke_menu`. The path must be one `computer_read` listed; the Apple and app menus and the denied labels are never listed. Activates the target app. |
+| `computer_click_at` | Left click at a window-local point (top-left origin), when the grant names `coordinate_input`. Refused unless the point lies inside the window's frame, read just before the click. |
+| `computer_drag` | Left-button drag between two window-local points, when the grant names `coordinate_input`. Both points must lie inside the window's frame. Refused `drag_blocked_window_not_on_top` unless the granted window is on screen and nothing is in front of it on the drag path; activates the target app and restores the prior app. See "Known gaps" for notifications. |
+| `computer_focus` | Bring the granted window to the front, when the grant names `window_management`. Refused unless the window is the granted one and the daemon lists it under the granted pid. Takes the foreground from the user's current app. |
+| `computer_move_window` | Move the granted window's top-left corner to x, y in desktop points (-16384 to 16384), size kept; same grant flag and refusals as `computer_focus`. |
+| `computer_resize_window` | Resize the granted window to width x height desktop points (1 to 16384), origin kept; same grant flag and refusals as `computer_focus`. |
+| `computer_clipboard_read` | Plain text of the clipboard, when the grant names `clipboard_read`. Refused above 102400 bytes; passwords, API keys, tokens and private keys are replaced with `[REDACTED]`. Text only. |
+| `computer_clipboard_write` | Replace the clipboard with plain text, when the grant names `clipboard_write`. Refused above 102400 bytes; never an image or a file. |
+| `computer_quit` | Ask the granted app to quit gracefully, as its Quit menu item would, when the grant names `app_quit`. Refused unless `pid` and `bundle_id` are the granted ones. Never a signal. `status` is `accepted` or, after 10 s without an answer (typically a save prompt), `pending`; neither means the app exited. |
 | `computer_wait` | Wait up to 5 s in the broker; keeps the lease. |
 | `computer_refresh` | Re-list pids and rescope the daemon after a relaunch or a new window. |
 
@@ -167,6 +199,13 @@ is omitted. A repeated id is answered from the journal and not run again.
   checks only the peer uid. The operator accepted this gap.
 - **AX returns no windows while the screen is locked.** Reads and actions
   fail until the operator unlocks the Mac.
+- **A notification that stays on screen blocks drags.** A drag is posted as
+  screen input, so the broker refuses it while any window covers the drag
+  path. When the cover is a macOS notification, the broker re-checks for up to
+  8 s and sends the drag once the banner clears. An alert-style notification
+  stays until dismissed; the drag is then refused
+  `drag_blocked_by_notification`, and an operator must dismiss the
+  notification. The agent cannot: the notification belongs to another process.
 - **Cua Driver telemetry is on by default.** The broker starts every daemon
   and every `cua-driver` client with `CUA_DRIVER_RS_TELEMETRY_ENABLED=false`,
   `CUA_TELEMETRY_ENABLED=false` and `CUA_DRIVER_RS_UPDATE_CHECK=false`. A
@@ -179,7 +218,7 @@ is omitted. A repeated id is answered from the journal and not run again.
 Live checks run only through `scripts/sandbox_computer_daemon.sh`, which gives
 the broker a temporary HOME, so it never reaches the live `~/.cua-driver`.
 Tests drive fakes of `launchctl`, `codesign` and the driver. The build plan is
-`docs/plans/trusty-computer-phase2.md` (issue #11460).
+`docs/plans/trusty-computer-phase2.md`.
 
 ## License
 

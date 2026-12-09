@@ -115,12 +115,15 @@ pub const APPLY_LOCK: &str = "il-apply.lock";
 /// The dir, in the store dir, holding one file per packet ilio is running.
 pub const PENDING_DIR: &str = "il-pending";
 
-/// Holds [`APPLY_LOCK`] until the file drops, so two deliveries of one
+/// Holds [`APPLY_LOCK`] until the guard drops, so two deliveries of one
 /// packet never both apply it (G0b critic). `wait` bounds the wait.
 ///
 /// # Errors
 /// [`IlError::Write`]: the lock is held past `wait`, or cannot be opened.
-pub fn hold(paths: &StorePaths, wait: std::time::Duration) -> Result<std::fs::File, IlError> {
+pub fn hold(
+    paths: &StorePaths,
+    wait: std::time::Duration,
+) -> Result<crate::ledger::store::FlockGuard, IlError> {
     crate::ledger::store::lock(&paths.dir.join(APPLY_LOCK), Some(wait)).map_err(IlError::Write)
 }
 
@@ -250,14 +253,34 @@ pub(crate) fn remind_problem(v: &str, st: &State) -> Option<String> {
 }
 
 /// ilio's apply-time rule, run at check time: `pct` equal to the task's last
-/// `pct` while `done:` claims progress and `remaining:` is empty.
+/// `pct` while `done:` claims progress and both the block's `remaining:` and
+/// the task's stored `remaining` are empty.
+/// Test: `il_pct_unchanged_passes_when_the_task_keeps_a_remaining`.
 pub(crate) fn pct_unchanged(rows: &[Row], st: &State) -> Option<String> {
     let tid = task_id(st, get(rows, "task"))?;
     let pct: u64 = get(rows, "pct").parse().ok()?;
-    let last = st.tasks.iter().find(|t| t.id == tid)?.extra.get("pct")?;
+    let task = st.tasks.iter().find(|t| t.id == tid)?;
+    let last = task.extra.get("pct")?;
     let done = get(rows, "done").trim().to_lowercase();
     let claims = !matches!(done.as_str(), "" | "none" | "nothing" | "-");
-    (last.as_u64() == Some(pct) && claims && get(rows, "remaining").trim().is_empty()).then(|| {
+    // #12294: a stored remaining is still true, so nothing to add (ilio R17, 2b2096bf06).
+    let no_remaining = get(rows, "remaining").trim().is_empty()
+        && stored_remaining_empty(task.extra.get("remaining"));
+    (last.as_u64() == Some(pct) && claims && no_remaining).then(|| {
         format!("pct {pct} is unchanged for {tid} but done: claims progress; move pct or give remaining:")
     })
+}
+
+/// ilio `not str(t0.get("remaining") or "").strip()`: absent, or a Python
+/// falsy value, or text that strips to nothing.
+fn stored_remaining_empty(v: Option<&serde_json::Value>) -> bool {
+    use serde_json::Value;
+    match v {
+        None | Some(Value::Null | Value::Bool(false)) => true,
+        Some(Value::Bool(true)) => false,
+        Some(Value::Number(n)) => n.as_f64() == Some(0.0),
+        Some(Value::String(s)) => crate::pystr::strip(s).is_empty(),
+        Some(Value::Array(a)) => a.is_empty(),
+        Some(Value::Object(o)) => o.is_empty(),
+    }
 }

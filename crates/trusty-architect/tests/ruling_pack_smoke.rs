@@ -8,9 +8,11 @@
 //! search without `TRUSTY_INDEX`, and writes the pack under the checkout's
 //! `local/packs` only. Without a checkout it needs `--keys` and `--no-write`.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
+
+// #12153: stubs go through the crate's one ETXTBSY-safe writer.
+mod exec_stub;
 
 const BIN: &str = env!("CARGO_BIN_EXE_trusty-architect-ruling-pack");
 
@@ -33,9 +35,8 @@ echo '{"results": [{"path": "src/a.rs", "start_line": 2, "compact_snippet": "fn 
 "#;
 
 fn script(dir: &Path, name: &str, body: &str) {
-    let p = dir.join(name);
-    std::fs::write(&p, body).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // #12153: no write fd a sibling test's fork can inherit, so exec never ETXTBSYs.
+    exec_stub::write_executable(&dir.join(name), body).unwrap();
 }
 
 /// A checkout with `ARCHITECT.md`, a sample key map whose root is the

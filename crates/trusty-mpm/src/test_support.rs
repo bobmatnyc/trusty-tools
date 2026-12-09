@@ -59,6 +59,11 @@ pub(crate) mod tmux_session;
 #[path = "test_stale_socket.rs"]
 pub(crate) mod stale_socket;
 
+/// #12724: two threads in lockstep rounds, where a dead thread fails the test
+/// instead of hanging it. Filter on `round_pair`, the module path.
+#[path = "test_round_pair.rs"]
+pub(crate) mod round_pair;
+
 /// #11061: a named fake process that is not a symlink to `/bin/sleep`, which
 /// uutils `sleep` (Ubuntu 26.04) refuses under another argv[0]. The same file
 /// backs the `tm` binary's and the `integration` target's copies.
@@ -631,12 +636,22 @@ pub(crate) fn relink_spool_files(dir: &Path) {
         if path.extension().is_none_or(|x| x != "ndjson") {
             continue;
         }
-        let bytes = std::fs::read(&path).expect("read spool file");
-        let mode = std::fs::metadata(&path).expect("spool meta").permissions();
-        std::fs::remove_file(&path).expect("unlink spool file");
-        std::fs::write(&path, bytes).expect("rewrite spool file");
-        std::fs::set_permissions(&path, mode).expect("spool mode");
+        relink_spool_file(&path);
     }
+}
+
+/// Move one spool file onto a fresh inode, same name, bytes and mode.
+///
+/// #12521: a start's replay locks a deferred file to read it, then releases
+/// it; a child forked in that window keeps the lock until its exec. Relinking
+/// just that file leaves a file the publisher still claims untouched.
+/// Test: `a_retaken_file_survives_the_bus_going_down_again_and_an_unwritable_stop_10517`.
+pub(crate) fn relink_spool_file(path: &Path) {
+    let bytes = std::fs::read(path).expect("read spool file");
+    let mode = std::fs::metadata(path).expect("spool meta").permissions();
+    std::fs::remove_file(path).expect("unlink spool file");
+    std::fs::write(path, bytes).expect("rewrite spool file");
+    std::fs::set_permissions(path, mode).expect("spool mode");
 }
 
 /// Replay the settings backups a pre-#12077-part-4c launch left in `ws`.
@@ -644,7 +659,8 @@ pub(crate) fn relink_spool_files(dir: &Path) {
 /// Why: the project hooks writer took the timestamped `settings.json`
 /// snapshot, and it no longer runs at launch; the decommission and dirt rules
 /// that excuse tm's backups still guard clones provisioned by older releases.
-/// What: inside one provisioning-ledger window, copies `settings.json` to
+/// What: inside one provisioning-ledger window, writes the old launch's
+/// `settings.json` when none exists (#12077), copies it to
 /// `settings.json.bak` when no `.bak` exists and takes one snapshot, then
 /// records the window as that launch did.
 /// Test: `owned_decommission_removes_a_clone_holding_only_tm_s_backups_11267`,
@@ -655,6 +671,15 @@ pub(crate) fn replay_pre_4c_hook_backups(ws: &std::path::Path) {
     let before = snapshot(ws);
     let settings = ws.join(".claude").join("settings.json");
     let bak = ws.join(".claude").join("settings.json.bak");
+    // #12077: a launch now leaves a clean project's file absent; the old one
+    // always wrote at least its `statusLine` there.
+    if !settings.exists() {
+        let old = serde_json::json!({"statusLine": {
+            "type": "command", "command": "/usr/local/bin/tm statusline", "padding": 0
+        }});
+        std::fs::create_dir_all(ws.join(".claude")).expect("legacy .claude");
+        std::fs::write(&settings, old.to_string()).expect("legacy settings.json");
+    }
     if !bak.exists() {
         std::fs::copy(&settings, &bak).expect("legacy .bak");
     }

@@ -9,6 +9,9 @@ import pytest
 
 from trusty_browser import enrollment
 
+# #12451: these tests seal through the real vault; keep its wrapping key off the login Keychain.
+pytestmark = pytest.mark.usefixtures("memory_keychain")
+
 
 def proposal(email, workflow="qa"):
     return dict(

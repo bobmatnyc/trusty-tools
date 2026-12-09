@@ -12,10 +12,12 @@
 //! `batch_input_must_be_a_list`.
 
 use super::error::{IlResult, invalid};
+use super::fit::{lim_fit, title_fit};
 use super::ids::{next_id, parse_id};
 use super::json::{Json, obj};
-use super::limits::{lim, py_or, title};
+use super::limits::py_or;
 use super::ops_update::{apply_pulse, apply_update};
+use super::owner_item::check_owner_text;
 use super::wip::{rebalance, wip_check};
 use crate::Clock;
 use crate::pystr::{py_repr, strip};
@@ -162,18 +164,46 @@ fn check_goal(st: &Json, goal: Option<&Json>) -> IlResult<()> {
     Ok(())
 }
 
+/// `OPT_LABEL_MAX`: the longest option label, in characters.
+const OPT_LABEL_MAX: usize = 160;
+
+/// Why: a D or A item's options reach the owner as buttons; too many or too long ones are refused.
+/// What: `_check_opts`: more than 4 options refuses `opts: N options > 4 allowed`,
+/// then the first label over [`OPT_LABEL_MAX`] refuses
+/// `opts: label '<first 30 chars>' is N chars > 160 allowed`, then a label holding
+/// `;` and then exactly one option are refused (none is an open question).
+/// Test: `golden_steps_match_python_byte_for_byte`, `a_block_option_with_a_semicolon_or_alone_is_refused`.
 fn check_opts(opts: Option<&Json>) -> IlResult<Json> {
     let opts = opts
         .filter(|j| j.truthy())
         .cloned()
         .unwrap_or_else(|| Json::Arr(Vec::new()));
-    let long = opts
-        .as_arr()
-        .unwrap_or(&[])
-        .iter()
-        .any(|o| o.s("l").chars().count() > 160);
-    if opts.as_arr().map_or(0, <[Json]>::len) > 4 || long {
-        return invalid("opts: at most 4 options, each label <= 160 chars");
+    let list = opts.as_arr().unwrap_or(&[]);
+    // #12294: freeze 2b2096bf06 names the measured count and label length, as datg-freeze.py `_check_opts` does.
+    if list.len() > 4 {
+        return invalid(format!("opts: {} options > 4 allowed", list.len()));
+    }
+    for o in list {
+        let l = o.s("l");
+        let n = l.chars().count();
+        if n > OPT_LABEL_MAX {
+            let head: String = l.chars().take(30).collect();
+            return invalid(format!(
+                "opts: label {} is {n} chars > {OPT_LABEL_MAX} allowed",
+                py_repr(&head)
+            ));
+        }
+    }
+    // #13005: freeze 2b2096bf06 `_check_opts`: a `;` is a lost comma separator, and so is a lone option.
+    if list.iter().any(|o| o.s("l").contains(';')) {
+        return invalid(
+            "opts: a label contains ';': options are comma-separated (--opts \"A*,B,C\"), not semicolon-separated",
+        );
+    }
+    if list.len() == 1 {
+        return invalid(
+            "opts: a D or A item needs at least 2 options, comma-separated (--opts \"A*,B,C\"); got 1",
+        );
     }
     Ok(opts)
 }
@@ -213,7 +243,9 @@ pub fn apply_add(st: &mut Json, a: &Json, ctx: &mut Ctx) -> IlResult<Ev> {
         "T" => 'T',
         _ => return invalid("kind must be G, D, A or T"),
     };
-    let title = title(a.get("title"))?;
+    // #12294: D/A text is checked for the owner, and a G/T title is fitted (2b2096bf06).
+    check_owner_text(pre, a)?;
+    let title = title_fit(a.get("title"))?;
     let new_id = next_id(st, pre, a.get("id").and_then(Json::as_str))?;
     if pre == 'G' {
         let rank = match a.opt("rank") {
@@ -227,7 +259,7 @@ pub fn apply_add(st: &mut Json, a: &Json, ctx: &mut Ctx) -> IlResult<Ev> {
             ("title", title.clone().into()),
             (
                 "finish",
-                lim(a.get("finish"), "finish", 160, false, false)?.into(),
+                lim_fit(a.get("finish"), "finish", 160, false, false)?.into(),
             ),
             ("status", "active".into()),
             ("maps", truthy_or(a, "maps", "")),
@@ -262,7 +294,7 @@ pub fn apply_add(st: &mut Json, a: &Json, ctx: &mut Ctx) -> IlResult<Ev> {
                 ("created", ctx.now_iso().into()),
                 (
                     "done_when",
-                    lim(Some(&Json::from(dw)), "done_when", 300, false, false)?.into(),
+                    lim_fit(Some(&Json::from(dw)), "done_when", 300, false, false)?.into(),
                 ),
             ]);
             if !matches!(t.s("status"), "open" | "running") {

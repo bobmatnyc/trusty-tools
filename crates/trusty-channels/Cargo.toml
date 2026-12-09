@@ -1,6 +1,6 @@
 [package]
 name = "trusty-channels"
-version = "0.3.1"
+version = "0.4.0"
 # ADR-0029 lists this crate as an explicit opt-down to 2021.
 edition = "2021"
 rust-version.workspace = true
@@ -63,6 +63,11 @@ required-features = ["unrouted-slack-mcp"]
 
 [[test]]
 name = "canvas_access_http"
+required-features = ["unrouted-slack-mcp"]
+
+# #12453: `serve --permalinks` drives `handlers::dispatch`.
+[[test]]
+name = "permalinks_http"
 required-features = ["unrouted-slack-mcp"]
 
 [dependencies]

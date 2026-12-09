@@ -252,7 +252,7 @@ class TestPageGates(ServerCase):
             self.assertIn(needle, self.page_src)
         # 14 = 11 (7 + sec-il + sec-visualize + the Live link + the morning brief settings group) + sec-projects, sec-cliprof
         # and the reader's edit button (rd-edit-btn): the page at prototype 23da8a9 (#10571); 15 with the technical level group (#11064)
-        self.assertEqual(self.page_src.count(" data-arch-only"), 15)
+        self.assertEqual(self.page_src.count(" data-arch-only"), 16)   # 16 with the Worktrees section
         self.assertIn('html[data-mode="session"] [data-arch-only] { display: none !important; }', self.page_src)
 
     def test_page_reads_config_json_and_falls_back_to_architect(self):
@@ -265,7 +265,7 @@ class TestPageGates(ServerCase):
 
     def test_every_session_edit_is_conditional(self):
         g = 'typeof SESSION !== "undefined" && SESSION'
-        for needle in ("if (!SESSION) { renderSessions(); renderAccounts(); }", 'if (!SESSION) db.collection("sessions")',
+        for needle in ("if (!SESSION) { renderSessions(); renderWorktrees(); renderAccounts(); }", 'if (!SESSION) db.collection("sessions")',
                        'if (!SESSION) db.collection("accounts")', 'if (!SESSION) db.doc("meta/settings")',
                        "if (!(%s) && q.session)" % g, "if (!(%s) && it.session)" % g, "if (!(%s) && m &&" % g,
                        '"architect-dashboard") + "-open"', '"architect-dashboard") + "-seen"', "if (!SESSION) {\n    /* Named window",

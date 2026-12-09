@@ -1,5 +1,9 @@
 # trusty-common
 
+A library of shared utilities and provider-agnostic streaming chat (`ChatProvider`, `OllamaProvider`, OpenRouter, tool use) used across the trusty-* projects.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 [![crates.io](https://img.shields.io/crates/v/trusty-common.svg)](https://crates.io/crates/trusty-common)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
@@ -10,8 +14,8 @@ following have all been absorbed here behind feature flags: `trusty-mcp-core`
 `trusty-embedder-client` (`embedder-client`), `trusty-symgraph` (`symgraph` /
 `symgraph-parser`), `trusty-memory-core` (`memory-core`), `trusty-tickets`
 (`tickets`), and `trusty-monitor-tui` (`monitor-tui`). The memory engine has
-since moved to `trusty-memory` as `trusty_memory::engine` (#9271), and the
-`memory-core` feature was removed in 0.67.0 (#9272, #10334).
+since moved to `trusty-memory` as `trusty_memory::engine`, and the
+`memory-core` feature was removed in 0.67.0.
 
 Each subsystem is feature-gated so consumers only pay for what they use.
 
@@ -45,7 +49,7 @@ trusty-common = { version = "0.8", features = ["axum-server", "mcp", "rpc", "emb
 | `embedder-client` | UDS JSON-RPC client for the `trusty-embedderd` sidecar (formerly `trusty-embedder-client`) |
 | `symgraph` | Contracts surface only: `EntityType`, `RawEntity`, `EdgeKind` — no tree-sitter |
 | `symgraph-parser` | Full symbol graph: tree-sitter grammars, `SymbolGraph`, emitter, editor |
-| `bm25` | Zero-dependency BM25 lexical index + code-aware tokenizer (issue #156) |
+| `bm25` | Zero-dependency BM25 lexical index + code-aware tokenizer |
 | `tickets` | Unified ticketing MCP server (GitHub / JIRA / Linear backends; formerly `trusty-tickets`) |
 | `monitor-tui` | ratatui + crossterm dashboard TUI for the trusty-search/trusty-memory daemons (formerly `trusty-monitor-tui`) |
 | `cli-help` | Declarative help-config parsing (serde_yaml + strsim + indexmap) |
@@ -118,9 +122,9 @@ Middleware order: `CorsLayer` → `TraceLayer` → `CompressionLayer` (gzip,
 
 ### MCP / JSON-RPC Primitives — moved to `trusty-mcp`
 
-ADR-0040 (#5803) moved `Request`, `Response`, `JsonRpcError`, `error_codes`,
+`Request`, `Response`, `JsonRpcError`, `error_codes`,
 `initialize_response`, `run_stdio_loop`, `ServiceDescriptor`, `OpenRpcBuilder`,
-`ensure_daemon_up`, and `ensure_daemon_up_single_flight` into the separate
+`ensure_daemon_up`, and `ensure_daemon_up_single_flight` live in the separate
 [`trusty-mcp`](../trusty-mcp/README.md) crate. Depend on that crate and import
 `trusty_mcp::…`; there is no re-export here, so `trusty_common::mcp` is gone.
 
@@ -203,7 +207,7 @@ library slot. Enable it in at most one crate per build graph (typically
 
 ## Migrations (`migrations` feature)
 
-Shared schema-migration kernel (issue #179) for long-lived trusty-* stores.
+Shared schema-migration kernel for long-lived trusty-* stores.
 Replaces the ad-hoc "if schema_version < N { … }" branches in trusty-search
 and trusty-memory with one ordered runner that stamps a `SchemaVersion`
 after each successful step.
@@ -248,19 +252,19 @@ cargo test -p trusty-common --features axum-server,mcp,rpc,symgraph
 cargo test -p trusty-common --features embedder -- --include-ignored
 ```
 
-### `cargo test -p trusty-common` names its features, always (#4901)
+### `cargo test -p trusty-common` names its features, always
 
 `default = []`, so a feature-less test run compiles none of the 25+ gated
 modules. It used to run 328 of the crate's ~2062 tests and exit 0 — including
-with a `memory_core` file that did not compile, which is how PR #4899 reported
-a green gate before the correct code existed. `build.rs` now detects that build
+with a `memory_core` file that did not compile, which reported a green gate
+before the correct code existed. `build.rs` now detects that build
 and `src/lib.rs` turns it into a `compile_error!`, so the feature-less form
 fails instead of passing. `cargo build` / `cargo check` and every consumer crate
 are unaffected: the guard is `cfg(test)`-scoped.
 
 | What you changed | Command |
 |---|---|
-| the memory engine (`memory_core` until #9271) | not here: `cargo test -p trusty-memory --no-fail-fast` |
+| the memory engine (formerly `memory_core`) | not here: `cargo test -p trusty-memory --no-fail-fast` |
 | any other gated module | `cargo test -p trusty-common --features <feature>` |
 | only unconditional modules (`port`, `slug`, `chat`, …) | `cargo test -p trusty-common --features unconditional-only` |
 
@@ -271,7 +275,7 @@ where feature unification pulls in what the consumers enable.
 
 ## Migration Notes
 
-### 0.15.0 — `fact_hash_str` algorithm change (issue #1116)
+### 0.15.0 — `fact_hash_str` algorithm change
 
 **Breaking: persisted KG entity IDs will change.** `fact_hash_str` previously
 derived entity ID suffixes with `std::collections::hash_map::DefaultHasher`

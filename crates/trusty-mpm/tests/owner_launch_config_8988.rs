@@ -316,7 +316,16 @@ fn settings_file(args: &[String]) -> (PathBuf, serde_json::Value) {
         EgressGuardState::Present,
         "{body}"
     );
-    body.as_object_mut().expect("an object").remove("hooks");
+    let map = body.as_object_mut().expect("an object");
+    map.remove("hooks");
+    // #12077: every tm launch's body also carries tm's `statusLine`.
+    let status = map
+        .remove("statusLine")
+        .expect("the body carries tm's statusLine");
+    assert!(
+        trusty_mpm::core::claude_sandbox::is_tm_statusline_entry(&status),
+        "{status}"
+    );
     (path, body)
 }
 

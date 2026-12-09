@@ -166,6 +166,8 @@ fn every_declared_set_is_a_named_constant() {
             CONSOLE_SET,
             REVIEW_SET,
             INSTALLER_SET,
+            // #12265
+            ARCHITECT_SET,
         ]
     );
 }
@@ -320,7 +322,8 @@ fn hardened_runtime_policy() {
     // #11587: trusty-browser signs itself with Hardened Runtime; the other
     // new sets are untested under it and stay explicit-only.
     assert!(use_hardened_runtime(BROWSER_SET, false));
-    for set in [CONSOLE_SET, REVIEW_SET, INSTALLER_SET] {
+    // #12265: ARCHITECT_SET is explicit-only too.
+    for set in [CONSOLE_SET, REVIEW_SET, INSTALLER_SET, ARCHITECT_SET] {
         assert!(use_hardened_runtime(set, true), "{set}");
         assert!(!use_hardened_runtime(set, false), "{set}");
     }

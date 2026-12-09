@@ -10,7 +10,8 @@
 //! for the next `NotConnected`. [`WorkflowWire`] is the one connection
 //! workflow mode opens at start; a failure closes it for good.
 //! Test: `connect_exchange_replays_byte_identically` and
-//! `workflow_exchange_replays_byte_identically` in `tests/parity_mcp.rs`.
+//! `workflow_exchange_replays_byte_identically` in `tests/parity_mcp.rs`;
+//! `mcp_session_tests.rs` (#12761).
 
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
@@ -125,6 +126,8 @@ pub struct CodeSession {
     wire: Option<UnixStream>,
     /// #11239: the last `GrantEnded` reason, so `NotConnected` says why.
     ended: Option<String>,
+    /// #12761: the grant the held connection attached to, from the attach acknowledgement.
+    grant: Option<String>,
 }
 
 impl CodeSession {
@@ -134,6 +137,7 @@ impl CodeSession {
             path,
             wire: None,
             ended: None,
+            grant: None,
         }
     }
 
@@ -189,11 +193,21 @@ impl CodeSession {
     }
 
     /// `browser_connect`: attach to a connected profile (no code).
+    ///
+    /// Why: a held connection whose grant ended (an extension reload brings a
+    /// new browser incarnation) must not block its own reconnect (#12761).
+    /// What: refuses `AlreadyConnected` only while the held connection is open
+    /// and the broker still lists its grant (`held_grant_listed`); otherwise
+    /// drops it and attaches anew.
+    /// Test: `a_held_connection_whose_grant_ended_reconnects`,
+    /// `a_held_connection_whose_grant_is_listed_is_already_connected`,
+    /// `a_failed_grant_probe_keeps_the_held_connection`.
     pub fn connect(&mut self, profile: Option<&str>) -> Result<Json, Json> {
-        if self.wire.as_ref().is_some_and(Self::alive) {
+        if self.wire.as_ref().is_some_and(Self::alive) && self.held_grant_listed() {
             return Err(local("AlreadyConnected", ALREADY_CONNECTED));
         }
         self.wire = None;
+        self.grant = None;
         self.ended = None; // a new attempt never reports the old grant's end
         self.wire = Some(open(&self.path).map_err(|_| Self::unavailable())?);
         let mut hello = Json::object([("op", Json::from("attach"))]);
@@ -205,7 +219,27 @@ impl CodeSession {
             self.wire = None; // The broker closes a refused attach; so do we.
             return Err(reply);
         }
+        let grant = reply.get("grant").and_then(Json::as_str);
+        self.grant = grant.map(str::to_owned);
         Ok(reply)
+    }
+
+    /// #12761: whether the broker still lists the held connection's grant
+    /// (`profiles`, a one-shot connection). An unknown grant, or a probe that
+    /// fails, answers true: the held connection is kept, as before this check.
+    fn held_grant_listed(&mut self) -> bool {
+        let Some(grant) = self.grant.clone() else {
+            return true;
+        };
+        let Ok(reply) = self.profiles() else {
+            return true;
+        };
+        match reply.get("profiles") {
+            Some(Json::Array(rows)) => rows
+                .iter()
+                .any(|row| row.get("grant").and_then(Json::as_str) == Some(grant.as_str())),
+            _ => true,
+        }
     }
 
     /// Any other op on the attached connection.
@@ -290,3 +324,7 @@ impl WorkflowWire {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "mcp_session_tests.rs"]
+mod tests;

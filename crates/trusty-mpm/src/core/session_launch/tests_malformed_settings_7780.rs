@@ -16,7 +16,7 @@
 //!   what cannot be made, and the rewrite must not happen without it.
 //! - `write_project_hooks_backs_up_a_malformed_file_and_installs_the_pm_guard` —
 //!   the #1977 guard is installed over damage rather than skipped.
-//! - `write_enabled_plugins_backs_up_a_malformed_file_before_rewriting_it` —
+//! - `write_enabled_plugins_leaves_a_malformed_file_untouched_12077` —
 //!   the third writer on the same path.
 //! - `prepare_session_leaves_a_malformed_settings_file_untouched_12077` — the
 //!   real path: #12077 part 4c, no launch writer rewrites a malformed file.
@@ -167,8 +167,10 @@ fn write_project_hooks_backs_up_a_malformed_file_and_installs_the_pm_guard() {
     );
 }
 
+/// #12077: the plugin write records on the launch-settings record, so a
+/// malformed project file is neither copied aside nor rewritten.
 #[test]
-fn write_enabled_plugins_backs_up_a_malformed_file_before_rewriting_it() {
+fn write_enabled_plugins_leaves_a_malformed_file_untouched_12077() {
     let tmp = TempDir::new().unwrap();
     let project = tmp.path().join("repo");
     let config = tmp.path().join("cfg");
@@ -184,15 +186,18 @@ fn write_enabled_plugins_backs_up_a_malformed_file_before_rewriting_it() {
     seed_settings(&project, BROKEN);
 
     settings::write_enabled_plugins_with_trust(&project, Some(&config), false)
-        .expect("the plugin write proceeds after the copy");
+        .expect("the plugin write records the scope");
 
-    assert_eq!(copies(&project).len(), 1, "{:?}", copies(&project));
+    assert!(copies(&project).is_empty(), "{:?}", copies(&project));
     assert_eq!(
-        std::fs::read(project.join(".claude").join(&copies(&project)[0])).unwrap(),
+        std::fs::read(project.join(".claude").join("settings.json")).unwrap(),
         BROKEN
     );
+    let record = crate::core::session_launch::read_launch_keys(&project)
+        .expect("readable")
+        .expect("recorded");
     assert_eq!(
-        read_settings(&project)["enabledPlugins"]["aws-core@market"],
+        record["enabledPlugins"]["aws-core@market"],
         serde_json::json!(false)
     );
 }

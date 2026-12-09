@@ -1,13 +1,17 @@
 # trusty-assistants
 
-Formerly `trusty-agents`; #11632 renamed the crate and its binary (`tagent`
-is now `ta`, and `tagent` stays as a deprecated alias for one release).
+`trusty-assistants` (binary `ta`) is the assistant core: channels, listeners, memory, knowledge and OKG, with a stdio MCP dispatch surface.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
+Formerly `trusty-agents`. The binary is `ta`; `tagent` stays as a deprecated
+alias for one release.
 
 The assistant core of the trusty-* tools: per-assistant homes and OKG stores,
 channels and listeners, memory and knowledge, plus one serving surface — a
 stdio MCP server.
 
-#11632 cut the agent harness this crate used to be: the PM orchestrator and
+The crate has no agent harness. It has no PM orchestrator and
 CTRL controller, sub-agent subprocesses and their NDJSON IPC, the REPL, the
 workflow engine, the tmux manager, the HTTP API (`tagent --api`, `--serve`,
 `--port`), its Svelte/Tauri desktop UI, the Slack and Telegram bot gateways,
@@ -26,7 +30,7 @@ ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>
                          Hand a task to trusty-mpm or trusty-code
 ta config <verb> …       Manage inference provider credentials (API keys)
 ta config profile <verb> Show or set the user profile
-ta mcp-serve             Serve the dispatch_task tool as a stdio MCP server
+ta mcp-serve             Serve chat and dispatch_task as a stdio MCP server
 ```
 
 `ta <verb> --help` (or `-h`) prints that verb's usage and exits 0.
@@ -75,6 +79,34 @@ daemon (`ta ask-daemon <instance>`), which takes about 10 s; during that start
 asks reuse the running daemon and print no progress line. The daemon exits
 when idle. Each turn is appended to `~/trusty-agents/<id>/stores/ask-turns.jsonl`.
 
+To answer through an AMD Lemonade Server, set a `lemonade/<id>` model and the
+server's API root in the instance's `config.toml`. The address is used as
+written, with `/chat/completions` added; each instance has its own, and no
+API key is read. A `lemonade/` model without `base_url` is refused, and so is a
+`base_url` with no `lemonade/` model or with a user name or password in it. A
+failed request names the address tried. `brief_model` may be a `lemonade/`
+model too and uses the same address.
+
+```toml
+[ask]
+model = "lemonade/Qwen3-4B-GGUF"
+base_url = "http://127.0.0.1:8000/api/v1"
+```
+
+MCP clients can call `chat` with `{"instance":"izzie","question":"What did we decide?"}`. It uses the same instance history as `ta ask` and the console API.
+The Architect can call `post_decision` with `{"origin":"architect","instance":"izzie","key":"<key>","decision":"…"}`; each key gets one thread in `stores/threads/`, and a repeat returns the stored reply.
+
+An ask can call the read-only `service_directory` tool. It takes no arguments.
+For each local Trusty service it gives the id, the everyday names ("event
+service" is `trusty-events`), a one-line purpose, its health and what this
+assistant may do with it. The event bus's health is read in that call through
+`events.health` (a version that is not a short plain token prints as
+`unreadable`); the other services come second-hand from `console.fleet_status`.
+Each failure is named: no socket, connect refused, peer hung up, directory mode,
+timeout, RPC error, or a reply that does not decode. The output says when the
+data directory is overridden, and names a socket only relative to the data
+directory. The "may do" part lists the turn's registered tools for that service.
+
 ## `ta handoff`
 
 `ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>` hands one task
@@ -94,9 +126,11 @@ without one, `tm` uses the instance home.
 ta handoff izzie --to tc -- "add a --dry-run flag to the export script"
 ```
 
+An assistant can also propose a handoff to the Architect (`propose_handoff` target `architect`, no `project_dir` needed); `ta approve <instance> <key> --yes` sends it once with the assistant id, thread, channel and the instance's `[architect] authority` (only `advisory`, the default, is accepted; any other value is refused when `config.toml` loads).
+
 ## Where it keeps data
 
-The rename did not move any data (#11632, owner ruling Dcm):
+The rename did not move any data:
 
 | What | Path |
 |---|---|
@@ -117,7 +151,7 @@ The rename did not move any data (#11632, owner ruling Dcm):
 
 ## Install
 
-Install `ta` only, with `scripts/install-trusty-assistants-signed.sh` (#11650).
+Install `ta` only, with `scripts/install-trusty-assistants-signed.sh`.
 It runs `cargo install ... --bin ta --locked`, signs `ta` alone, and exits 1 if
 the `tagent` in the install root changed. Never install the `tagent` alias:
 the `tagent` in `~/.cargo/bin` comes from the older `trusty-agents` package and
@@ -134,6 +168,17 @@ personal or CTO template. Offline, for both instances:
 ```bash
 TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role personal izzie "hello"
 TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role cto cto-assistant "hello"
+```
+
+`scripts/e2e_assistants_recovery.sh` checks that one conversation survives a
+switch of transport and a restart. It sends turns through the
+console HTTP API and the MCP `chat` tool, restarts the console, the MCP client
+and the daemon, and asserts the order of the turn log. It runs offline with
+the echo mock, in an empty sandbox. `scripts/e2e_assistants_recovery_selftest.sh`
+covers its arguments and refusals without binaries.
+
+```bash
+scripts/e2e_assistants_recovery.sh --ta-bin "$T/debug/ta" --console-bin "$T/debug/trusty-console"
 ```
 
 ## Build and test

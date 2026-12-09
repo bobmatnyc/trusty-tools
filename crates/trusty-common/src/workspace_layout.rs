@@ -14,15 +14,15 @@
 //! one implementation, here in the crate all four already depend on.
 //!
 //! What: [`resolve_workspace_root`] and [`resolve_worktrees_dirname`] hold the
-//! precedence chains (**env > config > built-in default**); [`workspace_root`]
-//! and [`worktrees_dirname`] are the zero-argument forms that load
+//! precedence chains (**env > config > built-in default**); `workspace_root`
+//! and `worktrees_dirname` (feature `crate-config`) are the zero-argument forms that load
 //! [`WorkspaceLayoutConfig`] from trusty-mpm's `config.yaml` themselves.
 //! [`WorktreeDirNames`] resolves once and matches many times, for scan paths
 //! that must not re-read the config per directory entry.
 //!
 //! **Creation resolves one name; detection matches a superset.** A configured
 //! base retargets where new worktrees are *created*, but every detection site
-//! ([`WorktreeDirNames::matches`], [`is_worktrees_dirname`]) also keeps matching
+//! ([`WorktreeDirNames::matches`], `is_worktrees_dirname`) also keeps matching
 //! the built-in `.worktrees`, so worktrees already on disk when the operator
 //! retargets stay excluded from indexing, stay prunable, and keep resolving
 //! their workstream tag. Narrowing detection to the configured name alone would
@@ -70,12 +70,9 @@
 //!
 //! [`resolve_workspace_root`]: crate::workspace_layout::resolve_workspace_root
 //! [`resolve_worktrees_dirname`]: crate::workspace_layout::resolve_worktrees_dirname
-//! [`workspace_root`]: crate::workspace_layout::workspace_root
-//! [`worktrees_dirname`]: crate::workspace_layout::worktrees_dirname
 //! [`WorkspaceLayoutConfig`]: crate::workspace_layout::WorkspaceLayoutConfig
 //! [`WorktreeDirNames`]: crate::workspace_layout::WorktreeDirNames
 //! [`WorktreeDirNames::matches`]: crate::workspace_layout::WorktreeDirNames::matches
-//! [`is_worktrees_dirname`]: crate::workspace_layout::is_worktrees_dirname
 
 use std::path::{Path, PathBuf};
 
@@ -331,7 +328,7 @@ impl WorktreeDirNames {
         }
     }
 
-    /// Resolve from an already-loaded config value (hermetic core of [`Self::resolve`]).
+    /// Resolve from an already-loaded config value (hermetic core of `Self::resolve`).
     pub fn from_configured(configured: Option<&str>) -> Self {
         Self {
             configured: resolve_worktrees_dirname(configured),

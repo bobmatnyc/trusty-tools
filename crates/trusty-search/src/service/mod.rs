@@ -53,6 +53,8 @@ pub mod project_map_state;
 pub mod project_resolve;
 pub mod query_timeout;
 pub mod reconcile;
+// #10664 D3b: the daemon-wide automatic rebuild queue for embedder mismatches.
+pub mod auto_rebuild;
 pub mod reindex;
 pub mod roots_registry;
 // #8883: indexes this daemon serves but never rebuilds.
@@ -70,9 +72,13 @@ pub mod shutdown_flush;
 pub mod rpc;
 pub mod socket;
 pub mod stall_tracker;
+// #12840: one daemon per production data dir, on the production socket.
+pub mod start_socket_gate;
 // #8438: the registry-resolved storage layout every write path resolves through.
 pub(crate) mod storage_layout;
 pub mod timeout_recovery;
+// #12365: rescan of roots.toml roots a warm-boot probe stall skipped.
+pub mod skipped_root_recovery;
 pub mod ui;
 // #10551: embed only the chunks with no vector, by hand or on a backoff.
 pub mod embed_missing;

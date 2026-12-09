@@ -225,6 +225,12 @@ pub async fn spawn_managed(
     // the message names the two-step remedy that does.
     crate::core::local_repo_url::require_local_repo_url(&params.repo_url)
         .map_err(|e| e.to_string())?;
+    // #12077 AC3: an opted-in spawn that cannot run on its workspace tmux server
+    // (the daemon's `TM_WORKSPACE_TMUX` and tmux decide) is refused before any
+    // worktree, tmux session or record exists.
+    let mgr = state.session_manager().await;
+    mgr.require_launch_target(params.repo_url.as_ref(), params.claude_sandbox)
+        .map_err(|e| e.to_string())?;
 
     // Step 0.4 — MCP SPAWN GATE (#1836, #1837): an MCP-triggered spawn (never a
     // `tm launch`/`tm ticket`/SM-STDIO call — see `SpawnParams::mcp_initiated`)
@@ -796,7 +802,7 @@ fn reconnect_candidate(
 /// (fail-open); (6) marks `Active`; (7) spawns the runtime. A spawn failure
 /// marks the record errored (non-fatal).
 /// Test: covered transitively by the in-project spawn integration tests;
-/// `prepare_inproject_session_writes_statusline` in this module's `tests`
+/// `prepare_inproject_session_runs_the_prep_12077` in this module's `tests`
 /// submodule exercises the new prep-call in isolation (hermetic — no daemon,
 /// tmux, or git required).
 pub(super) async fn spawn_managed_inproject(
@@ -859,7 +865,7 @@ pub(super) async fn spawn_managed_inproject(
     emit(ProvisioningStage::CreatingTmuxSession);
     let mgr = state.session_manager().await;
     let record = mgr
-        .create_with_reserved_name(
+        .create_with_reserved_name_sandboxed(
             *session_id,
             reserved_name,
             params.task.clone(),
@@ -870,6 +876,7 @@ pub(super) async fn spawn_managed_inproject(
             runtime,
             params.ephemeral.unwrap_or(false),
             false, // workspace_owned: worktrees are inside the base clone; not auto-deletable
+            params.claude_sandbox, // #12077 AC3: refused, never the default server
         )
         .await
         .map_err(|e| {
@@ -1068,13 +1075,10 @@ pub(super) async fn front_gate_or_escalate(
 /// the SAME runtime backend in the fresh tmux session (no re-clone) and returns
 /// the final record.
 ///
-/// #1913 self-heal: sessions spawned via the (now-fixed) in-project worktree
-/// path before this fix landed never ran `prepare_session` at all, so their
-/// workspace may be permanently missing the `statusLine` config key. Every
-/// resume defensively re-applies [`crate::core::session_launch::ensure_status_line`]
-/// — the ONE prep step confirmed idempotent/non-clobbering by its own doc
-/// comment — so such a session self-heals the next time it is resumed. The
-/// broader prep pipeline is only PARTLY skipped here — see the next paragraph.
+/// #12077: the #1913 resume `statusLine` self-heal is retired; the resumed
+/// launch's `--settings` body carries tm's `statusLine`, and the resume writes
+/// it into no file. The broader prep pipeline is only PARTLY skipped here —
+/// see the next paragraph.
 ///
 /// #4873 correction. This comment used to claim that "agent/skill redeploy,
 /// CLAUDE.md merge, MCP injection" were all intentionally NOT re-run on
@@ -1114,8 +1118,8 @@ pub(super) async fn front_gate_or_escalate(
 /// `the_reaper_leaves_a_session_whose_resume_is_in_flight_alone` cover the two
 /// consequences of the #8233 claim's span; the HTTP `resume_managed_session` tests and the MCP
 /// `session_resume_unknown_id_errors` test cover the route;
-/// `resume_managed_backfills_missing_status_line` in
-/// `tests/session_manager_mvp.rs` covers the self-heal call added here;
+/// `resume_managed_writes_no_status_line_12077` in
+/// `tests/session_manager_mvp.rs` covers the retired self-heal (#12077);
 /// `core::session_launch::worktree_sync`'s own unit tests cover the sync/
 /// self-heal primitives; `an_operator_resume_reactivates_the_bound_decommissioned_project`,
 /// `an_operator_resume_leaves_an_unbound_decommissioned_project_decommissioned`
@@ -1159,14 +1163,8 @@ pub async fn resume_managed(
     // worktree silently drift from `origin/main` forever.
     crate::core::session_launch::resume_self_heal(&workspace, &record.id.to_string()).await;
 
-    // Defensive self-heal (#1913): best-effort, never blocks the resume.
-    // #8545: the user tier under the daemon's home, which an isolated test pins.
-    if let Err(e) = state.ensure_status_line(&workspace) {
-        warn!(
-            id = %record.id,
-            "resume_managed: statusline self-heal failed (non-fatal): {e}"
-        );
-    }
+    // #12077: the #1913 statusLine self-heal is retired; the resumed launch's
+    // `--settings` body carries tm's `statusLine`, so no file is written.
 
     // Deployment-completeness check (#2158, made non-blocking by #2172): a
     // false positive must never withhold the runtime launch.

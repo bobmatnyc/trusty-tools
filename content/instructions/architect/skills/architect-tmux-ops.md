@@ -3,7 +3,7 @@ name: architect-tmux-ops
 description: Architect skill. Load before any tmux capture or send, before classifying an input box, before any send-keys or dialog pick, and before any zsh command that takes a tmux or process target. Covers exact targets, the two-step send through scripts/relay.sh, input-box classes, Claude Code input-box traps, Monitor pipe flushing, PID waits and zsh `=` quoting. Architect only.
 user-invocable: true
 metadata:
-  version: "0.2.0"
+  version: "0.2.1"
 category: monitoring
 tags: [architect, tmux, send, input-box]
 effort: high
@@ -34,7 +34,7 @@ a live session look dead.
 | List panes with paths | `tmux list-panes -a -F '#{session_name} #{pane_id} #{window_id} #{pane_current_path} #{pane_current_command}'` |
 | Capture a pane | `tmux capture-pane -t '=<session>:' -p -S -40` (last 40 lines plus scrollback) |
 | Classify the input box | `tm architect input-state '=<session>:'` or `python3 scripts/input-state.py '=<session>:'`: `empty`, `suggestion`, `typed`, `no-prompt` or `missing` |
-| Send a relay | `scripts/relay.sh <session> '<text>'` (the two-step send below, refusing on doubt) |
+| Send a relay | `scripts/relay.sh [--no-task] [--owner] <session> '<text>'` (the two-step send below, refusing on doubt) |
 | Type literal text by hand | `tmux send-keys -t '=<session>:' -l '<text>'` (no Enter) |
 | Submit by hand | `tmux send-keys -t '=<session>:' Enter`, as a separate call |
 | Pick a dialog option | `tmux send-keys -t '=<session>:' Down` (or `Up`), capture to confirm the `❯` sits on the intended option, then `Enter` |
@@ -58,6 +58,15 @@ Step 4 is yours: capture the pane and confirm a submitted turn and an
 acknowledgement. Exit 1 means nothing was submitted; record it and look
 again next pass. When `NOT-OURS` left your text in the box, it is still your
 text: clear it on the next pass only after you capture and confirm that.
+
+A relay names the task it serves: put `Task: <id>` with an Intent Ledger id
+anywhere in the text, such as `Task: zz-T0x@0101` or `Task: zz-T0x`. A
+dashboard id (`T93`) does not count. Before typing, `relay.sh` checks for it.
+The setting is `[pm] task_ref_mode` in tm's config.toml. In `warn` (the 2.0
+default) a relay without one is sent with one `WARN` line on stderr. In
+`refuse` it exits 1 with `NO-TASK` and types nothing. Two flags, before the
+session name, skip the check: `--no-task` for a framework cue and `--owner`
+for the owner's own words relayed. No text in the relay skips it.
 
 <!-- rule:r-090 -->
 ### Optional MCP tmux server

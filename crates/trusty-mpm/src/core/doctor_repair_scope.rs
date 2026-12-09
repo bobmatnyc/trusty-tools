@@ -8,8 +8,9 @@
 //! `tm doctor` reported them as "NOT loaded". The `session_scope` check now
 //! names that gap; this is the arm that closes it.
 //!
-//! What: [`repair_session_scope`] emits at most two [`RepairStep`]s — the
-//! project-tier `enabledPlugins` map, and the composed session-MCP file — each
+//! What: [`repair_session_scope`] emits at most two [`RepairStep`]s — #12077: the
+//! `enabledPlugins` map on the launch-settings record (never the project file),
+//! and the composed session-MCP file — each
 //! only when what is on disk differs from what a launch would write, and each
 //! performed by the SAME function the launch path calls
 //! ([`crate::core::session_launch::write_enabled_plugins_with_trust`],
@@ -142,7 +143,7 @@ fn plugin_step(
     }
 
     let what = format!(
-        "re-apply the project-tier `{ENABLED_PLUGINS_KEY}` scope — {} key(s): {}",
+        "record the `{ENABLED_PLUGINS_KEY}` scope on the launch-settings record — {} key(s): {}",
         plan.drift.len(),
         plan.drift
             .iter()

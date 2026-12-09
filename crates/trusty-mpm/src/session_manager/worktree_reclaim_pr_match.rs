@@ -50,7 +50,8 @@ use std::path::Path;
 use serde::Deserialize;
 
 use super::git_ceiling::bounded_git_output;
-use super::worktree_reclaim::{BranchPrState, PrIndex, pr_state_for_branch};
+use super::worktree_pr_rest::{github_refusal, note_github_failure, pr_state_for_branch};
+use super::worktree_reclaim::{BranchPrState, PrIndex};
 use super::worktree_reclaim_gh::{
     GH_TIMEOUT, gh_pr_list_command, resolve_daemon_gh_env, run_with_timeout,
 };
@@ -383,8 +384,8 @@ fn vouches_for_head(
 /// One function is what keeps the widening from reaching only half the
 /// destructive path.
 /// What: the bulk index's answer, then — only when `per_branch_fallback` is set
-/// — the #6561 targeted retry for a branch a truncated or failed index could
-/// not resolve, then [`resolve_landing`]. With `per_branch_fallback` clear the
+/// — the #6561 retry for a branch a truncated index could not resolve (a
+/// FAILED index is not retried, #12640), then [`resolve_landing`]. With `per_branch_fallback` clear the
 /// index's answer is returned unchanged, which is what keeps the `tm doctor`
 /// probe inside its three-second budget.
 ///
@@ -393,6 +394,7 @@ fn vouches_for_head(
 /// Without `per_branch_fallback` both fields hold the index's answer.
 /// Test: `resolve_with_index_without_fallback_never_calls_the_probe`,
 /// `resolve_with_index_retries_a_truncated_index_per_branch`,
+/// `a_refused_index_sends_no_lookup_per_branch_12640`,
 /// `survey_reclaims_a_round_sibling_of_a_merged_pr`,
 /// `worktree_8109_a_head_commit_match_is_not_the_branchs_own_pr`.
 pub(crate) fn resolve_with_index(
@@ -410,14 +412,13 @@ pub(crate) fn resolve_with_index(
             landing: pr,
         };
     }
-    // #6561: a truncated or FAILED bulk lookup retries per-branch. The bulk
-    // call and the targeted one can fail for different reasons (a page limit is
-    // not an auth failure), and only the targeted one resolves a branch older
-    // than the bulk window.
-    if matches!(
-        pr,
-        BranchPrState::Unknown | BranchPrState::LookupFailed { .. }
-    ) && !index.is_complete()
+    // #6561: a TRUNCATED bulk lookup retries per-branch, which reads the
+    // repository's listing rather than asking about the branch (#12640).
+    // #12640: a FAILED one does not — a refused listing used to send one more
+    // refused call per branch, and the failure already blocks.
+    if matches!(pr, BranchPrState::Unknown)
+        && !index.is_complete()
+        && index.failure().is_none()
         && let Some(branch) = branch
     {
         pr = probe.state_for_head(registry_root, branch);
@@ -493,6 +494,11 @@ pub(crate) fn merged_prs_containing_in(
     repo: &str,
     sha: &str,
 ) -> Result<Vec<MergedPrHead>, String> {
+    // #12640: no search while GitHub's refusal pause holds, and a refused
+    // search arms that pause for every later survey call.
+    if let Some(reason) = github_refusal() {
+        return Err(reason);
+    }
     let stdout = worktree_reclaim_gh_gate::shared()
         .poll(registry_root, &format!("merged-sha:{repo}:{sha}"), || {
             let gh_env = resolve_daemon_gh_env(registry_root, repo)?;
@@ -502,7 +508,10 @@ pub(crate) fn merged_prs_containing_in(
                 .args(["--json", COMMIT_SEARCH_JSON_FIELDS]);
             run_with_timeout(cmd, GH_TIMEOUT)
         })
-        .map_err(|f| format!("{f} (repository searched: {repo})"))?;
+        .map_err(|f| {
+            note_github_failure(&f.to_string());
+            format!("{f} (repository searched: {repo})")
+        })?;
     serde_json::from_str(&stdout)
         .map_err(|e| format!("`gh pr list --repo {repo} --search {sha}` JSON did not parse: {e}"))
 }
@@ -510,8 +519,8 @@ pub(crate) fn merged_prs_containing_in(
 /// The production [`LandingProbe`] — real `gh`, real `git` (#7267).
 ///
 /// Why: every call it makes goes through the module that already owns that
-/// capability — `worktree_reclaim::pr_state_for_branch` for a branch's
-/// pull requests, `worktree_reclaim_gh` for spawning `gh` under the resolved
+/// capability — `worktree_pr_rest::pr_state_for_branch` for a branch's
+/// pull requests (its repository's REST listing, #12640), `worktree_reclaim_gh` for spawning `gh` under the resolved
 /// identity and the hang gate, `worktree_safety::git_command` for a `git` that
 /// ambient config cannot steer. Nothing here re-implements one of those.
 /// What: the four probe methods, each failing with a string the ladder logs.

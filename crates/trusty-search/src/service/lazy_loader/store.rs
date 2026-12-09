@@ -6,6 +6,7 @@
 //! What: two `DashMap`s — one for persisted metadata, one for loading gates.
 //! Test: `cold_store_*` tests in the parent module's `tests` block.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use dashmap::DashMap;
@@ -129,6 +130,10 @@ pub enum ColdReason {
     /// was slow, not wrong, and nothing else will come along to name this id —
     /// so it must be retried rather than left waiting for a query (#4250).
     TimedOut,
+    /// Skipped at warm boot because its volume probe stalled (#12365). A lazy
+    /// load re-probes the root first, so a still-stalled volume answers 503
+    /// rather than hanging a request or failing the entry for good.
+    ProbeSkipped,
 }
 
 /// A cold entry paired with an opaque identity token (issue #3995 round 5).
@@ -199,6 +204,32 @@ pub struct ColdIndexStore {
     /// colocated index reported `removed: true` and then resurrected on the
     /// next warm boot's rescan.
     failed_entries: Arc<DashMap<IndexId, PersistedIndex>>,
+    /// Tracked `roots.toml` roots the warm-boot discovery scan skipped because
+    /// their volume probe stalled (#12365). Their index ids are unknown until
+    /// the root is scanned, so they are held by root, not by id.
+    skipped_roots: Arc<DashMap<PathBuf, ()>>,
+    /// #12810: ids whose restore is running, possibly detached after its
+    /// deadline. Held by a [`RestoreInFlight`] guard until the restore ends.
+    restores_in_flight: Arc<DashMap<IndexId, ()>>,
+}
+
+/// Marks one id's restore as running; dropping it clears the mark (#12810).
+///
+/// Why: a bounded restore keeps running on the blocking pool after its
+/// deadline. A second restore started meanwhile opens the same redb file.
+/// What: removes the id from the store's in-flight set on drop, so moving the
+/// guard into the restore closure holds the mark until that closure ends.
+/// Test: `restore_outlasting_the_deadline_answers_loading_then_serves`,
+/// `cold_store_restore_in_flight_guard_clears_on_drop`.
+pub struct RestoreInFlight {
+    set: Arc<DashMap<IndexId, ()>>,
+    id: IndexId,
+}
+
+impl Drop for RestoreInFlight {
+    fn drop(&mut self) {
+        self.set.remove(&self.id);
+    }
 }
 
 impl ColdIndexStore {
@@ -349,6 +380,82 @@ impl ColdIndexStore {
              recorded as a TIMEOUT so the recovery pass retries it on a backoff rather \
              than waiting for a query that may never name it (issue #4250)."
         );
+    }
+
+    /// Park entries whose warm-boot volume probe stalled (#12365).
+    ///
+    /// Why: the boot used to drop these entries outright, so they reached
+    /// neither the registry nor this store and answered index-not-found until
+    /// a restart — on Linux, where every path shares one volume key, that was
+    /// every index after one stall.
+    /// What: inserts each entry as [`ColdReason::ProbeSkipped`] and logs one
+    /// WARN per entry. `resolve_or_load_index` re-probes the root before it
+    /// loads one of these.
+    /// Test: `probe_stalled_entry_is_parked_cold_not_dropped`,
+    /// `probe_skipped_index_waits_for_its_volume_then_loads`.
+    pub fn park_probe_skipped(&self, entries: Vec<PersistedIndex>) {
+        for entry in &entries {
+            tracing::warn!(
+                index_id = %entry.id,
+                "warm-boot: index '{}' skipped because its volume probe stalled — PARKED \
+                 cold; the first request after the volume answers loads it (#12365)",
+                entry.id,
+            );
+        }
+        self.register_with_reason(entries, ColdReason::ProbeSkipped);
+    }
+
+    /// True when `id` is parked because its warm-boot volume probe stalled.
+    ///
+    /// Test: `probe_skipped_index_waits_for_its_volume_then_loads`.
+    pub fn is_probe_skipped(&self, id: &IndexId) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|e| e.value().reason == ColdReason::ProbeSkipped)
+    }
+
+    /// How many indexes and roots a warm-boot probe stall still holds back.
+    ///
+    /// Why (#12365): `/health` reports `indexes_skipped_tcc` from this live
+    /// count, so an index that came back stops being reported as skipped.
+    /// What: `ProbeSkipped` entries plus skipped `roots.toml` roots not yet
+    /// rescanned; a loaded, failed or rescanned one has left.
+    /// Test: `health_clears_the_probe_skip_once_the_index_loads`,
+    /// `stalled_colocated_root_is_counted_then_rescanned`.
+    pub fn probe_skipped_len(&self) -> usize {
+        let entries = self
+            .entries
+            .iter()
+            .filter(|kv| kv.value().reason == ColdReason::ProbeSkipped)
+            .count();
+        entries + self.skipped_roots.len()
+    }
+
+    /// Hold tracked roots whose boot discovery scan a probe stall skipped.
+    ///
+    /// Test: `stalled_colocated_root_is_counted_then_rescanned`.
+    pub fn park_skipped_roots(&self, roots: Vec<PathBuf>) {
+        for root in roots {
+            tracing::warn!(
+                root = %root.display(),
+                "warm-boot: colocated root skipped because its volume probe stalled — \
+                 held for a rescan once the volume answers (#12365)"
+            );
+            self.skipped_roots.insert(root, ());
+        }
+    }
+
+    /// Snapshot the skipped roots still awaiting a rescan (#12365).
+    pub fn skipped_roots(&self) -> Vec<PathBuf> {
+        self.skipped_roots
+            .iter()
+            .map(|kv| kv.key().clone())
+            .collect()
+    }
+
+    /// Forget a skipped root once it has been rescanned (#12365).
+    pub fn clear_skipped_root(&self, root: &Path) {
+        self.skipped_roots.remove(root);
     }
 
     /// True when `id` is in the cold store (registered but not yet loaded).
@@ -622,6 +729,39 @@ impl ColdIndexStore {
         self.entries.remove(id);
         self.failed_entries.remove(id);
         self.loading_gates.remove(id);
+    }
+
+    /// Claim the in-flight mark for `id`'s restore (#12810).
+    ///
+    /// Why: see [`RestoreInFlight`]. What: `None` when a restore of `id` is
+    /// already running; otherwise the guard that holds the mark.
+    /// Test: `cold_store_restore_in_flight_guard_clears_on_drop`.
+    pub fn begin_restore(&self, id: &IndexId) -> Option<RestoreInFlight> {
+        match self.restores_in_flight.entry(id.clone()) {
+            dashmap::mapref::entry::Entry::Occupied(_) => None,
+            dashmap::mapref::entry::Entry::Vacant(v) => {
+                v.insert(());
+                Some(RestoreInFlight {
+                    set: Arc::clone(&self.restores_in_flight),
+                    id: id.clone(),
+                })
+            }
+        }
+    }
+
+    /// Whether a restore of `id` is running (#12810).
+    pub fn is_restore_in_flight(&self, id: &IndexId) -> bool {
+        self.restores_in_flight.contains_key(id)
+    }
+
+    /// Drop a stale failed mark once `id` registered successfully (#12810).
+    ///
+    /// Why: a failed mark used to outlive the registration that disproved it,
+    /// so the next residency park made every query answer
+    /// `index_restore_failed` until a restart.
+    /// Test: `on_demand_registration_clears_a_stale_failed_mark`.
+    pub fn clear_failed(&self, id: &IndexId) {
+        self.failed_entries.remove(id);
     }
 
     /// Acquire or create the per-index loading gate.

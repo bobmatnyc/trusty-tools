@@ -16,7 +16,8 @@
 //! Limit: only a `PATH` lookup reaches a stub. A program that runs a binary
 //! by absolute path, or an undeclared name outside [`GUARDED`], reaches the
 //! host binary.
-//! Test: `tests/replay_fakes.rs`.
+//! Test: `tests/replay_fakes.rs`; stub install (#12153):
+//! `fake_dir_stubs_exec_while_a_sibling_thread_forks`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::ReplayError;
+use super::install::install_executable;
 use super::sandbox::Sandbox;
 use super::scrub::leaks;
 
@@ -268,6 +270,9 @@ fn trap(name: &str, log: &str) -> String {
     )
 }
 
+/// Writes one stub executable at a path; [`install_executable`] outside tests.
+type Installer = fn(&Path, &[u8]) -> Result<(), ReplayError>;
+
 /// A directory of stubs and their call log, removed on drop.
 pub(super) struct FakeDir {
     dir: Sandbox,
@@ -282,7 +287,15 @@ impl FakeDir {
         stubs: &BTreeMap<String, Vec<FakeAnswer>>,
         expand: &dyn Fn(&str) -> String,
     ) -> Result<Self, ReplayError> {
-        use std::os::unix::fs::PermissionsExt;
+        Self::build(stubs, expand, install_executable)
+    }
+
+    /// [`FakeDir::new`] with the stub writer named; tests pass a failing one.
+    fn build(
+        stubs: &BTreeMap<String, Vec<FakeAnswer>>,
+        expand: &dyn Fn(&str) -> String,
+        install: Installer,
+    ) -> Result<Self, ReplayError> {
         validate(stubs)?;
         let io = |what: &'static str| {
             move |source| ReplayError::Io {
@@ -301,10 +314,8 @@ impl FakeDir {
             .map(|(n, a)| (n.as_str(), stub(n, a, &log_s, expand)))
             .chain(traps.map(|n| (*n, trap(n, &log_s))));
         for (name, script) in scripts {
-            let path = bin.join(name);
-            std::fs::write(&path, script).map_err(io("write fake"))?;
-            let mode = std::fs::Permissions::from_mode(0o755);
-            std::fs::set_permissions(&path, mode).map_err(io("chmod fake"))?;
+            // #12153: no write fd a forking thread can inherit, so exec never ETXTBSYs.
+            install(&bin.join(name), script.as_bytes())?;
         }
         Ok(Self { dir, bin, log })
     }
@@ -388,3 +399,8 @@ pub(super) fn calls_diff(
         )),
     }
 }
+
+// #12153: install, bytes-and-mode and cp-failure tests for `FakeDir`.
+#[cfg(test)]
+#[path = "fakes_tests.rs"]
+mod tests;

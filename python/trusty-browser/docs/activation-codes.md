@@ -73,8 +73,12 @@ fields are refused.
   `debugger` (#11294). No `host_permissions`. The optional `https://*/*` stays
   declared. Adding a permission requires one re-approval per install (owner
   ruling 2026-11-15). The manifest declares no content scripts (the site
-  adapter is removed); the worker unregisters any `site-*` script a profile
-  registered under the removed site enrollment.
+  adapter is removed). At every start the worker unregisters any `site-*`
+  script a profile registered under the removed site enrollment, removes every
+  host permission the manifest does not declare (a per-site grant such as
+  `https://example.com/*`; `https://*/*` stays), and deletes the dead workflow
+  `pending` record from the extension's local storage. A failed step is
+  logged with `console.error` and never stops the worker (#12437).
 - Page code runs only through `chrome.scripting.executeScript` in the default
   `ISOLATED` world, on the top frame, of a tab the worker names by explicit id.
   `page_read` and `page_find` also inject into every frame (`allFrames`) and
@@ -147,6 +151,65 @@ earliest reconnect-grace deadline and ends what is due when it fires. An
 active grant whose browser is connected has no deadline. It is re-armed after
 every port loss or hello and every sweep, and cancelled with its in-flight
 sweep when the broker closes. A sweep that raises is logged and still re-arms.
+
+## Secret fields (#12246, #12437, Rust broker only)
+
+Owner ruling on #12437, "remove it": the per-site typing grant of #12246 is
+gone. A connected profile types into every field on every site, password,
+new-password and one-time-code fields included, with no popup click. A field
+is secret when its computed `type` is `password`, or any `autocomplete` token
+(case-insensitive) on the field or its editing host is `current-password`,
+`new-password` or `one-time-code`. `page_read` and `page_find` never report a
+secret field's `value`, and no name, `text` match or `include_text` text
+carries a secret field's content. No line, reply or refusal carries typed
+text; a `TextDropped` that reached a secret field has an empty `entered`. No
+socket answers `typing_grant`, `typing_grants`, `revoke_typing_grant` or
+`revoke_typing_grants`, and a typing op that carries `secret_origins` is
+`InvalidRequest`.
+
+### Ref versus focus
+
+A typing op reaches its field one of two ways.
+
+- **By ref** — `page_type`, and `page_press` with a `ref`. The worker runs
+  `pageKeys` in the ref's own document only: the lease's top document for a
+  plain ref, or the child `documentId` a read recorded for a frame-scoped ref
+  (#11808, "Actions in child frames"). Code:
+  `crates/trusty-browser/extension/pages.js` — `inject` and `injected` pick
+  the target document; the frame ref resolves in
+  `crates/trusty-browser/extension/pages_frames.js`
+  (`TrustyFrameActs.worker`, `of`). Live test:
+  `crates/trusty-browser/tests/extension/test_secret_fields_live.py`
+  `test_a_frame_ref_into_a_cross_origin_secret_field_types_with_no_grant`.
+- **By focus** — `page_type_at`, and `page_press` with a null `ref`.
+  `page_type_at` clicks, then runs the `Input.insertText` checks (dialog
+  answered, same document and origin), then `pageFocus` as the last step
+  before the text is sent. `pageFocus` runs in the lease's top document and
+  follows the focus down open and closed shadow roots and into same-origin
+  child frames. It follows the element at the click point down the same
+  chain. Two clicks move focus off that element by design and are accepted:
+  a click inside a `label` whose `control` is the focused element, and a
+  click under a shadow host whose `delegatesFocus` is true and whose shadow
+  tree holds the focused element. In every other case where the focused
+  element is not that element or one of its ancestors (the focus lagged the
+  click or moved after it, or a wrapper's script moved it with `focus()`),
+  `page_type_at` answers `NotTypable`. `page_press` with a null `ref` sends
+  keys to the top document's focused element. When the focus sits on a frame
+  owner whose document is not readable (a cross-origin `iframe` or `frame`,
+  an `embed`, an `object` holding another origin, a `fencedframe`), both
+  answer `NotTypable`, for every key, Enter included. An `embed` refuses
+  whatever its origin, because it has no `contentDocument`. In
+  `page_type_at` any exception also refuses `NotTypable`; in null-ref
+  `page_press` an exception answers `OutcomeUnknown`. Chrome has no API that
+  names the frame an owner element hosts (`chrome.runtime.getFrameId` is
+  Firefox-only), so typing into a cross-origin child through focus is
+  #12311. Code: `crates/trusty-browser/extension/pages.js` — `typable` and
+  `pageFocus` (`page_type_at`), `pageKeys` (`unreadableOwner`, null-ref
+  `page_press`). Live test: `test_secret_fields_live.py`
+  `test_page_type_at_types_only_in_readable_frames`.
+
+Use a frame-scoped ref from `page_read` or `page_find` to type into a
+cross-origin child frame.
 
 ## pair — `enrollment.sock` only
 
@@ -370,6 +433,7 @@ Refusals on these ops (`{"ok": false, "error": <name>, ...}`):
 | `NavigationPending` | `tab` | `page_read`: the tab is still loading a navigation 3 s after the read arrived, so the new document has not committed. The lease stays; read again (#11354) |
 | `StaleElement` | `tab` | `ref` names no element of this document's registry, the element is no longer connected (the page removed or replaced it), or its role or name changed (#11355). Call `page_read` and use its refs |
 | `NotEditable` | `tab` | `page_type`: the element is not a supported editable target |
+| `NotTypable` | `tab` | `page_type`, `page_type_at`, or `page_press`: the focus sits on a frame owner whose document is not readable (a cross-origin child frame, an `embed`, an `object` holding another origin, a `fencedframe`), or, for `page_type_at`, the focus does not hold the click point. Nothing was typed; the lease stays (#12246). Cross-origin child typing through focus is refused for now (#12311). A secret field never refuses (#12437; see "Secret fields") |
 | `NotSelectable` | `tab` | `page_select`: the element is not an enabled single-choice `select` |
 | `NoSuchOption` | `tab` | `page_select`: no enabled option has that value or label |
 | `Obscured` | `tab` | `page_click`: another element covers the element's centre; nothing was clicked |
@@ -514,6 +578,7 @@ build:
 | `DocumentChanged` | `tab`, `access`, `document` | `page_click`, `page_type`, `page_press`: the top document differs from `document`, or `document` is null |
 | `StaleElement` | `tab` | See "Element addressing" |
 | `NotEditable`, `NotSelectable`, `NoSuchOption`, `NotDraggable` | `tab` | See "Element addressing" |
+| `NotTypable` | `tab` | Focus on a frame owner whose document is not readable, or (`page_type_at`) focus that does not hold the click point (#12246, #12437) |
 | `Obscured` | `tab` | See "Element addressing" |
 | `DebuggerBusy` | `tab` | `chrome.debugger.attach` failed while the lease's document is current |
 | `InvalidUrl` | none | `page_navigate`: the URL fails the URL floor |
@@ -713,8 +778,9 @@ input, the child must confirm that a trusted pointerdown, mousedown or click
 reached the target; otherwise the click answers `OutcomeUnknown`.
 
 `page_press` with a null `ref` while focus sits inside a cross-origin child
-frame answers `NotEditable`: the keys would reach the `<iframe>` element in the
-top document. Pass the child's frame-scoped ref instead.
+frame answers `NotTypable`: the keys would reach the
+`<iframe>` element in the top document (#12246, "Ref versus focus"). Pass the
+child's frame-scoped ref instead.
 
 The reply (worker `result` and agent reply) adds `"frame": {"id": int,
 "origin": str}`, the child it ran in. The broker refuses a `frame` that is not
@@ -894,6 +960,15 @@ element, elements whose `id` or `class` contains `drop` (case-insensitive),
 `[data-drop]` and `[data-dropzone]` are reported too, so a bare-`div` drop
 zone has a ref.
 
+Reads and finds from the shipped extension (`crates/trusty-browser/extension`, #11359) also report an
+element with an `onclick` attribute, a `tabindex` of 0 or more, or a `cursor:pointer` it sets itself (its
+parent's cursor differs and no reported control contains it). Such an entry carries `"hint": "clickable"`.
+Any entry may carry `"hidden"`: `"aria-hidden"` or `"inert"` when it or an ancestor has the attribute,
+`"opacity"` for a zero opacity on it or an ancestor, `"clipped"` for a collapsed `clip` rect, an
+`inset(50%)` clip-path, or an `overflow: hidden`/`clip` ancestor that cuts its whole box. An entry carries
+`"covered": true` when `elementFromPoint` at its centre answers another element in its root or a root
+above it. A centre outside the viewport is not tested.
+
 ## Tab incarnation and documentId
 
 - **Tab incarnation (broker)**: a lease is keyed by `(peer.generation, tab)`,
@@ -1000,7 +1075,7 @@ Grant and lease fate per refusal:
 | Refusal | Grant | Lease |
 |---|---|---|
 | `InvalidRequest`, `InvalidUrl`, `Conflict`, `SessionFull` | stays | stays |
-| `PermissionNeeded`, `DocumentChanged`, `StaleElement`, `NotEditable`, `NotSelectable`, `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable` | stays | stays |
+| `PermissionNeeded`, `DocumentChanged`, `StaleElement`, `NotEditable`, `NotTypable`, `NotSelectable`, `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable` | stays | stays |
 | `StaleLease` | stays | already gone |
 | `TabClaimed` | stays | none taken |
 | `OutOfScope` | stays | dropped when one was named |

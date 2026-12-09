@@ -1,0 +1,209 @@
+"""One turn's event stream, mock or live, with the thread-name line removed (#12617).
+
+Why: ``server.py`` sits near its size cap, and the stream now also strips the
+reply's ``thread-name:`` line and records the reply in its thread, so the two
+emitters live here.
+What: ``emit_live`` makes one console ask whose question carries the naming
+request (``thread_names.ask_text``) and sends the answer, name line removed,
+as one ``chunk``; ``emit_script`` plays the mock script through a
+``NameFilter``, so a name line split over chunks never reaches the browser.
+Both store the shown text on the assistant's turn, record it in the turn's
+thread with the name, and, when the reply carried a name, send one
+``thread`` event ``{"id", "name", "project", "project_source"}`` before
+``done``. A reply with no name keeps the thread's name and sends no
+``thread`` event. A reply its thread file could not take is shown, then
+followed by one ``failure`` event ``{"error": "reply not saved: ..."}``
+before ``done``, so the page never takes a lost reply for a saved one.
+#12615: each turn also records its work for the folded transcript: ``work``
+(the text before each tool step and each tool step, in order), ``result``
+(the text after the last tool step), ``files`` (what its steps produced, each
+also sent as one ``file`` event ``{"name", "size", "kind", "url",
+"preview"?}`` after its tool step) and ``worked_ms``.
+#12453 I7: a live ask stopped by the turn's cancel route is saved
+``interrupted`` and ends with ``done`` only, or with one ``failure`` event
+before ``done`` when that save fails.
+#12453 Part F: a turn that finishes ``done`` records the ``ta-request`` fence
+its text ends with as ``request`` (``owner_requests.finished``). A failed
+live ask whose ``failed`` save also fails sends one ``failure`` event whose
+error carries both the ask error and the save error.
+Test: ``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_name_hidden.MockTableTests``, ``test_transcript.WorkRecordTests``,
+``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``.
+
+All custom prototype code will be ported to Tauri and Rust.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from typing import Any, Optional
+
+import mock_stream
+import owner_requests
+import pending_action
+import thread_names
+import turn_files
+import viz
+from console_backend import BackendError, Cancelled, ConsoleBackend
+from threads import ThreadError
+
+
+def _store(assistant: Any, turn_id: str, reply: str, name: Optional[str], **extra: Any) -> Optional[dict[str, Any]]:
+    """The reply into the turn's thread; the renamed thread's summary when the reply carried a name."""
+    tid = assistant.thread_of(turn_id)
+    if tid is None:
+        return None
+    assistant.threads.finish_turn(tid, turn_id, reply, name, **extra)
+    return assistant.threads.summary(tid) if name else None
+
+
+def _try_store(assistant: Any, turn_id: str, reply: str, name: Optional[str],
+               **extra: Any) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+    """``_store``; a failed write is logged and answered as ``(None, error text)``, never dropped (#12617)."""
+    try:
+        return _store(assistant, turn_id, reply, name, **extra), None
+    except ThreadError as e:
+        sys.stderr.write(f"turn_stream: reply of {turn_id} not saved: {e}\n")
+        return None, f"reply not saved: {e}"
+
+
+def _settle(handler: Any, renamed: Optional[dict[str, Any]], lost: Optional[str]) -> None:
+    """The renamed thread as one ``thread`` event, or the save failure as one ``failure`` event."""
+    if renamed:
+        handler._send_event("thread", {k: renamed[k] for k in ("id", "name", "project", "project_source")})
+    if lost:
+        handler._send_event("failure", {"error": lost})
+
+
+class Work:
+    """#12615: a turn's work steps in order, the text after the last one, and its produced files."""
+
+    def __init__(self) -> None:
+        self.t0 = time.monotonic()
+        self.steps: list[dict[str, Any]] = []
+        self.segment: list[str] = []
+        self.files: list[dict[str, Any]] = []
+
+    def tool(self, ms: int) -> None:
+        if self.segment:  # the text so far was work narration, not the result
+            self.steps.append({"kind": "text", "text": "".join(self.segment)})
+            self.segment = []
+        self.steps.append({"kind": "tool", "ms": ms})
+
+    def record(self) -> dict[str, Any]:
+        ms = int((time.monotonic() - self.t0) * 1000)
+        return {"work": self.steps, "result": "".join(self.segment), "files": self.files, "worked_ms": ms}
+
+
+def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBackend) -> None:
+    """One console ask; its final answer as one chunk, or one failure event.
+
+    The reply is stored on ``assistant`` before the stream is written, so
+    it lands in that assistant's thread even if the page has moved on.
+    """
+    work = Work()
+    try:
+        # #12617: the naming request rides on the question; no second model call.
+        # #12453: the window's thread id rides as thread_key, so the console keeps one ask thread per window.
+        reply = backend.ask(thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
+                            thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id))
+    except Cancelled:  # #12453 I7: the console connection was closed by the turn's cancel
+        # #12453 I7: a failed `interrupted` save is sent as a failure event, never dropped.
+        _settle(handler, *_try_store(assistant, turn_id, "", None, state="interrupted", **work.record()))
+    except BackendError as e:
+        _, lost = _try_store(assistant, turn_id, "", None, state="failed", error=str(e), **work.record())
+        # #12453 Part F: a failed `failed` save rides on the one failure event; stderr alone hides it.
+        handler._send_event("failure", {"error": f"{e}; {lost}" if lost else str(e)})
+    else:
+        # #12617: the name line is never shown. #12453: a Pending action block is left as stored.
+        text, found, name = pending_action.process(reply)
+        assistant.set_reply(turn_id, text, found)
+        work.segment.append(text)
+        # #12832 Dc4: the files the ask saved for this thread join the turn.
+        work.files.extend(turn_files.ask_saved(handler.server.assistants_dir, assistant, assistant.thread_of(turn_id), reply.files))
+        # #12453 Part F: a closing ta-request fence is recorded on the turn; the text is stored as is.
+        renamed, lost = _try_store(assistant, turn_id, text, name, viz=found, **owner_requests.finished(text),
+                                   **work.record())  # before any byte
+        handler._send_event("chunk", {"text": text})
+        if found:  # after the text, never before it
+            handler._send_event("viz", found)
+        _settle(handler, renamed, lost)
+    handler._send_event("done", {})
+
+
+def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
+    """Play the mock script: chunks through the name filter, tool content to the ledger only."""
+    srv = handler.server
+    sent: list[str] = []
+    shown: Optional[dict[str, Any]] = None
+    names = thread_names.NameFilter()  # #12617: holds back a partial name line between chunks
+    script = mock_stream.script_for(assistant.id, assistant.script or (), assistant.text_of(turn_id))
+    stored = False
+    work = Work()  # #12615
+    tid = assistant.thread_of(turn_id)
+    gate = pending_action.PendingGate()
+
+    def send(text: str) -> None:
+        if text:
+            handler._send_event("chunk", {"text": text})
+            sent.append(text)
+            work.segment.append(text)
+
+    def show_head(text: str) -> None:
+        nonlocal shown
+        text, found = viz.extract(text)
+        if found is not None and isinstance(found.get("text"), str):  # #12453: a table takeaway drops the name line too
+            found = {**found, "text": thread_names.split_name(found["text"])[0]}
+        shown = shown or found
+        send(names.feed(text))
+
+    def show_block(text: str) -> None:
+        blocks.append(text)
+        if not gate_open:  # the first block text: settle the name filter, keep a blank line before the block
+            gate_open.append(True)
+            send(names.finish()[0])
+            done = "".join(sent)
+            if done.strip():
+                send("\n" * max(0, 2 - (len(done) - len(done.rstrip("\n")))))
+        send(text)
+
+    gate_open: list[bool] = []
+    blocks: list[str] = []
+    try:
+        for seq, step in enumerate(script):
+            time.sleep(srv.delay)
+            if isinstance(step, mock_stream.Text):
+                head, block = gate.feed(step.text)  # #12453: a Pending action block is left as stored
+                show_head(head)
+                if block:
+                    show_block(block)
+                continue
+            # Tool content goes to the ledger only; the browser gets a marker.
+            base = {"turn_id": turn_id, "assistant": assistant.id, "seq": seq, "tool": step.name}
+            srv.ledger.record({**base, "phase": "call", "args": step.args, "ts": time.time()})
+            handler._send_event("tool", {"state": "running"})
+            started = time.monotonic()
+            time.sleep(srv.delay * 2)
+            srv.ledger.record({**base, "phase": "result", "result": step.result, "ts": time.time()})
+            handler._send_event("tool", {"state": "done"})
+            work.tool(int((time.monotonic() - started) * 1000))
+            if step.produces and tid:  # #12615: the file is stored with the thread, then linked
+                work.files.append(turn_files.save_produced(assistant, tid, *step.produces))
+                handler._send_event("file", work.files[-1])
+        show_head(gate.finish())  # a held partial line that never became a header
+        tail, name = names.finish()
+        send(tail)
+        if shown and blocks and "text" in shown:  # a table viz redraws the reply from its takeaway
+            shown = {**shown, "text": pending_action.attach(shown["text"], "".join(blocks))}
+        if shown:
+            handler._send_event("viz", shown)
+        stored = True
+        reply = "".join(sent)  # #12453 Part F: only a turn that finished done can hold a request
+        _settle(handler, *_try_store(assistant, turn_id, reply, name, viz=shown, **owner_requests.finished(reply),
+                                     **work.record()))
+        handler._send_event("done", {})
+    finally:
+        # The reply is the conversational text only: what clips may quote.
+        assistant.set_reply(turn_id, "".join(sent), shown)
+        if not stored:  # the browser left mid-turn: the thread keeps what was shown
+            _try_store(assistant, turn_id, "".join(sent), names.name, state="interrupted", viz=shown, **work.record())

@@ -50,7 +50,7 @@ pub fn default_dir(config_dir: &Path, repo_root: &str) -> PathBuf {
 }
 
 /// Python truthiness of a JSON value.
-fn truthy(v: &Value) -> bool {
+pub(crate) fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
         Value::Bool(b) => *b,
@@ -70,6 +70,16 @@ fn scan_tail(
     start: u64,
     want: impl Fn(&serde_json::Map<String, Value>) -> Option<Value>,
 ) -> std::io::Result<Option<Value>> {
+    scan_tail_with(path, start, |o| want(o).filter(truthy))
+}
+
+/// `_scan_tail(path, want, start)` with `want` answering `None` for "keep
+/// scanning" (#12294: `ctx-watch` returns its own records, not JSON values).
+pub(crate) fn scan_tail_with<T>(
+    path: &Path,
+    start: u64,
+    mut want: impl FnMut(&serde_json::Map<String, Value>) -> Option<T>,
+) -> std::io::Result<Option<T>> {
     let size = std::fs::metadata(path)?.len();
     if size == 0 {
         return Ok(None);
@@ -97,7 +107,7 @@ fn scan_tail(
             let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(line) else {
                 continue;
             };
-            if let Some(v) = want(&obj).filter(truthy) {
+            if let Some(v) = want(&obj) {
                 return Ok(Some(v));
             }
         }

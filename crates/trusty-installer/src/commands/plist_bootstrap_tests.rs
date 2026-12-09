@@ -681,6 +681,30 @@ fn supervisor_plist_binds_no_port() {
     );
 }
 
+/// PIN (#12468): the plist a fresh install writes passes no `--addr`.
+///
+/// Why: this supervisor plist is the only LaunchAgent `tctl install` writes for
+/// trusty-mpm. The `tm doctor` row `launchd_addr_flag` is red for a plist that
+/// passes the deprecated `--addr` (#12267), so a template that gained it would
+/// ship a red row on every fresh install. This is the writer half; the doctor
+/// row half is trusty-mpm's
+/// `a_fresh_install_leaves_the_row_green_and_writes_no_addr`.
+/// What: asserts neither `PLIST_TEMPLATE` nor the filled template contains
+/// `--addr`.
+/// Test: `supervisor_plist_template_passes_no_addr`.
+#[test]
+fn supervisor_plist_template_passes_no_addr() {
+    assert!(
+        !PLIST_TEMPLATE.contains("--addr"),
+        "PLIST_TEMPLATE must pass no --addr: {PLIST_TEMPLATE}"
+    );
+    let filled = fill_template("/Users/someone", "/usr/local/bin/tm");
+    assert!(
+        !filled.contains("--addr"),
+        "the filled supervisor plist must pass no --addr: {filled}"
+    );
+}
+
 // ── #8415: the supervisor's launchd scheduling class ───────────────────
 
 /// The `ProcessType` value a filled plist declares, or `None`.

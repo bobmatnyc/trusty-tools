@@ -17,7 +17,8 @@
 //! [`DEFAULT_CONTEXT_WINDOW`] constant. (#8030/#8128) The per-run top-level
 //! overrides live here too: [`resolve_pm_model_override`] +
 //! [`resolve_model_with_override`] with [`PM_MODEL_ENV_VAR`], and
-//! [`resolve_max_turns`] with [`MAX_TURNS_ENV_VAR`].
+//! [`resolve_max_turns`] with [`MAX_TURNS_ENV_VAR`]. (#12518) [`crate::provider::pair`] holds
+//! the explicit provider beside a model and the per-pair capability table.
 //! Test: submodule `tests` in each file; routing/adapter coverage in
 //! `routing.rs` and `adapter.rs`.
 //!
@@ -48,7 +49,18 @@ mod adapter;
 mod atlascloud;
 mod bedrock;
 mod fireworks;
+pub mod model_selection;
 mod openrouter;
+// #12738: per-route output-token limits for an agent turn.
+pub mod output_limit;
+// #12518: provider + model pairs and their capability table.
+pub mod pair;
+#[cfg(test)]
+mod pair_tests;
+// #12518: per-run cache placement and 1M context-window overrides.
+pub mod request_overrides;
+#[cfg(test)]
+mod request_overrides_tests;
 mod routing;
 mod together;
 mod traits;
@@ -57,12 +69,22 @@ pub use adapter::provider_for;
 pub use atlascloud::AtlasCloudProvider;
 pub use bedrock::BedrockProvider;
 pub use fireworks::FireworksProvider;
+// #12707: the run-task/tui model flags, shared.
+pub use model_selection::{ENGINEER_MODEL_ENV_VAR, ModelSelection};
 pub use openrouter::OpenRouterProvider;
+pub use pair::{
+    PairCapabilities, RouteProvider, UnknownProvider, pair_capabilities, route_slug, shape_request,
+};
+pub use request_overrides::{CachePlacement, RequestOverrides};
 pub use routing::{
     DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, DEFAULT_MODEL, DEFAULT_RUN_DEADLINE_SECS,
     MAX_TURNS_ENV_VAR, PM_MODEL_ENV_VAR, RUN_DEADLINE_ENV_VAR, resolve_context_window,
     resolve_deadline_secs, resolve_max_tokens, resolve_max_turns, resolve_model,
-    resolve_model_with_override, resolve_pm_model_override,
+    resolve_model_with_override, resolve_pinned_route, resolve_pm_model_override,
+    resolve_routed_model,
 };
+// #12707: assets tests set `TCODE_PM_MODEL` under the same lock.
+#[cfg(test)]
+pub(crate) use routing::TOP_LEVEL_OVERRIDE_ENV_LOCK;
 pub use together::TogetherProvider;
 pub use traits::{Provider, ToolChoice};

@@ -70,6 +70,7 @@ fn subcommand_help_exits_zero_and_prints_usage() {
         (&["list"], "ta list"),
         (&["mcp-serve"], "ta mcp-serve"),
         (&["ask-daemon"], "ta ask-daemon <instance>"),
+        (&["tui"], "ta tui [--url <server>]"), // #12453 I6
     ];
     for (verb, usage) in cases {
         for flag in ["--help", "-h"] {

@@ -193,6 +193,12 @@ fn architect_hook_settings_golden() {
             turn_task.to_string().contains(" hook --turn-task"),
             "{turn_task}"
         );
+        // #9389: and the PM's prompt-capture group, right before it.
+        let capture = pm_submit.pop().expect("the PM prompt-capture group");
+        assert!(
+            capture.to_string().contains(" hook --capture-prompt"),
+            "{capture}"
+        );
         // #10575: likewise the PM's completion-evidence group, its last `Stop` group.
         let evidence = expected["hooks"]["Stop"]
             .as_array_mut()
@@ -262,15 +268,14 @@ fn a_disabled_guard_registers_no_architect_handler() {
 
 /// PM and agent sessions: every toggle combination gives the same block as
 /// before #10459, the guard stays shell form, and nothing carries `args` or a
-/// `UserPromptExpansion` group. #10600: `onFailure: "block"` sits on the PM
-/// guard entry and on no other entry.
+/// `UserPromptExpansion` group. #12435: no PM or agent entry carries
+/// `onFailure`; the guard fails open.
 #[test]
 fn pm_session_registers_no_ticket_handler() {
     let shell_guard = json!({
         "type": "command",
         "command": format!("{}{PM_GUARD_SUFFIX}", resolve_statusline_binary()),
-        "timeout": 10,
-        "onFailure": "block"
+        "timeout": 10
     });
     for bits in 0u8..32 {
         let on = |bit: u8| bits & (1 << bit) != 0;
@@ -286,13 +291,8 @@ fn pm_session_registers_no_ticket_handler() {
         assert!(got["hooks"].get("UserPromptExpansion").is_none(), "{got}");
         for (event, entry) in entries(&got) {
             assert!(entry.get("args").is_none(), "{event}: {entry}");
-            // #10600: only the PM guard fails closed; every other hook keeps its behaviour.
-            let is_guard = entry == shell_guard;
-            assert_eq!(
-                entry.get("onFailure").is_some(),
-                is_guard,
-                "{event}: {entry}"
-            );
+            // #12435: no PM or agent hook fails closed, the guard included.
+            assert!(entry.get("onFailure").is_none(), "{event}: {entry}");
         }
         assert_eq!(
             got["hooks"]["PreToolUse"][0]["hooks"][0] == shell_guard,
@@ -473,7 +473,9 @@ fn launch(project: &Path, home: &Path) -> Value {
     host.hook_exe = Some(Path::new(EXE));
     super::super::prepare_session_inner(&fw, project, None, true, None, None, host)
         .expect("the launch prepares");
-    let text = std::fs::read_to_string(project.join(".claude/settings.json")).unwrap();
+    // #12077: a clean project keeps no settings file at all.
+    let text = std::fs::read_to_string(project.join(".claude/settings.json"))
+        .unwrap_or_else(|_| "{}".to_owned());
     serde_json::from_str(&text).unwrap()
 }
 
@@ -530,8 +532,8 @@ fn the_launch_carries_the_architect_hooks_by_profile_on_the_body_12077() {
         .expect("body");
         let guard = &body["hooks"]["PreToolUse"][0]["hooks"][0];
         assert!(guard.get("args").is_none(), "{body}");
-        // #10600: the PM guard fails closed too, in shell form.
-        assert_eq!(guard["onFailure"], "block", "{body}");
+        // #12435: the PM guard fails open, in shell form; the Architect's blocks.
+        assert!(guard.get("onFailure").is_none(), "{body}");
         assert!(body["hooks"].get("UserPromptExpansion").is_none(), "{body}");
     }
 }

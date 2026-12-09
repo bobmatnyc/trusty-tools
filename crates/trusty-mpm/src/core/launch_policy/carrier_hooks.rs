@@ -3,7 +3,7 @@
 //! Why: the carrier is the one `--settings` body every launch path writes, so
 //! building tm's hooks into it on every launch reaches every path, keeps a
 //! fresh exe path, and keeps the hooks out of the stored launch-settings
-//! record, which the divert worker reads under `TRUSTY_MPM_DISABLE_HOOKS`.
+//! record, which the divert worker reads under `TRUSTY_MPM_DIVERT_WORKER` (#11536).
 //! What: [`LaunchHooks`] names the framework layout and the resolved hook
 //! binary; [`resolve_launch_hooks`] resolves both for a production launch and
 //! refuses when no stable binary resolves (Q2); [`hooks_for_launch`] strips
@@ -78,6 +78,37 @@ pub(super) fn hooks_for_launch(
     let additions =
         launch_hooks::launch_hook_additions(hooks.fw, inputs.cwd, inputs.profile, hooks.exe)?;
     Ok(additions.get("hooks").cloned())
+}
+
+/// tm's `statusLine` for this launch's body; `None` when the inputs name no
+/// [`LaunchHooks`] or a project file holds the operator's own (#12077).
+///
+/// Why: criterion b — tm's status bar stays in effect for a tm session without
+/// a write into any project or user file. The flag tier outranks both project
+/// files, and the retired project writer never replaced an operator's
+/// `statusLine`, so an operator value there keeps winning.
+/// What: `{"type": "command", "command": "<exe> statusline", "padding": 0}`
+/// with the launch's stable binary, unless `<cwd>/.claude/settings.json` or
+/// `settings.local.json` holds a `statusLine` that
+/// [`crate::core::claude_sandbox::is_tm_statusline_entry`] does not claim.
+/// Test: `the_carrier_body_carries_tms_statusline_12077`,
+/// `an_operator_project_statusline_keeps_winning_over_the_body_12077`.
+pub(super) fn statusline_for_launch(inputs: &CarrierInputs<'_>) -> Option<Value> {
+    use crate::core::claude_sandbox::{STATUSLINE_KEY, is_tm_statusline_entry};
+    let hooks = inputs.hooks?;
+    let operator_owned = |name: &&str| {
+        std::fs::read_to_string(inputs.cwd.join(".claude").join(name))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|value| value.get(STATUSLINE_KEY).cloned())
+            .is_some_and(|entry| !is_tm_statusline_entry(&entry))
+    };
+    use crate::core::session_launch::launch_hooks::PROJECT_SETTINGS_FILES;
+    if PROJECT_SETTINGS_FILES.iter().any(operator_owned) {
+        return None;
+    }
+    let command = format!("{} statusline", hooks.exe.display());
+    Some(crate::core::statusline_settings::statusline_entry(&command))
 }
 
 #[cfg(test)]

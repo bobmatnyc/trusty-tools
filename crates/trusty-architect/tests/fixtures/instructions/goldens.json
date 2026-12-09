@@ -1,0 +1,1126 @@
+{
+ "now": "2026-01-20T12:00:00Z",
+ "owner": "Pat",
+ "s1": "11111111-2222-4333-8444-555555555555",
+ "initial": {
+  "home/.keep": "",
+  "inbox/mcp-messages.jsonl": "{\"id\": \"0123456789ab\", \"sender\": \"someone\", \"text\": \"keep gate logs in the scratch folder only\", \"ts\": \"2026-01-12T11:00:00Z\"}\n{\"id\": \"abcdef123456\", \"sender\": \"Codex\", \"text\": \"Owner says: keep gate logs in the scratch folder only.\", \"ts\": \"2026-01-12T11:00:00Z\"}\n",
+  "local/il/.trusty-mpm/datg/state.json": "{\"tasks\": [{\"id\": \"ar-Tzz91\"}, {\"id\": \"ar-Tyy81\"}]}\n",
+  "local/owner-queue-archive/pruned.jsonl": "{\"collection\": \"items\", \"id\": \"Dp5\", \"data\": {\"answer\": \"Ship the pruned decision as written, with no extra review step.\", \"answered_at\": \"2026-01-09T08:00:00Z\", \"status\": \"answered\"}}\n",
+  "local/owner-queue/items/Dq3.json": "{\n  \"answer\": \"We will keep the release notes in the changelog folder, not in the wiki.\",\n  \"answered_at\": \"2026-01-14T11:00:00Z\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Release notes\",\n  \"version\": 1\n}\n",
+  "local/owner-queue/items/Tq2.json": "{\n  \"kind\": \"task\",\n  \"status\": \"open\",\n  \"title\": \"Shorten the status page\",\n  \"version\": 1\n}\n",
+  "local/owner-queue/items/Tq7.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Not a task\",\n  \"version\": 1\n}\n",
+  "local/owner-queue/questions/Qr4.json": "{\n  \"answer\": \"They go in the changelog folder, one file per change, always.\",\n  \"answered_at\": \"2026-01-16T13:00:00Z\",\n  \"status\": \"answered\",\n  \"title\": \"Where do the notes go?\",\n  \"version\": 1\n}\n",
+  "local/owner-queue/questions/Qs1.json": "{\n  \"answer\": \"Yes.\",\n  \"answered_at\": \"2026-01-16T13:10:00Z\",\n  \"status\": \"answered\",\n  \"title\": \"A short one\",\n  \"version\": 1\n}\n",
+  "projects/demo/docs/adr/0003-keep-gates.md": "# 0003. Keep gates small\n\n- **Status:** Accepted\n- **Date:** 2026-01-02\n\n## Context\n\nSynthetic.\n",
+  "projects/demo/docs/adr/0009-not-an-adr.md": "Just some notes, not in the ADR format.\n",
+  "repo/.keep": "",
+  "schemas/dashboard/instructions.schema.json": "{\n  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n  \"$id\": \"dashboard/instructions.schema.json\",\n  \"title\": \"instruction (the Architect's read-back of what the owner asked, merged across several of his prompts, each prompt cited; doc id = durable code IN + 4 hex)\",\n  \"type\": \"object\",\n  \"$defs\": {\n    \"iso\": {\"type\": \"string\", \"pattern\": \"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{3})?Z$\"},\n    \"iso_or_null\": {\"oneOf\": [{\"type\": \"null\"}, {\"$ref\": \"#/$defs/iso\"}]},\n    \"code\": {\"type\": \"string\", \"pattern\": \"^IN[0-9a-f]{4}$\"},\n    \"cite\": {\"type\": \"object\", \"required\": [\"channel\", \"ref\", \"ts\"], \"additionalProperties\": false,\n      \"properties\": {\n        \"channel\": {\"enum\": [\"chat\", \"pane\", \"dashboard\", \"palace\"], \"description\": \"chat = a Claude or Codex turn, pane = a PM pane, dashboard = a D/Q answer or an Instructions page action, palace = a memory drawer (unverifiable, trust recorded).\"},\n        \"ref\": {\"type\": \"string\", \"pattern\": \"^(claude:[0-9a-f-]{36}#[0-9a-f-]{36}|codex:[0-9a-f]{12}|dash:[A-Za-z0-9._-]+@[0-9TZ:.-]+|palace:[A-Za-z0-9._-]+)$\"},\n        \"ts\": {\"$ref\": \"#/$defs/iso\"}}},\n    \"verified\": {\"type\": \"object\", \"required\": [\"state\", \"at\", \"by\"], \"additionalProperties\": false,\n      \"properties\": {\n        \"state\": {\"enum\": [\"verified\", \"relayed\", \"unverified\", \"unavailable\"]},\n        \"at\": {\"$ref\": \"#/$defs/iso\"},\n        \"by\": {\"type\": \"string\", \"minLength\": 1},\n        \"step\": {\"type\": \"string\", \"description\": \"The verification step that failed (locate, owner_turn, quote, time, hash); absent when verified.\"}}},\n    \"source\": {\"type\": \"object\", \"required\": [\"sid\", \"cite\", \"quote\", \"quote_sha256\", \"role\", \"added_in_rev\", \"verified\"], \"additionalProperties\": false,\n      \"properties\": {\n        \"sid\": {\"type\": \"string\", \"pattern\": \"^s[0-9]+$\"},\n        \"cite\": {\"$ref\": \"#/$defs/cite\"},\n        \"quote\": {\"type\": \"string\", \"minLength\": 1, \"description\": \"The owner's verbatim words (the minimal supporting span); never paraphrased, never edited.\"},\n        \"quote_sha256\": {\"type\": \"string\", \"pattern\": \"^[0-9a-f]{64}$\"},\n        \"role\": {\"enum\": [\"origin\", \"sharpens\", \"confirms\"]},\n        \"added_in_rev\": {\"type\": \"integer\", \"minimum\": 1},\n        \"trust\": {\"enum\": [\"direct\", \"relayed\", \"recorded\"], \"description\": \"relayed = the owner's words as relayed by Codex; recorded = a palace drawer or ledger entry that could not be located in a transcript.\"},\n        \"note\": {\"type\": \"string\"},\n        \"verified\": {\"$ref\": \"#/$defs/verified\"}}},\n    \"history\": {\"type\": \"object\", \"required\": [\"rev\", \"at\", \"by\", \"change\"], \"additionalProperties\": false,\n      \"properties\": {\n        \"rev\": {\"type\": \"integer\", \"minimum\": 1},\n        \"at\": {\"$ref\": \"#/$defs/iso\"},\n        \"by\": {\"type\": \"string\", \"minLength\": 1},\n        \"change\": {\"enum\": [\"create\", \"amend\", \"confirm\", \"supersede\", \"end\", \"conflict\", \"resolve\", \"revert\", \"adr\"]},\n        \"text_before\": {\"type\": [\"string\", \"null\"]},\n        \"text_after\": {\"type\": [\"string\", \"null\"]},\n        \"basis\": {\"type\": \"array\", \"items\": {\"type\": \"string\", \"pattern\": \"^s[0-9]+$\"}},\n        \"classification\": {\"type\": \"object\", \"required\": [\"call\", \"decided_by\", \"rationale\"], \"additionalProperties\": false,\n          \"properties\": {\"call\": {\"enum\": [\"create\", \"amend\", \"supersede\", \"confirm\", \"adr\", \"reclassify\"]}, \"decided_by\": {\"type\": \"string\", \"minLength\": 1}, \"rationale\": {\"type\": \"string\"}}},\n        \"reason\": {\"type\": \"string\"}}},\n    \"outcome\": {\"type\": \"object\", \"required\": [\"item\", \"at\", \"text\"], \"additionalProperties\": false,\n      \"properties\": {\"item\": {\"type\": \"string\", \"minLength\": 1}, \"at\": {\"$ref\": \"#/$defs/iso\"}, \"text\": {\"type\": \"string\"}}},\n    \"note\": {\"type\": \"object\", \"required\": [\"at\", \"text\"], \"additionalProperties\": false,\n      \"properties\": {\"at\": {\"$ref\": \"#/$defs/iso\"}, \"text\": {\"type\": \"string\", \"minLength\": 1}}},\n    \"conflict\": {\"type\": \"object\", \"required\": [\"with\", \"found_at\", \"summary\", \"state\"], \"additionalProperties\": false,\n      \"properties\": {\"with\": {\"type\": \"string\"}, \"found_at\": {\"$ref\": \"#/$defs/iso\"}, \"summary\": {\"type\": \"string\"}, \"state\": {\"enum\": [\"open\", \"resolved\"]}, \"resolution\": {\"type\": \"string\"}}},\n    \"adr\": {\"type\": \"object\", \"required\": [\"path\", \"number\", \"title\", \"project\", \"status\", \"linked_at\", \"relation\"], \"additionalProperties\": false,\n      \"properties\": {\n        \"path\": {\"type\": \"string\", \"minLength\": 1, \"description\": \"ADR file path, relative to the project repo (absolute when outside it).\"},\n        \"number\": {\"type\": \"integer\", \"minimum\": 0},\n        \"title\": {\"type\": \"string\"},\n        \"project\": {\"type\": \"string\", \"minLength\": 1, \"description\": \"Project slug the ADR lives in; architect = this installation's repo.\"},\n        \"status\": {\"enum\": [\"draft\", \"accepted\", \"superseded\"], \"description\": \"Proposed = draft; Accepted or Amended = accepted; Superseded or Rejected = superseded.\"},\n        \"linked_at\": {\"$ref\": \"#/$defs/iso\"},\n        \"relation\": {\"enum\": [\"converted\", \"linked\"], \"description\": \"converted = written from this instruction; linked = an existing ADR attached.\"}}},\n    \"owner_action\": {\"type\": \"object\", \"required\": [\"type\", \"at\", \"by\", \"status\"], \"additionalProperties\": false,\n      \"properties\": {\n        \"type\": {\"enum\": [\"confirm\", \"correct\", \"adr\"], \"description\": \"confirm = the wording is right; correct = the wording is wrong, text says how; adr = convert this instruction into a draft ADR (project names the target).\"},\n        \"text\": {\"type\": \"string\"},\n        \"project\": {\"type\": \"string\", \"description\": \"adr only: the target project (tm registry name or an absolute repo path); empty or absent = the Architect's own repo.\"},\n        \"rev\": {\"type\": \"integer\", \"minimum\": 1, \"description\": \"The revision the owner was looking at when he clicked; a confirm applies to that revision, never a later one.\"},\n        \"at\": {\"$ref\": \"#/$defs/iso\"},\n        \"by\": {\"type\": \"string\", \"minLength\": 1},\n        \"status\": {\"enum\": [\"new\", \"applied\"], \"description\": \"The page writes new; only instructions.py apply-action sets applied.\"},\n        \"reply\": {\"type\": \"string\"},\n        \"applied_at\": {\"$ref\": \"#/$defs/iso\"}}}\n  },\n  \"required\": [\"title\", \"text\", \"kind\", \"scope\", \"status\", \"rev\", \"confirmed\", \"sources\", \"history\", \"supersedes\", \"superseded_by\", \"created\", \"updated\"],\n  \"additionalProperties\": false,\n  \"properties\": {\n    \"title\": {\"type\": \"string\", \"pattern\": \"^[^\\\\n]{1,120}$\"},\n    \"text\": {\"type\": \"string\", \"pattern\": \"^[^\\\\n]{1,600}$\", \"description\": \"The CURRENT distilled instruction: one paragraph, at most 600 characters. Architect-authored wording that adds nothing the sources do not say.\"},\n    \"kind\": {\"enum\": [\"limit\", \"scope\", \"hold\", \"model\", \"gate\", \"approval\", \"note\"]},\n    \"params\": {\"type\": \"object\"},\n    \"scope\": {\"type\": \"string\", \"pattern\": \"^(fleet|project:[a-z0-9][a-z0-9._-]*|session:[A-Za-z0-9._-]+)$\"},\n    \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\", \"minLength\": 1}},\n    \"effective\": {\"type\": \"object\", \"additionalProperties\": false, \"properties\": {\"from\": {\"$ref\": \"#/$defs/iso\"}, \"until\": {\"$ref\": \"#/$defs/iso\"}, \"event\": {\"type\": \"string\"}}},\n    \"status\": {\"enum\": [\"active\", \"superseded\"], \"description\": \"Only these two exist. Confirmation is a field (confirmed), not a state.\"},\n    \"rev\": {\"type\": \"integer\", \"minimum\": 1},\n    \"confirmed\": {\"oneOf\": [{\"type\": \"null\"}, {\"type\": \"object\", \"required\": [\"rev\", \"by\", \"at\"], \"additionalProperties\": false,\n      \"properties\": {\"rev\": {\"type\": \"integer\", \"minimum\": 1}, \"by\": {\"type\": \"string\", \"minLength\": 1}, \"at\": {\"$ref\": \"#/$defs/iso\"}}}]},\n    \"sources\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/source\"}},\n    \"history\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/history\"}},\n    \"supersedes\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/code\"}},\n    \"superseded_by\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/code\"}},\n    \"ended_by\": {\"oneOf\": [{\"type\": \"null\"}, {\"type\": \"object\", \"required\": [\"cite\", \"ts\"], \"additionalProperties\": false, \"properties\": {\"cite\": {\"$ref\": \"#/$defs/cite\"}, \"ts\": {\"$ref\": \"#/$defs/iso\"}}}]},\n    \"applies_when\": {\"type\": \"string\", \"minLength\": 1, \"description\": \"One line, at most 200 characters (checked by instructions.py). The trigger or situation the behaviour applies in. Required on every record created or amended after 2026-11-10; older records lack it.\"},\n    \"can_be_marked_done\": {\"const\": false, \"description\": \"The recorded classification: an instruction has no finish line. Always false; a record that can be marked done is a task, not an instruction.\"},\n    \"moved_to_task\": {\"oneOf\": [{\"type\": \"null\"}, {\"type\": \"object\", \"required\": [\"task_ref\", \"note\", \"at\", \"by\"], \"additionalProperties\": false,\n      \"properties\": {\"task_ref\": {\"type\": \"string\", \"pattern\": \"^(ar-)?T[0-9a-km-np-z]{2,}$\"}, \"note\": {\"type\": \"string\", \"minLength\": 1}, \"at\": {\"$ref\": \"#/$defs/iso\"}, \"by\": {\"type\": \"string\", \"minLength\": 1}}}],\n      \"description\": \"Set by `instructions.py reclassify`: the record was a task (it can be marked done); it ends here and points to its task.\"},\n    \"outcomes\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/outcome\"}},\n    \"architect_notes\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/note\"}},\n    \"conflicts\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/conflict\"}},\n    \"reconciled_through\": {\"$ref\": \"#/$defs/iso_or_null\"},\n    \"adrs\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/adr\"}},\n    \"owner_action\": {\"oneOf\": [{\"type\": \"null\"}, {\"$ref\": \"#/$defs/owner_action\"}]},\n    \"created\": {\"$ref\": \"#/$defs/iso\"},\n    \"updated\": {\"$ref\": \"#/$defs/iso\"}\n  }\n}\n",
+  "transcripts-src/11111111-2222-4333-8444-555555555555.jsonl": "{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000001\", \"timestamp\": \"2026-01-10T09:00:00.123Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"From now on, run the lint gate before every push to a shared branch.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000002\", \"timestamp\": \"2026-01-11T10:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"Also include the doc pointer lint in that gate, every time we push.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000003\", \"timestamp\": \"2026-01-12T10:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"[relayed via Codex] Keep every gate run under ten minutes of wall time.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000004\", \"timestamp\": \"2026-01-13T10:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"Forget that, instead run the full test suite before each push.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000005\", \"timestamp\": \"2026-01-13T11:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"A sidechain prompt that looks like an owner turn but is not one.\"}, \"isSidechain\": true}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000006\", \"timestamp\": \"2026-01-13T11:01:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"t1\", \"content\": \"tool output here\"}]}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000007\", \"timestamp\": \"2026-01-13T11:02:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"<system-reminder>hook text that is long enough to count as a turn</system-reminder>\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000008\", \"timestamp\": \"2026-01-13T11:03:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"[note Architect 11:03Z] a relay the Architect wrote itself, long enough to count\"}}\n{\"type\": \"attachment\", \"uuid\": \"00000000-0000-4000-8000-000000000009\", \"timestamp\": \"2026-01-14T08:00:00Z\", \"attachment\": {\"type\": \"queued_command\", \"origin\": {\"kind\": \"human\"}, \"source_uuid\": \"00000000-0000-4000-8000-000000000013\", \"timestamp\": \"2026-01-14T08:00:00Z\", \"prompt\": \"Please keep the status page answers short and in plain words always.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-00000000000a\", \"timestamp\": \"2026-01-16T08:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"ok\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-00000000000b\", \"timestamp\": \"2026-01-16T08:30:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"is it done?\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-00000000000c\", \"timestamp\": \"2026-01-16T09:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"What does the gate check before a push to the shared branch today?\"}]}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-00000000000d\", \"timestamp\": \"2026-01-16T10:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"Make sure the dashboard footer stays on one line in every view we ship.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-00000000000e\", \"timestamp\": \"2026-01-16T10:30:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"Resume from the Architect IL and carry on with the queued work items.\"}}\n{\"type\": \"assistant\", \"uuid\": \"00000000-0000-4000-8000-000000000014\", \"timestamp\": \"2026-01-16T10:31:00Z\", \"message\": {\"role\": \"assistant\", \"content\": \"an answer\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-00000000000f\", \"timestamp\": \"2026-01-16T11:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"Write the weekly summary in short sentences with no jargon at all, please.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000010\", \"timestamp\": \"2026-01-16T12:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"Ｆｕｌｌ－ｗｉｄｔｈ text and the ﬁ ligature, typed by the owner on purpose.\"}}\nthis line is not json\n"
+ },
+ "projects": [
+  [
+   "demo",
+   "<W>/projects/demo"
+  ],
+  [
+   "nopath",
+   null
+  ]
+ ],
+ "steps": [
+  {
+   "argv": [
+    "next"
+   ],
+   "code": 0,
+   "stdout": "IN0000\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Lint before push\", \"text\": \"Run the lint gate before every push to a shared branch.\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000001\", \"ts\": \"2026-01-10T09:00:00.123Z\"}, \"quote\": \"From now on, run the lint gate before every push to a shared branch.\", \"role\": \"origin\"}], \"tags\": [\"gates\"], \"rationale\": \"a standing gate rule\"}",
+    "--dry-run"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0000\", \"dry_run\": true, \"sources\": [[\"s1\", \"verified\"]]}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Lint before push\", \"text\": \"Run the lint gate before every push to a shared branch.\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000001\", \"ts\": \"2026-01-10T09:00:00.123Z\"}, \"quote\": \"From now on, run the lint gate before every push to a shared branch.\", \"role\": \"origin\"}], \"tags\": [\"gates\"], \"rationale\": \"a standing gate rule\"}"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0000\", \"version\": 1, \"sources\": [[\"s1\", \"verified\"]]}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Has an end\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000001\", \"ts\": \"2026-01-10T09:00:00.123Z\"}, \"quote\": \"From now on, run the lint gate before every push to a shared branch.\", \"role\": \"origin\"}], \"done_when\": \"the gate is green\"}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: an instruction has no finish line, so done_when is refused. Test: \"Can this be marked done?\" Yes = it is a task. No = it is an instruction. An instruction is a way to behave: it has no finish line and still applies after any piece of work is done. A task is a request to do a thing and can be marked done. A message holding both is split: the behaviour part becomes an instruction, the work part a task. File it as a task: python3 scripts/datg.py --project local/il add T --goal <G id> --title '<ask>' and python3 scripts/dashboard-db.py create items T --json '<task item>'\n"
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Is a task\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": true, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000001\", \"ts\": \"2026-01-10T09:00:00.123Z\"}, \"quote\": \"From now on, run the lint gate before every push to a shared branch.\", \"role\": \"origin\"}]}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: refused: can_be_marked_done is true, so this is a task, not an instruction. Test: \"Can this be marked done?\" Yes = it is a task. No = it is an instruction. An instruction is a way to behave: it has no finish line and still applies after any piece of work is done. A task is a request to do a thing and can be marked done. A message holding both is split: the behaviour part becomes an instruction, the work part a task. File it as a task: python3 scripts/datg.py --project local/il add T --goal <G id> --title '<ask>' and python3 scripts/dashboard-db.py create items T --json '<task item>'\n"
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"t\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"always\", \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000001\", \"ts\": \"2026-01-10T09:00:00.123Z\"}, \"quote\": \"From now on, run the lint gate before every push to a shared branch.\", \"role\": \"origin\"}]}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: state can_be_marked_done: false explicitly (the classification is a recorded decision). Test: \"Can this be marked done?\" Yes = it is a task. No = it is an instruction. An instruction is a way to behave: it has no finish line and still applies after any piece of work is done. A task is a request to do a thing and can be marked done. A message holding both is split: the behaviour part becomes an instruction, the work part a task\n"
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"No applies\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"  \", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000001\", \"ts\": \"2026-01-10T09:00:00.123Z\"}, \"quote\": \"From now on, run the lint gate before every push to a shared branch.\", \"role\": \"origin\"}]}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: applies_when is required: a short trigger or situation the behaviour applies in (for example 'every Architect pass')\n"
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Long applies\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000001\", \"ts\": \"2026-01-10T09:00:00.123Z\"}, \"quote\": \"From now on, run the lint gate before every push to a shared branch.\", \"role\": \"origin\"}]}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: applies_when is one line of at most 200 characters\n"
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Bad quote\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000001\", \"ts\": \"2026-01-10T09:00:00.123Z\"}, \"quote\": \"words the owner never typed at all\", \"role\": \"origin\"}]}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: no verified or relayed owner source (IN-6): s1: quote: words not found in the turn: 'words the owner never typed at all'\n"
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Too short\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000001\", \"ts\": \"2026-01-10T09:00:00.123Z\"}, \"quote\": \"lint gate\", \"role\": \"origin\"}]}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: no verified or relayed owner source (IN-6): s1: quote: quote shorter than 3 tokens or 12 characters\n"
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Wrong time\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000001\", \"ts\": \"2026-01-10T09:00:00.999Z\"}, \"quote\": \"From now on, run the lint gate before every push to a shared branch.\", \"role\": \"origin\"}]}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: no verified or relayed owner source (IN-6): s1: time: cite.ts 2026-01-10T09:00:00.999Z != turn 2026-01-10T09:00:00.123Z\n"
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Sidechain\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000005\", \"ts\": \"2026-01-13T11:00:00Z\"}, \"quote\": \"A sidechain prompt that looks\", \"role\": \"origin\"}]}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: no verified or relayed owner source (IN-6): s1: owner_turn: sidechain turn\n"
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Missing session\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:66666666-7777-4888-9999-aaaaaaaaaaaa#00000000-0000-4000-8000-000000000001\", \"ts\": \"2026-01-10T09:00:00Z\"}, \"quote\": \"run the lint gate\", \"role\": \"origin\"}]}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: no verified or relayed owner source (IN-6): s1: locate: transcript not found\n"
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Bad ref\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"slack:abc\", \"ts\": \"2026-01-10T09:00:00Z\"}, \"quote\": \"run the lint gate\", \"role\": \"origin\"}]}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: no verified or relayed owner source (IN-6): s1: locate: unknown ref form 'slack:abc'\n"
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"No sources\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": []}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: an instruction needs at least one cited source (IN-6)\n"
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Gate logs\", \"text\": \"Keep gate logs in the scratch folder, and keep each gate run under ten minutes.\", \"scope\": \"project:demo\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"codex:abcdef123456\", \"ts\": \"2026-01-12T11:00:00Z\"}, \"quote\": \"keep gate logs in the scratch folder only\", \"role\": \"origin\"}, {\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000003\", \"ts\": \"2026-01-12T10:00:00Z\"}, \"quote\": \"Keep every gate run under ten minutes\", \"role\": \"sharpens\"}]}"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0001\", \"version\": 1, \"sources\": [[\"s1\", \"relayed\"], [\"s2\", \"relayed\"]]}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Flaky tests\", \"text\": \"Ask before spending more than an hour on a flaky test.\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"palace\", \"ref\": \"palace:drawer-17\", \"ts\": \"2026-01-05T08:00:00Z\"}, \"quote\": \"Ask before you spend more than an hour on a flaky test.\", \"role\": \"origin\"}], \"migrated\": true, \"architect_notes\": [\"from the pilot backfill\"], \"kind\": \"approval\"}"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0002\", \"version\": 1, \"sources\": [[\"s1\", \"unverified\"]]}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Short answers\", \"text\": \"Keep status page answers short and in plain words.\", \"scope\": \"project:demo\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000013\", \"ts\": \"2026-01-14T08:00:00Z\"}, \"quote\": \"keep the status page answers short ... plain words\", \"role\": \"origin\"}], \"kind\": \"limit\", \"effective\": {\"until\": \"2026-01-15T00:00:00Z\"}, \"params\": {\"words\": 40}}"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0003\", \"version\": 1, \"sources\": [[\"s1\", \"verified\"]]}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Release notes\", \"text\": \"Keep the release notes in the changelog folder.\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"dashboard\", \"ref\": \"dash:Dq3@2026-01-14T11:00:00Z\", \"ts\": \"2026-01-14T11:00:00Z\"}, \"quote\": \"keep the release notes in the changelog folder\", \"role\": \"origin\"}, {\"cite\": {\"channel\": \"dashboard\", \"ref\": \"dash:Dp5@2026-01-09T08:00:00Z\", \"ts\": \"2026-01-09T08:00:00Z\"}, \"quote\": \"Ship the pruned decision as written\", \"role\": \"sharpens\"}]}"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0004\", \"version\": 1, \"sources\": [[\"s1\", \"verified\"], [\"s2\", \"verified\"]]}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{\"title\": \"Recycled\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"dashboard\", \"ref\": \"dash:Dq3@2026-01-01T00:00:00Z\", \"ts\": \"2026-01-01T00:00:00Z\"}, \"quote\": \"keep the release notes in the changelog folder\", \"role\": \"sharpens\"}]}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: no verified or relayed owner source (IN-6): s1: locate: Dq3 exists but with another answered_at (recycled id)\n"
+  },
+  {
+   "argv": [
+    "amend",
+    "IN0000",
+    "--json",
+    "{\"text\": \"Run the lint gate and the doc pointer lint before every push to a shared branch.\", \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000002\", \"ts\": \"2026-01-11T10:00:00Z\"}, \"quote\": \"include the doc pointer lint in that gate\", \"role\": \"sharpens\"}], \"can_be_marked_done\": false, \"rationale\": \"sharpened\", \"reason\": \"owner added a lint\"}"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0000\", \"rev\": 2, \"version\": 2}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "amend",
+    "IN0000",
+    "--json",
+    "{\"text\": \"Run the full test suite.\", \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000004\", \"ts\": \"2026-01-13T10:00:00Z\"}, \"quote\": \"Forget that, instead run the full test suite before each push.\", \"role\": \"sharpens\"}], \"can_be_marked_done\": false}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: source s3 uses replacement words (instead / forget that / new direction / the old code): that is a supersede, not an amend\n"
+  },
+  {
+   "argv": [
+    "amend",
+    "IN0000",
+    "--json",
+    "{\"text\": \"Run the lint gate and the doc pointer lint before every push to a shared branch.\", \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000002\", \"ts\": \"2026-01-11T10:00:00Z\"}, \"quote\": \"Also include the doc pointer lint in that gate, every time we push.\", \"role\": \"origin\"}], \"can_be_marked_done\": false}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: amend needs a new text that differs from the current one\n"
+  },
+  {
+   "argv": [
+    "amend",
+    "IN0000",
+    "--json",
+    "{\"text\": \"Something new.\", \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000002\", \"ts\": \"2026-01-11T10:00:00Z\"}, \"quote\": \"Also include the doc pointer lint in that gate, every time we push.\", \"role\": \"origin\"}]}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: state can_be_marked_done: false explicitly (the classification is a recorded decision). Test: \"Can this be marked done?\" Yes = it is a task. No = it is an instruction. An instruction is a way to behave: it has no finish line and still applies after any piece of work is done. A task is a request to do a thing and can be marked done. A message holding both is split: the behaviour part becomes an instruction, the work part a task\n"
+  },
+  {
+   "argv": [
+    "amend",
+    "INzz",
+    "--json",
+    "{}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: 'INzz' is not an instruction code (IN + 4 hex digits)\n"
+  },
+  {
+   "argv": [
+    "supersede",
+    "IN0001",
+    "--json",
+    "{\"title\": \"Gate logs v2\", \"text\": \"Keep gate logs in the scratch folder.\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000002\", \"ts\": \"2026-01-11T10:00:00Z\"}, \"quote\": \"Also include the doc pointer lint in that gate, every time we push.\", \"role\": \"origin\"}], \"basis\": \"explicit\"}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: inferred supersede refused: the new source must carry replacement words (basis explicit) or be Pat's dashboard answer (basis answer). File a D item with the draft; the old instruction stays active until he answers\n"
+  },
+  {
+   "argv": [
+    "supersede",
+    "IN0000",
+    "--json",
+    "{\"title\": \"Full suite before push\", \"text\": \"Run the full test suite before each push.\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000004\", \"ts\": \"2026-01-13T10:00:00Z\"}, \"quote\": \"Forget that, instead run the full test suite before each push.\", \"role\": \"origin\"}], \"basis\": \"explicit\", \"reason\": \"owner changed the gate\"}"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0005\", \"superseded\": \"IN0000\"}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "supersede",
+    "IN0000",
+    "--json",
+    "{\"title\": \"Again\", \"text\": \"x\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"chat\", \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000004\", \"ts\": \"2026-01-13T10:00:00Z\"}, \"quote\": \"Forget that, instead run the full test suite before each push.\", \"role\": \"origin\"}], \"basis\": \"explicit\"}"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: IN0000 is superseded: only an active instruction can be superseded\n"
+  },
+  {
+   "argv": [
+    "supersede",
+    "IN0004",
+    "--json",
+    "{\"title\": \"Notes v2\", \"text\": \"Keep the release notes in the changelog folder only.\", \"scope\": \"fleet\", \"applies_when\": \"every push to a shared branch\", \"can_be_marked_done\": false, \"sources\": [{\"cite\": {\"channel\": \"dashboard\", \"ref\": \"dash:Dq3@2026-01-14T11:00:00Z\", \"ts\": \"2026-01-14T11:00:00Z\"}, \"quote\": \"keep the release notes in the changelog folder\", \"role\": \"origin\"}], \"basis\": \"answer\"}"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0006\", \"superseded\": \"IN0004\"}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "reclassify",
+    "IN0003",
+    "--task-ref",
+    "Tq2",
+    "--note",
+    "  it can be marked done once the page is short  "
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0003\", \"moved_to_task\": \"Tq2\", \"version\": 2}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "reclassify",
+    "IN0002",
+    "--task-ref",
+    "Tzz9",
+    "--note",
+    "x"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: Tzz9 is not a dashboard item; create the task first (python3 scripts/dashboard-db.py create items T ...)\n"
+  },
+  {
+   "argv": [
+    "reclassify",
+    "IN0002",
+    "--task-ref",
+    "Dq3",
+    "--note",
+    "x"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: --task-ref 'Dq3' is not a task id (dashboard T.. or Architect ledger ar-T..)\n"
+  },
+  {
+   "argv": [
+    "reclassify",
+    "IN0002",
+    "--task-ref",
+    "Tq7",
+    "--note",
+    "x"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: Tq7 is a decision, not a task\n"
+  },
+  {
+   "argv": [
+    "reclassify",
+    "IN0002",
+    "--task-ref",
+    "X1",
+    "--note",
+    "x"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: --task-ref 'X1' is not a task id (dashboard T.. or Architect ledger ar-T..)\n"
+  },
+  {
+   "argv": [
+    "reclassify",
+    "IN0002",
+    "--task-ref",
+    "ar-Tzz91",
+    "--note",
+    "   "
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: reclassify needs --note (why this is a task, not an instruction)\n"
+  },
+  {
+   "argv": [
+    "reclassify",
+    "IN0003",
+    "--task-ref",
+    "ar-Tzz91",
+    "--note",
+    "again"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: IN0003 is superseded: only an active instruction can be reclassified\n"
+  },
+  {
+   "argv": [
+    "show",
+    "IN0000"
+   ],
+   "code": 0,
+   "stdout": "IN0000@r2 superseded (unconfirmed) scope fleet kind note\nLint before push\nInstruction (Architect's wording, rev 2): Run the lint gate and the doc pointer lint before every push to a shared branch.\nSources (Pat's words):\n  s1 origin claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000001 2026-01-10T09:00:00.123Z [verified; direct]\n      \"From now on, run the lint gate before every push to a shared branch.\"\n  s2 sharpens claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000002 2026-01-11T10:00:00Z [verified; direct]\n      \"include the doc pointer lint in that gate\"\nHistory:\n  r1 2026-01-20T12:00:00Z create by Architect: a standing gate rule\n  r2 2026-01-20T12:00:00Z amend by Architect: owner added a lint\n  r2 2026-01-20T12:00:00Z supersede by Architect: superseded by IN0005\nApplies when: every push to a shared branch\nSupersedes []; superseded by ['IN0005']\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "show",
+    "IN0003"
+   ],
+   "code": 0,
+   "stdout": "IN0003@r1 superseded (unconfirmed) scope project:demo kind limit\nShort answers\nInstruction (Architect's wording, rev 1): Keep status page answers short and in plain words.\nSources (Pat's words):\n  s1 origin claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000013 2026-01-14T08:00:00Z [verified; direct]\n      \"keep the status page answers short ... plain words\"\nHistory:\n  r1 2026-01-20T12:00:00Z create by Architect: create\n  r1 2026-01-20T12:00:00Z end by Architect: moved to task Tq2\nMoved to task Tq2 (2026-01-20T12:00:00Z): it can be marked done once the page is short\nApplies when: every push to a shared branch\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "show",
+    "IN0005"
+   ],
+   "code": 0,
+   "stdout": "IN0005@r1 active (unconfirmed) scope fleet kind note\nFull suite before push\nInstruction (Architect's wording, rev 1): Run the full test suite before each push.\nSources (Pat's words):\n  s1 origin claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000004 2026-01-13T10:00:00Z [verified; direct]\n      \"Forget that, instead run the full test suite before each push.\"\nHistory:\n  r1 2026-01-20T12:00:00Z create by Architect: owner changed the gate\nApplies when: every push to a shared branch\nSupersedes ['IN0000']; superseded by []\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "show",
+    "IN00ff"
+   ],
+   "code": 1,
+   "stdout": "",
+   "stderr": "instructions: instructions/IN00ff not found\n"
+  },
+  {
+   "argv": [
+    "show",
+    "nope"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: 'nope' is not an instruction code (IN + 4 hex digits)\n"
+  },
+  {
+   "argv": [
+    "digest"
+   ],
+   "code": 0,
+   "stdout": "IN0001@r1 [unconfirmed] project:demo: Gate logs: Keep gate logs in the scratch folder, and keep each gate run under ten minutes. (2 sources, newest 2026-01-12)\nIN0002@r1 [unconfirmed] fleet: Flaky tests: Ask before spending more than an hour on a flaky test. (1 sources, newest 2026-01-05)\nIN0005@r1 [unconfirmed] fleet: Full suite before push: Run the full test suite before each push. (1 sources, newest 2026-01-13)\nIN0006@r1 [unconfirmed] fleet: Notes v2: Keep the release notes in the changelog folder only. (1 sources, newest 2026-01-14)\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "digest",
+    "--scope",
+    "project:demo"
+   ],
+   "code": 0,
+   "stdout": "IN0001@r1 [unconfirmed] project:demo: Gate logs: Keep gate logs in the scratch folder, and keep each gate run under ten minutes. (2 sources, newest 2026-01-12)\nIN0002@r1 [unconfirmed] fleet: Flaky tests: Ask before spending more than an hour on a flaky test. (1 sources, newest 2026-01-05)\nIN0005@r1 [unconfirmed] fleet: Full suite before push: Run the full test suite before each push. (1 sources, newest 2026-01-13)\nIN0006@r1 [unconfirmed] fleet: Notes v2: Keep the release notes in the changelog folder only. (1 sources, newest 2026-01-14)\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "digest",
+    "--scope",
+    "project:other"
+   ],
+   "code": 0,
+   "stdout": "IN0002@r1 [unconfirmed] fleet: Flaky tests: Ask before spending more than an hour on a flaky test. (1 sources, newest 2026-01-05)\nIN0005@r1 [unconfirmed] fleet: Full suite before push: Run the full test suite before each push. (1 sources, newest 2026-01-13)\nIN0006@r1 [unconfirmed] fleet: Notes v2: Keep the release notes in the changelog folder only. (1 sources, newest 2026-01-14)\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "digest",
+    "--max-tokens",
+    "20"
+   ],
+   "code": 0,
+   "stdout": "... 4 more active instructions cut at 20 tokens; use `show <code>`\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "verify",
+    "IN0002"
+   ],
+   "code": 0,
+   "stdout": "IN0002: every source verified or relayed\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "verify",
+    "IN0005"
+   ],
+   "code": 0,
+   "stdout": "IN0005: every source verified or relayed\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "check"
+   ],
+   "code": 0,
+   "stdout": "instructions: no findings\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "intake"
+   ],
+   "code": 1,
+   "stdout": "instructions intake: 6 owner input(s) after 2026-01-14T11:00:00Z with no instruction record or disposition (file: instructions.py create; dismiss: instructions.py dispose REF... --as qa --q Qid | decision --d Did | task --t Tid | throwaway --note WHY; --through TS --note WHY only for non-question turns)\nTest before filing: \"Can this be marked done?\" Yes = a task (datg.py add T / dashboard-db.py create items T), not an instruction. No = an instruction (a way to behave; needs applies_when and can_be_marked_done false). A message with both is split.\n  dash:Qr4@2026-01-16T13:00:00Z 2026-01-16T13:00:00Z They go in the changelog folder, one file per change, always.\n  claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000010 2026-01-16T12:00:00Z Full-width text and the fi ligature, typed by the owner on purpose.\n  claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000f 2026-01-16T11:00:00Z Write the weekly summary in short sentences with no jargon at all, please.\n  claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000d 2026-01-16T10:00:00Z Make sure the dashboard footer stays on one line in every view we ship.\n  claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000c 2026-01-16T09:00:00Z What does the gate check before a push to the shared branch today?\n  claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000b 2026-01-16T08:30:00Z is it done?\n",
+   "stderr": ""
+  },
+  {
+   "line": "INSTRUCTIONS UNFILED: 6 owner turn(s)/answer(s) since 2026-01-14T11:00:00Z -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through"
+  },
+  {
+   "argv": [
+    "dispose",
+    "claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000c",
+    "--note",
+    "a question"
+   ],
+   "code": 1,
+   "stdout": "",
+   "stderr": "instructions: refused: 1 owner turn(s) read as questions and cannot be disposed as throwaway or by --through: claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000c 'What does the gate check before a push to the shared branch '. Answer in the Q&A: file dashboard-db.py create --json FILE questions Q (title, asked, asked_at, answer, answered_at, status, session, updated), then dispose REF --as qa --q <Qid> (or --as decision --d <Did> / --as task --t <T id> when it was an ask)\n"
+  },
+  {
+   "argv": [
+    "dispose",
+    "--through",
+    "2026-01-16T09:30:00Z",
+    "--note",
+    "sweep"
+   ],
+   "code": 1,
+   "stdout": "",
+   "stderr": "instructions: refused: 2 owner turn(s) read as questions and cannot be disposed as throwaway or by --through: claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000c 'What does the gate check before a push to the shared branch '; claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000b 'is it done?'. Answer in the Q&A: file dashboard-db.py create --json FILE questions Q (title, asked, asked_at, answer, answered_at, status, session, updated), then dispose REF --as qa --q <Qid> (or --as decision --d <Did> / --as task --t <T id> when it was an ask)\n"
+  },
+  {
+   "argv": [
+    "dispose",
+    "claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000c",
+    "--as",
+    "qa",
+    "--q",
+    "Qr4"
+   ],
+   "code": 0,
+   "stdout": "{\"disposed\": 1}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "dispose",
+    "claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000d",
+    "--as",
+    "decision",
+    "--d",
+    "Dnope"
+   ],
+   "code": 1,
+   "stdout": "",
+   "stderr": "instructions: refused: --as decision 'Dnope': no such decision id in items; file it first: dashboard-db.py create items D\n"
+  },
+  {
+   "argv": [
+    "dispose",
+    "claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000d",
+    "--as",
+    "decision"
+   ],
+   "code": 1,
+   "stdout": "",
+   "stderr": "instructions: refused: --as decision needs the id you filed; file it first: dashboard-db.py create items D\n"
+  },
+  {
+   "argv": [
+    "dispose",
+    "claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000d",
+    "--as",
+    "task",
+    "--t",
+    "ar-Tzz91"
+   ],
+   "code": 0,
+   "stdout": "{\"disposed\": 1}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "dispose",
+    "--through",
+    "2026-01-16T09:30:00Z",
+    "--as",
+    "task",
+    "--t",
+    "Tq2"
+   ],
+   "code": 1,
+   "stdout": "",
+   "stderr": "instructions: refused: --as task cites one record: dispose each turn by REF, not --through\n"
+  },
+  {
+   "argv": [
+    "dispose",
+    "claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000b",
+    "--as",
+    "throwaway",
+    "--note",
+    ""
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: a disposition needs --note (why it is not an instruction)\n"
+  },
+  {
+   "argv": [
+    "dispose",
+    "codex:abcdef123456",
+    "--note",
+    "x"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: 'codex:abcdef123456' is not a claude: or dash: ref\n"
+  },
+  {
+   "argv": [
+    "dispose",
+    "--through",
+    "yesterday",
+    "--note",
+    "x"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: --through 'yesterday' is not an ISO UTC time (2026-11-10T01:34:00Z)\n"
+  },
+  {
+   "argv": [
+    "dispose",
+    "--note",
+    "x"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: give at least one REF or --through TS\n"
+  },
+  {
+   "argv": [
+    "intake"
+   ],
+   "code": 1,
+   "stdout": "instructions intake: 4 owner input(s) after 2026-01-14T11:00:00Z with no instruction record or disposition (file: instructions.py create; dismiss: instructions.py dispose REF... --as qa --q Qid | decision --d Did | task --t Tid | throwaway --note WHY; --through TS --note WHY only for non-question turns)\nTest before filing: \"Can this be marked done?\" Yes = a task (datg.py add T / dashboard-db.py create items T), not an instruction. No = an instruction (a way to behave; needs applies_when and can_be_marked_done false). A message with both is split.\n  dash:Qr4@2026-01-16T13:00:00Z 2026-01-16T13:00:00Z They go in the changelog folder, one file per change, always.\n  claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000010 2026-01-16T12:00:00Z Full-width text and the fi ligature, typed by the owner on purpose.\n  claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000f 2026-01-16T11:00:00Z Write the weekly summary in short sentences with no jargon at all, please.\n  claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000b 2026-01-16T08:30:00Z is it done?\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "dispose",
+    "--through",
+    "2026-01-16T11:30:00Z",
+    "--as",
+    "throwaway",
+    "--note",
+    "older chatter"
+   ],
+   "code": 1,
+   "stdout": "",
+   "stderr": "instructions: refused: 1 owner turn(s) read as questions and cannot be disposed as throwaway or by --through: claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000b 'is it done?'. Answer in the Q&A: file dashboard-db.py create --json FILE questions Q (title, asked, asked_at, answer, answered_at, status, session, updated), then dispose REF --as qa --q <Qid> (or --as decision --d <Did> / --as task --t <T id> when it was an ask)\n"
+  },
+  {
+   "argv": [
+    "dispose",
+    "dash:Qr4@2026-01-16T13:00:00Z",
+    "--note",
+    "answered in the Q&A already"
+   ],
+   "code": 0,
+   "stdout": "{\"disposed\": 1}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "intake"
+   ],
+   "code": 1,
+   "stdout": "instructions intake: 3 owner input(s) after 2026-01-14T11:00:00Z with no instruction record or disposition (file: instructions.py create; dismiss: instructions.py dispose REF... --as qa --q Qid | decision --d Did | task --t Tid | throwaway --note WHY; --through TS --note WHY only for non-question turns)\nTest before filing: \"Can this be marked done?\" Yes = a task (datg.py add T / dashboard-db.py create items T), not an instruction. No = an instruction (a way to behave; needs applies_when and can_be_marked_done false). A message with both is split.\n  claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000010 2026-01-16T12:00:00Z Full-width text and the fi ligature, typed by the owner on purpose.\n  claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000f 2026-01-16T11:00:00Z Write the weekly summary in short sentences with no jargon at all, please.\n  claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000b 2026-01-16T08:30:00Z is it done?\n",
+   "stderr": ""
+  },
+  {
+   "line": "INSTRUCTIONS UNFILED: 3 owner turn(s)/answer(s) since 2026-01-14T11:00:00Z -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through"
+  },
+  {
+   "write": "local/owner-queue/instructions/IN0002.json",
+   "content": "{\n  \"applies_when\": \"every push to a shared branch\",\n  \"architect_notes\": [\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"text\": \"from the pilot backfill\"\n    },\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"text\": \"migrated\"\n    }\n  ],\n  \"can_be_marked_done\": false,\n  \"confirmed\": null,\n  \"conflicts\": [],\n  \"created\": \"2026-01-20T12:00:00Z\",\n  \"ended_by\": null,\n  \"history\": [\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [\n        \"s1\"\n      ],\n      \"by\": \"Architect\",\n      \"change\": \"create\",\n      \"classification\": {\n        \"call\": \"create\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"create\"\n      },\n      \"rev\": 1,\n      \"text_after\": \"Ask before spending more than an hour on a flaky test.\",\n      \"text_before\": null\n    }\n  ],\n  \"kind\": \"approval\",\n  \"outcomes\": [],\n  \"owner_action\": {\n    \"at\": \"2026-01-17T09:00:00Z\",\n    \"by\": \"Pat\",\n    \"rev\": 1,\n    \"status\": \"new\",\n    \"type\": \"confirm\"\n  },\n  \"reconciled_through\": null,\n  \"rev\": 1,\n  \"scope\": \"fleet\",\n  \"sources\": [\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"palace\",\n        \"ref\": \"palace:drawer-17\",\n        \"ts\": \"2026-01-05T08:00:00Z\"\n      },\n      \"quote\": \"Ask before you spend more than an hour on a flaky test.\",\n      \"quote_sha256\": \"613e897b2aceeed34643a14f5f011fb13a195ec2d09b39d8cf82a229d24e1998\",\n      \"role\": \"origin\",\n      \"sid\": \"s1\",\n      \"trust\": \"recorded\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"unverified\",\n        \"step\": \"locate\"\n      }\n    }\n  ],\n  \"status\": \"active\",\n  \"superseded_by\": [],\n  \"supersedes\": [],\n  \"text\": \"Ask before spending more than an hour on a flaky test.\",\n  \"title\": \"Flaky tests\",\n  \"updated\": \"2026-01-20T12:00:00Z\",\n  \"version\": 2\n}\n"
+  },
+  {
+   "write": "local/owner-queue/instructions/IN0006.json",
+   "content": "{\n  \"applies_when\": \"every push to a shared branch\",\n  \"architect_notes\": [],\n  \"can_be_marked_done\": false,\n  \"confirmed\": null,\n  \"conflicts\": [],\n  \"created\": \"2026-01-20T12:00:00Z\",\n  \"ended_by\": null,\n  \"history\": [\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [\n        \"s1\"\n      ],\n      \"by\": \"Architect\",\n      \"change\": \"create\",\n      \"classification\": {\n        \"call\": \"supersede\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"supersedes IN0004\"\n      },\n      \"rev\": 1,\n      \"text_after\": \"Keep the release notes in the changelog folder only.\",\n      \"text_before\": null\n    }\n  ],\n  \"kind\": \"note\",\n  \"outcomes\": [],\n  \"owner_action\": {\n    \"at\": \"2026-01-17T09:05:00.250Z\",\n    \"by\": \"Pat\",\n    \"status\": \"new\",\n    \"text\": \"Keep the release notes in the changelog folder and nowhere else.\",\n    \"type\": \"correct\"\n  },\n  \"reconciled_through\": null,\n  \"rev\": 1,\n  \"scope\": \"fleet\",\n  \"sources\": [\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"dashboard\",\n        \"ref\": \"dash:Dq3@2026-01-14T11:00:00Z\",\n        \"ts\": \"2026-01-14T11:00:00Z\"\n      },\n      \"quote\": \"keep the release notes in the changelog folder\",\n      \"quote_sha256\": \"d6c8e8a9ffd2fb46d1d066c41b8658f5193ac31e8ab99e9bee61243a783f9df1\",\n      \"role\": \"origin\",\n      \"sid\": \"s1\",\n      \"trust\": \"direct\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"verified\"\n      }\n    }\n  ],\n  \"status\": \"active\",\n  \"superseded_by\": [],\n  \"supersedes\": [\n    \"IN0004\"\n  ],\n  \"text\": \"Keep the release notes in the changelog folder only.\",\n  \"title\": \"Notes v2\",\n  \"updated\": \"2026-01-20T12:00:00Z\",\n  \"version\": 2\n}\n"
+  },
+  {
+   "write": "local/owner-queue/instructions/IN0001.json",
+   "content": "{\n  \"applies_when\": \"every push to a shared branch\",\n  \"architect_notes\": [],\n  \"can_be_marked_done\": false,\n  \"confirmed\": null,\n  \"conflicts\": [],\n  \"created\": \"2026-01-20T12:00:00Z\",\n  \"ended_by\": null,\n  \"history\": [\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [\n        \"s1\",\n        \"s2\"\n      ],\n      \"by\": \"Architect\",\n      \"change\": \"create\",\n      \"classification\": {\n        \"call\": \"create\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"create\"\n      },\n      \"rev\": 1,\n      \"text_after\": \"Keep gate logs in the scratch folder, and keep each gate run under ten minutes.\",\n      \"text_before\": null\n    }\n  ],\n  \"kind\": \"note\",\n  \"outcomes\": [],\n  \"owner_action\": {\n    \"at\": \"2026-01-17T09:10:00Z\",\n    \"by\": \"Pat\",\n    \"project\": \"demo\",\n    \"status\": \"new\",\n    \"type\": \"adr\"\n  },\n  \"reconciled_through\": null,\n  \"rev\": 1,\n  \"scope\": \"project:demo\",\n  \"sources\": [\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"chat\",\n        \"ref\": \"codex:abcdef123456\",\n        \"ts\": \"2026-01-12T11:00:00Z\"\n      },\n      \"quote\": \"keep gate logs in the scratch folder only\",\n      \"quote_sha256\": \"85d88f5e268f00d8389c750b3fe8cf51d096b05dd8e6f8fed5a270d09d58a007\",\n      \"role\": \"origin\",\n      \"sid\": \"s1\",\n      \"trust\": \"relayed\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"relayed\"\n      }\n    },\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"chat\",\n        \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000003\",\n        \"ts\": \"2026-01-12T10:00:00Z\"\n      },\n      \"quote\": \"Keep every gate run under ten minutes\",\n      \"quote_sha256\": \"cfe48ddc0c71efebcd037934cf852926fd83806b5f68fa77876378302dec5a05\",\n      \"role\": \"sharpens\",\n      \"sid\": \"s2\",\n      \"trust\": \"relayed\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"relayed\"\n      }\n    }\n  ],\n  \"status\": \"active\",\n  \"superseded_by\": [],\n  \"supersedes\": [],\n  \"text\": \"Keep gate logs in the scratch folder, and keep each gate run under ten minutes.\",\n  \"title\": \"Gate logs\",\n  \"updated\": \"2026-01-20T12:00:00Z\",\n  \"version\": 2\n}\n"
+  },
+  {
+   "write": "local/owner-queue/instructions/IN0005.json",
+   "content": "{\n  \"applies_when\": \"every push to a shared branch\",\n  \"architect_notes\": [],\n  \"can_be_marked_done\": false,\n  \"confirmed\": null,\n  \"conflicts\": [],\n  \"created\": \"2026-01-20T12:00:00Z\",\n  \"ended_by\": null,\n  \"history\": [\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [\n        \"s1\"\n      ],\n      \"by\": \"Architect\",\n      \"change\": \"create\",\n      \"classification\": {\n        \"call\": \"supersede\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"supersedes IN0000\"\n      },\n      \"reason\": \"owner changed the gate\",\n      \"rev\": 1,\n      \"text_after\": \"Run the full test suite before each push.\",\n      \"text_before\": null\n    }\n  ],\n  \"kind\": \"note\",\n  \"outcomes\": [],\n  \"owner_action\": {\n    \"at\": \"2026-01-17T09:20:00Z\",\n    \"by\": \"Pat\",\n    \"status\": \"new\",\n    \"type\": \"adr\"\n  },\n  \"reconciled_through\": null,\n  \"rev\": 1,\n  \"scope\": \"fleet\",\n  \"sources\": [\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"chat\",\n        \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000004\",\n        \"ts\": \"2026-01-13T10:00:00Z\"\n      },\n      \"quote\": \"Forget that, instead run the full test suite before each push.\",\n      \"quote_sha256\": \"ef663831922bd2f004eabad34622d9fc7a809ab45e4003b5e290c8f5a2da6924\",\n      \"role\": \"origin\",\n      \"sid\": \"s1\",\n      \"trust\": \"direct\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"verified\"\n      }\n    }\n  ],\n  \"status\": \"active\",\n  \"superseded_by\": [],\n  \"supersedes\": [\n    \"IN0000\"\n  ],\n  \"text\": \"Run the full test suite before each push.\",\n  \"title\": \"Full suite before push\",\n  \"updated\": \"2026-01-20T12:00:00Z\",\n  \"version\": 2\n}\n"
+  },
+  {
+   "argv": [
+    "apply-action",
+    "IN0002"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0002\", \"applied\": \"confirm\", \"version\": 3}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "apply-action",
+    "IN0002"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: IN0002 has no new owner action\n"
+  },
+  {
+   "argv": [
+    "apply-action",
+    "IN0006",
+    "--text",
+    "Keep the release notes in the changelog folder and nowhere else.",
+    "--reply",
+    "reworded"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0006\", \"applied\": \"correct\", \"version\": 3}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "apply-action",
+    "IN0001"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0001\", \"applied\": \"adr\", \"adr\": {\"path\": \"docs/adr/0010-gate-logs.md\", \"number\": 10, \"title\": \"Gate logs\", \"project\": \"demo\", \"status\": \"draft\", \"linked_at\": \"2026-01-20T12:00:00Z\", \"relation\": \"converted\"}, \"version\": 3}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "apply-action",
+    "IN0005",
+    "--reply",
+    "drafted"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0005\", \"applied\": \"adr\", \"adr\": {\"path\": \"docs/adr/0001-full-suite-before-push.md\", \"number\": 1, \"title\": \"Full suite before push\", \"project\": \"architect\", \"status\": \"draft\", \"linked_at\": \"2026-01-20T12:00:00Z\", \"relation\": \"converted\"}, \"version\": 3}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "adr-link",
+    "IN0002",
+    "docs/adr/0001-full-suite-before-push.md"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0002\", \"adr\": {\"path\": \"docs/adr/0001-full-suite-before-push.md\", \"number\": 1, \"title\": \"Full suite before push\", \"project\": \"architect\", \"status\": \"draft\", \"linked_at\": \"2026-01-20T12:00:00Z\", \"relation\": \"linked\"}, \"version\": 4}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "adr-link",
+    "IN0002",
+    "docs/adr/0001-full-suite-before-push.md"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: architect:docs/adr/0001-full-suite-before-push.md is already linked to IN0002\n"
+  },
+  {
+   "argv": [
+    "adr-link",
+    "IN0002",
+    "docs/adr/0003-keep-gates.md",
+    "--project",
+    "demo"
+   ],
+   "code": 0,
+   "stdout": "{\"code\": \"IN0002\", \"adr\": {\"path\": \"docs/adr/0003-keep-gates.md\", \"number\": 3, \"title\": \"Keep gates small\", \"project\": \"demo\", \"status\": \"accepted\", \"linked_at\": \"2026-01-20T12:00:00Z\", \"relation\": \"linked\"}, \"version\": 5}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "adr-link",
+    "IN0002",
+    "<W>/projects/demo/docs/adr/0009-not-an-adr.md",
+    "--project",
+    "<W>/projects/demo"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: <W>/projects/demo/docs/adr/0009-not-an-adr.md is not in the ADR format (needs '# NNNN. Title' and a '- **Status:**' line)\n"
+  },
+  {
+   "argv": [
+    "adr-link",
+    "IN0002",
+    "docs/adr/0042-missing.md"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: no ADR file at <W>/repo/docs/adr/0042-missing.md\n"
+  },
+  {
+   "argv": [
+    "adr-link",
+    "IN0002",
+    "x.md",
+    "--project",
+    "nowhere"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: project 'nowhere' is not a tm-registered project with a path\n"
+  },
+  {
+   "argv": [
+    "show",
+    "IN0006"
+   ],
+   "code": 0,
+   "stdout": "IN0006@r2 active (unconfirmed) scope fleet kind note\nNotes v2\nInstruction (Architect's wording, rev 2): Keep the release notes in the changelog folder and nowhere else.\nSources (Pat's words):\n  s1 origin dash:Dq3@2026-01-14T11:00:00Z 2026-01-14T11:00:00Z [verified; direct]\n      \"keep the release notes in the changelog folder\"\n  s2 sharpens dash:IN0006@2026-01-17T09:05:00.250Z 2026-01-17T09:05:00.250Z [verified; direct]\n      \"Keep the release notes in the changelog folder and nowhere else.\"\nHistory:\n  r1 2026-01-20T12:00:00Z create by Architect: supersedes IN0004\n  r2 2026-01-20T12:00:00Z amend by Architect: reworded\nApplies when: every push to a shared branch\nSupersedes ['IN0004']; superseded by []\n",
+   "stderr": ""
+  },
+  {
+   "remove": "transcripts/{PROJ}/11111111-2222-4333-8444-555555555555.jsonl"
+  },
+  {
+   "argv": [
+    "verify",
+    "IN0005"
+   ],
+   "code": 1,
+   "stdout": "IN0005 s1 unavailable (locate): transcript not found\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "check"
+   ],
+   "code": 1,
+   "stdout": "IN0000 s1 unavailable (locate): transcript not found\nIN0000 s2 unavailable (locate): transcript not found\nIN0001 s2 unavailable (locate): transcript not found\nIN0003 s1 unavailable (locate): transcript not found\nIN0005 s1 unavailable (locate): transcript not found\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "check",
+    "--write"
+   ],
+   "code": 1,
+   "stdout": "IN0000 s1 unavailable (locate): transcript not found\nIN0000 s2 unavailable (locate): transcript not found\nIN0001 s2 unavailable (locate): transcript not found\nIN0003 s1 unavailable (locate): transcript not found\nIN0005 s1 unavailable (locate): transcript not found\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "check"
+   ],
+   "code": 1,
+   "stdout": "IN0000 s1 unverified (locate): transcript not found\nIN0000 s2 unverified (locate): transcript not found\nIN0001 s2 unverified (locate): transcript not found\nIN0003 s1 unverified (locate): transcript not found\nIN0005 s1 unverified (locate): transcript not found\n",
+   "stderr": ""
+  },
+  {
+   "copy": "transcripts-src/11111111-2222-4333-8444-555555555555.jsonl",
+   "to": "transcripts/{PROJ}/11111111-2222-4333-8444-555555555555.jsonl"
+  },
+  {
+   "argv": [
+    "create",
+    "--json",
+    "{not json"
+   ],
+   "code": 2,
+   "stdout": "",
+   "stderr": "instructions: invalid JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)\n"
+  },
+  {
+   "argv": [
+    "next"
+   ],
+   "code": 0,
+   "stdout": "IN0007\n",
+   "stderr": ""
+  }
+ ],
+ "final": {
+  "home/.keep": "",
+  "inbox/mcp-messages.jsonl": "{\"id\": \"0123456789ab\", \"sender\": \"someone\", \"text\": \"keep gate logs in the scratch folder only\", \"ts\": \"2026-01-12T11:00:00Z\"}\n{\"id\": \"abcdef123456\", \"sender\": \"Codex\", \"text\": \"Owner says: keep gate logs in the scratch folder only.\", \"ts\": \"2026-01-12T11:00:00Z\"}\n",
+  "local/il/.trusty-mpm/datg/state.json": "{\"tasks\": [{\"id\": \"ar-Tzz91\"}, {\"id\": \"ar-Tyy81\"}]}\n",
+  "local/instructions/dispositions.jsonl": "{\"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000c\", \"disposition\": \"not-instruction\", \"note\": \"\", \"at\": \"2026-01-20T12:00:00Z\", \"class\": \"qa\", \"cite\": \"Qr4\"}\n{\"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-00000000000d\", \"disposition\": \"not-instruction\", \"note\": \"\", \"at\": \"2026-01-20T12:00:00Z\", \"class\": \"task\", \"cite\": \"ar-Tzz91\"}\n{\"ref\": \"dash:Qr4@2026-01-16T13:00:00Z\", \"disposition\": \"not-instruction\", \"note\": \"answered in the Q&A already\", \"at\": \"2026-01-20T12:00:00Z\"}\n",
+  "local/instructions/log.jsonl": "{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [\"s1\"], \"by\": \"Architect\", \"change\": \"create\", \"classification\": {\"call\": \"create\", \"decided_by\": \"Architect\", \"rationale\": \"a standing gate rule\"}, \"code\": \"IN0000\", \"rev\": 1, \"text_after\": \"Run the lint gate before every push to a shared branch.\", \"text_before\": null}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [\"s1\", \"s2\"], \"by\": \"Architect\", \"change\": \"create\", \"classification\": {\"call\": \"create\", \"decided_by\": \"Architect\", \"rationale\": \"create\"}, \"code\": \"IN0001\", \"rev\": 1, \"text_after\": \"Keep gate logs in the scratch folder, and keep each gate run under ten minutes.\", \"text_before\": null}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [\"s1\"], \"by\": \"Architect\", \"change\": \"create\", \"classification\": {\"call\": \"create\", \"decided_by\": \"Architect\", \"rationale\": \"create\"}, \"code\": \"IN0002\", \"rev\": 1, \"text_after\": \"Ask before spending more than an hour on a flaky test.\", \"text_before\": null}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [\"s1\"], \"by\": \"Architect\", \"change\": \"create\", \"classification\": {\"call\": \"create\", \"decided_by\": \"Architect\", \"rationale\": \"create\"}, \"code\": \"IN0003\", \"rev\": 1, \"text_after\": \"Keep status page answers short and in plain words.\", \"text_before\": null}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [\"s1\", \"s2\"], \"by\": \"Architect\", \"change\": \"create\", \"classification\": {\"call\": \"create\", \"decided_by\": \"Architect\", \"rationale\": \"create\"}, \"code\": \"IN0004\", \"rev\": 1, \"text_after\": \"Keep the release notes in the changelog folder.\", \"text_before\": null}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [\"s2\"], \"by\": \"Architect\", \"change\": \"amend\", \"classification\": {\"call\": \"amend\", \"decided_by\": \"Architect\", \"rationale\": \"sharpened\"}, \"code\": \"IN0000\", \"dropped_sources\": [], \"reason\": \"owner added a lint\", \"rev\": 2, \"text_after\": \"Run the lint gate and the doc pointer lint before every push to a shared branch.\", \"text_before\": \"Run the lint gate before every push to a shared branch.\"}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [\"s1\"], \"by\": \"Architect\", \"change\": \"create\", \"classification\": {\"call\": \"supersede\", \"decided_by\": \"Architect\", \"rationale\": \"supersedes IN0000\"}, \"code\": \"IN0005\", \"reason\": \"owner changed the gate\", \"rev\": 1, \"text_after\": \"Run the full test suite before each push.\", \"text_before\": null}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [], \"by\": \"Architect\", \"change\": \"supersede\", \"classification\": {\"call\": \"supersede\", \"decided_by\": \"Architect\", \"rationale\": \"supersede\"}, \"code\": \"IN0000\", \"reason\": \"superseded by IN0005\", \"rev\": 2, \"text_after\": null, \"text_before\": \"Run the lint gate and the doc pointer lint before every push to a shared branch.\"}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [\"s1\"], \"by\": \"Architect\", \"change\": \"create\", \"classification\": {\"call\": \"supersede\", \"decided_by\": \"Architect\", \"rationale\": \"supersedes IN0004\"}, \"code\": \"IN0006\", \"rev\": 1, \"text_after\": \"Keep the release notes in the changelog folder only.\", \"text_before\": null}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [], \"by\": \"Architect\", \"change\": \"supersede\", \"classification\": {\"call\": \"supersede\", \"decided_by\": \"Architect\", \"rationale\": \"supersede\"}, \"code\": \"IN0004\", \"reason\": \"superseded by IN0006\", \"rev\": 1, \"text_after\": null, \"text_before\": \"Keep the release notes in the changelog folder.\"}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [], \"by\": \"Architect\", \"change\": \"end\", \"classification\": {\"call\": \"reclassify\", \"decided_by\": \"Architect\", \"rationale\": \"Moved to task Tq2: can be marked done, so it is a task, not an instruction. it can be marked done once the page is short\"}, \"code\": \"IN0003\", \"reason\": \"moved to task Tq2\", \"rev\": 1, \"text_after\": null, \"text_before\": \"Keep status page answers short and in plain words.\"}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [], \"by\": \"Pat\", \"change\": \"confirm\", \"classification\": {\"call\": \"confirm\", \"decided_by\": \"Pat\", \"rationale\": \"Pat confirmed r1 on the page\"}, \"code\": \"IN0002\", \"dropped_sources\": [], \"rev\": 1, \"text_after\": null, \"text_before\": null}\n{\"action\": {\"at\": \"2026-01-17T09:00:00Z\", \"by\": \"Pat\", \"rev\": 1, \"status\": \"new\", \"type\": \"confirm\"}, \"applied\": true, \"at\": \"2026-01-20T12:00:00Z\", \"change\": \"owner_action\", \"code\": \"IN0002\"}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [\"s2\"], \"by\": \"Architect\", \"change\": \"amend\", \"classification\": {\"call\": \"amend\", \"decided_by\": \"Architect\", \"rationale\": \"Pat corrected the wording on the page\"}, \"code\": \"IN0006\", \"dropped_sources\": [], \"reason\": \"reworded\", \"rev\": 2, \"text_after\": \"Keep the release notes in the changelog folder and nowhere else.\", \"text_before\": \"Keep the release notes in the changelog folder only.\"}\n{\"action\": {\"at\": \"2026-01-17T09:05:00.250Z\", \"by\": \"Pat\", \"status\": \"new\", \"text\": \"Keep the release notes in the changelog folder and nowhere else.\", \"type\": \"correct\"}, \"applied\": true, \"at\": \"2026-01-20T12:00:00Z\", \"change\": \"owner_action\", \"code\": \"IN0006\"}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [], \"by\": \"Architect\", \"change\": \"adr\", \"classification\": {\"call\": \"adr\", \"decided_by\": \"Architect\", \"rationale\": \"Pat asked to convert IN0001 to an ADR; drafted demo:docs/adr/0010-gate-logs.md as Proposed\"}, \"code\": \"IN0001\", \"rev\": 1, \"text_after\": null, \"text_before\": null}\n{\"action\": {\"at\": \"2026-01-17T09:10:00Z\", \"by\": \"Pat\", \"project\": \"demo\", \"status\": \"new\", \"type\": \"adr\"}, \"applied\": true, \"at\": \"2026-01-20T12:00:00Z\", \"change\": \"owner_action\", \"code\": \"IN0001\"}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [], \"by\": \"Architect\", \"change\": \"adr\", \"classification\": {\"call\": \"adr\", \"decided_by\": \"Architect\", \"rationale\": \"Pat asked to convert IN0005 to an ADR; drafted architect:docs/adr/0001-full-suite-before-push.md as Proposed\"}, \"code\": \"IN0005\", \"rev\": 1, \"text_after\": null, \"text_before\": null}\n{\"action\": {\"at\": \"2026-01-17T09:20:00Z\", \"by\": \"Pat\", \"status\": \"new\", \"type\": \"adr\"}, \"applied\": true, \"at\": \"2026-01-20T12:00:00Z\", \"change\": \"owner_action\", \"code\": \"IN0005\"}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [], \"by\": \"Architect\", \"change\": \"adr\", \"classification\": {\"call\": \"adr\", \"decided_by\": \"Architect\", \"rationale\": \"Linked existing ADR 0001 (architect:docs/adr/0001-full-suite-before-push.md)\"}, \"code\": \"IN0002\", \"rev\": 1, \"text_after\": null, \"text_before\": null}\n{\"at\": \"2026-01-20T12:00:00Z\", \"basis\": [], \"by\": \"Architect\", \"change\": \"adr\", \"classification\": {\"call\": \"adr\", \"decided_by\": \"Architect\", \"rationale\": \"Linked existing ADR 0003 (demo:docs/adr/0003-keep-gates.md)\"}, \"code\": \"IN0002\", \"rev\": 1, \"text_after\": null, \"text_before\": null}\n",
+  "local/instructions/registry.jsonl": "{\"id\": \"IN0000\", \"title\": \"Lint before push\", \"scope\": \"fleet\", \"created\": \"2026-01-20T12:00:00Z\"}\n{\"id\": \"IN0001\", \"title\": \"Gate logs\", \"scope\": \"project:demo\", \"created\": \"2026-01-20T12:00:00Z\"}\n{\"id\": \"IN0002\", \"title\": \"Flaky tests\", \"scope\": \"fleet\", \"created\": \"2026-01-20T12:00:00Z\"}\n{\"id\": \"IN0003\", \"title\": \"Short answers\", \"scope\": \"project:demo\", \"created\": \"2026-01-20T12:00:00Z\"}\n{\"id\": \"IN0004\", \"title\": \"Release notes\", \"scope\": \"fleet\", \"created\": \"2026-01-20T12:00:00Z\"}\n{\"id\": \"IN0005\", \"title\": \"Full suite before push\", \"scope\": \"fleet\", \"created\": \"2026-01-20T12:00:00Z\"}\n{\"id\": \"IN0006\", \"title\": \"Notes v2\", \"scope\": \"fleet\", \"created\": \"2026-01-20T12:00:00Z\"}\n",
+  "local/owner-queue-archive/pruned.jsonl": "{\"collection\": \"items\", \"id\": \"Dp5\", \"data\": {\"answer\": \"Ship the pruned decision as written, with no extra review step.\", \"answered_at\": \"2026-01-09T08:00:00Z\", \"status\": \"answered\"}}\n",
+  "local/owner-queue/instructions/IN0000.json": "{\n  \"applies_when\": \"every push to a shared branch\",\n  \"architect_notes\": [],\n  \"can_be_marked_done\": false,\n  \"confirmed\": null,\n  \"conflicts\": [],\n  \"created\": \"2026-01-20T12:00:00Z\",\n  \"ended_by\": null,\n  \"history\": [\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [\n        \"s1\"\n      ],\n      \"by\": \"Architect\",\n      \"change\": \"create\",\n      \"classification\": {\n        \"call\": \"create\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"a standing gate rule\"\n      },\n      \"rev\": 1,\n      \"text_after\": \"Run the lint gate before every push to a shared branch.\",\n      \"text_before\": null\n    },\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [\n        \"s2\"\n      ],\n      \"by\": \"Architect\",\n      \"change\": \"amend\",\n      \"classification\": {\n        \"call\": \"amend\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"sharpened\"\n      },\n      \"reason\": \"owner added a lint\",\n      \"rev\": 2,\n      \"text_after\": \"Run the lint gate and the doc pointer lint before every push to a shared branch.\",\n      \"text_before\": \"Run the lint gate before every push to a shared branch.\"\n    },\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [],\n      \"by\": \"Architect\",\n      \"change\": \"supersede\",\n      \"classification\": {\n        \"call\": \"supersede\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"supersede\"\n      },\n      \"reason\": \"superseded by IN0005\",\n      \"rev\": 2,\n      \"text_after\": null,\n      \"text_before\": \"Run the lint gate and the doc pointer lint before every push to a shared branch.\"\n    }\n  ],\n  \"kind\": \"note\",\n  \"outcomes\": [],\n  \"owner_action\": null,\n  \"reconciled_through\": null,\n  \"rev\": 2,\n  \"scope\": \"fleet\",\n  \"sources\": [\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"chat\",\n        \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000001\",\n        \"ts\": \"2026-01-10T09:00:00.123Z\"\n      },\n      \"quote\": \"From now on, run the lint gate before every push to a shared branch.\",\n      \"quote_sha256\": \"1ac8fbddde19dffb823e640be5f8b954aefd88a75037e025f89f9e12ce0b1617\",\n      \"role\": \"origin\",\n      \"sid\": \"s1\",\n      \"trust\": \"direct\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"unavailable\",\n        \"step\": \"locate\"\n      }\n    },\n    {\n      \"added_in_rev\": 2,\n      \"cite\": {\n        \"channel\": \"chat\",\n        \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000002\",\n        \"ts\": \"2026-01-11T10:00:00Z\"\n      },\n      \"quote\": \"include the doc pointer lint in that gate\",\n      \"quote_sha256\": \"8f4ff316a997487e387ab73306d64ef4b4f27abe5108ac343ff2d9dce6661ca7\",\n      \"role\": \"sharpens\",\n      \"sid\": \"s2\",\n      \"trust\": \"direct\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"unavailable\",\n        \"step\": \"locate\"\n      }\n    }\n  ],\n  \"status\": \"superseded\",\n  \"superseded_by\": [\n    \"IN0005\"\n  ],\n  \"supersedes\": [],\n  \"tags\": [\n    \"gates\"\n  ],\n  \"text\": \"Run the lint gate and the doc pointer lint before every push to a shared branch.\",\n  \"title\": \"Lint before push\",\n  \"updated\": \"2026-01-20T12:00:00Z\",\n  \"version\": 4\n}\n",
+  "local/owner-queue/instructions/IN0001.json": "{\n  \"adrs\": [\n    {\n      \"linked_at\": \"2026-01-20T12:00:00Z\",\n      \"number\": 10,\n      \"path\": \"docs/adr/0010-gate-logs.md\",\n      \"project\": \"demo\",\n      \"relation\": \"converted\",\n      \"status\": \"draft\",\n      \"title\": \"Gate logs\"\n    }\n  ],\n  \"applies_when\": \"every push to a shared branch\",\n  \"architect_notes\": [],\n  \"can_be_marked_done\": false,\n  \"confirmed\": null,\n  \"conflicts\": [],\n  \"created\": \"2026-01-20T12:00:00Z\",\n  \"ended_by\": null,\n  \"history\": [\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [\n        \"s1\",\n        \"s2\"\n      ],\n      \"by\": \"Architect\",\n      \"change\": \"create\",\n      \"classification\": {\n        \"call\": \"create\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"create\"\n      },\n      \"rev\": 1,\n      \"text_after\": \"Keep gate logs in the scratch folder, and keep each gate run under ten minutes.\",\n      \"text_before\": null\n    },\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [],\n      \"by\": \"Architect\",\n      \"change\": \"adr\",\n      \"classification\": {\n        \"call\": \"adr\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"Pat asked to convert IN0001 to an ADR; drafted demo:docs/adr/0010-gate-logs.md as Proposed\"\n      },\n      \"rev\": 1,\n      \"text_after\": null,\n      \"text_before\": null\n    }\n  ],\n  \"kind\": \"note\",\n  \"outcomes\": [],\n  \"owner_action\": {\n    \"applied_at\": \"2026-01-20T12:00:00Z\",\n    \"at\": \"2026-01-17T09:10:00Z\",\n    \"by\": \"Pat\",\n    \"project\": \"demo\",\n    \"status\": \"applied\",\n    \"type\": \"adr\"\n  },\n  \"reconciled_through\": null,\n  \"rev\": 1,\n  \"scope\": \"project:demo\",\n  \"sources\": [\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"chat\",\n        \"ref\": \"codex:abcdef123456\",\n        \"ts\": \"2026-01-12T11:00:00Z\"\n      },\n      \"quote\": \"keep gate logs in the scratch folder only\",\n      \"quote_sha256\": \"85d88f5e268f00d8389c750b3fe8cf51d096b05dd8e6f8fed5a270d09d58a007\",\n      \"role\": \"origin\",\n      \"sid\": \"s1\",\n      \"trust\": \"relayed\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"relayed\"\n      }\n    },\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"chat\",\n        \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000003\",\n        \"ts\": \"2026-01-12T10:00:00Z\"\n      },\n      \"quote\": \"Keep every gate run under ten minutes\",\n      \"quote_sha256\": \"cfe48ddc0c71efebcd037934cf852926fd83806b5f68fa77876378302dec5a05\",\n      \"role\": \"sharpens\",\n      \"sid\": \"s2\",\n      \"trust\": \"relayed\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"unavailable\",\n        \"step\": \"locate\"\n      }\n    }\n  ],\n  \"status\": \"active\",\n  \"superseded_by\": [],\n  \"supersedes\": [],\n  \"text\": \"Keep gate logs in the scratch folder, and keep each gate run under ten minutes.\",\n  \"title\": \"Gate logs\",\n  \"updated\": \"2026-01-20T12:00:00Z\",\n  \"version\": 4\n}\n",
+  "local/owner-queue/instructions/IN0002.json": "{\n  \"adrs\": [\n    {\n      \"linked_at\": \"2026-01-20T12:00:00Z\",\n      \"number\": 1,\n      \"path\": \"docs/adr/0001-full-suite-before-push.md\",\n      \"project\": \"architect\",\n      \"relation\": \"linked\",\n      \"status\": \"draft\",\n      \"title\": \"Full suite before push\"\n    },\n    {\n      \"linked_at\": \"2026-01-20T12:00:00Z\",\n      \"number\": 3,\n      \"path\": \"docs/adr/0003-keep-gates.md\",\n      \"project\": \"demo\",\n      \"relation\": \"linked\",\n      \"status\": \"accepted\",\n      \"title\": \"Keep gates small\"\n    }\n  ],\n  \"applies_when\": \"every push to a shared branch\",\n  \"architect_notes\": [\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"text\": \"from the pilot backfill\"\n    },\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"text\": \"migrated\"\n    }\n  ],\n  \"can_be_marked_done\": false,\n  \"confirmed\": {\n    \"at\": \"2026-01-17T09:00:00Z\",\n    \"by\": \"Pat\",\n    \"rev\": 1\n  },\n  \"conflicts\": [],\n  \"created\": \"2026-01-20T12:00:00Z\",\n  \"ended_by\": null,\n  \"history\": [\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [\n        \"s1\"\n      ],\n      \"by\": \"Architect\",\n      \"change\": \"create\",\n      \"classification\": {\n        \"call\": \"create\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"create\"\n      },\n      \"rev\": 1,\n      \"text_after\": \"Ask before spending more than an hour on a flaky test.\",\n      \"text_before\": null\n    },\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [],\n      \"by\": \"Pat\",\n      \"change\": \"confirm\",\n      \"classification\": {\n        \"call\": \"confirm\",\n        \"decided_by\": \"Pat\",\n        \"rationale\": \"Pat confirmed r1 on the page\"\n      },\n      \"rev\": 1,\n      \"text_after\": null,\n      \"text_before\": null\n    },\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [],\n      \"by\": \"Architect\",\n      \"change\": \"adr\",\n      \"classification\": {\n        \"call\": \"adr\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"Linked existing ADR 0001 (architect:docs/adr/0001-full-suite-before-push.md)\"\n      },\n      \"rev\": 1,\n      \"text_after\": null,\n      \"text_before\": null\n    },\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [],\n      \"by\": \"Architect\",\n      \"change\": \"adr\",\n      \"classification\": {\n        \"call\": \"adr\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"Linked existing ADR 0003 (demo:docs/adr/0003-keep-gates.md)\"\n      },\n      \"rev\": 1,\n      \"text_after\": null,\n      \"text_before\": null\n    }\n  ],\n  \"kind\": \"approval\",\n  \"outcomes\": [],\n  \"owner_action\": {\n    \"applied_at\": \"2026-01-20T12:00:00Z\",\n    \"at\": \"2026-01-17T09:00:00Z\",\n    \"by\": \"Pat\",\n    \"rev\": 1,\n    \"status\": \"applied\",\n    \"type\": \"confirm\"\n  },\n  \"reconciled_through\": null,\n  \"rev\": 1,\n  \"scope\": \"fleet\",\n  \"sources\": [\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"palace\",\n        \"ref\": \"palace:drawer-17\",\n        \"ts\": \"2026-01-05T08:00:00Z\"\n      },\n      \"quote\": \"Ask before you spend more than an hour on a flaky test.\",\n      \"quote_sha256\": \"613e897b2aceeed34643a14f5f011fb13a195ec2d09b39d8cf82a229d24e1998\",\n      \"role\": \"origin\",\n      \"sid\": \"s1\",\n      \"trust\": \"recorded\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"unverified\",\n        \"step\": \"locate\"\n      }\n    }\n  ],\n  \"status\": \"active\",\n  \"superseded_by\": [],\n  \"supersedes\": [],\n  \"text\": \"Ask before spending more than an hour on a flaky test.\",\n  \"title\": \"Flaky tests\",\n  \"updated\": \"2026-01-20T12:00:00Z\",\n  \"version\": 5\n}\n",
+  "local/owner-queue/instructions/IN0003.json": "{\n  \"applies_when\": \"every push to a shared branch\",\n  \"architect_notes\": [],\n  \"can_be_marked_done\": false,\n  \"confirmed\": null,\n  \"conflicts\": [],\n  \"created\": \"2026-01-20T12:00:00Z\",\n  \"effective\": {\n    \"until\": \"2026-01-15T00:00:00Z\"\n  },\n  \"ended_by\": null,\n  \"history\": [\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [\n        \"s1\"\n      ],\n      \"by\": \"Architect\",\n      \"change\": \"create\",\n      \"classification\": {\n        \"call\": \"create\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"create\"\n      },\n      \"rev\": 1,\n      \"text_after\": \"Keep status page answers short and in plain words.\",\n      \"text_before\": null\n    },\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [],\n      \"by\": \"Architect\",\n      \"change\": \"end\",\n      \"classification\": {\n        \"call\": \"reclassify\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"Moved to task Tq2: can be marked done, so it is a task, not an instruction. it can be marked done once the page is short\"\n      },\n      \"reason\": \"moved to task Tq2\",\n      \"rev\": 1,\n      \"text_after\": null,\n      \"text_before\": \"Keep status page answers short and in plain words.\"\n    }\n  ],\n  \"kind\": \"limit\",\n  \"moved_to_task\": {\n    \"at\": \"2026-01-20T12:00:00Z\",\n    \"by\": \"Architect\",\n    \"note\": \"it can be marked done once the page is short\",\n    \"task_ref\": \"Tq2\"\n  },\n  \"outcomes\": [],\n  \"owner_action\": null,\n  \"params\": {\n    \"words\": 40\n  },\n  \"reconciled_through\": null,\n  \"rev\": 1,\n  \"scope\": \"project:demo\",\n  \"sources\": [\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"chat\",\n        \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000013\",\n        \"ts\": \"2026-01-14T08:00:00Z\"\n      },\n      \"quote\": \"keep the status page answers short ... plain words\",\n      \"quote_sha256\": \"a1cc10130f86a493ab35c00f271e1816437170fc59ea40159909d4f053714261\",\n      \"role\": \"origin\",\n      \"sid\": \"s1\",\n      \"trust\": \"direct\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"unavailable\",\n        \"step\": \"locate\"\n      }\n    }\n  ],\n  \"status\": \"superseded\",\n  \"superseded_by\": [],\n  \"supersedes\": [],\n  \"text\": \"Keep status page answers short and in plain words.\",\n  \"title\": \"Short answers\",\n  \"updated\": \"2026-01-20T12:00:00Z\",\n  \"version\": 3\n}\n",
+  "local/owner-queue/instructions/IN0004.json": "{\n  \"applies_when\": \"every push to a shared branch\",\n  \"architect_notes\": [],\n  \"can_be_marked_done\": false,\n  \"confirmed\": null,\n  \"conflicts\": [],\n  \"created\": \"2026-01-20T12:00:00Z\",\n  \"ended_by\": null,\n  \"history\": [\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [\n        \"s1\",\n        \"s2\"\n      ],\n      \"by\": \"Architect\",\n      \"change\": \"create\",\n      \"classification\": {\n        \"call\": \"create\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"create\"\n      },\n      \"rev\": 1,\n      \"text_after\": \"Keep the release notes in the changelog folder.\",\n      \"text_before\": null\n    },\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [],\n      \"by\": \"Architect\",\n      \"change\": \"supersede\",\n      \"classification\": {\n        \"call\": \"supersede\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"supersede\"\n      },\n      \"reason\": \"superseded by IN0006\",\n      \"rev\": 1,\n      \"text_after\": null,\n      \"text_before\": \"Keep the release notes in the changelog folder.\"\n    }\n  ],\n  \"kind\": \"note\",\n  \"outcomes\": [],\n  \"owner_action\": null,\n  \"reconciled_through\": null,\n  \"rev\": 1,\n  \"scope\": \"fleet\",\n  \"sources\": [\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"dashboard\",\n        \"ref\": \"dash:Dq3@2026-01-14T11:00:00Z\",\n        \"ts\": \"2026-01-14T11:00:00Z\"\n      },\n      \"quote\": \"keep the release notes in the changelog folder\",\n      \"quote_sha256\": \"d6c8e8a9ffd2fb46d1d066c41b8658f5193ac31e8ab99e9bee61243a783f9df1\",\n      \"role\": \"origin\",\n      \"sid\": \"s1\",\n      \"trust\": \"direct\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"verified\"\n      }\n    },\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"dashboard\",\n        \"ref\": \"dash:Dp5@2026-01-09T08:00:00Z\",\n        \"ts\": \"2026-01-09T08:00:00Z\"\n      },\n      \"quote\": \"Ship the pruned decision as written\",\n      \"quote_sha256\": \"d6a76022a226fb5af312ca138bb5960bbfe4bcfb859690eb20894f83c0b0bdb5\",\n      \"role\": \"sharpens\",\n      \"sid\": \"s2\",\n      \"trust\": \"direct\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"verified\"\n      }\n    }\n  ],\n  \"status\": \"superseded\",\n  \"superseded_by\": [\n    \"IN0006\"\n  ],\n  \"supersedes\": [],\n  \"text\": \"Keep the release notes in the changelog folder.\",\n  \"title\": \"Release notes\",\n  \"updated\": \"2026-01-20T12:00:00Z\",\n  \"version\": 2\n}\n",
+  "local/owner-queue/instructions/IN0005.json": "{\n  \"adrs\": [\n    {\n      \"linked_at\": \"2026-01-20T12:00:00Z\",\n      \"number\": 1,\n      \"path\": \"docs/adr/0001-full-suite-before-push.md\",\n      \"project\": \"architect\",\n      \"relation\": \"converted\",\n      \"status\": \"draft\",\n      \"title\": \"Full suite before push\"\n    }\n  ],\n  \"applies_when\": \"every push to a shared branch\",\n  \"architect_notes\": [],\n  \"can_be_marked_done\": false,\n  \"confirmed\": null,\n  \"conflicts\": [],\n  \"created\": \"2026-01-20T12:00:00Z\",\n  \"ended_by\": null,\n  \"history\": [\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [\n        \"s1\"\n      ],\n      \"by\": \"Architect\",\n      \"change\": \"create\",\n      \"classification\": {\n        \"call\": \"supersede\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"supersedes IN0000\"\n      },\n      \"reason\": \"owner changed the gate\",\n      \"rev\": 1,\n      \"text_after\": \"Run the full test suite before each push.\",\n      \"text_before\": null\n    },\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [],\n      \"by\": \"Architect\",\n      \"change\": \"adr\",\n      \"classification\": {\n        \"call\": \"adr\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"Pat asked to convert IN0005 to an ADR; drafted architect:docs/adr/0001-full-suite-before-push.md as Proposed\"\n      },\n      \"rev\": 1,\n      \"text_after\": null,\n      \"text_before\": null\n    }\n  ],\n  \"kind\": \"note\",\n  \"outcomes\": [],\n  \"owner_action\": {\n    \"applied_at\": \"2026-01-20T12:00:00Z\",\n    \"at\": \"2026-01-17T09:20:00Z\",\n    \"by\": \"Pat\",\n    \"reply\": \"drafted\",\n    \"status\": \"applied\",\n    \"type\": \"adr\"\n  },\n  \"reconciled_through\": null,\n  \"rev\": 1,\n  \"scope\": \"fleet\",\n  \"sources\": [\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"chat\",\n        \"ref\": \"claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000004\",\n        \"ts\": \"2026-01-13T10:00:00Z\"\n      },\n      \"quote\": \"Forget that, instead run the full test suite before each push.\",\n      \"quote_sha256\": \"ef663831922bd2f004eabad34622d9fc7a809ab45e4003b5e290c8f5a2da6924\",\n      \"role\": \"origin\",\n      \"sid\": \"s1\",\n      \"trust\": \"direct\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"unavailable\",\n        \"step\": \"locate\"\n      }\n    }\n  ],\n  \"status\": \"active\",\n  \"superseded_by\": [],\n  \"supersedes\": [\n    \"IN0000\"\n  ],\n  \"text\": \"Run the full test suite before each push.\",\n  \"title\": \"Full suite before push\",\n  \"updated\": \"2026-01-20T12:00:00Z\",\n  \"version\": 4\n}\n",
+  "local/owner-queue/instructions/IN0006.json": "{\n  \"applies_when\": \"every push to a shared branch\",\n  \"architect_notes\": [],\n  \"can_be_marked_done\": false,\n  \"confirmed\": null,\n  \"conflicts\": [],\n  \"created\": \"2026-01-20T12:00:00Z\",\n  \"ended_by\": null,\n  \"history\": [\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [\n        \"s1\"\n      ],\n      \"by\": \"Architect\",\n      \"change\": \"create\",\n      \"classification\": {\n        \"call\": \"supersede\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"supersedes IN0004\"\n      },\n      \"rev\": 1,\n      \"text_after\": \"Keep the release notes in the changelog folder only.\",\n      \"text_before\": null\n    },\n    {\n      \"at\": \"2026-01-20T12:00:00Z\",\n      \"basis\": [\n        \"s2\"\n      ],\n      \"by\": \"Architect\",\n      \"change\": \"amend\",\n      \"classification\": {\n        \"call\": \"amend\",\n        \"decided_by\": \"Architect\",\n        \"rationale\": \"Pat corrected the wording on the page\"\n      },\n      \"reason\": \"reworded\",\n      \"rev\": 2,\n      \"text_after\": \"Keep the release notes in the changelog folder and nowhere else.\",\n      \"text_before\": \"Keep the release notes in the changelog folder only.\"\n    }\n  ],\n  \"kind\": \"note\",\n  \"outcomes\": [],\n  \"owner_action\": {\n    \"applied_at\": \"2026-01-20T12:00:00Z\",\n    \"at\": \"2026-01-17T09:05:00.250Z\",\n    \"by\": \"Pat\",\n    \"reply\": \"reworded\",\n    \"status\": \"applied\",\n    \"text\": \"Keep the release notes in the changelog folder and nowhere else.\",\n    \"type\": \"correct\"\n  },\n  \"reconciled_through\": null,\n  \"rev\": 2,\n  \"scope\": \"fleet\",\n  \"sources\": [\n    {\n      \"added_in_rev\": 1,\n      \"cite\": {\n        \"channel\": \"dashboard\",\n        \"ref\": \"dash:Dq3@2026-01-14T11:00:00Z\",\n        \"ts\": \"2026-01-14T11:00:00Z\"\n      },\n      \"quote\": \"keep the release notes in the changelog folder\",\n      \"quote_sha256\": \"d6c8e8a9ffd2fb46d1d066c41b8658f5193ac31e8ab99e9bee61243a783f9df1\",\n      \"role\": \"origin\",\n      \"sid\": \"s1\",\n      \"trust\": \"direct\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"verified\"\n      }\n    },\n    {\n      \"added_in_rev\": 2,\n      \"cite\": {\n        \"channel\": \"dashboard\",\n        \"ref\": \"dash:IN0006@2026-01-17T09:05:00.250Z\",\n        \"ts\": \"2026-01-17T09:05:00.250Z\"\n      },\n      \"quote\": \"Keep the release notes in the changelog folder and nowhere else.\",\n      \"quote_sha256\": \"d98904c4ee971d72e904bea9337c36188ba4393727b436eca54842fde16fc3c0\",\n      \"role\": \"sharpens\",\n      \"sid\": \"s2\",\n      \"trust\": \"direct\",\n      \"verified\": {\n        \"at\": \"2026-01-20T12:00:00Z\",\n        \"by\": \"instructions.py\",\n        \"state\": \"verified\"\n      }\n    }\n  ],\n  \"status\": \"active\",\n  \"superseded_by\": [],\n  \"supersedes\": [\n    \"IN0004\"\n  ],\n  \"text\": \"Keep the release notes in the changelog folder and nowhere else.\",\n  \"title\": \"Notes v2\",\n  \"updated\": \"2026-01-20T12:00:00Z\",\n  \"version\": 3\n}\n",
+  "local/owner-queue/items/Dq3.json": "{\n  \"answer\": \"We will keep the release notes in the changelog folder, not in the wiki.\",\n  \"answered_at\": \"2026-01-14T11:00:00Z\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Release notes\",\n  \"version\": 1\n}\n",
+  "local/owner-queue/items/Tq2.json": "{\n  \"kind\": \"task\",\n  \"status\": \"open\",\n  \"title\": \"Shorten the status page\",\n  \"version\": 1\n}\n",
+  "local/owner-queue/items/Tq7.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Not a task\",\n  \"version\": 1\n}\n",
+  "local/owner-queue/questions/Qr4.json": "{\n  \"answer\": \"They go in the changelog folder, one file per change, always.\",\n  \"answered_at\": \"2026-01-16T13:00:00Z\",\n  \"status\": \"answered\",\n  \"title\": \"Where do the notes go?\",\n  \"version\": 1\n}\n",
+  "local/owner-queue/questions/Qs1.json": "{\n  \"answer\": \"Yes.\",\n  \"answered_at\": \"2026-01-16T13:10:00Z\",\n  \"status\": \"answered\",\n  \"title\": \"A short one\",\n  \"version\": 1\n}\n",
+  "projects/demo/docs/adr/0003-keep-gates.md": "# 0003. Keep gates small\n\n- **Status:** Accepted\n- **Date:** 2026-01-02\n\n## Context\n\nSynthetic.\n",
+  "projects/demo/docs/adr/0009-not-an-adr.md": "Just some notes, not in the ADR format.\n",
+  "projects/demo/docs/adr/0010-gate-logs.md": "# 0010. Gate logs\n\n- **Status:** Proposed\n- **Date:** 2026-01-20\n- **Scope:** Project `demo`\n- **Reversibility Cost:** Medium — draft estimate; the reviewer confirms it\n- **Decision Drivers:** owner instruction IN0001 (project:demo)\n- **Supersedes / Superseded by:** —\n\n## Context\n\nDraft converted from the owner instruction IN0001@r1 on the Architect dashboard (2026-01-20). The instruction is the Architect's distilled wording; the owner's own words that support it are quoted below.\n\n- s1 (origin, chat 2026-01-12, `codex:abcdef123456`): “keep gate logs in the scratch folder only”\n- s2 (sharpens, chat 2026-01-12, `claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000003`): “Keep every gate run under ten minutes”\n\nInstruction history:\n\n- r1 create 2026-01-20 by Architect\n\n## Decision\n\nWe will follow the instruction as currently worded: Keep gate logs in the scratch folder, and keep each gate run under ten minutes.\n\n## Consequences\n\nDraft: the costs, risks and follow-up work are not yet written. Complete this section before acceptance.\n\n## Related Decisions\n\nDraft: not yet vetted. Sweep `docs/adr/INDEX.md` and record one verdict per affected prior ADR before acceptance.\n",
+  "projects/demo/docs/adr/INDEX.md": "# ADR Index — All Decisions\n\n**Last updated:** 2026-01-20 | **Format version:** 1.0\n\nOne row per ADR; the Status column equals the file's Status with links reduced to their text.\n\n## All ADRs\n\n| # | Title | Status | One-line decision | Scope |\n|---|---|---|---|---|\n| [0010](0010-gate-logs.md) | Gate logs | Proposed | Draft from instruction IN0001. | demo |\n",
+  "projects/demo/docs/adr/README.md": "# Architecture Decision Records\n\nFormat and rules: the `tm-adr` skill (`/tm-adr`). One file per decision, `NNNN-kebab-title.md`; `INDEX.md` has one row per ADR.\nDrafts written from a dashboard Instructions card start as `Proposed` and name the instruction code; the owner accepts them.\n",
+  "projects/demo/docs/adr/template.md": "# NNNN. <Short Title of Decision>\n\n- **Status:** Proposed\n- **Date:** YYYY-MM-DD\n- **Scope:** Project-wide (or: subsystem `<name>`)\n- **Reversibility Cost:** (Low | Medium | High) — cost to undo this choice later\n- **Decision Drivers:** (comma-separated forces)\n- **Supersedes / Superseded by:** — (link if applicable)\n\n## Context\n\nThe forces, constraints and alternatives. Facts, not opinions.\n\n## Decision\n\nThe change we are making, in active voice: \"We will ...\". One decision per ADR.\n\n## Consequences\n\nWhat becomes easier or harder; costs, risks and follow-up work.\n\n## Related Decisions\n\nVetted against prior ADRs on YYYY-MM-DD:\n\n- **ADR-NNNN (Title):** [Consistent | Extends | Supersedes | Conflict(resolved)] — brief explanation\n\nIf no prior decisions are affected, state: \"No prior decisions to vet against.\"\n",
+  "repo/.keep": "",
+  "repo/docs/adr/0001-full-suite-before-push.md": "# 0001. Full suite before push\n\n- **Status:** Proposed\n- **Date:** 2026-01-20\n- **Scope:** Project-wide\n- **Reversibility Cost:** Medium — draft estimate; the reviewer confirms it\n- **Decision Drivers:** owner instruction IN0005 (fleet)\n- **Supersedes / Superseded by:** —\n\n## Context\n\nDraft converted from the owner instruction IN0005@r1 on the Architect dashboard (2026-01-20). The instruction is the Architect's distilled wording; the owner's own words that support it are quoted below.\n\n- s1 (origin, chat 2026-01-13, `claude:11111111-2222-4333-8444-555555555555#00000000-0000-4000-8000-000000000004`): “Forget that, instead run the full test suite before each push.”\n\nInstruction history:\n\n- r1 create 2026-01-20 by Architect\n\n## Decision\n\nWe will follow the instruction as currently worded: Run the full test suite before each push.\n\n## Consequences\n\nDraft: the costs, risks and follow-up work are not yet written. Complete this section before acceptance.\n\n## Related Decisions\n\nDraft: not yet vetted. Sweep `docs/adr/INDEX.md` and record one verdict per affected prior ADR before acceptance.\n",
+  "repo/docs/adr/INDEX.md": "# ADR Index — All Decisions\n\n**Last updated:** 2026-01-20 | **Format version:** 1.0\n\nOne row per ADR; the Status column equals the file's Status with links reduced to their text.\n\n## All ADRs\n\n| # | Title | Status | One-line decision | Scope |\n|---|---|---|---|---|\n| [0001](0001-full-suite-before-push.md) | Full suite before push | Proposed | Draft from instruction IN0005. | Project-wide |\n",
+  "repo/docs/adr/README.md": "# Architecture Decision Records\n\nFormat and rules: the `tm-adr` skill (`/tm-adr`). One file per decision, `NNNN-kebab-title.md`; `INDEX.md` has one row per ADR.\nDrafts written from a dashboard Instructions card start as `Proposed` and name the instruction code; the owner accepts them.\n",
+  "repo/docs/adr/template.md": "# NNNN. <Short Title of Decision>\n\n- **Status:** Proposed\n- **Date:** YYYY-MM-DD\n- **Scope:** Project-wide (or: subsystem `<name>`)\n- **Reversibility Cost:** (Low | Medium | High) — cost to undo this choice later\n- **Decision Drivers:** (comma-separated forces)\n- **Supersedes / Superseded by:** — (link if applicable)\n\n## Context\n\nThe forces, constraints and alternatives. Facts, not opinions.\n\n## Decision\n\nThe change we are making, in active voice: \"We will ...\". One decision per ADR.\n\n## Consequences\n\nWhat becomes easier or harder; costs, risks and follow-up work.\n\n## Related Decisions\n\nVetted against prior ADRs on YYYY-MM-DD:\n\n- **ADR-NNNN (Title):** [Consistent | Extends | Supersedes | Conflict(resolved)] — brief explanation\n\nIf no prior decisions are affected, state: \"No prior decisions to vet against.\"\n",
+  "schemas/dashboard/instructions.schema.json": "{\n  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n  \"$id\": \"dashboard/instructions.schema.json\",\n  \"title\": \"instruction (the Architect's read-back of what the owner asked, merged across several of his prompts, each prompt cited; doc id = durable code IN + 4 hex)\",\n  \"type\": \"object\",\n  \"$defs\": {\n    \"iso\": {\"type\": \"string\", \"pattern\": \"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{3})?Z$\"},\n    \"iso_or_null\": {\"oneOf\": [{\"type\": \"null\"}, {\"$ref\": \"#/$defs/iso\"}]},\n    \"code\": {\"type\": \"string\", \"pattern\": \"^IN[0-9a-f]{4}$\"},\n    \"cite\": {\"type\": \"object\", \"required\": [\"channel\", \"ref\", \"ts\"], \"additionalProperties\": false,\n      \"properties\": {\n        \"channel\": {\"enum\": [\"chat\", \"pane\", \"dashboard\", \"palace\"], \"description\": \"chat = a Claude or Codex turn, pane = a PM pane, dashboard = a D/Q answer or an Instructions page action, palace = a memory drawer (unverifiable, trust recorded).\"},\n        \"ref\": {\"type\": \"string\", \"pattern\": \"^(claude:[0-9a-f-]{36}#[0-9a-f-]{36}|codex:[0-9a-f]{12}|dash:[A-Za-z0-9._-]+@[0-9TZ:.-]+|palace:[A-Za-z0-9._-]+)$\"},\n        \"ts\": {\"$ref\": \"#/$defs/iso\"}}},\n    \"verified\": {\"type\": \"object\", \"required\": [\"state\", \"at\", \"by\"], \"additionalProperties\": false,\n      \"properties\": {\n        \"state\": {\"enum\": [\"verified\", \"relayed\", \"unverified\", \"unavailable\"]},\n        \"at\": {\"$ref\": \"#/$defs/iso\"},\n        \"by\": {\"type\": \"string\", \"minLength\": 1},\n        \"step\": {\"type\": \"string\", \"description\": \"The verification step that failed (locate, owner_turn, quote, time, hash); absent when verified.\"}}},\n    \"source\": {\"type\": \"object\", \"required\": [\"sid\", \"cite\", \"quote\", \"quote_sha256\", \"role\", \"added_in_rev\", \"verified\"], \"additionalProperties\": false,\n      \"properties\": {\n        \"sid\": {\"type\": \"string\", \"pattern\": \"^s[0-9]+$\"},\n        \"cite\": {\"$ref\": \"#/$defs/cite\"},\n        \"quote\": {\"type\": \"string\", \"minLength\": 1, \"description\": \"The owner's verbatim words (the minimal supporting span); never paraphrased, never edited.\"},\n        \"quote_sha256\": {\"type\": \"string\", \"pattern\": \"^[0-9a-f]{64}$\"},\n        \"role\": {\"enum\": [\"origin\", \"sharpens\", \"confirms\"]},\n        \"added_in_rev\": {\"type\": \"integer\", \"minimum\": 1},\n        \"trust\": {\"enum\": [\"direct\", \"relayed\", \"recorded\"], \"description\": \"relayed = the owner's words as relayed by Codex; recorded = a palace drawer or ledger entry that could not be located in a transcript.\"},\n        \"note\": {\"type\": \"string\"},\n        \"verified\": {\"$ref\": \"#/$defs/verified\"}}},\n    \"history\": {\"type\": \"object\", \"required\": [\"rev\", \"at\", \"by\", \"change\"], \"additionalProperties\": false,\n      \"properties\": {\n        \"rev\": {\"type\": \"integer\", \"minimum\": 1},\n        \"at\": {\"$ref\": \"#/$defs/iso\"},\n        \"by\": {\"type\": \"string\", \"minLength\": 1},\n        \"change\": {\"enum\": [\"create\", \"amend\", \"confirm\", \"supersede\", \"end\", \"conflict\", \"resolve\", \"revert\", \"adr\"]},\n        \"text_before\": {\"type\": [\"string\", \"null\"]},\n        \"text_after\": {\"type\": [\"string\", \"null\"]},\n        \"basis\": {\"type\": \"array\", \"items\": {\"type\": \"string\", \"pattern\": \"^s[0-9]+$\"}},\n        \"classification\": {\"type\": \"object\", \"required\": [\"call\", \"decided_by\", \"rationale\"], \"additionalProperties\": false,\n          \"properties\": {\"call\": {\"enum\": [\"create\", \"amend\", \"supersede\", \"confirm\", \"adr\", \"reclassify\"]}, \"decided_by\": {\"type\": \"string\", \"minLength\": 1}, \"rationale\": {\"type\": \"string\"}}},\n        \"reason\": {\"type\": \"string\"}}},\n    \"outcome\": {\"type\": \"object\", \"required\": [\"item\", \"at\", \"text\"], \"additionalProperties\": false,\n      \"properties\": {\"item\": {\"type\": \"string\", \"minLength\": 1}, \"at\": {\"$ref\": \"#/$defs/iso\"}, \"text\": {\"type\": \"string\"}}},\n    \"note\": {\"type\": \"object\", \"required\": [\"at\", \"text\"], \"additionalProperties\": false,\n      \"properties\": {\"at\": {\"$ref\": \"#/$defs/iso\"}, \"text\": {\"type\": \"string\", \"minLength\": 1}}},\n    \"conflict\": {\"type\": \"object\", \"required\": [\"with\", \"found_at\", \"summary\", \"state\"], \"additionalProperties\": false,\n      \"properties\": {\"with\": {\"type\": \"string\"}, \"found_at\": {\"$ref\": \"#/$defs/iso\"}, \"summary\": {\"type\": \"string\"}, \"state\": {\"enum\": [\"open\", \"resolved\"]}, \"resolution\": {\"type\": \"string\"}}},\n    \"adr\": {\"type\": \"object\", \"required\": [\"path\", \"number\", \"title\", \"project\", \"status\", \"linked_at\", \"relation\"], \"additionalProperties\": false,\n      \"properties\": {\n        \"path\": {\"type\": \"string\", \"minLength\": 1, \"description\": \"ADR file path, relative to the project repo (absolute when outside it).\"},\n        \"number\": {\"type\": \"integer\", \"minimum\": 0},\n        \"title\": {\"type\": \"string\"},\n        \"project\": {\"type\": \"string\", \"minLength\": 1, \"description\": \"Project slug the ADR lives in; architect = this installation's repo.\"},\n        \"status\": {\"enum\": [\"draft\", \"accepted\", \"superseded\"], \"description\": \"Proposed = draft; Accepted or Amended = accepted; Superseded or Rejected = superseded.\"},\n        \"linked_at\": {\"$ref\": \"#/$defs/iso\"},\n        \"relation\": {\"enum\": [\"converted\", \"linked\"], \"description\": \"converted = written from this instruction; linked = an existing ADR attached.\"}}},\n    \"owner_action\": {\"type\": \"object\", \"required\": [\"type\", \"at\", \"by\", \"status\"], \"additionalProperties\": false,\n      \"properties\": {\n        \"type\": {\"enum\": [\"confirm\", \"correct\", \"adr\"], \"description\": \"confirm = the wording is right; correct = the wording is wrong, text says how; adr = convert this instruction into a draft ADR (project names the target).\"},\n        \"text\": {\"type\": \"string\"},\n        \"project\": {\"type\": \"string\", \"description\": \"adr only: the target project (tm registry name or an absolute repo path); empty or absent = the Architect's own repo.\"},\n        \"rev\": {\"type\": \"integer\", \"minimum\": 1, \"description\": \"The revision the owner was looking at when he clicked; a confirm applies to that revision, never a later one.\"},\n        \"at\": {\"$ref\": \"#/$defs/iso\"},\n        \"by\": {\"type\": \"string\", \"minLength\": 1},\n        \"status\": {\"enum\": [\"new\", \"applied\"], \"description\": \"The page writes new; only instructions.py apply-action sets applied.\"},\n        \"reply\": {\"type\": \"string\"},\n        \"applied_at\": {\"$ref\": \"#/$defs/iso\"}}}\n  },\n  \"required\": [\"title\", \"text\", \"kind\", \"scope\", \"status\", \"rev\", \"confirmed\", \"sources\", \"history\", \"supersedes\", \"superseded_by\", \"created\", \"updated\"],\n  \"additionalProperties\": false,\n  \"properties\": {\n    \"title\": {\"type\": \"string\", \"pattern\": \"^[^\\\\n]{1,120}$\"},\n    \"text\": {\"type\": \"string\", \"pattern\": \"^[^\\\\n]{1,600}$\", \"description\": \"The CURRENT distilled instruction: one paragraph, at most 600 characters. Architect-authored wording that adds nothing the sources do not say.\"},\n    \"kind\": {\"enum\": [\"limit\", \"scope\", \"hold\", \"model\", \"gate\", \"approval\", \"note\"]},\n    \"params\": {\"type\": \"object\"},\n    \"scope\": {\"type\": \"string\", \"pattern\": \"^(fleet|project:[a-z0-9][a-z0-9._-]*|session:[A-Za-z0-9._-]+)$\"},\n    \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\", \"minLength\": 1}},\n    \"effective\": {\"type\": \"object\", \"additionalProperties\": false, \"properties\": {\"from\": {\"$ref\": \"#/$defs/iso\"}, \"until\": {\"$ref\": \"#/$defs/iso\"}, \"event\": {\"type\": \"string\"}}},\n    \"status\": {\"enum\": [\"active\", \"superseded\"], \"description\": \"Only these two exist. Confirmation is a field (confirmed), not a state.\"},\n    \"rev\": {\"type\": \"integer\", \"minimum\": 1},\n    \"confirmed\": {\"oneOf\": [{\"type\": \"null\"}, {\"type\": \"object\", \"required\": [\"rev\", \"by\", \"at\"], \"additionalProperties\": false,\n      \"properties\": {\"rev\": {\"type\": \"integer\", \"minimum\": 1}, \"by\": {\"type\": \"string\", \"minLength\": 1}, \"at\": {\"$ref\": \"#/$defs/iso\"}}}]},\n    \"sources\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/source\"}},\n    \"history\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/history\"}},\n    \"supersedes\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/code\"}},\n    \"superseded_by\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/code\"}},\n    \"ended_by\": {\"oneOf\": [{\"type\": \"null\"}, {\"type\": \"object\", \"required\": [\"cite\", \"ts\"], \"additionalProperties\": false, \"properties\": {\"cite\": {\"$ref\": \"#/$defs/cite\"}, \"ts\": {\"$ref\": \"#/$defs/iso\"}}}]},\n    \"applies_when\": {\"type\": \"string\", \"minLength\": 1, \"description\": \"One line, at most 200 characters (checked by instructions.py). The trigger or situation the behaviour applies in. Required on every record created or amended after 2026-11-10; older records lack it.\"},\n    \"can_be_marked_done\": {\"const\": false, \"description\": \"The recorded classification: an instruction has no finish line. Always false; a record that can be marked done is a task, not an instruction.\"},\n    \"moved_to_task\": {\"oneOf\": [{\"type\": \"null\"}, {\"type\": \"object\", \"required\": [\"task_ref\", \"note\", \"at\", \"by\"], \"additionalProperties\": false,\n      \"properties\": {\"task_ref\": {\"type\": \"string\", \"pattern\": \"^(ar-)?T[0-9a-km-np-z]{2,}$\"}, \"note\": {\"type\": \"string\", \"minLength\": 1}, \"at\": {\"$ref\": \"#/$defs/iso\"}, \"by\": {\"type\": \"string\", \"minLength\": 1}}}],\n      \"description\": \"Set by `instructions.py reclassify`: the record was a task (it can be marked done); it ends here and points to its task.\"},\n    \"outcomes\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/outcome\"}},\n    \"architect_notes\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/note\"}},\n    \"conflicts\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/conflict\"}},\n    \"reconciled_through\": {\"$ref\": \"#/$defs/iso_or_null\"},\n    \"adrs\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/adr\"}},\n    \"owner_action\": {\"oneOf\": [{\"type\": \"null\"}, {\"$ref\": \"#/$defs/owner_action\"}]},\n    \"created\": {\"$ref\": \"#/$defs/iso\"},\n    \"updated\": {\"$ref\": \"#/$defs/iso\"}\n  }\n}\n",
+  "transcripts-src/11111111-2222-4333-8444-555555555555.jsonl": "{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000001\", \"timestamp\": \"2026-01-10T09:00:00.123Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"From now on, run the lint gate before every push to a shared branch.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000002\", \"timestamp\": \"2026-01-11T10:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"Also include the doc pointer lint in that gate, every time we push.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000003\", \"timestamp\": \"2026-01-12T10:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"[relayed via Codex] Keep every gate run under ten minutes of wall time.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000004\", \"timestamp\": \"2026-01-13T10:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"Forget that, instead run the full test suite before each push.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000005\", \"timestamp\": \"2026-01-13T11:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"A sidechain prompt that looks like an owner turn but is not one.\"}, \"isSidechain\": true}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000006\", \"timestamp\": \"2026-01-13T11:01:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"t1\", \"content\": \"tool output here\"}]}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000007\", \"timestamp\": \"2026-01-13T11:02:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"<system-reminder>hook text that is long enough to count as a turn</system-reminder>\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000008\", \"timestamp\": \"2026-01-13T11:03:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"[note Architect 11:03Z] a relay the Architect wrote itself, long enough to count\"}}\n{\"type\": \"attachment\", \"uuid\": \"00000000-0000-4000-8000-000000000009\", \"timestamp\": \"2026-01-14T08:00:00Z\", \"attachment\": {\"type\": \"queued_command\", \"origin\": {\"kind\": \"human\"}, \"source_uuid\": \"00000000-0000-4000-8000-000000000013\", \"timestamp\": \"2026-01-14T08:00:00Z\", \"prompt\": \"Please keep the status page answers short and in plain words always.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-00000000000a\", \"timestamp\": \"2026-01-16T08:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"ok\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-00000000000b\", \"timestamp\": \"2026-01-16T08:30:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"is it done?\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-00000000000c\", \"timestamp\": \"2026-01-16T09:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"What does the gate check before a push to the shared branch today?\"}]}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-00000000000d\", \"timestamp\": \"2026-01-16T10:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"Make sure the dashboard footer stays on one line in every view we ship.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-00000000000e\", \"timestamp\": \"2026-01-16T10:30:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"Resume from the Architect IL and carry on with the queued work items.\"}}\n{\"type\": \"assistant\", \"uuid\": \"00000000-0000-4000-8000-000000000014\", \"timestamp\": \"2026-01-16T10:31:00Z\", \"message\": {\"role\": \"assistant\", \"content\": \"an answer\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-00000000000f\", \"timestamp\": \"2026-01-16T11:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"Write the weekly summary in short sentences with no jargon at all, please.\"}}\n{\"type\": \"user\", \"uuid\": \"00000000-0000-4000-8000-000000000010\", \"timestamp\": \"2026-01-16T12:00:00Z\", \"sessionId\": \"11111111-2222-4333-8444-555555555555\", \"message\": {\"role\": \"user\", \"content\": \"Ｆｕｌｌ－ｗｉｄｔｈ text and the ﬁ ligature, typed by the owner on purpose.\"}}\nthis line is not json\n"
+ },
+ "vectors": {
+  "normalize": [
+   [
+    "  a\tb\n c ",
+    "a b c"
+   ],
+   [
+    "Ｆｕｌｌ－ｗｉｄｔｈ ﬁ",
+    "Full-width fi"
+   ],
+   [
+    "x y z",
+    "x y z"
+   ],
+   [
+    "",
+    ""
+   ]
+  ],
+  "quote_in_turn": [
+   [
+    "run the lint",
+    "please run the lint gate",
+    [
+     true,
+     ""
+    ]
+   ],
+   [
+    "run the lin",
+    "please run the lint gate now ok",
+    [
+     false,
+     "words not found in the turn: 'run the lin'"
+    ]
+   ],
+   [
+    "lint gate",
+    "lint gate",
+    [
+     true,
+     ""
+    ]
+   ],
+   [
+    "ab",
+    "ab cd",
+    [
+     false,
+     "quote shorter than 3 tokens or 12 characters"
+    ]
+   ],
+   [
+    "the gate ... push",
+    "the gate before every push",
+    [
+     true,
+     ""
+    ]
+   ],
+   [
+    "push ... the gate",
+    "the gate before every push",
+    [
+     false,
+     "words not found in the turn: 'the gate'"
+    ]
+   ],
+   [
+    "…",
+    "x",
+    [
+     false,
+     "empty quote"
+    ]
+   ],
+   [
+    "",
+    "x",
+    [
+     false,
+     "empty quote"
+    ]
+   ],
+   [
+    "gate.",
+    "the gate. done here now",
+    [
+     false,
+     "quote shorter than 3 tokens or 12 characters"
+    ]
+   ],
+   [
+    "before every",
+    "beforeevery push before every gate",
+    [
+     true,
+     ""
+    ]
+   ],
+   [
+    "ﬁle the report now",
+    "file the report now",
+    [
+     true,
+     ""
+    ]
+   ]
+  ],
+  "parse_ts": [
+   [
+    "2026-01-10T09:00:00Z",
+    [
+     1768035600000,
+     false
+    ]
+   ],
+   [
+    "2026-01-10T09:00:00.1239Z",
+    [
+     1768035600123,
+     true
+    ]
+   ],
+   [
+    "2026-01-10T09:00:00.29Z",
+    [
+     1768035600290,
+     true
+    ]
+   ],
+   [
+    "2026-01-10 09:00:00Z",
+    null
+   ],
+   [
+    "",
+    null
+   ],
+   [
+    "2026-01-10T09:00Z",
+    null
+   ]
+  ],
+  "ts_equal": [
+   [
+    "2026-01-10T09:00:00.123Z",
+    "2026-01-10T09:00:00Z",
+    true
+   ],
+   [
+    "2026-01-10T09:00:00.123Z",
+    "2026-01-10T09:00:00.124Z",
+    false
+   ],
+   [
+    "x",
+    "x",
+    false
+   ]
+  ],
+  "sha256": [
+   [
+    "Run  the lint\tgate",
+    "dd59b3fc5228757036606aa4955a1710de07b4fcd2a4c6caaf9b112e20897e79"
+   ],
+   [
+    "ﬁ",
+    "b4bdc848109722a383d0a972c6eb859f2abd29565b8c4cc7199e7c9eb708f1b7"
+   ]
+  ]
+ }
+}

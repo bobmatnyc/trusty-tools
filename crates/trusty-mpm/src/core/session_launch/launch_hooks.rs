@@ -107,9 +107,16 @@ fn is_stripped(cmd: &str, marked: bool) -> bool {
 ///
 /// What: entry granularity, every event; a group or event left empty goes,
 /// and so does an emptied `hooks` key. Foreign entries keep their place.
-/// Test: `a_launch_removes_only_tms_entries_12077`.
+/// #12077: a value holding no entry the predicate claims is left untouched
+/// and reported unchanged, so a group that was already empty never causes a
+/// rewrite (the shared strip drops it, as `tm hooks clean` wants).
+/// Test: `a_launch_removes_only_tms_entries_12077`,
+/// `an_empty_hook_group_leaves_both_project_files_byte_identical_12077`.
 pub fn strip_tm_entries(val: &mut Value) -> bool {
     let marked = !event_names_matching(val, is_stale_tm_hook_command).is_empty();
+    if event_names_matching(val, |cmd| is_stripped(cmd, marked)).is_empty() {
+        return false;
+    }
     crate::core::standalone::hooks::strip_hook_entries_matching_for_events(val, None, |cmd| {
         is_stripped(cmd, marked)
     })

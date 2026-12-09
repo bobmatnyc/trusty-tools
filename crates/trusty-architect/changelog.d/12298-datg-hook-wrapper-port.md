@@ -1,0 +1,2 @@
+Added
+- `hooks::datg_wrap`, a port of the Architect's `datg-hook.sh` wrapper: the tmux session gate, the `DATG_SESSION` and `CLAUDE_PROJECT_DIR` exports, the `python3 scripts/datg.py hook` call (the verb stays Python), PreToolUse and Stop output passed through byte for byte, and the SessionStart cap stage (default 3500, `DATG_HOOK_CAP`, spill file `.trusty-mpm/datg-session-start.txt`), failing open on every path. It replays a golden recorded from the frozen script against stub `datg.py` and `tmux`, and is not wired to any entry point yet (#12298).

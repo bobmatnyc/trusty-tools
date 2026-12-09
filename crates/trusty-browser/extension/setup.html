@@ -8,26 +8,27 @@
 </head>
 <body>
   <main>
-    <h1>Trusty Browser</h1>
-    <div id="stage" aria-hidden="true">
-      <div id="robot">
-        <img src="icons/trusty-browser.webp" width="424" height="388" alt="">
-        <span class="eye left"><span class="iris"></span></span>
-        <span class="eye right"><span class="iris"></span></span>
-      </div>
-    </div>
+    <header>
+      <img class="mark" src="icons/trusty-browser.webp" width="24" height="22" alt="">
+      <h1>Trusty Browser</h1>
+      <span id="badge" class="badge" role="status" hidden></span>
+    </header>
     <section id="offline" hidden aria-label="Not connected">
       <p id="connect-help">Let local agents use this Chrome profile</p>
       <button id="connect" aria-describedby="connect-help" disabled>Connect</button>
     </section>
     <section id="online" hidden aria-label="Connected">
-      <p><span id="badge" class="badge">Connected</span> <span id="connected-email"></span></p>
-      <p>Local agents can use every tab in this profile.</p>
+      <p id="connected-email"></p>
+      <p class="note">Local agents can use every tab in this profile.</p>
       <button class="secondary" id="disconnect">Disconnect</button>
-      <p class="forget"><a href="#" id="forget">Forget this profile</a></p>
     </section>
     <output id="status" aria-live="polite"></output>
     <button class="secondary" id="retry" hidden>Retry</button>
+    <!-- #12982: the extension build this profile runs and, while connected, whether the service expects it. -->
+    <footer class="about">
+      <p id="version"></p>
+      <p id="build" hidden></p>
+    </footer>
   </main>
   <script src="setup.js"></script>
 </body>

@@ -198,9 +198,9 @@ async fn session_start_in_place_writes_the_user_tier_under_the_config_dir_9999()
     .await;
     result.expect("the fake tmux accepts the launch");
 
-    let user = std::fs::read_to_string(config_dir.path().join("settings.json"))
-        .expect("prep seeds the user tier in the config dir");
-    assert!(user.contains("statusLine"), "{user}");
+    // #12077: no `statusLine` in either tier; the `--settings` body carries it.
+    let user = std::fs::read_to_string(config_dir.path().join("settings.json")).unwrap_or_default();
+    assert!(!user.contains("statusLine"), "{user}");
     assert!(config_dir.path().join(".claude.json").exists());
     assert!(
         !tmp_home
@@ -1289,7 +1289,8 @@ async fn a_failed_resume_reports_and_creates_nothing_10101() {
 }
 
 /// #10101 D3c: an in-place start under a name a live legacy-registry record
-/// holds is refused before any write, registration or tmux call. Red at
+/// holds is refused before any write, registration or tmux call other than
+/// the read-only `has-session` probe (#12210). Red at
 /// f2f17d25b6: a second record was registered under the name.
 #[serial_test::serial]
 #[tokio::test]
@@ -1309,7 +1310,12 @@ async fn a_live_legacy_record_refuses_session_start_10101() {
         .expect_err("a held name is refused");
     assert!(err.to_string().contains("legacy-id-10101"), "{err}");
     assert!(seen.lock().expect("seen").posts.is_empty(), "registered");
-    assert!(!log.exists(), "tmux ran");
+    // #12210: the read-only `has-session` liveness probe is the one tmux call.
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        calls.lines().all(|c| c.starts_with("has-session ")),
+        "tmux ran more than the probe: {calls:?}"
+    );
     assert!(!target.path().join(".trusty-mpm").exists(), "prep ran");
 }
 
@@ -1409,9 +1415,10 @@ async fn a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025()
         !real_config.path().join(".claude.json").exists(),
         "no trust seed may reach the real config dir"
     );
-    let sandboxed = std::fs::read_to_string(home.join(".claude").join("settings.json"))
-        .expect("the user tier stays under the sandbox home");
-    assert!(sandboxed.contains("statusLine"), "{sandboxed}");
+    // #12077: and no `statusLine` reaches the sandbox home's user tier either.
+    let sandboxed =
+        std::fs::read_to_string(home.join(".claude").join("settings.json")).unwrap_or_default();
+    assert!(!sandboxed.contains("statusLine"), "{sandboxed}");
 }
 
 /// #12048: with `install.toml` moving `config_dir`, `tm session start` deploys
@@ -1558,7 +1565,11 @@ fn an_opted_in_session_start_spec_carries_the_sandbox_inline_12077() {
         trusty_mpm::core::claude_sandbox::SANDBOX_OPT_IN_ENV.to_owned(),
         "1".to_owned(),
     );
-    let payload = serde_json::json!({ "sandbox": { "enabled": true } });
+    // #12077 AC5: a sandboxing payload names its unix-socket reach.
+    let payload = serde_json::json!({ "sandbox": {
+        "enabled": true,
+        "network": { "allowAllUnixSockets": false, "allowUnixSockets": [] },
+    } });
     let cwd = std::path::Path::new("/w");
     let prompt = probe_prompt("/p.txt");
     let spec = super::inplace_session_spec(cwd, root.path(), &prompt, None, Some(&payload))
@@ -1604,6 +1615,7 @@ fn launch_files_carry_the_sandbox_only_when_opted_in_12077() {
         Some(home.path()),
         profile,
         false,
+        None,
     )
     .expect("default launch files");
     assert_eq!(off.sandbox, None, "{profile:?}: default is off");
@@ -1613,6 +1625,7 @@ fn launch_files_carry_the_sandbox_only_when_opted_in_12077() {
         Some(home.path()),
         profile,
         true,
+        Some("1"), // #12077 AC3: on the workspace tmux server.
     )
     .expect("opted-in launch files");
     let enabled = on
@@ -1673,12 +1686,45 @@ fn a_cli_launch_refuses_an_opt_in_with_no_home_12077() {
     use trusty_mpm::core::session_profile::SessionProfile;
     let workspace = crate::test_support::hermetic_temp_dir();
     for profile in [SessionProfile::Pm, SessionProfile::Architect] {
-        let err = launch_sandbox_with(workspace.path(), None, profile, true)
+        let err = launch_sandbox_with(workspace.path(), None, profile, true, Some("1"))
             .expect_err("an opt-in with no home is refused");
         assert!(err.to_string().contains("TM_CLAUDE_SANDBOX"), "{err}");
-        let off = launch_sandbox_with(workspace.path(), None, profile, false).expect("default");
+        let off =
+            launch_sandbox_with(workspace.path(), None, profile, false, None).expect("default");
         assert_eq!(off, None);
     }
+    assert!(
+        !workspace.path().join(".claude").exists(),
+        "nothing written"
+    );
+}
+
+/// #12077 AC3: `tm session start`, `tm launch` and `tm connect` refuse an
+/// opted-in PM without `TM_WORKSPACE_TMUX=1`, naming the workspace tmux
+/// server; the Architect, which is unsandboxed, is not refused for it.
+#[test]
+fn a_cli_launch_refuses_an_opt_in_off_the_workspace_server_12077() {
+    use crate::commands::launch_home::launch_sandbox_with;
+    use trusty_mpm::core::session_profile::SessionProfile;
+    let workspace = crate::test_support::hermetic_temp_dir();
+    let home = crate::test_support::hermetic_temp_dir();
+    let server = trusty_mpm::session_manager::launch_server::server_name_for(workspace.path());
+    for tmux in [None, Some("0")] {
+        let err = launch_sandbox_with(
+            workspace.path(),
+            Some(home.path()),
+            SessionProfile::Pm,
+            true,
+            tmux,
+        )
+        .expect_err("an opt-in off the workspace server is refused");
+        let text = err.to_string();
+        assert!(text.contains("TM_WORKSPACE_TMUX"), "{text}");
+        assert!(text.contains(&server), "{text}");
+    }
+    let architect = SessionProfile::Architect;
+    launch_sandbox_with(workspace.path(), Some(home.path()), architect, true, None)
+        .expect("the unsandboxed Architect is not refused for the tmux server");
     assert!(
         !workspace.path().join(".claude").exists(),
         "nothing written"

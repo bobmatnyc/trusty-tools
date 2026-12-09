@@ -1,0 +1,29 @@
+{
+  "version": 3,
+  "argv": [
+    "--cycle",
+    "local/cycle.json"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/cycle.json": "{\n \"panes\": [\n  [\n   \"pm-alpha\",\n   1795780800\n  ],\n  [\n   \"pm-beta\",\n   1795780800\n  ],\n  [\n   \"pm-gamma\",\n   1795780800\n  ],\n  [\n   \"pm-broken\",\n   1795780800\n  ],\n  [\n   \"pm-nobody\",\n   1795780800\n  ],\n  [\n   \"tm-architect-setup\",\n   1795780800\n  ],\n  [\n   \"pm-short\",\n   1795784340\n  ],\n  [\n   \"pm-busy\",\n   null\n  ]\n ],\n \"band\": \"open\",\n \"projection\": null,\n \"multi\": null,\n \"quiet\": [],\n \"il\": {\n  \"pm-alpha\": \"local/ils/alpha.json\",\n  \"pm-beta\": \"local/ils/beta.json\",\n  \"pm-gamma\": \"local/ils/gamma.json\",\n  \"pm-broken\": \"local/ils/broken.json\"\n }\n}\n",
+    "local/ils/alpha.json": "{\n \"code\": \"aq\",\n \"v\": 7,\n \"next\": {\n  \"T\": \"3a\"\n },\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"aq-T0b\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"aq-T1c\",\n   \"status\": \"done\"\n  }\n ],\n \"session\": {}\n}\n",
+    "local/ils/beta.json": "{\n \"code\": \"aq\",\n \"v\": 7,\n \"next\": {\n  \"T\": \"3a\"\n },\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"aq-T2d\",\n   \"status\": \"running\"\n  }\n ],\n \"session\": {\n  \"waiting_on\": [\n   {\n    \"who\": \"Owner\",\n    \"what\": \"approve aq-T2d\"\n   }\n  ],\n  \"owed\": [\n   {\n    \"ref\": \"R1\",\n    \"check\": \"ci green\"\n   }\n  ]\n }\n}\n",
+    "local/ils/broken.json": "{not json\n",
+    "local/ils/gamma.json": "{\n \"code\": \"aq\",\n \"v\": 7,\n \"next\": {\n  \"T\": \"3a\"\n },\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"aq-T3e\",\n   \"status\": \"open\"\n  }\n ],\n \"session\": {\n  \"waiting_on\": [\n   {\n    \"who\": \"pat\",\n    \"what\": \"answer on aq-T3e\"\n   }\n  ]\n }\n}\n"
+  },
+  "reads": [
+    "local/cycle.json"
+  ],
+  "stdout": "",
+  "stderr": "",
+  "exit": 0,
+  "writes": {
+    "local/cache/shadow/work-driver-state.json": "{\"pm-alpha\": {\"sent\": [], \"episode\": 1795780800, \"sent_ep\": false, \"logged\": \"projection_unknown\"}, \"pm-beta\": {\"sent\": [], \"episode\": 1795780800, \"sent_ep\": false, \"logged\": \"projection_unknown\"}, \"pm-gamma\": {\"sent\": [], \"episode\": 1795780800, \"sent_ep\": false, \"logged\": \"projection_unknown\"}, \"pm-broken\": {\"sent\": [], \"episode\": 1795780800, \"sent_ep\": false, \"logged\": \"projection_unknown\"}, \"pm-nobody\": {\"sent\": [], \"episode\": 1795780800, \"sent_ep\": false, \"logged\": \"projection_unknown\"}, \"tm-architect-setup\": {\"sent\": [], \"episode\": 1795780800, \"sent_ep\": false, \"logged\": \"skip_list\"}, \"pm-short\": {\"sent\": [], \"episode\": 1795784340, \"sent_ep\": false, \"logged\": null}, \"pm-busy\": {\"sent\": []}}",
+    "local/cache/shadow/work-driver.jsonl": "{\"ts\": \"2026-11-27T13:00:00Z\", \"session\": \"pm-alpha\", \"outcome\": \"skip\", \"reason\": \"projection_unknown\", \"dry_run\": false}\n{\"ts\": \"2026-11-27T13:00:00Z\", \"session\": \"pm-beta\", \"outcome\": \"skip\", \"reason\": \"projection_unknown\", \"dry_run\": false}\n{\"ts\": \"2026-11-27T13:00:00Z\", \"session\": \"pm-gamma\", \"outcome\": \"skip\", \"reason\": \"projection_unknown\", \"dry_run\": false}\n{\"ts\": \"2026-11-27T13:00:00Z\", \"session\": \"pm-broken\", \"outcome\": \"skip\", \"reason\": \"projection_unknown\", \"dry_run\": false}\n{\"ts\": \"2026-11-27T13:00:00Z\", \"session\": \"pm-nobody\", \"outcome\": \"skip\", \"reason\": \"projection_unknown\", \"dry_run\": false}\n{\"ts\": \"2026-11-27T13:00:00Z\", \"session\": \"tm-architect-setup\", \"outcome\": \"skip\", \"reason\": \"skip_list\", \"dry_run\": false}\n"
+  },
+  "clock": 1795784400
+}

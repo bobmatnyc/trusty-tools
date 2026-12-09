@@ -17,6 +17,8 @@
 //! SESSION-scoped (`tmux set-environment -t <session>`), so a sibling pane can
 //! inherit an identical value and would otherwise rename a session it does not
 //! own.
+//! #11090: an explicit target that is no managed record falls back to the
+//! legacy route ([`legacy_rename_request`]).
 //! Test: CLI parse by `cli_parses_sessions_rename_*`; HTTP path by
 //! `rename_route_*` in `tests/session_lifecycle.rs`; the pane cross-check by
 //! `rename_tests.rs`.
@@ -132,9 +134,14 @@ pub(crate) async fn session_rename(
         Some(new_name) => {
             // Explicit target: no ambiguity from the env var, resolve normally.
             let target = arg1;
-            let id = crate::commands::managed_route::resolve_managed_match(daemon, &target)
-                .await
-                .ok_or_else(|| anyhow::anyhow!("managed session '{target}' not found"))?;
+            let Some(id) =
+                crate::commands::managed_route::resolve_managed_match(daemon, &target).await
+            else {
+                // #11090: a `tm launch` session is a legacy record, not managed.
+                let msg = legacy_rename_request(daemon, &target, new_name).await?;
+                println!("{msg}");
+                return Ok(());
+            };
             return finish_rename(daemon, &target, &id, new_name).await;
         }
         None => {
@@ -280,6 +287,53 @@ pub(super) async fn rename_request_quiet(
             Ok(rename_success_message(id, &new_name, confirmed.as_deref()))
         }
     }
+}
+
+/// Rename a legacy (`tm launch`) session by id or name (#11090).
+///
+/// Why: `tm sessions rename` resolved managed records only, so a launch
+/// session answered "managed session … not found".
+/// What: PATCHes `/sessions/{target}/name` with `{ "name": … }`; the daemon
+/// resolves `target`, validates and auto-suffixes the name as the managed
+/// route does, and renames the tmux session on the session's own server. A
+/// 404 is "session not found"; a 400 is [`RenameRejected`] (printed); any
+/// other failure carries the daemon's body. Success is
+/// [`rename_success_message`] over the name the daemon applied.
+/// Test: `legacy_rename_request_reports_the_applied_name_11090`,
+/// `legacy_rename_request_404_names_the_session_11090`.
+pub(super) async fn legacy_rename_request(
+    daemon: &trusty_mpm::client::DaemonClient,
+    target: &str,
+    new_name: String,
+) -> anyhow::Result<String> {
+    let resp = daemon
+        .patch(format!("/sessions/{target}/name"))
+        .json(&serde_json::json!({ "name": new_name }))
+        .send()
+        .await?;
+    let status = resp.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        anyhow::bail!("session '{target}' not found (neither a managed nor a launched session)");
+    }
+    if status == reqwest::StatusCode::BAD_REQUEST {
+        let msg = resp.text().await.unwrap_or_default();
+        eprintln!("error: {msg}");
+        return Err(RenameRejected(msg).into());
+    }
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        anyhow::bail!("daemon returned {status}: {}", body.trim());
+    }
+    let confirmed = resp
+        .json::<serde_json::Value>()
+        .await
+        .ok()
+        .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(str::to_string));
+    Ok(rename_success_message(
+        target,
+        &new_name,
+        confirmed.as_deref(),
+    ))
 }
 
 /// Build the rename success line from the server-confirmed name (issue #3692

@@ -1770,6 +1770,34 @@ async fn a_same_uid_entry_with_an_unreadable_environment_in_the_process_table_fa
     assert!(rec.sent().is_empty(), "no signal may be sent");
 }
 
+// #12238: the same unreadable `environ`, on an entry that has released its mm
+// (no `VmSize:` in `status`, empty `cmdline`), is an exit mid-scan: not running.
+#[tokio::test]
+async fn a_same_uid_entry_with_an_unreadable_environment_and_a_released_mm_is_not_running() {
+    let fx = Fixture::new();
+    let mut desc = fx.descriptor(StoppedSignal::SocketRefuses);
+    // An empty `cmdline` carries no argv, so only empty `liveness_args` reach `environ`.
+    desc.liveness_args.clear();
+    let proc = fx.path("proc");
+    fake_proc_entry(&proc, FAKE_PID, euid(), &desc, false);
+    let entry = proc.join(FAKE_PID.to_string());
+    fs::write(entry.join("cmdline"), b"").expect("empty cmdline");
+    let status = fs::read_to_string(entry.join("status")).expect("fake status");
+    assert!(
+        !status.contains("VmSize:"),
+        "the fake status must hold no mm"
+    );
+    let rec = Recording::new(true);
+
+    let stopped = stop_with_table(&desc, &rec, &ProcessTable::at(&proc)).await;
+
+    assert!(
+        matches!(&stopped, Ok(StopOutcome::NotRunning)),
+        "an exited entry is not running: {stopped:?}"
+    );
+    assert!(rec.sent().is_empty(), "no signal may be sent");
+}
+
 // #11098: a `/proc` read that fails for a reason other than a vanished
 // process (here EMFILE) once read every process as absent, so `stop` said
 // `NotRunning` and `restart` started a second daemon.

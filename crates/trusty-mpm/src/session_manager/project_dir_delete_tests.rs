@@ -772,9 +772,9 @@ fn a_spawn_provisioned_dir_is_excused_every_provisioning_file() {
     let _home = spawn_provisioned(&fx);
     // Premise: the real spawn wrote the ledgered provisioning files.
     let all = super::super::decommission_force::dirty_entries(&fx.repo);
-    for want in ["?? .claude/settings.json", "?? CLAUDE.md"] {
-        assert!(all.iter().any(|l| l == want), "missing {want}: {all:?}");
-    }
+    // #12077: `.claude/settings.json` is no longer always written (no
+    // `statusLine`); the plugin allowlist may still write it.
+    assert!(all.iter().any(|l| l == "?? CLAUDE.md"), "{all:?}");
     // Every entry the real spawn left outside `.trusty-mpm/` is excused.
     assert_eq!(unexcused(&fx.repo), Vec::<String>::new());
     let sessions = [session(

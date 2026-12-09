@@ -282,6 +282,8 @@ pub async fn register_project_registry_op(
         // #10988: an upsert never clears a decommissioned state.
         decommissioned_at: existing.as_ref().and_then(|p| p.decommissioned_at),
         archived_at: existing.as_ref().and_then(|p| p.archived_at),
+        // #12216: `tm projects register` and its RPC twin are operator commands.
+        registered_via: Some(crate::project::RegistrationSource::Explicit),
     };
     if let Err(e) = registry.register(project.clone()).await {
         warn!(error = %e, project = %project.name, "register_project_registry_route: register failed");
@@ -935,6 +937,7 @@ mod tests {
                 project_key: None,
                 decommissioned_at: None,
                 archived_at: None,
+                registered_via: None,
             })
             .await
             .expect("seed register");

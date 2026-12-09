@@ -20,6 +20,8 @@ mod contrib_graph;
 mod create_layout;
 // #11655: size-cap validation and the not-applied signal on create.
 mod create_size_caps;
+// #12936: `extra_extensions` is set at registration only; never drop it silently.
+mod create_extra_extensions;
 // #8167/#8232: a delete closes the index's redb and HNSW files first.
 mod delete_close;
 // #4087: query-time guard so a corpus-failed index fails loudly instead of
@@ -45,6 +47,8 @@ mod graph_refresh_ticker;
 mod health;
 pub(crate) mod helpers;
 mod index_config;
+// #12819: `index_resolve`'s check for a corpus open that is still running.
+mod corpus_refusal;
 // #5349: the single resolve-or-lazy-load path every index-scoped endpoint that
 // can restore a cold-parked index routes through.
 mod index_resolve;
@@ -127,6 +131,9 @@ mod list_last_used_tests;
 mod list_repo_identity_tests;
 #[cfg(test)]
 mod state_tests;
+// #12652: `/health` `disk_bytes` sums registered indexes, not the data dir.
+#[cfg(test)]
+mod disk_size_12652_tests;
 // #6699: vector-lane health on the index list, and its agreement with status.
 #[cfg(test)]
 mod list_vector_health_tests;
@@ -222,6 +229,15 @@ mod tests_5349;
 // #4250: timeout-parked index recovery and the /health un-latch.
 #[cfg(test)]
 mod tests_4250;
+// #12365: a probe-skipped index loads once its volume answers.
+#[cfg(test)]
+mod tests_12365;
+// #12810: a lazy load that outlasts the deadline never latches failed.
+#[cfg(test)]
+mod tests_12810;
+// #12819: a corpus open past its timeout gives the index back when it returns.
+#[cfg(test)]
+mod tests_12819;
 // #4289: the create-index-time root-containment guard.
 #[cfg(test)]
 mod tests_4289;
@@ -240,6 +256,9 @@ mod tests_contrib_graph;
 mod tests_denylist;
 #[cfg(test)]
 mod tests_grep;
+// #12936: `extra_extensions` on create, and search/grep over an admitted file.
+#[cfg(test)]
+mod tests_extra_extensions_12936;
 // #7674: the grep `glob` parameter must select the same files for two
 // sibling directories, and a glob that selects none must say so.
 #[cfg(test)]
@@ -375,6 +394,8 @@ pub(crate) use project_park::{detach_parked, reindex_after_unpark, with_map_park
 pub(crate) use reindex_handlers::reindex_report;
 #[cfg(test)]
 pub(crate) use reindex_handlers::start_release_catch_up;
+#[cfg(test)]
+pub(crate) use search::DELETE_QUIESCE_TIMEOUT;
 pub(crate) use search::{delete_index_report, DeleteIndexParams};
 
 // #6285 slice 5.5: the four routes with a named consumer that no earlier slice

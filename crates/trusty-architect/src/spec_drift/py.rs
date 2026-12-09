@@ -138,8 +138,8 @@ fn float_repr(f: f64) -> String {
     if s.contains('.') { s } else { format!("{s}.0") }
 }
 
-/// `str(v)`.
-pub(super) fn py_str(v: &Value) -> String {
+/// `str(v)`. #12030 P3c1: the usage summary prints ledger values with it.
+pub(crate) fn py_str(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         other => py_repr_value(other),

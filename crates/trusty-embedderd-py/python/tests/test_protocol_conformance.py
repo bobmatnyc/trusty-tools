@@ -192,4 +192,6 @@ def test_device_and_batch_resolution_pure_helpers():
     assert resolve_batch_size("cpu", forwarded=256, py_override=1024) == 1024
     assert resolve_batch_size("cpu", forwarded=64, py_override=0) == 64
     assert resolve_batch_size("cpu", forwarded=0, py_override=0) == 256
-    assert resolve_batch_size("mps", forwarded=-5, py_override=0) == 256
+    # #12387: the default (256) is above the MPS clamp, so MPS clamps it.
+    assert resolve_batch_size("mps", forwarded=-5, py_override=0) == MPS_BATCH_CLAMP
+    assert MPS_BATCH_CLAMP == 128

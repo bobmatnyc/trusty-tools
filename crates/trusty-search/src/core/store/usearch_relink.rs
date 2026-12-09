@@ -15,19 +15,21 @@
 //! top [`SWEEP_K`] hits. It repeats up to [`MAX_PASSES`] times, because a
 //! `remove` can strand a neighbour. `add_parallel` runs it after every build.
 //! A key missing from its hits while one hit holds the identical stored
-//! vector is a duplicate tie, not a strand (#11891).
-//! Test: `super::relink_9450_tests`, `super::relink_dup_11891_tests`.
+//! vector is a duplicate tie, not a strand (#11891); in an f16 store, a
+//! vector within one f16 step of it counts as identical (#12235).
+//! Test: `super::relink_9450_tests`, `super::relink_dup_11891_tests`,
+//! `super::relink_near_dup_12235_tests`.
 
 use std::sync::Mutex;
 use std::time::Instant;
 
 use anyhow::{anyhow, Result};
-use usearch::Index;
+use usearch::{Index, ScalarKind};
 
 use super::usearch_requant::ReadItem;
 
 /// A key is reachable when its own vector returns it among this many hits,
-/// or returns a key holding the identical stored vector (#11891).
+/// or returns only keys holding the same stored vector (#11891, #12235).
 const SWEEP_K: usize = 10;
 
 /// Most sweep-and-repair rounds per build; a clean sweep ends the loop early.
@@ -56,16 +58,49 @@ pub(super) fn find_stranded(
     Ok(sweep(index, n, dim, threads, read)?.stranded)
 }
 
+/// One f16 step (unit in the last place) at magnitude `x`: f16 keeps 10
+/// mantissa bits, so a value in `[2^e, 2^(e+1))` is stored as a multiple of
+/// `2^(e-10)`; below the f16 normal range (`2^-14`) the step is `2^-24`.
+fn f16_step(x: f32) -> f32 {
+    let exponent = ((x.abs().to_bits() >> 23) & 0xff) as i32 - 127;
+    2f32.powi(exponent.max(-14) - 10)
+}
+
+/// True when stored vectors `a` and `b` are the same at the store's
+/// precision: identical, or, in an f16 store, no component further apart
+/// than one f16 step of the larger vector's largest component.
+/// Why: f16 resolves a vector no finer than the step of its largest
+/// component. Copies whose f32 sources differ by less than that step (about
+/// 1e-4 at embedding scale) store up to one step apart, and the metric ranks
+/// them as ties, so an exact-only match left such a group unconverged (#12235).
+/// What: exact `==` for every other scalar kind; for `F16`, a per-component
+/// bound of one step at `max(|a|, |b|)`. Two steps apart is not a tie.
+/// Test: `super::relink_near_dup_12235_tests::only_copies_within_one_f16_step_excuse_a_stranded_key`,
+/// `super::relink_near_dup_12235_tests::f16_near_duplicate_groups_converge`.
+fn same_at_stored_precision(kind: ScalarKind, a: &[f32], b: &[f32]) -> bool {
+    if a == b {
+        return true;
+    }
+    // #12235: f16 near-duplicates (one step apart) are ties, not strands.
+    if kind != ScalarKind::F16 || a.len() != b.len() {
+        return false;
+    }
+    let largest = a.iter().chain(b).fold(0f32, |m, x| m.max(x.abs()));
+    let step = f16_step(largest);
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() <= step)
+}
+
 /// True when all [`SWEEP_K`] `hits` hold the same stored vector as `key`, so
 /// the top-k is saturated by duplicates and only tie order left `key` out.
 /// Why: more than [`SWEEP_K`] identical vectors cannot all appear in one
 /// top-[`SWEEP_K`] search, and re-inserting them never changes that (#11891).
 /// A smaller group cannot fill the top-k: a distance-0 key outranks every
 /// other, so a member absent beside its twins is unreachable, a real strand.
-/// What: compares the decoded stored vectors (same quantization, so an exact
-/// duplicate decodes to identical floats) of `key` and each hit.
+/// What: compares the decoded stored vectors of `key` and each hit with
+/// [`same_at_stored_precision`] (#12235: within one f16 step in an f16 store).
 /// Test: `super::relink_dup_11891_tests::duplicate_ties_are_reachable_and_real_strands_still_relink`,
-/// `super::relink_dup_11891_tests::a_stranded_member_of_a_small_duplicate_group_is_relinked`.
+/// `super::relink_dup_11891_tests::a_stranded_member_of_a_small_duplicate_group_is_relinked`,
+/// `super::relink_near_dup_12235_tests::f16_near_duplicate_groups_converge`.
 fn ties_with_duplicate(
     index: &Index,
     key: u64,
@@ -83,11 +118,12 @@ fn ties_with_duplicate(
     if got == 0 {
         return Ok(false);
     }
+    let kind = index.scalar_kind();
     for &hit in hits {
         let got = index
             .get(hit, other)
             .map_err(|e| anyhow!("usearch read of key {hit} failed: {e}"))?;
-        if got == 0 || own != other {
+        if got == 0 || !same_at_stored_precision(kind, own, other) {
             return Ok(false);
         }
     }
@@ -220,7 +256,8 @@ pub(super) fn relink_stranded(
 
 /// Log the sweep's outcome (silent when nothing was stranded or tied) and
 /// pass the re-link count through. `path` is the index's snapshot file, so a
-/// line names the index it concerns.
+/// line names the index it concerns. The cap warning also carries `left` and
+/// the per-pass counts `passes` (#11891).
 /// Test: `super::relink_warn_11891_tests::the_relink_warnings_name_the_index_path`,
 /// `super::relink_warn_11891_tests::the_relinked_warning_names_the_index_path`,
 /// `super::relink_warn_11891_tests::the_still_stranded_warning_names_the_index_path`.
@@ -240,9 +277,12 @@ pub(super) fn finish(out: &Outcome, label: &str, path: &str, started: Instant) -
         );
     }
     // #11891: `path` names the index; `label` alone (`f16`) named none.
+    // `left` and `passes` say how far the capped loop got.
     if left > 0 {
         tracing::warn!(
             path = %path,
+            left,
+            passes = ?out.passes,
             "usearch: {left} vectors still stranded after {MAX_PASSES} re-link passes at {label} (#9450)"
         );
     }

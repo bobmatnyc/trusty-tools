@@ -6,9 +6,7 @@ from the `trusty-tools` monorepo source.
 ## 1. Install
 
 ```bash
-git clone https://github.com/bobmatnyc/trusty-tools.git
-cd trusty-tools
-cargo install --path crates/trusty-agents --locked
+cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-assistants --locked
 ta --version
 ```
 

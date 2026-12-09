@@ -634,6 +634,29 @@ pub fn is_mpm_hook_command(cmd: &str) -> bool {
     is_mpm_hash_suffixed_artifact(path)
 }
 
+/// Whether `cmd` is a tm binary's `statusline` invocation (#12077).
+///
+/// Why: the one-time `statusLine` cleanup must claim every tm binary shape
+/// [`is_mpm_hook_command`] claims for a hook, and no operator command.
+/// What: a build-tree `… statusline`, or `<binary> statusline` whose binary is
+/// named `tm`/`trusty-mpm` (cargo bin, mise shim, `/usr/local/bin`, bare) or
+/// is a Cargo `deps/` artifact of one. Extra arguments make it the operator's.
+/// Test: `tms_statusline_is_removed_from_both_project_files_12077`,
+/// `an_operator_statusline_is_never_touched_in_the_project_12077`.
+pub fn is_mpm_statusline_command(cmd: &str) -> bool {
+    if build_tree::is_build_tree_statusline_command(cmd) {
+        return true;
+    }
+    let Some(binary) = cmd.strip_suffix(" statusline") else {
+        return false;
+    };
+    let path = Path::new(binary);
+    path.file_name()
+        .and_then(|f| f.to_str())
+        .is_some_and(is_mpm_binary_filename)
+        || is_mpm_hash_suffixed_artifact(path)
+}
+
 /// Recognise a foreign claude-mpm-owned hook command signature (issue #2940).
 ///
 /// Why: a project that still carries claude-mpm's own hook wiring alongside

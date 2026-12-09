@@ -1,3 +1,0 @@
-Fixed
-
-- The file watcher now indexes a new file only while the index stays inside the same `IndexBudget` the reindex walk uses (`TRUSTY_MAX_INDEX_FILES`, `TRUSTY_MAX_INDEX_BYTES`), so a bulk drop into a watched root no longer grows the index past it. The dropped-event rescan follows the same rule. An edit to a file the index already holds is always indexed. Each burst of refusals logs one WARN naming the index, the limits and the skipped count, and `GET /indexes/:id/status` reports `watcher.budget_skipped_total` and `watcher.budget_skip_reason` (`over_budget` or `budget_check_failed`). If the index's file set cannot be read, a new file is refused (Refs #12159).

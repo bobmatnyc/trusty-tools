@@ -510,3 +510,88 @@ async fn an_unreadable_project_registry_is_recorded_sticky() {
         .expect("work");
     assert_sticky_failure(&h, &report, "project registry unreadable");
 }
+
+/// 🔴 #12664 (criteria 1 and 3): an unresolvable `git worktree remove` path is
+/// recorded, a later real add is still written to the ledger, and that clean
+/// record clears the failure record.
+///
+/// Fails on `origin/main`: the remove failure was recorded sticky, and no
+/// later ingest cleared it — only a `tm worktrees` backfill did.
+#[tokio::test]
+async fn a_later_clean_record_clears_an_unresolvable_remove_12664() {
+    let fixture = GitWorktreeFixture::new();
+    let h = Harness::new(&fixture.repo).await;
+    let report = h
+        .bash(
+            HookEvent::PostToolUse,
+            "git worktree remove \"$R/.claude/worktrees/PR-3069-fix\"",
+            &fixture.repo,
+        )
+        .await
+        .expect("a parse failure spawns its report");
+    assert_eq!(report.errors.len(), 1, "{report:?}");
+    let failure = read_ingest_failure(&h.ledger())
+        .unwrap()
+        .expect("the failure is recorded, never silent");
+    assert!(!failure.sticky, "{failure:?}");
+    let row =
+        || crate::daemon::doctor::doctor_worktree_registry::check_worktree_registry(h.home.path());
+
+    let tree = root_of(&fixture).join("wt-12664");
+    let report = h
+        .run("git worktree add -b s2b/12664 ../wt-12664", &fixture.repo)
+        .await
+        .expect("a real add spawns work");
+    assert_eq!(report.errors, Vec::<String>::new());
+    assert_eq!(
+        observed_git_command(&h, &tree),
+        1,
+        "the later add is recorded"
+    );
+    assert_eq!(
+        read_ingest_failure(&h.ledger()).unwrap(),
+        None,
+        "a clean record clears the remove failure"
+    );
+    assert_eq!(row().status, CheckStatus::Ok, "{}", row().message);
+}
+
+/// #12664 error arm: an unresolvable remove still reaches the sidecar and the
+/// doctor row (`Warn`) — downgraded from sticky, never to silent.
+#[tokio::test]
+async fn an_unresolvable_remove_is_recorded_and_warns_12664() {
+    let fixture = GitWorktreeFixture::new();
+    let h = Harness::new(&fixture.repo).await;
+    h.bash(
+        HookEvent::PostToolUse,
+        "git -C $REPO worktree remove wt",
+        &fixture.repo,
+    )
+    .await
+    .expect("work");
+    let failure = read_ingest_failure(&h.ledger()).unwrap().expect("recorded");
+    assert!(failure.error.contains("git worktree remove"), "{failure:?}");
+    let row =
+        crate::daemon::doctor::doctor_worktree_registry::check_worktree_registry(h.home.path());
+    assert_eq!(row.status, CheckStatus::Warn, "{}", row.message);
+}
+
+/// #12664: an unresolvable `git worktree add` may have made a tree no record
+/// names, so it stays sticky through a later clean S2b record.
+#[tokio::test]
+async fn an_unresolvable_add_stays_sticky_through_a_clean_record_12664() {
+    let fixture = GitWorktreeFixture::new();
+    let h = Harness::new(&fixture.repo).await;
+    h.bash(
+        HookEvent::PostToolUse,
+        "git worktree add \"$WT\"",
+        &fixture.repo,
+    )
+    .await
+    .expect("work");
+    h.run("git worktree add -b s2b/12664b ../wt-12664b", &fixture.repo)
+        .await
+        .expect("work");
+    let failure = read_ingest_failure(&h.ledger()).unwrap().expect("kept");
+    assert!(failure.sticky, "{failure:?}");
+}

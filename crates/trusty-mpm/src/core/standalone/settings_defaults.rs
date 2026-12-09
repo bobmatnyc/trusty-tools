@@ -3,7 +3,7 @@
 //!
 //! Why: managed sessions relied on the PROJECT-tier `settings.json` (the style
 //! now rides the launch's `--settings` flag tier, #12127; the status line is
-//! written by `write_status_line`) plus `claude --setting-sources project,local` to show
+//! written by the retired `write_status_line`; #12077 moved it to the `--settings` body) plus `claude --setting-sources project,local` to show
 //! the `trusty-mpm` output style and live statusline. That is a single point of
 //! failure: if the project-tier write is ever skipped, races with a resumed
 //! workspace, or the `--setting-sources` flag drifts, the tm-owned config dir
