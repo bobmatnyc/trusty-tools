@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::error::AskError;
+use super::owner_turns::AskOrigin;
 use crate::assistants::AssistantHome;
 
 /// File name of the turn log inside the home's `stores/` directory.
@@ -27,7 +28,8 @@ pub const TURN_RECORD_VERSION: u32 = 1;
 /// One answered question.
 /// Test: `super::tests::turn_log_tests::appended_turns_read_back_in_order`,
 /// `super::tests::turn_log_tests::a_record_with_asked_at_round_trips`,
-/// `super::tests::turn_log_tests::a_line_without_asked_at_still_reads`.
+/// `super::tests::turn_log_tests::a_line_without_asked_at_still_reads`,
+/// `super::tests::turn_log_tests::a_line_without_origin_still_reads_and_one_with_it_round_trips`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnRecord {
@@ -47,6 +49,12 @@ pub struct TurnRecord {
     /// an unkeyed line keeps its old bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_key: Option<String>,
+    /// #13138: the entry point the ask arrived through, from the engine's
+    /// [`AskOrigin`] (the request's parsed `origin`, never the question or
+    /// any other client text); `unknown` when the request named none. Absent
+    /// on a line written before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<AskOrigin>,
 }
 
 impl TurnRecord {
@@ -61,6 +69,7 @@ impl TurnRecord {
             question: question.to_string(),
             answer: answer.to_string(),
             thread_key: None,
+            origin: None,
         }
     }
 
@@ -69,6 +78,16 @@ impl TurnRecord {
     #[must_use]
     pub fn with_asked_at(mut self, asked_at: String) -> Self {
         self.asked_at = Some(asked_at);
+        self
+    }
+
+    /// This record arrived through `origin`; `None` (no origin in the
+    /// request) is recorded as [`AskOrigin::Unknown`], never left out or
+    /// guessed (#13138).
+    /// Test: `super::tests::engine_tests::each_new_turn_records_the_origin_it_arrived_by`.
+    #[must_use]
+    pub fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
+        self.origin = Some(origin.unwrap_or(AskOrigin::Unknown));
         self
     }
 

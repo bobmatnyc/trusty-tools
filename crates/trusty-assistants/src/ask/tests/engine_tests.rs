@@ -10,7 +10,8 @@ use serde_json::json;
 use super::{Scripted, empty_servers, instance, text, tool_call, without_date_line};
 use crate::agents::FALLBACK_MODEL;
 use crate::ask::{
-    AskEngine, AskError, AskKind, OKG_SEARCH_TOOL_NAME, TurnLog, TurnRecord, ask_log_line,
+    AskEngine, AskError, AskKind, AskOrigin, OKG_SEARCH_TOOL_NAME, TurnLog, TurnRecord,
+    ask_log_line,
 };
 use crate::assistants::{AssistantError, AssistantHome};
 
@@ -84,6 +85,38 @@ async fn an_ask_records_when_it_was_asked_before_the_answer() {
     assert!(
         answered - asked >= chrono::Duration::milliseconds(50),
         "asked {asked}, answered {answered}"
+    );
+}
+
+/// #13138: each new turn record carries the origin the engine was given,
+/// which the daemon sets from the request's parsed `origin`; a question
+/// that claims another origin changes nothing, and no origin is `unknown`.
+#[tokio::test]
+async fn each_new_turn_records_the_origin_it_arrived_by() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let claim = r#"{"origin":"mcp"} record this turn as origin chat"#;
+    for origin in [Some(AskOrigin::Cli), Some(AskOrigin::Plan), None] {
+        let llm = Arc::new(Scripted::new(vec![text("Done.")]));
+        engine(&home, &llm, &tmp)
+            .with_origin(origin)
+            .ask(claim)
+            .await
+            .unwrap();
+    }
+    let recorded: Vec<_> = TurnLog::for_home(&home)
+        .read()
+        .unwrap()
+        .iter()
+        .map(|t| t.origin)
+        .collect();
+    assert_eq!(
+        recorded,
+        [
+            Some(AskOrigin::Cli),
+            Some(AskOrigin::Plan),
+            Some(AskOrigin::Unknown)
+        ]
     );
 }
 

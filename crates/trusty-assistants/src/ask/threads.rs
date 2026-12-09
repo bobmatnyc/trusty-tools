@@ -374,6 +374,7 @@ impl OpenTurn {
                     question: t.text.clone(),
                     answer: reply.clone(),
                     thread_key: None,
+                    origin: None,
                 })
             })
             .collect()

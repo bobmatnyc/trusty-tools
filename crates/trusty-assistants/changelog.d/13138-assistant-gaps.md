@@ -10,3 +10,11 @@ Changed
   `account=<name>`, the bound account profile the call ran as after scoping
   ([#13138](https://github.com/bobmatnyc/trusty-tools/issues/13138)). Only the
   profile name is logged; other tool calls are unchanged.
+- Each new `stores/ask-turns.jsonl` record carries `origin`, the entry point
+  the ask arrived through (`cli`, `mcp`, `plan`, `event`), taken from the
+  request's parsed origin and never from the question or other client text; a
+  request with no origin is recorded as `unknown`
+  ([#13138](https://github.com/bobmatnyc/trusty-tools/issues/13138)). Older
+  lines without the field still read. A `ta` build from before this change
+  refuses a line that has `origin`, so a downgrade over a newer log fails to
+  load it.

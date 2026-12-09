@@ -166,3 +166,32 @@ fn a_line_without_asked_at_still_reads() {
     assert_eq!(turns[0].at, "2026-12-01T10:00:00+00:00");
     assert_eq!(turns[0].asked_at, None);
 }
+
+/// #13138: a line written before `origin` existed still reads (no origin), a
+/// record with one round-trips as its wire name, and an origin this build
+/// does not know reads as `unknown` rather than failing the log.
+#[test]
+fn a_line_without_origin_still_reads_and_one_with_it_round_trips() {
+    use crate::ask::AskOrigin;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let log = TurnLog::for_home(&home);
+    std::fs::create_dir_all(home.stores_dir()).unwrap();
+    std::fs::write(
+        log.path(),
+        "{\"v\":1,\"at\":\"2026-12-01T10:00:00+00:00\",\"question\":\"q\",\"answer\":\"a\"}\n\
+         {\"v\":1,\"at\":\"2026-12-01T10:01:00+00:00\",\"question\":\"q\",\"answer\":\"a\",\"origin\":\"satellite\"}\n",
+    )
+    .unwrap();
+    let old = log.load().unwrap().turns;
+    assert_eq!(old.len(), 2);
+    assert_eq!(old[0].origin, None);
+    assert_eq!(old[1].origin, Some(AskOrigin::Unknown));
+
+    let record = TurnRecord::now("q", "a").with_origin(Some(AskOrigin::Cli));
+    log.append(&record).unwrap();
+    let text = std::fs::read_to_string(log.path()).unwrap();
+    assert!(text.ends_with(",\"origin\":\"cli\"}\n"), "{text}");
+    let turns = log.load().unwrap().turns;
+    assert_eq!(turns.last(), Some(&record));
+}

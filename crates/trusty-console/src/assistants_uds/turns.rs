@@ -53,6 +53,10 @@ struct TurnRecord {
     /// #12453: the window-thread key; absent on an unkeyed line.
     #[serde(default)]
     thread_key: Option<String>,
+    /// #13138: the entry point the ask arrived through (`cli`, `mcp`, `plan`,
+    /// `event`, `unknown`); absent on an older line.
+    #[serde(default)]
+    origin: Option<String>,
 }
 
 /// One turn as the console serves it.
@@ -72,6 +76,10 @@ pub struct Turn {
     /// absent, so an unkeyed turn keeps its old shape.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_key: Option<String>,
+    /// #13138: the entry point `ta` recorded for the turn; omitted for a line
+    /// written before it recorded one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 /// The last turns of one log, with the counts that make a skip visible.
@@ -115,7 +123,8 @@ pub fn read_tail(path: &Path, limit: usize) -> std::io::Result<TurnTail> {
 /// most `window` bytes are read from the end; when that cuts the file, the
 /// first, partial line is dropped uncounted and `truncated` is set. Each
 /// `\n`-separated line must parse as a version-1 record with `v`, `at`,
-/// `question` and `answer`, and optionally `asked_at` and `thread_key`, and no
+/// `question` and `answer`, and optionally `asked_at`, `thread_key` and
+/// `origin` (#13138), and no
 /// other field; anything else adds one to `skipped`. The
 /// read takes no lock, so a line `ta` is appending at that moment can be
 /// counted once as skipped. Memory is bounded by `window + 1` bytes.
@@ -234,6 +243,7 @@ fn parse_lines(raw: &[u8], limit: usize) -> TurnTail {
             question: record.question,
             answer: record.answer,
             thread_key: record.thread_key,
+            origin: record.origin,
         });
     }
     tail.turns = kept.into();

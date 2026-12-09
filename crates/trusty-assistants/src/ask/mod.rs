@@ -592,7 +592,9 @@ impl AskEngine {
         let answer = self.with_pending_action(answer, pending_turn).await?;
         let record = TurnRecord::now(question, &answer)
             .with_asked_at(asked_at)
-            .with_thread_key(self.thread_key.clone());
+            .with_thread_key(self.thread_key.clone())
+            // #13138: the origin the daemon parsed from the request, never client text.
+            .with_origin(self.origin);
         log.append(&record)?;
         Ok((answer, save_markdown::saved_names(&turn.calls)))
     }
