@@ -44,6 +44,7 @@ STEPS = r"""
   const find = (n, f) => { let hit = null; const w = (x) => { if (!hit && f(x)) hit = x; (x.children || []).forEach(w); }; w(n); return hit; };
   // 2. A reply takes keyboard focus, which shows its action row; the owner's message does not.
   out.focus = evs().map((e) => [e.className.split(" ")[1], e.tabIndex === 0]);
+  out.sent_title = find(evs()[0], (x) => x.className === "bubble").title; // 5. checked below
   // 3. A turn with no tool step has no work fold; one with steps shows it from the first, with its counts.
   const fold = (e) => find(e, (x) => x.tagName === "details");
   out.no_fold = fold(evs().pop()) === null;
@@ -83,6 +84,11 @@ STEPS = r"""
   global.fetch = realFetch;
   const fold5 = fold(evs().pop());
   out.saved_steps = { steps: stepsOf(fold5), activity: fold5.children[0].dataset.activity };
+  // 5. The owner's message says when it was submitted: a saved turn from its "at", a sent one from the send.
+  const ownBubble = (e) => find(e, (x) => x.className === "bubble");
+  const saved5 = ownBubble(evs()[0]);
+  out.submitted = { saved: saved5.title, described: saved5.attrs["aria-description"],
+    want: "Submitted " + new Date(1764864000 * 1000).toLocaleString() };
 """
 
 
@@ -142,6 +148,11 @@ class LiveParityClientTests(unittest.TestCase):
         self.assertEqual(self.got["saved_steps"], {
             "steps": ["read_file \u00b7 done \u00b7 1s", "Tool step 2 \u00b7 done \u00b7 1s", "Delegated to qa \u00b7 check it", "Delegated"],
             "activity": "2 tool calls \u00b7 2 delegations"})
+
+    def test_the_owner_message_says_when_it_was_submitted(self) -> None:
+        sub = self.got["submitted"]
+        self.assertEqual((sub.get("saved"), sub.get("described")), (sub["want"], sub["want"]))
+        self.assertRegex(self.got.get("sent_title") or "", r"^Submitted \S")
 
 
 class ActionRowRuleTests(unittest.TestCase):

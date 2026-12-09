@@ -791,7 +791,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     // #12453: the answer is an owner turn; the assistant reads it only when the page streams it.
     const v = view(rq.aid);
     v.inflight += 1; refreshHeader(); renderSelector(); setActivity(rq.aid, "waiting");
-    addOwnerTurn(rq.aid, v.thread, "you", answerText(rq.req, values), []);
+    addOwnerTurn(rq.aid, v.thread, "you", answerText(rq.req, values), [], Date.now() / 1000);
     answerTurns.set(d.turn_id, rq); // #12453: a lost stream on this turn is settled with the server
     streamTurn(rq.aid, d.turn_id, rq.tid, Date.now());
   }
@@ -947,8 +947,13 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   const isImage = (name) => /\.(png|jpe?g|gif|webp)$/i.test(String(name));
   // #12615: the owner's message is a right-aligned bubble with its attachments above it.
-  function addOwnerTurn(aid, thread, who, text, atts) {
+  // #12453: submittedAt (epoch seconds) becomes the bubble's "Submitted <time>" tooltip.
+  function addOwnerTurn(aid, thread, who, text, atts, submittedAt) {
     const own = addEvent(thread, "owner", who, text);
+    if (Number.isFinite(submittedAt)) {
+      own.bubble.title = "Submitted " + new Date(submittedAt * 1000).toLocaleString();
+      own.bubble.setAttribute("aria-description", own.bubble.title);
+    }
     if (atts && atts.length) {
       const row = document.createElement("div"); row.className = "thumbs";
       row.append(...atts.map((a) => {
@@ -1258,7 +1263,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const savedText = (turn) => (typeof turn.result === "string" ? turn.result : (turn.reply || ""));
   function renderTurn(aid, tid, turn) {
     const v = view(aid);
-    addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || []); // #12453: no row under it
+    addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || [], turn.at); // #12453: no row under it
     if (turn.state === "unanswered") return; // #12616: a branch cut at the owner's message has no reply yet
     if (turn.state === "open") { resumeTurn(aid, tid, turn); return; } // #12985: still running, never a blank reply
     // #12615: the saved work and files; a turn saved before them shows its whole reply as the result.
@@ -1873,7 +1878,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     v.inflight += 1; refreshHeader(); renderSelector();
     setActivity(aid, "waiting");
     const started = Date.now();
-    addOwnerTurn(aid, v.thread, "you", text, atts); // #12615; #12453: no row under it
+    addOwnerTurn(aid, v.thread, "you", text, atts, started / 1000); // #12615; #12453: no row under it
     if (atts.length && live) say("attachments stay on this machine; the assistant gets the question only", aid);
     let turnId, turnThread = v.threadId;
     try {
