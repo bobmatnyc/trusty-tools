@@ -1711,7 +1711,13 @@ fn install_runs_content_update_after_tm_lands() {
         outcome("trusty-search", true, "installed"),
         outcome("trusty-mpm", true, "installed"),
     ];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    );
     // #12488: `tm install` follows; its own test is
     // `install_deploys_agents_and_skills_after_tm_lands_12488`.
     assert_eq!(
@@ -1743,7 +1749,13 @@ fn a_failed_content_update_keeps_the_install_and_exits_non_zero() {
         outcome("trusty-search", true, "installed"),
         outcome("trusty-mpm", true, "installed"),
     ];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    );
     assert_eq!(runner.calls().len(), 1, "the step ran once, after the loop");
     assert!(
         report
@@ -1781,7 +1793,7 @@ fn install_fails_when_content_is_older_than_a_placed_binary() {
         outcome("trusty-review", true, "installed"),
     ];
     let placed = placed_with_mpm_and_review(dir.path());
-    let report = report_with_content(outcomes, &placed, &runner, true);
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()));
     let args = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
     assert_eq!(
         runner.calls(),
@@ -1814,12 +1826,12 @@ fn install_passes_when_content_serves_every_placed_binary() {
         outcome("trusty-review", true, "installed"),
     ];
     let placed = placed_with_mpm_and_review(dir.path());
-    let report = report_with_content(outcomes, &placed, &runner, true);
-    // #12488: then `tm install`.
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()));
+    // #12488: then `tm install`, then `tm validate`.
     assert_eq!(
         runner.calls().len(),
-        3,
-        "update, the check, then the deploy"
+        4,
+        "update, the check, the deploy, then tm's deployment check"
     );
     let content = report.content.as_ref().expect("the content step ran");
     assert!(content.ok, "{content:?}");
@@ -1839,7 +1851,7 @@ fn a_failed_content_update_skips_the_content_check() {
     let runner = FakeRunner::failing();
     let outcomes = vec![outcome("trusty-review", true, "installed")];
     let placed = placed_with_mpm_and_review(dir.path());
-    let report = report_with_content(outcomes, &placed, &runner, true);
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()));
     assert_eq!(runner.calls().len(), 1, "only the update ran");
     let content = report.content.as_ref().expect("the content step ran");
     assert!(content.detail.contains("could not reach"), "{content:?}");
@@ -1855,7 +1867,7 @@ fn a_placed_trusty_review_alone_checks_the_installed_content() {
     let runner = FakeRunner::review_newer_than_content();
     let placed = vec![("trusty-review".to_owned(), dir.path().join("trusty-review"))];
     let outcomes = vec![outcome("trusty-review", true, "installed")];
-    let report = report_with_content(outcomes, &placed, &runner, true);
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()));
     assert_eq!(runner.calls().len(), 1, "only the check ran");
     let content = report.content.as_ref().expect("the check ran");
     assert!(content.detail.contains(PRINCIPLES), "{content:?}");
@@ -1871,15 +1883,23 @@ fn install_deploys_agents_and_skills_after_tm_lands_12488() {
     let dir = tempfile::tempdir().expect("tempdir");
     let runner = FakeRunner::succeeding();
     let outcomes = vec![outcome("trusty-mpm", true, "installed")];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    );
     let tm = dir.path().join("tm");
     assert_eq!(
         runner.calls(),
         vec![
             (tm.clone(), vec!["content".to_owned(), "update".to_owned()]),
-            (tm, vec!["install".to_owned()]),
+            (tm.clone(), vec!["install".to_owned()]),
+            // #12488: then tm's own deployment check.
+            (tm, vec!["validate".to_owned()]),
         ],
-        "content first, then the deploy that reads it"
+        "content first, then the deploy that reads it, then its check"
     );
     let json = serde_json::to_value(&report).expect("json");
     assert_eq!(json["agents_skills"]["ok"], true, "{json}");
@@ -1907,7 +1927,13 @@ fn a_failed_agent_skill_deploy_keeps_the_install_and_exits_non_zero_12488() {
         })
     });
     let outcomes = vec![outcome("trusty-mpm", true, "installed")];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    );
     assert!(report.members.iter().all(|m| m.ok), "{:?}", report.members);
     assert!(report.content.as_ref().is_some_and(|c| c.ok));
     let deploy = report.agents_skills.as_ref().expect("the deploy ran");
@@ -1930,13 +1956,514 @@ fn a_failed_content_step_skips_the_deploy_and_names_tm_install_12488() {
     let dir = tempfile::tempdir().expect("tempdir");
     let runner = FakeRunner::failing();
     let outcomes = vec![outcome("trusty-mpm", true, "installed")];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    );
     assert_eq!(runner.calls().len(), 1, "only `tm content update` ran");
     let deploy = report.agents_skills.as_ref().expect("the step reported");
     assert!(!deploy.ok);
     assert!(deploy.detail.contains("not run"), "{deploy:?}");
     assert!(deploy.detail.contains("run `tm install`"), "{deploy:?}");
     assert_eq!(report.exit_code(), 2);
+}
+
+/// #12488: a real gap — a launched project whose launch record has no
+/// `outputStyle`.
+const REAL_GAP: &str = "no outputStyle on the launch-settings record or in settings.json";
+
+/// What `tm validate` prints for a launched project missing its style (#12488).
+fn real_gap_validate() -> crate::commands::content_step::RunOutput {
+    crate::commands::content_step::RunOutput {
+        success: false,
+        code: Some(1),
+        stdout: format!("tm validate: /tmp/launched\n  - {REAL_GAP}\n"),
+        stderr: "deployment is INCOMPLETE — run `tm validate --path /tmp/launched --repair` \
+                 to auto-repair\n"
+            .to_owned(),
+    }
+}
+
+/// What `tm validate` prints in a fresh HOME after `tm install` (#12488): no
+/// launch record yet is an info line, and it exits 0.
+fn fresh_home_validate() -> crate::commands::content_step::RunOutput {
+    crate::commands::content_step::RunOutput {
+        success: true,
+        code: Some(0),
+        stdout: "tm validate: /tmp/fresh-home\n  info: output style is set at first launch \
+                 (no launch-settings record yet)\n  no gaps found\ndeployment is complete\n"
+            .to_owned(),
+        stderr: String::new(),
+    }
+}
+
+/// A `tm` run that succeeds, for every verb but the one a test scripts.
+fn tm_ok() -> crate::commands::content_step::RunOutput {
+    crate::commands::content_step::RunOutput {
+        success: true,
+        code: Some(0),
+        stdout: "Framework installed.\n".to_owned(),
+        stderr: String::new(),
+    }
+}
+
+/// tctl's binary audit answering clean, as it did on the dogfood run (#12488).
+fn clean_binaries(
+    _: &[crate::commands::deployment_record::Placement],
+    _: bool,
+) -> Option<crate::commands::deployment_record::DeploymentAudit> {
+    Some(crate::commands::deployment_record::DeploymentAudit {
+        state: "clean",
+        findings: Vec::new(),
+    })
+}
+
+/// Why: #12488 — the install tail printed `deployment: clean` and exit 0 while
+/// `tm doctor`'s `deployment` row failed naming `tm validate --repair`.
+/// What: a `tm` whose `validate` answers a real gap, and a clean binary audit;
+/// the install's deployment verdict is not `clean`, names the gap and `tm
+/// validate --repair`, the footer names the repair, and the run exits 2.
+/// #12893: the install now runs the repair, which this `tm` answers with exit
+/// 0 while its `validate` still reports the gap, so the gap stays unrepaired.
+/// Test: This is the test.
+#[test]
+fn a_real_tm_deployment_gap_is_never_reported_clean_12488() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let runner = FakeRunner::by_program(|_, args| {
+        Ok(if args == ["validate"] {
+            real_gap_validate()
+        } else {
+            tm_ok()
+        })
+    });
+    let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    )
+    .finish_deployment(&[], false, &clean_binaries);
+    let audit = report.deployment.as_ref().expect("the audit ran");
+    assert_ne!(audit.state, "clean", "{audit:?}");
+    assert!(
+        audit
+            .findings
+            .iter()
+            .any(|f| f.detail.contains(REAL_GAP)
+                && f.detail.contains("run `tm validate --repair`")),
+        "{audit:?}"
+    );
+    assert_eq!(report.exit_code(), 2);
+    let lines = install_report::summary_lines(&report);
+    assert!(
+        lines
+            .errors
+            .iter()
+            .any(|l| l.contains("run `tm validate --repair`")),
+        "{lines:?}"
+    );
+}
+
+/// The launch-settings record the fake `tm validate --repair` writes (#12893).
+const REPAIRED_RECORD: &str = r#"{"issue":12127,"settings":{"outputStyle":"trusty-mpm"}}"#;
+
+/// Why (#12893): the owner ruled that the installer runs `tm validate
+/// --repair` itself and prints what it wrote.
+/// What: a fake `tm` whose `validate` reports the gap until `validate --path
+/// <dir> --repair` writes a launch-settings record inside the temp dir; the
+/// record holds what was written, the repair ran exactly once with the placed
+/// `tm` and the check's directory, the report names the record's path and its
+/// `outputStyle` value, and the install is clean with exit 0.
+/// Test: This is the test.
+#[test]
+fn a_deployment_gap_runs_the_repair_once_and_names_what_it_wrote_12893() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let record = dir
+        .path()
+        .join(".trusty-mpm")
+        .join("launch-settings")
+        .join("0123abcd.json");
+    let target = record.clone();
+    let runner = FakeRunner::by_program(move |_, args| {
+        Ok(match args {
+            ["validate", "--path", _, "--repair"] => {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&target, REPAIRED_RECORD)?;
+                tm_ok()
+            }
+            ["validate"] if !target.is_file() => real_gap_validate(),
+            _ => tm_ok(),
+        })
+    });
+    let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+    let placed = placed_with_mpm(dir.path());
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()))
+        .finish_deployment(&[], false, &clean_binaries);
+    let tm = dir.path().join("tm");
+    let path = dir.path().to_str().expect("a UTF-8 temp dir").to_owned();
+    let calls = runner.calls();
+    let repairs: Vec<_> = calls
+        .iter()
+        .filter(|(_, a)| a.iter().any(|arg| arg == "--repair"))
+        .collect();
+    let expected: Vec<String> = ["validate", "--path", path.as_str(), "--repair"]
+        .map(str::to_owned)
+        .to_vec();
+    assert_eq!(
+        repairs,
+        vec![&(tm.clone(), expected)],
+        "the repair ran exactly once: {calls:?}"
+    );
+    assert_eq!(
+        calls.last(),
+        Some(&(tm, vec!["validate".to_owned()])),
+        "the re-check ran last"
+    );
+    let written = std::fs::read_to_string(&record).expect("the repair wrote the record");
+    assert_eq!(written, REPAIRED_RECORD);
+    assert_eq!(
+        report.tm_repair,
+        vec![format!(
+            "tm validate --repair wrote outputStyle \"trusty-mpm\" to {}",
+            record.display()
+        )]
+    );
+    assert_eq!(report.tm_repair_not_read_back, None);
+    assert!(report.tm_deployment.is_none(), "{:?}", report.tm_deployment);
+    assert_eq!(report.deployment.as_ref().map(|a| a.state), Some("clean"));
+    assert_eq!(report.exit_code(), 0);
+}
+
+/// Why (#12893): inside a git checkout tm writes its launch-settings record
+/// under the repository top level, which the read-back does not check. The
+/// Architect ruled that repair exit 0 plus re-check exit 0 is a clean install.
+/// What: the check runs in a subdirectory of the temp dir, and the fake repair
+/// writes its record at the temp dir's top, outside the three checked
+/// locations; the re-check then passes. The repair ran once, the install is
+/// clean with exit 0, `tm_repair` claims no write, and the statement says the
+/// file is outside the checked locations, names them, and names no record.
+/// Test: This is the test.
+#[test]
+fn a_repair_written_outside_the_checked_locations_is_a_clean_install_12893() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    let top = tempfile::tempdir().expect("tempdir");
+    let checkout = top.path().join("sub");
+    std::fs::create_dir_all(&checkout).expect("the checkout dir");
+    let record = top
+        .path()
+        .join(".trusty-mpm")
+        .join("launch-settings")
+        .join("0123abcd.json");
+    let target = record.clone();
+    let runner = FakeRunner::by_program(move |_, args| {
+        Ok(match args {
+            [.., "--repair"] => {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&target, REPAIRED_RECORD)?;
+                tm_ok()
+            }
+            ["validate"] if !target.is_file() => real_gap_validate(),
+            _ => tm_ok(),
+        })
+    });
+    let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+    let placed = placed_with_mpm(top.path());
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(checkout.as_path()))
+        .finish_deployment(&[], false, &clean_binaries);
+    let calls = runner.calls();
+    let repairs = calls
+        .iter()
+        .filter(|(_, a)| a.last().is_some_and(|arg| arg == "--repair"))
+        .count();
+    assert_eq!(repairs, 1, "the repair ran exactly once: {calls:?}");
+    let written = std::fs::read_to_string(&record).expect("the repair wrote the record");
+    assert_eq!(written, REPAIRED_RECORD);
+    assert!(report.tm_repair.is_empty(), "{:?}", report.tm_repair);
+    let said = report
+        .tm_repair_not_read_back
+        .as_deref()
+        .expect("the not-read-back statement");
+    let settings = checkout
+        .join(".claude")
+        .join("settings.json")
+        .display()
+        .to_string();
+    let launch = checkout
+        .join(".trusty-mpm")
+        .join("launch-settings")
+        .display()
+        .to_string();
+    for part in [
+        "succeeded",
+        "now passes",
+        "outside the checked locations",
+        "so it is not named",
+        settings.as_str(),
+        launch.as_str(),
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert!(!said.contains("wrote outputStyle"), "{said}");
+    assert!(!said.contains(&record.display().to_string()), "{said}");
+    assert!(report.tm_deployment.is_none(), "{:?}", report.tm_deployment);
+    assert_eq!(report.deployment.as_ref().map(|a| a.state), Some("clean"));
+    assert_eq!(report.exit_code(), 0);
+}
+
+/// Why (#12893) Fail-Open Check: a write the read-back found does not make the
+/// install clean while the re-check still reports the gap.
+/// What: the fake repair writes a launch-settings record inside the checked
+/// locations and exits 0, but `tm validate` keeps reporting the gap. The
+/// repair ran once, `tm_repair` claims no write, the finding names the
+/// re-check's gap, the file the read-back found and the exact repair command,
+/// and the install exits 2.
+/// Test: This is the test.
+#[test]
+fn a_repair_whose_write_leaves_the_gap_is_never_reported_clean_12893() {
+    use crate::commands::agent_skill_step::repair_command;
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let record = dir
+        .path()
+        .join(".trusty-mpm")
+        .join("launch-settings")
+        .join("0123abcd.json");
+    let target = record.clone();
+    let runner = FakeRunner::by_program(move |_, args| {
+        Ok(match args {
+            [.., "--repair"] => {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&target, REPAIRED_RECORD)?;
+                tm_ok()
+            }
+            ["validate"] => real_gap_validate(),
+            _ => tm_ok(),
+        })
+    });
+    let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+    let placed = placed_with_mpm(dir.path());
+    let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()))
+        .finish_deployment(&[], false, &clean_binaries);
+    let calls = runner.calls();
+    let repairs = calls
+        .iter()
+        .filter(|(_, a)| a.last().is_some_and(|arg| arg == "--repair"))
+        .count();
+    assert_eq!(repairs, 1, "{calls:?}");
+    assert!(record.is_file(), "the repair wrote the record");
+    assert!(report.tm_repair.is_empty(), "{:?}", report.tm_repair);
+    assert_eq!(report.tm_repair_not_read_back, None);
+    let quoted = format!("`{}`", repair_command(&dir.path().join("tm"), dir.path()));
+    let path = record.display().to_string();
+    let finding = report.tm_deployment.as_ref().expect("a finding");
+    for part in [
+        REAL_GAP,
+        "still reports: ",
+        "the read-back found: ",
+        path.as_str(),
+        quoted.as_str(),
+    ] {
+        assert!(finding.detail.contains(part), "{part}: {finding:?}");
+    }
+    assert_ne!(report.deployment.as_ref().map(|a| a.state), Some("clean"));
+    assert_eq!(report.exit_code(), 2);
+}
+
+/// Why (#12893) Fail-Open Check: a repair that did not run, failed, or left
+/// the gap is never a clean install and never claims a write.
+/// What: the repair cannot start; exits non-zero; or exits 0 and writes
+/// nothing, but the re-check `tm validate` still reports the gap, so the
+/// re-check is what fails it. In each, the repair ran once, no write is claimed
+/// and no not-read-back statement is set, the finding names the first check's
+/// gap, what the repair left and the exact repair command, the footer names
+/// that command, and the install exits 2.
+/// Test: This is the test.
+#[test]
+fn a_repair_that_fails_or_leaves_the_gap_is_never_reported_clean_12893() {
+    use crate::commands::agent_skill_step::repair_command;
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    use crate::commands::content_step::RunOutput;
+    type Repair = fn() -> std::io::Result<RunOutput>;
+    let cannot_start: Repair = || {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no such file",
+        ))
+    };
+    let exits_non_zero: Repair = || {
+        Ok(RunOutput {
+            success: false,
+            code: Some(1),
+            stdout: format!("auto-repair ran (1 gap(s) found before repair)\n  - {REAL_GAP}\n"),
+            stderr: "auto-repair did NOT restore the workspace\n".to_owned(),
+        })
+    };
+    let exits_zero: Repair = || Ok(tm_ok());
+    for (case, repair, left) in [
+        ("cannot start", cannot_start, "could not run `"),
+        (
+            "exits non-zero",
+            exits_non_zero,
+            "exited with code 1 and left: ",
+        ),
+        // The re-check fails this case: it still reports the gap.
+        (
+            "exits 0, re-check still fails",
+            exits_zero,
+            "still reports: ",
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let runner = FakeRunner::by_program(move |_, args| match args {
+            [.., "--repair"] => repair(),
+            ["validate"] => Ok(real_gap_validate()),
+            _ => Ok(tm_ok()),
+        });
+        let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+        let placed = placed_with_mpm(dir.path());
+        let report = report_with_content(outcomes, &placed, &runner, true, Some(dir.path()))
+            .finish_deployment(&[], false, &clean_binaries);
+        let calls = runner.calls();
+        let repairs = calls
+            .iter()
+            .filter(|(_, a)| a.last().is_some_and(|arg| arg == "--repair"))
+            .count();
+        assert_eq!(repairs, 1, "{case}: {calls:?}");
+        assert!(
+            report.tm_repair.is_empty(),
+            "{case}: {:?}",
+            report.tm_repair
+        );
+        assert_eq!(report.tm_repair_not_read_back, None, "{case}");
+        let exact = repair_command(&dir.path().join("tm"), dir.path());
+        let quoted = format!("`{exact}`");
+        let finding = report.tm_deployment.as_ref().expect("a finding");
+        for part in [
+            REAL_GAP,
+            left,
+            "no write was found",
+            "run `tm validate --repair`",
+            quoted.as_str(),
+        ] {
+            assert!(finding.detail.contains(part), "{case}: {part}: {finding:?}");
+        }
+        assert!(!finding.detail.contains("wrote outputStyle"), "{case}");
+        let lines = install_report::summary_lines(&report);
+        assert!(
+            lines.errors.iter().any(|l| l.contains(&exact)),
+            "{case}: {lines:?}"
+        );
+        assert_ne!(report.deployment.as_ref().map(|a| a.state), Some("clean"));
+        assert_eq!(report.exit_code(), 2, "{case}");
+    }
+}
+
+/// #12893: the printed repair keeps a path with a space and a quote one word.
+#[test]
+fn the_printed_repair_quotes_a_path_with_a_space_and_a_quote_12893() {
+    use crate::commands::agent_skill_step::repair_command;
+    assert_eq!(
+        repair_command(
+            std::path::Path::new("/opt/my bin/tm"),
+            std::path::Path::new("/home/alice/a'b dir")
+        ),
+        r"'/opt/my bin/tm' validate --path '/home/alice/a'\''b dir' --repair"
+    );
+}
+
+/// Why: #12488 Fail-Open Check — `clean` must mean tm's deployment check ran
+/// and passed, never that it was skipped or could not answer.
+/// What: a `tm validate` that cannot run, then a `tm install` that failed so
+/// the check never ran; neither verdict is `clean`, and both exit 2.
+/// Test: This is the test.
+#[test]
+fn an_unchecked_tm_deployment_is_never_reported_clean_12488() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    use crate::commands::content_step::RunOutput;
+    let unrunnable = FakeRunner::by_program(|_, args| {
+        if args == ["validate"] {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "did not exit within 300s and was killed",
+            ))
+        } else {
+            Ok(tm_ok())
+        }
+    });
+    let failed_deploy = FakeRunner::by_program(|_, args| {
+        Ok(if args == ["install"] {
+            RunOutput {
+                success: false,
+                code: Some(1),
+                stdout: String::new(),
+                stderr: "Error: agent roster missing\n".to_owned(),
+            }
+        } else {
+            tm_ok()
+        })
+    });
+    for (case, runner) in [("unrunnable", unrunnable), ("failed deploy", failed_deploy)] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+        let report = report_with_content(
+            outcomes,
+            &placed_with_mpm(dir.path()),
+            &runner,
+            true,
+            Some(dir.path()),
+        )
+        .finish_deployment(&[], false, &clean_binaries);
+        let audit = report.deployment.as_ref().expect("the audit ran");
+        assert_ne!(audit.state, "clean", "{case}: {audit:?}");
+        assert_eq!(report.exit_code(), 2, "{case}");
+    }
+}
+
+/// Why: #12488 — a fresh install, which tm's check passes with only the
+/// first-launch info line, ends clean and agrees with `tm doctor`.
+/// What: `tm validate` answers the fresh-HOME output (exit 0, info line); the
+/// last call is `<tm> validate`, the verdict stays `clean`, and the run exits 0.
+/// Test: This is the test.
+#[test]
+fn a_fresh_home_tm_deployment_keeps_the_install_clean_12488() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let runner = FakeRunner::by_program(|_, args| {
+        Ok(if args == ["validate"] {
+            fresh_home_validate()
+        } else {
+            tm_ok()
+        })
+    });
+    let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        true,
+        Some(dir.path()),
+    )
+    .finish_deployment(&[], false, &clean_binaries);
+    assert_eq!(
+        runner.calls().last(),
+        Some(&(dir.path().join("tm"), vec!["validate".to_owned()])),
+        "tm's own deployment check ran last"
+    );
+    assert_eq!(report.deployment.as_ref().map(|a| a.state), Some("clean"));
+    assert_eq!(report.exit_code(), 0);
 }
 
 /// #12488: `--dry-run` names the deploy when trusty-mpm is selected.

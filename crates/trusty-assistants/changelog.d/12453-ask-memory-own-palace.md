@@ -1,0 +1,2 @@
+Security
+- `ta ask` holds every trusty-memory read to the asking assistant's own palace (its `[[stores]]` binding palace, else `[memory] palace`, else its instance id). A call naming another palace, including a `[memory] fan_out` palace, is refused before it reaches the server; a call naming none gets the own palace. `memory_recall_all`, `palace_list`, `get_prompt_context` and `list_prompt_facts`, which read across palaces, are no longer offered to an ask. When the own palace cannot be resolved, every memory read is refused (#12453).

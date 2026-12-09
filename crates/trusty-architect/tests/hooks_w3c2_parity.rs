@@ -24,8 +24,8 @@ use trusty_architect::hooks::pending_output::{self, Sources};
 use trusty_architect::hooks::py::PyErr;
 use trusty_architect::hooks::{ilio_stop, pending_dedupe};
 
-/// The Architect checkout commit the goldens were recorded from.
-const CHECKOUT_SHA: &str = "703709e56fae6f8aa4459d49559e410c2548d83f";
+/// The Architect checkout commit the goldens were recorded from (#12502: the 400-character IL baseline).
+const CHECKOUT_SHA: &str = "57cb71a473231f47a03d972ca6591353691d12b3";
 /// The synthetic owner the port runs as.
 const OWNER: &str = "Ann";
 
@@ -49,9 +49,33 @@ fn read_opt(p: &Path) -> Value {
 #[test]
 fn ilio_stop_matches_python_goldens() {
     let g = golden();
-    let now = g["now"].as_f64().expect("now");
     let cases = g["stop"].as_array().expect("cases");
     assert!(cases.len() >= 45, "{} cases", cases.len());
+    let bad = stop_case_problems(&g);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Why: #13005 gap 5: at the freeze `2b2096bf06` the hook blocks on `ilio.check`,
+/// the first line of `check_all`: planning problems and the dry run of the apply path
+/// count, not only the grammar pass.
+/// What: every case of `golden_13005_stop.json` (`fixtures/hooks/gen_13005_stop.py`),
+/// replayed as `ilio_stop_matches_python_goldens` replays its own, plus its provenance.
+/// Test: this test.
+#[test]
+fn ilio_stop_first_reject_is_check_all_at_the_freeze() {
+    let p =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooks/golden_13005_stop.json");
+    let g: Value =
+        serde_json::from_str(&std::fs::read_to_string(p).expect("golden")).expect("json");
+    assert_eq!(source_problems(&g), Vec::<String>::new());
+    let bad = stop_case_problems(&g);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Replays each `stop` case of golden `g` against the port; one line per case that differs.
+fn stop_case_problems(g: &Value) -> Vec<String> {
+    let now = g["now"].as_f64().expect("now");
+    let cases = g["stop"].as_array().expect("cases");
     let mut bad = Vec::new();
     for case in cases {
         let dir = tempfile::tempdir().expect("tmp");
@@ -102,7 +126,7 @@ fn ilio_stop_matches_python_goldens() {
             env: &lookup,
             cwd: w,
             checkout: &w.join("checkout"),
-            shadow: &idir,
+            dir: &idir,
             now,
             pane_session: &|_| None,
             apply: &apply,
@@ -148,7 +172,7 @@ fn ilio_stop_matches_python_goldens() {
             ));
         }
     }
-    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    bad
 }
 
 /// The value a dedupe function returned, as the golden records it.

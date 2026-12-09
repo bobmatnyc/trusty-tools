@@ -213,8 +213,9 @@ pub(crate) fn set(
 /// What: no tmux binary, or no server, is zero sessions; any other failure,
 /// a timeout included, is `Err`, which [`set`] treats as a refusal.
 fn live_tm_sessions() -> Result<Vec<String>, String> {
-    use trusty_mpm::core::tmux::run_tmux_argv_bounded;
+    use trusty_mpm::core::tmux::{resolve_tmux_binary_or_bare, run_tmux_argv_bounded};
     let dir = tmux_server::ambient_socket_dir();
+    let bin = resolve_tmux_binary_or_bare();
     let servers = tmux_server::live_workspace_servers(&dir)
         .map_err(|e| format!("cannot list {}: {e}", dir.display()))?;
     let mut live = Vec::new();
@@ -222,7 +223,7 @@ fn live_tm_sessions() -> Result<Vec<String>, String> {
     for server in all {
         let list = ["list-sessions", "-F", "#{session_name}"].map(str::to_owned);
         let argv = tmux_server::server_argv(server, list);
-        let out = match run_tmux_argv_bounded(&argv, tmux_server::PROBE_BUDGET) {
+        let out = match run_tmux_argv_bounded(&bin, &argv, tmux_server::PROBE_BUDGET) {
             Ok(out) => out,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(live),
             Err(e) => return Err(format!("tmux: {e}")),

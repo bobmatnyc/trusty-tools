@@ -47,6 +47,19 @@ impl SessionRegistry {
                 rule: rule.to_string(),
             },
         );
+        // #12518 (S2b): the approvals slot of a managed session.
+        self.durable_approval_requested(
+            id,
+            crate::session::durable::PendingApproval {
+                request_id: request_id.to_string(),
+                agent: agent.to_string(),
+                agent_id: agent_id.to_string(),
+                tool: tool.to_string(),
+                subject: subject.to_string(),
+                rule: rule.to_string(),
+                at: chrono::Utc::now(),
+            },
+        );
         Ok(())
     }
 
@@ -73,6 +86,8 @@ impl SessionRegistry {
                 source: source.to_string(),
             },
         );
+        // #12518 (S2b): the approvals slot of a managed session.
+        self.durable_approval_resolved(id, request_id, decision, source);
         Ok(())
     }
 }

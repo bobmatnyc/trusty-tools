@@ -1,0 +1,4 @@
+crate   trusty-architect
+version 0.4.9
+reason  Owner ruling: the IL park port (#12294, PR #12918) adds a parked fault state, Fault::Parked; no known external consumer matches this enum exhaustively. See docs/reference/semver-gate.md.
+accept  enum_variant_added variant Fault:Parked

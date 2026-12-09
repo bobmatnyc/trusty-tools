@@ -769,6 +769,58 @@ async fn a_single_file_is_sent_as_file_put() {
     assert!(err.contains("unknown index"), "{err}");
 }
 
+/// #12936: a YAML `extra_extensions` list reaches `search.index.create`, and
+/// an index config without one sends no such field.
+#[tokio::test]
+#[serial_test::parallel]
+async fn create_params_carries_extra_extensions_from_yaml() {
+    let daemon = mock_daemon(|_, params| {
+        assert_eq!(params["extra_extensions"], json!(["sql"]), "{params}");
+        Ok(json!({ "id": "sql", "created": true }))
+    })
+    .await;
+    let idx = crate::core::repo_config::IndexConfig {
+        extra_extensions: vec!["sql".into()],
+        ..Default::default()
+    };
+    let filters = crate::commands::index::filters_from_index_config(&idx);
+    let got = register_on(
+        &daemon.client,
+        "sql",
+        std::path::Path::new("/repos/sql"),
+        &filters,
+    )
+    .await;
+    assert_eq!(
+        got.expect("success must not fail"),
+        RegisterOutcome::Registered { created: true }
+    );
+
+    let off = crate::commands::index::filters_from_index_config(&Default::default());
+    assert!(off.extra_extensions.is_empty());
+}
+
+/// #12936: a create answer reporting unapplied `extra_extensions` (a YAML
+/// list for an index that already exists) yields one warning line naming the
+/// index, both lists and the remedy; any other answer yields none.
+#[test]
+#[serial_test::parallel]
+fn a_create_answer_with_unapplied_extra_extensions_yields_one_warning_line() {
+    use super::registration::extra_extensions_warning;
+    let body = json!({
+        "created": false,
+        "extra_extensions_applied": false,
+        "registered_extra_extensions": [],
+        "requested_extra_extensions": ["sql"],
+    });
+    let line = extra_extensions_warning("db", &body).expect("a warning");
+    assert!(line.contains("'db'"), "{line}");
+    assert!(line.contains("[\"sql\"]"), "{line}");
+    assert!(line.contains("delete the index and re-index"), "{line}");
+    assert!(extra_extensions_warning("db", &json!({ "created": false })).is_none());
+    assert!(extra_extensions_warning("db", &json!({ "created": true })).is_none());
+}
+
 /// #11655: configured size caps reach `search.index.create`; unset ones are
 /// omitted so the daemon defaults hold.
 #[tokio::test]

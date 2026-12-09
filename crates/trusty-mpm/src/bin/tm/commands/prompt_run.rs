@@ -88,10 +88,39 @@ pub(crate) enum RunEnd {
         /// The tail of its stderr.
         stderr_tail: String,
     },
-    /// The timeout fired; the group was killed and reaped.
-    TimedOut(Duration),
-    /// `shutdown` resolved with this signal number; the group was killed and reaped.
-    Signalled(i32),
+    /// The timeout fired; the group was killed and reaped. Carries the
+    /// session id the `system/init` event named, if one arrived (#9879).
+    TimedOut(Duration, Option<String>),
+    /// `shutdown` resolved with this signal number; the group was killed and
+    /// reaped. Carries the `system/init` session id, as for `TimedOut`.
+    Signalled(i32, Option<String>),
+}
+
+impl RunEnd {
+    /// The session id of a run tm killed, so its record can be ended (#9879).
+    ///
+    /// What: the `system/init` session id of a `TimedOut` or `Signalled`
+    /// end; `None` for a child that exited by itself, whose own `SessionEnd`
+    /// hook ran, or when no init event arrived.
+    /// Test: `the_init_session_id_rides_on_a_killed_end`.
+    pub(crate) fn killed_session_id(&self) -> Option<&str> {
+        match self {
+            Self::TimedOut(_, id) | Self::Signalled(_, id) => id.as_deref(),
+            Self::Exited { .. } => None,
+        }
+    }
+}
+
+/// The session id of a stream-JSON `{"type":"system","subtype":"init",…}`
+/// line; `None` for any other line.
+///
+/// Test: `the_init_session_id_rides_on_a_killed_end`.
+fn init_session_id(line: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    if v.get("type")?.as_str()? != "system" || v.get("subtype")?.as_str()? != "init" {
+        return None;
+    }
+    v.get("session_id")?.as_str().map(str::to_owned)
 }
 
 /// What `tm prompt` prints and exits with.
@@ -156,18 +185,26 @@ pub(crate) async fn run_child(
 
     let mut lines = BufReader::new(stdout).lines();
     let mut result = None;
+    // #9879: the init event's id, so a killed run's record can be ended.
+    let mut session = None;
     let outcome = {
-        let drive = drive(&mut child, &mut lines, &mut result);
+        let drive = drive(&mut child, &mut lines, &mut result, &mut session);
         tokio::pin!(drive);
         let shutdown = shutdown;
         tokio::pin!(shutdown);
         tokio::select! {
             // #9879: a failed reap is kept until the group is killed below.
             status = &mut drive => Ok(status),
-            () = tokio::time::sleep(timeout) => Err(RunEnd::TimedOut(timeout)),
-            sig = &mut shutdown => Err(RunEnd::Signalled(sig)),
+            // `None` is the timeout, `Some(sig)` a signal; the end is built
+            // below, once `drive` no longer holds `session`.
+            () = tokio::time::sleep(timeout) => Err(None),
+            sig = &mut shutdown => Err(Some(sig)),
         }
     };
+    let outcome = outcome.map_err(|cut| match cut {
+        None => RunEnd::TimedOut(timeout, session.clone()),
+        Some(sig) => RunEnd::Signalled(sig, session.clone()),
+    });
     kill_group(pgid);
     match outcome {
         Ok(status) => {
@@ -199,11 +236,17 @@ async fn drive(
     child: &mut tokio::process::Child,
     lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
     result: &mut Option<PromptResult>,
+    session: &mut Option<String>,
 ) -> Result<ExitStatus> {
     loop {
         tokio::select! {
             line = lines.next_line() => match line {
-                Ok(Some(line)) => keep_result(&line, result),
+                Ok(Some(line)) => {
+                    if session.is_none() {
+                        *session = init_session_id(&line);
+                    }
+                    keep_result(&line, result);
+                }
                 // EOF or an unreadable stream: the exit status decides.
                 _ => return child.wait().await.context("could not reap claude"),
             },
@@ -272,11 +315,11 @@ pub(crate) fn report(end: &RunEnd, json: bool) -> Report {
         stderr: Some(format!("tm prompt: {reason}")),
     };
     match end {
-        RunEnd::TimedOut(after) => fail(
+        RunEnd::TimedOut(after, _) => fail(
             EXIT_TIMEOUT,
             format!("timed out after {}s; claude was killed", after.as_secs()),
         ),
-        RunEnd::Signalled(sig) => fail(
+        RunEnd::Signalled(sig, _) => fail(
             128 + sig,
             format!("interrupted by signal {sig}; claude was killed"),
         ),

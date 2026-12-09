@@ -577,6 +577,27 @@ mod steering {
             "a failed append is an error"
         );
     }
+
+    /// #12471: `task_steer.py` keeps 1300 characters (`TEXT_MAX`), not 300.
+    #[test]
+    fn steer_entry_keeps_1300_characters() {
+        use trusty_architect::tasks::track::steer::entry;
+        let now = "2026-11-20T12:00:00Z";
+        let long = "é".repeat(1400);
+        let e = entry(&long, "relay", now);
+        assert_eq!(e.s("text").chars().count(), 1300, "cut at 1300");
+        let short = "a".repeat(400);
+        assert_eq!(entry(&short, "relay", now).s("text"), short, "400 is kept");
+    }
+
+    /// #12471: an empty plan leaves no trial log, as the script logs nothing.
+    #[test]
+    fn steer_records_no_log_for_no_writes() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let shadow = ShadowRoot::new(tmp.path());
+        record_writes(&shadow, &[]).expect("record");
+        assert!(!shadow.dashboard_writes().exists(), "no empty log");
+    }
 }
 
 mod reconciling {

@@ -10,6 +10,7 @@
 //! of `crate::core::architect_core::ARCHITECT_CORE`).
 //! Test: `guard_policy_tests.rs`.
 
+use super::dispatch::*;
 use super::egress::*;
 use super::{GuardPolicy, Role, policy};
 
@@ -445,18 +446,6 @@ pub static TMUX_KILL_SERVER: GuardPolicy = policy(
     CHECKPOINT_FIRST,
 );
 
-/// #11353 (owner ruling Dq7): the Fable cap, applied where a live subagent's
-/// model is decided — the PM's `Agent`/`Task` dispatch.
-pub static FABLE_CAP: GuardPolicy = policy(
-    "GP-051",
-    "fable-cap",
-    "Only PM, engineer (incl. any *-engineer) and research agents run on a Fable model; any other dispatch that would is refused.",
-    "#11353 (owner ruling Dq7)",
-    PM_ARCHITECT,
-    false,
-    GUARD_STAYS_ON,
-);
-
 /// #10574: a replacing write to a registered artifact (`[stale_copy] paths`)
 /// starts from the version last observed, or is refused (owner ruling Dr8 B).
 pub static STALE_INPUT_HASH: GuardPolicy = policy(
@@ -500,6 +489,17 @@ pub static PROCESS_NAME_KILL: GuardPolicy = policy(
     AGENT,
     true,
     None,
+);
+
+// #10567 phase 2: a computed command word is not a secret read; its own label.
+pub static COMPUTED_COMMAND: GuardPolicy = policy(
+    "GP-056",
+    "computed-command",
+    "No sh -c, bash -c or eval string whose command word is an expansion; a variable is not resolved, even one the same command line set to a plain literal.",
+    "#10567",
+    ALL,
+    true,
+    SECRET_LOCATIONS,
 );
 
 /// Every entry once, in id order.
@@ -560,4 +560,6 @@ pub static POLICIES: &[&GuardPolicy] = &[
     &LOCKED_PATH_WRITE,
     &LIVE_ROOT_REMOVAL,
     &PROCESS_NAME_KILL,
+    &COMPUTED_COMMAND,
+    &TASK_REF,
 ];

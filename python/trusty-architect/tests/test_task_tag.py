@@ -17,8 +17,7 @@ sys.path.insert(0, SCRIPTS)
 import pm_intake  # noqa: E402
 import task_tag  # noqa: E402
 
-# #11101: relay.sh's task-assign refusal path is not shipped (the shipped relay.sh gates on the
-# Architect marker and owner provenance instead), so its three relay.sh tests are not ported.
+# #12897: relay.sh calls relay-check before typing; its tests live in tests/test_relay.py (the stub tmux).
 GOOD = "Task: ar-T0b@1110 | done: wired the hook | est: 2h | remaining: tests | pct: 40"
 
 
@@ -77,12 +76,103 @@ class RelayCase(unittest.TestCase):
     def test_refuse_mode_refuses_only_untagged_task_assign(self):
         r = lambda text, **kw: task_tag.relay_check(text, mode_override="refuse", **kw)[0]
         self.assertEqual(r("do it", kind="task-assign"), 1)
-        self.assertEqual(r("do it Task: T93", kind="task-assign"), 0)
+        # #12897: only a ledger id passes; a dashboard id, a goal id and any text exemption no longer do.
+        self.assertEqual(r("do it Task: zz-T0x@0101", kind="task-assign"), 0)
+        self.assertEqual(r("Task: zz-T0x do it", kind="task-assign"), 0)
+        self.assertEqual(r("do it Task: T93", kind="task-assign"), 1)
+        self.assertEqual(r("do it Task: zz-G00", kind="task-assign"), 1)
+        self.assertEqual(r("URGENT prod down", kind="task-assign"), 1)
+        self.assertEqual(r("[the owner via Codex 22:50Z] do it", kind="task-assign"), 1)
         self.assertEqual(r("do it", kind="task-assign", no_task=True), 0)
         self.assertEqual(r("do it", kind="task-assign", urgent=True), 0)
-        self.assertEqual(r("URGENT prod down", kind="task-assign"), 0)
-        self.assertEqual(r("[the owner via Codex 22:50Z] do it", kind="task-assign"), 0)
+        self.assertEqual(r("do it", kind="task-assign", owner=True), 0)
         self.assertEqual(r("ack", kind=""), 0)                       # rulings, acks, pointers: not checked
+
+    def config(self, body):
+        """#12897: tm's config.toml under a temp config dir; returns the env that points at it."""
+        cfg = os.path.join(self.tmp.name, "cfg")
+        os.makedirs(os.path.join(cfg, ".trusty-mpm"), exist_ok=True)
+        with open(os.path.join(cfg, ".trusty-mpm", "config.toml"), "w", encoding="utf-8") as f:
+            f.write(body)
+        return dict(self.env, TRUSTY_MPM_CONFIG_DIR=cfg)
+
+    def test_mode_in_reads_the_pm_key_only(self):
+        for text, want in (("", (None, None)), ('[pm]\ntask_ref_mode = "refuse"\n', ("refuse", None)),
+                           ("[ pm ]  # tm\n  task_ref_mode='warn' # n\n", ("warn", None)),
+                           ('task_ref_mode = "refuse"\n[pm]\nx = 1\n', (None, None)),
+                           ('[pm]\n[pm.sub]\ntask_ref_mode = "refuse"\n', (None, None)),
+                           ('[[pm]]\ntask_ref_mode = "refuse"\n', (None, None))):
+            self.assertEqual(task_tag.mode_in(text), want, text)
+        for v in ('"strict"', "refuse", '"refuse', '"refuse" x', '"Refuse"', "1"):
+            self.assertEqual(task_tag.mode_in(f"[pm]\ntask_ref_mode = {v}\n"),
+                             (None, f'[pm] task_ref_mode is {v}, not "warn" or "refuse"'), v)
+
+    def test_mode_in_follows_values_that_span_lines(self):
+        """#12968: lines inside a multi-line array or string are value text, never headers."""
+        refuse = ("refuse", None)
+        for text, want in (('[pm]\nl = [\n  [1, 2],\n]\ntask_ref_mode = "refuse"\n', refuse),
+                           ("[pm]\nd = \'\'\'\n[x]\n\'\'\'\ntask_ref_mode = \"refuse\"\n", refuse),
+                           ('[pm]\nd = """\ntask_ref_mode = "refuse"\n"""\n', (None, None))):
+            self.assertEqual(task_tag.mode_in(text), want, text)
+        self.assertIsNotNone(task_tag.mode_in("[pm]\nl = [\n1,\n")[1])
+
+    # #12897: one config.toml, one mode on every surface: (file, mode, fault named). The same rows run in
+    # trusty-mpm core::task_ref (daemon and PM hook) and trusty-architect tests/tasks_w3d2_tag.rs.
+    MODE_CASES = (
+        ('[pm]\ntask_ref_mode = "refuse"\n', "refuse", False),
+        ('pm.task_ref_mode = "refuse"\n', "refuse", False),
+        ('pm = { task_ref_mode = "refuse" }\n', "refuse", False),
+        ('[pm]\ntask_ref_mode = "refuse"\n[other]\nbroken = \n', "refuse", False),
+        ('[pm]\ntask_ref_mode = "refuse"\n[pm]\nx = 1\n', "warn", True),
+        (None, "warn", False),
+        ("[pm]\nx = 1\n", "warn", False),
+        ('[pm]\ntask_ref_mode = "Refuse"\n', "warn", True),
+        ('[tool]\npm.task_ref_mode = "refuse"\n', "warn", False),
+        ('[pm\ntask_ref_mode = "refuse"\n', "warn", True),
+        ('[pm]\ntask_ref_mode = "refuse"\ntask_ref_mode = "warn"\n', "warn", True),
+        # #12968: values that span lines, a BOM, an unclosed value (same rows as the Rust tables).
+        ('[pm]\nl = [\n  [1, 2],\n  "a]",\n]\ntask_ref_mode = "refuse"\n', "refuse", False),
+        ('[tool]\ndoc = """\n[pm]\nx = 1\n"""\n[pm]\ntask_ref_mode = "refuse"\n', "refuse", False),
+        ('\ufeff[pm]\ntask_ref_mode = "refuse"\n', "refuse", False),
+        ('[pm]\ndoc = """\ntask_ref_mode = "refuse"\n', "warn", True),
+    )
+
+    def test_mode_read_agrees_with_the_daemon_on_every_form(self):
+        cli = [sys.executable, os.path.join(SCRIPTS, "task_tag.py"), "mode"]
+        for body, want, fault in self.MODE_CASES:
+            if body is None:
+                cfg = os.path.join(self.tmp.name, "absent")
+                os.makedirs(os.path.join(cfg, ".trusty-mpm"), exist_ok=True)
+                env = dict(self.env, TRUSTY_MPM_CONFIG_DIR=cfg)
+            else:
+                env = self.config(body)
+            out = subprocess.run(cli, env=env, capture_output=True, text=True)
+            self.assertEqual((out.stdout, bool(out.stderr)), (want + "\n", fault), (body, out.stderr))
+
+    def test_datg_task_mode_reads_only_the_tm_setting(self):
+        """#12897: a datg state's config.task_mode no longer overrides [pm] task_ref_mode."""
+        import datg_task
+        env = self.config('[pm]\ntask_ref_mode = "warn"\n')
+        with mock.patch.dict(os.environ, {"TRUSTY_MPM_CONFIG_DIR": env["TRUSTY_MPM_CONFIG_DIR"]}):
+            self.assertEqual(datg_task.task_mode({"config": {"task_mode": "refuse"}}), "warn")
+
+    def test_mode_comes_from_the_config_and_names_removed_settings(self):
+        cli = [sys.executable, os.path.join(SCRIPTS, "task_tag.py")]
+        run = lambda env, *a: subprocess.run(cli + list(a), env=env, capture_output=True, text=True)
+        refuse = self.config('[pm]\ntask_ref_mode = "refuse"\n')
+        self.assertEqual(run(refuse, "mode").stdout, "refuse\n")
+        out = run(dict(refuse, TASK_TAG_MODE="warn"), "mode")
+        self.assertEqual(out.stdout, "refuse\n")
+        self.assertIn("task_tag: TASK_TAG_MODE is removed and ignored", out.stderr)
+        bad = self.config('[pm]\ntask_ref_mode = "strict"\n')
+        out = run(bad, "mode")
+        self.assertEqual(out.stdout, "warn\n")
+        self.assertEqual(out.stderr, 'task_tag: [pm] task_ref_mode is "strict", not "warn" or "refuse"; '
+                                     "using the default (warn)\n")
+        broken = dict(self.env, TRUSTY_MPM_CONFIG_DIR="relative/dir")
+        out = run(broken, "mode")
+        self.assertEqual(out.stdout, "warn\n")
+        self.assertIn("could not be read", out.stderr)
 
     def test_pulse_tag_text_does_not_trip_the_ruling_test(self):
         msg = {"kind": "progress", "text": "working\nTask: ar-T0b@1110 | done: chose which path | remaining: approve? no"}
@@ -102,9 +192,12 @@ class RelayCase(unittest.TestCase):
 
     def test_refusal_exits_3_and_other_failures_do_not(self):
         cli = [sys.executable, os.path.join(SCRIPTS, "task_tag.py"), "relay-check"]
-        env = dict(self.env, TASK_TAG_MODE="refuse")
+        env = self.config('[pm]\ntask_ref_mode = "refuse"\n')   # #12897: the one setting
         self.assertEqual(subprocess.run(cli + ["--kind", "task-assign", "--", "do it"], env=env, capture_output=True).returncode, 3)
+        self.assertEqual(subprocess.run(cli + ["--kind", "task-assign", "--owner", "do it"], env=env, capture_output=True).returncode, 0)
         self.assertEqual(subprocess.run(cli + ["--bogus", "x"], env=env, capture_output=True).returncode, 2)
+        old = dict(self.config(""), TASK_TAG_MODE="refuse")   # removed: named, ignored, so warn sends
+        self.assertEqual(subprocess.run(cli + ["--kind", "task-assign", "do it"], env=old, capture_output=True).returncode, 0)
 
 
 if __name__ == "__main__":

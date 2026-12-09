@@ -45,9 +45,11 @@ pub(super) fn select_l1(drawers: &[Drawer]) -> Vec<Drawer> {
 /// the palace's baseline, as before.
 /// What: a `Wing` scope limits L1 to the rooms that wing owns, resolved
 /// fail-closed by [`RecallScope::allowed_room_ids`]; `All` and `Room` admit
-/// every room. L0 is never scoped.
+/// every room. L0 is never scoped. #9389: under every scope, L1 leaves out the
+/// write-only rooms.
 /// Test: `a_wing_scoped_recall_drops_another_wings_l1_drawer`; trusty-memory's
-/// `tests/wing_mcp.rs` covers the MCP surface.
+/// `tests/wing_mcp.rs` covers the MCP surface;
+/// `warming_recall_never_serves_a_prompts_drawer`.
 pub(crate) fn retrieve_l0_l1_scoped(
     handle: &PalaceHandle,
     scope: &RecallScope,
@@ -56,7 +58,8 @@ pub(crate) fn retrieve_l0_l1_scoped(
         RecallScope::Wing(_) => scope.allowed_room_ids(&handle.kg),
         RecallScope::All | RecallScope::Room(_) => None,
     };
-    super::layers::l0_l1_admitted(handle, &allowed)
+    // #9389: write-only rooms are left out of L1 whatever the scope.
+    super::layers::l0_l1_admitted(handle, &super::scope::RoomGate::new(allowed, &handle.kg))
 }
 
 /// Whether open must gap-fill the drawer table from the L1 snapshot.

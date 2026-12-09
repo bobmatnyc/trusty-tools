@@ -17,9 +17,10 @@ use super::freshness::fresh;
 use super::json::Json;
 use super::limits::short;
 use super::log::recent;
+use super::park::{parked_path, read_parked_lenient};
 use super::remind;
 use super::session::OWED_MAX;
-use super::size::SIZE_WARN;
+use super::size::{SIZE_WARN, size_report};
 use super::store::{Paths, size_of};
 use super::time::parse_ts;
 use super::wip::task_priority;
@@ -229,8 +230,20 @@ fn sections(paths: &Paths, name: &str, st: &Json, now: f64) -> Sections {
     )];
     let size = size_of(&paths.state) as usize;
     if size > SIZE_WARN {
+        // #12599: the Architect's 46b4c60a96 wording (`_digest_sections`).
         head.push(format!(
-            "SIZE: state.json {size} B over the {SIZE_WARN} B bar; run datg.py prune"
+            "SIZE: state.json {size} B over the {SIZE_WARN} B bar; {}; datg.py park-archive, or close/shorten items",
+            size_report(st, 3)
+        ));
+    }
+    // #12294: `len(read_parked(project, strict=False))`, shared with the park verbs;
+    // a bad side file counts 0 (`datg_start_matches_python_goldens`, `parked-malformed`).
+    let parked = read_parked_lenient(paths).len();
+    if parked > 0 {
+        // #12599: 46b4c60a96 names the tasks `park-archive` moved out of state.json.
+        head.push(format!(
+            "PARKED: {parked} parked tasks archived in {}; datg.py park-restore ID brings one back",
+            parked_path(paths).display()
         ));
     }
     let mut active: Vec<&Json> = st

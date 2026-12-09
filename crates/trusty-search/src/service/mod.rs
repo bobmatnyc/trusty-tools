@@ -72,6 +72,8 @@ pub mod shutdown_flush;
 pub mod rpc;
 pub mod socket;
 pub mod stall_tracker;
+// #12840: one daemon per production data dir, on the production socket.
+pub mod start_socket_gate;
 // #8438: the registry-resolved storage layout every write path resolves through.
 pub(crate) mod storage_layout;
 pub mod timeout_recovery;

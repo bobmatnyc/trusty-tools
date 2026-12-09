@@ -481,7 +481,11 @@ async fn an_unknown_window_does_not_split_until_the_embedder_reports_it() {
     });
     let embedder: Arc<dyn Embedder> = lazy.clone();
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("usearch new"));
-    let indexer = CodeIndexer::new("w10481-lazy", "/tmp/test").with_components(embedder, store);
+    // #12117: unique index id per rig
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let indexer =
+        CodeIndexer::new(format!("w10481-lazy-{n}"), "/tmp/test").with_components(embedder, store);
     let (out, headers) = indexer
         .split_for_embed(vec![long_chunk("p", &text(10))])
         .await

@@ -12,12 +12,33 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use super::tests::EnvGuard;
 use crate::core::registry::{IndexId, IndexRegistry};
 use crate::core::Embedder;
 use crate::service::persistence::PersistedIndex;
 use crate::service::warm_boot::stall_probe::StallProbe;
 use crate::service::SearchAppState;
 use trusty_common::embedder::MockEmbedder;
+
+/// The boot env both tests run under, as guards that restore it on drop.
+///
+/// Why (#12754): the bare `set_var` here left `TRUSTY_DISABLE_WATCHER=1` set
+/// for the rest of the lib run, so every later `spawn_for_index` was a no-op
+/// and the park/decommission watcher tests failed their watch assertions.
+/// What: `.0` holds `TRUSTY_DATA_DIR` and `TRUSTY_DISABLE_WATCHER` for the whole
+/// test; `.1` holds the two warm-boot knobs, dropped once the boot is done.
+fn boot_env(data: &Path) -> ([EnvGuard; 2], [EnvGuard; 2]) {
+    let data = data.to_str().expect("a UTF-8 data dir");
+    let held = [
+        EnvGuard::set("TRUSTY_DATA_DIR", data),
+        EnvGuard::set("TRUSTY_DISABLE_WATCHER", "1"),
+    ];
+    let probe = [
+        EnvGuard::set(crate::service::lazy_loader::WARMBOOT_MAX_AGE_HOURS_ENV, "0"),
+        EnvGuard::set("TRUSTY_WARMBOOT_VOLUME_PROBE_SECS", "1"),
+    ];
+    (held, probe)
+}
 
 /// An allowlist under `dir` approving `roots` (#767).
 fn approving(dir: &Path, roots: &[&Path]) -> crate::allowlist::AllowlistPaths {
@@ -52,13 +73,9 @@ fn approving(dir: &Path, roots: &[&Path]) -> crate::allowlist::AllowlistPaths {
 async fn probe_stalled_entry_is_parked_cold_not_dropped() {
     let data = tempfile::tempdir().expect("data dir");
     let work = tempfile::tempdir().expect("work dir");
-    // SAFETY: `#[serial]` with every other env mutator.
-    unsafe {
-        std::env::set_var("TRUSTY_DATA_DIR", data.path());
-        std::env::set_var("TRUSTY_DISABLE_WATCHER", "1");
-        std::env::set_var(crate::service::lazy_loader::WARMBOOT_MAX_AGE_HOURS_ENV, "0");
-        std::env::set_var("TRUSTY_WARMBOOT_VOLUME_PROBE_SECS", "1");
-    }
+    // #12754: guards, so `TRUSTY_DISABLE_WATCHER` and `TRUSTY_DATA_DIR` do not
+    // outlive this test and disable a later test's watcher.
+    let (_held, probe) = boot_env(data.path());
     let root = work.path().join("stalled-root");
     std::fs::create_dir_all(&root).expect("root");
     let id = "stalled-12365";
@@ -82,11 +99,7 @@ async fn probe_stalled_entry_is_parked_cold_not_dropped() {
         .lock()
         .map(|s| s.indexes_skipped_tcc)
         .unwrap_or_default();
-    // SAFETY: as above.
-    unsafe {
-        std::env::remove_var("TRUSTY_WARMBOOT_VOLUME_PROBE_SECS");
-        std::env::remove_var(crate::service::lazy_loader::WARMBOOT_MAX_AGE_HOURS_ENV);
-    }
+    drop(probe);
 
     assert!(
         state.registry.get(&index_id).is_none(),
@@ -113,13 +126,9 @@ async fn probe_stalled_entry_is_parked_cold_not_dropped() {
 async fn stalled_colocated_root_is_counted_then_rescanned() {
     let data = tempfile::tempdir().expect("data dir");
     let work = tempfile::tempdir().expect("work dir");
-    // SAFETY: `#[serial]` with every other env mutator.
-    unsafe {
-        std::env::set_var("TRUSTY_DATA_DIR", data.path());
-        std::env::set_var("TRUSTY_DISABLE_WATCHER", "1");
-        std::env::set_var(crate::service::lazy_loader::WARMBOOT_MAX_AGE_HOURS_ENV, "0");
-        std::env::set_var("TRUSTY_WARMBOOT_VOLUME_PROBE_SECS", "1");
-    }
+    // #12754: guards, so `TRUSTY_DISABLE_WATCHER` and `TRUSTY_DATA_DIR` do not
+    // outlive this test and disable a later test's watcher.
+    let (_held, probe) = boot_env(data.path());
     let root = work.path().join("colocated-only");
     let dir = root.join(crate::service::colocated_storage::COLOCATED_DIR_NAME);
     std::fs::create_dir_all(&dir).expect("colocated dir");
@@ -141,11 +150,7 @@ async fn stalled_colocated_root_is_counted_then_rescanned() {
         .map(|s| s.indexes_skipped_tcc)
         .unwrap_or_default();
     drop(stall);
-    // SAFETY: as above.
-    unsafe {
-        std::env::remove_var("TRUSTY_WARMBOOT_VOLUME_PROBE_SECS");
-        std::env::remove_var(crate::service::lazy_loader::WARMBOOT_MAX_AGE_HOURS_ENV);
-    }
+    drop(probe);
 
     assert!(
         state.registry.list().is_empty(),

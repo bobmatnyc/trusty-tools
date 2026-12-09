@@ -64,7 +64,7 @@ Homebrew provides:
 > fetching and (optionally) posting review comments. `trusty-review run` is
 > dry-run by default; pass `--live` explicitly to post a comment — the ambient
 > `PR_INTELLIGENCE_DRY_RUN` env var alone can never enable posting for `run`
-> ([#4460](https://github.com/bobmatnyc/trusty-tools/issues/4460)). `run`
+>. `run`
 > prints the resolved posting mode before doing any work.
 >
 > **LLM credentials:** AWS Bedrock credentials (env vars, `~/.aws/credentials`,
@@ -72,7 +72,7 @@ Homebrew provides:
 > for OpenRouter models.
 >
 > **Contributor profiling** moved to `tga profile` in tga 2.19.0
-> ([#5468](https://github.com/bobmatnyc/trusty-tools/issues/5468)).
+>.
 > `trusty-review profile` was removed in 0.16.0.
 >
 > **Optional analysis context** (degrades gracefully when absent):
@@ -113,7 +113,7 @@ trusty-review run --base origin/main --source-root ~/code/some-other-checkout
 trusty-review run owner repo 123 --reviewer-model bedrock/us.anthropic.claude-haiku-4-5
 
 # Post the review live to the PR — --live is required; the ambient
-# PR_INTELLIGENCE_DRY_RUN env var alone can never enable posting (#4460)
+# PR_INTELLIGENCE_DRY_RUN env var alone can never enable posting
 trusty-review run owner repo 123 --live
 
 # Compare models
@@ -123,10 +123,10 @@ trusty-review compare --base origin/main --models bedrock/us.anthropic.claude-ha
 
 > `--local-diff` (file or `-` for stdin) and `--base`/`--head` (git ref range)
 > are always dry-run — like every non-GitHub source, they can never post a
-> live PR comment (issue #2993). `--base` and `--local-diff` are mutually
+> live PR comment. `--base` and `--local-diff` are mutually
 > exclusive.
 
-### Explicit source context: `--source-root` (issue #2994)
+### Explicit source context: `--source-root`
 
 Code context normally flows through a trusty-search index keyed by
 `TRUSTY_SEARCH_INDEX` (explicit) or auto-derived from the current directory's
@@ -146,11 +146,11 @@ required first running `trusty-search index <dir>` out of band.
   to stderr and prepended as a banner in the review body. Reviews never
   silently query the wrong project's index. (An ephemeral/ad-hoc index was
   considered but deferred — it interacts with the ephemeral-index-leak
-  investigation (issue #2914) and reliable cleanup isn't trivially safe from
+  investigation and reliable cleanup isn't trivially safe from
   this crate alone; diff-only-with-notice is the safe default. Ephemeral
   indexing remains a documented follow-up.)
 - `--source-root` wins over `TRUSTY_SEARCH_INDEX`, which can be inherited
-  from a parent process's environment (#8651). On a GitHub-PR `run`, the
+  from a parent process's environment. On a GitHub-PR `run`, the
   index `--source-root` maps to is still checked against the PR's repo.
   Omitting `--source-root` entirely is a no-op: existing
   `TRUSTY_SEARCH_INDEX`/CWD-derive behaviour is unchanged.
@@ -159,11 +159,11 @@ required first running `trusty-search index <dir>` out of band.
 context) was proposed alongside `--source-root` but is **not** implemented in
 this pass — it is deferred to a follow-up issue.
 
-## No daemon — reviews run per invocation (#6290)
+## No daemon — reviews run per invocation
 
 `trusty-review` has no `serve` daemon, no launchd unit, and no socket. Every
 review is one process that starts, reviews, and exits. A cold start costs about
-191 ms against a median review of 36.7 s (#5028), so residency bought nothing
+191 ms against a median review of 36.7 s, so residency bought nothing
 it charged for.
 
 If a machine still has the old LaunchAgent loaded, `tctl install` boots it out
@@ -185,7 +185,7 @@ A review that could not complete — a bad diff, a provider outage — still pri
 its JSON, with the reason in `error`, and exits non-zero. It never exits 0 on an
 empty result.
 
-### Optional PR context and the source ledger (#9192)
+### Optional PR context and the source ledger
 
 - `--pr-description[-file]`, `--pr-discussion[-file]` and
   `--referenced-code[-file]` pass caller text to the reviewer, each capped at
@@ -197,7 +197,7 @@ empty result.
   citation corpus see the same capped text. A local diff has no PR body; the
   review runs and the ledger records the body `unavailable`.
 - `--report-context` asks for the source ledger with no other new input.
-- `--issue-docs-file <PATH>` (#9197) gives the reviewer the issues the change
+- `--issue-docs-file <PATH>` gives the reviewer the issues the change
   addresses: a JSON array of `{"id": "#42", "title": "…", "body": "…",
   "url": "…"}` in a regular file of at most 256 KiB. Ids are GitHub issue
   numbers only. Each body is capped at 16,000 characters with a visible
@@ -207,7 +207,7 @@ empty result.
   `http(s)://` link and renders as `URL: <url>`. A `[gh: #N — "excerpt"]`
   citation resolves only against text the reviewer saw. The verifier never
   sees issue text. Works on a local diff.
-- `--spec-docs` (#9193) reads the ADR, spec and SLD docs the PR body names
+- `--spec-docs` reads the ADR, spec and SLD docs the PR body names
   (`docs/adr`, `docs/specs`, `docs/design`, `docs/prd`, `docs/architecture`,
   `docs/reference`, `crates/*/docs`; an SLD `#anchor` reads the whole file),
   plus doc paths trusty-search finds. Each is read through the GitHub
@@ -217,7 +217,7 @@ empty result.
   48,000 characters are shown, and a doc past either limit is left out whole
   and recorded `omitted`. A doc the PR itself changes is marked "this PR
   modifies this doc". The verifier never sees doc text.
-- `--claude-md` (#9193) reads the root `CLAUDE.md` and up to 3 nested ones
+- `--claude-md` reads the root `CLAUDE.md` and up to 3 nested ones
   found by trusty-search, at the PR head SHA, as `## Repository conventions
   (CLAUDE.md)`, 16,000 characters in total.
 - With either doc flag, a finding may cite `[doc: path@sha — "excerpt"]`. It
@@ -227,7 +227,7 @@ empty result.
   directory, a fork head the base repository cannot resolve, or a failed
   search is `unavailable`; none stops the review. A local diff has no head
   SHA, so both sources are recorded `unavailable` and the review runs.
-- `--changed-files` (#9195) shows the PR's changed files whole, read through
+- `--changed-files` shows the PR's changed files whole, read through
   the GitHub Contents API at the PR head SHA, for the reviewer only, as
   `## Changed files (full text at the PR head)`. Each file is fenced as data
   under a `path@sha` heading, beneath a note that the whole section is
@@ -264,7 +264,7 @@ empty result.
     for the whole PR.
   - A local diff has no head SHA, so the source is recorded `unavailable` and
     the review runs.
-- `--symbol-context` (#9196) shows, for each function or method the diff
+- `--symbol-context` shows, for each function or method the diff
   declares or edits, its callers, callees and tests from the trusty-search
   call graph, for the reviewer only, as
   `## Changed symbols: callers, callees and tests`. Each symbol is a
@@ -306,7 +306,7 @@ empty result.
     and only its own file's symbols, in that file's first chunk.
   - A degraded run still consumes the head's dedup claim, as the other
     optional sources do.
-- `--fetch-linked-issues` (#9197) fetches the issues the raw PR body links
+- `--fetch-linked-issues` fetches the issues the raw PR body links
   with a keyword (`Fixes #12`, `Closes #12`, `Refs #12`, `See #12`, `Part of
   #12`, and the `owner/repo#12` form) from this repository's GitHub issues,
   with the token that read the diff, and shows them under `## Linked issues`
@@ -352,7 +352,7 @@ any of them, `--json` prints the review object alone, exactly as before. The
 text flags and a `# Context:` stdin preamble never turn the ledger on by
 themselves.
 
-The ledger lists every source, in this order (#9194, #9195, #9196):
+The ledger lists every source, in this order:
 `pr_body`, `caller_context`, `issues`, `spec_docs`, `claude_md`,
 `changed_files`, `search`, `analyze`, `symbol_context` and
 `external_sources`. Each row is `used`, `truncated`, `absent` (asked for, and
@@ -386,7 +386,7 @@ duplicate when a dedup store is wired. Push a new head, or clear the claim.
 GitHub webhooks never arrived here. `trusty-console` verifies the HMAC once and
 relays over UDS to `trusty-review webhook-listen` — a process console spawns per
 delivery and SIGTERMs, which drains its own durable inbox through the review
-pipeline (ADR-0034; `POST /pr/github/webhook` was retired in #5181).
+pipeline (`POST /pr/github/webhook` does not exist).
 
 ## MCP stdio service (Claude Code integration)
 
@@ -432,7 +432,7 @@ Wire into Claude Code via `.mcp.json`:
 }
 ```
 
-Optional PR context (#9192), all off by default:
+Optional PR context, all off by default:
 
 | Param | Type | Effect |
 |---|---|---|
@@ -440,14 +440,14 @@ Optional PR context (#9192), all off by default:
 | `pr_description` | string | PR description for the reviewer and the verifier. |
 | `pr_discussion` | string | Review and issue comments for the reviewer and the verifier. |
 | `referenced_code` | string | Related code the diff depends on, for the reviewer. |
-| `issue_docs` | array | Issues the change addresses (#9197), `[{id, title?, body, url?}]`; also on `review_diff`. Same caps and rules as `run --issue-docs-file`. A malformed value is an invalid-params error. |
-| `spec_docs` | boolean | Read the ADR, spec and SLD docs the PR body names, plus trusty-search hits, at the PR head SHA (#9193); also on `review_diff`, which has no head SHA and reports the source `unavailable`. Same caps and `[doc:]` rules as `run --spec-docs`. A non-boolean is an invalid-params error. |
-| `claude_md` | boolean | Read the root `CLAUDE.md` and up to 3 nested ones at the PR head SHA (#9193); also on `review_diff`, as above. Same caps as `run --claude-md`. A non-boolean is an invalid-params error. |
-| `report_context` | boolean | Report the context-source ledger with no other new input (#9194); also on `review_diff`. `null` and `false` are off. A non-boolean is an invalid-params error. |
-| `changed_files` | boolean | Show the PR's changed files whole, read at the PR head SHA (#9195); also on `review_diff`, which has no head SHA and reports the source `unavailable`. Same rules as `run --changed-files`. A non-boolean is an invalid-params error. |
+| `issue_docs` | array | Issues the change addresses, `[{id, title?, body, url?}]`; also on `review_diff`. Same caps and rules as `run --issue-docs-file`. A malformed value is an invalid-params error. |
+| `spec_docs` | boolean | Read the ADR, spec and SLD docs the PR body names, plus trusty-search hits, at the PR head SHA; also on `review_diff`, which has no head SHA and reports the source `unavailable`. Same caps and `[doc:]` rules as `run --spec-docs`. A non-boolean is an invalid-params error. |
+| `claude_md` | boolean | Read the root `CLAUDE.md` and up to 3 nested ones at the PR head SHA; also on `review_diff`, as above. Same caps as `run --claude-md`. A non-boolean is an invalid-params error. |
+| `report_context` | boolean | Report the context-source ledger with no other new input; also on `review_diff`. `null` and `false` are off. A non-boolean is an invalid-params error. |
+| `changed_files` | boolean | Show the PR's changed files whole, read at the PR head SHA; also on `review_diff`, which has no head SHA and reports the source `unavailable`. Same rules as `run --changed-files`. A non-boolean is an invalid-params error. |
 | `changed_files_budget` | integer | Byte budget for `changed_files`: default 120,000, at most 400,000 (a larger value is clamped); 0 reviews the diff only. Does nothing without `changed_files`. A negative, fractional or non-number value is an invalid-params error. |
-| `symbol_context` | boolean | Show each changed symbol's callers, callees and tests from the trusty-search call graph (#9196); also on `review_diff`, which reads the configured index. Same rules as `run --symbol-context`. A non-boolean is an invalid-params error. |
-| `fetch_linked_issues` | boolean | Fetch up to 5 issues the PR body links with a keyword, from this repository (#9197). `review_pr` only: `review_diff` has no PR body and ignores the name. Same rules as `run --fetch-linked-issues`. A non-boolean is an invalid-params error. |
+| `symbol_context` | boolean | Show each changed symbol's callers, callees and tests from the trusty-search call graph; also on `review_diff`, which reads the configured index. Same rules as `run --symbol-context`. A non-boolean is an invalid-params error. |
+| `fetch_linked_issues` | boolean | Fetch up to 5 issues the PR body links with a keyword, from this repository. `review_pr` only: `review_diff` has no PR body and ignores the name. Same rules as `run --fetch-linked-issues`. A non-boolean is an invalid-params error. |
 
 A mistyped text param is ignored with a warning. When any of these is sent
 (`changed_files_budget` alone does not count), the response envelope carries
@@ -584,8 +584,8 @@ required (`true`) everywhere unless explicitly opted out via
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `PR_INTELLIGENCE_DRY_RUN` | `true` | Governs the webhook/service default. Does NOT gate `trusty-review run`, which requires the explicit `--live` flag to post ([#4460](https://github.com/bobmatnyc/trusty-tools/issues/4460)) |
-| `TRUSTY_SEARCH_URL` | unset (Unix socket) | explicit trusty-search HTTP URL; unset uses the daemon socket, with no TCP fallback (#9214) |
+| `PR_INTELLIGENCE_DRY_RUN` | `true` | Governs the webhook/service default. Does NOT gate `trusty-review run`, which requires the explicit `--live` flag to post |
+| `TRUSTY_SEARCH_URL` | unset (Unix socket) | explicit trusty-search HTTP URL; unset uses the daemon socket, with no TCP fallback |
 | `PR_INTELLIGENCE_ANALYZER_SOCKET` | derived data-directory path | Unix socket used by report-mode `--analyze` |
 | `TRUSTY_ANALYZE_BIN` | `trusty-analyze` | Binary spawned on demand by the review pipeline |
 | `TRUSTY_REVIEW_REQUIRE_SEARCH` | per-surface (see above) | Force search required (`true`) or allow degrade (`false`) regardless of invocation surface |
@@ -595,8 +595,8 @@ required (`true`) everywhere unless explicitly opted out via
 | `OPENROUTER_API_KEY` | — | OpenRouter API key (when using OpenRouter provider) |
 | `TRUSTY_REVIEW_VOICE_PACKAGE` | — | Voice package name; see [Per-project config & review templates](#per-project-config--review-templates) |
 | `TRUSTY_REVIEW_PRINCIPLES` | `true` | Disable the universal principles layer (`false`) |
-| `TRUSTY_REVIEW_TEMPLATE` | — | Named review-template addendum (issue #2995); see [Per-project config & review templates](#per-project-config--review-templates) |
-| `TRUSTY_REVIEW_CONTENT_CHECKOUT` | — | Absolute root of a trusty-tools checkout whose `content/` serves the prompts, templates and voice instead of the installed bundle (#9015); the cwd is never used |
+| `TRUSTY_REVIEW_TEMPLATE` | — | Named review-template addendum; see [Per-project config & review templates](#per-project-config--review-templates) |
+| `TRUSTY_REVIEW_CONTENT_CHECKOUT` | — | Absolute root of a trusty-tools checkout whose `content/` serves the prompts, templates and voice instead of the installed bundle; the cwd is never used |
 | `RUST_LOG` | `warn` | Tracing filter (logs to stderr) |
 
 AWS credentials can also be supplied via `~/.aws/credentials`, IAM roles, or SSO.
@@ -654,7 +654,7 @@ already enables). See the [Cargo features](#cargo-features) note below.
 The default reviewer model is `us.anthropic.claude-sonnet-5-5` (Claude Sonnet 5.5) on AWS Bedrock.
 The summarizer defaults to Haiku 4.5
 (`us.anthropic.claude-haiku-4-5-20251001-v1:0`). The verifier defaults to a
-different model family than the reviewer (#11527): Amazon Nova Pro
+different model family than the reviewer: Amazon Nova Pro
 (`us.amazon.nova-pro-v1:0`) on Bedrock, Gemini 2.5 Flash
 (`google/gemini-2.5-flash`) on OpenRouter. When the reviewer and verifier
 resolve to the same model id, trusty-review logs a warning; the override
@@ -685,14 +685,14 @@ Provider prefix convention:
 - Bare id — the id's own shape decides when it belongs to exactly one
   provider's catalogue; otherwise the configured default provider
 
-A prefix that contradicts the id's shape resolves rather than failing (#6135):
+A prefix that contradicts the id's shape resolves rather than failing:
 the same model in the pinned provider's own dialect wins where one is verified
 (`bedrock/anthropic/claude-sonnet-4.6` runs `us.anthropic.claude-sonnet-4-6` on
 Bedrock), and otherwise the call routes to the provider whose catalogue the id
 belongs to. Every adjustment is logged and, for `report`, printed on the page as
 `requested → ran`.
 
-### `report --manifest`: the manifest decides (#6135)
+### `report --manifest`: the manifest decides
 
 A report manifest may declare the run's inference identity:
 
@@ -724,7 +724,7 @@ id.
 
 `run` and `compare` auto-discover a `.trusty-review.toml` at the git root of
 the code under review (the same git-root walk the trusty-search index
-auto-derive already uses, issue #661) — commit it alongside your source so
+auto-derive already uses) — commit it alongside your source so
 every contributor and CI run picks up the project's review standards with no
 per-machine setup. Supported keys today are `[voice]` (`package`,
 `principles`), `[review]` (`template`, see below) and `[[review.skills]]`
@@ -745,7 +745,7 @@ template = "strict-security"
 always wins and skips repo discovery entirely) → the repo `.trusty-review.toml`
 → the relevant `TRUSTY_REVIEW_*` env var → the caller-selected config file
 (`$XDG_CONFIG_HOME/trusty-review/config.toml` by default). When no repo file
-exists, behavior is unchanged from before #2995 (env var still overrides the
+exists, only the env var and the config file apply (the env var overrides the
 config file). `--review-template` on the CLI is the single highest-precedence
 override for the template name specifically.
 
@@ -770,8 +770,7 @@ authn/authz, secrets, crypto, input validation, and supply-chain risk).
 
 `name` (from any source — CLI, repo file, env var, or config file) must be a
 bare identifier: only ASCII letters, digits, `-`, and `_` — no path
-separators, `..`, or absolute paths. This is a deliberate security guard
-(issue #2995): a review-template or voice-package name can originate from a
+separators, `..`, or absolute paths. This is a deliberate security guard: a review-template or voice-package name can originate from a
 repo-scoped `.trusty-review.toml`, which is attacker-controlled (any PR
 author can add one), so a path-like value is rejected before it can ever be
 used in a filesystem path join.
@@ -792,7 +791,7 @@ replacement is intentionally out of scope.
 ### Repo review skills
 
 A repository can name review skills that `run` and the MCP `review_pr` tool
-apply to its own pull requests (#11899, spec DOC-93). Each skill is one
+apply to its own pull requests. Each skill is one
 `[[review.skills]]` entry, and its text lives in the same repository at
 `.claude/skills/<name>/SKILL.md`:
 
@@ -872,7 +871,7 @@ trusty-review report --manifest dd/acme.toml \
   --template cast --code-only --out /tmp/dd-reports
 ```
 
-Since #6669 the pipeline lives in the library
+The pipeline lives in the library
 (`trusty_review::report::run_report`), so this binary and `trusty-analyze
 report` are two front doors onto one implementation.
 
@@ -1050,7 +1049,7 @@ actionable.
 
 | Feature | Default | Description |
 |---------|---------|-------------|
-| `http-server` | yes | `AppState` and the three review operations. A misnomer since #6277 (no axum) and doubly so since #6290 (no daemon); renaming it would break every consumer manifest for no behaviour |
+| `http-server` | yes | `AppState` and the three review operations. The name is historical (no axum, no daemon); renaming it would break every consumer manifest for no behaviour |
 | `mcp` | yes | MCP stdio JSON-RPC service (`mcp` subcommand) |
 | `report` | yes | Deterministic technical due-diligence report generator (`report` subcommand) |
 

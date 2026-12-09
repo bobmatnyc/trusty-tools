@@ -1,18 +1,19 @@
-//! The mark a `tm prompt` run carries so the daemon records no session for it (#9879).
+//! The mark a `tm prompt` run carries so the daemon records it as a finished
+//! session (#9879).
 //!
-//! Why: `tm prompt` gives its `claude` tm's hooks, and a `SessionStart` hook
-//! for an unknown id auto-registers an Active session that nothing removes
-//! when the run ends. A headless run must leave no live session, and its id
-//! must never be linked to a `tm launch` record in the same checkout, whose
-//! later `SessionEnd` would then mark that record Stopped.
+//! Why: a headless run is recorded like any session, but it must leave no
+//! live session, and its id must never be linked to a `tm launch` record in
+//! the same checkout, whose later `SessionEnd` would then mark that record
+//! Stopped.
 //! What: `tm prompt` sets [`HEADLESS_PROMPT_ENV`] on its child; every hook the
 //! child runs inherits it, and the hook forwarder adds [`HEADLESS_PAYLOAD_KEY`]
 //! to the payload it posts ([`mark_payload`]). The daemon reads the key with
-//! [`payload_is_headless`] and skips registration and correlation; the event
-//! itself is still ingested.
+//! [`payload_is_headless`]: it registers the session and ingests every event
+//! as usual, skips the cwd correlation and the managed `SessionEnd`, and marks
+//! the run's own record Stopped on its `SessionEnd`.
 //! Test: `mark_payload_sets_the_key_only_for_the_headless_value`,
 //! `payload_is_headless_reads_only_a_true_flag`; daemon side
-//! `a_headless_session_start_registers_no_session_9879`.
+//! `a_headless_run_is_recorded_and_ends_stopped_9879`.
 
 use serde_json::Value;
 

@@ -125,25 +125,26 @@ fn err(status: u16, code: &str, msg: &str, audit: Option<PyValue>) -> Decision {
 /// The handler's steps after the guard: validate, look up, cancel.
 ///
 /// `lookup` is the Build view's items; `cancel` is [`gh_cancel`] or a fake;
-/// `ts` and `who_` fill the audit row.
+/// `ts` and `who_` fill the audit row. #12302: a failed lookup is `Err`,
+/// returned before any audit row is made, so it is never logged as `refused`.
 pub(crate) fn decide(
     body: &PyValue,
-    lookup: impl FnOnce() -> Vec<PyValue>,
+    lookup: impl FnOnce() -> Result<Vec<PyValue>, String>,
     cancel: impl FnOnce(&str, &str) -> (bool, String),
     ts: &str,
     who_: &str,
-) -> Decision {
+) -> Result<Decision, String> {
     let repo = str_or(g(body, "repo"), "");
     let run_id = str_or(g(body, "id"), "");
     if !repo_ok(&repo) || !id_ok(&run_id) {
-        return err(
+        return Ok(err(
             400,
             "bad_request",
             "repo (owner/name) and a numeric run id are required",
             None,
-        );
+        ));
     }
-    let items = lookup();
+    let items = lookup()?;
     let row = |result: &str, detail: &str| {
         dict(vec![
             ("ts", st(ts)),
@@ -156,7 +157,12 @@ pub(crate) fn decide(
     };
     let Some(item) = find_run(&items, &repo, &run_id) else {
         let a = row("refused", "no such run in the Build view");
-        return err(404, "not_found", "no such run in the Build view", Some(a));
+        return Ok(err(
+            404,
+            "not_found",
+            "no such run in the Build view",
+            Some(a),
+        ));
     };
     let status = g(item, "status");
     if !matches!(s_or_empty(status), "queued" | "running") {
@@ -165,17 +171,17 @@ pub(crate) fn decide(
             "run is {}; only queued or running runs can be cancelled",
             py_str(status)
         );
-        return err(409, "conflict", &msg, Some(a));
+        return Ok(err(409, "conflict", &msg, Some(a)));
     }
     let (ok, detail) = cancel(&repo, &run_id);
     let a = row(if ok { "cancelled" } else { "failed" }, &detail);
     if !ok {
-        return err(
+        return Ok(err(
             502,
             "cancel_failed",
             &format!("gh run cancel failed: {detail}"),
             Some(a),
-        );
+        ));
     }
     let payload = dict(vec![
         ("ok", PyValue::Bool(true)),
@@ -183,11 +189,11 @@ pub(crate) fn decide(
         ("id", st(&run_id)),
         ("detail", st(&detail)),
     ]);
-    Decision {
+    Ok(Decision {
         status: 200,
         payload,
         audit: Some(a),
-    }
+    })
 }
 
 /// `audit(inbox, row)`: append one JSON line to `<inbox>/build-cancels.jsonl`.

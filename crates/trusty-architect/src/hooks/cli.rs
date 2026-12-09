@@ -12,14 +12,20 @@
 //! Departures, each marked `// #12291:` at its site:
 //! - the checkout is the one at or above the working directory (the scripts
 //!   use their own location);
-//! - writes go only to [`shadow_dir`] (ilio-stop's files, the dedupe state);
-//!   the ledger apply and every pending-hook-dedupe source are no-ops
-//!   ([`NoSources`]) until the cutover, so that hook prints only the lines
-//!   its own throttles make (user state, technical level);
+//! - a named verb writes only to [`shadow_dir`] (ilio-stop's files, the
+//!   dedupe state, the live sources' overlay and escalation state); its
+//!   ledger apply, model-case tick and dashboard sync do nothing. The router
+//!   passes [`Writes::Live`] (#12599 PR 5, `live_writes`): the files the
+//!   Python writes, at its paths, and the Python children it starts, through
+//!   [`Deps::effects`];
+//! - pending-hook-dedupe runs on [`NoSources`] by default, so it prints only
+//!   the lines its own throttles make; `ARCHITECT_HOOKS_SOURCES=live`
+//!   selects [`LiveSources`] (#12291 W3c-5); any other non-empty value but
+//!   `none` is a warning and the default;
 //! - the owner name comes from the Architect config, never a literal; a
 //!   config that does not load is a warning and an unset name.
 //!
-//! Test: `tests/hooks_bin.rs`.
+//! Test: `tests/hooks_bin.rs`, `tests/hooks_live_sources.rs`, `tests/hooks_live_writes.rs`.
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -29,6 +35,8 @@ use std::time::Duration;
 
 use crate::Clock;
 use crate::dashboard::pydb::{Kick, Options, footer_line};
+use crate::hooks::live_sources::{KNOB, LiveDeps, LiveSources, Target};
+use crate::hooks::live_writes::{Effects, Writes};
 use crate::hooks::pending_output::{self, Sources};
 use crate::hooks::py::PyErr;
 use crate::hooks::{HookError, Outcome, dash_footer_stop, ilio_start, ilio_stop};
@@ -56,6 +64,8 @@ pub struct Deps<'a> {
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// The tmux session of a pane (`datg._tmux_session`).
     pub pane_session: &'a dyn Fn(&str) -> Option<String>,
+    /// #12599 PR 5: the Python children a live write starts (apply, tick, dashboard-db).
+    pub effects: &'a dyn Effects,
 }
 
 /// What the binary prints; the exit code is always 0.
@@ -143,7 +153,10 @@ fn join(a: Option<String>, b: Option<String>) -> Option<String> {
 }
 
 /// `owner_name` from the Architect config; a load error is a warning and `""`.
-fn owner(checkout: &Path, env: &dyn Fn(&str) -> Option<String>) -> (String, Option<String>) {
+pub(crate) fn owner(
+    checkout: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> (String, Option<String>) {
     match crate::architect_config::load(checkout, env) {
         Ok(c) => (c.owner_name, None),
         // #12291: fail permissive, as an unset owner name does (fae3b7ba0b).
@@ -176,15 +189,24 @@ fn footer(stdin: &[u8], checkout: &Path, deps: &Deps) -> Outcome {
     out
 }
 
-fn stop(stdin: &[u8], checkout: &Path, deps: &Deps) -> Outcome {
-    let shadow = shadow_dir(checkout).join("ilio");
-    // #12291: the ledger apply is a no-op until the cutover.
-    let apply = |_: &str| Ok(());
+fn stop(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcome {
+    let dir = match writes {
+        Writes::Shadow => shadow_dir(checkout).join("ilio"),
+        // #12599 PR 5: `ilio.ilio_dir()`: `$ILIO_DIR` or `<checkout>/local/ilio`.
+        Writes::Live => (deps.env)("ILIO_DIR")
+            .filter(|d| !d.is_empty())
+            .map_or_else(|| checkout.join("local").join("ilio"), PathBuf::from),
+    };
+    let apply = |text: &str| match writes {
+        // #12291: no ledger apply in the shadow.
+        Writes::Shadow => Ok(()),
+        Writes::Live => deps.effects.apply_block(checkout, text),
+    };
     let ctx = ilio_stop::Context {
         env: deps.env,
         cwd: deps.cwd,
         checkout,
-        shadow: &shadow,
+        dir: &dir,
         now: deps.clock.now_unix(),
         pane_session: deps.pane_session,
         apply: &apply,
@@ -192,23 +214,57 @@ fn stop(stdin: &[u8], checkout: &Path, deps: &Deps) -> Outcome {
     ilio_stop::run(stdin, &ctx)
 }
 
-fn pending(stdin: &[u8], checkout: &Path, deps: &Deps) -> Outcome {
+fn pending(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcome {
     let (name, warn) = owner(checkout, deps.env);
     let dir = shadow_dir(checkout);
-    // #12291: the script's `inbox/pending-hook-state.json`, in the shadow.
-    let state = dir.join("pending-hook-state.json");
-    // The script's save swallows OSError; a missing directory would make
-    // every throttle forget, so it is made here and its failure named.
-    let made = std::fs::create_dir_all(&dir)
-        .err()
-        .map(|e| format!("hooks: {}: cannot create: {e}", dir.display()));
+    let (state, made) = match writes {
+        // #12599 PR 5: the script's `STATE`; its save swallows OSError, so a
+        // missing `inbox/` is no save and no line, as in the script.
+        Writes::Live => (checkout.join("inbox").join("pending-hook-state.json"), None),
+        // #12291: a missing shadow would make every throttle forget, so it
+        // is made here and its failure named.
+        Writes::Shadow => (
+            dir.join("pending-hook-state.json"),
+            std::fs::create_dir_all(&dir)
+                .err()
+                .map(|e| format!("hooks: {}: cannot create: {e}", dir.display())),
+        ),
+    };
     let ctx = pending_output::Context {
         state_path: &state,
         now: deps.clock.now_unix(),
         owner_name: &name,
     };
-    let mut out = pending_output::run(stdin, &NoSources, &ctx);
-    out.warning = join(join(warn, made), out.warning);
+    // #12291 W3c-5: the live sources only behind the explicit knob.
+    let (live, knob) = match (deps.env)(KNOB).as_deref() {
+        Some("live") => (true, None),
+        None | Some("" | "none") => (false, None),
+        Some(v) => (
+            false,
+            Some(format!("hooks: {KNOB}={v}: use none or live; none used")),
+        ),
+    };
+    let mut out = if live {
+        let src = LiveSources::new(LiveDeps {
+            checkout,
+            cwd: deps.cwd,
+            env: deps.env,
+            clock: deps.clock.clone(),
+            pane_session: deps.pane_session,
+            target: match writes {
+                Writes::Shadow => Target::Shadow(dir.clone()),
+                Writes::Live => Target::Live(deps.effects),
+            },
+            owner: name.clone(),
+        });
+        let mut out = pending_output::run(stdin, &src, &ctx);
+        let notes = src.take_warnings();
+        out.warning = join(out.warning, (!notes.is_empty()).then(|| notes.join("\n")));
+        out
+    } else {
+        pending_output::run(stdin, &NoSources, &ctx)
+    };
+    out.warning = join(join(join(warn, made), knob), out.warning);
     // `print(json.dumps(out))`: this script ends its line, the others do not.
     if !out.stdout.is_empty() {
         out.stdout.push('\n');
@@ -231,14 +287,28 @@ pub fn run(argv: &[String], stdin: &[u8], deps: &Deps) -> Printed {
         [h] if HOOKS.contains(&h.as_str()) => h.as_str(),
         _ => "",
     };
-    let out = match (name, deps.checkout) {
+    // #12599 PR 5: a named verb keeps the shadow.
+    print(name, outcome(name, stdin, deps, Writes::Shadow))
+}
+
+/// The [`Outcome`] of the hook `name` (one of [`HOOKS`]; `""` is the usage
+/// error), before it is printed; `writes` says where ilio-stop and
+/// pending-hook-dedupe write.
+// #12599: the routed hooks (`hooks::route`) run a built-in through here and
+// read `error` for a fail-closed rule.
+pub(crate) fn outcome(name: &str, stdin: &[u8], deps: &Deps, writes: Writes) -> Outcome {
+    match (name, deps.checkout) {
         ("", _) => refused(HookError::Usage(USAGE.to_owned())),
         (_, None) => refused(HookError::NoCheckout(deps.cwd.to_path_buf())),
         ("ilio-start", Some(c)) => ilio_start::run(stdin, deps.env, c),
         ("dash-footer-stop", Some(c)) => footer(stdin, c, deps),
-        ("ilio-stop", Some(c)) => stop(stdin, c, deps),
-        (_, Some(c)) => pending(stdin, c, deps),
-    };
+        ("ilio-stop", Some(c)) => stop(stdin, c, deps, writes),
+        (_, Some(c)) => pending(stdin, c, deps, writes),
+    }
+}
+
+/// What [`run`] prints for `out`: its stdout, its warning, then the error.
+pub(crate) fn print(name: &str, out: Outcome) -> Printed {
     let mut stderr = out.warning.map(|w| format!("{w}\n")).unwrap_or_default();
     if let Some(e) = out.error {
         let label = if name.is_empty() { "" } else { ": " };

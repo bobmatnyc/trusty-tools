@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 #
 # member-gate-lints_selftest.sh — self-test for scripts/member-gate-lints.sh
-#   (#12452).
+#   (#12452, #12542).
 #
 # Why: the member gate exists so the CI-only lints run before a rollup. A gate
 #   that dropped one from its list, or turned a failure into a pass, would
 #   report green exactly like a clean tree.
-# What: `--list` must name all seven lints at rung 3, and the rustdoc ratchet
-#   at no rung below 3. The run cases copy the gate into a throwaway fixture
-#   whose `scripts/` holds stub lints, so no real lint and no cargo runs: each
-#   lint's failing stub fails the gate and the later stubs still run, a missing
-#   stub fails it, rung 2 skips the rustdoc stub, and a bad --rung is a usage
-#   error.
+# What: `--list` must name every check at rung 3, and the two building checks
+#   (rustdoc ratchet, trusty-okf boundary) at no rung below 3. The run cases
+#   copy the gate into a throwaway fixture whose `scripts/` holds stub checks,
+#   so no real check and no cargo runs: each check's failing stub fails the gate
+#   and the later stubs still run, a missing stub fails it, rung 2 skips the
+#   building stubs, and a bad --rung is a usage error. Stub scope detectors
+#   prove the scoping (#12542): a `skip` rustdoc scope and an all-`false` crate
+#   relevance skip their checks, a `release` scope passes --require-published,
+#   and with no detector at all every check still runs (fail closed).
 #
 # Usage: bash scripts/member-gate-lints_selftest.sh [--gate <path>]
 #   --gate  run the cases against another copy of the gate (mutation demo).
@@ -31,11 +34,14 @@ FAILED=0
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 
-# #12452: every lint the gate must run. The rustdoc ratchet is rung 3+; the
-# rest run at every rung.
+# #12452, #12542: every check the gate must run. The two building checks are
+# rung 3+; the rest run at every rung.
 STATIC_LINTS="check_tmux_exact_targets.sh check_path_literals.py check_teardown_guard.sh
-check_context_budget.sh check_engine_import_path.sh check_non_exhaustive_errors.sh"
-ALL_LINTS="$STATIC_LINTS check_rustdoc_links.sh"
+check_context_budget.sh check_engine_import_path.sh check_non_exhaustive_errors.sh
+check_line_cap.sh check_generated_regions.sh check_no_tcp_listeners.sh
+check_demo_intentions.sh check_dev_dep_edges.sh"
+BUILD_LINTS="check_rustdoc_links.sh check_okf_boundary.sh"
+ALL_LINTS="$STATIC_LINTS $BUILD_LINTS"
 
 ok() { PASSED=$((PASSED + 1)); echo "ok   $1"; }
 bad() { FAILED=$((FAILED + 1)); echo "FAIL $1: $2"; }
@@ -55,7 +61,7 @@ new_fixture() {
         printf 'import pathlib, sys\npathlib.Path("%s/ran-%s").touch()\nsys.exit(%s)\n' \
           "$dir" "$s" "$rc" > "$dir/scripts/$s"
         ;;
-      *) printf 'touch "%s/ran-%s"; exit %s\n' "$dir" "$s" "$rc" > "$dir/scripts/$s" ;;
+      *) printf 'echo "$*" > "%s/ran-%s"; exit %s\n' "$dir" "$s" "$rc" > "$dir/scripts/$s" ;;
     esac
   done
   echo "$dir"
@@ -87,14 +93,16 @@ done
 for r in 1 2; do
   L="$(bash "$GATE" --rung "$r" --list)"
   good=1
-  if printf '%s\n' "$L" | grep -q 'check_rustdoc_links'; then good=0; fi
+  for s in $BUILD_LINTS; do
+    if printf '%s\n' "$L" | grep -q "$s"; then good=0; fi
+  done
   for s in $STATIC_LINTS; do
     printf '%s\n' "$L" | grep -q "scripts/$s\$" || good=0
   done
   if [ "$good" -eq 1 ]; then
-    ok "rung $r list is the six static scans only"
+    ok "rung $r list is the static scans only"
   else
-    bad "rung $r list is the six static scans only" "got: $L"
+    bad "rung $r list is the static scans only" "got: $L"
   fi
 done
 
@@ -129,12 +137,54 @@ else
   bad "a rustdoc no-verdict exit fails the gate" "rc=$RC out=$OUT"
 fi
 
-d="$(new_fixture rung2-skips-rustdoc check_rustdoc_links.sh 1)"
+d="$(new_fixture rung2-skips-builds check_rustdoc_links.sh 1)"
 run_gate "$d" --rung 2
-if [ "$RC" -eq 0 ] && [ ! -f "$d/ran-check_rustdoc_links.sh" ]; then
-  ok "rung 2 does not run the rustdoc ratchet"
+if [ "$RC" -eq 0 ] && [ ! -f "$d/ran-check_rustdoc_links.sh" ] \
+  && [ ! -f "$d/ran-check_okf_boundary.sh" ]; then
+  ok "rung 2 does not run the building checks"
 else
-  bad "rung 2 does not run the rustdoc ratchet" "rc=$RC out=$OUT"
+  bad "rung 2 does not run the building checks" "rc=$RC out=$OUT"
+fi
+
+# --- scoping (#12542): stub detectors in place of CI's own ------------------
+# stub_scope <dir> <rustdoc-scope> <relevance>: detect-docs-only.sh and
+# rustdoc-links-scope.sh answer <rustdoc-scope>; ci-crate-relevance.sh answers
+# <relevance> for every crate.
+stub_scope() {
+  printf 'echo docs_only=false\n' > "$1/scripts/detect-docs-only.sh"
+  printf 'echo %s\n' "$2" > "$1/scripts/rustdoc-links-scope.sh"
+  printf 'echo %s\n' "$3" > "$1/scripts/ci-crate-relevance.sh"
+}
+
+d="$(new_fixture scope-skip)"
+stub_scope "$d" skip false
+run_gate "$d" --rung 3
+if [ "$RC" -eq 0 ] && [ ! -f "$d/ran-check_rustdoc_links.sh" ] \
+  && [ ! -f "$d/ran-check_okf_boundary.sh" ] && [ -f "$d/ran-check_line_cap.sh" ] \
+  && printf '%s\n' "$OUT" | tail -n 1 | grep -q '2 out of scope'; then
+  ok "an out-of-scope branch skips rustdoc and okf, and still runs the scans"
+else
+  bad "an out-of-scope branch skips rustdoc and okf" "rc=$RC out=$OUT"
+fi
+
+d="$(new_fixture scope-release)"
+stub_scope "$d" release true
+run_gate "$d" --rung 3
+if [ "$RC" -eq 0 ] && grep -qx -- '--require-published' "$d/ran-check_rustdoc_links.sh" \
+  && [ -f "$d/ran-check_okf_boundary.sh" ]; then
+  ok "a release scope passes --require-published; a relevant crate runs okf"
+else
+  bad "a release scope passes --require-published" "rc=$RC out=$OUT"
+fi
+
+d="$(new_fixture scope-ordinary)"
+stub_scope "$d" ordinary false
+run_gate "$d" --rung 3
+if [ "$RC" -eq 0 ] && [ -f "$d/ran-check_rustdoc_links.sh" ] \
+  && [ -z "$(cat "$d/ran-check_rustdoc_links.sh")" ]; then
+  ok "an ordinary scope runs the ratchet bare, as CI does"
+else
+  bad "an ordinary scope runs the ratchet bare" "rc=$RC out=$OUT"
 fi
 
 d="$(new_fixture missing)"

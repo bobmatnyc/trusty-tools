@@ -88,7 +88,7 @@ on:
     # Explicit activity types (#4179), matching ci.yml and version-parity.yml:
     # `edited` is not in GitHub's default set and is the event a base-branch
     # RETARGET fires. No `paths` / `paths-ignore` — see #5311 above.
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, edited]
     branches: [main]
   workflow_dispatch:
     inputs:

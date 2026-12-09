@@ -1,0 +1,18 @@
+{
+  "version": 3,
+  "argv": [
+    "--forc",
+    "--nope"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "",
+  "stderr": "usage: board_feed.py [-h] [--dry-run] [--force] [--state STATE]\n                     [--store-root STORE_ROOT]\nboard_feed.py: error: unrecognized arguments: --nope\n",
+  "exit": 2,
+  "writes": {},
+  "clock": 1795784400
+}

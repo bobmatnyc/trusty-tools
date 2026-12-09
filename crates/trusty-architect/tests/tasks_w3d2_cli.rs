@@ -191,7 +191,9 @@ fn cli_w3d2_usage_errors_exit_2() {
         &["task-tag", "relay-check", "--kind", "task-assign", "go"],
     );
     assert_eq!(refused.status.code(), Some(0), "warn mode sends");
-    w(&co.join("local/task-mode"), "refuse\n");
+    // #12897: refuse comes from `[pm] task_ref_mode` in tm's config.toml.
+    let config = root.join("home/.trusty-mpm/config.toml");
+    w(&config, "[pm]\ntask_ref_mode = \"refuse\"\n");
     let refused = tasks(
         &root,
         &co,
@@ -239,6 +241,7 @@ fn cli_w3d2_task_pulse_stdin_reads_the_injected_reader() {
     let clock = trusty_architect::FakeClock::new(1_795_176_000.0);
     let env = |_: &str| -> Option<String> { None };
     let mut stdin = BrokenStdin;
+    let mut sync = |_: &[String]| {};
     let mut deps = trusty_architect::tasks::track::cli::Deps {
         clock: &clock,
         env: &env,
@@ -246,6 +249,7 @@ fn cli_w3d2_task_pulse_stdin_reads_the_injected_reader() {
         home: Some(root.join("home")),
         exe: None,
         stdin: &mut stdin,
+        sync: &mut sync,
     };
     let argv: Vec<String> = ["task-pulse", "run", "--stdin", "--dry-run"]
         .map(str::to_owned)
@@ -253,4 +257,145 @@ fn cli_w3d2_task_pulse_stdin_reads_the_injected_reader() {
     let out = trusty_architect::tasks::track::cli::run(&argv, &mut deps);
     assert_eq!(out.code, 2, "{}", out.stderr);
     assert!(out.stderr.contains("injected stdin"), "{}", out.stderr);
+}
+
+/// A checkout with an empty store and two rig factory sessions.
+fn bare_factory(root: &Path) -> PathBuf {
+    let co = root.join("checkout");
+    w(&co.join("ARCHITECT.md"), "# test checkout\n");
+    w(
+        &co.join("local/architect.json"),
+        "{\"owner_name\": \"Sample\"}",
+    );
+    w(
+        &co.join("local/rig.json"),
+        "{\"factory_sessions\": [\"pm-one\", \"pm-two\"]}",
+    );
+    std::fs::create_dir_all(co.join("local/owner-queue/items")).expect("mkdir");
+    co
+}
+
+#[test]
+fn cli_factory_seed_dry_run_names_one_next_id() {
+    // #12471: the script re-reads the store per session and a dry run writes
+    // nothing, so every session it would create gets the same next id.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = bare_factory(&root);
+    let out = tasks(&root, &co, &["factory-tasks", "seed", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let lines: Vec<Vec<String>> = text(&out.stdout)
+        .lines()
+        .map(|l| l.split(' ').map(str::to_owned).collect())
+        .collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0][..2], ["would", "create"]);
+    assert_eq!(
+        (&lines[0][3], &lines[1][3]),
+        (&"pm-one".into(), &"pm-two".into())
+    );
+    assert_eq!(lines[0][2], lines[1][2], "one next id: {lines:?}");
+    let real = tasks(&root, &co, &["factory-tasks", "seed"]);
+    let ids: Vec<String> = text(&real.stdout)
+        .lines()
+        .map(|l| l.split(' ').nth(1).expect("id").to_owned())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1], "a real seed numbers them in turn");
+}
+
+#[test]
+fn cli_dry_runs_create_no_dashboard_log() {
+    // #12471: a dry run with nothing to write leaves no empty trial log.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = bare_factory(&root);
+    let log = co.join("local/cache/shadow/dashboard-writes.jsonl");
+    for (args, stdout) in [
+        (&["factory-tasks", "seed", "--dry-run"][..], None),
+        (&["factory-tasks", "check"], Some("")),
+        (
+            &["task-pulse", "signals", "--dry-run"],
+            Some("no tasks with refs\n"),
+        ),
+    ] {
+        let out = tasks(&root, &co, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        if let Some(want) = stdout {
+            assert_eq!(text(&out.stdout), want, "{args:?}");
+        }
+        assert!(!log.exists(), "{args:?} created {}", log.display());
+    }
+}
+
+#[test]
+fn cli_factory_usage_wraps_like_argparse() {
+    // #12471: argparse wraps the usage at 78 columns.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = bare_factory(&root);
+    let usage = "usage: factory_tasks.py [-h] [--root ROOT] [--dry-run] [--cadence CADENCE]\n                        {seed,check}\n";
+    for (args, msg) in [
+        (
+            &["factory-tasks"][..],
+            "the following arguments are required: cmd",
+        ),
+        (
+            &["factory-tasks", "seed", "--cadence"],
+            "argument --cadence: expected one argument",
+        ),
+    ] {
+        let out = tasks(&root, &co, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(
+            text(&out.stderr),
+            format!("{usage}factory_tasks.py: error: {msg}\n"),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn cli_task_tag_mode_is_the_tm_config_key() {
+    // #12897: the mode is `[pm] task_ref_mode` only. A `local/task-mode` file is
+    // named and ignored; no text exempts a relay; `--owner` does.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = bare_factory(&root);
+    w(&co.join("local/task-mode"), "refuse\n");
+    let relay = |flag: &str, t: &str| {
+        let mut args = vec!["task-tag", "relay-check", "--kind", "task-assign"];
+        if !flag.is_empty() {
+            args.push(flag);
+        }
+        args.push(t);
+        tasks(&root, &co, &args)
+    };
+    let old = relay("", "go");
+    assert_eq!(old.status.code(), Some(0), "the removed file is ignored");
+    let err = text(&old.stderr);
+    assert!(
+        err.starts_with("task_tag: local/task-mode is removed and ignored; "),
+        "{err}"
+    );
+    let config = root.join("home/.trusty-mpm/config.toml");
+    w(&config, "[pm]\ntask_ref_mode = \"refuse\"\n");
+    for refused in ["[Sample via Codex 12:00] go", "URGENT go", "Task: T93 go"] {
+        let out = relay("", refused);
+        assert_eq!(
+            out.status.code(),
+            Some(3),
+            "{refused}: {}",
+            text(&out.stderr)
+        );
+    }
+    let owner = relay("--owner", "go");
+    assert_eq!(owner.status.code(), Some(0), "{}", text(&owner.stderr));
+    let tagged = relay("", "go. Task: zz-T00@0101");
+    assert_eq!(tagged.status.code(), Some(0), "{}", text(&tagged.stderr));
 }

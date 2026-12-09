@@ -7,20 +7,150 @@
 //! submodules.
 //! Test: this module IS the test surface.
 
+// #12453: approval-gated handoffs.
+mod approval_tests;
+// #12453 M22: the Architect target.
+mod architect_tests;
 mod args_tests;
 mod client_tests;
 mod flow_tests;
 mod ledger_tests;
+// #13004: the approval proof and the presence gate.
+mod proof_tests;
+// #13006: proof v2 — the binding, the transport and the published vectors.
+mod proof_v2_tests;
+// #13006: `ta handoff verify` and its nonce store.
+mod verify_cmd_tests;
 
 use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use trusty_common::presence_local::{Authenticator, PresenceOutcome};
 
-use super::{CallError, TcClient, TmClient, TmSessionState};
+use super::approval_gate::{EnvLookup, GateError, KeySource, OwnerLookup, PresenceGate};
+use super::proof::{NonceSource, ProofKey, UrandomNonces};
+use super::{ArchitectClient, CallError, TcClient, TmClient, TmSessionState};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
+
+/// The HMAC key every test gate seals with.
+pub(super) const TEST_KEY: [u8; 32] = [7; 32];
+
+/// The clock every test gate reads, Unix seconds.
+pub(super) const NOW: i64 = 1_800_000_000;
+
+/// A presence check that answers one outcome and records every prompt.
+pub(super) struct FakePresence {
+    outcome: PresenceOutcome,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Authenticator for FakePresence {
+    fn authenticate(&self, reason: &str) -> PresenceOutcome {
+        self.asked.lock().expect("asked").push(reason.to_string());
+        self.outcome.clone()
+    }
+}
+
+/// A key source that answers [`TEST_KEY`], or fails like a locked Keychain.
+pub(super) struct FakeKeys {
+    pub fail: bool,
+}
+
+impl KeySource for FakeKeys {
+    fn load_or_create(&self) -> Result<ProofKey, GateError> {
+        if self.fail {
+            return Err(GateError::Key("the Keychain is locked".into()));
+        }
+        Ok(ProofKey::from_bytes(TEST_KEY))
+    }
+}
+
+/// Everything a [`PresenceGate`] borrows, owned, with no real prompt,
+/// account lookup, Keychain, SSH reading or clock.
+pub(super) struct TestGate {
+    pub presence: FakePresence,
+    /// #13004: the approver's account, in place of the passwd lookup.
+    pub owner: Box<OwnerLookup>,
+    pub keys: FakeKeys,
+    pub nonces: Box<dyn NonceSource + Sync>,
+    vars: Arc<Mutex<HashMap<String, String>>>,
+    // #13004: a named type (clippy::type_complexity).
+    env: Box<EnvLookup>,
+    clock: Box<dyn Fn() -> i64 + Sync>,
+    show: Box<dyn Fn(&str) + Sync>,
+    shown: Arc<Mutex<Vec<String>>>,
+}
+
+impl TestGate {
+    /// A gate whose presence check answers `outcome`; the account `owner`,
+    /// no environment variable set, the clock at [`NOW`], the real nonce
+    /// source.
+    pub fn new(outcome: PresenceOutcome) -> Self {
+        let vars = Arc::new(Mutex::new(HashMap::<String, String>::new()));
+        let read = Arc::clone(&vars);
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&shown);
+        Self {
+            presence: FakePresence {
+                outcome,
+                asked: Mutex::new(Vec::new()),
+            },
+            owner: Box::new(|| Ok("owner".to_string())),
+            keys: FakeKeys { fail: false },
+            nonces: Box::new(UrandomNonces),
+            vars,
+            env: Box::new(move |name: &str| {
+                read.lock().expect("vars").get(name).map(OsString::from)
+            }),
+            clock: Box::new(|| NOW),
+            show: Box::new(move |line: &str| {
+                sink.lock().expect("shown").push(line.to_string());
+            }),
+            shown,
+        }
+    }
+
+    /// A gate whose presence check grants.
+    pub fn granted() -> Self {
+        Self::new(PresenceOutcome::Granted)
+    }
+
+    /// Set (`Some`) or unset (`None`) one environment variable the gate reads.
+    pub fn set_var(&self, name: &str, value: Option<&str>) {
+        let mut vars = self.vars.lock().expect("vars");
+        match value {
+            Some(value) => vars.insert(name.to_string(), value.to_string()),
+            None => vars.remove(name),
+        };
+    }
+
+    /// The gate itself.
+    pub fn gate(&self) -> PresenceGate<'_> {
+        PresenceGate {
+            presence: &self.presence,
+            owner: &*self.owner,
+            keys: &self.keys,
+            nonces: &*self.nonces,
+            env: &*self.env,
+            clock: &*self.clock,
+            show: &*self.show,
+        }
+    }
+
+    /// Every prompt text the presence check was asked with.
+    pub fn asked(&self) -> Vec<String> {
+        self.presence.asked.lock().expect("asked").clone()
+    }
+
+    /// Every line shown to the owner.
+    pub fn shown(&self) -> Vec<String> {
+        self.shown.lock().expect("shown").clone()
+    }
+}
 
 /// One call a fake saw, with its exact arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +275,55 @@ impl TcClient for FakeTc {
         match self.fail.lock().expect("fail").pop_front() {
             Some(e) => Err(e),
             None => Ok(format!("tc-{n}")),
+        }
+    }
+}
+
+/// An Architect that answers `arch-<n>`, or a queued failure; it records
+/// every `(sender, text)` it was sent, failed or not, and (#13006) the
+/// `proof` argument of each send in the same order.
+#[derive(Default)]
+pub(super) struct FakeArchitect {
+    pub seen: Mutex<Vec<(String, String)>>,
+    pub proofs: Mutex<Vec<Option<String>>>,
+    pub fail: Mutex<VecDeque<CallError>>,
+}
+
+impl FakeArchitect {
+    pub fn seen(&self) -> Vec<(String, String)> {
+        self.seen.lock().expect("seen").clone()
+    }
+
+    /// The `proof` argument of every send, in order.
+    pub fn proofs(&self) -> Vec<Option<String>> {
+        self.proofs.lock().expect("proofs").clone()
+    }
+
+    pub fn fail_next(&self, e: CallError) {
+        self.fail.lock().expect("fail").push_back(e);
+    }
+}
+
+#[async_trait]
+impl ArchitectClient for FakeArchitect {
+    async fn send(
+        &self,
+        sender: &str,
+        text: &str,
+        proof: Option<&str>,
+    ) -> Result<String, CallError> {
+        let n = {
+            let mut seen = self.seen.lock().expect("seen");
+            seen.push((sender.to_string(), text.to_string()));
+            self.proofs
+                .lock()
+                .expect("proofs")
+                .push(proof.map(str::to_string));
+            seen.len()
+        };
+        match self.fail.lock().expect("fail").pop_front() {
+            Some(e) => Err(e),
+            None => Ok(format!("arch-{n}")),
         }
     }
 }

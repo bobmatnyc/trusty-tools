@@ -5,7 +5,8 @@
 //! Why: every LLM message is credited to one open Architect task, a goal's
 //! `unassigned` bucket, or nothing, by one function shared by the write-time
 //! ingest and the view (local/briefs/2026-11-16-task-counter-plan.md).
-//! What: [`il_open_times`], [`columns_for`], [`goal_maps`], [`Ctx::new`]
+//! What: [`il_open_times`], [`columns_for`] (each column also carries the
+//! title, `to`, pct and factory the Tasks view shows, #12299), [`goal_maps`], [`Ctx::new`]
 //! (`make_ctx`; the timeline is an input, since `repo_datg_dirs` is not
 //! ported), [`Ctx::map_to_architect`], [`tm_for`] and [`tm_workspaces`].
 //! The dashboard documents are inputs (`{id, data}` per document, in store
@@ -177,6 +178,23 @@ pub struct Column {
     pub goal: String,
     /// The tmux sessions its title, note or `to` names.
     pub sessions: Vec<String>,
+    // #12299: the Tasks view's column fields.
+    /// `(title or "")[:90]`.
+    pub title: String,
+    /// `to or ""`: the session the task is addressed to.
+    pub to: String,
+    /// The first naming T item's `progress.pct` (a number), if any.
+    pub pct: Option<Value>,
+    /// The first naming T item's `factory` object, if any.
+    pub factory: Option<Value>,
+}
+
+/// `_pct(item)`: `progress.pct` when it is a number and not a `bool`.
+fn pct_of(x: &Value) -> Option<Value> {
+    x.get("progress")
+        .and_then(|p| p.get("pct"))
+        .filter(|p| p.is_number())
+        .cloned()
 }
 
 /// A dashboard T item's route: `(target column index, session, goal)`.
@@ -238,6 +256,10 @@ pub fn columns_for(items: &[Value], il_dir: &Path) -> (Vec<Column>, BTreeMap<Str
             goal: goal_id(&s_or(t.get("goal"))),
             id,
             sessions,
+            title: s_or(t.get("title")).chars().take(90).collect(),
+            to: s_or(t.get("to")),
+            pct: None,
+            factory: None,
         });
     }
     let created = |d: &Value| {
@@ -263,7 +285,15 @@ pub fn columns_for(items: &[Value], il_dir: &Path) -> (Vec<Column>, BTreeMap<Str
             .iter()
             .find_map(|m| cols.iter().position(|c| &c.id == m));
         if let Some(i) = target {
-            cols[i].keys.push(id_of(d));
+            let c = &mut cols[i];
+            c.keys.push(id_of(d));
+            // #12299: the first naming T item lends its pct and factory.
+            if c.pct.is_none() {
+                c.pct = pct_of(x);
+            }
+            if c.factory.is_none() {
+                c.factory = x.get("factory").filter(|f| f.is_object()).cloned();
+            }
         }
         titems.insert(
             id_of(d),

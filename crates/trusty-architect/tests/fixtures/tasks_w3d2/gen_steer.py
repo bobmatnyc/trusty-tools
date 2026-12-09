@@ -35,6 +35,7 @@ APPENDS = [
     ["zyx-T0b", "go\tright\n now", "relay"],
     ["T01", "   ", "x"],
     ["zyx-T1c", "a" * 400, "tm-architect"],
+    ["zyx-T1c", "b" * 1400, "tm-architect"],
     ["T02", "first", "relay"],
     ["zyx-T2d", "closed", "x"],
     ["T99", "none", "x"],
@@ -54,11 +55,11 @@ def fake_store(items):
         def __init__(self, rc, out=""):
             self.returncode, self.stdout, self.stderr = rc, out, ""
 
-    def db(args, env=None):
+    def db(args, env=None, stdin=None):  # #12294: at 2b2096bf06 the steering patch arrives on stdin (`--json -`)
         if args[:2] == ["list", "items"]:
             return R(0, json.dumps(list(store.values())))
         if args[0] == "update":
-            iid, patch, ver = args[2], json.loads(args[4]), int(args[6])
+            iid, patch, ver = args[2], json.loads(stdin if args[4] == "-" else args[4]), int(args[6])
             writes.append({"id": iid, "if_version": ver, "patch": patch})
             doc = store[iid]
             if doc["version"] != ver:

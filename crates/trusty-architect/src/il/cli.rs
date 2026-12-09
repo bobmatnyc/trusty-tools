@@ -14,6 +14,7 @@
 
 use super::args::{Parsed, Spec, parse};
 use super::error::{IlError, IlResult, invalid};
+use super::fit::{set_fit, take_fitted};
 use super::json::{Json, obj};
 use super::ledger::Ledger;
 use super::ops::{Ctx, Ev};
@@ -122,8 +123,18 @@ impl<'a> Cx<'a> {
 
     /// `WARNINGS`: `datg: <msg>` on stderr after a successful write.
     pub(super) fn flush_warnings(&mut self, ctx: &Ctx, prefix: &str) {
+        self.flush_fitted();
         for w in &ctx.warnings {
             self.out.eprintln(&format!("{prefix}: {w}"));
+        }
+    }
+}
+
+impl Cx<'_> {
+    /// #12294: the `<name> fitted to N chars (limit M)` lines, printed where `_fit` printed them (before warnings).
+    fn flush_fitted(&mut self) {
+        for line in take_fitted() {
+            self.out.eprintln(&line);
         }
     }
 }
@@ -145,11 +156,16 @@ pub fn run(args: &[String], stdin: &dyn Fn() -> String, env: &Env, clock: &dyn C
             return cx.out;
         }
     };
+    // #12294: datg fits over-long free text; an ilio run refuses it, as ilio's dry run sets `datg.FIT = False`.
+    take_fitted();
+    let fit_was = set_fit(prog == "datg");
     let result = if prog == "datg" {
         run_datg(&mut cx, rest)
     } else {
         super::ilio::cli::run_ilio(&mut cx, rest)
     };
+    set_fit(fit_was);
+    cx.flush_fitted();
     match result {
         Ok(code) => cx.out.code = code,
         Err(e) => {

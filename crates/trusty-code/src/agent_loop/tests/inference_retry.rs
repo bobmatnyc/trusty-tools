@@ -194,6 +194,7 @@ fn done() -> ChatStreamEvent {
             completion_tokens: 5,
             ..Usage::default()
         },
+        reasoning: Vec::new(),
     })
 }
 

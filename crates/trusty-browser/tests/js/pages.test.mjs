@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 
-import {cdpSteps, codeFixture, connectGrant, plain, seedRow, settle} from "./fixture.mjs";
+import {READ, cdpSteps, codeFixture, connectGrant, plain, seedRow, settle} from "./fixture.mjs";
 
 const email = "qa@example.org";
 const M = {css_width:800, css_height:600, device_pixel_ratio:2, scroll_x:0, scroll_y:40};
@@ -112,7 +112,8 @@ test("coordinate input refuses a changed viewport or an outside point and types 
   withView(f);
   const metrics = {...M, zoom:1};
   const ok = await f.command("page_click_at", {grant, tab:7, document:"doc-7", x:100.25, y:50.25, metrics, dialog:"dismiss"});
-  assert.deepEqual(ok.result, {document:"doc-7"});
+  // #12446: a click names the path that ran.
+  assert.deepEqual(ok.result, {document:"doc-7", path:"trusted"});
   assert.deepEqual(cdpSteps(f), ["attach", "Page.enable", "Input.dispatchMouseEvent:mouseMoved",
     "Input.dispatchMouseEvent:mousePressed", "Input.dispatchMouseEvent:mouseReleased", "Runtime.evaluate", "detach"]);
   assert.equal(f.cdp[2].params.x, 100.25);
@@ -132,6 +133,40 @@ test("coordinate input refuses a changed viewport or an outside point and types 
   assert.equal(bad.error, "InvalidRequest");
 });
 
+// #12660: a hidden tab acks CDP input only at a frame; real Chromium in tests/extension/test_background_click.mjs.
+test("a click in a hidden tab turns focus emulation on first and off on a shared attachment", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  withView(f);
+  f.tabs.get(7).visibility = "hidden";
+  const metrics = {...M, zoom:1}, click = () => f.command("page_click_at", {grant, tab:7, document:"doc-7", x:5, y:5,
+    metrics, dialog:"dismiss"});
+  const own = await click();
+  assert.equal(own.ok, true, JSON.stringify(own));
+  // Our own attachment: the detach drops the override, so nothing turns it off.
+  assert.deepEqual(cdpSteps(f), ["attach", "Page.enable", "Emulation.setFocusEmulationEnabled",
+    "Input.dispatchMouseEvent:mouseMoved", "Input.dispatchMouseEvent:mousePressed",
+    "Input.dispatchMouseEvent:mouseReleased", "Runtime.evaluate", "detach"]);
+  assert.deepEqual({...f.cdp[2].params}, {enabled:true});
+  const held = await f.command("page_emulate", {grant, tab:7, javascript:true, color_scheme:"dark", width:0, height:0});
+  assert.equal(held.ok, true, JSON.stringify(held));
+  f.cdp.length = 0;
+  const shared = await click();
+  assert.equal(shared.ok, true, JSON.stringify(shared));
+  // The emulation attachment stays, so the click turns focus emulation off again and does not detach.
+  const focus = f.cdp.filter(c => c.method === "Emulation.setFocusEmulationEnabled").map(c => c.params.enabled);
+  assert.deepEqual(focus, [true, false]);
+  assert.equal(f.cdp.at(-1).method, "Emulation.setFocusEmulationEnabled");
+  assert.ok(!f.cdp.some(c => c.method === "detach"));
+  // A visible tab is clicked as before, with no focus emulation.
+  f.tabs.get(7).visibility = "visible";
+  f.cdp.length = 0;
+  await click();
+  assert.ok(!f.cdp.some(c => c.method === "Emulation.setFocusEmulationEnabled"));
+  // The tab is never activated and its window never focused.
+  assert.deepEqual([f.switches, f.focused], [[], []]);
+});
+
 test("an opened tab is a background tab and a closed tab is gone", async () => {
   const f = await codeFixture();
   const {grant} = await connectGrant(f);
@@ -146,6 +181,35 @@ test("an opened tab is a background tab and a closed tab is gone", async () => {
   const closed = await f.command("page_close_tab", {grant, tab:12});
   assert.deepEqual(closed.result, {closed:true});
   assert.deepEqual(removed, [12]);
+});
+
+// #12619: an agent opens loopback http pages on any port, localhost as well as 127.0.0.1, and no other http.
+test("a tab opens on loopback http on any port and on no other http host", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  const {created} = tabSeams(f);
+  for (const url of ["http://localhost:47617/app", "http://localhost/", "http://127.0.0.1:7890/"]) {
+    const r = await f.command("page_open_tab", {grant, url});
+    assert.equal(r.ok, true, url + " " + JSON.stringify(r));
+  }
+  // Built at runtime: the public-leaks EMAIL pattern matches literal userinfo URLs.
+  const USERINFO_AT = "@";
+  for (const url of ["http://localhost.evil.test/", "http://evil.localhost/", `http://localhost${USERINFO_AT}evil.test/`,
+    `http://u:p${USERINFO_AT}localhost/`, "http://example.test/"]) {
+    assert.equal((await f.command("page_open_tab", {grant, url})).error, "InvalidUrl", url);
+  }
+  assert.deepEqual(created.map(c => c.url), ["http://localhost:47617/app", "http://localhost/", "http://127.0.0.1:7890/"]);
+});
+
+// #12639: an installed extension whose manifest predates a host never reaches that host; the refusal tells
+// the owner to reload the extension, then click Connect, and never asks for a per-site grant.
+test("a tab without access is refused with the reload and Connect remedy", async () => {
+  const f = await codeFixture({tabs:{7:{origin:"http://127.0.0.1:8080", title:"Local", active:true}}});
+  const {grant} = await connectGrant(f);
+  const r = await f.command("page_read", {grant, tab:7, document:"doc-7", ...READ});
+  assert.equal(r.error, "PermissionNeeded", JSON.stringify(r));
+  assert.equal(r.next, "Reload the Trusty Browser extension in chrome://extensions, then click Connect in its popup");
+  assert.doesNotMatch(r.next, /allow/i);
 });
 
 test("a close for a tab the worker cannot find answers TabNotFound and removes nothing", async () => {
@@ -351,4 +415,68 @@ test("typing ops pass no granted origins to the page and relay NotTypable", asyn
     const r = await f.command(op, {...req, secret_origins:["https://a.test"]});
     assert.equal(r.error, "InvalidRequest", op);
   }
+});
+
+// #12440: a hidden tab draws no frames, so a streamed page's Suspense swap waits; one capture draws a frame.
+const readHidden = async (visibility = "hidden") => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  f.tabs.get(7).visibility = visibility;
+  const order = [], exec = f.chrome.scripting.executeScript, cmd = f.chrome.debugger.sendCommand;
+  f.chrome.scripting.executeScript = async o => { order.push(o.func.name); return exec(o); };
+  f.chrome.debugger.sendCommand = async (d, method, params) => { order.push(method); return cmd(d, method, params); };
+  return {f, order, req:{grant, tab:7, document:"doc-7", ...READ, include_text:true}};
+};
+
+test("a read of a hidden tab forces one frame before it reads", async () => {
+  const {f, order, req} = await readHidden();
+  const r = await f.command("page_read", req);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.result.text, "private page text");
+  assert.equal("unpainted" in r.result, false);
+  assert.deepEqual(cdpSteps(f), ["attach", "Page.captureScreenshot", "detach"]);
+  assert.deepEqual({...f.cdp[1].params}, {format:"jpeg", quality:1, captureBeyondViewport:false});
+  assert.ok(order.indexOf("Page.captureScreenshot") < order.indexOf("pageInspect"), order.join());
+  // The tab is never activated and its window never focused.
+  assert.deepEqual([f.switches, f.focused], [[], []]);
+});
+
+test("a read of a visible tab never attaches the debugger", async () => {
+  for (const visibility of ["visible", null]) {
+    const {f, req} = await readHidden(visibility);
+    const r = await f.command("page_read", req);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal("unpainted" in r.result, false);
+    assert.deepEqual([...f.cdp], [], String(visibility));
+  }
+});
+
+test("a read of a hidden tab whose debugger is busy still reads and names why", async () => {
+  const {f, req} = await readHidden();
+  f.tabs.get(7).busy = true;
+  const r = await f.command("page_read", req);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.result.unpainted, "debugger_busy");
+  assert.equal(r.result.text, "private page text");
+  assert.equal(shots(f).length, 0);
+});
+
+test("a read whose frame capture hangs reads after the bound and detaches", async () => {
+  const {f, req} = await readHidden();
+  f.tabs.get(7).hang = "Page.captureScreenshot";
+  const pending = f.native.onMessage.fire({id:"slow", op:"page_read", email, ...req});
+  await settle();
+  assert.equal(f.ran.filter(r => r.func === "pageInspect").length, 0);
+  const [key, bound] = [...f.timers].findLast(([, t]) => t.ms === 2000);
+  f.timers.delete(key);
+  bound.fn();
+  await pending;
+  await settle();
+  const r = plain(f.sent.findLast(m => m.id === "slow"));
+  assert.equal(r.result.unpainted, "timed_out", JSON.stringify(r));
+  assert.equal(r.result.text, "private page text");
+  assert.equal(f.cdp.at(-1).method, "detach");
+  f.tabs.get(7).release();
+  await settle();
+  assert.deepEqual(cdpSteps(f), ["attach", "Page.captureScreenshot", "detach"]);
 });

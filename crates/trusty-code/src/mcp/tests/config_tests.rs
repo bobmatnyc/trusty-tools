@@ -187,6 +187,39 @@ fn a_disabled_server_is_reported_not_dropped() {
     assert!(resolved.usable().is_empty());
 }
 
+/// #12707: a server named `a_` or `a__b` is reported and never connected;
+/// `a` beside them still is.
+///
+/// Why: composed as `mcp__a___x` or `mcp__a__b__x`, its tools would also read
+/// as server `a`'s, so a grant of `mcp__a` would reach them.
+/// Test: this test.
+#[test]
+fn an_ambiguous_server_name_is_reported_not_usable() {
+    let home = tempdir().expect("tempdir");
+    let project = tempdir().expect("tempdir");
+    let entry = |name: &str| {
+        format!(
+            "[[servers]]\nname = \"{name}\"\n[servers.transport]\ntype = \"stdio\"\ncommand = \"/bin/echo\"\n"
+        )
+    };
+    let global = global_file(
+        home.path(),
+        &[entry("a"), entry("a_"), entry("a__b"), entry("_a")].concat(),
+    );
+
+    let resolved = resolve_at(&global, project.path());
+
+    let usable: Vec<&str> = resolved.usable().iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(usable, ["a"]);
+    for status in resolved.statuses.iter().filter(|s| s.name != "a") {
+        assert_eq!(
+            status.detail.as_deref(),
+            Some(crate::mcp::AMBIGUOUS_SERVER_NAME),
+            "{status:?}"
+        );
+    }
+}
+
 /// Why: slice 1 speaks stdio only. An `http` entry must be recognised and
 /// reported, never silently dropped — dropping it reads as a missing config
 /// rather than an unimplemented transport.
@@ -246,4 +279,27 @@ fn shared_servers_path_from_follows_the_config_dir() {
     let broken = InstallPaths::resolve_with(|_| None, home.path(), &PathOverrides::default());
     let err = crate::mcp::shared_servers_path_from(broken).expect_err("refused");
     assert!(err.contains("install.toml"), "{err}");
+}
+
+/// Why: #12707 — the approval state `tcode` gates `.mcp.json` on must be the
+/// one in trusty-mpm's managed Claude config dir for THIS install, so the dir
+/// derived from the shared `servers.toml` path must equal the one
+/// `trusty_common::install_paths` resolves, including a moved config dir.
+#[test]
+fn mpm_approval_dir_follows_install_paths() {
+    use trusty_common::install_paths::{InstallPaths, PathOverrides};
+    let home = tempfile::tempdir().expect("tempdir");
+    let paths = InstallPaths::resolve_with(
+        |name| (name == "TRUSTY_MPM_CONFIG_DIR").then(|| "/srv/cfg".to_string()),
+        home.path(),
+        &PathOverrides::default(),
+    )
+    .expect("resolved");
+    let servers = crate::mcp::shared_servers_path_from(Ok(paths.clone())).expect("resolved");
+    let want = crate::mcp::trust::mpm_claude_config_dir(&paths.tools_dir());
+    assert_eq!(crate::mcp::trust::approval_dir_for(&servers), want);
+    assert_eq!(
+        want,
+        std::path::PathBuf::from("/srv/cfg/.trusty-tools/trusty-mpm/claude-config")
+    );
 }

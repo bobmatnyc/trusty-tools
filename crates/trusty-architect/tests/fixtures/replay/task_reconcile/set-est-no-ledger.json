@@ -1,0 +1,28 @@
+{
+  "version": 3,
+  "argv": [
+    "set-est",
+    "aq-T3e",
+    "--in",
+    "1",
+    "--out",
+    "2",
+    "--db",
+    "local/cache/tasks.db",
+    "--il",
+    "local/il"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "",
+  "stderr": "task_reconcile: DatgError: state.json missing; run init\n",
+  "exit": 1,
+  "writes": {
+    "local/cache/shadow/il/.lock": ""
+  },
+  "clock": 1795784400
+}

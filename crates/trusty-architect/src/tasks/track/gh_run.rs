@@ -96,7 +96,7 @@ pub fn commit_tasks(db: &Path) -> Result<BTreeMap<String, TaskSrc>, String> {
     if !db.exists() {
         return Ok(BTreeMap::new());
     }
-    // #12292: fallible, as `git_tx::try_tx_events` is.
+    // #12292: fallible, so a failed read is never read as no rows.
     let rows = match query(db, sql) {
         Ok(r) => r,
         Err(e) if e.contains("no such table: events") => return Ok(BTreeMap::new()),

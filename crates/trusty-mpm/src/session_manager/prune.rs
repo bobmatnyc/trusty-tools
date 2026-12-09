@@ -45,6 +45,7 @@ pub use types::{PruneAction, PruneFilter, PruneOutcome, PrunedSession};
 #[path = "prune_orphan_scan.rs"]
 mod orphan_scan;
 use super::prune_progress::{PruneCancel, log_cancelled};
+use super::worktree_open_pr_budget::log_pr_lookup_counts;
 use super::worktree_open_pr_gate::{log_open_pr_summary, open_pr_skip_blocking};
 use super::worktree_scope::WorktreeScope;
 pub use orphan_scan::OrphanSweepOutcome;
@@ -894,6 +895,8 @@ impl SessionManager {
             }
             log_cancelled("orphan sweep (dry-run)", cancelled_unstarted.len());
             log_open_pr_summary("prune-worktrees (dry-run)", &skipped_open_pr);
+            // #12640: one count line per pass, not one line per branch.
+            log_pr_lookup_counts("prune-worktrees (dry-run)");
             return Ok(OrphanSweepOutcome {
                 removed: reclaimable,
                 owner_unknown,
@@ -947,6 +950,8 @@ impl SessionManager {
         cancelled_unstarted.extend(queue);
         log_cancelled("orphan sweep", cancelled_unstarted.len());
         log_open_pr_summary("prune-worktrees", &skipped_open_pr);
+        // #12640: one count line per pass, not one line per branch.
+        log_pr_lookup_counts("prune-worktrees");
         Ok(OrphanSweepOutcome {
             removed,
             owner_unknown,

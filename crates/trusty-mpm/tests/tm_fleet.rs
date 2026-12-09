@@ -8,10 +8,13 @@
 //! (`TMUX_TMPDIR`, with `TMUX_SOCKET` removed), and puts a fake `claude` and
 //! a fake `launchctl` (#11961) first on `PATH`, in the pane's login shell
 //! too, each run once before `tm` sees it (#12442); the server is
-//! killed when the test ends. Nothing reaches the operator's home or tmux.
+//! killed when the test ends, or by a watchdog when the test process is
+//! hard-killed (#11631). Nothing reaches the operator's home or tmux.
 //! Test: `cargo test -p trusty-mpm --test integration tm_fleet::`.
 
 use std::ffi::OsStr;
+// #11631: `process_group` for the FleetEnv watchdog.
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use trusty_common::install_paths::MPM_DIR_NAME;
@@ -24,9 +27,60 @@ mod fake_claude;
 
 /// A scratch home, a private tmux server directory and a fake `claude`.
 struct FleetEnv {
+    // #11631: declared first, so the watchdog is reaped before the dirs go.
+    _watchdog: Watchdog,
     home: tempfile::TempDir,
     tmux_dir: tempfile::TempDir,
     bin: tempfile::TempDir,
+}
+
+/// Ends a [`FleetEnv`]'s tmux server and scratch dirs when the test process
+/// dies without running `Drop` (#11631).
+///
+/// Why: a SIGKILL of the test process skips `Drop`; the tmux server, reparented
+/// to init, kept the Architect poller running for hours.
+/// What: a `sh` in its own process group reads its stdin, a pipe whose only
+/// write end this process holds (std opens it close-on-exec). Any death of
+/// this process closes the pipe; the `sh` then runs `kill-server` on the
+/// environment's socket and removes the three dirs. `Drop` kills the `sh`
+/// first, so a normal test end leaves the cleanup to `FleetEnv`'s own `Drop`.
+/// Test: `a_killed_fleet_test_leaves_no_tmux_server_11631`.
+struct Watchdog {
+    sh: std::process::Child,
+    // Held, never written: dropping it on process death is the signal.
+    _pipe: std::process::ChildStdin,
+}
+
+impl Watchdog {
+    fn spawn(tmux_dir: &Path, dirs: [&Path; 3]) -> Self {
+        let mut sh = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(
+                "read _ignored; tmux -S \"$TMUX_TMPDIR/tmux-$(id -u)/default\" kill-server \
+                 >/dev/null 2>&1; rm -rf \"$1\" \"$2\" \"$3\"",
+            )
+            .arg("fleet-watchdog")
+            .args(dirs)
+            .env("TMUX_TMPDIR", tmux_dir)
+            .env_remove("TMUX")
+            .env_remove("TMUX_SOCKET")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            // #11631: a process-group kill of the test must not take it too.
+            .process_group(0)
+            .spawn()
+            .expect("spawn the fleet watchdog");
+        let pipe = sh.stdin.take().expect("watchdog stdin");
+        Self { sh, _pipe: pipe }
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        let _ = self.sh.kill();
+        let _ = self.sh.wait();
+    }
 }
 
 impl FleetEnv {
@@ -78,13 +132,17 @@ impl FleetEnv {
         warm(&bin.path().join("launchctl"), &["warm"]);
         let home = tempfile::tempdir().expect("scratch home");
         pin_pane_path(home.path(), bin.path());
+        // Short path: tmux refuses a socket path over `sun_path` (104 bytes).
+        let tmux_dir = tempfile::Builder::new()
+            .prefix("tmf")
+            .tempdir_in("/tmp")
+            .expect("tmux dir");
+        // #11631: Drop alone left the server running after a hard kill.
+        let watchdog = Watchdog::spawn(tmux_dir.path(), [home.path(), tmux_dir.path(), bin.path()]);
         Self {
+            _watchdog: watchdog,
             home,
-            // Short path: tmux refuses a socket path over `sun_path` (104 bytes).
-            tmux_dir: tempfile::Builder::new()
-                .prefix("tmf")
-                .tempdir_in("/tmp")
-                .expect("tmux dir"),
+            tmux_dir,
             bin,
         }
     }
@@ -477,6 +535,159 @@ impl Drop for FleetEnv {
     }
 }
 
+/// Where [`fleet_env_holder_helper_11631`] writes its tmux dir (#11631).
+const HOLDER_OUT_ENV: &str = "TM_TEST_11631_HOLDER_OUT";
+
+/// `tmux -S <dir's default socket> <args>`, with no inherited server.
+fn tmux_cmd(tmux_dir: &Path, args: &[&str]) -> Command {
+    let uid = Command::new("id").arg("-u").output().expect("id -u");
+    let uid = String::from_utf8_lossy(&uid.stdout).trim().to_owned();
+    let socket = tmux_dir.join(format!("tmux-{uid}")).join("default");
+    let mut cmd = Command::new("tmux");
+    cmd.arg("-S")
+        .arg(socket)
+        .args(args)
+        .env_remove("TMUX")
+        .env_remove("TMUX_SOCKET")
+        .stderr(std::process::Stdio::null());
+    cmd
+}
+
+/// [`tmux_cmd`]'s exit status, stdout discarded.
+fn tmux_on_socket(tmux_dir: &Path, args: &[&str]) -> std::process::ExitStatus {
+    tmux_cmd(tmux_dir, args)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("run tmux")
+}
+
+/// The pid of the tmux server on `tmux_dir`'s socket (#11631).
+fn tmux_server_pid(tmux_dir: &Path) -> libc::pid_t {
+    // See #8443: display-message is pane-typed, so the target is `=name:`.
+    let target = trusty_common::tmux::exact_window_target("hold-11631");
+    let out = tmux_cmd(
+        tmux_dir,
+        &["display-message", "-p", "-t", &target, "#{pid}"],
+    )
+    .output()
+    .expect("run tmux display-message");
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let pid: libc::pid_t = text
+        .parse()
+        .unwrap_or_else(|e| panic!("tmux server pid {text:?} ({}): {e}", out.status));
+    assert!(pid > 1, "tmux server pid {pid}");
+    pid
+}
+
+/// Whether `pid` names a process; only `ESRCH` reads as gone (#11631).
+fn pid_exists(pid: libc::pid_t) -> bool {
+    // SAFETY: signal 0 only probes whether the pid exists.
+    let rc = unsafe { libc::kill(pid, 0) };
+    rc == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+/// The process [`a_killed_fleet_test_leaves_no_tmux_server_11631`] SIGKILLs:
+/// holds a [`FleetEnv`] with a live tmux server until it is killed. A no-op
+/// unless that test set [`HOLDER_OUT_ENV`].
+#[test]
+#[ignore = "a child-process helper; a no-op when run directly"]
+fn fleet_env_holder_helper_11631() {
+    let Some(out) = std::env::var_os(HOLDER_OUT_ENV).map(PathBuf::from) else {
+        return;
+    };
+    let env = FleetEnv::new();
+    let started = Command::new("tmux")
+        .args(["new-session", "-d", "-s", "hold-11631", "sleep 600"])
+        .env("TMUX_TMPDIR", env.tmux_dir.path())
+        .env_remove("TMUX")
+        .env_remove("TMUX_SOCKET")
+        .status()
+        .expect("run tmux");
+    assert!(started.success(), "tmux new-session hold-11631");
+    let tmp = out.with_extension("tmp");
+    std::fs::write(&tmp, env.tmux_dir.path().as_os_str().as_encoded_bytes()).expect("out");
+    std::fs::rename(&tmp, &out).expect("publish out");
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(3600));
+    }
+}
+
+/// Kills and reaps its child on drop, panic included (#11631).
+struct Reaped(std::process::Child);
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// #11631: a test process SIGKILLed while it holds a [`FleetEnv`] leaves no
+/// tmux server on that environment's socket and no tmux dir. Red before
+/// #11631, whose only cleanup was `Drop`, which a SIGKILL skips.
+#[test]
+fn a_killed_fleet_test_leaves_no_tmux_server_11631() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let out = scratch.path().join("holder-tmux-dir");
+    let module = module_path!().split_once("::").map_or("", |(_, rest)| rest);
+    // #11631: a panic before the SIGKILL below must still end the holder, or
+    // its tmux server and watchdog outlive the test.
+    let mut holder = Reaped(
+        Command::new(std::env::current_exe().expect("test binary"))
+            .arg("--exact")
+            .arg(format!("{module}::fleet_env_holder_helper_11631"))
+            .args(["--ignored", "--test-threads=1", "-q"])
+            .env(HOLDER_OUT_ENV, &out)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn the FleetEnv holder"),
+    );
+    // Wait on the holder's own state: its marker, or its exit.
+    while !out.exists() {
+        if let Some(status) = holder.0.try_wait().expect("holder status") {
+            panic!("the holder exited {status} before it held a FleetEnv");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    let tmux_dir = PathBuf::from(std::fs::read_to_string(&out).expect("holder tmux dir"));
+    assert!(
+        tmux_on_socket(&tmux_dir, &["has-session"]).success(),
+        "the holder's server is not up"
+    );
+    // #11631: the watchdog removes the socket even when kill-server fails, so
+    // only the server's own pid shows it is gone.
+    let server = tmux_server_pid(&tmux_dir);
+
+    holder.0.kill().expect("SIGKILL the holder");
+    let _ = holder.0.wait();
+
+    // The watchdog's cleanup is a fixed short script; 30 s bounds a hung one.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut alive = true;
+    while std::time::Instant::now() < deadline {
+        alive = pid_exists(server)
+            || tmux_on_socket(&tmux_dir, &["has-session"]).success()
+            || tmux_dir.exists();
+        if !alive {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    if alive {
+        // Leave nothing behind on the red path either; the server by exact pid.
+        let _ = tmux_on_socket(&tmux_dir, &["kill-server"]);
+        if pid_exists(server) {
+            // SAFETY: SIGKILL to the one pid this test read from its own server.
+            unsafe { libc::kill(server, libc::SIGKILL) };
+        }
+        let _ = std::fs::remove_dir_all(&tmux_dir);
+    }
+    assert!(
+        !alive,
+        "tmux server pid {server} or {tmux_dir:?} outlived the SIGKILL"
+    );
+}
+
 fn text(out: &Output) -> String {
     format!(
         "status {:?}\nstdout:\n{}\nstderr:\n{}",
@@ -790,15 +1001,64 @@ fn fleet_init_says_so_when_the_failed_resume_session_cannot_be_killed() {
 
 /// A stand-in daemon on a unix socket that records each Architect
 /// registration and answers it as the daemon does for a bound Architect.
+/// #12839: it also serves the managed list the name claim reads, and a
+/// resume route that refuses a live protected record by the daemon's rule.
 struct FakeDaemon {
     socket: PathBuf,
-    requests: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    requests: Shared<serde_json::Value>,
+    /// The records `mpm.managed.list` answers with.
+    managed: Shared<serde_json::Value>,
+    /// Every method called, in order.
+    calls: Shared<String>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
-/// The fake daemon's one method, `mpm.managed.register_supervisor`.
-struct Registrar(std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>);
+/// A list the fake daemon and its test share.
+type Shared<T> = std::sync::Arc<std::sync::Mutex<Vec<T>>>;
+
+/// The fake daemon's methods: `mpm.managed.register_supervisor`, and
+/// (#12839) `mpm.managed.list`, `mpm.sessions.list` and `mpm.managed.resume`.
+struct Registrar {
+    requests: Shared<serde_json::Value>,
+    managed: Shared<serde_json::Value>,
+    calls: Shared<String>,
+}
+
+impl Registrar {
+    /// The daemon's resume of record `params.id`: a live record of a
+    /// protected kind is refused with the daemon's own rule and text
+    /// (`refuse_protected`, a 409); any other comes back `active`.
+    fn resume(
+        &self,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, trusty_common::uds::server::RpcError> {
+        use trusty_mpm::session_manager::architect::{ProtectedVerb, refusal, refuses_verbs};
+        use trusty_mpm::session_manager::{ManagedSessionState, SessionKind};
+        let id = params["id"].as_str().unwrap_or_default();
+        let managed = self.managed.lock().expect("managed").clone();
+        let Some(record) = managed.iter().find(|r| r["id"] == id) else {
+            return Err(trusty_common::uds::server::RpcError::new(
+                -32004,
+                format!("no session {id}"),
+            ));
+        };
+        let kind: SessionKind =
+            serde_json::from_value(record["kind"].clone()).unwrap_or(SessionKind::Ordinary);
+        let state = ManagedSessionState::from_wire(record["state"].as_str().unwrap_or_default())
+            .expect("a known state");
+        let name = record["name"].as_str().unwrap_or_default();
+        if refuses_verbs(kind, &state) {
+            return Err(trusty_common::uds::server::RpcError::new(
+                -32009,
+                refusal(name, kind, ProtectedVerb::Resume),
+            ));
+        }
+        let mut resumed = record.clone();
+        resumed["state"] = "active".into();
+        Ok(resumed)
+    }
+}
 
 #[async_trait::async_trait]
 impl trusty_common::uds::server::RpcFallback for Registrar {
@@ -810,14 +1070,28 @@ impl trusty_common::uds::server::RpcFallback for Registrar {
         use trusty_mpm::session_manager::{
             ArchitectRegistration, RegisteredSession, RegistrationReport, SessionKind,
         };
-        const METHOD: &str = "mpm.managed.register_supervisor";
-        if method != METHOD {
-            return Err(trusty_common::uds::server::RpcError::method_not_found(
-                method,
-                &[METHOD],
-            ));
+        const METHODS: [&str; 4] = [
+            "mpm.managed.register_supervisor",
+            "mpm.managed.list",
+            "mpm.sessions.list",
+            "mpm.managed.resume",
+        ];
+        self.calls.lock().expect("calls").push(method.to_owned());
+        match method {
+            "mpm.managed.list" => {
+                let managed = self.managed.lock().expect("managed").clone();
+                return Ok(serde_json::json!({ "sessions": managed }));
+            }
+            "mpm.sessions.list" => return Ok(serde_json::json!({ "sessions": [] })),
+            "mpm.managed.resume" => return self.resume(&params),
+            "mpm.managed.register_supervisor" => {}
+            _ => {
+                return Err(trusty_common::uds::server::RpcError::method_not_found(
+                    method, &METHODS,
+                ));
+            }
         }
-        self.0.lock().expect("requests").push(params.clone());
+        self.requests.lock().expect("requests").push(params.clone());
         let reg: ArchitectRegistration = serde_json::from_value(params)
             .map_err(|e| trusty_common::uds::server::RpcError::invalid_params(e.to_string()))?;
         let row = |name: &str, kind| RegisteredSession {
@@ -844,8 +1118,14 @@ impl trusty_common::uds::server::RpcFallback for Registrar {
 impl FakeDaemon {
     /// Serve at `socket` on a runtime of its own, until dropped.
     fn start(socket: PathBuf) -> Self {
-        let requests = std::sync::Arc::default();
-        let registrar = Registrar(std::sync::Arc::clone(&requests));
+        let requests: Shared<serde_json::Value> = std::sync::Arc::default();
+        let managed: Shared<serde_json::Value> = std::sync::Arc::default();
+        let calls: Shared<String> = std::sync::Arc::default();
+        let registrar = Registrar {
+            requests: std::sync::Arc::clone(&requests),
+            managed: std::sync::Arc::clone(&managed),
+            calls: std::sync::Arc::clone(&calls),
+        };
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let (ready_tx, ready) = std::sync::mpsc::channel();
         let bind_at = socket.clone();
@@ -875,13 +1155,26 @@ impl FakeDaemon {
         Self {
             socket,
             requests,
+            managed,
+            calls,
             stop: Some(stop),
             thread: Some(thread),
         }
     }
 
+    /// The registrations received, in order.
     fn requests(&self) -> Vec<serde_json::Value> {
         self.requests.lock().expect("requests").clone()
+    }
+
+    /// Serve `records` from `mpm.managed.list` from now on (#12839).
+    fn set_managed(&self, records: Vec<serde_json::Value>) {
+        *self.managed.lock().expect("managed") = records;
+    }
+
+    /// Every method called so far, in order (#12839).
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().expect("calls").clone()
     }
 }
 
@@ -1162,6 +1455,14 @@ impl ReadOnlyRecords {
         let records = root.join("architect-launch");
         std::fs::create_dir_all(records.join("launch-grants")).unwrap();
         std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o500)).unwrap();
+        // #12513: a writable directory (e.g. run as root) would let the record
+        // write succeed and fail the caller on an unrelated assertion.
+        let probe = records.join("write-probe");
+        assert!(
+            std::fs::write(&probe, "").is_err(),
+            "{} accepts writes at mode 0500; run the test as a non-root user",
+            records.display()
+        );
         Self(records)
     }
 }
@@ -1246,11 +1547,17 @@ fn fleet_init_fails_when_no_claude_appears_and_the_shim_never_wrote_its_note_123
 /// `init` with a read-only launch record directory and `marker` set on the
 /// wrapped tmux exits 1, its stderr holds each of `needles`, and nothing of
 /// the Architect runs afterwards (#12378).
+///
+/// What: the shim's record write fails on the read-only directory, and
+/// [`PANE_UNREADABLE`] makes `init`'s pane probe find no `claude` at once.
+/// #12513: without it, `init` could find the shim's `claude` before the shim
+/// stopped it and fail on its own record write instead (always on macOS).
 fn assert_unrecorded_init_fails(marker: &str, needles: &[&str]) {
     let env = FleetEnv::new();
     let dir = env.dir();
     let _records = ReadOnlyRecords::new(&env.home.path().join(MPM_DIR_NAME));
     env.wrap_tmux();
+    env.mark(PANE_UNREADABLE);
     env.mark(marker);
     let out = env.tm(&["fleet", "init", "--dir", dir_arg(&dir)]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
@@ -1617,7 +1924,8 @@ fn fleet_relaunch_restores_a_missing_poller() {
     );
 }
 
-/// #9092 ruling Q3: `relaunch` never starts an absent session; it exits 1
+/// #12839 (ruling D86): an absent session resumes only a stopped record the
+/// daemon names; with no daemon to read that record from, `relaunch` exits 1
 /// naming `tm fleet init`, and writes nothing.
 #[test]
 fn fleet_relaunch_refuses_without_a_session() {
@@ -1630,7 +1938,9 @@ fn fleet_relaunch_refuses_without_a_session() {
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("no tmux session tm-architect runs") && stderr.contains("tm fleet init"),
+        stderr.contains("no tmux session tm-architect runs")
+            && stderr.contains("its stopped record cannot be read")
+            && stderr.contains("tm fleet init"),
         "{}",
         text(&out)
     );
@@ -1638,6 +1948,74 @@ fn fleet_relaunch_refuses_without_a_session() {
     assert!(!env.has_session("tm-architect"));
     let argv = std::fs::read_to_string(env.bin.path().join(ARGV_LOG)).unwrap_or_default();
     assert!(!argv.contains("--model"), "a claude was started: {argv}");
+}
+
+/// #12839 (ruling D86): after a reboot no `tm-architect` session or poller
+/// runs and the daemon holds the Architect's record `stopped`. `relaunch`
+/// starts the Architect on the conversation it had, restarts its poller and
+/// registers that same record. The daemon's resume route, which refuses a
+/// live `supervisor` record, is never asked.
+#[test]
+fn fleet_relaunch_starts_a_stopped_architect_and_registers_its_record_12839() {
+    use trusty_mpm::session_manager::ManagedSessionId;
+    use trusty_mpm::session_manager::architect_floor::ARCHITECT_ROLE;
+    let env = FleetEnv::new();
+    let dir = env.dir();
+    let daemon = FakeDaemon::start(env.tmux_dir.path().join("d.sock"));
+    let init = ["fleet", "init", "--dir", dir_arg(&dir)];
+    let out = env.tm_with_socket(&init, Some(&daemon.socket));
+    assert!(out.status.success(), "{}", text(&out));
+    let first = env.launches(1).first().cloned().unwrap_or_default();
+    let conversation = env.write_transcript(&first).expect("a fresh --session-id");
+
+    // The reboot: no Architect, no poller; the daemon's record is stopped.
+    env.kill_session("tm-architect");
+    if env.has_session("tm-architect-poll") {
+        env.kill_session("tm-architect-poll");
+    }
+    let canonical = std::fs::canonicalize(&dir).expect("architect dir");
+    let id = ManagedSessionId::for_architect(&canonical, ARCHITECT_ROLE).to_string();
+    daemon.set_managed(vec![serde_json::json!({
+        "id": id, "name": "tm-architect", "state": "stopped", "kind": "supervisor",
+        "workspace_path": canonical, "cwd": canonical,
+    })]);
+
+    let relaunch = ["fleet", "relaunch", "--dir", dir_arg(&dir)];
+    let out = env.tm_with_socket(&relaunch, Some(&daemon.socket));
+    assert!(out.status.success(), "{}", text(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for want in [
+        format!("created it for the stopped Architect record {id}"),
+        "started poller session tm-architect-poll".to_owned(),
+        "registered tm-architect with the daemon as the Architect".to_owned(),
+        "Architect relaunched in tmux session tm-architect".to_owned(),
+    ] {
+        assert!(stdout.contains(&want), "{want}: {}", text(&out));
+    }
+    assert!(env.has_session("tm-architect") && env.has_session("tm-architect-poll"));
+    let second = env.launches(2).get(1).cloned().unwrap_or_default();
+    assert_eq!(flag_value(&second, "--resume"), Some(conversation.as_str()));
+    assert_eq!(launch_flags(&second), launch_flags(&first), "{second:?}");
+    assert_eq!(env.status_json()["binding"]["ok"], true);
+
+    let calls = daemon.calls();
+    assert!(
+        !calls.iter().any(|c| c == "mpm.managed.resume"),
+        "asked the daemon to resume: {calls:?}"
+    );
+    let requests = daemon.requests();
+    assert_eq!(
+        requests.len(),
+        2,
+        "init and relaunch register: {requests:?}"
+    );
+    // The daemon upserts a registration under the Architect id of its dir.
+    let sent = requests[1]["dir"].as_str().map(std::fs::canonicalize);
+    let sent = sent.and_then(Result::ok).expect("the registration's dir");
+    assert_eq!(
+        ManagedSessionId::for_architect(&sent, ARCHITECT_ROLE).to_string(),
+        id
+    );
 }
 
 /// #9092: a directory that would run the PM profile is refused before tmux
@@ -1666,6 +2044,7 @@ fn fleet_relaunch_exits_1_when_the_new_claude_cannot_be_recorded() {
     let dir = env.dir();
     let out = env.tm(&["fleet", "init", "--dir", dir_arg(&dir)]);
     assert!(out.status.success(), "{}", text(&out));
+    let old = only_record(&env);
     let records = env.home.path().join(MPM_DIR_NAME).join("architect-launch");
     std::fs::remove_dir_all(&records).unwrap();
     let _records = ReadOnlyRecords::new(&env.home.path().join(MPM_DIR_NAME));
@@ -1681,15 +2060,35 @@ fn fleet_relaunch_exits_1_when_the_new_claude_cannot_be_recorded() {
         "{}",
         text(&out)
     );
-    let new = *launch_pids(&env).last().expect("the new claude started");
+    // #12442: take the stopped PID from tm's own error, not the fake's PID
+    // log — the shim SIGTERMs its unrecorded child at spawn, which can land
+    // before the fake `claude` appends its line (as #10783 for `init`).
+    let stopped = ", so no Architect runs unbound";
+    let new: u32 = stderr
+        .split(stopped)
+        .next()
+        .filter(|head| head.len() < stderr.len())
+        .and_then(|head| {
+            head.rsplit("stopped claude pid ")
+                .next()?
+                .trim()
+                .parse()
+                .ok()
+        })
+        .unwrap_or_else(|| panic!("no stopped new claude: {}", text(&out)));
+    assert_ne!(
+        new,
+        old,
+        "the old claude was named as the new: {}",
+        text(&out)
+    );
     assert!(
-        stderr.contains(&format!(
-            "stopped claude pid {new}, so no Architect runs unbound"
-        )),
+        stderr.contains(&format!("stopped claude pid {old} in tmux session")),
         "{}",
         text(&out)
     );
     wait_gone(new);
+    wait_gone(old);
     assert!(
         env.has_session("tm-architect"),
         "relaunch keeps the session"

@@ -1,0 +1,162 @@
+//! `own_tasks` and `own_calendar` are opt-in per instance (#12921).
+//!
+//! Why: both tools write with no approval and no origin check, so an
+//! instance gets one only when its own `config.toml` grants it, and a grant
+//! that cannot be read grants nothing. No MCP server runs and no account is
+//! bound here; the registry is built over an empty tool set.
+//! Test: this module IS the test surface.
+
+use trusty_code::mcp::McpToolSet;
+
+use super::{instance, tool_names, unbound};
+use crate::ask::about_me::AboutTurn;
+use crate::ask::calendar::CALENDAR_TOOL_NAME;
+use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
+use crate::ask::tasks::TASKS_TOOL_NAME;
+use crate::ask::tools::build_registry_bound;
+use crate::ask::workspace_edit::WORKSPACE_EDIT_TOOLS;
+use crate::ask::write_grants::{GrantError, WriteGrants};
+use crate::assistants::AssistantHome;
+
+/// The seeded `config.toml` of `home` with `tail` appended.
+fn grant(home: &AssistantHome, tail: &str) {
+    let path = home.config_path();
+    let seeded = std::fs::read_to_string(&path).expect("seeded config.toml");
+    std::fs::write(&path, format!("{seeded}\n{tail}\n")).expect("write config.toml");
+}
+
+/// The names the production registry builder registers for `home`.
+fn registered(home: &AssistantHome) -> Vec<String> {
+    tool_names(
+        &build_registry_bound(
+            home,
+            &McpToolSet::default(),
+            unbound(),
+            AboutTurn::default(),
+            "ta-ask:test",
+        )
+        .registry,
+    )
+}
+
+/// Whether `names` holds `tool`.
+fn has(names: &[String], tool: &str) -> bool {
+    names.iter().any(|name| name == tool)
+}
+
+/// Default deny: the seeded `config.toml` (every instance today), an empty
+/// `[grants]` table and a home with no `config.toml` register neither tool.
+/// The conflict read stays registered.
+#[tokio::test]
+async fn an_instance_with_no_grant_gets_no_own_write_tool() {
+    for tail in [None, Some("[grants]"), Some("REMOVE")] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = instance(&tmp);
+        match tail {
+            Some("REMOVE") => std::fs::remove_file(home.config_path()).expect("remove"),
+            Some(tail) => grant(&home, tail),
+            None => {}
+        }
+        assert_eq!(WriteGrants::read(&home), Ok(WriteGrants::default()));
+        let names = registered(&home);
+        assert!(!has(&names, TASKS_TOOL_NAME), "{tail:?}: {names:?}");
+        assert!(!has(&names, CALENDAR_TOOL_NAME), "{tail:?}: {names:?}");
+        assert!(has(&names, CONFLICTS_TOOL_NAME), "{tail:?}: {names:?}");
+    }
+}
+
+/// Each grant registers its own tool and only that one.
+#[tokio::test]
+async fn a_grant_for_one_tool_registers_only_that_tool() {
+    let cases = [
+        ("own_tasks = \"free\"", true, false),
+        ("own_calendar = \"free\"", false, true),
+        ("own_tasks = \"free\"\nown_calendar = \"free\"", true, true),
+    ];
+    for (rows, tasks, calendar) in cases {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = instance(&tmp);
+        grant(&home, &format!("[grants]\n{rows}"));
+        let grants = WriteGrants::read(&home).expect("a valid grant");
+        assert_eq!(grants.allows(TASKS_TOOL_NAME), tasks, "{rows}");
+        assert_eq!(grants.allows(CALENDAR_TOOL_NAME), calendar, "{rows}");
+        let names = registered(&home);
+        assert_eq!(has(&names, TASKS_TOOL_NAME), tasks, "{rows}: {names:?}");
+        assert_eq!(
+            has(&names, CALENDAR_TOOL_NAME),
+            calendar,
+            "{rows}: {names:?}"
+        );
+    }
+}
+
+/// Fail closed: a grant that is malformed, of the wrong type, names an
+/// unknown tool or class, or sits in a file that cannot be read is an error,
+/// and the registry then holds neither tool, even beside a valid row.
+#[tokio::test]
+async fn a_bad_grant_registers_neither_tool_and_is_reported() {
+    let unknown_class = GrantError::UnknownClass {
+        tool: TASKS_TOOL_NAME.into(),
+        class: "approve".into(),
+    };
+    let cases: [(&str, GrantError); 6] = [
+        (
+            "[grants\nown_tasks = \"free\"",
+            GrantError::Malformed(String::new()),
+        ),
+        ("grants = \"free\"", GrantError::NotATable),
+        (
+            "[grants]\nown_tasks = \"free\"\nown_calendar = true",
+            GrantError::WrongType(CALENDAR_TOOL_NAME.into()),
+        ),
+        (
+            "[grants]\nown_calendar = \"free\"\nsend_email = \"free\"",
+            GrantError::UnknownTool("send_email".into()),
+        ),
+        ("[grants]\nown_tasks = \"approve\"", unknown_class),
+        ("UNREADABLE", GrantError::Unreadable(String::new())),
+    ];
+    for (tail, expected) in cases {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = instance(&tmp);
+        if tail == "UNREADABLE" {
+            // A directory where the file belongs: present, but not readable.
+            std::fs::remove_file(home.config_path()).expect("remove");
+            std::fs::create_dir(home.config_path()).expect("dir in its place");
+        } else {
+            grant(&home, tail);
+        }
+        let err = WriteGrants::read(&home).expect_err(tail);
+        match (&err, &expected) {
+            (GrantError::Malformed(_), GrantError::Malformed(_))
+            | (GrantError::Unreadable(_), GrantError::Unreadable(_)) => {}
+            _ => assert_eq!(err, expected, "{tail}"),
+        }
+        assert_eq!(
+            WriteGrants::for_home(&home),
+            WriteGrants::default(),
+            "{tail}"
+        );
+        let names = registered(&home);
+        assert!(!has(&names, TASKS_TOOL_NAME), "{tail}: {names:?}");
+        assert!(!has(&names, CALENDAR_TOOL_NAME), "{tail}: {names:?}");
+    }
+}
+
+/// A grant reaches only the two own-write tools: `workspace_edit` stays out
+/// with both granted.
+#[tokio::test]
+async fn workspace_edit_stays_unregistered_with_every_grant() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    grant(
+        &home,
+        "[grants]\nown_tasks = \"free\"\nown_calendar = \"free\"",
+    );
+    let names = registered(&home);
+    assert!(has(&names, TASKS_TOOL_NAME), "{names:?}");
+    assert!(has(&names, CALENDAR_TOOL_NAME), "{names:?}");
+    for tool in WORKSPACE_EDIT_TOOLS {
+        assert!(!has(&names, tool), "{tool} is registered: {names:?}");
+    }
+}

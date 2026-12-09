@@ -164,7 +164,33 @@ impl Db {
         }
         self.exec(TRIGGER)
     }
+
+    /// Why: `--stats` counts the PM-event rows whether or not `PM_EVENTS`
+    /// is on (`pm_event.Applier(conn, ...).stats()` at `2b2096bf06`).
+    /// What: creates the `pm_events` table as the applier does, then
+    /// `{result: count}` as Python's `json.dumps` writes it, results in
+    /// `GROUP BY` (byte) order; `{}` for an empty table.
+    /// Test: `cli_ingest_stats_count_pm_events_as_python`.
+    ///
+    /// # Errors
+    /// The `sqlite3` failure text.
+    pub fn pm_event_stats(&self) -> Result<String, String> {
+        // #12294: task_ingest --stats gained pm_events at 2b2096bf06.
+        self.run(&[], format!("{PM_EVENTS_SQL}\n"))?;
+        let rows =
+            self.query("SELECT result AS r, count(*) AS n FROM pm_events GROUP BY result")?;
+        let mut counts = serde_json::Map::new();
+        for row in rows {
+            let r = row.get("r").and_then(Value::as_str).unwrap_or_default();
+            let n = row.get("n").and_then(Value::as_i64).unwrap_or(0);
+            counts.insert(r.to_owned(), Value::from(n));
+        }
+        crate::pyjson::to_python_json(&counts, true).map_err(|e| format!("pm_events: {e}"))
+    }
 }
+
+/// `pm_event.SCHEMA_SQL` at `2b2096bf06`, byte for byte.
+pub const PM_EVENTS_SQL: &str = "CREATE TABLE IF NOT EXISTS pm_events (msg_id TEXT PRIMARY KEY, task TEXT NOT NULL, item TEXT, pct INTEGER, result TEXT NOT NULL, ts REAL NOT NULL) WITHOUT ROWID;";
 
 /// The ingest lock: `flock(LOCK_EX)` on `<db>.lock`, polled every 50 ms.
 #[derive(Debug)]

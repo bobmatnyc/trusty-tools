@@ -527,16 +527,26 @@ impl SessionManager {
         // the operator can run `tm validate --path <dir> --repair` manually.
         for (id, workspace) in newly_resolved {
             let fw = crate::core::paths::FrameworkPaths::for_managed_workspace(&workspace);
-            let outcome = crate::core::deploy_validate::validate_and_repair(&fw, &workspace, None);
-            if outcome.before.is_complete() {
+            // #12488: the launch-gate entry, so a lost launch record (a note,
+            // not a gap) is rewritten too; same host as `validate_and_repair`.
+            let config_dir = crate::core::session_record::claude_config_dir_override();
+            let outcome = crate::core::deploy_validate::validate_and_repair_under(
+                &fw,
+                &workspace,
+                None,
+                dirs::home_dir().as_deref(),
+                config_dir.as_deref(),
+            );
+            if !outcome.attempted {
                 continue;
             }
-            if outcome.is_complete() {
+            if outcome.is_complete() && outcome.after.notes.is_empty() {
                 info!(id = %id, "reconcile: auto-repaired adopted session's deployment");
             } else {
                 warn!(
                     id = %id,
                     gaps = outcome.after.gaps.len(),
+                    notes = outcome.after.notes.len(),
                     "reconcile: adopted session's deployment remains incomplete after auto-repair"
                 );
             }

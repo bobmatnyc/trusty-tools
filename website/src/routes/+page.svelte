@@ -7,6 +7,7 @@
 		INSTALL_OPTIONS,
 		STABLE_SET
 	} from '$lib/site';
+	import NewsletterHome from '$lib/components/NewsletterHome.svelte';
 
 	let { data } = $props();
 
@@ -28,35 +29,31 @@
 	<meta name="description" content={description} />
 </svelte:head>
 
-<!-- HERO -->
+<!-- INTRO — compact, so the newsletter below is on the first screen and
+     install stays one click away. -->
 <section class="border-b border-foundry-border">
-	<div class="mx-auto max-w-content px-4 py-16 sm:px-6 sm:py-24">
+	<div class="mx-auto max-w-content px-4 py-10 sm:px-6 sm:py-14">
 		<p class="eyebrow">Rust workspace · MIT</p>
 		<h1
-			class="mt-4 max-w-3xl font-display text-4xl font-bold leading-tight tracking-tight sm:text-5xl md:text-6xl"
+			class="mt-3 max-w-3xl font-display text-3xl font-bold leading-tight tracking-tight sm:text-4xl md:text-5xl"
 		>
 			Tooling for AI-assisted development, in
 			<span class="text-foundry-primary">one workspace</span>.
 		</h1>
-		<p class="mt-6 max-w-2xl text-lg text-foundry-secondary">
+		<p class="mt-4 max-w-2xl text-foundry-secondary">
 			{description}
 		</p>
 
-		<div class="mt-8 flex flex-wrap gap-3">
+		<div class="mt-6 flex flex-wrap gap-3">
 			<a href="#install" class="btn btn-primary">Install</a>
+			<a href="/install" class="btn btn-secondary">Install walkthrough</a>
 			<a href={GITHUB_URL} rel="noreferrer noopener" class="btn btn-secondary">View on GitHub</a>
 		</div>
-
-		<dl class="mt-12 flex flex-wrap gap-x-10 gap-y-4">
-			{#each FACTS as fact (fact.label)}
-				<div>
-					<dt class="eyebrow">{fact.label}</dt>
-					<dd class="mt-1 font-mono text-sm text-foundry-text">{fact.value}</dd>
-				</div>
-			{/each}
-		</dl>
 	</div>
 </section>
+
+<!-- NEWSLETTER — lead feature, Coming, Features, How-tos, Guides. -->
+<NewsletterHome sections={data.articles} />
 
 <!-- WHAT IT IS -->
 <section class="mx-auto max-w-content px-4 py-16 sm:px-6">
@@ -74,6 +71,14 @@
 			any other MCP client without a bespoke integration.
 		</p>
 	</div>
+	<dl class="mt-10 flex flex-wrap gap-x-10 gap-y-4">
+		{#each FACTS as fact (fact.label)}
+			<div>
+				<dt class="eyebrow">{fact.label}</dt>
+				<dd class="mt-1 font-mono text-sm text-foundry-text">{fact.value}</dd>
+			</div>
+		{/each}
+	</dl>
 </section>
 
 <!-- FLAGSHIP TOOLS -->

@@ -13,7 +13,8 @@
 //! scoped to a recorded pid or group (`-F`, `-g`, `-P`, `-s` and their long
 //! forms), and `pkill -f` whose every `|` alternative is an absolute path
 //! under the session's own temp dir: a system temp root with a path
-//! component equal to the hook payload's `session_id`.
+//! component equal to the hook payload's `session_id`. A here-document body
+//! handed to a program other than a shell is data, not command words.
 //! Residual (// See #12199): a pattern held in a variable or substitution is
 //! not judged, a kill word outside command position is not read, and
 //! `kill $(pgrep <name>)` is a pid kill to this rule.
@@ -21,7 +22,10 @@
 
 use std::path::{Component, Path};
 
-use super::signal::{STOPS, collect_units, compound_segments, runs_kill, shell_words};
+use super::super::super::heredoc::{blank_spans, data_bodies};
+use super::signal::{
+    STOPS, collect_units, compound_segments, runs_kill, shell_words, substitutions,
+};
 
 /// The rule name recorded with a by-name kill deny (#12199).
 pub(crate) const PROCESS_NAME_KILL_RULE: &str = "process-name-kill";
@@ -43,12 +47,24 @@ const VALUE_LONG: &[&str] = &["signal", "euid", "uid", "group", "terminal", "ns"
 /// Why: see the module doc (#12199).
 /// What: every `pkill`/`killall` in command position in `command`, its
 /// substitutions and `eval`/`-c` strings, judged on its own operands;
-/// `session_id` places the session's own temp dir.
+/// `session_id` places the session's own temp dir. #12199: a here-document
+/// body handed to a program other than a shell is data and is not read; only
+/// the `$(…)` and backtick spans of an unquoted-delimiter body, which the
+/// shell runs, are.
 /// Test: `the_logged_incident_command_is_refused`,
-/// `bare_name_kills_are_refused`, `own_pid_group_and_temp_path_kills_are_allowed`.
+/// `bare_name_kills_are_refused`, `own_pid_group_and_temp_path_kills_are_allowed`,
+/// `a_kill_quoted_in_a_heredoc_body_is_data_12199`.
 pub(crate) fn evaluate_name_kill(command: &str, session_id: Option<&str>) -> Option<String> {
+    let bodies = data_bodies(command);
+    let spans: Vec<(usize, usize)> = bodies.iter().map(|b| b.span).collect();
     let mut units = Vec::new();
-    collect_units(command, 0, &mut units);
+    collect_units(&blank_spans(command, &spans), 0, &mut units);
+    // #12199: an unquoted delimiter still runs the body's substitutions.
+    for body in bodies.iter().filter(|b| b.expands) {
+        for inner in substitutions(&command[body.span.0..body.span.1]) {
+            collect_units(&inner, 1, &mut units);
+        }
+    }
     units.iter().find_map(|unit| {
         compound_segments(unit).iter().find_map(|segment| {
             let words = shell_words(segment);

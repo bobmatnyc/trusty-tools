@@ -21,7 +21,7 @@
 use crate::engine::palace::{Drawer, RoomType};
 use crate::engine::retrieval::{
     CrossPalaceRecall, PalaceHandle, RecallResult, RecallScope, recall_across_palaces_reporting,
-    recall_deep_scoped, recall_scoped, scope_admits,
+    recall_deep_scoped, recall_scoped,
 };
 use crate::{AppState, DaemonReadiness};
 use anyhow::{Context, Result, anyhow};
@@ -103,7 +103,8 @@ fn vector_lane_available(state: &AppState) -> bool {
 /// `recall_deep_degrades_to_l0_l1_when_the_embedder_is_genuinely_cold`,
 /// `bm25_alias_recall.rs::an_aliased_recall_reads_the_corpus_the_backfill_wrote`,
 /// `recall_returns_the_live_slot_past_twenty_expired_ones_while_warming`,
-/// `a_warming_lane_hit_replaces_its_l1_copy`.
+/// `a_warming_lane_hit_replaces_its_l1_copy`,
+/// `warming_recall_never_serves_a_prompts_drawer`.
 async fn recall_without_embedder(
     state: &AppState,
     handle: &crate::engine::retrieval::PalaceHandle,
@@ -118,9 +119,10 @@ async fn recall_without_embedder(
     // filtered too. Without that, the warming path would return unscoped
     // results — a scope boundary failing open, which is a leak, not a
     // degraded result.
-    let allowed = scope.allowed_room_ids(&handle.kg);
+    // #9389: the gate also leaves out the write-only rooms.
+    let gate = scope.gate(&handle.kg);
     // #9390: refilled past expired slots, which ADR-0028 D6 never deletes.
-    let admits = |d: &Drawer| scope_admits(&allowed, d.room_id);
+    let admits = |d: &Drawer| gate.admits(d.room_id);
     if let Some(bm25_hits) = bm25_live_hits(state, handle, query, top_k, admits).await {
         // #9719: a lane hit replaces its L1 copy, as on the ready path.
         crate::engine::retrieval::dedup_extend(&mut results, bm25_hits);

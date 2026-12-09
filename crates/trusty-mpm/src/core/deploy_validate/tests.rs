@@ -43,6 +43,7 @@ fn validate_and_repair(
         Some(Path::new(crate::test_support::STABLE_HOOK_EXE)),
         dirs::home_dir().as_deref(),
         None,
+        false,
     )
 }
 
@@ -394,11 +395,13 @@ fn validate_missing_skill_is_a_gap() {
 
 /// #12077: a launch writes no key into the project file, so an absent file is
 /// no gap of its own; only the `outputStyle` it would have carried is.
+/// #12488: with a launch record present, so the missing style is a real gap.
 #[test]
 fn an_absent_settings_file_is_not_a_gap_12077() {
     let tmp = TempDir::new().unwrap();
     let fw = fully_provisioned(tmp.path());
     std::fs::remove_file(fw.claude_home_dir().join(".claude").join("settings.json")).unwrap();
+    seed_record_without_style(&fw);
     let report = validate_workspace(&fw);
     assert_eq!(report.gaps, vec![DeploymentGap::OutputStyleKeyMissing]);
 }
@@ -408,6 +411,8 @@ fn validate_missing_output_style_key_is_a_gap() {
     let tmp = TempDir::new().unwrap();
     let fw = fully_provisioned(tmp.path());
     write_settings(&fw, r#"{"hooks": {"SessionStart": []}}"#);
+    // #12488: a launched project, so the missing key is a real gap.
+    seed_record_without_style(&fw);
     let report = validate_workspace(&fw);
     assert!(report.gaps.contains(&DeploymentGap::OutputStyleKeyMissing));
 }
@@ -548,6 +553,10 @@ fn repair_is_not_reported_when_the_pipeline_fails_fatally() {
     seed_skill_source(&fw, &["tm-doctor"]);
     std::fs::create_dir_all(workspace.join("CLAUDE.md"))
         .expect("plant a directory where CLAUDE.md goes");
+    // #12488: a launched project (a record without `outputStyle`), so the
+    // missing style is a real gap the refused repair must leave standing; with
+    // no record it is only the never-launched note.
+    seed_record_without_style(&fw);
 
     assert!(
         !validate_workspace(&fw).is_complete(),
@@ -756,6 +765,7 @@ fn repair_writes_the_user_tier_under_claude_config_dir() {
         Some(Path::new(crate::test_support::STABLE_HOOK_EXE)),
         Some(home.path()),
         Some(config_dir.path()),
+        false,
     );
 
     let settings: serde_json::Value =
@@ -856,7 +866,10 @@ fn the_repair_preview_names_no_project_settings_write_12077() {
 /// takes; #12077 part 4c retired the hook-group resync.
 #[test]
 fn repair_plan_matches_the_branch_repair_takes() {
-    let report = |gaps| ValidationReport { gaps };
+    let report = |gaps| ValidationReport {
+        gaps,
+        ..Default::default()
+    };
     assert_eq!(report(vec![]).repair_plan(), RepairPlan::Nothing);
     assert_eq!(
         report(vec![DeploymentGap::SettingsMissing]).repair_plan(),
@@ -936,4 +949,112 @@ fn an_unreadable_launch_record_is_a_gap_never_a_pass_12077() {
             report.gaps
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// #12488 — a fresh HOME has no launch record yet.
+// ---------------------------------------------------------------------------
+
+/// A launch record for `fw`'s project that carries no `outputStyle` (#12488).
+fn seed_record_without_style(fw: &FrameworkPaths) {
+    crate::core::session_launch::set_launch_key(
+        &fw.claude_home_dir(),
+        "autoMemoryEnabled",
+        serde_json::json!(false),
+    )
+    .unwrap();
+}
+
+/// Why: #12488 — after a fresh `tctl install`, `tm doctor` and `tm validate`
+/// failed on `no outputStyle` although no session had launched to set one.
+/// What: a provisioned workspace with no style in its settings file and no
+/// launch record is complete.
+/// Test: This is the test.
+#[test]
+fn a_fresh_home_with_no_launch_record_is_not_a_gap_12488() {
+    let tmp = TempDir::new().unwrap();
+    let fw = fully_provisioned(tmp.path());
+    write_settings(&fw, "{}");
+    let record = crate::core::session_launch::launch_keys_record_path(&fw.claude_home_dir());
+    assert!(!record.exists(), "the fixture has no launch record");
+    let report = validate_workspace(&fw);
+    assert!(report.is_complete(), "{:?}", report.gaps);
+    assert_eq!(report.notes, vec![OUTPUT_STYLE_AT_FIRST_LAUNCH.to_owned()]);
+}
+
+/// Why: #12488 Fail-Open Check — only the no-launch-record state is downgraded.
+/// What: a launch record that exists and carries no `outputStyle` is still the
+/// key gap, and nothing else.
+/// Test: This is the test.
+#[test]
+fn a_launch_record_without_an_output_style_is_still_a_gap_12488() {
+    let tmp = TempDir::new().unwrap();
+    let fw = fully_provisioned(tmp.path());
+    write_settings(&fw, "{}");
+    seed_record_without_style(&fw);
+    let report = validate_workspace(&fw);
+    assert_eq!(report.gaps, vec![DeploymentGap::OutputStyleKeyMissing]);
+    assert!(report.notes.is_empty(), "{:?}", report.notes);
+}
+
+/// Why: #12488 — the never-launched note holds only if the first launch writes
+/// the launch-settings record and the output style; otherwise the note would
+/// hide a workspace that stays without a style after it launches.
+/// What: a managed workspace with no record (the note state), prepared by
+/// [`crate::core::session_launch::prepare_session_for_managed_from`] — the
+/// prep the managed spawn runs (`prepare_inproject_session`) — then holds a
+/// record carrying `outputStyle`, and validates with no gap and no note.
+/// Test: This is the test.
+#[test]
+#[serial_test::serial]
+fn the_first_launch_writes_the_record_and_its_output_style_12488() {
+    // #12488: the prep names credential-shaped launch keys, so the #9123 scan
+    // counts this a credential test; the sandbox isolates the environment.
+    let _sandbox = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    // #3965: `#[serial]` + `$HOME` override — see `HomeGuard` above.
+    let fake_home = TempDir::new().unwrap();
+    let _home_guard = {
+        let prior = std::env::var("HOME").ok();
+        // SAFETY: serialized via `#[serial_test::serial]`.
+        unsafe { std::env::set_var("HOME", fake_home.path()) };
+        HomeGuard(prior)
+    };
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let mut fw = FrameworkPaths::for_managed_project(tmp.path(), &workspace);
+    fw.trusty_mpm_root = None;
+    seed_agent_source(&fw, &["engineer"]);
+    seed_skill_source(&fw, &["tm-doctor"]);
+    let record = crate::core::session_launch::launch_keys_record_path(&workspace);
+    assert!(!record.exists(), "the fixture has no launch record");
+    assert_eq!(
+        validate_workspace(&fw).notes,
+        vec![OUTPUT_STYLE_AT_FIRST_LAUNCH.to_owned()],
+        "before the first launch the workspace is in the note state"
+    );
+
+    crate::core::session_launch::prepare_session_for_managed_from(
+        &fw,
+        &workspace,
+        &workspace,
+        None,
+        "first-launch-12488",
+        Some(fake_home.path()),
+        None,
+    )
+    .expect("the first launch prepares");
+
+    let keys = crate::core::session_launch::read_launch_keys(&workspace)
+        .expect("the record reads")
+        .expect("the first launch writes the record");
+    assert!(
+        keys.get(crate::core::session_launch::launch_keys::OUTPUT_STYLE_KEY)
+            .and_then(serde_json::Value::as_str)
+            .is_some(),
+        "the record carries outputStyle: {keys:?}"
+    );
+    let after = validate_workspace(&fw);
+    assert!(after.gaps.is_empty(), "{:?}", after.gaps);
+    assert!(after.notes.is_empty(), "{:?}", after.notes);
 }

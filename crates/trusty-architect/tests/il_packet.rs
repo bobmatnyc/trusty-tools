@@ -223,6 +223,66 @@ fn route_sends_uncovered_blocks_to_ilio_and_runs_the_new_checks() -> R {
     Ok(())
 }
 
+/// #12294: the PCT reject names the value as ilio 2b2096bf06 prints it,
+/// `{v[:20]!r}`; expected lines printed by Python's `repr()`.
+#[test]
+fn il_pct_reject_names_the_value_as_python_repr() -> R {
+    let tmp = tempfile::tempdir()?;
+    let paths = seed(tmp.path())?;
+    let scan = no_secrets;
+    for (pct, want) in [
+        ("105", "IL-REJECT PCT pct: an integer 0-100, got '105'"),
+        ("forty", "IL-REJECT PCT pct: an integer 0-100, got 'forty'"),
+        (
+            "it's about half done now",
+            "IL-REJECT PCT pct: an integer 0-100, got \"it's about half done\"",
+        ),
+        (
+            "50\\%",
+            "IL-REJECT PCT pct: an integer 0-100, got '50\\\\%'",
+        ),
+    ] {
+        let text = block(&format!("task: xa-T01\ndone: d\npct: {pct}\nnext: n"));
+        match il::route(&paths, &text, &scan) {
+            Err(IlError::Reject(r)) => assert_eq!(r.to_string(), want, "{pct}"),
+            other => panic!("{pct}: {other:?}"),
+        }
+    }
+    Ok(())
+}
+
+/// #12294: ilio 2b2096bf06 refuses an unchanged `pct` only when both the
+/// block's `remaining:` and the task's stored `remaining` are empty.
+#[test]
+fn il_pct_unchanged_passes_when_the_task_keeps_a_remaining() -> R {
+    let tmp = tempfile::tempdir()?;
+    let paths = seed(tmp.path())?;
+    let scan = no_secrets;
+    let mut st: serde_json::Value = serde_json::from_str(&fs::read_to_string(&paths.state)?)?;
+    st["tasks"][0]["pct"] = serde_json::json!(40);
+    for (stored, row, refused) in [
+        (serde_json::json!(null), "", true),
+        (serde_json::json!(null), "remaining: one step\n", false),
+        (serde_json::json!("two steps"), "", false),
+        (
+            serde_json::json!("two steps"),
+            "remaining: one step\n",
+            false,
+        ),
+    ] {
+        st["tasks"][0]["remaining"] = stored.clone();
+        fs::write(&paths.state, st.to_string())?;
+        let text = block(&format!("task: xa-T01\ndone: d\npct: 40\n{row}next: n"));
+        let verdict = match il::route(&paths, &text, &scan) {
+            Err(IlError::Reject(r)) if r.code == "PCT-UNCHANGED" => true,
+            Ok(il::Route::Ilio { .. }) => false,
+            other => panic!("stored {stored}, row {row:?}: {other:?}"),
+        };
+        assert_eq!(verdict, refused, "stored {stored}, row {row:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn il_secret_rules_match_ilio_on_the_rust_path() -> R {
     // ilio `SECRET`, beyond the injected scan (which only knows `ghp_`).

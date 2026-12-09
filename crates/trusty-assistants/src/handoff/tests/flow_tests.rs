@@ -7,7 +7,7 @@ use super::super::{
     CallError, Clients, HandoffArgs, HandoffError, Ledger, Outcome, Target, TmSessionState,
     TmSessionUse, handoff,
 };
-use super::{FakeTc, FakeTm, Seen, home};
+use super::{FakeArchitect, FakeTc, FakeTm, Seen, home};
 use crate::assistants::AssistantHome;
 
 fn args(target: Target, key: Option<&str>, task: &str) -> HandoffArgs {
@@ -25,7 +25,17 @@ async fn run(
     tc: &FakeTc,
     a: &HandoffArgs,
 ) -> Result<super::super::HandoffReport, HandoffError> {
-    handoff(home, a, Clients { tm, tc }).await
+    let architect = FakeArchitect::default();
+    handoff(
+        home,
+        a,
+        Clients {
+            tm,
+            tc,
+            architect: &architect,
+        },
+    )
+    .await
 }
 
 async fn outcome(home: &AssistantHome, key: &str) -> Outcome {
@@ -260,7 +270,13 @@ async fn concurrent_retries_of_one_key_dispatch_once() {
             let (home, tm, tc) = (home.clone(), Arc::clone(&tm), Arc::clone(&tc));
             tokio::spawn(async move {
                 let a = args(Target::Tc, Some("race"), "once");
-                handoff(&home, &a, Clients { tm: &*tm, tc: &*tc }).await
+                let architect = FakeArchitect::default();
+                let clients = Clients {
+                    tm: &*tm,
+                    tc: &*tc,
+                    architect: &architect,
+                };
+                handoff(&home, &a, clients).await
             })
         })
         .collect();

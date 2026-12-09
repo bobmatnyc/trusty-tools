@@ -20,7 +20,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::drive_io::{append_lines, ascii};
+use super::drive_io::{append_dash_lines, ascii};
 use super::shadow::ShadowRoot;
 use crate::il::json::{Json, obj};
 use crate::pystr::{is_digit, strip};
@@ -472,6 +472,6 @@ pub fn record_notes(shadow: &ShadowRoot, plan: &[(String, Json)]) -> Result<Vec<
             )
         })
         .collect();
-    append_lines(&shadow.dashboard_writes(), &lines)?;
+    append_dash_lines(shadow, &lines)?;
     Ok(plan.iter().map(|(g, _)| g.clone()).collect())
 }

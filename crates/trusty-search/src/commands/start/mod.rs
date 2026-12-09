@@ -33,6 +33,8 @@ mod graceful_bootstrap;
 mod isolation;
 // #9970: the python intent behind the installed embedder, for the agent note.
 mod python_intent;
+// #12582: bootstrap, watch and re-arm the graceful python embedder.
+mod python_rearm;
 // #4395: ownership-aware orphan reaping — the reaper `daemon` calls before it
 // starts, which used to match by process name alone.
 // #8686: `service restart` scopes its kill set with the same plan.

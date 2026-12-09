@@ -76,6 +76,7 @@ impl InferenceAdapter for ChunkedStreamingLlm {
         assembly.push(ChatStreamEvent::Done(StreamCompletion {
             finish_reason: Some(StopReason::Stop),
             usage: Usage::default(),
+            reasoning: Vec::new(),
         }));
         Ok(assembly.into_response("gen-chunked", "mock/model"))
     }
@@ -90,6 +91,7 @@ impl InferenceAdapter for ChunkedStreamingLlm {
         events.push(Ok(ChatStreamEvent::Done(StreamCompletion {
             finish_reason: Some(StopReason::Stop),
             usage: Usage::default(),
+            reasoning: Vec::new(),
         })));
         Ok(Box::pin(stream::iter(events)))
     }

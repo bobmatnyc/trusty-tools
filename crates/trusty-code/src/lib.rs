@@ -310,11 +310,11 @@ pub mod provider;
 ///
 /// Why: A Claude-Code-compatible harness must give the PM and every sub-agent
 /// the same project-specific rules a human Claude Code session sees — the
-/// project-root `CLAUDE.md`. This module reads that file, bounds its size so a
-/// runaway file cannot blow the model context budget, and degrades gracefully
-/// when the file is absent.
-/// What: `load_project_context` (root then `.claude/` lookup, size-capped with a
-/// provenance note on truncation) and `MAX_CONTEXT_BYTES`.
+/// `CLAUDE.md` hierarchy. This module reads it, bounds the user and parent
+/// files so a runaway file cannot blow the context budget, and degrades
+/// gracefully when no file exists.
+/// What: `load_project_context` (user, ancestors outer to inner, then the
+/// project files, which are never truncated — #12707) and `MAX_CONTEXT_BYTES`.
 /// Test: `project_context::tests::*`.
 pub mod project_context;
 

@@ -148,7 +148,7 @@ async fn a_hung_child_is_killed_and_reaped_on_timeout() {
     );
     let started = std::time::Instant::now();
     let end = run(&script, Duration::from_millis(500)).await;
-    assert!(matches!(end, RunEnd::TimedOut(_)), "{end:?}");
+    assert!(matches!(end, RunEnd::TimedOut(_, None)), "{end:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
     // The leader was reaped by run_child; the grandchild died with the group.
     assert_gone(read_pid(&sh_pid));
@@ -169,7 +169,10 @@ async fn a_signal_kills_and_reaps_the_child() {
     let end = run_child(sh(&script), "", Duration::from_secs(60), shutdown)
         .await
         .expect("run_child");
-    assert!(matches!(end, RunEnd::Signalled(libc::SIGTERM)), "{end:?}");
+    assert!(
+        matches!(end, RunEnd::Signalled(libc::SIGTERM, None)),
+        "{end:?}"
+    );
     assert_gone(read_pid(&pid_file));
     let rep = report(&end, false);
     assert_eq!((rep.code, rep.stdout), (128 + libc::SIGTERM, None));
@@ -200,8 +203,8 @@ fn report_never_prints_a_result_on_failure() {
         exited(0, Some(error)),
         exited(0, Some(max_turns)),
         exited(0, None),
-        RunEnd::TimedOut(Duration::from_secs(1)),
-        RunEnd::Signalled(libc::SIGINT),
+        RunEnd::TimedOut(Duration::from_secs(1), None),
+        RunEnd::Signalled(libc::SIGINT, Some("s-9879".into())),
     ];
     for end in &ends {
         for json in [false, true] {
@@ -234,4 +237,15 @@ fn json_output_has_the_documented_shape() {
     assert_eq!(v["cost_usd"], 0.25);
     assert_eq!(v["session_id"], "s-1");
     assert_eq!(v["duration_ms"], 1200);
+}
+
+/// #9879: the `system/init` session id of a run tm killed rides on its end,
+/// so `tm prompt` can end that run's record; an exited run carries none.
+#[tokio::test]
+async fn the_init_session_id_rides_on_a_killed_end() {
+    let script = r#"echo '{"type":"system","subtype":"init","session_id":"s-init"}'; echo '{"type":"system","subtype":"other","session_id":"s-other"}'; exec sleep 300"#;
+    let end = run(script, Duration::from_millis(1500)).await;
+    assert!(matches!(end, RunEnd::TimedOut(..)), "{end:?}");
+    assert_eq!(end.killed_session_id(), Some("s-init"));
+    assert_eq!(exited(0, Some(success_result())).killed_session_id(), None);
 }

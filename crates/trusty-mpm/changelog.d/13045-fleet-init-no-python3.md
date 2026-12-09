@@ -1,0 +1,2 @@
+Fixed
+- `tm fleet init` no longer fails on a host without `python3`: the Intent Ledger and its two hooks are reported as skipped, with the reason, and init exits 0; any other ledger failure still fails init. The `tm fleet init` and `tm fleet relaunch` errors now name the first FAILED step, so a caller that shows only stderr sees the cause ([#13045](https://github.com/bobmatnyc/trusty-tools/issues/13045))

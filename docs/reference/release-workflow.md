@@ -101,6 +101,13 @@ Owner ruling: item 47, 2026-09-30.
 >
 > The `--suggest` auto-bump-from-commit-types enhancement noted in #1322/#1345
 > is intentionally deferred and not yet implemented.
+>
+> **Stack release (the stable set as one release, such as 2.0.0):** in the same
+> bump, edit `STACK_VERSION` in
+> [`crates/trusty-installer/src/commands/stable_set.rs`](../../crates/trusty-installer/src/commands/stable_set.rs)
+> by hand to the new stack version. `tctl version` reports it as
+> `stack_version`. No manifest exists to carry the value, so no script bumps
+> it (#12477).
 3. Run `cargo test -p <name>` and `cargo clippy --workspace -- -D warnings`.
 4. Commit the version bump.
 4b. Run `scripts/preflight-publish.sh --check-only <crate-name>` — MANDATORY,
@@ -634,7 +641,7 @@ context rather than always-on, to preserve BOTH pre-PR behaviors exactly:
 | `trusty-agents` (`tagent`) | N/A — not a `tctl install` member (#4277) | **on** |
 | `trusty-memory` + `trusty-memory-mcp-bridge` | **off** (same ONNX exposure as trusty-search) | **on** |
 | `trusty-analyze` | **off** (same ONNX exposure as trusty-search) | **on** |
-| `trusty-architect` (35 `trusty-architect-*` binaries, #12265) | **off** (untested under Hardened Runtime) | **on** |
+| `trusty-architect` (37 `trusty-architect-*` binaries, #12265) | **off** (untested under Hardened Runtime) | **on** |
 
 trusty-search/embedderd load an ONNX runtime dylib, and Hardened Runtime's
 library-validation restriction has not yet been empirically verified safe for
@@ -800,6 +807,47 @@ Already have `ta` installed and just want to (re-)sign it? Re-run the script
 with the same source. Do not point a bare `tctl sign trusty-assistants` (or
 `trusty-agents`) at `~/.cargo/bin`: it signs every set binary it finds there,
 including the bot's `tagent`.
+
+#### slack-mcp for the cto-assistant (#12453)
+
+The same script installs `slack-mcp` into its own root with
+`--slack-mcp-root`:
+
+```bash
+scripts/install-trusty-assistants-signed.sh \
+  --slack-mcp-root ~/.trusty-tools/roots/cto-slack-mcp --git-rev <merged sha>
+# Print the cargo and codesign commands without running any:
+scripts/install-trusty-assistants-signed.sh \
+  --slack-mcp-root <dir> --git-rev <sha> --dry-run
+```
+
+It runs `cargo install --git <repo> --rev <sha> trusty-channels --features
+unrouted-slack-mcp --bin slack-mcp --locked --root <dir>`, then signs
+`<dir>/bin/slack-mcp` with identifier `com.trusty.slack-mcp`. `tctl sign` has
+no set for this binary, so the script runs `codesign` with the flags `tctl
+sign` uses for `ta` (`--force --options runtime --timestamp`), then `--verify
+--deep --strict` against a code requirement and a Developer ID readback. The
+identity is `TRUSTY_SIGN_IDENTITY`, else the first Developer ID Application
+identity `security find-identity` lists; it must name a Team ID. The
+requirement is `identifier "com.trusty.slack-mcp" and anchor apple generic and
+certificate leaf[subject.OU] = "<TEAMID>"`, with the identity's Team ID.
+
+- A re-run is a no-op when `<dir>/.crates.toml` records `slack-mcp` at that
+  rev and the binary satisfies the requirement. It builds and signs nothing
+  and prints `UNCHANGED <path> <sha>`. Recorded at the rev but failing the
+  requirement: exit 1 and nothing is signed; remove `<dir>/bin/slack-mcp` and
+  re-run to reinstall. There is no sign-only path.
+- `TRUSTY_INSTALL_GIT_URL` overrides the source repo in both modes. Only a
+  `file://` URL is accepted (any other exits 2), and the run prints
+  `source: <url>` before it builds.
+- Only `--git-rev` is accepted, and the root may not be the cargo home:
+  `slack-mcp` has no route check (#8454), so it stays off `PATH`.
+- No identity, or a failed sign or readback, exits 1. There is no
+  `NOT SIGNED` soft-pass in this mode.
+- It writes nothing outside the root; the cto-assistant config that names
+  the binary is not touched.
+- Check the result with `<dir>/bin/slack-mcp --version` (needs a rev that
+  contains #12453's `--version`) and `codesign --verify --strict`.
 
 ### Signed Install: trusty-memory
 
@@ -999,6 +1047,12 @@ TRUSTY_INSTALL_VERSION=0.24.10 scripts/install-trusty-search-signed.sh
 ```bash
 TRUSTY_INSTALL_PATH=/path/to/trusty-tools scripts/install-trusty-search-signed.sh
 ```
+
+### Install from a Git Rev
+
+Prefix `cargo install --git https://github.com/bobmatnyc/trusty-tools --rev <sha> <crate> --locked` with `CARGO_NET_GIT_FETCH_WITH_CLI=true`, set per command and not in global cargo config. A global git `insteadOf` rule that rewrites GitHub HTTPS URLs to SSH also applies to cargo. Cargo's built-in libgit2 fetch then fails with "failed to authenticate when downloading repository" when the ssh-agent holds no key; the git CLI succeeds.
+
+`tm build-lease` refuses a `cargo install` run from `$HOME`, because there is no git origin to key a slot. Run the lease from a repo checkout and `cd "$HOME"` inside the leased command, so no workspace `[patch]` applies.
 
 ### One-Time FDA Grant (after first signed install)
 
@@ -1210,6 +1264,38 @@ gh workflow run e2e-docker.yml
 `trusty-audit`, its live acceptance script and its engagement-pin refresh moved
 to [bobmatnyc/trusty-git-analytics](https://github.com/bobmatnyc/trusty-git-analytics)
 with the crate (owner ruling 2026-09-28).
+
+## Mutation Testing Before Release
+
+Mutation testing runs on demand only. It has no schedule, no CI gate and no new stored state.
+
+**Scope.** `trusty-secrets` and the guard crates: `trusty-mpm` (the `pm_guard` and `egress_guard` code) and `trusty-delegation-guard`.
+
+**When.** Once per crate per release, before the release is cut. The session preparing the release runs it.
+
+**Command.** Run on the shared Linux build host, through the `evo` wrapper that the Linux build-host skill describes. `cargo-mutants` must be installed on that host; the skill does not list it, so install it first.
+
+```bash
+git diff <last-tag> HEAD -- crates/<crate>/src > <scratch>/crate.diff
+cargo mutants --in-diff <scratch>/crate.diff --package <crate> --list    # count first
+cargo mutants --in-diff <scratch>/crate.diff --package <crate> -j <N> -o <scratch>/mutants
+```
+
+`<last-tag>` is the crate's latest `<crate>-v<version>` tag.
+
+**Cap.**
+- Run at most about 200 mutants. If `--list` shows more, add `--shard 0/k` and report the run as a sample.
+- Time-box the run to 90 minutes of wall time. At the box, stop your own run with SIGINT and report the results as partial.
+- Keep scratch and target directories outside the checkout, and remove them afterwards.
+- Calibration: the 2026-12 pilot took about 27 s per mutant at `-j 1`, about 108 CPU-minutes and about 395k agent tokens for 111 mutants, confirmation included.
+
+**Gap to issue.**
+1. A finder agent reads the tests nearest each MISSED mutant and proposes at most 5 candidates.
+2. A second agent reruns each candidate alone (`-f`/`-F`, one mutant) and agrees or rejects it. Exclude equivalent mutants and code a unit test cannot reach, such as real-Keychain paths.
+3. Confirmed gaps become one issue per crate per release. Search for an open one first. Each acceptance criterion names one mutant: "a test fails with mutant N applied". The fix is a tests-only PR.
+4. Anything below the fix bar goes in a comment, not an issue.
+
+Example: issue #12725 and PR #12727.
 
 ## Bundled Crates — Intentionally Skipped by `release.yml`
 

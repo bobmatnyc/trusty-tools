@@ -1,0 +1,591 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "703709e56fae6f8aa4459d49559e410c2548d83f",
+  "scripts_tree": "09fcd9b1be7f45b3e1bf1fb15b8a361e789d8fad",
+  "scripts": {
+   "aliases.py": "f52f35107752aeed768d4ce31abbfdf150ace52b",
+   "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_qual.py": "94484ab98e7139eb57ab5d230f75580956a7106a",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "datg.py": "bb763d7f44dc68d25484a6ba638ef3cc1adc0358",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d75ab701b60e7f8f1d0709e477c7d5afec719fc0",
+   "instructions.py": "a9aca0c805b06d6ea8979556a9c2db94aaf1ee11",
+   "instructions_adr.py": "6ef418873e4ac414533b8046af715421d046da49",
+   "instructions_intake.py": "b1cb03a03f9788bb20f9e9a8022454b4e9e267de",
+   "instructions_verify.py": "9e547264e231409e021f6639af72c6696dcf1d2f",
+   "owner_answers.py": "535081648b6aa231a37d584acb329dcfb6ff419b",
+   "pending_hook_dedupe.py": "7393f5bba181af6bccc56b158b48705fa922078e",
+   "pm_cursor.py": "a32285d00d7c4e9aa82399c8095430e19a23feaf",
+   "pm_intake.py": "07b991e49273148ea0b25827afe652b990334eb0",
+   "stalled_tasks.py": "2bcd54dfc2477108acec370795a7b863cb80c67a",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e",
+   "technical_level.py": "91732a1bc39c9c227edf251b5b4dd1bb6a32860d",
+   "user_state.py": "3f6a4a9a45faee0f5b02a78ed34a99712555f111"
+  }
+ },
+ "now": 1790000000.5,
+ "cases": [
+  {
+   "name": "ptu-full",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: sleeping (sleeping: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "ups-owner-full",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "how is the gizmo going today, is the build green yet?"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nNAMES: the gizmo = pm-gizmo\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\\nSTALLED (no progress past priority limit): aq-T03 P- 268.2h waits: unrecorded\\nOWNER WAIT, NEVER ASKED (no open D/A item): aq-T04 P- 268.2h waits: [{'who': 'owner', 'what': 'a ruling', 'since': '2026-09-10T1\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "smoke",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "how is the gizmo going today, is the build green yet?"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nNAMES: the gizmo = pm-gizmo\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "ups-poll",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[poll 10:00Z] wake"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: sleeping (sleeping: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\\nSTALLED (no progress past priority limit): aq-T03 P- 268.2h waits: unrecorded\\nOWNER WAIT, NEVER ASKED (no open D/A item): aq-T04 P- 268.2h waits: [{'who': 'owner', 'what': 'a ruling', 'since': '2026-09-10T1\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "ack-one",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "ack aq-T01#1"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS ACKED by the owner: aq-T01#1\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#2 ping the reviewer\\nSTALLED (no progress past priority limit): aq-T03 P- 268.2h waits: unrecorded\\nOWNER WAIT, NEVER ASKED (no open D/A item): aq-T04 P- 268.2h waits: [{'who': 'owner', 'what': 'a ruling', 'since': '2026-09-10T1\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "ack-unknown",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "ack aq-T01#1, aq-T09#4"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS ACKED by the owner: aq-T01#1\\nREMINDER ACK FAILED: ack aq-T09#4: no such unacked reminder\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#2 ping the reviewer\\nSTALLED (no progress past priority limit): aq-T03 P- 268.2h waits: unrecorded\\nOWNER WAIT, NEVER ASKED (no open D/A item): aq-T04 P- 268.2h waits: [{'who': 'owner', 'what': 'a ruling', 'since': '2026-09-10T1\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "ack-all",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "ack all"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS ACKED by the owner: aq-T02#1, aq-T01#1, aq-T01#2\\nSTALLED (no progress past priority limit): aq-T03 P- 268.2h waits: unrecorded\\nOWNER WAIT, NEVER ASKED (no open D/A item): aq-T04 P- 268.2h waits: [{'who': 'owner', 'what': 'a ruling', 'since': '2026-09-10T1\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "signal-sequence",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "how is the gizmo going today, is the build green yet?"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nNAMES: the gizmo = pm-gizmo\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\\nSTALLED (no progress past priority limit): aq-T03 P- 268.2h waits: unrecorded\\nOWNER WAIT, NEVER ASKED (no open D/A item): aq-T04 P- 268.2h waits: [{'who': 'owner', 'what': 'a ruling', 'since': '2026-09-10T1\"}}",
+     "stderr": ""
+    },
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1"
+     },
+     "now": 1790000030.5,
+     "stdout": "",
+     "stderr": ""
+    },
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1"
+     },
+     "now": 1790001200.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: active (active: manual setting)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "throttle-sequence",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: sleeping (sleeping: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\"}}",
+     "stderr": ""
+    },
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1"
+     },
+     "now": 1790000060.5,
+     "stdout": "",
+     "stderr": ""
+    },
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[poll 1] wake"
+     },
+     "now": 1790000120.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"PM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\\nSTALLED (no progress past priority limit): aq-T03 P- 268.3h waits: unrecorded\\nOWNER WAIT, NEVER ASKED (no open D/A item): aq-T04 P- 268.3h waits: [{'who': 'owner', 'what': 'a ruling', 'since': '2026-09-10T1\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "push-due",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-escalation.json": "{\"since\": 1789992800.5, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 0}",
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T13:06:40Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: sleeping (sleeping: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\nae353bf76387 2026-09-21T13:06:40Z pm-gizmo note build is red on main\\nPUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then `pm_intake.py push-due --mark`): ae353bf76387\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "mobile",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"mobile\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "how is the gizmo going today, is the build green yet?"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: mobile (mobile: manual setting (owner activity does not change it))\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nNAMES: the gizmo = pm-gizmo\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\\nSTALLED (no progress past priority limit): aq-T03 P- 268.2h waits: unrecorded\\nOWNER WAIT, NEVER ASKED (no open D/A item): aq-T04 P- 268.2h waits: [{'who': 'owner', 'what': 'a ruling', 'since': '2026-09-10T1\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "no-store",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": ""
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: active (active: manual setting)\\nTECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nINSTRUCTIONS INTAKE: check failed (IntakeError: transcript folder not found: <W>/transcripts/<PROJ>)\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "il-dir-env",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts",
+    "ARCHITECT_IL_DIR": "<W>/il2"
+   },
+   "files": {
+    "il2/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}], \"session\": {}}",
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{not json",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "hello there, anything new on the reader port today?"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\"}}",
+     "stderr": "stalled line failed: DatgError('state.json malformed (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); refusing to write')\n"
+    }
+   ]
+  },
+  {
+   "name": "e-items-corrupt",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D03.json": "{not json",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1"
+     },
+     "now": 1790000000.5,
+     "raises": "StoreError",
+     "stdout": "",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "e-settings-corrupt",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{not json",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1"
+     },
+     "now": 1790000000.5,
+     "raises": "StoreError",
+     "stdout": "",
+     "stderr": "owner signal not recorded: StoreError('unreadable document <W>/local/owner-queue/meta/settings.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)')\n"
+    }
+   ]
+  },
+  {
+   "name": "e-aliases-corrupt",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{not json",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "how is the gizmo going today, is the build green yet?"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\\nSTALLED (no progress past priority limit): aq-T03 P- 268.2h waits: unrecorded\\nOWNER WAIT, NEVER ASKED (no open D/A item): aq-T04 P- 268.2h waits: [{'who': 'owner', 'what': 'a ruling', 'since': '2026-09-10T1\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "e-intake-no-folder",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: sleeping (sleeping: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nINSTRUCTIONS INTAKE: check failed (IntakeError: transcript folder not found: <W>/transcripts/<PROJ>)\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "e-ledger-corrupt",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-09-21T14:03:20Z\", \"session\": \"pm-gizmo\", \"kind\": \"note\", \"urgent\": true, \"text\": \"build   is red\\non main\"}\n{\"ts\": \"2026-09-21T14:05:00Z\", \"session\": \"pm-other\", \"kind\": \"note\", \"urgent\": true, \"text\": \"second wake\"}\n",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{not json",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: sleeping (sleeping: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\\n129ce69b6591 2026-09-21T14:03:20Z pm-gizmo note build is red on main\\nc9e119b89e07 2026-09-21T14:05:00Z pm-other note second wake\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS: check failed (DatgError: state.json malformed (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); refusing to write)\"}}",
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "e-inbox-dir",
+   "env": {
+    "INSTRUCTIONS_TRANSCRIPTS": "<W>/transcripts"
+   },
+   "files": {
+    "inbox/pm-messages.jsonl/x": "x",
+    "local/aliases.json": "{\"projects\": [{\"name\": \"widget\", \"aliases\": [\"the gizmo\"], \"source\": \"synthetic\", \"confirmed\": true, \"sessions\": [\"pm-gizmo\"], \"repo_path\": null, \"github_repo\": null, \"palace\": null, \"index_id\": null}], \"people\": [], \"hosts\": []}",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"aq\", \"v\": 3, \"next\": {\"G\": 2, \"D\": 1, \"A\": 1, \"T\": 9}, \"config\": {}, \"goals\": [{\"id\": \"aq-G01\", \"rank\": 1, \"title\": \"Port the hooks\", \"finish\": \"\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"aq-T01\", \"goal\": \"aq-G01\", \"title\": \"Port the reader\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-20T10:00Z\", \"every\": null, \"note\": \"check the build\", \"state\": \"fired\", \"fired_at\": \"2026-09-20T10:00Z\", \"fires\": 1}, {\"n\": 2, \"at\": \"2026-09-21T09:00Z\", \"every\": null, \"note\": \"ping the reviewer\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}, {\"n\": 3, \"at\": \"2030-01-01T09:00Z\", \"every\": null, \"note\": \"far future\", \"state\": \"pending\", \"fired_at\": null, \"fires\": 0}]}, {\"id\": \"aq-T02\", \"goal\": \"aq-G01\", \"title\": \"Port the writer\", \"status\": \"done\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-01T10:00Z\", \"reminders\": [{\"n\": 1, \"at\": \"2026-09-19T08:00Z\", \"every\": \"7d\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"state\": \"fired\", \"fired_at\": \"2026-09-19T08:00Z\", \"fires\": 1}]}, {\"id\": \"aq-T03\", \"goal\": \"aq-G01\", \"title\": \"Port the stalled one\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P1\"}, {\"id\": \"aq-T04\", \"goal\": \"aq-G01\", \"title\": \"Wait on the owner\", \"status\": \"open\", \"pct\": 10, \"est\": \"\", \"remaining\": \"\", \"progress_note\": \"\", \"created\": \"2026-09-10T10:00Z\", \"priority\": \"P2\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"a ruling\", \"since\": \"2026-09-10T10:00Z\"}]}], \"session\": {}}",
+    "local/owner-queue/.lock": "",
+    "local/owner-queue/items/D01.json": "{\n  \"answer\": \"Use the short name\",\n  \"answer_note\": \"\",\n  \"answered_at\": \"2026-09-21T13:30:00Z\",\n  \"answered_by\": \"owner\",\n  \"kind\": \"decision\",\n  \"status\": \"answered\",\n  \"title\": \"Pick a name\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D02.json": "{\n  \"detail\": \"about aq-T03\",\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"title\": \"Waiting\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/meta/settings.json": "{\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-09-01T08:00:00Z\",\n  \"user_state_by\": \"owner\",\n  \"version\": 1\n}\n",
+    "transcripts/<PROJ>/s-1.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"please make the dashboard show the queue depth\"}, \"timestamp\": \"2026-09-21T12:00:00Z\", \"uuid\": \"u-1\"}\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1"
+     },
+     "now": 1790000000.5,
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: sleeping (sleeping: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nINSTRUCTIONS UNFILED: 1 owner turn(s)/answer(s) since start -> run `python3 scripts/instructions.py intake`, then create records or dispose each (r-193 Instruction; can it be marked done? yes = task, no = instruction). Dispose by class: a question -> file the Q&A (`python3 scripts/dashboard-db.py create --json FILE questions Q`: title, asked, asked_at, answer, answered_at, status, session, updated) then `instructions.py dispose REF --as qa --q <Qid>`; also --as decision --d <Did>, --as task --t <T or ar-T id>, --as throwaway --note WHY. A question is never swept with --through\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T02#1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · aq-T01#1 check the build · aq-T01#2 ping the reviewer\"}}",
+     "stderr": ""
+    }
+   ]
+  }
+ ]
+}

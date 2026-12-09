@@ -27,7 +27,9 @@ Options:\n  \
 -h, --help  Print this help. Only `ask --help` or `ask <instance> --help`\n              \
 with nothing after it; anywhere else it is question text\n  \
 --          Before the question: every later word is question text, so\n              \
-`ask <instance> -- --help` asks \"--help\"\n",
+`ask <instance> -- --help` asks \"--help\"\n  \
+--kind brief  Right after <instance>: ask for a brief, run on the\n              \
+instance's `[ask] brief_model` (else `[ask] model`)\n",
 );
 
 /// `ta handoff`'s usage text.
@@ -45,6 +47,24 @@ shared tcode socket\n  \
 Omitted, a new key is minted and printed\n  \
 --           End of options; every later word is task text\n  \
 -h, --help   Print this help\n",
+);
+
+/// `ta approve`'s usage text (#12453).
+const APPROVE_USAGE: &str = concat!(
+    "Usage: ",
+    env!("TA_BIN_NAME"),
+    " approve <instance> <key> [--yes]\n\n\
+Review, then dispatch, a handoff an assistant proposed with its\n\
+`propose_handoff` tool. Without --yes it prints the proposal (key, target,\n\
+project_dir, task) and dispatches nothing. With --yes the proposal's task,\n\
+target and key are used as recorded; a proposal whose task does not match\n\
+its hash, one whose earlier dispatch has an unknown outcome, or an instance\n\
+with no project_dir is refused; an already dispatched one replays its first\n\
+handle without a second dispatch. Prints one JSON line: the key, the target\n\
+and the target's handle.\n\
+Target `architect` needs no project_dir: it sends the request, with the\n\
+assistant, thread, channel and [architect] authority, to the Architect once.\n\n\
+Options:\n  --yes       Dispatch the proposal\n  -h, --help  Print this help\n",
 );
 
 /// `ta list`'s usage text.
@@ -77,14 +97,34 @@ Run one instance's ask daemon. `",
 Options:\n  -h, --help  Print this help\n",
 );
 
+/// `ta tui`'s usage text (#12453 I6).
+const TUI_USAGE: &str = concat!(
+    "Usage: ",
+    env!("TA_BIN_NAME"),
+    " tui [--url <server>]\n\n\
+The Trusty Assistants chat in the terminal: the threads view (Projects or\n\
+Threads), a thread's transcript with its work folded, and the message box.\n\
+It is a client of the chat server the web page uses and opens no port.\n\n\
+Options:\n  \
+--url <server>  The chat server (default http://127.0.0.1:47617)\n  \
+-h, --help      Print this help\n\n\
+Keys: Tab toggles Projects/Threads, f filters by assistant, n starts a\n\
+thread, Enter opens; in a thread Enter sends, Tab moves to the transcript\n\
+(Enter opens a fold, o opens an image), Ctrl-P re-selects the project,\n\
+Ctrl-T or Esc returns to the threads, Ctrl-C quits.\n",
+);
+
 /// A verb whose argv `ta` parses by hand and so owns its help text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Verb {
     Ask,
     AskDaemon,
     Handoff,
+    // #12453
+    Approve,
     List,
     McpServe,
+    Tui,
 }
 
 /// The usage text `<verb> --help` prints.
@@ -94,8 +134,10 @@ pub(crate) fn verb_usage(verb: Verb) -> &'static str {
         Verb::Ask => ASK_USAGE,
         Verb::AskDaemon => ASK_DAEMON_USAGE,
         Verb::Handoff => HANDOFF_USAGE,
+        Verb::Approve => APPROVE_USAGE,
         Verb::List => LIST_USAGE,
         Verb::McpServe => MCP_SERVE_USAGE,
+        Verb::Tui => TUI_USAGE,
     }
 }
 
@@ -134,7 +176,7 @@ pub(crate) fn wants_help(verb: Verb, tail: &[String]) -> bool {
                 }
             }
         }
-        Verb::AskDaemon | Verb::List | Verb::McpServe => {
+        Verb::AskDaemon | Verb::Approve | Verb::List | Verb::McpServe | Verb::Tui => {
             tail.iter().take_while(|w| w.as_str() != "--").any(is_help)
         }
     }

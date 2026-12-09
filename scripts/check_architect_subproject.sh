@@ -194,6 +194,8 @@ scripts/dashboard_viz.py|crates/trusty-mpm/src/assets/architect/scripts/dashboar
 scripts/dashboard_harness.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_harness.py
 scripts/dashboard_routes.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_routes.py
 scripts/dashboard_fleet.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_fleet.py
+scripts/dashboard_former.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_former.py
+scripts/dashboard_agentmeta.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_agentmeta.py
 scripts/dashboard_harness_base.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_harness_base.py
 scripts/dashboard_mask.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_mask.py
 scripts/dashboard_pane_tail.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_pane_tail.py
@@ -266,7 +268,6 @@ templates/local/architect.json|crates/trusty-mpm/src/assets/architect/templates/
 templates/local/il-schedule.json|crates/trusty-mpm/src/assets/architect/templates/local/il-schedule.json
 scripts/architect-start.sh|crates/trusty-mpm/src/assets/architect/scripts/architect-start.sh
 scripts/poll-supervise.sh|crates/trusty-mpm/src/assets/architect/scripts/poll-supervise.sh
-scripts/poll-reset-wake.py|crates/trusty-mpm/src/assets/architect/scripts/poll-reset-wake.py
 scripts/rc-restore.sh|crates/trusty-mpm/src/assets/architect/scripts/rc-restore.sh
 scripts/rc-disconnect.sh|crates/trusty-mpm/src/assets/architect/scripts/rc-disconnect.sh
 scripts/session-relaunch.sh|crates/trusty-mpm/src/assets/architect/scripts/session-relaunch.sh

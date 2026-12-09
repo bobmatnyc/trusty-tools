@@ -31,6 +31,7 @@ use crate::core::pr_watch::verdict::Kind;
 use crate::daemon::DaemonState;
 use crate::daemon::action_events::{ActionPublisher, spool};
 use crate::session_manager::worktree_reclaim_gh::resolve_strict_gh_env_in;
+use crate::session_manager::{ManagedSessionId, SessionRecord};
 
 /// Per-call `gh` budget for the loop's reads.
 const GH_CALL_BUDGET: Duration = Duration::from_secs(30);
@@ -50,7 +51,12 @@ pub struct BusEmitter {
 impl Emitter for BusEmitter {
     async fn emit(&self, event: HarnessEvent) -> anyhow::Result<()> {
         if let Some(publisher) = &self.publisher {
-            publisher.publish_event(event);
+            // #12049: a publish the stopped buffer refused is an emit error,
+            // so the watch keeps the transition and retries it.
+            anyhow::ensure!(
+                publisher.try_publish_event(event),
+                "the bus buffer is settled for stop; event not taken"
+            );
             return Ok(());
         }
         let dir = self
@@ -62,6 +68,55 @@ impl Emitter for BusEmitter {
             .map_err(|e| anyhow::anyhow!("spool task failed: {e}"))??;
         anyhow::ensure!(written == 1, "spool wrote {written} events, wanted 1");
         Ok(())
+    }
+}
+
+/// [`BusEmitter`] plus the daemon's own-event ring `tm events` reads (#12049).
+///
+/// Why: the watch handed `ci_transition` to the bus only, while `tm events`
+/// reads the daemon (`GET /events/daemon/poll`), so the event never showed.
+/// What: emits through `inner`; only on `Ok` keeps the event in
+/// [`ActionEvents::remember_daemon_event`](crate::daemon::action_events::ActionEvents::remember_daemon_event).
+/// An `Err` records nothing, so the watch's retry adds no duplicate.
+/// Test: `a_watch_transition_is_readable_where_tm_events_reads_12049`,
+/// `a_late_publish_is_an_emit_error_and_records_nothing_12049`.
+pub(crate) struct RecordingEmitter {
+    /// The bus-or-spool hand-off.
+    pub(crate) inner: BusEmitter,
+    /// The daemon whose ring keeps the event.
+    pub(crate) state: Arc<DaemonState>,
+}
+
+#[async_trait::async_trait]
+impl Emitter for RecordingEmitter {
+    async fn emit(&self, event: HarnessEvent) -> anyhow::Result<()> {
+        self.inner.emit(event.clone()).await?;
+        self.state.action_events().remember_daemon_event(event);
+        Ok(())
+    }
+}
+
+/// The loop's production ports over `state`, spooling under `data_dir`.
+///
+/// Test: `a_watch_transition_is_readable_where_tm_events_reads_12049`.
+pub(crate) fn daemon_ports(
+    state: Arc<DaemonState>,
+    data_dir: &std::path::Path,
+    reader: Arc<dyn crate::core::pr_watch::gh::PrReader>,
+) -> Ports {
+    let inner = BusEmitter {
+        publisher: state.action_events().publisher().cloned(),
+        spool_dir: Some(spool::spool_dir(data_dir)),
+    };
+    Ports {
+        reader,
+        // #12049: was the bare `BusEmitter`, invisible to `tm events`.
+        emitter: Arc::new(RecordingEmitter {
+            inner,
+            state: Arc::clone(&state),
+        }),
+        ledger: Arc::new(DbatgLedger),
+        waker: Arc::new(PaneWaker { state }),
     }
 }
 
@@ -162,14 +217,45 @@ pub struct PaneWaker {
 impl Waker for PaneWaker {
     async fn wake(&self, owner: &str, line: &str) -> anyhow::Result<()> {
         let mgr = self.state.session_manager().await;
-        let record = mgr
-            .list()
-            .await
-            .into_iter()
-            .find(|r| r.tmux_name == owner)
-            .ok_or_else(|| anyhow::anyhow!("no managed session named {owner}"))?;
-        mgr.send_input(&record.id, line).await?;
+        let id = wake_target(mgr.list().await, owner)?;
+        mgr.send_input(&id, line).await?;
         Ok(())
+    }
+}
+
+/// The one live record named `owner`, the session a wake types into.
+///
+/// Why: #12050: a `Deleted` or `Decommissioned` tombstone keeps its tmux name
+/// and its dead pane id. The store lists records in hash-map order, so a
+/// first-match lookup woke the tombstone on some ticks; its pane gate refused
+/// (`recorded pane %23 … no longer exists`) while the live record sat on `%18`.
+/// What: drops terminal records, then answers the only one left. None is an
+/// error; two or more refuse and name every candidate, so the wake never
+/// picks a pane by list order.
+/// Test: `a_pr_watch_wake_skips_a_deleted_record_and_delivers_to_the_live_pane`,
+/// `a_pr_watch_wake_to_two_live_records_of_one_name_refuses_and_names_both`,
+/// `a_pr_watch_wake_to_a_live_session_with_a_stale_pane_delivers_on_the_first_tick`,
+/// `a_pr_watch_wake_to_a_stopped_and_an_active_record_of_one_name_refuses`.
+fn wake_target(records: Vec<SessionRecord>, owner: &str) -> anyhow::Result<ManagedSessionId> {
+    // #12050: a tombstone shares the name but is never the wake's target.
+    let live: Vec<SessionRecord> = records
+        .into_iter()
+        .filter(|r| r.tmux_name == owner && !r.state.is_terminal())
+        .collect();
+    match live.as_slice() {
+        [] => Err(anyhow::anyhow!("no live managed session named {owner}")),
+        [one] => Ok(one.id),
+        many => {
+            let names: Vec<String> = many
+                .iter()
+                .map(|r| format!("{} ({})", r.id, r.state))
+                .collect();
+            Err(anyhow::anyhow!(
+                "{} live managed sessions are named {owner} ({}); refusing to pick one",
+                many.len(),
+                names.join(", ")
+            ))
+        }
     }
 }
 
@@ -222,19 +308,12 @@ pub(crate) fn spawn_if_enabled(
             return;
         }
     };
-    let ports = Ports {
-        // #11673: per-repo identity, resolved per call; was `resolve_gh_env(None)`.
-        reader: Arc::new(daemon_reader(
-            crate::project::registry_data_dir(),
-            GH_CALL_BUDGET,
-        )),
-        emitter: Arc::new(BusEmitter {
-            publisher: state.action_events().publisher().cloned(),
-            spool_dir: Some(spool::spool_dir(&data_dir)),
-        }),
-        ledger: Arc::new(DbatgLedger),
-        waker: Arc::new(PaneWaker { state }),
-    };
+    // #11673: per-repo identity, resolved per call; was `resolve_gh_env(None)`.
+    let reader = Arc::new(daemon_reader(
+        crate::project::registry_data_dir(),
+        GH_CALL_BUDGET,
+    ));
+    let ports = daemon_ports(state, &data_dir, reader);
     let interval = pr_watch_loop::parse_interval_secs(
         std::env::var(pr_watch_loop::ENV_INTERVAL_SECS)
             .ok()
@@ -247,3 +326,7 @@ pub(crate) fn spawn_if_enabled(
 #[cfg(test)]
 #[path = "pr_watch_identity_tests.rs"]
 mod identity_tests;
+
+#[cfg(test)]
+#[path = "pr_watch_events_tests.rs"]
+mod events_tests;

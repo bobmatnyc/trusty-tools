@@ -23,7 +23,10 @@ b.read_registry.__defaults__ = (b.REGISTRY,)
 b.media_ids.__defaults__ = (b.MEDIA_DIR,)
 b.used.__defaults__ = (b.REGISTRY, b.MEDIA_DIR)
 b.allocate.__defaults__ = (b.REGISTRY, b.MEDIA_DIR)
-b.assign.__defaults__ = ("architect", b.REGISTRY, b.MEDIA_DIR)
+# #12294: the 2b2096bf06 freeze adds allocate_request, link and assign's request / link_to.
+b.allocate_request.__defaults__ = (b.REGISTRY,)
+b.link.__defaults__ = (b.REGISTRY,)
+b.assign.__defaults__ = ("architect", b.REGISTRY, b.MEDIA_DIR, False, None)
 b.local_briefs.__defaults__ = (b.BRIEFS,)
 b.check.__defaults__ = (b.BRIEFS, b.REGISTRY)
 

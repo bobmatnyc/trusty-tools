@@ -318,9 +318,11 @@ pub(crate) fn merged_pr_search_repos(dir: &Path, branch: &str) -> Result<Vec<Str
 /// What: returns the first `Ok` with `count > 0`. Otherwise any `Err` wins —
 /// joined, naming every repository that failed — so a repository that could
 /// not be asked denies; only when every repository answered is the last
-/// zero-count answer returned.
+/// zero-count answer returned. #12640: a rate-limit refusal ends the search
+/// at that repository — no later repository is asked — and denies.
 /// Test: `a_merged_pr_in_origin_grants_when_the_fork_cannot_be_resolved`,
-/// `an_unanswerable_repository_denies_when_no_other_found_a_merge`.
+/// `an_unanswerable_repository_denies_when_no_other_found_a_merge`,
+/// `a_refusal_stops_the_merged_search_at_that_repository_12640`.
 pub(crate) fn first_merged<T>(
     repos: &[String],
     mut ask: impl FnMut(&str) -> Result<T, String>,
@@ -332,6 +334,13 @@ pub(crate) fn first_merged<T>(
         match ask(repo) {
             Ok(answer) if merged(&answer) => return Ok(answer),
             Ok(answer) => last = Some(answer),
+            // #12640: GitHub refused; asking the next repository is refused too.
+            Err(e)
+                if crate::core::gh_rate_limit::classify_any(&anyhow::anyhow!("{e}")).is_some() =>
+            {
+                failures.push(e);
+                break;
+            }
             Err(e) => failures.push(e),
         }
     }

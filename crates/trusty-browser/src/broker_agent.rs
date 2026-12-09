@@ -125,6 +125,8 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
         let mut inner = core.lock();
         inner.sessions.retain(|s| s.id != session.id);
         core.close_session(&mut inner, &session.grant, session.id);
+        // #12716: the tabs it opened stay open; later sessions see them as orphaned.
+        crate::pages_orphans::record(&mut inner, &session.opened);
         let held: Vec<_> = inner
             .claims
             .iter()
@@ -292,6 +294,12 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
         ("origin", origin.map(Json::from)),
         // #11301: the child origins a cross-origin frame read returned.
         ("frames", crate::pages_frames::child_hosts(&reply)),
+        // #12446: which click ran, and on a script click the refused attach's holder.
+        ("path", click_path(&reply)),
+        (
+            "holder",
+            click_path(&reply).and(reply.get("holder").cloned()),
+        ),
     ];
     if core.audit.write("operation", &line(&after, extra)).is_err() {
         // The op ran but is unrecorded: end the grant and release no result.
@@ -317,6 +325,18 @@ fn unknown(session: &mut Session, name: &str, request: &Json) -> Option<Json> {
         .journal
         .insert(rid.to_owned(), (copy, reply.clone()));
     Some(reply)
+}
+
+/// #12446: the `path` a click reply names (`trusted` or `script`), for the
+/// audit line; `pages::clicked` already checked it and its `holder`.
+///
+/// Test: `a_script_click_is_audited_with_its_path_and_holder` in `tests/parity_pages.rs`.
+fn click_path(reply: &Json) -> Option<Json> {
+    reply
+        .get("path")
+        .and_then(Json::as_str)
+        .filter(|p| ["trusted", "script"].contains(p))
+        .map(Json::from)
 }
 
 /// #12438: the `holder` a `DebuggerBusy` refusal names, for the audit line;
@@ -347,6 +367,8 @@ const STAGES: &[&str] = &[
     "dispatch",
     "settle",
     "witness",
+    // #12446: the script-click fallback, sent after a refused attach.
+    "script",
 ];
 
 /// #12438: the `stage` a refused or unknown click named, for the audit line;

@@ -379,16 +379,43 @@ fn canonical(path: &Path, what: &str) -> Result<PathBuf, ReplayError> {
     })
 }
 
+/// Why: a missing file (a `__pycache__` lookup) cannot be canonicalized, and
+/// its raw form under a symlinked dir (macOS `/tmp` -> `/private/tmp`) never
+/// matches the canonical sandbox or script dir (#12471).
+/// What: `raw` canonicalized; when it does not exist, its nearest existing
+/// ancestor canonicalized with the missing components joined back; else
+/// `raw` unchanged (a raw prefix can only fail to match: counted outside).
+/// Test: `probe_counts_a_missing_lookup_under_a_symlinked_dir_as_inside`,
+/// `probe_still_refuses_a_missing_lookup_outside_the_sandbox`.
+fn resolve(raw: &str) -> PathBuf {
+    let raw = Path::new(raw);
+    let mut tail = Vec::new();
+    let mut cur = raw;
+    loop {
+        if let Ok(base) = std::fs::canonicalize(cur) {
+            return tail.iter().rev().fold(base, |b, n| b.join(n));
+        }
+        match (cur.file_name(), cur.parent()) {
+            (Some(name), Some(parent)) => {
+                tail.push(name);
+                cur = parent;
+            }
+            _ => return raw.to_path_buf(),
+        }
+    }
+}
+
 /// The sandbox input files the probe saw opened or listed; an error when the
 /// script reached a file outside the sandbox that is not its own code.
 ///
 /// Why: `reads` must name every input the script used, and an outside open
 /// (live state) must be refused.
 /// What: canonicalizes each logged path and compares it with the canonical
-/// sandbox root, script dir and `sys.path` entries.
+/// sandbox root, script dir and `sys.path` entries ([`resolve`]).
 /// Test: `record_refuses_a_read_outside_the_sandbox`,
 /// `record_resolves_a_script_dir_reached_through_a_symlink`,
-/// `record_refuses_a_python_script_whose_dir_does_not_resolve`.
+/// `record_refuses_a_python_script_whose_dir_does_not_resolve`,
+/// `probe_counts_a_missing_lookup_under_a_symlinked_dir_as_inside`.
 fn probe_reads(
     py: &Python,
     program: &Path,
@@ -418,7 +445,7 @@ fn probe_reads(
     let lib: Vec<PathBuf> = log
         .lines()
         .filter_map(|l| l.strip_prefix("path\t"))
-        .map(|l| std::fs::canonicalize(l).unwrap_or_else(|_| PathBuf::from(l)))
+        .map(resolve)
         .collect();
     let mut reads = BTreeSet::new();
     let mut external = Vec::new();
@@ -426,7 +453,7 @@ fn probe_reads(
         if kind == "path" || kind == "probe" {
             continue;
         }
-        let p = std::fs::canonicalize(raw).unwrap_or_else(|_| PathBuf::from(raw));
+        let p = resolve(raw);
         let write = kind.contains(['w', 'a', 'x', '+']);
         if p.starts_with(root) {
             let rel = rel_key(root, &p);
@@ -464,3 +491,8 @@ fn probe_reads(
     }
     Ok(reads.into_iter().collect())
 }
+
+// #12471: probe tests for symlinked script and sandbox paths.
+#[cfg(test)]
+#[path = "record_tests.rs"]
+mod tests;

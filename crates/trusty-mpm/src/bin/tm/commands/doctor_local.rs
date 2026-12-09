@@ -244,23 +244,34 @@ const UNKNOWN_VERDICT_NOTE: &str = "note: doctor health is UNKNOWN (\u{2754} row
 /// Test: `the_settings_walk_bound_is_the_row_budget`.
 const SETTINGS_WALK_TIMEOUT: Duration = trusty_mpm::core::doctor_bounded::ROW_BUDGET;
 
+/// The share of `limit` the walk itself may spend; the rest scans the files.
+/// #12500: the walk stops entering directories here, inside the row deadline.
+const WALK_SHARE_NUM: u32 = 3;
+const WALK_SHARE_DEN: u32 = 4;
+
 /// The `hook-interpreter` and `notify-supervisor-asset` rows, bounded.
 ///
 /// Why (#11885): the walk covers the whole home directory to depth 8 and took
-/// 78 s on a full home, with nothing printed meanwhile.
-/// What: runs [`super::doctor_repair::machine_wide_settings_files`] on the
-/// blocking pool for at most `limit`. In time, the two rows from
-/// `hook_interpreter_rows`; past `limit`, one `Unknown` timeout row; a
-/// panicked walk is one `Unknown` row naming the panic.
-/// Test: `a_settings_walk_past_its_limit_is_one_timeout_row`.
+/// 78 s on a full home, with nothing printed meanwhile. #12500: on a host
+/// with ~600 worktrees it still missed the 8 s row deadline.
+/// What: runs [`super::doctor_settings_walk::doctor_settings_files`] on the
+/// blocking pool. It enters no linked worktree and stops entering directories
+/// at three quarters of `limit`, so it answers in time with a partial list
+/// the row names as partial (`Warn`). Past `limit` (a backstop), one
+/// `Unknown` timeout row; a panicked walk is one `Unknown` row naming the
+/// panic.
+/// Test: `a_settings_walk_past_its_limit_is_one_timeout_row`,
+/// `a_partial_walk_is_a_definite_row_that_names_what_it_left_out_12500`.
 async fn hook_interpreter_rows_within(
     project_dir: Option<PathBuf>,
     limit: Duration,
 ) -> Vec<DoctorCheck> {
+    let deadline = std::time::Instant::now() + limit * WALK_SHARE_NUM / WALK_SHARE_DEN;
     let walk = tokio::task::spawn_blocking(move || {
-        super::doctor_repair::machine_wide_settings_files(
+        super::doctor_settings_walk::doctor_settings_files(
             project_dir.as_deref(),
             dirs::home_dir().as_deref(),
+            deadline,
         )
     });
     rows_from_walk(walk, limit).await
@@ -269,11 +280,22 @@ async fn hook_interpreter_rows_within(
 /// Grade a settings walk against `limit`; split out so a test can hand in a
 /// walk that never finishes.
 async fn rows_from_walk(
-    walk: tokio::task::JoinHandle<Vec<PathBuf>>,
+    walk: tokio::task::JoinHandle<super::doctor_settings_walk::SettingsWalk>,
     limit: Duration,
 ) -> Vec<DoctorCheck> {
     match trusty_mpm::core::doctor_bounded::within(HOOK_INTERPRETER, limit, walk).await {
-        Ok(Ok(files)) => trusty_mpm::core::hook_interpreter_doctor::hook_interpreter_rows(&files),
+        Ok(Ok(walk)) => {
+            let mut rows =
+                trusty_mpm::core::hook_interpreter_doctor::hook_interpreter_rows(&walk.files);
+            // #12500: a partial walk is stated, and is never a clean `Ok`.
+            if let (Some(note), Some(row)) = (walk.not_scanned(), rows.first_mut()) {
+                if walk.cut_short {
+                    row.status = row.status.worst(CheckStatus::Warn);
+                }
+                row.message = format!("{}; {note}", row.message);
+            }
+            rows
+        }
         Ok(Err(e)) => vec![DoctorCheck::new(
             HOOK_INTERPRETER,
             CheckStatus::Unknown,
@@ -412,6 +434,9 @@ async fn daemon_rows(daemon: &trusty_mpm::client::DaemonClient) -> Vec<DoctorChe
     );
     // #8454 S2c: read-only channel route policy rows, each load bounded.
     rows.extend(super::doctor_channels::channel_rows().await);
+    // #12715: one row per live session's MCP server older than its binary.
+    let drift = tokio::task::spawn_blocking(super::mcp_drift_hook::doctor_rows).await;
+    rows.extend(drift.unwrap_or_default());
     rows
 }
 
@@ -553,7 +578,7 @@ mod tests {
         let walk = tokio::task::spawn_blocking(move || {
             // Held until the test releases it, so the walk cannot finish first.
             let _ = held.recv();
-            Vec::new()
+            super::super::doctor_settings_walk::SettingsWalk::default()
         });
         let rows = tokio::time::timeout(
             Duration::from_secs(10),
@@ -567,5 +592,33 @@ mod tests {
         assert_eq!(rows[0].name, HOOK_INTERPRETER);
         assert_eq!(rows[0].status, CheckStatus::Unknown);
         assert!(rows[0].message.contains("timed out"), "{}", rows[0].message);
+    }
+
+    /// 🔴 #12500: a walk cut short by its own bound is a definite `Warn` row
+    /// that names what it left out — not the `Unknown` timeout row.
+    ///
+    /// Fails on `origin/main`: the walk had no bound of its own, so a large
+    /// home always ended in the timeout row.
+    #[tokio::test]
+    async fn a_partial_walk_is_a_definite_row_that_names_what_it_left_out_12500() {
+        let walk =
+            tokio::task::spawn_blocking(|| super::super::doctor_settings_walk::SettingsWalk {
+                files: Vec::new(),
+                worktrees_skipped: 3,
+                cut_short: true,
+            });
+        let rows = rows_from_walk(walk, Duration::from_secs(5)).await;
+        assert_eq!(rows[0].name, HOOK_INTERPRETER);
+        assert_eq!(rows[0].status, CheckStatus::Warn, "{}", rows[0].message);
+        assert!(
+            rows[0].message.contains("3 linked worktree(s)"),
+            "{}",
+            rows[0].message
+        );
+        assert!(
+            rows[0].message.contains("time bound"),
+            "{}",
+            rows[0].message
+        );
     }
 }

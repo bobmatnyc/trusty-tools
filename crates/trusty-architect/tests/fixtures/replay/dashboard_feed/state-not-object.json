@@ -1,0 +1,39 @@
+{
+  "version": 3,
+  "argv": [],
+  "stdin": "",
+  "env": {
+    "SESSIONS_DIR": "{ROOT}/sess",
+    "TRANSCRIPT_BASE": "{ROOT}/t",
+    "TZ": "UTC"
+  },
+  "files": {
+    "inbox/token-watch-state.json": "[1]",
+    "local/usage/ledger.jsonl": "{\"account\": \"ops@example.com\", \"pct5h\": 12, \"ts\": \"2026-11-27T11:00:00Z\", \"source\": \"probe\"}\n{\"account\": \"ops@example.com\", \"pct5h\": 99, \"ts\": \"2026-11-26T11:00:00Z\", \"source\": \"old\"}\n{\"account\": \"acct6\", \"pct5h\": 1, \"ts\": \"2026-11-27T12:00:00Z\"}\n{\"account\": \"dev@host.example.com\", \"pctwk\": 30, \"ts\": \"2026-11-27T10:00:00Z\"}\n",
+    "local/usage/token-hourly.jsonl": "{\"hour\": \"2026-11-27T12\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 100, \"units\": 0.5}\n{\"hour\": \"2026-11-27T08\", \"project\": \"-Users-x-proj\", \"session\": \"s-bb02\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 1000, \"units\": 1.25}\n{\"hour\": \"2026-11-27T08\", \"project\": \"-Users-x-proj\", \"session\": \"s-zz99\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 50, \"units\": 0.333}\n{\"hour\": \"2026-11-20T01\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 77777, \"units\": 50.0}\nnot json\n",
+    "sess/101.json": "{\"sessionId\": \"s-aa01\", \"tmux\": \"pm-alpha:0.0\"}",
+    "sess/102.json": "{\"sessionId\": \"s-bb02\", \"tmux\": \"pm-alpha:1.0\"}",
+    "sess/103.json": "{\"sessionId\": \"s-cc03\", \"tmux\": \"pm-beta:0.0\"}",
+    "sess/104.json": "{\"sessionId\": \"s-dd04\", \"tmux\": \"no-colon\"}",
+    "sess/notes.txt": "x",
+    "t/-Users-x-proj/s-aa01/subagents/agent-a1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\"}}\n",
+    "t/-Users-x-proj/s-aa01/subagents/agent-a2.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n",
+    "t/-Users-x-proj/s-aa01/subagents/agent-done.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"end_turn\"}}\n",
+    "t/-Users-x-proj/s-aa01/subagents/deep/agent-a3.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\"}}\n",
+    "t/-Users-x-proj/s-bb02/subagents/agent-b1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\"}}\n",
+    "t/-Users-x-proj/s-bb02/subagents/notes.txt": "x\n"
+  },
+  "reads": [
+    "inbox/token-watch-state.json",
+    "sess/101.json",
+    "sess/102.json",
+    "sess/103.json",
+    "sess/104.json",
+    "sess/notes.txt"
+  ],
+  "stdout": "",
+  "stderr": "dashboard_feed: AttributeError: 'list' object has no attribute 'setdefault'\n",
+  "exit": 1,
+  "writes": {},
+  "clock": 1795784400
+}

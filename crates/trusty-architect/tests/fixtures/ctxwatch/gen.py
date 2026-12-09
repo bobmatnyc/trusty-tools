@@ -1,8 +1,9 @@
 """Records the ctx-watch goldens for tests/ctxwatch_parity.rs (#12294).
 
-Run: python3 -I gen.py <architect checkout> <freeze sha> > golden.json
-Exports scripts/ at the freeze commit (freeze_source.py) and runs the frozen ctx-watch.py (with its
-self-ctx.py and ctx_bar.py imports) as a subprocess on synthetic worlds: a session registry, transcripts,
+Run: python3 -I gen.py <trusty-tools checkout> <bundled commit> > golden.json
+#12433: exports python/trusty-architect/scripts at the bundled commit (freeze_source.extract_bundled), the
+copy tm ships and the source of truth, and runs its ctx-watch.py (with its self-ctx.py import) as a
+subprocess on synthetic worlds: a session registry, transcripts,
 an IL state.json, a schedule, ctx-cycle.jsonl and an optional debounce state, all under one temp dir
 written as <W>. Every run passes --now. Liveness is real kill(pid, 0): pid 1 is alive (EPERM counts as
 alive) and pid 99999999 is above every pid_max, so it is dead on macOS and Linux; nothing is signalled.
@@ -21,11 +22,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import freeze_source  # noqa: E402
 
-CHECKOUT, FREEZE = sys.argv[1], sys.argv[2]
-SRC = freeze_source.extract(CHECKOUT, FREEZE)
-EXPORT = os.path.dirname(SRC)
-RAN = ["ctx-watch.py", "self-ctx.py", "ctx_bar.py"]
-SOURCE = freeze_source.source(CHECKOUT, FREEZE, RAN, SRC)
+TOOLS, BUNDLED = sys.argv[1], sys.argv[2]
+SRC = freeze_source.extract_bundled(TOOLS, BUNDLED)
+EXPORT = SRC[: -len(freeze_source.BUNDLED_DIR) - 1]   # the temp dir extract_bundled made
+RAN = ["ctx-watch.py", "self-ctx.py"]
+SOURCE = freeze_source.bundled_source(TOOLS, BUNDLED, RAN)
 
 LIVE, DEAD = 1, 99999999
 NOW_ISO = "2026-10-17T06:00:00Z"
@@ -118,9 +119,16 @@ CASES = [
             {"session": NAME, "exit": 0, "live": True, "ts": iso(NOW - 10)}])}), [N]),
     case("s1-clear-before-boundary-not-consumed", world(200_000, 30, il_at_boundary(30), signals=S1, files={
         "usage/ctx-cycle.jsonl": jl([{"session": NAME, "exit": 0, "live": True, "ts": iso(NOW - 3600)}])}), [N]),
-    case("s2-bar-at-boundary-clears", world(350_000, 30, il_at_boundary(30, stale=10), signals=["S2"]), [N]),
-    case("s2-approach-asks-boundary", world(315_000, 30, il_at_boundary(30, stale=10), signals=["S2"]), [N]),
-    case("s2-below-approach", world(314_999, 30, il_at_boundary(30, stale=10), signals=["S2"]), [N]),
+    # #12433: the bundled defaults, bar 250k and approach 220k.
+    case("s2-bar-at-boundary-clears", world(250_000, 30, il_at_boundary(30, stale=10), signals=["S2"]), [N]),
+    case("s2-260k-clears-under-the-default-bar", world(260_000, 30, il_at_boundary(30, stale=10), signals=["S2"]),
+         [N]),
+    case("s2-approach-asks-boundary", world(220_000, 30, il_at_boundary(30, stale=10), signals=["S2"]), [N]),
+    case("s2-below-approach", world(219_999, 30, il_at_boundary(30, stale=10), signals=["S2"]), [N]),
+    # #12433: an installation's schedule thresholds win over the defaults.
+    case("s2-schedule-thresholds-win", world(315_000, 30, il_at_boundary(30, stale=10), sched={
+        "thresholds": {"bar_ctx": 350_000, "approach_ctx": 315_000},
+        "sessions": [{"name": NAME, "project": "<W>/proj", "signals": ["S2"]}]}), [N]),
     case("s2-debounce-15-min", world(360_000, 30, il_at_boundary(30), signals=["S2"]),
          [N, ["--now", iso(NOW + 300)], ["--now", iso(NOW + 901)]]),
     case("s3-idle-599", world(160_000, 599, {"boundary_at": iso(NOW - 619)}, signals=["S3"]), [N]),
@@ -250,6 +258,6 @@ def run_cli(args):
 
 rows = [run(c) for c in CASES]
 cli = [run_cli(a) for a in CLI]
-print(json.dumps({"source": SOURCE, "now": NOW_ISO, "live_pid": LIVE, "dead_pid": DEAD, "env": ENV,
+print(json.dumps({"bundled_source": SOURCE, "now": NOW_ISO, "live_pid": LIVE, "dead_pid": DEAD, "env": ENV,
                   "cases": rows, "cli": cli}, indent=1, ensure_ascii=False))
 shutil.rmtree(EXPORT)

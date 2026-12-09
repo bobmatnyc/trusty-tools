@@ -24,6 +24,7 @@ fn create_req(id: &str, root_path: std::path::PathBuf) -> super::router::CreateI
         exclude_globs: None,
         profile: None,
         extensions: None,
+        extra_extensions: None,
         domain_terms: None,
         path_filter: None,
         include_docs: None,

@@ -91,7 +91,8 @@ fn tmux_command(pane: &str) -> Command {
     cmd
 }
 
-fn tmux_session(pane: &str) -> Option<String> {
+/// The tmux session of `pane`, bounded at 5 s (`datg._tmux_session`).
+pub(crate) fn tmux_session(pane: &str) -> Option<String> {
     session_from(tmux_command(pane), TMUX_WAIT)
 }
 

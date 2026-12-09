@@ -93,7 +93,8 @@ async fn recalled_ids(state: &AppState, palace: &str) -> Vec<String> {
 /// `memory_list` no longer lists it.
 /// Test: this test itself. Against the parent commit the pre-forget assertions
 /// pass identically and the corpus still returns the drawer id afterwards.
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_forgotten_drawer_leaves_the_lexical_corpus() {
     // The write path embeds; the mock keeps that off the ONNX download path.
     trusty_memory::engine::retrieval::seed_shared_embedder_with_mock();

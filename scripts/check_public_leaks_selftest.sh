@@ -9,6 +9,9 @@
 #   clean                 no hit, empty baseline              OK
 #   new-hit               a planted hit, not baselined        FAIL
 #   new-hit-<ID>          one planted line per pattern id     FAIL naming the id
+#   users-<form>          a named home, SharedFoo, shared, a  FAIL OPERATOR_PATH
+#                         bare Shared, Shared/<name>, ../,
+#                         //, .tsbx; the Shared/.tsb root     OK
 #   new-hit-host-<form>   myhost, printer, host.env .local,   FAIL HOSTNAME
 #                         a host under .local.<label>
 #   not-host-<form>       self field, self.local.x, threading,  OK
@@ -31,6 +34,13 @@
 #   paths-dir-unscannable a directory given, nothing scanned  FAIL SCAN_PATHS
 #   paths-dir-named       a directory beside a scanned file   OK, named on stderr
 #   rel-paths-shadow      the name exists under cwd and root  both scanned
+#   own-path-home         a file under a home/ dir, no baseline row  OK (#11641)
+#   own-path-content-hit  an operator path in that file's content    FAIL
+#   private-path          a path spelling the private name           FAIL PRIVATE_NAME
+#   brief-path            a clean file under the briefs dir          FAIL BRIEF_PATH
+#   own-path-home-root    a path rooted at a home/<user> dir         FAIL OPERATOR_PATH
+#   own-path-users        a path holding the -Users-<user> form      FAIL OPERATOR_PATH
+#   own-path-pub          a docs/ path spelling a PUB_* class        FAIL PUB_OWNER_RULING
 #   private-<form>        the name camel, glued, with digits, plural, hyphen,
 #                         underscore, URL and @ forms         FAIL PRIVATE_NAME
 #   private-near-miss     a different word                    OK
@@ -169,6 +179,29 @@ EMAIL|mail jdoe@${J}corp.io
 SLACK_ID|ping U0123${J}ABCD9 now
 EOF
 
+# Only the tutorial sandbox root /Users/Shared/.tsb passes; a named home, any
+# other path in the macOS Shared folder, and every near-miss still fire.
+while IFS='|' read -r form rc line; do
+  new_repo "users-$form"
+  w planted.md "$(eval "printf '%s' \"$line\"")"
+  if [[ "$rc" == 0 ]]; then
+    expect "users-$form" 0 "0 baselined hit(s) — OK"
+  else
+    expect "users-$form" 1 "FAIL OPERATOR_PATH: planted.md:1"
+  fi
+done <<'EOF'
+named|1|see /Users${J}/jdoe/src
+shared|0|see /Users${J}/Shared/.tsb/t.x
+shared-prefix|1|see /Users${J}/SharedFoo/x
+shared-lower|1|see /Users${J}/shared/x
+shared-bare|1|see /Users${J}/Shared now
+shared-dotdot|1|see /Users${J}/Shared/../jdoe/x
+shared-double-slash|1|see /Users${J}/Shared//jdoe
+shared-named|1|see /Users${J}/Shared/jdoe/x
+shared-tsbx|1|see /Users${J}/Shared/.tsbx/x
+shared-tsb-root|0|see /Users${J}/Shared/.tsb/t.abcdefgh/h
+EOF
+
 # #12395: a real host fires, including one named under the env-local file name.
 # #12397: a host under `.local.<label>` fires too.
 while IFS='|' read -r form line; do
@@ -271,6 +304,30 @@ w n.md "$HOST_LINE"
 w sub/n.md 'a clean sub page'
 SUBDIR=sub ARGS="n.md" expect rel-paths-shadow 1 "FAIL ${EH}: n.md:1"
 result rel-paths-shadow-count "public-leaks: scanned=2 given=1 excluded=0 baselined=1 private_names=NOT_RUN result=FAIL"
+
+# #11641: a home/ dir below the root is no OPERATOR_PATH hit in a path.
+HOME_FILE="src/tui/home${J}/mod.rs"
+new_repo own-path-home
+w "$HOME_FILE" '// renders the home screen'
+expect own-path-home 0 "2 file(s) scanned, 0 baselined hit(s) — OK"
+w "$HOME_FILE" "// reads /home${J}/jdoe/.config"
+expect own-path-content-hit 1 "FAIL OPERATOR_PATH: $HOME_FILE:1: 1 hit(s), baseline allows 0"
+new_repo private-path
+w zorp/notes.md '# a clean page'
+expect private-path 1 "FAIL PRIVATE_NAME: zorp/notes.md:0" PUBLIC_LEAK_PRIVATE_NAMES_FILE="$NAMES"
+new_repo brief-path
+w "docs/${J}briefs/x.md" '# a clean page'
+expect brief-path 1 "FAIL BRIEF_PATH: docs/${J}briefs/x.md:0"
+# #11641: a path carrying a home form, or a PUB_* class under docs/, still fails.
+new_repo own-path-home-root
+w "home${J}/jdoe/notes.md" '# a clean page'
+expect own-path-home-root 1 "FAIL OPERATOR_PATH: home${J}/jdoe/notes.md:0"
+new_repo own-path-users
+w "projects/-Users${J}-jdoe-repo/notes.md" '# a clean page'
+expect own-path-users 1 "FAIL OPERATOR_PATH: projects/-Users${J}-jdoe-repo/notes.md:0"
+new_repo own-path-pub
+w "docs/owner${J}-ruling-cap.md" '# a clean page'
+expect own-path-pub 1 "FAIL PUB_OWNER_RULING: docs/owner${J}-ruling-cap.md:0"
 
 # The private-name class: every glued form of the synthetic name.
 while IFS='|' read -r form line; do

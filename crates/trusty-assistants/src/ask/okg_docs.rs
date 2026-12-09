@@ -1,0 +1,395 @@
+//! Query terms and document titles over one instance's OKG (#12832).
+//!
+//! Why: a manuscript asked for by its title was found by chance. `okg_search`
+//! matched the whole query as one line substring, and an ingested file's
+//! front matter carries `title: <file stem>`, so the real title, the
+//! document's heading, was not a title anywhere.
+//! What:
+//! - [`terms`] and [`has_term`]: a query's words, and whether a lower-cased
+//!   text holds one at the start of a word.
+//! - [`Document`] and [`documents`]: each OKG file with front matter, its
+//!   titles (first `# ` heading, then the front matter `title`) and its
+//!   source file: the registered doc store's file named by `source_path`
+//!   when it exists, else the OKG file itself ([`Sources`]).
+//! - [`closest_titles`], [`named_title`] and [`editor_link`].
+//! - [`requested_title`] and [`title_match`]: an explicit by-title request
+//!   and the document with exactly that title (#12832 item 11).
+//!
+//! It reads only; it never writes, spawns or connects.
+//! Test: `super::tests::writing_unit_tests`.
+
+use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
+use trusty_okf::build::registry::{Locator, SourceRegistry};
+
+/// Bytes read from the top of a file for its front matter and heading.
+const HEAD_BYTES: usize = 16 * 1024;
+
+/// Most closest titles [`closest_titles`] returns.
+pub const MAX_CLOSEST: usize = 3;
+
+/// The editor route that opens a file by its absolute path (prototype chat,
+/// `GET /api/docs/locate`).
+pub const EDITOR_ROUTE: &str = "/docs?file=";
+
+/// The words of `query`: lower-cased, split on whitespace, with leading and
+/// trailing punctuation trimmed; empty words dropped, repeats kept once.
+/// Test: `super::tests::writing_unit_tests::terms_trim_punctuation_and_repeats`.
+pub fn terms(query: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in query.to_lowercase().split_whitespace() {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        if !word.is_empty() && !out.iter().any(|w| w == word) {
+            out.push(word.to_string());
+        }
+    }
+    out
+}
+
+/// Whether the lower-cased `text` holds `term` where a word starts: no
+/// letter or digit just before it, so `catch` matches `catch-up` and
+/// `noon` does not match `afternoon`.
+/// Test: `super::tests::writing_unit_tests::a_term_matches_only_at_a_word_start`.
+pub fn has_term(text: &str, term: &str) -> bool {
+    text.match_indices(term).any(|(i, _)| {
+        !text[..i]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric)
+    })
+}
+
+/// One OKG file that carries front matter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Document {
+    /// The path under the OKG, `/`-separated.
+    pub rel: String,
+    /// Its titles: the first `# ` heading, then the front matter `title`.
+    pub titles: Vec<String>,
+    /// The file to open: the doc store's source file, else the OKG file.
+    pub source: PathBuf,
+}
+
+impl Document {
+    /// The first title holding every term of `terms`, if any.
+    pub fn title_with(&self, terms: &[String]) -> Option<&str> {
+        self.titles
+            .iter()
+            .find(|t| {
+                let lower = t.to_lowercase();
+                !terms.is_empty() && terms.iter().all(|w| has_term(&lower, w))
+            })
+            .map(String::as_str)
+    }
+}
+
+/// The titles and source fields at the top of one file.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Head {
+    /// First `# ` heading, then the front matter `title`, without repeats.
+    pub titles: Vec<String>,
+    /// The front matter `source_id`.
+    pub source_id: Option<String>,
+    /// The front matter `source_path`.
+    pub source_path: Option<String>,
+}
+
+/// The front matter and first heading of `text`; `None` without front matter.
+///
+/// What: front matter is `---` on line 1 to the next `---` or `...`, read as
+/// YAML; a block that is not a YAML mapping yields no fields. The heading is
+/// the first line of the body starting `# `, with closing `#`s trimmed.
+/// Test: `super::tests::writing_unit_tests::the_heading_is_the_first_title`.
+pub fn parse_head(text: &str) -> Option<Head> {
+    let rest = text.strip_prefix("---\n")?;
+    let mut yaml = String::new();
+    let mut body = None;
+    let mut at = 0;
+    for line in rest.split_inclusive('\n') {
+        at += line.len();
+        let bare = line.trim_end();
+        if bare == "---" || bare == "..." {
+            body = Some(&rest[at..]);
+            break;
+        }
+        yaml.push_str(line);
+    }
+    let body = body?;
+    let fields: serde_yaml::Mapping = serde_yaml::from_str(&yaml).unwrap_or_default();
+    let field = |key: &str| {
+        fields
+            .get(key)
+            .and_then(serde_yaml::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let mut titles = Vec::new();
+    let heading = body
+        .lines()
+        .find_map(|l| l.strip_prefix("# "))
+        .map(|h| h.trim().trim_end_matches('#').trim().to_string())
+        .filter(|h| !h.is_empty());
+    titles.extend(heading);
+    if let Some(title) = field("title")
+        && !titles.contains(&title)
+    {
+        titles.push(title);
+    }
+    Some(Head {
+        titles,
+        source_id: field("source_id"),
+        source_path: field("source_path"),
+    })
+}
+
+/// The OKG's source registry, read once, for [`Sources::source_of`].
+pub struct Sources {
+    okg: PathBuf,
+    registry: Option<SourceRegistry>,
+}
+
+impl Sources {
+    /// Read `<okg>/_sources/registry.toml`. An unreadable registry is logged
+    /// and leaves every document at its OKG file.
+    pub fn load(okg: &Path) -> Self {
+        let registry = match SourceRegistry::load(okg) {
+            Ok(registry) => Some(registry),
+            Err(e) => {
+                tracing::warn!(error = %e, "ask: OKG source registry unreadable; documents point at their OKG files");
+                None
+            }
+        };
+        Self {
+            okg: okg.to_path_buf(),
+            registry,
+        }
+    }
+
+    /// The file a document with `head` at `okg_file` stands for.
+    ///
+    /// What: the doc store directory registered for `source_id`, joined with
+    /// a relative `source_path` holding no `..`, when that file exists; in
+    /// every other case `okg_file`, which exists. Never a path that was not
+    /// checked.
+    /// Test: `super::tests::writing_unit_tests::a_document_points_at_its_source_file`,
+    /// `super::tests::writing_unit_tests::an_unreadable_registry_points_at_the_okg_file`.
+    pub fn source_of(&self, head: &Head, okg_file: &Path) -> PathBuf {
+        let found = (|| {
+            let spec = self.registry.as_ref()?.get(head.source_id.as_deref()?)?;
+            let Locator::DocStore { path, .. } = &spec.locator else {
+                return None;
+            };
+            let rel = Path::new(head.source_path.as_deref()?);
+            let plain = rel.components().all(|c| matches!(c, Component::Normal(_)));
+            let file = self.okg.join(path).join(rel);
+            (plain && file.is_file()).then_some(file)
+        })();
+        found.unwrap_or_else(|| okg_file.to_path_buf())
+    }
+}
+
+/// The first [`HEAD_BYTES`] of `path` as text, cut back to a char boundary.
+fn read_head(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut bytes = Vec::with_capacity(HEAD_BYTES);
+    std::fs::File::open(path)?
+        .take(HEAD_BYTES as u64)
+        .read_to_end(&mut bytes)?;
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) => {
+            let valid = e.utf8_error().valid_up_to();
+            let mut bytes = e.into_bytes();
+            bytes.truncate(valid);
+            String::from_utf8(bytes).unwrap_or_default()
+        }
+    })
+}
+
+/// Every document under `okg`, in file-name order, reading at most `budget`
+/// files. Unreadable files are skipped and counted in a debug line.
+/// Test: `super::tests::writing_unit_tests::a_document_points_at_its_source_file`.
+pub fn documents(okg: &Path, budget: usize) -> Vec<Document> {
+    documents_with_skips(okg, budget).0
+}
+
+// #12860: `source_labels` turns its check off when a title may be missing.
+/// [`documents`], and the number of markdown files it could not read.
+/// Test: `super::tests::source_labels_tests::an_unreadable_markdown_file_leaves_the_answer_alone`.
+pub fn documents_with_skips(okg: &Path, budget: usize) -> (Vec<Document>, usize) {
+    let sources = Sources::load(okg);
+    let mut out = Vec::new();
+    let mut read = 0;
+    let mut skipped = 0;
+    for entry in walkdir::WalkDir::new(okg)
+        .follow_links(false)
+        .sort_by_file_name()
+        .into_iter()
+        .flatten()
+    {
+        let path = entry.path();
+        let markdown = path
+            .extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|x| x == "md" || x == "markdown");
+        if !entry.file_type().is_file() || !markdown {
+            continue;
+        }
+        if read == budget {
+            break;
+        }
+        read += 1;
+        let Ok(text) = read_head(path) else {
+            skipped += 1;
+            continue;
+        };
+        let Some(head) = parse_head(&text).filter(|h| !h.titles.is_empty()) else {
+            continue;
+        };
+        out.push(Document {
+            rel: rel_path(okg, path),
+            source: sources.source_of(&head, path),
+            titles: head.titles,
+        });
+    }
+    if skipped > 0 {
+        tracing::debug!(skipped, "ask: OKG files unreadable for titles");
+    }
+    (out, skipped)
+}
+
+/// `path` under `root`, `/`-separated.
+pub fn rel_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+/// Lower-cased letters and digits of `s`, every other run one space.
+// #12860: shared with `source_labels`, which matches labels by these words.
+pub fn normalize(s: &str) -> String {
+    let spaced: String = s
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect();
+    spaced.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The character trigrams of ` <normalized s> `.
+fn trigrams(s: &str) -> std::collections::BTreeSet<Vec<char>> {
+    let padded: Vec<char> = format!(" {} ", normalize(s)).chars().collect();
+    padded.windows(3).map(<[char]>::to_vec).collect()
+}
+
+/// Up to [`MAX_CLOSEST`] titles nearest `query` by shared character
+/// trigrams (Jaccard), best first, ties in document order; titles sharing
+/// none are left out.
+/// Test: `super::tests::writing_unit_tests::closest_titles_rank_by_shared_trigrams`.
+pub fn closest_titles(query: &str, docs: &[Document]) -> Vec<String> {
+    let want = trigrams(query);
+    let mut scored: Vec<(f64, usize, &str)> = Vec::new();
+    for (i, title) in docs.iter().flat_map(|d| d.titles.iter()).enumerate() {
+        let have = trigrams(title);
+        let shared = want.intersection(&have).count();
+        if shared > 0 && !scored.iter().any(|(_, _, t)| *t == title) {
+            let union = want.union(&have).count().max(1);
+            scored.push((shared as f64 / union as f64, i, title));
+        }
+    }
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    scored
+        .into_iter()
+        .take(MAX_CLOSEST)
+        .map(|(_, _, t)| t.to_string())
+        .collect()
+}
+
+/// The document whose title `question` holds as whole words, and that
+/// title; the longest such title wins. Titles of one word are skipped: a
+/// file-stem title (`draft`, `notes`) is an ordinary word in a question.
+/// Test: `super::tests::writing_unit_tests::a_question_names_a_title_by_its_words`.
+pub fn named_title<'a>(question: &str, docs: &'a [Document]) -> Option<(&'a Document, &'a str)> {
+    let question = format!(" {} ", normalize(question));
+    docs.iter()
+        .flat_map(|d| d.titles.iter().map(move |t| (d, t.as_str())))
+        .filter(|(_, t)| {
+            let title = normalize(t);
+            title.contains(' ') && question.contains(&format!(" {title} "))
+        })
+        .max_by_key(|(_, t)| normalize(t).len())
+}
+
+/// #12832 item 11: `by title:` and the title, up to a sentence or line end.
+static BY_TITLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\bby\s+title\s*:\s*([^\n]+?)\s*(?:[.!?](?:\s|$)|\n|$)").expect("static regex")
+});
+
+/// #12832 item 11: a document noun after `the|my|our`, then `titled`,
+/// `called` or `named`, then a title in double quotes.
+static TITLED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)\b(?:the|my|our)\s+(?:draft|document|doc|manuscript|article|file)\s+(?:titled|called|named)\s+["“]([^"”\n]+)["”]"#,
+    )
+    .expect("static regex")
+});
+
+/// The title an explicit by-title request names, or `None`.
+///
+/// Why: #12832 item 11 — a lookup naming a draft by title gets that draft
+/// or a not-found reply, never the model's generic no-access reply. A
+/// question this matches is a lookup only without a build or revise verb:
+/// `writing::lookup_title` decides that, not this function.
+/// What: two forms, case-insensitive, the first in this order:
+/// `by title:` then the title, which ends at the first `.`, `!` or `?`
+/// followed by a space or the text's end, or at a line end (so the second
+/// sentence of "by title: Noon Lantern. Give me the link." is not part of
+/// it, and a title holding such a mark is cut there); or `the|my|our`, one
+/// of `draft|document|doc|manuscript|article|file`, one of
+/// `titled|called|named`, and a title in straight or curly double quotes,
+/// which ends at the closing quote. Double quotes around a `by title:` title
+/// are trimmed. Any other question is `None`: `by title` with no colon,
+/// `titled` after another noun or without quotes, an empty title.
+/// Test: `super::tests::writing_tests::a_by_title_request_for_a_missing_title_says_not_found`,
+/// `super::tests::writing_tests::a_titled_request_for_a_missing_title_says_not_found`,
+/// `super::tests::writing_tests::a_title_in_another_sense_gets_no_by_title_reply`.
+pub fn requested_title(question: &str) -> Option<String> {
+    let found = BY_TITLE
+        .captures(question)
+        .or_else(|| TITLED.captures(question))?;
+    let title = found.get(1)?.as_str().trim();
+    let title = title
+        .trim_matches(|c: char| matches!(c, '"' | '“' | '”'))
+        .trim();
+    (!title.is_empty()).then(|| title.to_string())
+}
+
+/// The document with a title equal to `title` once both are [`normalize`]d,
+/// and that title; a one-word title counts (#12832 item 11, Architect
+/// ruling: only on the explicit by-title form, which is this caller).
+/// Test: `super::tests::writing_tests::a_one_word_title_is_looked_up_only_on_the_by_title_form`.
+pub fn title_match<'a>(title: &str, docs: &'a [Document]) -> Option<(&'a Document, &'a str)> {
+    let want = normalize(title);
+    docs.iter()
+        .flat_map(|d| d.titles.iter().map(move |t| (d, t.as_str())))
+        .find(|(_, t)| !want.is_empty() && normalize(t) == want)
+}
+
+/// The editor link that opens `file`: [`EDITOR_ROUTE`] and the path,
+/// percent-encoded except for letters, digits and `-._~/`.
+/// Test: `super::tests::writing_unit_tests::the_editor_link_encodes_the_path`.
+pub fn editor_link(file: &Path) -> String {
+    let mut out = String::from(EDITOR_ROUTE);
+    for byte in file.to_string_lossy().bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
