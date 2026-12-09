@@ -29,6 +29,10 @@ path = "src/main.rs"
 [dependencies]
 redb.workspace = true
 libc.workspace = true
+# #13151: an acked queue record keeps only a SHA-256 of its payload for dedup.
+# The workspace's pinned digest, already in Cargo.lock; the only digest in
+# this crate's tree today is `ring`, reached through reqwest's TLS stack.
+sha2.workspace = true
 # `uds`: the hardened socket, the JSON-RPC stream writer and the
 # `events.subscribe` frame types (#9075). `console-metrics`: the
 # `ConsoleMetricsReport` that `events.console_metrics` answers (#10906); it

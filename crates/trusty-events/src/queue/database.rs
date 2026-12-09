@@ -4,7 +4,8 @@
 //! Why: a message must survive a crash between the publish reply and the
 //! stream send, and the record and its index must never disagree. One redb
 //! write transaction per publish or ack gives both.
-//! What: `messages` maps (recipient, id) to the record and its status;
+//! What: `messages` maps (recipient, id) to the whole message while it is
+//! queued, and to a payload-free receipt (its SHA-256 digest) once acked;
 //! `pending` maps (recipient, seq) to the id of each unacked message, in
 //! publish order; `pending_counts` caps a recipient at [`MAX_PENDING`];
 //! `last_seq` hands out the store-wide sequence. A publish or an ack updates
@@ -18,13 +19,14 @@ use std::path::Path;
 use anyhow::Context;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::store::{AckOutcome, Published, QueueError, QueueStore};
 use super::wire::{MessageStatus, QueuedMessage};
 
 /// The database file inside the queue directory.
 pub(super) const DATABASE_FILE: &str = "queue.redb";
-const MESSAGES: TableDefinition<(&str, &str), &[u8]> = TableDefinition::new("messages");
+pub(super) const MESSAGES: TableDefinition<(&str, &str), &[u8]> = TableDefinition::new("messages");
 const PENDING: TableDefinition<(&str, u64), &str> = TableDefinition::new("pending");
 const LAST_SEQ: TableDefinition<(), u64> = TableDefinition::new("last_seq");
 const COUNTS: TableDefinition<&str, u64> = TableDefinition::new("pending_counts");
@@ -33,11 +35,32 @@ const COUNTS: TableDefinition<&str, u64> = TableDefinition::new("pending_counts"
 /// Test: `super::tests::full_recipient_keeps_duplicate_receipts_and_other_recipients_available`.
 pub(super) const MAX_PENDING: u64 = 1000;
 
-/// One stored message and its delivery state.
+/// One stored message, by delivery state.
+///
+/// Why: an acked payload (up to 1 MiB) is dead weight; dedup needs only the
+/// id, which is the key, and a digest of the content (#13151).
+/// What: `Queued` holds the whole message; `Delivered` holds only the
+/// SHA-256 of the payload's JSON encoding.
+/// Test: `super::tests::an_acked_record_keeps_no_payload`.
 #[derive(Serialize, Deserialize)]
-struct Record {
-    message: QueuedMessage,
-    status: MessageStatus,
+#[serde(tag = "status", rename_all = "snake_case")]
+enum Record {
+    /// Not yet acked: sent on every stream the recipient opens.
+    Queued {
+        /// The message as published.
+        message: QueuedMessage,
+    },
+    /// Acked: kept for dedup, never pruned yet.
+    Delivered {
+        /// SHA-256 of the payload's JSON encoding.
+        digest: [u8; 32],
+    },
+}
+
+/// SHA-256 of `payload`'s JSON encoding, the content a receipt is compared on.
+fn digest(payload: &serde_json::Value) -> Result<[u8; 32], QueueError> {
+    let bytes = serde_json::to_vec(payload).context("encode payload for its digest")?;
+    Ok(Sha256::digest(bytes).into())
 }
 
 /// The durable queue store over one redb database.
@@ -102,11 +125,20 @@ impl QueueStore for RedbStore {
             if let Some(row) = messages.get((recipient, id)).context("lookup message")? {
                 let old: Record =
                     serde_json::from_slice(row.value()).context("decode stored message")?;
-                if old.message.payload != payload {
+                // #13151: an acked receipt has no payload; compare digests.
+                let (status, same) = match old {
+                    Record::Queued { message } => {
+                        (MessageStatus::Queued, message.payload == payload)
+                    }
+                    Record::Delivered { digest: stored } => {
+                        (MessageStatus::Delivered, stored == digest(&payload)?)
+                    }
+                };
+                if !same {
                     return Err(QueueError::Conflict);
                 }
                 return Ok(Published {
-                    status: old.status,
+                    status,
                     duplicate: true,
                 });
             }
@@ -130,7 +162,7 @@ impl QueueStore for RedbStore {
             let seq = previous
                 .checked_add(1)
                 .context("queue sequence exhausted")?;
-            let record = Record {
+            let record = Record::Queued {
                 message: QueuedMessage {
                     recipient: recipient.into(),
                     message_id: id.into(),
@@ -138,7 +170,6 @@ impl QueueStore for RedbStore {
                     seq,
                     published_at_ms: chrono::Utc::now().timestamp_millis(),
                 },
-                status: MessageStatus::Queued,
             };
             let bytes = serde_json::to_vec(&record).context("encode message")?;
             messages
@@ -179,9 +210,12 @@ impl QueueStore for RedbStore {
                 .get((recipient, id.value()))
                 .context("read message")?
                 .context("missing indexed message")?;
-            let record: Record =
-                serde_json::from_slice(row.value()).context("decode pending message")?;
-            batch.push(record.message);
+            match serde_json::from_slice(row.value()).context("decode pending message")? {
+                Record::Queued { message } => batch.push(message),
+                Record::Delivered { .. } => {
+                    return Err(anyhow::anyhow!("pending index names a delivered message").into());
+                }
+            }
         }
         Ok(batch)
     }
@@ -190,13 +224,14 @@ impl QueueStore for RedbStore {
         let tx = self.0.begin_write().context("begin acknowledgement")?;
         {
             let mut messages = tx.open_table(MESSAGES).context("open messages")?;
-            let mut record: Record = match messages.get((recipient, id)).context("read message")? {
+            let record: Record = match messages.get((recipient, id)).context("read message")? {
                 None => return Ok(AckOutcome::Unknown),
                 Some(row) => serde_json::from_slice(row.value()).context("decode message")?,
             };
-            if record.status == MessageStatus::Delivered {
-                return Ok(AckOutcome::AlreadyDelivered);
-            }
+            let message = match record {
+                Record::Delivered { .. } => return Ok(AckOutcome::AlreadyDelivered),
+                Record::Queued { message } => message,
+            };
             let mut counts = tx.open_table(COUNTS).context("open pending counts")?;
             let count = counts
                 .get(recipient)
@@ -209,14 +244,17 @@ impl QueueStore for RedbStore {
                     count.checked_sub(1).context("invalid pending count")?,
                 )
                 .context("decrement pending count")?;
-            record.status = MessageStatus::Delivered;
-            let bytes = serde_json::to_vec(&record).context("encode receipt")?;
+            // #13151: the receipt replaces the payload in this same transaction.
+            let receipt = Record::Delivered {
+                digest: digest(&message.payload)?,
+            };
+            let bytes = serde_json::to_vec(&receipt).context("encode receipt")?;
             messages
                 .insert((recipient, id), bytes.as_slice())
                 .context("record receipt")?;
             tx.open_table(PENDING)
                 .context("open pending index")?
-                .remove((recipient, record.message.seq))
+                .remove((recipient, message.seq))
                 .context("remove pending entry")?;
         }
         tx.commit().context("commit acknowledgement")?;

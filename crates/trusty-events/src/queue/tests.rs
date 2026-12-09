@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-use super::database::{DATABASE_FILE, RedbStore};
+use super::database::{DATABASE_FILE, MESSAGES, RedbStore};
 use super::store::{AckOutcome, Published, QueueError, QueueStore};
 use super::wire::{
     METHOD_QUEUE_ACK, METHOD_QUEUE_PUBLISH, METHOD_QUEUE_STREAM, MessageStatus, QueuedMessage,
@@ -519,4 +519,94 @@ async fn full_recipient_keeps_duplicate_receipts_and_other_recipients_available(
         result(&publish(&shared, "overflow", json!(1)).await)["status"],
         "queued"
     );
+}
+
+/// The stored record for (ALICE, `id`), read straight from the database file
+/// in `dir` once no store holds it open.
+fn raw_record(dir: &Path, id: &str) -> Value {
+    use redb::ReadableDatabase as _;
+    let db = redb::Database::open(dir.join(DATABASE_FILE)).expect("open the database");
+    let tx = db.begin_read().expect("begin read");
+    let table = tx.open_table(MESSAGES).expect("open messages");
+    let row = table
+        .get((ALICE, id))
+        .expect("read")
+        .expect("a stored record");
+    serde_json::from_slice(row.value()).expect("a JSON record")
+}
+
+const MARKER: &str = "payload-marker-13151";
+
+/// Assert the stored record for `id` is an acked receipt with no payload.
+fn assert_receipt_without_payload(dir: &Path, id: &str) {
+    let record = raw_record(dir, id);
+    assert_eq!(record["status"], "delivered", "{record}");
+    assert!(record.get("message").is_none(), "{record}");
+    assert!(!record.to_string().contains(MARKER), "{record}");
+}
+
+// #13151: an ack drops the payload in its own transaction.
+#[test]
+fn an_acked_record_keeps_no_payload() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let store = RedbStore::open(tmp.path()).expect("open");
+    store
+        .publish(ALICE, "m", json!({"prompt": MARKER}))
+        .expect("publish");
+    store
+        .publish(ALICE, "kept", json!({"prompt": MARKER}))
+        .expect("publish");
+    assert_eq!(store.ack(ALICE, "m").expect("ack"), AckOutcome::Delivered);
+    drop(store);
+
+    assert_receipt_without_payload(tmp.path(), "m");
+    let unacked = raw_record(tmp.path(), "kept");
+    assert_eq!(unacked["message"]["payload"]["prompt"], MARKER, "{unacked}");
+}
+
+#[test]
+fn a_same_content_republish_after_ack_is_delivered_without_its_payload() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let store = RedbStore::open(tmp.path()).expect("open");
+    let payload = json!({"prompt": MARKER, "n": 1});
+    store.publish(ALICE, "m", payload.clone()).expect("publish");
+    store.ack(ALICE, "m").expect("ack");
+    let again = store.publish(ALICE, "m", payload).expect("republish");
+    assert_eq!(
+        again,
+        Published {
+            status: MessageStatus::Delivered,
+            duplicate: true
+        }
+    );
+    assert!(pending(&store).is_empty(), "not queued again");
+    drop(store);
+    assert_receipt_without_payload(tmp.path(), "m");
+}
+
+#[test]
+fn a_different_content_republish_after_ack_is_a_conflict_across_a_reopen() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let store = RedbStore::open(tmp.path()).expect("open");
+    store
+        .publish(ALICE, "m", json!({"prompt": MARKER}))
+        .expect("publish");
+    store.ack(ALICE, "m").expect("ack");
+    assert!(matches!(
+        store.publish(ALICE, "m", json!({"prompt": "other"})),
+        Err(QueueError::Conflict)
+    ));
+    drop(store);
+
+    let reopened = RedbStore::open(tmp.path()).expect("reopen");
+    assert!(matches!(
+        reopened.publish(ALICE, "m", json!({"prompt": "other"})),
+        Err(QueueError::Conflict)
+    ));
+    let same = reopened
+        .publish(ALICE, "m", json!({"prompt": MARKER}))
+        .expect("same");
+    assert_eq!(same.status, MessageStatus::Delivered);
+    drop(reopened);
+    assert_receipt_without_payload(tmp.path(), "m");
 }

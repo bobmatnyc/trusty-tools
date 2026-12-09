@@ -58,7 +58,8 @@ pub(crate) trait QueueStore: Send + Sync + 'static {
         limit: usize,
     ) -> Result<Vec<QueuedMessage>, QueueError>;
 
-    /// Mark `message_id` for `recipient` delivered.
+    /// Mark `message_id` for `recipient` delivered, keeping only a digest of
+    /// its payload for dedup.
     fn ack(&self, recipient: &str, message_id: &str) -> Result<AckOutcome, QueueError>;
 }
 

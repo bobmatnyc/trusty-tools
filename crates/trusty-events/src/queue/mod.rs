@@ -17,6 +17,8 @@
 //! closes, so two streams never hold the same unacked message. A
 //! store error is an RPC error, never a success. Backoff, dead letters and
 //! `not_before` are later phases.
+//! Retention: an ack drops the payload; the acked id and a digest of its
+//! content stay for dedup and are not pruned yet (#13151).
 //! Test: `super::queue::tests`, `tests/daemon_queue.rs`.
 
 mod database;
