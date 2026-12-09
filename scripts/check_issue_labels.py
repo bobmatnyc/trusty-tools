@@ -98,9 +98,11 @@ def decide(issue, comments, types, components):
         out["add_label"] = "no" if FLAG_LABEL in labels else "yes"
         return out
     out["decision"] = "pass"
-    # Clear only what this workflow set: needs a bot-authored marker comment.
-    already = marker is not None and PASS_LINE in (marker.get("body") or "")
-    if marker is not None and not (already and FLAG_LABEL not in labels):
+    # Clear only on the workflow's own FLAGGED -> pass transition: the bot
+    # marker still shows the missing-labels text. A marker already showing
+    # pass means any `needs-triage` now present was set by a human.
+    flagged = marker is not None and PASS_LINE not in (marker.get("body") or "")
+    if flagged:
         out["action"] = "clear"
         out["remove_label"] = "yes" if FLAG_LABEL in labels else "no"
     else:
@@ -136,7 +138,7 @@ def main(argv):
         print(f"error: {e}", file=sys.stderr)
         return 2
     # Fail closed: an unparsed list would flag every issue (or none).
-    if len(types) < 6 or len(components) < 10:
+    if len(types) != 6 or len(components) < 30:
         print("error: could not read the label lists from TICKETING.md", file=sys.stderr)
         return 2
     out = decide(issue, comments, types, components)

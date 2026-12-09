@@ -29,6 +29,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       issues: write
+    defaults:
+      run:
+        shell: bash   # -eo pipefail: any failed pipeline stage fails the step
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
@@ -36,6 +39,8 @@ jobs:
     steps:
       # Default branch: TICKETING.md and the scripts come from there.
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Selftest (planted cases)
         run: ./scripts/check_issue_labels_selftest.sh
@@ -46,7 +51,9 @@ jobs:
         run: |
           gh api "repos/${REPO}/issues/${ISSUE}" > "${RUNNER_TEMP}/issue.json"
           gh api --paginate "repos/${REPO}/issues/${ISSUE}/comments" \
-            | jq -s 'add // []' > "${RUNNER_TEMP}/comments.json"
+            > "${RUNNER_TEMP}/comments.raw"
+          test -s "${RUNNER_TEMP}/comments.raw"
+          jq -s 'add // []' "${RUNNER_TEMP}/comments.raw" > "${RUNNER_TEMP}/comments.json"
 
       - name: Decide
         id: decide
@@ -55,7 +62,8 @@ jobs:
             --ticketing TICKETING.md \
             --issue "${RUNNER_TEMP}/issue.json" \
             --comments "${RUNNER_TEMP}/comments.json" \
-            --body-out "${RUNNER_TEMP}/body.md" | tee "${RUNNER_TEMP}/decision.txt"
+            --body-out "${RUNNER_TEMP}/body.md" > "${RUNNER_TEMP}/decision.txt"
+          cat "${RUNNER_TEMP}/decision.txt"
           # `missing=` is free text; keep it out of the step outputs.
           grep -v '^missing=' "${RUNNER_TEMP}/decision.txt" >> "${GITHUB_OUTPUT}"
 

@@ -47,6 +47,8 @@ case_run() {
 NONE='[]'
 BOTMARK="[{\"id\":7,\"body\":\"$MARK\\nmissing\",\"user\":{\"type\":\"Bot\"}}]"
 HUMANMARK="[{\"id\":8,\"body\":\"$MARK\\nmissing\",\"user\":{\"type\":\"User\"}}]"
+PASSMARK="[{\"id\":7,\"body\":\"$MARK\\nIssue label check: this issue now has the required labels.\",\"user\":{\"type\":\"Bot\"}}]"
+SUBSTR='[{"id":9,"body":"see no-component-label: x","user":{"type":"User"}}]'
 NOCOMP='[{"id":9,"body":"no-component-label: no crate owns docs/x","user":{"type":"User"}}]'
 
 case_run "pass"                   "bug,trusty-search,ws/tm-x"        User "$NONE" pass none ""
@@ -66,6 +68,9 @@ case_run "fail adds label"        "bug,ws/tm-x"                      User "$NONE
 case_run "fail, label already on" "bug,ws/tm-x,needs-triage"         User "$NONE" fail flag "add_label=no"
 case_run "fail, update marker"    "bug,ws/tm-x"                      User "$BOTMARK" fail flag "marker_comment_id=7"
 case_run "clear with marker"      "bug,trusty-search,ws/tm-x,needs-triage" User "$BOTMARK" pass clear "remove_label=yes"
+case_run "marker pass, no label: idempotent" "bug,trusty-search,ws/tm-x" User "$PASSMARK" pass none ""
+case_run "marker pass, human needs-triage kept" "bug,trusty-search,ws/tm-x,needs-triage" User "$PASSMARK" pass none ""
+case_run "no-component substring rejected" "bug,ws/tm-x" User "$SUBSTR" fail flag "a component label"
 case_run "human needs-triage kept" "bug,trusty-search,ws/tm-x,needs-triage" User "$NONE" pass none ""
 case_run "human marker not trusted" "bug,trusty-search,ws/tm-x,needs-triage" User "$HUMANMARK" pass none ""
 
