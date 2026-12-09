@@ -1,9 +1,10 @@
 //! Refuse a tool call that a read-only profile cannot make, naming the scope.
 //!
-//! Why: A profile minted with `setup --scopes readonly` (#10746 ok-T20) holds
-//! no write scope. Calling a write tool on it reaches Google, which answers
-//! `403 ACCESS_TOKEN_SCOPE_INSUFFICIENT` with "Request had insufficient
-//! authentication scopes" and does not say which scope is missing. The guard
+//! Why: A profile minted with `setup --scopes readonly` or `readonly-calendar`
+//! (#10746 ok-T20, #13118) holds no write scope. Calling a write tool on it
+//! reaches Google, which answers `403 ACCESS_TOKEN_SCOPE_INSUFFICIENT` with
+//! "Request had insufficient authentication scopes" and does not say which
+//! scope is missing. The guard
 //! answers before the request with the scope's name, so the caller knows to
 //! switch profile instead of retrying.
 //! What: [`readonly_refusal`] returns an error message when the acting
@@ -83,7 +84,8 @@ fn is_local_tool(name: &str) -> bool {
 /// Why: see the module doc. The check keys on the recorded scopes, not on a
 /// stored preset name, because the scopes are what Google enforces.
 /// What: `None` unless `granted` is non-empty and every entry is a
-/// [`READONLY_SCOPES`] member. On such a profile a local tool runs, a read
+/// [`READONLY_CALENDAR_SCOPES`] member (this covers both the `readonly` and
+/// `readonly-calendar` presets). On such a profile a local tool runs, a read
 /// tool runs when its read-only scope is granted, and every other tool is
 /// refused with the first scope it needs that the profile lacks.
 /// Test: `write_tool_on_readonly_profile_names_the_missing_scope`,

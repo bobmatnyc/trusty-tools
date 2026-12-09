@@ -46,8 +46,9 @@ impl ScopePreset {
     /// Why: Both entry points (`setup --scopes`, `add_account`'s `scopes`)
     /// must accept and refuse exactly the same values.
     /// What: `None` gives `Full`, today's behaviour. `Some("readonly")` gives
-    /// `ReadOnly`; `Some("readonly-calendar")` gives `ReadOnlyCalendar`. Any other value, including an empty string or a scope URL,
-    /// is an error naming the accepted presets.
+    /// `ReadOnly`; `Some("readonly-calendar")` gives `ReadOnlyCalendar`. Any
+    /// other value, including an empty string or a scope URL, is an error
+    /// naming the accepted presets.
     /// Test: `unknown_scope_preset_is_rejected`,
     /// `absent_preset_is_the_full_default`.
     pub fn parse(name: Option<&str>) -> Result<Self> {
