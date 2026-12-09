@@ -68,7 +68,7 @@ impl std::error::Error for AllowlistAddError {}
 /// the entry is written. Returns the matched classes. `allowlist_path` is
 /// injectable for tests; `None` uses the real path.
 /// Test: `add_with_opt_in_records_credential_class`,
-/// `add_without_opt_in_refuses_library_and_names_flag`.
+/// `add_without_opt_in_refuses_credential_root_and_names_flag`.
 fn add_to_allowlist_checked(
     mut entry: AllowlistEntry,
     allow_sensitive_path: bool,
