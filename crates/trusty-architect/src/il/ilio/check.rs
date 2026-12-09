@@ -5,8 +5,8 @@
 //! secrets, `pct`, reminders, and every id against the ledger (stale, re-issued,
 //! look-alike). The reject text `IL-REJECT <CODE> <field>: <expected>` is what the
 //! model reads and retries on, so it must match `ilio.py` exactly.
-//! What: [`grammar`] returns every grammar reject line (#13005), [`check`] the
-//! first one. The codes: NO-BLOCK, MISSING, ORDER, FIELD, LONG, SECRET, PCT,
+//! What: [`grammar`] returns every grammar reject line (#13005); the first reject
+//! of a whole check is [`super::dry::check_all`]'s first line. The codes: NO-BLOCK, MISSING, ORDER, FIELD, LONG, SECRET, PCT,
 //! REMIND, BADID, STALE-ID, RREF. [`parse_remind`] is the `REMIND` regex.
 //! Test: `golden_steps_match_python_byte_for_byte` (every reject code), `check_matches_python_on_more_blocks`,
 //! `ilio_check_warns_on_a_long_line_and_refuses_over_400`, `a_repeated_field_is_labelled`.
@@ -290,13 +290,6 @@ pub fn grammar(text: &str, st: &Json, lib: &Lib) -> Vec<String> {
         out.extend(check_row(k, v, &lab, st, &ids, lib));
     }
     out
-}
-
-/// The first grammar reject ([`grammar`]), or `None`; `il_agent` checks a handback with it.
-/// `ilio.py` `check` is the first line of `check_all`, which adds the planning problems:
-/// [`super::dry::check_all`].
-pub fn check(text: &str, st: &Json, lib: &Lib) -> Option<String> {
-    grammar(text, st, lib).into_iter().next()
 }
 
 #[cfg(test)]
