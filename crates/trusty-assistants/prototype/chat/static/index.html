@@ -1891,6 +1891,13 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     } catch (e) {
       say("send failed: " + e.message, aid); setActivity(aid, "failed", "failed · send: " + e.message);
       failNote(v.thread, "send failed: " + e.message); // #12453: in the transcript, not only in More
+      // #12453: the text and attachments go back into the message box, unless the owner moved on or typed again.
+      if (aid === current && v.threadId === turnThread && !$("text").value) {
+        $("text").value = text; fitText();
+        const pendingIDs = new Set(v.pending.map((a) => a.id));
+        v.pending.unshift(...atts.filter((a) => !pendingIDs.has(a.id)));
+        renderPending();
+      }
       v.submitting = false; v.inflight -= 1; refreshHeader(); renderSelector(); return;
     }
     streamTurn(aid, turnId, turnThread, started);

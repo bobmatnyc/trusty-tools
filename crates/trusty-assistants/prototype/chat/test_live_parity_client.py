@@ -89,6 +89,16 @@ STEPS = r"""
   const saved5 = ownBubble(evs()[0]);
   out.submitted = { saved: saved5.title, described: saved5.attrs["aria-description"],
     want: "Submitted " + new Date(1764864000 * 1000).toLocaleString() };
+  // 6. A send the server refuses puts its text and attachments back into the message box.
+  byId.file.files = [{ name: "a.md", size: 3 }]; byId.file.onchange(); await tick();
+  global.fetch = async (url, opts) => /chat\/turn$/.test(url)
+    ? { ok: false, status: 503, json: async () => ({ error: "backend down" }) } : realFetch(url, opts);
+  byId.text.value = "lost words"; byId.compose.onsubmit({ preventDefault() {} });
+  out.cleared = { text: byId.text.value, chips: byId.pending.children.length };
+  await tick();
+  global.fetch = realFetch;
+  out.restored = { text: byId.text.value, chips: byId.pending.children.length, send: byId.send.disabled,
+    note: thread().children.filter((n) => /\bfail\b/.test(n.className)).map((n) => n.textContent).pop() };
 """
 
 
@@ -153,6 +163,11 @@ class LiveParityClientTests(unittest.TestCase):
         sub = self.got["submitted"]
         self.assertEqual((sub.get("saved"), sub.get("described")), (sub["want"], sub["want"]))
         self.assertRegex(self.got.get("sent_title") or "", r"^Submitted \S")
+
+    def test_a_failed_send_puts_text_and_attachments_back(self) -> None:
+        self.assertEqual(self.got["cleared"], {"text": "", "chips": 0}, "the box empties while the turn is sent")
+        self.assertEqual(self.got["restored"], {"text": "lost words", "chips": 1, "send": False,
+                                                "note": "send failed: 503 backend down"})
 
 
 class ActionRowRuleTests(unittest.TestCase):
