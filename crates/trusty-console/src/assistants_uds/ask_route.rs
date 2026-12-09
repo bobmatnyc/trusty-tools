@@ -269,8 +269,13 @@ pub(crate) async fn ask_handler(
         question_bytes: None,
         outcome: "unknown",
     };
+    // #12453: from the listener mark alone; no header or body field reaches it.
+    let origin = super::owner_origin::ask_origin(
+        admitted.as_ref().map(|e| &e.0),
+        state.assistants_owner_login(),
+    );
     let response = if admitted.is_some() {
-        ask(&state, &raw_id, body, &mut log).await
+        ask(&state, &raw_id, body, origin, &mut log).await
     } else {
         // #11748 review: fail closed even if the route layer is ever lost.
         log.outcome = "ungated";
@@ -287,6 +292,8 @@ pub(crate) async fn ask_handler(
         peer_addr = %peer_addr,
         peer_login = %login,
         peer_node = %node,
+        // #12453: whether this ask went to the daemon as the owner's.
+        owner = origin.is_some(),
         question_bytes = log.question_bytes,
         outcome = log.outcome,
         status = response.status().as_u16(),
@@ -297,7 +304,13 @@ pub(crate) async fn ask_handler(
 }
 
 /// The ask itself; records its outcome in `log`.
-async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Response {
+async fn ask(
+    state: &AppState,
+    raw_id: &str,
+    body: Body,
+    origin: Option<super::AskOrigin>,
+    log: &mut AskLog,
+) -> Response {
     // #11748: validate before any filesystem or socket access.
     let id = match InstanceId::parse(raw_id) {
         Ok(id) => id,
@@ -372,6 +385,7 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
         files_session.as_ref(),
         parsed.thread_key.as_deref(),
         parsed.client_surface.as_deref(),
+        origin,
         limits,
     );
     match pending.await {

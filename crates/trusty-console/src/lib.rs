@@ -414,7 +414,19 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
 
     // ── service setup ───────────────────────────────────────────────────────
     let connectors = detect::all_connectors();
-    let state = server::AppState::new(connectors);
+    // #12453: owner asks only for the configured tailnet login; unset is none.
+    let owner_login = assistants_uds::owner_origin::owner_login_from_env();
+    match owner_login.as_deref() {
+        Some(login) => tracing::info!(
+            owner_login = login,
+            "assistants: tailnet asks from this login go as the owner's"
+        ),
+        None => tracing::info!(
+            "assistants: {} unset; no ask goes as the owner's",
+            assistants_uds::owner_origin::OWNER_LOGIN_ENV
+        ),
+    }
+    let state = server::AppState::new(connectors).with_assistants_owner_login(owner_login);
     // #9066: a bridge that cannot be built leaves every secrets route refusing.
     #[cfg(unix)]
     let state = match secrets_uds::SecretsBridge::for_home() {

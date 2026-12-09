@@ -72,7 +72,9 @@ impl AskOrigin {
     /// Whether a turn sent from `origin` may count as the owner's.
     ///
     /// What: only [`AskOrigin::Cli`]. `None` (an older client or the
-    /// console, which send no origin) and every other value are not.
+    /// console for a non-owner ask, which send no origin) and every other
+    /// value are not. The console sends `cli` only for its configured
+    /// tailnet owner login (trusty-console `owner_origin`, #12453).
     /// Test: `super::approval::tests::only_the_cli_origin_is_an_owner_channel`.
     pub fn is_owner_channel(origin: Option<Self>) -> bool {
         // #12453: fail closed; no other value, and no absent one, is the owner.
@@ -89,7 +91,8 @@ impl AskOrigin {
 /// is set only by [`AskTurn::engine`]; any other turn can neither propose
 /// nor grant. `owner_channel` (#12453) is cleared by
 /// [`AskTurn::off_owner_channel`] for an ask that did not come through an
-/// owner channel; such a turn can neither propose nor grant either. The
+/// owner channel; such a turn can neither propose nor grant either. `origin`
+/// is the request's origin, kept for the owner-action audit line. The
 /// fields are private so no caller sets them by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskTurn {
@@ -97,6 +100,8 @@ pub struct AskTurn {
     owner_text: Option<String>,
     from_engine: bool,
     owner_channel: bool,
+    // #12453 control 5: read by `owner_audit` only; decides nothing.
+    origin: Option<AskOrigin>,
 }
 
 impl AskTurn {
@@ -108,7 +113,21 @@ impl AskTurn {
             owner_text,
             from_engine: true,
             owner_channel: true,
+            origin: None,
         }
+    }
+
+    /// This turn, recording that its ask came from `origin` (#12453 control
+    /// 5). Changes no gate decision: [`AskTurn::off_owner_channel`] does that.
+    /// Test: `super::approval::tests::an_owner_propose_and_grant_each_write_one_audit_line`.
+    pub(in crate::ask) fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
+        self.origin = origin;
+        self
+    }
+
+    /// The origin the ask named, when [`AskTurn::with_origin`] recorded one.
+    pub fn origin(&self) -> Option<AskOrigin> {
+        self.origin
     }
 
     /// This turn, marked as not from an owner channel (#12453).
@@ -129,6 +148,7 @@ impl AskTurn {
             owner_text: None,
             from_engine: false,
             owner_channel: false,
+            origin: None,
         })
     }
 

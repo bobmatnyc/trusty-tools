@@ -149,7 +149,7 @@ pub struct AskRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_key: Option<String>,
     /// #12453: the entry point that sent the ask. Only [`AskOrigin::Cli`] is
-    /// an owner channel; absent (an older client, the console) and any value
+    /// an owner channel; absent (an older client, a non-owner console ask) and any value
     /// this build does not know are not, so their turns can neither propose
     /// nor grant a write action. Any protocol version carries it; an older
     /// daemon ignores it.

@@ -22,7 +22,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use trusty_common::uds::{UdsSecurityError, connect_hardened};
 
-use super::{AskReply, AskRequest, FilesSession, ReplyErrorKind, ReplyOutcome, sent_protocol};
+use super::{
+    AskOrigin, AskReply, AskRequest, FilesSession, ReplyErrorKind, ReplyOutcome, sent_protocol,
+};
 
 /// Bound on dialling the socket.
 ///
@@ -155,18 +157,30 @@ pub async fn ask_socket(
     thread_key: Option<&str>,
     limits: AskLimits,
 ) -> Result<Answered, AskFailure> {
-    ask_socket_with_surface(socket, question, files_session, thread_key, None, limits).await
+    ask_socket_with_surface(
+        socket,
+        question,
+        files_session,
+        thread_key,
+        None,
+        None,
+        limits,
+    )
+    .await
 }
 
 /// [`ask_socket`] with the client's reported surface (#12945), sent as the
-/// request's `client_surface`; the caller has checked it.
-/// Test: `ask_forwards_client_surface_as_metadata` (`tests/assistants_ask.rs`).
+/// request's `client_surface`; the caller has checked it. `origin` (#12453)
+/// goes as the request's `origin`; only `owner_origin::ask_origin` sets it.
+/// Test: `ask_forwards_client_surface_as_metadata` (`tests/assistants_ask.rs`),
+/// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`.
 pub(crate) async fn ask_socket_with_surface(
     socket: &Path,
     question: &str,
     files_session: Option<&FilesSession>,
     thread_key: Option<&str>,
     client_surface: Option<&str>,
+    origin: Option<AskOrigin>,
     limits: AskLimits,
 ) -> Result<Answered, AskFailure> {
     let run = async {
@@ -181,6 +195,7 @@ pub(crate) async fn ask_socket_with_surface(
             files_session,
             thread_key,
             client_surface,
+            origin,
             max_reply,
         )
         .await
@@ -230,6 +245,7 @@ async fn exchange(
     files_session: Option<&FilesSession>,
     thread_key: Option<&str>,
     client_surface: Option<&str>,
+    origin: Option<AskOrigin>,
     max_reply: usize,
 ) -> Result<Answered, AskFailure> {
     let (read, mut write) = stream.into_split();
@@ -246,6 +262,8 @@ async fn exchange(
         thread_key: thread_key.map(str::to_owned),
         // #12945: display only; absent keeps the old bytes.
         client_surface: client_surface.map(str::to_owned),
+        // #12453: the route's decision, never a client value; absent keeps the old bytes.
+        origin,
     };
     let mut line = serde_json::to_vec(&request).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     line.push(b'\n');
