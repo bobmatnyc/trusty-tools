@@ -404,6 +404,8 @@ pub(crate) async fn create_index_report(
         });
         // #11655: caps apply at registration; say so when these were ignored.
         super::create_size_caps::report_unapplied(&req, &registered, &mut body);
+        // #12936: so do the extra extensions.
+        super::create_extra_extensions::report_unapplied(&req, &registered, &mut body);
         return Ok(body);
     }
     // Issue #2336: reject a second live index over the same canonical
@@ -637,6 +639,9 @@ pub(crate) async fn create_index_report(
         .map(|e| e.trim_start_matches('.').to_string())
         .filter(|e| !e.is_empty())
         .collect();
+    // #12936: opt-in extensions beyond the walker's built-in list.
+    let extra_extensions =
+        super::index_config::sanitize_extensions(req.extra_extensions.clone().unwrap_or_default());
     let domain_terms: Vec<String> = req.domain_terms.clone().unwrap_or_default();
     let path_filter: Vec<String> = req
         .path_filter
@@ -712,6 +717,7 @@ pub(crate) async fn create_index_report(
             profile: Some(resolved_profile.name.clone()),
             profile_hash: Some(resolved_profile.hash.clone()),
             extensions: extensions.clone(),
+            extra_extensions: extra_extensions.clone(),
             domain_terms: domain_terms.clone(),
             path_filter: path_filter.clone(),
             include_docs,
@@ -847,6 +853,7 @@ pub(crate) async fn create_index_report(
         include_paths,
         exclude_globs,
         extensions,
+        extra_extensions,
         domain_terms,
         include_docs,
         respect_gitignore,

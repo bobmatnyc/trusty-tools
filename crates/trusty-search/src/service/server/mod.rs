@@ -20,6 +20,8 @@ mod contrib_graph;
 mod create_layout;
 // #11655: size-cap validation and the not-applied signal on create.
 mod create_size_caps;
+// #12936: `extra_extensions` is set at registration only; never drop it silently.
+mod create_extra_extensions;
 // #8167/#8232: a delete closes the index's redb and HNSW files first.
 mod delete_close;
 // #4087: query-time guard so a corpus-failed index fails loudly instead of
@@ -254,6 +256,9 @@ mod tests_contrib_graph;
 mod tests_denylist;
 #[cfg(test)]
 mod tests_grep;
+// #12936: `extra_extensions` on create, and search/grep over an admitted file.
+#[cfg(test)]
+mod tests_extra_extensions_12936;
 // #7674: the grep `glob` parameter must select the same files for two
 // sibling directories, and a glob that selects none must say so.
 #[cfg(test)]

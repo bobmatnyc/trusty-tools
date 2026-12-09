@@ -16,6 +16,9 @@
 #     languages    (list, optional) — restrict to these language identifiers
 #                                     (rust, python, typescript, javascript,
 #                                      go, java, c, cpp). Default = all.
+#     extra_extensions (list, optional) — extensions to index beyond the
+#                                     built-in source list, e.g. [sql].
+#                                     Default = none (#12936).
 #     domain_terms (list, optional) — per-repo vocabulary nudged into the
 #                                     intent classifier. Queries that mention
 #                                     these terms are routed toward
