@@ -41,7 +41,9 @@ async fn request(shared: &Arc<Connection>, method: &str, params: Value) -> BufRe
     let (mut client, served) = UnixStream::pair().expect("socket pair");
     let shared = Arc::clone(shared);
     tokio::spawn(async move { handle_connection(served, &shared).await });
-    let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let streaming = method == METHOD_QUEUE_STREAM;
+    let request =
+        json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params, "stream": streaming});
     let mut line = serde_json::to_vec(&request).expect("encode request");
     line.push(b'\n');
     client.write_all(&line).await.expect("write request");

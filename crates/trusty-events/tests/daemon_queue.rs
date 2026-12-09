@@ -14,14 +14,16 @@ const RECIPIENT: &str = "assistant:it";
 
 async fn call(socket: &Path, method: &str, params: Value) -> Value {
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    send_framed_request(socket, &request, BOUND)
+    let response: Value = send_framed_request(socket, &request, BOUND)
         .await
-        .unwrap_or_else(|e| panic!("{method} failed: {e}"))
+        .unwrap_or_else(|e| panic!("{method} failed: {e}"));
+    assert!(response.get("error").is_none(), "{method}: {response}");
+    response["result"].clone()
 }
 
 async fn stream(socket: &Path) -> FramedStream<Value> {
     let request = json!({
-        "jsonrpc": "2.0", "id": 1, "method": "events.queue.stream",
+        "jsonrpc": "2.0", "id": 1, "method": "events.queue.stream", "stream": true,
         "params": {"recipient": RECIPIENT},
     });
     send_framed_stream_request(socket, &request, Duration::from_secs(600))
