@@ -375,7 +375,7 @@ fn wait_exit(child: &mut std::process::Child) -> std::process::ExitStatus {
         }
         if Instant::now() > deadline {
             let _ = child.kill();
-            panic!("daemon did not exit after its last connection closed");
+            panic!("daemon did not exit within 30 s");
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -711,6 +711,23 @@ fn a_signalled_daemon_exits_143() {
     let status = wait_exit(&mut daemon);
     assert_eq!(status.code(), Some(143), "{status:?}");
     assert!(!env.socket().exists(), "socket removed on shutdown");
+}
+
+/// Why: #13116 — a stop marker that cannot be parsed still refuses (nothing
+/// bound, reason on stderr) but is not a recorded stop, so the daemon exits
+/// non-zero and launchd retries.
+/// Test: itself.
+#[test]
+fn a_corrupt_stop_marker_refuses_and_exits_non_zero() {
+    let env = Env::new();
+    std::fs::write(env.home_of("e2e").join("stopped.json"), b"not json").expect("marker");
+    let out = env.run(&["ask-daemon", "e2e"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr.contains("is stopped"), "{stderr}");
+    assert!(stderr.contains("unreadable"), "{stderr}");
+    assert!(out.stdout.is_empty(), "no readiness line");
+    assert!(!env.socket().exists(), "no daemon bound");
 }
 
 /// Why: #13116 — idle (stdin released) and busy (a second daemon on a served

@@ -176,6 +176,21 @@ pub fn stop_state(home: &AssistantHome) -> StopState {
     }
 }
 
+/// Whether `home`'s stop marker was read and parsed as a recorded stop.
+///
+/// Why: #13116 — [`stop_state`] fails closed, so an unreadable or corrupt
+/// marker also reads as stopped. The ask daemon exits 0 (launchd leaves it
+/// down) only for a recorded stop; any other refusal must exit non-zero.
+/// What: `true` only when the marker reads and parses as a [`StoppedMarker`].
+/// A missing, unstat-able, unreadable or corrupt marker is `false`. No caller
+/// other than the ask daemon's exit status uses it.
+/// Test: `tests::a_recorded_stop_is_recorded_and_a_corrupt_marker_is_not`.
+pub fn stop_is_recorded(home: &AssistantHome) -> bool {
+    std::fs::read(marker_path(home))
+        .ok()
+        .is_some_and(|raw| serde_json::from_slice::<StoppedMarker>(&raw).is_ok())
+}
+
 /// The refusal sentence for a stopped `home`, or `None` when it may act.
 /// Test: `tests::a_confirmed_nonce_stops_the_instance`.
 pub fn refusal(home: &AssistantHome) -> Option<String> {

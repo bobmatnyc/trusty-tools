@@ -164,6 +164,26 @@ fn unparseable_marker_is_stopped() {
     assert!(stop_state(&home).reason().is_some());
 }
 
+/// Why: #13116 — only a parsed marker is a recorded stop.
+/// Test: itself.
+#[test]
+fn a_recorded_stop_is_recorded_and_a_corrupt_marker_is_not() {
+    let (_root, home) = home();
+    assert!(!stop_is_recorded(&home), "no marker");
+    std::fs::write(marker_path(&home), b"not json").unwrap();
+    assert!(!stop_is_recorded(&home), "corrupt marker");
+    std::fs::write(marker_path(&home), b"").unwrap();
+    assert!(!stop_is_recorded(&home), "empty marker");
+    let marker = StoppedMarker {
+        v: 1,
+        stopped_at: "2026-01-01T00:00:00Z".into(),
+        by: "cli".into(),
+        ta_version: "0.0.0".into(),
+    };
+    std::fs::write(marker_path(&home), serde_json::to_vec(&marker).unwrap()).unwrap();
+    assert!(stop_is_recorded(&home), "parsed marker");
+}
+
 #[test]
 fn an_unstatable_marker_is_stopped() {
     use std::os::unix::fs::PermissionsExt;

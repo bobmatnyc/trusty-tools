@@ -28,6 +28,13 @@ const _: () =
 /// 0. 143 is the shell's `128 + SIGTERM`; SIGINT shares it.
 pub const EXIT_SIGNALLED: i32 = 143;
 
+/// Exit status of a daemon that refused an unreadable or corrupt stop marker.
+///
+/// Why: #13116 — only a recorded stop may end the launchd job; a marker that
+/// cannot be read refuses (fail closed) but exits 1, so launchd retries every
+/// `ThrottleInterval` until the marker is fixed or removed.
+pub const EXIT_MARKER_UNREADABLE: i32 = 1;
+
 /// Why [`run_daemon`] returned `Ok`, and the exit status each earns.
 ///
 /// Why: #13116 — "ended for any reason but a recorded stop comes back under
@@ -43,17 +50,22 @@ pub enum DaemonExit {
     Busy,
     /// The instance is stopped (R11); nothing was bound or served.
     Stopped,
+    /// The stop marker cannot be read or parsed: refused, nothing bound, but
+    /// not a recorded stop (#13116).
+    StopMarkerUnreadable,
     /// SIGTERM, SIGINT or a lost listener ended the serve.
     Shutdown,
 }
 
 impl DaemonExit {
-    /// The process exit status: 0 for every terminal outcome, otherwise
+    /// The process exit status: 0 for every terminal outcome,
+    /// [`EXIT_MARKER_UNREADABLE`] for an unreadable marker, otherwise
     /// [`EXIT_SIGNALLED`].
     #[must_use]
     pub fn exit_code(&self) -> i32 {
         match self {
             Self::Idle | Self::Busy | Self::Stopped => 0,
+            Self::StopMarkerUnreadable => EXIT_MARKER_UNREADABLE,
             Self::Shutdown => EXIT_SIGNALLED,
         }
     }
@@ -70,7 +82,8 @@ pub struct DaemonExitCode(pub i32);
 /// Why: the process the `ta ask` client starts on demand.
 /// What, in order: refuse an unknown instance, then a stopped one (#13116:
 /// the refusal is logged to stderr, the instance log when spawned, and the
-/// daemon returns [`DaemonExit::Stopped`], exit 0, so launchd leaves it down;
+/// daemon returns [`DaemonExit::Stopped`], exit 0, so launchd leaves it down, or
+/// [`DaemonExit::StopMarkerUnreadable`], exit 1, when the marker is corrupt;
 /// #12453 made it an error before the bind); install SIGTERM/SIGINT
 /// handlers; bind the instance socket ([`super::bind`]). `busy` on stdout
 /// means another daemon serves it, and this one exits 0. Otherwise start the
@@ -91,10 +104,15 @@ pub async fn run_daemon(raw_id: &str) -> Result<DaemonExit, AskDaemonError> {
     init_tracing();
     let home = resolve_home(None, raw_id)?;
     if let Some(reason) = crate::lifecycle::refusal(&home) {
-        // #13116: a recorded stop exits 0 so launchd keeps it down; the
-        // reason stays on stderr and nothing is bound.
+        // #13116: a recorded stop exits 0 so launchd keeps it down; an
+        // unreadable marker refuses the same way but exits 1 so launchd
+        // retries. The reason stays on stderr and nothing is bound.
         log_line(&reason);
-        return Ok(DaemonExit::Stopped);
+        return Ok(if crate::lifecycle::stop_is_recorded(&home) {
+            DaemonExit::Stopped
+        } else {
+            DaemonExit::StopMarkerUnreadable
+        });
     }
     let id = home.id().to_string();
     let socket = instance_socket_in(&data_dir()?, home.id());

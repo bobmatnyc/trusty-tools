@@ -1389,10 +1389,15 @@ fn an_explicit_aws_directive_is_honoured_and_a_bad_rust_log_keeps_the_guard() {
 /// Test: itself.
 #[test]
 fn the_exit_code_keeps_only_stop_idle_and_busy_terminal() {
-    use super::run::{DaemonExit, EXIT_SIGNALLED};
+    use super::run::{DaemonExit, EXIT_MARKER_UNREADABLE, EXIT_SIGNALLED};
     assert_eq!(DaemonExit::Idle.exit_code(), 0);
     assert_eq!(DaemonExit::Busy.exit_code(), 0);
     assert_eq!(DaemonExit::Stopped.exit_code(), 0);
+    assert_eq!(
+        DaemonExit::StopMarkerUnreadable.exit_code(),
+        EXIT_MARKER_UNREADABLE
+    );
+    assert_ne!(EXIT_MARKER_UNREADABLE, 0);
     assert_eq!(DaemonExit::Shutdown.exit_code(), EXIT_SIGNALLED);
 }
 
