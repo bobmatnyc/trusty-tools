@@ -158,7 +158,9 @@ def plans_state(backend: Optional[ConsoleBackend], aid: str) -> dict[str, Any]:
     ``GET /api/console/assistants/<aid>/plans``. A ``{"plans": [...]}`` body of at
     most ``MAX_PLANS`` plans, each with the ``PLAN_FIELDS`` strings and a string or
     null ``next_run_local``, is ``{"state": "ok", "source": "console", "plans"}``
-    with those six fields and the title cut to 60. An error status (the console's
+    with those six fields and the title cut to 60, plus ``instruction`` (a string)
+    and ``rule`` (an object) when the plan has them, for the schedule card's
+    duplicate check (#13112). An error status (the console's
     503 when it finds no ``ta``), a refused connection or any other shape is
     unavailable with a short cause.
     Test: ``test_drawer.ConsolePlansTests``, ``test_drawer.TasksTests.test_mock_mode_plans_are_unavailable``.
@@ -180,7 +182,9 @@ def plans_state(backend: Optional[ConsoleBackend], aid: str) -> dict[str, Any]:
         if local is not None and not isinstance(local, str):
             return _unavailable("console plans: next_run_local is not a string or null")
         row = {k: p[k][:MAX_TITLE] if k == "title" else p[k] for k in PLAN_FIELDS}
-        out.append({**row, "next_run_local": local})
+        # See #13112: the schedule card matches an active plan by instruction and rule; uncut, when well-formed.
+        match = {k: p[k] for k, kind in (("instruction", str), ("rule", dict)) if isinstance(p.get(k), kind)}
+        out.append({**row, "next_run_local": local, **match})
     return {"state": "ok", "source": "console", "plans": out}
 
 

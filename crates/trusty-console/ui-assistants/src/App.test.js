@@ -315,6 +315,48 @@ describe('schedule card', () => {
     expect(q('schedule-created')).toBeNull();
   });
 
+  // See #13112 fix round: a card shown again after a reload never makes the same plan twice.
+  test('after a reload the same block shows "Already scheduled" and makes no second POST', async () => {
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })] });
+    q('schedule-create').click();
+    await settle();
+    expect(q('schedule-created').textContent).toBe('Scheduled task created: new1');
+    instance('cto').click();
+    await settle();
+    expect(q('schedule-card')).not.toBeNull();
+    expect(q('schedule-exists')?.textContent).toBe('Already scheduled (plan new1)');
+    expect(q('schedule-create')).toBeNull();
+    expect(creates(fake)).toHaveLength(1);
+  });
+
+  test('Create is off while the plan list is read, while the POST runs, and when the list fails', async () => {
+    const fake = fakeConsole({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })] });
+    const releaseList = fake.hold('plans');
+    app = mount(App, { target, props: { api: createApi(fake.fetchImpl) } });
+    await settle();
+    expect(q('schedule-create').disabled).toBe(true);
+    releaseList();
+    await settle();
+    expect(q('schedule-create').disabled).toBe(false);
+    const releaseCreate = fake.hold('plan-create');
+    q('schedule-create').click();
+    await settle();
+    expect(q('schedule-create').disabled).toBe(true);
+    q('schedule-create').click();
+    releaseCreate();
+    await settle();
+    expect(creates(fake)).toHaveLength(1);
+    unmount(app);
+    app = null;
+    const down = await open({
+      turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })],
+      plans: () => [503, { error: 'the ta binary was not found', hint: 'install ta' }],
+    });
+    expect(q('schedule-check-error').textContent).toContain('the ta binary was not found');
+    expect(q('schedule-create').disabled).toBe(true);
+    expect(creates(down)).toHaveLength(0);
+  });
+
   test('Dismiss hides the card and creates nothing', async () => {
     const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })] });
     q('schedule-dismiss').click();

@@ -5,6 +5,7 @@ import {
   MULTI_DAY,
   NOT_UNDERSTOOD,
   describeRule,
+  findScheduled,
   mentionsMessages,
   parseSchedule,
   scheduleAllowed,
@@ -97,8 +98,37 @@ describe('describeRule and mentionsMessages', () => {
     ['Send the report to the team', true],
     ['Post a Slack update', true],
     ['Text Alex a reminder', true],
+    ['Reply to the vendor thread', true],
+    ['Forward the invoice to accounting', true],
+    ['Notify the team when the build breaks', true],
+    ['DM Sam the agenda', true],
+    ['Post the summary in the channel', true],
+    ['WhatsApp Mom the flight time', true],
+    ['SMS me the score', true],
     ['Check the build', false],
+    ['Postpone nothing; review the repository', false],
   ])('%s -> %s', (instruction, want) => {
     expect(mentionsMessages(instruction)).toBe(want);
   });
+});
+
+describe('findScheduled', () => {
+  const plan = { instruction: 'Check the build', rule: { kind: 'weekly', weekday: 'Friday', at: '17:00' } };
+  const listed = (extra) => ({ id: 'p1', state: 'active', instruction: 'Check the build', rule: { kind: 'weekly', weekday: 'fri', at: '17:00' }, ...extra });
+
+  test.each([
+    ['an active plan with the same instruction and rule', [listed()], 'p1'],
+    ['a paused one', [listed({ state: 'paused' })], null],
+    ['another instruction', [listed({ instruction: 'Check the tests' })], null],
+    ['another time', [listed({ rule: { kind: 'weekly', weekday: 'fri', at: '18:00' } })], null],
+    ['another kind', [listed({ rule: { kind: 'daily', at: '17:00' } })], null],
+    ['no list', undefined, null],
+  ])('%s -> %s', (_, plans, want) => {
+    expect(findScheduled(plans, plan)?.id ?? null).toBe(want);
+  });
+});
+
+// See #13112 fix round: the same input ta-chat's parity test sends to its inline parser.
+test('a non-string time is not understood', () => {
+  expect(parseSchedule(block({ kind: 'daily', at: ['08:00'] }))).toEqual({ ok: false, refused: false, reason: NOT_UNDERSTOOD });
 });

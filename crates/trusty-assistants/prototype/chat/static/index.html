@@ -730,7 +730,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 
   // See #13112 slice 4: one ```schedule JSON block in an owner turn's final answer becomes a confirm card. Create
   // posts {instruction, rule, title?, tz} to POST <prefix>/plans with the browser's zone; nothing is made without
-  // the click. The rules repeat ui-assistants lib/scheduleBlock.js; change both together. Fails closed: a thread
+  // the click, and never when GET <prefix>/plans already lists an active plan with the same instruction and rule
+  // ("Already scheduled"). The rules repeat ui-assistants lib/scheduleBlock.js; change both together. Fails closed: a thread
   // whose origin is not owner or branch, a plan_ thread, or a turn naming another origin gets no card.
   const SCHED_RULES = { once: ["at"], every: ["secs"], hourly: [], daily: ["at"], weekly: ["weekday", "at"], monthly: ["day", "at"] };
   const SCHED_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -752,7 +753,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (!isObj(r) || typeof r.kind !== "string" || !ownValue(SCHED_RULES, r.kind)) return null;
     const keys = SCHED_RULES[r.kind];
     if (Object.keys(r).some((k) => k !== "kind" && !keys.includes(k)) || keys.some((k) => ownValue(r, k) === undefined)) return null;
-    const timeOk = r.kind === "hourly" || r.kind === "every" || r.kind === "once" || SCHED_TIME.test(r.at);
+    const timeOk = r.kind === "hourly" || r.kind === "every" || r.kind === "once" || (typeof r.at === "string" && SCHED_TIME.test(r.at));
     if (!timeOk) return null;
     if (r.kind === "once") return schedDateTime(r.at) ? { kind: "once", at: r.at } : null;
     if (r.kind === "every") return Number.isInteger(r.secs) && r.secs >= 60 && r.secs % 60 === 0 ? { kind: "every", secs: r.secs } : null;
@@ -810,7 +811,16 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (r.kind === "weekly") return "Every " + SCHED_DAY.get(r.weekday.toLowerCase()) + " at " + r.at;
     return "On the " + nth(r.day) + " of every month at " + r.at;
   }
-  const mentionsMessages = (s) => /\b(e-?mails?|e-?mailing|mail\w*|messag\w*|send\w*|texts?|texting|slack\w*)\b/i.test(String(s));
+  const SCHED_MESSAGES = /\b(e-?mails?|e-?mailing|mail\w*|messag\w*|send\w*|texts?|texting|slack\w*|repl(?:y|ies|ied|ying)|forward(?:s|ed|ing)?|notif(?:y|ies|ied|ying|ications?)|dms?|post(?:s|ed|ing)?|whatsapp|sms)\b/i;
+  const mentionsMessages = (s) => SCHED_MESSAGES.test(String(s));
+  // An active plan holding the same instruction and an equal rule (a weekday compares by its first three letters).
+  const schedDayKey = (d) => String(d).trim().toLowerCase().slice(0, 3);
+  function sameRule(a, b) {
+    const keys = isObj(a) && isObj(b) && a.kind === b.kind && ownValue(SCHED_RULES, a.kind);
+    return !!keys && keys.every((k) => (k === "weekday" ? schedDayKey(a[k]) === schedDayKey(b[k]) : a[k] === b[k]));
+  }
+  const findScheduled = (plans, plan) => (Array.isArray(plans) ? plans : []).find((p) => isObj(p) && p.state === "active"
+    && typeof p.instruction === "string" && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule)) || null;
   const schedOf = new WeakMap(); // a reply's entry -> its card or note, so a redraw replaces it
   function placeSchedule(aid, tid, ev, text, turn) {
     const old = schedOf.get(ev);
@@ -835,7 +845,25 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const create = el("button", "sched-create"), dismiss = el("button", "sched-dismiss");
     create.type = dismiss.type = "button"; create.textContent = "Create"; dismiss.textContent = "Dismiss";
     dismiss.onclick = () => { box.remove(); schedOf.delete(ev); };
+    // #13112: Create stays off until the plan list shows no active plan holding this one; a failed read keeps it off.
+    let ready = false, busy = false;
+    create.disabled = true; create.textContent = "Checking…";
+    getJson(route(aid, "/api/plans")).then((d) => {
+      if (!d || d.state !== "ok") throw new Error((d && d.reason) || "no plan list");
+      const found = findScheduled(d.plans, plan);
+      if (found) {
+        row.remove(); err.remove();
+        line("sched-done", "Already scheduled (plan " + String(found.id) + ")").setAttribute("role", "status");
+        return;
+      }
+      ready = true; create.disabled = false; create.textContent = "Create";
+    }).catch((e) => {
+      err.textContent = "Could not check the existing scheduled tasks, so Create is off: " + e.message; err.hidden = false;
+      create.textContent = "Create";
+    });
     create.onclick = async () => {
+      if (!ready || busy) return;
+      busy = true;
       const body = { instruction: plan.instruction, rule: plan.rule, tz: zone };
       if (plan.title) body.title = plan.title;
       create.disabled = dismiss.disabled = true; create.textContent = "Creating…"; err.hidden = true;
@@ -846,7 +874,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
         done.setAttribute("role", "status");
       } catch (e) {
         err.textContent = e.message; err.hidden = false;
-        create.disabled = dismiss.disabled = false; create.textContent = "Create";
+        create.disabled = dismiss.disabled = false; create.textContent = "Create"; busy = false;
       }
     };
     row.append(create, dismiss);

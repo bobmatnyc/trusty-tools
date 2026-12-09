@@ -1,19 +1,25 @@
 <script>
   /*
    * Why: #13112 slice 4 — an answer that proposes a scheduled task shows a
-   * confirm card; the plan exists only after the owner clicks Create.
+   * confirm card; the plan exists only after the owner clicks Create, and a
+   * card shown again after a reload must not make the same plan twice.
    * What: given a parsed schedule (`lib/scheduleBlock.js`), it shows the
    * instruction verbatim, the rule in plain words, "Times are in <zone>",
    * and "Drafts only, never sends" when the instruction touches mail or
-   * messages. Create posts `{instruction, rule, title?, tz}` to the existing
-   * plan route, the zone from the browser, never from the block; a failure
-   * shows `errorLines` inline (a 400 is the CLI's message) and Create stays
-   * available. Success names the created plan's id. Dismiss hides the card.
+   * messages. Before Create is offered it reads the instance's plan list: an
+   * active plan with the same instruction and an equal rule shows "Already
+   * scheduled (plan <id>)" and no Create; a list that cannot be read shows
+   * why and keeps Create off (fail closed). Create posts
+   * `{instruction, rule, title?, tz}` to the existing plan route, the zone
+   * from the browser, never from the block, and stays disabled while the
+   * POST runs; a failure shows `errorLines` inline (a 400 is the CLI's
+   * message). Success names the created plan's id. Dismiss hides the card.
    * A schedule that did not parse or was refused shows its note only.
    * Test: `src/App.test.js` ("schedule card").
    */
+  import { onMount } from 'svelte';
   import { createApi, errorLines } from './lib/api.js';
-  import { DRAFTS_ONLY, browserZone, describeRule, mentionsMessages } from './lib/scheduleBlock.js';
+  import { DRAFTS_ONLY, browserZone, describeRule, findScheduled, mentionsMessages } from './lib/scheduleBlock.js';
 
   let { api = createApi(), instance, schedule, zone = browserZone() } = $props();
 
@@ -21,11 +27,32 @@
   let creating = $state(false);
   let created = $state('');
   let createError = $state(null);
+  // 'checking' until the plan list is read; then 'ready', 'exists' or 'unchecked'.
+  let check = $state('checking');
+  let existing = $state('');
+  let checkError = $state(null);
 
   const plan = $derived(schedule.ok ? schedule.plan : null);
 
+  onMount(async () => {
+    if (!schedule.ok) return;
+    try {
+      const answer = await api.plans(instance);
+      const found = findScheduled(answer?.plans, schedule.plan);
+      if (found) {
+        existing = String(found.id);
+        check = 'exists';
+      } else {
+        check = 'ready';
+      }
+    } catch (err) {
+      checkError = errorLines(err);
+      check = 'unchecked';
+    }
+  });
+
   async function create() {
-    if (!plan || creating || created) return;
+    if (!plan || check !== 'ready' || creating || created) return;
     const body = { instruction: plan.instruction, rule: plan.rule, tz: zone };
     if (plan.title) body.title = plan.title;
     creating = true;
@@ -55,15 +82,29 @@
       {/if}
       {#if created}
         <p class="sched-done text-sm" role="status" data-testid="schedule-created">Scheduled task created: {created}</p>
+      {:else if check === 'exists'}
+        <p class="sched-done text-sm" role="status" data-testid="schedule-exists">Already scheduled (plan {existing})</p>
       {:else}
+        {#if check === 'unchecked'}
+          <div class="sched-error text-sm" role="alert" data-testid="schedule-check-error">
+            <p>Could not check the existing scheduled tasks, so Create is off:</p>
+            {#each checkError as line}<p>{line}</p>{/each}
+          </div>
+        {/if}
         {#if createError}
           <div class="sched-error text-sm" role="alert" data-testid="schedule-error">
             {#each createError as line}<p>{line}</p>{/each}
           </div>
         {/if}
         <div class="sched-actions">
-          <button class="btn btn-primary btn-sm" type="button" data-testid="schedule-create" disabled={creating} onclick={create}>
-            {creating ? 'Creating…' : 'Create'}
+          <button
+            class="btn btn-primary btn-sm"
+            type="button"
+            data-testid="schedule-create"
+            disabled={creating || check !== 'ready'}
+            onclick={create}
+          >
+            {creating ? 'Creating…' : check === 'checking' ? 'Checking…' : 'Create'}
           </button>
           <button class="btn btn-sm" type="button" data-testid="schedule-dismiss" disabled={creating} onclick={() => (dismissed = true)}>Dismiss</button>
         </div>

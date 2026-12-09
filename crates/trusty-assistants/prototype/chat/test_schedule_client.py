@@ -39,6 +39,8 @@ const html = fs.readFileSync(process.argv[2], "utf8");
 const CASES = JSON.parse(process.argv[3]);
 const ORIGIN = process.argv[4];
 const LIVE = process.argv[5];
+const STORE = JSON.parse(process.argv[6]); // the console's plan list; a POST adds to it
+const PLANS_DOWN = process.argv[7] === "down";
 const code = html.slice(html.lastIndexOf("<script>") + 8, html.lastIndexOf("</script>"));
 function node(tag) {
   const t = { tagName: String(tag).toLowerCase(), children: [], attrs: {}, dataset: {}, style: {},
@@ -78,7 +80,13 @@ global.fetch = async (url, opts) => {
   if (/\/api\/threads/.test(url)) body = { threads: [SAVED] };
   if (url === "/api/assistants/uat/threads/" + SAVED.id) body = SAVED;
   if (/chat\/turn$/.test(url)) body = { turn_id: "T1", attachments: [], thread: Object.assign({}, SAVED, { turns: undefined }) };
-  if (/\/plans$/.test(url)) { posts.push({ url, body: JSON.parse(opts.body) }); body = { plan: { id: "p1" } }; status = 201; }
+  if (/\/plans$/.test(url) && opts && opts.method === "POST") {
+    const b = JSON.parse(opts.body), id = "p" + (STORE.length + 1);
+    posts.push({ url, body: b }); STORE.push({ id, state: "active", instruction: b.instruction, rule: b.rule });
+    body = { plan: { id } }; status = 201;
+  } else if (/\/plans$/.test(url)) {
+    body = PLANS_DOWN ? { state: "unavailable", reason: "console plans: HTTP 503" } : { state: "ok", source: "console", plans: STORE };
+  }
   return { ok: status < 300, status, json: async () => body };
 };
 const tick = () => new Promise((r) => setTimeout(r, 20));
@@ -89,7 +97,9 @@ const card = (ev) => {
   const box = find(ev, "sched"), note = find(ev, "sched-note");
   if (!box) return { card: false, note: note ? note.textContent : null };
   const t = (cls) => { const n = find(box, cls); return n ? n.textContent : null; };
-  return { card: true, instruction: t("sched-instruction"), when: t("sched-when"), zone: t("sched-zone"), drafts: t("sched-drafts") };
+  const b = find(box, "sched-create");
+  return { card: true, instruction: t("sched-instruction"), when: t("sched-when"), zone: t("sched-zone"), drafts: t("sched-drafts"),
+    done: t("sched-done"), create: b ? (b.disabled ? "disabled" : "enabled") : null, error: find(box, "sched-error") && !find(box, "sched-error").hidden ? t("sched-error") : null };
 };
 const out = { history: [], posts };
 (async () => {
@@ -107,8 +117,12 @@ const out = { history: [], posts };
   let clicked = false;
   for (const r of replies()) {
     const b = find(r, "sched-create");
-    if (b) { await b.onclick(); clicked = true; await tick(); out.after = find(r, "sched-done") && find(r, "sched-done").textContent; break; }
+    if (b) {
+      const first = b.onclick(); b.onclick(); // a second click while the POST runs makes no second POST
+      await first; clicked = true; await tick(); out.after = find(r, "sched-done") && find(r, "sched-done").textContent; break;
+    }
   }
+  out.store = STORE;
   out.clicked = clicked;
   out.zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   console.log(JSON.stringify(out));
@@ -116,11 +130,13 @@ const out = { history: [], posts };
 """
 
 
-def run(cases: list[dict], origin: str = "owner", live: str = "") -> dict:
+def run(cases: list[dict], origin: str = "owner", live: str = "", plans: list | None = None, down: bool = False) -> dict:
+    """One page load: ``cases`` as saved turns, ``plans`` as the console's list (a POST adds to it)."""
     with tempfile.TemporaryDirectory() as d:
         script = Path(d) / "harness.js"
         script.write_text(HARNESS, encoding="utf-8")
-        argv = ["node", str(script), str(PAGE), json.dumps(cases), origin, live]
+        argv = ["node", str(script), str(PAGE), json.dumps(cases), origin, live, json.dumps(plans or []),
+                "down" if down else "up"]
         done = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout.strip().splitlines()[-1])
@@ -132,11 +148,29 @@ class ScheduleCardPageTests(unittest.TestCase):
         got = run([{"reply": answer(BLOCK)}])
         self.assertEqual(got["history"], [{"card": True, "instruction": "Summarize my unread email",
                                            "when": "Every day at 08:00", "zone": f"Times are in {got['zone']}",
-                                           "drafts": "Drafts only, never sends"}])
+                                           "drafts": "Drafts only, never sends", "done": None, "create": "enabled",
+                                           "error": None}])
         self.assertTrue(got["clicked"])
         self.assertEqual(got["posts"], [{"url": "/api/assistants/uat/plans",
                                          "body": {**BLOCK, "tz": got["zone"]}}])
         self.assertEqual(got["after"], "Scheduled task created: p1")
+
+    # See #13112 fix round: a reload shows the same card again; the plan list stops a second POST.
+    def test_after_a_reload_the_same_block_shows_already_scheduled_and_posts_nothing(self) -> None:
+        first = run([{"reply": answer(BLOCK)}])
+        self.assertEqual(len(first["posts"]), 1)
+        again = run([{"reply": answer(BLOCK)}], plans=first["store"])
+        self.assertEqual(again["history"][0]["done"], "Already scheduled (plan p1)")
+        self.assertIsNone(again["history"][0]["create"])
+        self.assertEqual((again["clicked"], again["posts"]), (False, []))
+        paused = run([{"reply": answer(BLOCK)}], plans=[{**first["store"][0], "state": "paused"}])
+        self.assertEqual(len(paused["posts"]), 1, "a paused plan is not a duplicate")
+
+    def test_a_plan_list_that_cannot_be_read_keeps_create_off(self) -> None:
+        got = run([{"reply": answer(BLOCK)}], down=True)
+        self.assertEqual(got["history"][0]["create"], "disabled")
+        self.assertIn("Could not check the existing scheduled tasks", got["history"][0]["error"])
+        self.assertEqual(got["posts"], [])
 
     def test_a_task_thread_or_a_turn_naming_another_origin_gets_no_card_and_no_post(self) -> None:
         got = run([{"reply": answer(BLOCK)}], origin="task")

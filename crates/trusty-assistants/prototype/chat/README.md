@@ -125,7 +125,11 @@ Four actions sit inside the same chat screen:
   console's rule shape), a card under the answer shows the instruction, the
   schedule in plain words, `Times are in <browser zone>`, "Drafts only, never
   sends" when the instruction mentions mail or messages, and Create and
-  Dismiss. Create posts `{instruction, rule, title?, tz}` to `POST /api/plans`
+  Dismiss. Create stays off until `GET /api/plans` is read: an active plan
+  with the same instruction and an equal rule shows "Already scheduled (plan
+  <id>)" with no Create, so a reloaded card never makes a second plan, and a
+  list that cannot be read keeps Create off. Create is off while its POST runs.
+  Create posts `{instruction, rule, title?, tz}` to `POST /api/plans`
   with the browser's zone; a 400 shows `ta`'s message in the card, and success
   names the new plan's id. A block that does not parse shows a short note; a
   request for several days a week is refused with a note. A thread whose
@@ -990,7 +994,7 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /api/briefs` | `{"briefs": [{"id", "title", "source", "url"}]}`, newest first |
 | `GET /api/briefs/<id>` | the stored brief; 404 for another assistant's brief |
 | `GET /api/tasks` | console mode: the console's `GET /api/console/assistants/<id>/handoffs` 200 answer passed through with `"source": "console"` (`ok` with `tasks` and optional `skipped`, `incomplete`, `unavailable`); a bad 200 body is `{"state": "unavailable", "reason"}`. A non-200 or refused connection reads the ledger when an assistants dir is set (`"source": "ledger"`, `ok` with `tasks`, `skipped`, `truncated`, or `incomplete`), else is unavailable. Mock mode: always unavailable |
-| `GET /api/plans` | console mode: the console's `GET /api/console/assistants/<id>/plans` list as `{"state": "ok", "source": "console", "plans": [{"id", "title", "cadence", "tz", "state", "next_run_local"}]}`, the title cut to 60; a non-200 (503 when the console finds no `ta`), a refused connection or a bad body is `{"state": "unavailable", "reason"}`. Mock mode: always unavailable |
+| `GET /api/plans` | console mode: the console's `GET /api/console/assistants/<id>/plans` list as `{"state": "ok", "source": "console", "plans": [{"id", "title", "cadence", "tz", "state", "next_run_local"}]}`, the title cut to 60, plus `instruction` and `rule` when the plan has them (#13112, the schedule card's duplicate check); a non-200 (503 when the console finds no `ta`), a refused connection or a bad body is `{"state": "unavailable", "reason"}`. Mock mode: always unavailable |
 | `POST /api/plans` `{"instruction", "rule", "title"?, "tz"}` | #13112, the schedule card's Create: the body, with no other field, to the console's `POST /api/console/assistants/<id>/plans`; `201` with the console's `{"plan"}`. A missing or blank `tz` or `instruction`, a non-object `rule` or any other field is `400` with no console call; a console `4xx` keeps its status and `error` text (`400` is `ta`'s message), any other failure is `502`. Mock mode: `503` |
 | `GET /assistants/<id>/briefs/<brief id>` | an HTML page showing that assistant's stored brief |
 | `GET /api/docs/roots` | `{"roots": [{"id", "name"}]}`; empty without `--doc-root`. Not per assistant |

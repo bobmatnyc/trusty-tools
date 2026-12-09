@@ -11,7 +11,10 @@
  * `{ ok: false, refused, reason }` for a block that does not parse or
  * validate (`refused` is true for a multi-day request). `describeRule` says
  * the rule in plain words; `mentionsMessages` says whether the instruction
- * touches mail or messages to other people. The block never sets a zone.
+ * touches mail or messages to other people. `findScheduled(plans, plan)`
+ * finds an active plan with the same instruction and an equal rule
+ * (`sameRule`), so a reloaded card never makes a second plan. The block never
+ * sets a zone.
  * Test: `src/lib/scheduleBlock.test.js`, `src/App.test.js` ("schedule card").
  */
 
@@ -218,7 +221,39 @@ export function describeRule(rule) {
 
 /** Whether the instruction touches mail or messages to other people. */
 export function mentionsMessages(instruction) {
-  return /\b(e-?mails?|e-?mailing|mail\w*|messag\w*|send\w*|texts?|texting|slack\w*)\b/i.test(String(instruction));
+  return MESSAGES_RE.test(String(instruction));
+}
+
+// See #13112: ta-chat's static/index.html repeats this list; change both together.
+const MESSAGES_RE = new RegExp(
+  '\\b(e-?mails?|e-?mailing|mail\\w*|messag\\w*|send\\w*|texts?|texting|slack\\w*|' +
+    'repl(?:y|ies|ied|ying)|forward(?:s|ed|ing)?|notif(?:y|ies|ied|ying|ications?)|dms?|' +
+    'post(?:s|ed|ing)?|whatsapp|sms)\\b',
+  'i',
+);
+
+const dayKey = (d) => String(d).trim().toLowerCase().slice(0, 3);
+
+/** Whether two rules in the route's shape name the same schedule; a weekday compares by its first three letters. */
+export function sameRule(a, b) {
+  if (!isObject(a) || !isObject(b) || a.kind !== b.kind) return false;
+  const keys = RULE_KEYS[a.kind];
+  if (!keys) return false;
+  return keys.every((k) => (k === 'weekday' ? dayKey(a[k]) === dayKey(b[k]) : a[k] === b[k]));
+}
+
+/**
+ * The active plan that already holds `plan` (same instruction, equal rule), or null.
+ * @param {unknown} plans  the plan list the console's GET route answers
+ */
+export function findScheduled(plans, plan) {
+  if (!Array.isArray(plans)) return null;
+  return (
+    plans.find(
+      (p) => isObject(p) && p.state === 'active' && typeof p.instruction === 'string' &&
+        p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule),
+    ) ?? null
+  );
 }
 
 /** The browser's IANA zone; the plan's zone always comes from here. */

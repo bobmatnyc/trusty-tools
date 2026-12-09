@@ -253,7 +253,9 @@ class ConsolePlansTests(ConsoleStubCase):
         self.assertEqual(got["source"], "console")
         self.assertEqual(got["plans"][0], {"id": "a1b2c3d4e5f6", "title": PLAN["title"][:60], "cadence": PLAN["cadence"],
                                            "tz": "America/New_York", "state": "active",
-                                           "next_run_local": "2027-01-01T09:00:00-05:00"})
+                                           "next_run_local": "2027-01-01T09:00:00-05:00",
+                                           # #13112: the schedule card's duplicate check reads these two.
+                                           "instruction": "Write it", "rule": PLAN["rule"]})
         self.assertEqual((got["plans"][1]["state"], got["plans"][1]["next_run_local"]), ("paused", None))
         origin = f"http://127.0.0.1:{self.stub.server_address[1]}"
         self.assertEqual(self.stub.requests[-1], ("/api/console/assistants/uat/plans", origin))
