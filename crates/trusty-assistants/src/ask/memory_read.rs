@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use crate::assistants::{AssistantHome, own_palace_for, read_memory_config};
+use crate::assistants::{AssistantHome, memory_policy, own_palace_for, read_memory_config};
 use crate::memory::MemoryScope;
 
 /// The `servers.toml` name of the trusty-memory MCP server.
@@ -56,16 +56,27 @@ pub fn own_palace_of(home: &AssistantHome) -> Result<String, String> {
 }
 
 /// [`own_palace_of`] against explicit agent dirs; an `agent.toml` that exists
-/// but does not parse is an error, never "no bindings" (#12453 M47).
-/// Test: `super::tests::memory_write_tests::a_malformed_agent_toml_refuses_the_own_palace`.
+/// but does not parse is an error, never "no bindings" (#12453 M47); a palace
+/// another instance claims is refused, as the write path does.
+/// Test: `super::tests::memory_write_tests::a_malformed_agent_toml_refuses_the_own_palace`,
+/// `super::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_read`.
 pub(crate) fn own_palace_in(dirs: &[PathBuf], home: &AssistantHome) -> Result<String, String> {
     let stores = crate::stores::binding::load_stores_strict(dirs, home.id().as_str())?;
     let config = read_memory_config(home);
     // #12453 M47: one rule with the tools; no `bind_automatic` precondition.
     let (own, _) = own_palace_for(home, stores.as_ref().and_then(|s| s.primary()), &config)
         .map_err(|e| e.to_string())?;
-    MemoryScope::new(&own)
+    let own = MemoryScope::new(&own)
         .map(|scope| scope.as_str().to_string())
+        .map_err(|e| e.to_string())?;
+    // #12453 M47: a shared palace is refused for reads as for writes.
+    let root = home
+        .path()
+        .parent()
+        .ok_or("the assistant home has no root directory")?;
+    let instances = crate::assistants::discover_instances(dirs);
+    memory_policy::ensure_unshared(dirs, &instances, root, home.id().as_str(), &own)
+        .map(|()| own)
         .map_err(|e| e.to_string())
 }
 

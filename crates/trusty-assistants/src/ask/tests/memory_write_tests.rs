@@ -29,8 +29,12 @@ const SLOT: &str = "person:daughter/name";
 
 /// A provisioned home for instance `id` under `tmp`.
 fn home(tmp: &tempfile::TempDir, id: &str) -> AssistantHome {
+    // The policy store refuses a symlinked path, such as macOS `/var`.
     let home = AssistantHome::under(
-        tmp.path().join("trusty-agents"),
+        tmp.path()
+            .canonicalize()
+            .expect("canonical")
+            .join("trusty-agents"),
         AssistantInstanceId::new(id).expect("valid id"),
     );
     home.ensure().expect("ensure");
@@ -415,12 +419,36 @@ fn two_homes_sharing_a_palace_get_no_memory_write() {
 
     std::fs::write(b.config_path(), "[memory]\npalace = \"shared\"\n").expect("config b");
     for (me, other) in [(&a, "home-b"), (&b, "home-a")] {
-        let own = own_palace_in(&dirs, me);
-        assert_eq!(own.as_deref(), Ok("shared"));
-        let refused = write_palace_in(&dirs, me, own).expect_err("a shared palace is refused");
+        let refused = write_palace_in(&dirs, me, Ok("shared".to_string()))
+            .expect_err("a shared palace is refused");
         assert!(
             refused.contains(&format!("also bound to {other}")),
             "{refused}"
         );
     }
+}
+
+/// Why: #12453 M47 — recall refuses a shared palace as the write path does,
+/// so A never reads B's facts through a palace both name.
+#[test]
+fn two_homes_sharing_a_palace_get_no_memory_read() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dirs = vec![agents_dir(&tmp, &["home-a", "home-b"])];
+    let root = tmp.path().canonicalize().expect("canonical").join("homes");
+    let home = |id: &str| {
+        let home = AssistantHome::under(&root, AssistantInstanceId::new(id).expect("valid id"));
+        home.ensure().expect("ensure");
+        home
+    };
+    let (a, b) = (home("home-a"), home("home-b"));
+    std::fs::write(a.config_path(), "[memory]\npalace = \"shared\"\n").expect("config a");
+    assert_eq!(
+        own_palace_in(&dirs, &a).as_deref(),
+        Ok("shared"),
+        "control: an unshared palace resolves"
+    );
+
+    std::fs::write(b.config_path(), "[memory]\npalace = \"shared\"\n").expect("config b");
+    let refused = own_palace_in(&dirs, &a).expect_err("a shared palace is refused for reads");
+    assert!(refused.contains("also bound to home-b"), "{refused}");
 }
