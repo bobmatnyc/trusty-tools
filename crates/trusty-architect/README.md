@@ -127,9 +127,18 @@ One writer at a time (the Python's `.lock`, 10 s wait), atomic writes,
 schema validation before every write, one `write` per log append. A refused or
 failed write exits 2 with the ledger unchanged. `apply` writes the ledger only;
 the dashboard store and steering log stay in Python. `hook`, `check-dispatch`
-and `stamp` are not ported. `tests/il_golden.rs` replays a scripted session
+and `stamp` are ported as library functions (`il::hook`, `il::dispatch`,
+`il::stamp`, #12298), replayed against freeze `2b2096bf06` goldens; the CLI
+still refuses them. `tests/il_golden.rs` replays a scripted session
 against the Python's output; `tests/il_parity.rs` (ignored) does the same on
 copies of the live ledgers.
+
+Departures from the Python (freeze `2b2096bf06`):
+
+- The hook's ambient task mode is `[pm] task_ref_mode` in tm's `config.toml`
+  (`tasks::track::tag_mode::read_mode`, #12897), not `$TASK_TAG_MODE` or
+  `local/task-mode`; `tests/fixtures/hook/gen.py` sets the first, and
+  `tests/hook_parity.rs` writes the same mode to the config.
 
 `park-archive [--id ID ..] [--dry-run]` moves parked tasks without a live
 reminder to `parked.json` beside `state.json`; `park-restore ID` brings one
