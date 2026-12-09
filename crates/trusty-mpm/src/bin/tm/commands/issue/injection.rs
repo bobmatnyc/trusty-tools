@@ -6,7 +6,7 @@
 //! What: [`guard`] scans an issue's fields, logs new findings under the
 //! resolved framework root and prints the banner and any warning to stderr,
 //! leaving the issue text untouched. The repo name is resolved only when
-//! something matched, so a clean read costs no extra `gh` call. [`report`]
+//! something matched, so a clean read costs no extra `gh` call. [`report()`]
 //! prints the log for a `--since` window.
 //! Test: the library tests in `core/issue_scan/tests.rs`; the read-path test
 //! `a_planted_issue_read_through_next_logs_once_and_passes_text_through`.
