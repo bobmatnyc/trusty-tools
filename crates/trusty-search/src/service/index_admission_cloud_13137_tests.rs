@@ -65,7 +65,7 @@ fn walk_leaves_a_cloud_only_file_out_and_counts_it() {
     std::fs::write(root.join("local.rs"), "fn local() {}").expect("write");
     let cloud = root.join("cloud.rs");
     std::fs::write(&cloud, "fn cloud() {}").expect("write");
-    mark_dataless_for_test(&cloud);
+    let _mark = mark_dataless_for_test(&cloud);
 
     let walk = crate::service::walker::walk_source_files(&root);
     assert_eq!(walk.files, vec![root.join("local.rs")]);
@@ -77,7 +77,7 @@ async fn read_refuses_a_cloud_only_file_without_opening_it() {
     let (_dir, root) = canonical_tempdir();
     let fifo = root.join("cloud.txt");
     mkfifo(&fifo);
-    mark_dataless_for_test(&fifo);
+    let _mark = mark_dataless_for_test(&fifo);
 
     let outcome = tokio::time::timeout(
         Duration::from_secs(5),
@@ -94,7 +94,7 @@ fn admission_and_tombstone_probe_never_open_a_cloud_only_file() {
     let (_dir, root) = canonical_tempdir();
     let fifo = root.join("note.md");
     mkfifo(&fifo);
-    mark_dataless_for_test(&fifo);
+    let _mark = mark_dataless_for_test(&fifo);
 
     let probe = fifo.clone();
     let tomb = finishes(&fifo, move || super::tombstone_file(&probe));
@@ -116,7 +116,7 @@ fn evicted_file_is_undetermined_so_its_chunks_are_kept() {
     let handle = handle_for(&root);
     assert_eq!(super::admits(&handle, &file), super::Admission::Included);
 
-    mark_dataless_for_test(&file);
+    let _mark = mark_dataless_for_test(&file);
     assert_eq!(
         super::admits(&handle, &file),
         super::Admission::Undetermined

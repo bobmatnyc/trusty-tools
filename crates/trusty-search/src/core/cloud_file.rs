@@ -22,17 +22,51 @@ pub fn is_dataless_flags(flags: u32) -> bool {
 #[cfg(test)]
 static TEST_DATALESS: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(Vec::new());
 
-/// Test seam: make [`is_dataless`] report `path` as dataless. Process-wide,
-/// keyed by inode, so a stat on any thread sees it; each test uses its own
-/// tempdir, so marks never collide.
+/// Test seam: make [`is_dataless`] report `path` as dataless until the
+/// returned guard drops. Process-wide, keyed by device and inode, so a stat on
+/// any thread sees it; the guard removes the mark so an inode the OS reuses
+/// for a later test's file never reads as dataless.
 #[cfg(test)]
-pub(crate) fn mark_dataless_for_test(path: &std::path::Path) {
+#[must_use = "the mark is removed when the guard drops"]
+pub(crate) fn mark_dataless_for_test(path: &std::path::Path) -> DatalessMark {
     use std::os::unix::fs::MetadataExt;
     let meta = std::fs::metadata(path).expect("stat the file to mark");
+    let key = (meta.dev(), meta.ino());
     TEST_DATALESS
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .push((meta.dev(), meta.ino()));
+        .push(key);
+    DatalessMark(key)
+}
+
+/// Guard from [`mark_dataless_for_test`]; dropping it clears the mark.
+#[cfg(test)]
+pub(crate) struct DatalessMark((u64, u64));
+
+#[cfg(test)]
+impl Drop for DatalessMark {
+    fn drop(&mut self) {
+        let mut marks = TEST_DATALESS.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(i) = marks.iter().position(|k| *k == self.0) {
+            marks.swap_remove(i);
+        }
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    /// The mark ends with its guard, so a reused inode is not dataless.
+    #[test]
+    fn dataless_mark_clears_when_its_guard_drops() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("f.txt");
+        std::fs::write(&file, "x").expect("write");
+        let meta = || std::fs::metadata(&file).expect("stat");
+        let mark = super::mark_dataless_for_test(&file);
+        assert!(super::is_dataless(&meta()));
+        drop(mark);
+        assert!(!super::is_dataless(&meta()), "the mark outlived its guard");
+    }
 }
 
 /// Whether `meta` describes a dataless (cloud-only) file. Never opens the file.
