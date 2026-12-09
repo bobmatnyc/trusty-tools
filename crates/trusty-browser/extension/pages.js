@@ -1385,10 +1385,14 @@ TrustyPages.commands = deps => {
     async function shoot() {
       const metrics = await viewOf(req);
       const region = {x:0, y:0, width:metrics.css_width, height:metrics.css_height};
-      // #12983: the capture shows the page as it is without the agent's marks.
-      await marks.conceal?.(req.tab, req.document, true);
+      // #12983: the capture shows the page as it is without the agent's marks. A conceal not confirmed is tried
+      //   once more; a second miss refuses DocumentChanged rather than return a capture that may show them.
       let shot;
-      try { shot = await shotOf({format:"png", captureBeyondViewport:false}); } finally {
+      try {
+        const hide = () => marks.conceal ? marks.conceal(req.tab, req.document, true) : true;
+        if (!(await hide()) && !(await hide())) throw refuse("DocumentChanged", {tab:req.tab});
+        shot = await shotOf({format:"png", captureBeyondViewport:false});
+      } finally {
         await marks.conceal?.(req.tab, req.document, false);
       }
       if (typeof shot?.data !== "string") throw new Error("capture");

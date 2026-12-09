@@ -42,7 +42,7 @@ globalThis.TrustyControlIndicator = (() => {
       if (previous && (previous.documentId !== documentId || previous.claim !== state.claim))
         await remove(tabId, previous.claim);
       const ack = await chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator", action:"show",
-        claim:state.claim,workflow:state.workflow,ttl_ms:state.ttl_ms}, {documentId});
+        claim:state.claim,workflow:state.workflow,ttl_ms:state.ttl_ms,concealed:concealing.has(tabId)}, {documentId});
       if (!ack?.shown) throw new Error("IndicatorUnavailable");
       clearTimeout(previous?.timer);
       const timer = setTimeout(() => clear(tabId, state.claim).catch(() => {}), state.ttl_ms);
@@ -61,25 +61,33 @@ globalThis.TrustyControlIndicator = (() => {
   // Why: the user must see which tabs the agent opened (#12983); a tab the user already had open is never moved.
   // What: puts a tab the agent opened in this window's one group titled GROUP.title, found by title on every
   //   call, so a group the user ungrouped or closed is made again and a restarted worker reuses its group. A
-  //   pinned tab stays pinned and ungrouped. Calls run one at a time, so two tabs never make two groups; a
-  //   refusal (a popup or app window, no tabGroups permission) is swallowed.
+  //   pinned tab stays pinned and ungrouped. Calls run one at a time, so two tabs never make two groups. A
+  //   rejection (Chrome refuses while the user drags a tab) is tried once more after GROUP_RETRY_MS; a second
+  //   refusal (a popup or app window, no tabGroups permission) is swallowed. Each call is bounded at
+  //   MARK_WAIT, so a hung call never holds a later page_open_tab.
   // Test: tests/js/agent_marks.test.mjs `the agent's tabs share one titled group per window`,
   //   `a tab the user had open keeps its own group while the agent acts on it`,
-  //   `a group the user removed is made again and a refused grouping never fails the op`.
-  const GROUP = {title:"trusty-browser", color:"orange"};
+  //   `a group the user removed is made again and a refused grouping never fails the op`,
+  //   `a grouping Chrome refuses once is tried again and the tab ends grouped`,
+  //   `a grouping that never answers does not hold the next page_open_tab`.
+  const GROUP = {title:"trusty-browser", color:"orange"}, GROUP_RETRY_MS = 300;
   let grouping = Promise.resolve();
+  async function place(tabId) {
+    if (typeof chrome.tabs.group !== "function" || typeof chrome.tabGroups?.query !== "function") return;
+    const tab = await chrome.tabs.get(tabId);
+    if (tab.pinned) return;
+    const [mine] = await chrome.tabGroups.query({windowId:tab.windowId, title:GROUP.title});
+    if (mine && tab.groupId === mine.id) return;
+    const groupId = await chrome.tabs.group(mine ? {tabIds:[tabId], groupId:mine.id}
+      : {tabIds:[tabId], createProperties:{windowId:tab.windowId}});
+    if (!mine) await chrome.tabGroups.update(groupId, GROUP);
+  }
   function group(tabId) {
-    const step = grouping.then(async () => {
-      if (typeof chrome.tabs.group !== "function" || typeof chrome.tabGroups?.query !== "function") return;
-      const tab = await chrome.tabs.get(tabId);
-      if (tab.pinned) return;
-      const [mine] = await chrome.tabGroups.query({windowId:tab.windowId, title:GROUP.title});
-      if (mine && tab.groupId === mine.id) return;
-      const groupId = await chrome.tabs.group(mine ? {tabIds:[tabId], groupId:mine.id}
-        : {tabIds:[tabId], createProperties:{windowId:tab.windowId}});
-      if (!mine) await chrome.tabGroups.update(groupId, GROUP);
-    });
-    grouping = step.catch(() => {});
+    // `bounded` never rejects, so the chain never breaks.
+    grouping = grouping.then(() => bounded(place(tabId).catch(async () => {
+      await new Promise(done => setTimeout(done, GROUP_RETRY_MS));
+      await place(tabId);
+    })));
     return grouping;
   }
   // Why: the page itself must say an agent is working in it, not only the toolbar badge (#12983).
@@ -120,10 +128,18 @@ globalThis.TrustyControlIndicator = (() => {
       for (const [tabId, item] of [...claims]) if (item.claim === claim) await remove(tabId, claim);
     }).catch(() => {});
   }
-  // #12983: hides (`on`) or shows again the marks in the claimed document, so page_screenshot never shows them.
+  // Why: page_screenshot must never show the agent's marks (#12983).
+  // What: hides (`on`) or shows again the marks in `documentId`, whatever document the claim names, since a tab
+  //   that navigated may hold marks the claim no longer points at. A show sent while the tab is concealed draws
+  //   its marks hidden. Answers true when the content script confirmed it, or when the tab holds no claim and so
+  //   no marks; false when the message was refused or timed out with a claim present. Never rejects.
+  // Test: tests/js/agent_marks.test.mjs `a refused conceal never lets the marks into a screenshot`.
+  const concealing = new Set();
   async function conceal(tabId, documentId, on) {
-    if (claims.get(tabId)?.documentId !== documentId) return;
-    await bounded(chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator", action:"conceal", on}, {documentId}));
+    if (on) concealing.add(tabId); else concealing.delete(tabId);
+    const said = await bounded(chrome.tabs.sendMessage(tabId,
+      {type:"trusty-control-indicator", action:"conceal", on}, {documentId}).then(() => true));
+    return said === true || !claims.has(tabId);
   }
   // #12983: the pointer and ring at `at` (viewport CSS pixels) in the claimed document; never rejects.
   async function point(tabId, documentId, at) {

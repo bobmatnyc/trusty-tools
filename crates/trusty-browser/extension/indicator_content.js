@@ -89,6 +89,8 @@
       active = {claim:message.claim, ...draw(message.workflow)};
     }
     active.timer = setTimeout(clear, message.ttl_ms);
+    // #12983: a show that lands while page_screenshot has the tab concealed draws hidden.
+    if (message.concealed === true) active.element.style.setProperty("display", "none", "important");
     reply({shown:active.element.isConnected});
   });
 })();

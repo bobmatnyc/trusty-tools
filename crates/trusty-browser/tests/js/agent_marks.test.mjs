@@ -78,14 +78,57 @@ test("a group the user removed is made again and a refused grouping never fails 
   const again = await open(f, grant);
   assert.equal(groupOf(f, again).title, "trusty-browser");
   assert.equal(f.tabs.get(12).group, -1);
-  // A tab opened in a popup window refuses grouping; the op still succeeds.
+  // A tab opened in a popup window refuses grouping, and again after the retry; the op still succeeds.
   f.newTab = {windowType:"popup"};
-  const popup = await open(f, grant);
+  const pending = open(f, grant);
+  await settle();
+  fire(f, 300);
+  const popup = await pending;
   assert.equal(f.tabs.get(popup).group, undefined);
   // An extension without the tabGroups permission has no chrome.tabGroups.
   f.newTab = {};
   delete f.chrome.tabGroups;
   await open(f, grant);
+});
+
+// Runs, once, every fake timer set for `ms`.
+const fire = (f, ms) => {
+  for (const [key, t] of [...f.timers]) if (t.ms === ms) { f.timers.delete(key); t.fn(); }
+};
+
+test("a grouping Chrome refuses once is tried again and the tab ends grouped", {timeout:5000}, async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  opens(f);
+  const real = f.chrome.tabs.group;
+  let calls = 0;
+  f.chrome.tabs.group = async props => {
+    if (++calls === 1) throw new Error("Tabs cannot be edited right now (user may be dragging a tab).");
+    return real(props);
+  };
+  const opened = f.command("page_open_tab", {grant, url:"https://a.test/x"});
+  await settle();
+  fire(f, 300);
+  assert.equal((await opened).ok, true);
+  assert.equal(calls, 2);
+  assert.equal(groupOf(f, 12)?.title, "trusty-browser");
+});
+
+test("a grouping that never answers does not hold the next page_open_tab", {timeout:5000}, async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  opens(f);
+  const real = f.chrome.tabs.group;
+  let calls = 0;
+  f.chrome.tabs.group = props => ++calls === 1 ? new Promise(() => {}) : real(props);
+  const first = f.command("page_open_tab", {grant, url:"https://a.test/x"});
+  const second = f.command("page_open_tab", {grant, url:"https://a.test/y"});
+  await settle();
+  // The hung call's bound runs out; the next tab is grouped and both ops answer.
+  fire(f, 1500);
+  const [a, b] = await Promise.all([first, second]);
+  assert.deepEqual([a.ok, b.ok], [true, true]);
+  assert.equal(groupOf(f, 13)?.title, "trusty-browser");
 });
 
 // The messages the content script got, as [action, tab, document].
@@ -113,7 +156,7 @@ test("the banner shows while the agent works and leaves when its grant ends", as
   assert.deepEqual(plain(f.injected.map(i => [i.tab, i.files])), [[7, ["indicator_content.js"]]]);
   const shown = f.marks.find(m => m.action === "show");
   assert.deepEqual({...shown}, {tab:7, document:"doc-7", type:"trusty-control-indicator", action:"show", claim:grant,
-    workflow:"agent", ttl_ms:60000});
+    workflow:"agent", ttl_ms:60000, concealed:false});
   // A screenshot is taken with the marks hidden, and they show again after it.
   const concealed = viewable(f);
   const shot = await f.command("page_screenshot", {grant, tab:7, document:"doc-7"});
@@ -123,6 +166,25 @@ test("the banner shows while the agent works and leaves when its grant ends", as
   // grant_end ends the work: the banner is cleared in the tab it marked.
   await f.end(grant, true);
   assert.deepEqual(seen(f).at(-1), ["clear", 7, "doc-7"]);
+});
+
+test("a refused conceal never lets the marks into a screenshot", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  assert.equal((await read(f, grant, 7)).ok, true);
+  const concealed = viewable(f), send = f.chrome.tabs.sendMessage;
+  let refused = 0;
+  f.chrome.tabs.sendMessage = async (tab, message, options) => {
+    if (message.action === "conceal" && message.on) { refused++; throw new Error("Could not establish connection."); }
+    return send(tab, message, options);
+  };
+  const shot = await f.command("page_screenshot", {grant, tab:7, document:"doc-7"});
+  // Tried twice, then refused: no capture was taken with the marks showing.
+  assert.equal(shot.ok, false, JSON.stringify(shot).slice(0, 300));
+  assert.equal(shot.error, "DocumentChanged");
+  assert.equal(shot.data, undefined);
+  assert.deepEqual([refused, concealed], [2, []]);
+  assert.equal(f.marks.findLast(m => m.action === "conceal").on, false);
 });
 
 test("the banner comes back after the tab navigates and leaves with the native link", async () => {
