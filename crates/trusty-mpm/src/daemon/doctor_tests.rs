@@ -18,7 +18,9 @@ use super::doctor_sidecars::{check_search, expected_search_index_id, index_prese
 use super::doctor_worktrees::partial_worktrees_row;
 use crate::core::doctor::{CheckStatus, DoctorCheck};
 use crate::daemon::search_rpc;
-use crate::session_manager::worktree_inventory_scan::{InventoryScan, PartialInventory};
+use crate::session_manager::worktree_inventory_scan::{
+    InventoryScan, PartialInventory, ScanProgress,
+};
 
 #[test]
 fn index_present_matches_each_shape() {
@@ -1272,21 +1274,24 @@ fn a_root_with_no_file_name_yields_no_ids_and_no_panic() {
 }
 
 /// #11885: the battery `run_doctor_for_manager` runs bounds the inventory.
-/// An inventory that never finishes costs the `worktrees` row, which becomes
-/// the timeout row; the outer guard turns a missing bound into a failure.
+/// An inventory that never finishes costs the `worktrees` row; the outer guard
+/// turns a missing bound into a failure. #12500: with nothing recorded, that row
+/// says the unscanned count was not established — never a bare "timed out".
 #[tokio::test]
 // #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
 #[serial_test::serial]
 #[serial_test::serial(search_socket)]
-async fn a_never_finishing_inventory_yields_the_worktrees_timeout_row() {
+async fn a_never_finishing_inventory_yields_the_unestablished_partial_row() {
     let _env = super::hang_tests::HermeticDoctorEnv::enter();
     let root = tempfile::tempdir().expect("repos root");
     let active = LiveClaims::foreign(Vec::new());
+    let nothing_recorded = ScanProgress::default();
     let battery = battery_with_inventory(
         None,
         root.path(),
         &active,
         std::future::pending::<InventoryOutcome>(),
+        &nothing_recorded,
         std::time::Duration::from_millis(50),
     );
     let checks = tokio::time::timeout(std::time::Duration::from_secs(60), battery)
@@ -1296,7 +1301,91 @@ async fn a_never_finishing_inventory_yields_the_worktrees_timeout_row() {
     let rows: Vec<&DoctorCheck> = checks.iter().filter(|c| c.name == "worktrees").collect();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].status, CheckStatus::Unknown);
-    assert!(rows[0].message.contains("timed out"), "{}", rows[0].message);
+    let msg = &rows[0].message;
+    assert!(msg.contains("unscanned count not established"), "{msg}");
+    assert!(!msg.contains("timed out"), "{msg}");
+}
+
+/// #12500: the scan's thread is held inside one call past doctor's OUTER bound
+/// (a stop probe that blocks, standing in for an overrunning `git`), so the
+/// bound wins the race. The row still states the counts the scan recorded
+/// before it was held — `Warn` on the orphan it found — never "timed out".
+#[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
+async fn an_inventory_stuck_past_the_outer_limit_keeps_its_recorded_counts() {
+    use crate::session_manager::worktree_git_fixture::GitWorktreeFixture;
+    use crate::session_manager::worktree_reconcile::reconcile_worktrees_until;
+    let _env = super::hang_tests::HermeticDoctorEnv::enter();
+    let fx = GitWorktreeFixture::new();
+    // Paths classify in order: the checkout, `a-first` (orphaned), `z-last`.
+    let first = fx.add_worktree("a-first");
+    GitWorktreeFixture::stamp_reclaimable_sentinel(&first);
+    fx.add_worktree("z-last");
+    let now = chrono::Utc::now();
+    // A full scan's last stop question is the one before `z-last`.
+    let asked = std::cell::Cell::new(0usize);
+    let count_only = || {
+        asked.set(asked.get() + 1);
+        false
+    };
+    let _ = reconcile_worktrees_until(
+        &fx.repos_root,
+        &[],
+        &[],
+        now,
+        &[],
+        &count_only,
+        &Default::default(),
+    );
+    let last_question = asked.get();
+
+    let progress = std::sync::Arc::new(ScanProgress::default());
+    let (reached_tx, reached_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let scan_progress = std::sync::Arc::clone(&progress);
+    let repos_root = fx.repos_root.clone();
+    let scan = tokio::task::spawn_blocking(move || {
+        let asked = std::cell::Cell::new(0usize);
+        let held = || {
+            asked.set(asked.get() + 1);
+            if asked.get() == last_question {
+                let _ = reached_tx.send(());
+                // Held until the test releases it, long after the outer bound.
+                let _ = release_rx.recv();
+            }
+            false
+        };
+        reconcile_worktrees_until(&repos_root, &[], &[], now, &[], &held, &scan_progress)
+    });
+    reached_rx
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the scan never reached its last path");
+
+    let active = LiveClaims::foreign(Vec::new());
+    let battery = battery_with_inventory(
+        None,
+        &fx.repos_root,
+        &active,
+        async move {
+            let _ = scan.await;
+            InventoryOutcome::Unavailable
+        },
+        &progress,
+        std::time::Duration::from_millis(50),
+    );
+    let checks = tokio::time::timeout(std::time::Duration::from_secs(60), battery)
+        .await
+        .expect("the battery waited on the held scan: the call site is unbounded");
+    let _ = release_tx.send(());
+
+    let rows: Vec<&DoctorCheck> = checks.iter().filter(|c| c.name == "worktrees").collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let msg = &rows[0].message;
+    assert_eq!(rows[0].status, CheckStatus::Warn, "{msg}");
+    assert!(msg.contains("at least 1 orphaned, 1 unscanned"), "{msg}");
+    assert!(!msg.contains("timed out"), "{msg}");
 }
 
 /// #12218: a scan that stopped at its deadline costs only the `worktrees` row,
@@ -1321,6 +1410,7 @@ async fn a_deadline_reached_inventory_yields_the_partial_row_and_the_rest_still_
         root.path(),
         &active,
         async move { InventoryOutcome::DeadlineReached(partial) },
+        &ScanProgress::default(),
         limit,
     )
     .await;
@@ -1360,12 +1450,20 @@ async fn a_deadline_hit_on_a_real_inventory_reports_the_partial_scan() {
     let mgr = state.session_manager().await;
     let active = LiveClaims::foreign(Vec::new());
     // The deadline has already passed when the scan starts.
-    let inventory = gather_worktree_counts(&mgr, &fx.repos_root, &[], std::time::Instant::now());
+    let progress = std::sync::Arc::new(ScanProgress::default());
+    let inventory = gather_worktree_counts(
+        &mgr,
+        &fx.repos_root,
+        &[],
+        std::time::Instant::now(),
+        &progress,
+    );
     let checks = battery_with_inventory(
         None,
         &fx.repos_root,
         &active,
         inventory,
+        &progress,
         std::time::Duration::from_secs(30),
     )
     .await;
@@ -1400,16 +1498,30 @@ fn a_stopped_scan_row_is_warn_with_an_orphan_and_unknown_without() {
             asked.set(asked.get() + 1);
             false
         };
-        let _ = reconcile_worktrees_until(&fx.repos_root, &[], &[], now, &[], &count_only);
+        let _ = reconcile_worktrees_until(
+            &fx.repos_root,
+            &[],
+            &[],
+            now,
+            &[],
+            &count_only,
+            &Default::default(),
+        );
         let last_question = asked.get();
         asked.set(0);
         let stop_before_last = || {
             asked.set(asked.get() + 1);
             asked.get() >= last_question
         };
-        let InventoryScan::Stopped(partial) =
-            reconcile_worktrees_until(&fx.repos_root, &[], &[], now, &[], &stop_before_last)
-        else {
+        let InventoryScan::Stopped(partial) = reconcile_worktrees_until(
+            &fx.repos_root,
+            &[],
+            &[],
+            now,
+            &[],
+            &stop_before_last,
+            &Default::default(),
+        ) else {
             panic!("the stop fires before the last path, so the scan must stop");
         };
         let found = usize::from(orphan);
@@ -1450,6 +1562,7 @@ async fn a_finished_inventory_puts_its_counts_in_the_worktrees_row() {
         root.path(),
         &active,
         async move { InventoryOutcome::Counts(counts) },
+        &ScanProgress::default(),
         std::time::Duration::from_secs(30),
     )
     .await;

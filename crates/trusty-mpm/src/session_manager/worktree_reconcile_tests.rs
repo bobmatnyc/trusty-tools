@@ -652,8 +652,15 @@ fn a_scan_told_to_stop_reports_what_it_classified_and_asks_nothing_more() {
     for name in ["stop-a", "stop-b", "stop-c"] {
         fx.add_worktree(name);
     }
-    let full = match reconcile_worktrees_until(&fx.repos_root, &[], &[], Utc::now(), &[], &|| false)
-    {
+    let full = match reconcile_worktrees_until(
+        &fx.repos_root,
+        &[],
+        &[],
+        Utc::now(),
+        &[],
+        &|| false,
+        &Default::default(),
+    ) {
         InventoryScan::Complete(report) => report,
         InventoryScan::Stopped(p) => panic!("a stop that never fires answers a report: {p:?}"),
     };
@@ -672,7 +679,15 @@ fn a_scan_told_to_stop_reports_what_it_classified_and_asks_nothing_more() {
             asked.set(asked.get() + 1);
             asked.get() >= fire_on
         };
-        match reconcile_worktrees_until(&fx.repos_root, &[], &[], Utc::now(), &[], &stop) {
+        match reconcile_worktrees_until(
+            &fx.repos_root,
+            &[],
+            &[],
+            Utc::now(),
+            &[],
+            &stop,
+            &Default::default(),
+        ) {
             InventoryScan::Stopped(p) => {
                 assert_eq!(p.unscanned, unscanned, "stop on question {fire_on}");
                 assert_eq!(p.classified, classified, "stop on question {fire_on}");

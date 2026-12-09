@@ -26,6 +26,7 @@ use crate::core::doctor_bounded::{blocking_within, bounded, inline_rows, unknown
 use crate::core::paths::FrameworkPaths;
 // #7259: doctor's claim set now carries liveness, produced in one place by
 // `SessionManager::workspace_claims`.
+use crate::session_manager::worktree_inventory_scan::ScanProgress;
 use crate::session_manager::worktree_reclaim::{ClaimLiveness, LiveClaims, WorkspaceClaim};
 
 // Split out to keep this file under the 500-SLOC production cap (#5947 — the
@@ -990,7 +991,10 @@ pub async fn run_doctor_for_manager(
     // #12500: the scan stops first, so its partial counts beat the outer bound.
     let deadline =
         std::time::Instant::now() + WORKTREE_INVENTORY_TIMEOUT - WORKTREE_SCAN_STOP_MARGIN;
-    let inventory = gather_worktree_counts(mgr, &repos_root, &adopted, deadline);
+    // #12500: the scan's running counts, owned here and read by the row if
+    // the outer bound fires before the scan answers.
+    let progress = std::sync::Arc::new(ScanProgress::default());
+    let inventory = gather_worktree_counts(mgr, &repos_root, &adopted, deadline, &progress);
     // #12403: the two manager rows run beside the battery, not after it.
     let (mut checks, session_names, channel_taint) = tokio::join!(
         battery_with_inventory(
@@ -998,6 +1002,7 @@ pub async fn run_doctor_for_manager(
             &repos_root,
             &active,
             inventory,
+            &progress,
             WORKTREE_INVENTORY_TIMEOUT,
         ),
         bounded(
@@ -1020,9 +1025,10 @@ pub async fn run_doctor_for_manager(
 /// What: runs `inventory` (bounded by `limit`) CONCURRENTLY with
 /// [`run_doctor_with_claims`], then puts the `worktrees` row the inventory
 /// earned in place of the battery's own: its counts, "unavailable", the
-/// partial-scan row when the scan hit its deadline (#12500), or the timeout row
-/// when the bound expired.
-/// Test: `a_never_finishing_inventory_yields_the_worktrees_timeout_row`,
+/// partial-scan row when the scan hit its deadline or the bound expired — the
+/// latter built from the counts the scan recorded in `progress` (#12500).
+/// Test: `a_never_finishing_inventory_yields_the_unestablished_partial_row`,
+/// `an_inventory_stuck_past_the_outer_limit_keeps_its_recorded_counts`,
 /// `a_deadline_reached_inventory_yields_the_partial_row_and_the_rest_still_run`,
 /// `a_finished_inventory_puts_its_counts_in_the_worktrees_row`.
 async fn battery_with_inventory(
@@ -1030,6 +1036,7 @@ async fn battery_with_inventory(
     repos_root: &Path,
     active: &LiveClaims,
     inventory: impl std::future::Future<Output = InventoryOutcome>,
+    progress: &ScanProgress,
     limit: std::time::Duration,
 ) -> Vec<crate::core::doctor::DoctorCheck> {
     use crate::core::doctor_bounded::within;
@@ -1040,7 +1047,8 @@ async fn battery_with_inventory(
         run_doctor_with_claims(project_dir, Some(repos_root), active, None),
     );
     let mut checks = report.checks;
-    replace_row(&mut checks, worktrees_row(repos_root, outcome).await);
+    let row = worktrees_row(repos_root, outcome, progress).await;
+    replace_row(&mut checks, row);
     checks
 }
 

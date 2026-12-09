@@ -5,9 +5,11 @@
 //! bounded partial result that states what was not measured; this carries one.
 //! What: [`InventoryScan`] (a full report, or what the scan had at its stop)
 //! and [`PartialInventory`] (the orphans found so far and how much went
-//! unscanned).
+//! unscanned), plus [`ScanProgress`], the same counts while the scan runs.
 //! Test: `a_scan_told_to_stop_reports_what_it_classified_and_asks_nothing_more`,
 //! `an_inventory_past_its_deadline_answers_a_partial_scan`.
+
+use std::sync::{Mutex, PoisonError};
 
 use super::worktree_reconcile::{ReconcileReport, ReconcileState, ReconciledWorktree};
 
@@ -38,16 +40,51 @@ pub(crate) struct PartialInventory {
     pub unscanned: Option<usize>,
 }
 
-impl PartialInventory {
-    /// The counts of a scan stopped mid-classification with `unscanned` paths left.
-    pub(crate) fn mid_classification(entries: &[ReconciledWorktree], unscanned: usize) -> Self {
-        Self {
-            orphaned: entries
+/// What a running scan has established so far, readable from outside it (#12500).
+///
+/// Why: the scan's blocking thread checks its deadline only between `git` and
+/// `tmux` calls, so doctor's outer bound can fire while one call is still
+/// running. The doctor row must still report the counts the scan had, not a
+/// bare "timed out" — so the scan writes its progress here as it goes and the
+/// outer-timeout path reads it.
+/// What: the scan records [`Self::listed`] once the universe is known and
+/// [`Self::classified`] after each path; [`Self::snapshot`] reads the current
+/// [`PartialInventory`]. Shared through an `Arc` owned by the doctor call that
+/// starts the scan. A poisoned lock still yields its last recorded value.
+/// Test: `an_inventory_stuck_past_the_outer_limit_keeps_its_recorded_counts`,
+/// `a_scan_told_to_stop_reports_what_it_classified_and_asks_nothing_more`.
+#[derive(Debug, Default)]
+pub(crate) struct ScanProgress(Mutex<PartialInventory>);
+
+impl ScanProgress {
+    fn update(&self, f: impl FnOnce(&mut PartialInventory)) {
+        f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    /// The registry is listed: `paths` worktree paths are left to classify.
+    pub(crate) fn listed(&self, paths: usize) {
+        self.update(|p| p.unscanned = Some(paths));
+    }
+
+    /// One path was classified into `rows` (one row per claiming registry).
+    pub(crate) fn classified(&self, rows: &[ReconciledWorktree]) {
+        self.update(|p| {
+            p.classified += rows.len();
+            p.orphaned += rows
                 .iter()
                 .filter(|e| e.state == ReconcileState::Orphaned)
-                .count(),
-            classified: entries.len(),
-            unscanned: Some(unscanned),
-        }
+                .count();
+            p.unscanned = p.unscanned.map(|n| n.saturating_sub(1));
+        });
+    }
+
+    /// The counts recorded so far.
+    pub(crate) fn snapshot(&self) -> PartialInventory {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The scan stops here: what it recorded, as a [`InventoryScan::Stopped`].
+    pub(crate) fn stopped(&self) -> InventoryScan {
+        InventoryScan::Stopped(self.snapshot())
     }
 }

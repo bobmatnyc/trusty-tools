@@ -84,7 +84,7 @@ async fn an_inventory_past_its_deadline_answers_a_partial_scan() {
 
     let past = std::time::Instant::now();
     let stopped = mgr
-        .reconcile_worktree_inventory_until(&fx.repos_root, &[], Some(past))
+        .reconcile_worktree_inventory_until(&fx.repos_root, &[], Some(past), Default::default())
         .await
         .expect("a stopped scan is not an error");
     match stopped {
@@ -94,7 +94,7 @@ async fn an_inventory_past_its_deadline_answers_a_partial_scan() {
     }
 
     let full = match mgr
-        .reconcile_worktree_inventory_until(&fx.repos_root, &[], None)
+        .reconcile_worktree_inventory_until(&fx.repos_root, &[], None, Default::default())
         .await
         .expect("inventory must not error")
     {

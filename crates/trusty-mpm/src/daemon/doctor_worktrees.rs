@@ -13,7 +13,9 @@
 use std::path::Path;
 
 use crate::core::doctor::{CheckStatus, DoctorCheck};
-use crate::session_manager::worktree_inventory_scan::{InventoryScan, PartialInventory};
+use crate::session_manager::worktree_inventory_scan::{
+    InventoryScan, PartialInventory, ScanProgress,
+};
 use crate::session_manager::worktree_reconcile::ReconcileReport;
 
 /// The command `tm doctor` tells an operator to run when it finds orphaned
@@ -85,9 +87,12 @@ pub(crate) async fn gather_worktree_counts(
     adopted: &[std::path::PathBuf],
     // #12218: the scan's blocking thread stops itself here.
     deadline: std::time::Instant,
+    // #12500: the scan's running counts, read by doctor if its bound fires first.
+    progress: &std::sync::Arc<ScanProgress>,
 ) -> InventoryOutcome {
+    let progress = std::sync::Arc::clone(progress);
     match mgr
-        .reconcile_worktree_inventory_until(repos_root, adopted, Some(deadline))
+        .reconcile_worktree_inventory_until(repos_root, adopted, Some(deadline), progress)
         .await
     {
         Ok(InventoryScan::Complete(report)) => {
@@ -203,9 +208,9 @@ pub(super) async fn check_worktrees(
 /// How much earlier than doctor's inventory bound the scan's own deadline falls
 /// (#12500).
 ///
-/// Why: the scan only checks its deadline between `git` calls, so a deadline
-/// equal to the outer bound let the bound win the race and print a bare timeout
-/// row in place of the partial counts the scan had.
+/// Why: the scan only checks its deadline between `git` calls; stopping first
+/// lets it usually answer on its own. When a call overruns the margin anyway,
+/// [`worktrees_row`] reads the scan's [`ScanProgress`] instead.
 pub(crate) const WORKTREE_SCAN_STOP_MARGIN: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The `worktrees` row for what the bounded inventory produced (#11885, #12500).
@@ -213,13 +218,16 @@ pub(crate) const WORKTREE_SCAN_STOP_MARGIN: std::time::Duration = std::time::Dur
 /// Why: a finished scan, a failed scan, a scan stopped at its deadline, and a
 /// scan that never answered within `limit` are four different rows.
 /// What: counts go through [`check_worktrees`]; a stopped scan becomes
-/// [`partial_worktrees_row`]; only a scan that never answered is the timeout row.
+/// [`partial_worktrees_row`]; a scan that never answered becomes the same
+/// partial row, built from the counts it recorded in `progress`.
 /// Test: `a_deadline_reached_inventory_yields_the_partial_row_and_the_rest_still_run`,
-/// `a_never_finishing_inventory_yields_the_worktrees_timeout_row`,
+/// `a_never_finishing_inventory_yields_the_unestablished_partial_row`,
+/// `an_inventory_stuck_past_the_outer_limit_keeps_its_recorded_counts`,
 /// `a_finished_inventory_puts_its_counts_in_the_worktrees_row`.
 pub(super) async fn worktrees_row(
     repos_root: &Path,
     outcome: Result<InventoryOutcome, DoctorCheck>,
+    progress: &ScanProgress,
 ) -> DoctorCheck {
     match outcome {
         Ok(InventoryOutcome::Counts(counts)) => {
@@ -227,8 +235,10 @@ pub(super) async fn worktrees_row(
         }
         Ok(InventoryOutcome::Unavailable) => check_worktrees(Some(repos_root), None).await,
         Ok(InventoryOutcome::DeadlineReached(partial)) => partial_worktrees_row(partial),
-        // #11885: past the bound the inventory is a timeout row, never a hang.
-        Err(timeout_row) => timeout_row,
+        // #11885: past the bound the row never waits on the scan.
+        // #12500: and never reads a bare "timed out" — it states the counts the
+        // scan recorded before the bound fired, whatever won the race.
+        Err(_) => partial_worktrees_row(progress.snapshot()),
     }
 }
 
