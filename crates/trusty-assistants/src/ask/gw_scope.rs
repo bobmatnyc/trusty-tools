@@ -243,6 +243,8 @@ impl ToolExecutor for GwScopedTool {
         let Some(account) = chosen_account(&set, &args) else {
             return ToolResult::err(format!("{}: {ACCOUNT_NOT_IN_SET}", self.name));
         };
+        // #13138: the tool-call log line names the account the call runs as.
+        super::live_state::note_call_account(&account);
         self.inner
             .dispatch(&self.name, scoped_args(args, &account))
             .await

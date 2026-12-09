@@ -32,7 +32,8 @@
 //! Evidence is only the live connectors' successful results, the question and
 //! the instructions. Replayed turns, the recall block and `okg_search` results
 //! are history, not live state, so an id they hold is marked unverified.
-//! Logs carry tool names and outcomes only, never arguments or result text.
+//! Logs carry tool names and outcomes only, plus the gworkspace account name a
+//! call ran as (#13138), never arguments or result text.
 //! Test: `super::tests::live_state_tests`, `super::tests::live_state_unit_tests`.
 
 use std::ops::Range;
@@ -123,12 +124,32 @@ fn server_of(name: &str) -> &str {
         .map_or(BUILTIN_SERVER, |(server, _)| server)
 }
 
-/// The info line one tool call logs: name, server and outcome. It carries no
-/// argument and no result text.
+/// The info line one tool call logs: name, server, outcome and, for a call
+/// that ran as a scoped gworkspace account, `account=<name>` (#13138). It
+/// carries no argument and no result text.
 /// Test: `super::tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`.
-pub fn tool_call_log_line(name: &str, server: &str, ok: bool) -> String {
+pub fn tool_call_log_line(name: &str, server: &str, ok: bool, account: Option<&str>) -> String {
     let result = if ok { "ok" } else { "error" };
-    format!("ask: tool call name={name} server={server} result={result}")
+    let line = format!("ask: tool call name={name} server={server} result={result}");
+    match account {
+        Some(account) => format!("{line} account={account}"),
+        None => line,
+    }
+}
+
+tokio::task_local! {
+    /// #13138: the account the tool call in this scope ran as, set by
+    /// [`note_call_account`] inside one [`LoggedTool`] call.
+    static CALL_ACCOUNT: std::cell::RefCell<Option<String>>;
+}
+
+/// Record that the tool call now running runs as gworkspace `account` (the
+/// profile name, after scoping), for its [`tool_call_log_line`]. Outside a
+/// [`LoggedTool`] call it does nothing.
+/// Test: `super::tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`.
+pub fn note_call_account(account: &str) {
+    // #13138: no logged call in scope (a direct dispatch) has no line to mark.
+    let _ = CALL_ACCOUNT.try_with(|slot| *slot.borrow_mut() = Some(account.to_string()));
 }
 
 /// A registered tool that logs and records each call, then returns the
@@ -152,9 +173,17 @@ impl ToolExecutor for LoggedTool {
     }
 
     async fn execute(&self, args: Value) -> ToolResult {
-        let result = self.inner.dispatch(&self.name, args).await;
+        // #13138: the scoped account the call ran as, noted inside the dispatch.
+        let (result, account) = CALL_ACCOUNT
+            .scope(std::cell::RefCell::new(None), async {
+                let result = self.inner.dispatch(&self.name, args).await;
+                let account = CALL_ACCOUNT.try_with(|slot| slot.borrow_mut().take());
+                (result, account.ok().flatten())
+            })
+            .await;
         let ok = matches!(result, ToolResult::Success { .. });
-        tracing::info!("{}", tool_call_log_line(&self.name, &self.server, ok));
+        let line = tool_call_log_line(&self.name, &self.server, ok, account.as_deref());
+        tracing::info!("{line}");
         self.calls.push(ToolCallRecord {
             name: self.name.clone(),
             server: self.server.clone(),
