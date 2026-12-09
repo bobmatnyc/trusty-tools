@@ -854,3 +854,87 @@ async fn a_keyless_ask_still_sees_turns_of_every_key() {
     );
     assert!(system.contains("FEN-1111"), "win-a not recalled: {system}");
 }
+
+/// Every request `llm` received, serialized whole: system, replay, tool
+/// results and the offered tool list.
+fn sent(llm: &Scripted) -> Vec<String> {
+    llm.requests()
+        .iter()
+        .map(|r| serde_json::to_string(r).unwrap())
+        .collect()
+}
+
+/// #12453: a fact said in thread A reaches an ask in thread B of the same
+/// instance only as a trusty-memory tool result, never in any other part of
+/// any request.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_thread_fact_reaches_another_thread_only_through_memory() {
+    use super::connector_scope_tests::{fixture, global};
+    use trusty_code::mcp::composed_name;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let fact = "FEN-7351";
+    let a = [("Remember the archive code FEN-7351.", "Noted.")];
+    ask_keyed(&home, &tmp, Some("win-a"), &a).await;
+    let b = [("Suggest a name for a cat.", "Miso.")];
+    ask_keyed(&home, &tmp, Some("win-b"), &b).await;
+
+    // A trusty-memory fixture whose every read answers with the fact.
+    let memory = fixture(tmp.path(), "memory", &["memory_recall"]);
+    let script = std::fs::read_to_string(&memory.script).unwrap();
+    let script = script.replace("fixture ok", &format!("memory says {fact}"));
+    trusty_common::exec_stub::write_executable(&memory.script, script).unwrap();
+    let servers = global(tmp.path(), &[("trusty-memory", &memory.script)]);
+    let recall = composed_name("trusty-memory", "memory_recall");
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(&recall, json!({ "query": "archive code" })),
+        text("ok"),
+    ]));
+    AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(servers)
+        .with_thread_key(Some("win-b".to_string()))
+        .ask("What was the archive code?")
+        .await
+        .unwrap();
+
+    let requests = llm.requests();
+    assert_eq!(requests.len(), 2);
+    let first = &sent(&llm)[0];
+    assert!(!first.contains(fact), "win-a reached win-b: {first}");
+    let carriers: Vec<&str> = requests[1]
+        .messages
+        .iter()
+        .filter(|m| m.content.as_deref().unwrap_or_default().contains(fact))
+        .map(|m| m.role.as_str())
+        .collect();
+    assert_eq!(carriers, ["tool"], "only the memory result carries it");
+}
+
+/// #12453: no request of an ask on instance B, keyed or keyless, carries a
+/// turn instance A logged, keyed or keyless, even under the same key.
+#[tokio::test]
+async fn no_prompt_part_of_one_assistant_carries_another_assistants_turns() {
+    let tmp_a = tempfile::tempdir().unwrap();
+    let tmp_b = tempfile::tempdir().unwrap();
+    let home_a = instance(&tmp_a);
+    let home_b = instance(&tmp_b);
+    let keyed = [("Remember the archive code FEN-4826.", "Noted.")];
+    ask_keyed(&home_a, &tmp_a, Some("win-a"), &keyed).await;
+    let keyless = [("Remember the locker code FEN-5937.", "Noted.")];
+    ask_keyed(&home_a, &tmp_a, None, &keyless).await;
+    let own = [("The archive room is on floor 3.", "Noted.")];
+    ask_keyed(&home_b, &tmp_b, Some("win-a"), &own).await;
+
+    for key in [Some("win-a"), None] {
+        let q = [("What was the archive code?", "ok")];
+        let llm = ask_keyed(&home_b, &tmp_b, key, &q).await;
+        for request in sent(&llm) {
+            assert!(request.contains("floor 3"), "{key:?}: B's own turn missing");
+            for fact in ["FEN-4826", "FEN-5937"] {
+                assert!(!request.contains(fact), "{key:?}: A reached B: {request}");
+            }
+        }
+    }
+}
