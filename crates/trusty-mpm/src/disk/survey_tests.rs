@@ -27,7 +27,9 @@ use crate::session_manager::worktree_reclaim::{
     BranchPrState, LiveClaims, ReclaimGate, ReclaimVerdict, WorkspaceClaim, classify,
 };
 use crate::session_manager::worktree_reclaim_claim::ClaimState;
-use crate::session_manager::worktree_registry::{Admission, ScannedWorktree};
+use crate::session_manager::worktree_registry::{
+    Admission, ScannedWorktree, list_registered_worktrees,
+};
 use crate::session_manager::worktree_safety::{DirtyWorktree, inspect_dirt};
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -547,6 +549,26 @@ fn survey_fixture_grouped(
     deadline: Option<Instant>,
     group_by: GroupBy,
 ) -> super::DiskSurvey {
+    survey_fixture_via(
+        fx,
+        fixed,
+        keep_patterns,
+        deadline,
+        group_by,
+        &list_registered_worktrees,
+    )
+}
+
+/// [`survey_fixture_grouped`], with the `git worktree list` probe injected
+/// (#13115).
+fn survey_fixture_via(
+    fx: &GitWorktreeFixture,
+    fixed: &Fixed,
+    keep_patterns: &[String],
+    deadline: Option<Instant>,
+    group_by: GroupBy,
+    lister: crate::disk::worktree_list_memo::WorktreeLister<'_>,
+) -> super::DiskSurvey {
     let keep_list = KeepList::from_patterns(keep_patterns);
     let pr_state = |_: &ScannedWorktree, _: Option<Duration>| fixed.pr.clone();
     let agent_state = |_: &AgentWorktreeOwner| AgentDelegationState::Ended;
@@ -567,7 +589,7 @@ fn survey_fixture_grouped(
     // #7357: no adopted anchors — the fixture's repos-root walk is the whole
     // surface under test, and injecting `&[]` is what keeps this test off the
     // operator's real adoption store.
-    run(
+    survey_run::run_with_lister(
         &fx.repos_root,
         &keep_list,
         &probes,
@@ -575,6 +597,7 @@ fn survey_fixture_grouped(
         None,
         group_by,
         &[],
+        lister,
     )
 }
 
@@ -1626,4 +1649,104 @@ fn grouping_row(
         owning_session: owning_session.map(str::to_string),
         build_dir_bytes: Some(build_dir_bytes),
     }
+}
+
+// ── #13115: one worktree list per repository per pass ────────────────────────
+
+/// A pid that belonged to a process which has since exited.
+fn a_dead_pid() -> u32 {
+    let mut child = std::process::Command::new("true")
+        .spawn()
+        .expect("spawn `true`");
+    let pid = child.id();
+    child.wait().expect("reap `true`");
+    pid
+}
+
+/// A repository holding `unlocked` harness agent trees and one whose harness
+/// lock names a dead pid, all under `.claude/worktrees/`.
+fn harness_agent_trees(fx: &GitWorktreeFixture, unlocked: usize) -> Vec<PathBuf> {
+    let store = fx.repo.join(".claude").join("worktrees");
+    let mut trees: Vec<PathBuf> = (0..unlocked)
+        .map(|i| fx.add_worktree_at(&store, &format!("agent-{i}")))
+        .collect();
+    let locked = fx.add_worktree_at(&store, "agent-locked");
+    fx.harness_lock_worktree_with_pid(&locked, "agent-locked", a_dead_pid());
+    trees.push(locked);
+    trees
+}
+
+/// Why: `git worktree list` forks, and the forks hold the process-wide malloc
+/// lock that stalls the daemon's socket handlers; the survey made one per
+/// classified harness tree (#13115). Three unlocked trees ask once each at gate
+/// 4; the locked one asks at gate 1 and again at gate 4 — five asks, one list.
+#[test]
+fn a_survey_lists_each_repos_worktrees_once() {
+    let fx = GitWorktreeFixture::new();
+    let trees = harness_agent_trees(&fx, 3);
+    let calls = Cell::new(0usize);
+    let lister = |anchor: &Path| {
+        calls.set(calls.get() + 1);
+        list_registered_worktrees(anchor)
+    };
+
+    let survey = survey_fixture_via(
+        &fx,
+        &Fixed::new(BranchPrState::Merged { pr: 1 }),
+        &[],
+        None,
+        GroupBy::None,
+        &lister,
+    );
+
+    // #13115: positive control — the same fixture, listed normally, judges the
+    // three unlocked trees reclaimable, so the failed-list test's refusal cannot
+    // pass for another reason.
+    let (locked, unlocked) = trees.split_last().expect("fixture trees");
+    for tree in unlocked {
+        let row = row_for(&survey, tree);
+        assert!(row.reclaimable, "an unlocked harness tree: {row:#?}");
+    }
+    let row = row_for(&survey, locked);
+    assert_ne!(
+        row.gate,
+        Some(ReclaimGate::Admission),
+        "a dead pid's lock is released, not refused at gate 1: {row:#?}"
+    );
+    assert_eq!(
+        calls.get(),
+        1,
+        "one repository, one pass: exactly one `git worktree list`"
+    );
+}
+
+/// Why: a failed list must not read as "not locked" — the survey would then
+/// advertise a live agent's tree as clearable (#13115, ADR-0045).
+#[test]
+fn a_failed_worktree_list_keeps_every_tree_it_would_have_judged() {
+    let fx = GitWorktreeFixture::new();
+    let trees = harness_agent_trees(&fx, 3);
+    let calls = Cell::new(0usize);
+    let failing = |_: &Path| {
+        calls.set(calls.get() + 1);
+        None
+    };
+
+    let survey = survey_fixture_via(
+        &fx,
+        &Fixed::new(BranchPrState::Merged { pr: 1 }),
+        &[],
+        None,
+        GroupBy::None,
+        &failing,
+    );
+
+    for tree in &trees {
+        let row = row_for(&survey, tree);
+        assert!(
+            !row.reclaimable && row.tier != WorktreeTier::Stale,
+            "a list git could not give must keep the tree: {row:#?}"
+        );
+    }
+    assert_eq!(calls.get(), 1, "the failure is asked once, not per tree");
 }

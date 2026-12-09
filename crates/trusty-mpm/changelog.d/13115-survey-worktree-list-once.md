@@ -1,0 +1,2 @@
+Performance
+- The daemon no longer stalls its socket handlers during a disk survey (#13115). The survey ran `git worktree list --porcelain` once per classified harness-agent worktree, and those forks held the process-wide allocator lock, so `tm health` took about 3 s on a host with hundreds of worktrees. A survey pass now lists each repository's worktrees once and answers every lock check from that list. The list lives only for the pass. A list git cannot produce still keeps the trees, as before. `tm session prune-worktrees` and `tm pr cleanup` still ask git on every check.
