@@ -414,19 +414,24 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
 
     // ── service setup ───────────────────────────────────────────────────────
     let connectors = detect::all_connectors();
-    // #12453: owner asks only for the configured tailnet login; unset is none.
-    let owner_login = assistants_uds::owner_origin::owner_login_from_env();
-    match owner_login.as_deref() {
-        Some(login) => tracing::info!(
-            owner_login = login,
-            "assistants: tailnet asks from this login go as the owner's"
+    // #12453, #13070: owner asks need the configured login AND the owner token;
+    // config.yaml survives `service install`. Facts only: never the login or token.
+    let owner = assistants_uds::owner_config::OwnerConfig::load();
+    match owner.as_ref() {
+        Some(o) => tracing::info!(
+            "assistants: owner login configured; owner token: configured ({}, {})",
+            o.token_file.display(),
+            if o.token_file.is_file() {
+                "present"
+            } else {
+                "absent"
+            }
         ),
         None => tracing::info!(
-            "assistants: {} unset; no ask goes as the owner's",
-            assistants_uds::owner_origin::OWNER_LOGIN_ENV
+            "assistants: owner login or owner token file not configured; no ask goes as the owner's"
         ),
     }
-    let state = server::AppState::new(connectors).with_assistants_owner_login(owner_login);
+    let state = server::AppState::new(connectors).with_assistants_owner(owner);
     // #9066: a bridge that cannot be built leaves every secrets route refusing.
     #[cfg(unix)]
     let state = match secrets_uds::SecretsBridge::for_home() {
