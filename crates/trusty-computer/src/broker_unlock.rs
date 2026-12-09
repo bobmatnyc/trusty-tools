@@ -85,7 +85,9 @@ impl<L: Launcher> Broker<L> {
             Ok(c) => c,
             Err(e) => return inner.refuse(rec, "random_failed", &e.to_string()),
         };
-        let reply = inner.audited(rec, json!({"ok": true, "result": {"challenge": challenge}}));
+        // #12942: the CLI stops waiting for the code when it expires.
+        let result = json!({"challenge": challenge, "code_expires_in": DIALOG_CODE_TTL});
+        let reply = inner.audited(rec, json!({"ok": true, "result": result}));
         if reply["ok"] == json!(true) {
             inner.consent.unlock = Some(UnlockChallenge {
                 challenge,

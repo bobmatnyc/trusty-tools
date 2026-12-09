@@ -14,7 +14,7 @@
 //! Test: `tests/consent_fail_closed.rs`.
 
 use std::collections::VecDeque;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -111,19 +111,48 @@ pub fn ask(dialog: Arc<dyn ConsentDialog>, prompt: Prompt, timeout: Duration) ->
 #[derive(Debug, Default)]
 pub struct OsascriptDialog;
 
+/// The `osascript` child and the script it reads on stdin.
+///
+/// Why: the script holds the one-time code, and a child's argv is readable by
+/// any same-user process (an agent running `ps`), so the code never goes on
+/// the command line (#12942).
+/// What: `/usr/bin/osascript` with no arguments reads its program from stdin;
+/// the script keeps Deny as the default and the cancel button.
+/// Test: `dialog_code_stays_out_of_process_args`, `dialog_keeps_deny_default_and_cancel`.
+pub fn osascript_command(prompt: &Prompt, timeout: Duration) -> (Command, String) {
+    let text = prompt.text().replace(['"', '\\'], "");
+    let script = format!(
+        "display dialog \"{text}\" with title \"trusty-computer\" buttons {{\"Deny\", \"Allow\"}} \
+         default button \"Deny\" cancel button \"Deny\" giving up after {}",
+        timeout.as_secs().max(1)
+    );
+    let mut cmd = Command::new("/usr/bin/osascript");
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    (cmd, script)
+}
+
+/// Spawn `cmd`, write `script` to its stdin, close it and collect the output.
+fn run_with_stdin(mut cmd: Command, script: &str) -> io::Result<std::process::Output> {
+    let mut child = cmd.spawn()?;
+    let written = match child.stdin.take() {
+        Some(mut stdin) => stdin.write_all(script.as_bytes()),
+        None => Err(io::Error::other("osascript stdin is not piped")),
+    };
+    if let Err(e) = written {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
+    child.wait_with_output()
+}
+
 impl ConsentDialog for OsascriptDialog {
     fn confirm(&self, prompt: &Prompt, timeout: Duration) -> DialogOutcome {
-        let text = prompt.text().replace(['"', '\\'], "");
-        let script = format!(
-            "display dialog \"{text}\" with title \"trusty-computer\" buttons {{\"Deny\", \"Allow\"}} \
-             default button \"Deny\" cancel button \"Deny\" giving up after {}",
-            timeout.as_secs().max(1)
-        );
-        let out = Command::new("/usr/bin/osascript")
-            .arg("-e")
-            .arg(script)
-            .stdin(Stdio::null())
-            .output();
+        // #12942: the script (and its code) goes to stdin, never argv.
+        let (cmd, script) = osascript_command(prompt, timeout);
+        let out = run_with_stdin(cmd, &script);
         match out {
             Err(e) => DialogOutcome::Failed(e.to_string()),
             Ok(o) if !o.status.success() => DialogOutcome::Denied,
