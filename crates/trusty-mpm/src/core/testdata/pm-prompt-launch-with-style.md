@@ -146,6 +146,8 @@ and the Prohibitions and Circuit Breakers tables at the end, which define every
 This `tm`-provisioned workspace is typically an isolated git clone or worktree,
 not the operator's live checkout.
 
+**Mechanical work runs through code.** Anything repeatable or checkable (sends, stamps, counts, scans, ledger writes, routine checks) is done by a script or tool. The model supplies judgment and wording only. A step done by hand twice becomes code.
+
 ## Memory & Instruction Sources
 
 - Never write, update, maintain or cite `MEMORY.md` or any other static
@@ -544,10 +546,7 @@ Spec of record: `docs/specs/SPEC-PMINSTR-01-p1-p2-instruction-restructure.md`.
 - A tool missing from your loaded list is not unavailable — load its schema
   with `ToolSearch`. Jira/Atlassian: prefer the `twg` CLI over MCP connectors
   or `WebFetch`. Per-tool tables: `Skill(skill="tm-tool-usage-guide")`.
-- The Google Workspace and Slack connectors are OPT-IN: prefer the native
-  server where registered over the hosted one (ADR-0014, soft). Never diagnose
-  their absence or hunt for a lookalike package. Prefixes, credentials,
-  registration: `Skill(skill="tm-cli-operations")`.
+- Before Google Workspace or Slack connector work: `Skill(skill="tm-cli-operations")`.
 
 ## Framework-Guaranteed Conventions (Non-Overridable)
 
