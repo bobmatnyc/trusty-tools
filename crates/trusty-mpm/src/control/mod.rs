@@ -29,6 +29,7 @@ pub mod classifier;
 pub mod config;
 pub mod event;
 pub mod id;
+mod pane_push; // See #11065
 pub mod registry;
 pub mod state;
 // #12077 part 4c: the worker's `--settings` body.

@@ -106,6 +106,23 @@ pub enum ActivityKind {
     RateLimited,
 }
 
+/// The masked pane tail a [`SessionEvent::PendingDecision`] carries (#11065).
+///
+/// Why: a Decision shows the session's most recent pane lines without a
+/// second capture; the text may hold secrets.
+/// What: `lines` oldest first, each passed through the Architect pane masker
+/// (`trusty_architect::dashboard::views::pane_tail::masked_tail`); `truncated`
+/// is true when older lines were dropped. Never raw pane text.
+/// Test: `a_burst_of_pane_updates_posts_one_masked_decision_11065`,
+/// `pending_decision_without_pane_tail_still_reads_11065`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionPaneTail {
+    /// The kept masked lines, oldest first.
+    pub lines: Vec<String>,
+    /// Older lines than `lines` existed.
+    pub truncated: bool,
+}
+
 /// Broadcast event emitted by a `SessionActor` to all registered observers.
 ///
 /// Why: all observer types — CLI `tm connect`, TUI display panes, TELUI, and
@@ -145,11 +162,18 @@ pub enum SessionEvent {
     },
 
     /// The session is awaiting a decision from the operator or SM agent.
+    ///
+    /// #11065: posted by the actor's debounced push (`control::pane_push`),
+    /// once per quiet period, never once per pane update.
     PendingDecision {
         session_id: ControlSessionId,
         prompt: String,
         proposed_default: Option<String>,
         ts: DateTime<Utc>,
+        /// The session's last pane lines, masked. Absent on the wire when
+        /// `None`; an older event without the key reads as `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane_tail: Option<DecisionPaneTail>,
     },
 
     /// The backend restarted after a crash (§3.1).
@@ -272,5 +296,26 @@ mod tests {
         assert_eq!(json, "\"stream-json\"");
         let json = serde_json::to_string(&BackendKind::Tmux).unwrap();
         assert_eq!(json, "\"tmux\"");
+    }
+
+    /// #11065: a `PendingDecision` written before `pane_tail` existed still
+    /// reads, and a `None` tail adds no key to the wire.
+    #[test]
+    fn pending_decision_without_pane_tail_still_reads_11065() {
+        let id = ControlSessionId::new("p", 1);
+        let old = serde_json::json!({"PendingDecision": {
+            "session_id": id, "prompt": "Proceed?", "proposed_default": null,
+            "ts": "2026-12-08T00:00:00Z"
+        }});
+        let back: SessionEvent = serde_json::from_value(old).expect("old shape reads");
+        assert!(matches!(
+            &back,
+            SessionEvent::PendingDecision {
+                pane_tail: None,
+                ..
+            }
+        ));
+        let json = serde_json::to_value(&back).expect("serialize");
+        assert!(json["PendingDecision"].get("pane_tail").is_none(), "{json}");
     }
 }
