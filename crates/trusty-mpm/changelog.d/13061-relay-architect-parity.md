@@ -1,0 +1,2 @@
+Added
+- The Architect's `relay.sh` gains the flags and logs its running copy uses ([#13061](https://github.com/bobmatnyc/trusty-tools/issues/13061)): `--queue-ok` types into a busy box at once, `--kind raw` sends unmarked text with no marker or task check, every other `--kind` is task-checked, and `--urgent` skips the task check. A sent relay appends one line to `inbox/relays.jsonl` for the dashboard Live view and logs a steering entry for each `ar-Txx` task through the new `scripts/task_steer.py`.

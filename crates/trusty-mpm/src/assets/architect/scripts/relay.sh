@@ -39,8 +39,19 @@
 # and the marker plus that absolute path (plus ` Task: <ID>` with --task) is
 # typed instead. --check runs every check, reads the box once and prints
 # `CHECK box=<state> would send: <text>`; it types, waits and writes nothing.
-# Usage: scripts/relay.sh [--no-task] [--owner] [--stamp] [--task ID]
-#          [--no-wait] [--wait-max SECS] [--check] <session|=session:> <text>
+# #13061 (the Architect's copy, ruling 2026-12-09): --queue-ok types into a
+# `busy` box at once (text typed mid-turn queues until the turn ends).
+# --kind raw sends text that is not a relay: no marker is required or
+# confirmed and no task check runs. Every other --kind (and none) is checked
+# as task-assign. --urgent skips the task check. After Enter, best effort and
+# never failing the relay: one JSON line {ts, session, kind: relay, text (first
+# 400 characters), task (the last Task id, or null)} is appended to
+# <inbox>/relays.jsonl (ARCHITECT_INBOX_DIR, else <root>/inbox) for the
+# dashboard Live view, and each `ar-Txx` id in the text gets a steering entry
+# through scripts/task_steer.py.
+# Usage: scripts/relay.sh [--no-task] [--owner] [--urgent] [--kind KIND]
+#          [--queue-ok] [--stamp] [--task ID] [--no-wait] [--wait-max SECS]
+#          [--check] <session|=session:> <text>
 #   <session> is the tmux session name, bare or as '=<session>:'; every call
 #   uses the exact target '=<session>:'. Works from any directory. Honours
 #   TMUX_SOCKET.
@@ -52,11 +63,12 @@
 #   (`test_task_stamps_and_appends_the_task_id`,
 #   `test_the_default_wait_gives_up_inside_a_120s_timeout_with_its_own_code`,
 #   `test_a_body_over_the_limit_is_sent_as_a_brief_path`,
-#   `test_check_reports_the_stamped_text_and_types_nothing`).
+#   `test_check_reports_the_stamped_text_and_types_nothing`);
+#   tests/test_relay_architect_parity.py.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-USAGE="usage: relay.sh [--no-task] [--owner] [--stamp] [--task ID] [--no-wait] [--wait-max SECS] [--check] <session|=session:> <text>"
+USAGE="usage: relay.sh [--no-task] [--owner] [--urgent] [--kind KIND] [--queue-ok] [--stamp] [--task ID] [--no-wait] [--wait-max SECS] [--check] <session|=session:> <text>"
 # #13061: one constant each for the length limit, the poll and the default wait.
 RELAY_MAX=600
 POLL_S=15
@@ -64,10 +76,14 @@ WAIT_MAX_S=105
 EXIT_BUSY=4
 # #12897: the flags come first and are never read as the session name.
 flags=()
-stamp=0; task=""; nowait=0; check=0
+stamp=0; task=""; nowait=0; check=0; queueok=0; kind=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --no-task|--owner) flags+=("$1"); shift ;;
+    --no-task|--owner|--urgent) flags+=("$1"); shift ;;
+    --queue-ok) queueok=1; shift ;;
+    --kind)
+      case "${2:-}" in ''|*[!A-Za-z0-9_-]*) echo "$USAGE" >&2; exit 2 ;; esac
+      kind="$2"; shift 2 ;;
     --stamp) stamp=1; shift ;;
     --task)
       case "${2:-}" in ''|*[[:space:]]*) echo "$USAGE" >&2; exit 2 ;; esac
@@ -127,8 +143,8 @@ if [ -z "$mark" ] && [ "$stamp" = 1 ] && ! printf '%s\n' "$text" | head -n 1 | g
   text="$mark $text"
   stamped=1
 fi
-if [ -z "$mark" ]; then
-  echo "$s NO-MARKER: the text must start with [<Name> Architect HH:MMZ]"
+if [ -z "$mark" ] && [ "$kind" != raw ]; then
+  echo "$s NO-MARKER: the text must start with [<Name> Architect HH:MMZ] (--kind raw sends unmarked text)"
   exit 1
 fi
 # #10780: an owner label needs the owner's cited words; refuse before typing.
@@ -140,9 +156,15 @@ case $? in
 esac
 # #12897: the task reference, before the box is touched. The check's own
 # stderr (a WARN line, a removed setting) reaches the caller as it is.
-python3 "$HERE/task_tag.py" relay-check --kind task-assign --session "$s" \
-  ${flags[@]+"${flags[@]}"} "$text" >/dev/null
-case $? in
+# #13061: --kind raw is not a relay and is never checked; every other kind is.
+if [ "$kind" = raw ]; then
+  trc=0
+else
+  python3 "$HERE/task_tag.py" relay-check --kind task-assign --session "$s" \
+    ${flags[@]+"${flags[@]}"} -- "$text" >/dev/null
+  trc=$?
+fi
+case $trc in
   0) ;;
   3) echo "$s NO-TASK: the text names no Task: <id> ledger task; nothing typed"; exit 1 ;;
   *)
@@ -207,6 +229,7 @@ while :; do
   case "${before%%|*}" in
     empty|suggestion) break ;;
     busy)
+      [ "$queueok" = 0 ] || break   # #13061: typed now, delivered when the turn ends
       if [ "$check" = 1 ] || [ "$nowait" = 1 ] || [ $((waited + POLL_S)) -gt "$WAIT_MAX_S" ]; then
         echo "$s BUSY input=busy after ${waited}s (a turn is running); nothing typed"
         exit "$EXIT_BUSY"
@@ -222,7 +245,7 @@ if [ "$check" = 1 ]; then
   if [ "$long" = 1 ]; then
     brief="$(brief_base).md"
     echo "$s CHECK would write $brief (${#text} characters, limit $RELAY_MAX)"
-    rest=" $brief${task:+ Task: $task}"
+    rest="${mark:+ }$brief${task:+ Task: $task}"
   fi
   echo "$s CHECK box=${before%%|*} would send: $mark$rest"
   exit 0
@@ -236,7 +259,7 @@ if [ "$long" = 1 ]; then
     echo "$s BRIEF-WRITE-FAILED $brief_dir; nothing typed"
     exit 1
   fi
-  rest=" $brief${task:+ Task: $task}"
+  rest="${mark:+ }$brief${task:+ Task: $task}"
 fi
 send="$mark$rest"
 
@@ -265,3 +288,24 @@ if ! "${T[@]}" send-keys -t "=$s:" Enter; then
   exit 1
 fi
 echo "$s sent $(date -u +%H:%M:%SZ)"
+# #13061: the Architect's relays.jsonl line (dashboard Live view) and task_steer
+# entry for each ar-Txx id. Both read the full text; best effort, never fail the relay.
+python3 -c 'import json, os, re, sys, time
+sys.path.insert(0, sys.argv[1])
+import task_tag
+s, x = sys.argv[2], sys.argv[3]
+ids = [m["id"] for m in task_tag.find_tasks(x)]
+rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": s, "kind": "relay",
+       "text": x[:400], "task": ids[-1] if ids else None}
+try:
+    os.makedirs(task_tag.inbox(), exist_ok=True)
+    with open(os.path.join(task_tag.inbox(), "relays.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec) + "\n")
+except OSError:
+    pass
+refs = dict.fromkeys(re.findall(r"\bar-T[0-9a-z]{2,3}\b", x))
+if refs:
+    import task_steer
+    for r in refs:
+        task_steer.append(r, "relayed to %s: %s" % (s, x[:120]), "tm-architect")' \
+  "$HERE" "$s" "$text" >/dev/null 2>&1 || true
