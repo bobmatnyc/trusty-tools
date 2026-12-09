@@ -259,6 +259,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .ev .work summary::-webkit-details-marker { display: none; }
 .ev .work summary::after { content: ""; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s ease; }
 .ev .work[open] summary::after { transform: rotate(45deg); }
+/* issue 12453: the fold's counts ("2 tool calls · 1 delegation") sit after its line, before the chevron. */
+.ev .work summary[data-activity]::before { content: "· " attr(data-activity); order: 1; }
+.ev .work summary[data-activity]::after { order: 2; }
 .ev .work ol { margin: var(--trusty-space-2) 0 0; padding-left: var(--trusty-space-4); font-size: 14px; }
 .ev .work li { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 2px; }
 .ev .files { display: flex; flex-direction: column; gap: var(--trusty-space-1); margin-bottom: var(--trusty-space-1); }
@@ -899,18 +902,29 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // tool step, and each tool step (content hidden: the stream carries none).
   const took = (ms) => { const n = Math.max(1, Math.round(ms / 1000)); return n < 60 ? n + "s" : Math.floor(n / 60) + "m " + String(n % 60).padStart(2, "0") + "s"; };
   function foldTurn({ ev, bubble }) {
-    const fold = document.createElement("details"); fold.className = "work";
+    // #12453: the fold stays hidden until a tool step or a delegation runs; a turn with neither has none.
+    const fold = document.createElement("details"); fold.className = "work"; fold.hidden = true;
     const summary = document.createElement("summary"); summary.textContent = "Working\u2026";
     const steps = document.createElement("ol");
     fold.append(summary, steps);
     const files = document.createElement("div"); files.className = "files";
     ev.replaceChildren(fold, files, bubble, ev.extra, ev.actions);
-    return { ev, bubble, fold, summary, steps, files, tools: 0 };
+    return { ev, bubble, fold, summary, steps, files, tools: 0, delegations: 0 };
   }
   function addStep(t, text) { const li = document.createElement("li"); li.textContent = text; t.steps.append(li); return li; }
+  // #12453: "N tool calls · N delegations" on the fold's line, which shows once either count is above zero.
+  function activityCounts(t) {
+    const counts = [t.tools && (t.tools + (t.tools === 1 ? " tool call" : " tool calls")),
+      t.delegations && (t.delegations + (t.delegations === 1 ? " delegation" : " delegations"))].filter(Boolean);
+    if (!counts.length) return;
+    t.fold.hidden = false;
+    t.summary.dataset.activity = counts.join(" \u00b7 ");
+    t.summary.setAttribute("aria-label", t.summary.textContent + " \u00b7 " + t.summary.dataset.activity);
+  }
   function settleFold(t, ms) {
+    if (!t.tools && !t.delegations) { t.fold.remove(); return; }
     t.summary.textContent = typeof ms === "number" ? "Worked for " + took(ms) : "Worked";
-    if (!t.steps.children.length) addStep(t, "No tool steps reported");
+    activityCounts(t);
   }
   function addFile(t, f) {
     if (!f || typeof f.url !== "string" || !f.url.startsWith("/api/")) return; // same-origin links only
@@ -1222,8 +1236,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   // #12615: a saved turn's work steps and produced files into its fold.
   function addWork(a, turn) {
-    let n = 0;
-    (Array.isArray(turn.work) ? turn.work : []).forEach((st) => { if (st.kind === "tool") { n += 1; addStep(a, "Tool step " + n + " · done" + (typeof st.ms === "number" ? " · " + took(st.ms) : "")); } else addStep(a, String(st.text || "")); });
+    (Array.isArray(turn.work) ? turn.work : []).forEach((st) => { if (st.kind === "tool") { a.tools += 1; addStep(a, "Tool step " + a.tools + " · done" + (typeof st.ms === "number" ? " · " + took(st.ms) : "")); } else addStep(a, String(st.text || "")); });
     (Array.isArray(turn.files) ? turn.files : []).forEach((f) => addFile(a, f));
   }
   const savedText = (turn) => (typeof turn.result === "string" ? turn.result : (turn.reply || ""));
@@ -1910,7 +1923,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
         const said = segment.map((n) => n.textContent).join("");
         if (said.trim()) addStep(turnView, said);
         segment.length = 0; bubble.replaceChildren(); prose = null;
-        turnView.tools += 1; toolStart = Date.now();
+        turnView.tools += 1; toolStart = Date.now(); activityCounts(turnView); // #12453: the fold shows from the first step
         marker = addStep(turnView, "Tool step " + turnView.tools + " \u00b7 running (content hidden)");
         act("working", "working · tool step (content hidden)");
       } else if (marker) { marker.textContent = "Tool step " + turnView.tools + " \u00b7 done \u00b7 " + took(Date.now() - toolStart); marker = null; }
