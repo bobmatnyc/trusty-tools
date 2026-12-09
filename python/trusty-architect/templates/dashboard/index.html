@@ -6577,7 +6577,11 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   /* The shim's checkRev reload waits on the same draft test, plus any visible typed textarea anywhere (the reader editor #rd-ta and the secrets paste box sit outside .wrap and outside any form). */
   const typedTextarea = (doc) => Array.from(doc.querySelectorAll("textarea")).some((t) => !t.readOnly && String(t.value || "").trim() !== "" && t.getClientRects().length > 0);
-  if (typeof window !== "undefined") window.__hasDraft = () => hasDraftIn(document) || typedTextarea(document);
+  const readerDraft = (doc) => {   /* the reader editor's text counts while the reader is open, even hidden behind Preview */
+    const r = doc.getElementById ? doc.getElementById("reader") : null, t = r && !r.hidden ? doc.getElementById("rd-ta") : null;
+    return !!t && String(t.value || "").trim() !== "";
+  };
+  if (typeof window !== "undefined") window.__hasDraft = () => hasDraftIn(document) || typedTextarea(document) || readerDraft(document);
   /* END listSkip */
   const listSkip = makeListSkip();
   let listsDeferred = false;

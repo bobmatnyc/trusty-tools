@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+import uuid
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
 from test_dashboard_store import ServerCase  # noqa: E402
@@ -120,18 +121,20 @@ eval(require("fs").readFileSync(process.argv[1], "utf8"));
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), 1)   # a saved filter is not a draft: the reload still fires
 
-    def reloads_over_textarea(self, box):
-        """[reloads while `box` holds text, reloads once it is empty], with the page's own draft test under the shim."""
+    def reloads_over_textarea(self, box, release='box.value = ""'):
+        """[reloads while `box` holds text, reloads after `release`], with the page's own draft test under the shim."""
         status, body = self.call("GET", "/")
         shim = re.search(r"<script>(.*?)</script>", body.decode(), re.S).group(1)
         src = open(PAGES[0], encoding="utf-8").read()
         block = re.search(r"/\* BEGIN listSkip \*/(.*?)/\* END listSkip \*/", src, re.S).group(1)
         js = r"""
 let reloads = 0;
-const box = Object.assign({ tagName: "TEXTAREA", readOnly: false, getClientRects: () => [1], closest: () => null, classList: { contains: () => false } }, JSON.parse(process.argv[3]));
+const box = Object.assign({ tagName: "TEXTAREA", readOnly: false, getClientRects() { return this.hidden ? [] : [1]; }, closest: () => null, classList: { contains: () => false } }, JSON.parse(process.argv[3]));
+const reader = { hidden: false };
 global.window = { __stashDrafts() {} };
 global.location = { reload() { reloads++; } };
-global.document = { hidden: false, addEventListener() {}, removeEventListener() {}, querySelectorAll: (s) => (s === "textarea" ? [box] : []) };
+global.document = { hidden: false, addEventListener() {}, removeEventListener() {}, querySelectorAll: (s) => (s === "textarea" ? [box] : []),
+  getElementById: (id) => (id === "reader" ? reader : id === box.id ? box : null) };
 global.fetch = async () => ({ ok: true, status: 200, headers: { get: (k) => (k === "X-Page-Rev" ? "ffffffffffffffff" : null) }, json: async () => ({ rev: "r", docs: [] }) });
 (0, eval)(require("fs").readFileSync(process.argv[2], "utf8"));
 eval(require("fs").readFileSync(process.argv[1], "utf8"));
@@ -139,18 +142,19 @@ eval(require("fs").readFileSync(process.argv[1], "utf8"));
   const db = await window.claude.use("db");
   await db.collection("items").get();
   const held = reloads;
-  box.value = "";
+  eval(process.argv[4]);
   await db.collection("items").get();
   console.log(JSON.stringify([held, reloads]));
   process.exit(0);
 })();"""
         tmp = os.environ.get("TMPDIR", "/tmp")
-        base, page = os.path.join(tmp, f"shim-ta-{os.getpid()}.js"), os.path.join(tmp, f"page-ta-{os.getpid()}.js")
+        tag = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        base, page = os.path.join(tmp, f"shim-ta-{tag}.js"), os.path.join(tmp, f"page-ta-{tag}.js")
         for path, text in ((base, shim), (page, block)):
             with open(path, "w") as f:
                 f.write(text)
             self.addCleanup(os.unlink, path)
-        r = subprocess.run(["node", "-e", js, base, page, json.dumps(box)], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["node", "-e", js, base, page, json.dumps(box), release], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
@@ -161,6 +165,12 @@ eval(require("fs").readFileSync(process.argv[1], "utf8"));
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_secrets_paste_box_text_holds_the_reload(self):
         self.assertEqual(self.reloads_over_textarea({"className": "sx-paste-text", "value": "KEY=pasted"}), [0, 1])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_reader_text_hidden_behind_preview_holds_the_reload_until_closed_or_cleared(self):
+        box = {"id": "rd-ta", "value": "edited markdown", "hidden": True}   # Preview mode hides the textarea
+        self.assertEqual(self.reloads_over_textarea(box, "reader.hidden = true"), [0, 1])
+        self.assertEqual(self.reloads_over_textarea(box, 'box.value = ""'), [0, 1])
 
 
 class TestPageStashesDrafts(unittest.TestCase):
