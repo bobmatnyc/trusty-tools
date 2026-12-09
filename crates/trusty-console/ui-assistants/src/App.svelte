@@ -15,7 +15,8 @@
    * ask answer for an instance no longer selected is dropped. #12866: a view
    * menu switches the pane between Ask and Scheduled Tasks (`Plans.svelte`),
    * which acts on the selected instance. #13112: a date separator opens each
-   * local day and each turn shows its local time of day (`lib/day.js`).
+   * local day and each turn shows its local time of day (`lib/day.js`): when
+   * it was asked, with the answer time in the tooltip labelled "answered".
    * Test: `src/App.test.js`, `src/Plans.test.js`.
    */
   import { onMount } from 'svelte';
@@ -50,9 +51,11 @@
   let ticket = 0;
 
   const canAsk = $derived(selected !== '' && pending === '' && question.trim() !== '');
-  // #13112: `at` is when ta recorded the answer (ask/turn_log.rs `TurnRecord::now`),
-  // the only time the console turn log carries; the row shows it as the turn's time.
+  // #13112: a row's time is `asked_at` (when ta received the ask), else `at`
+  // (when it recorded the answer) for a turn logged before `asked_at` existed.
   const rows = $derived(history ? dayRows(history.turns) : []);
+  /** The tooltip: the shown time, plus the answer time labelled when both exist. */
+  const timeTitle = (row) => (row.when === row.turn.at ? row.turn.at : `asked ${row.when}, answered ${row.turn.at}`);
 
   onMount(async () => {
     try {
@@ -98,6 +101,8 @@
     // #11749 review: a reselection while the ask runs reloads the history,
     // which may already hold this turn; appending it too would show it twice.
     const mine = ticket;
+    // #13112: the local turn shows when it was asked, as the logged one will.
+    const askedAt = new Date().toISOString();
     pending = id;
     askError = null;
     askAnswer = null;
@@ -109,7 +114,7 @@
       if (mine !== ticket) {
         choose(id);
       } else if (history && history.id === id) {
-        const turn = { at: new Date().toISOString(), question: text, answer: reply };
+        const turn = { at: new Date().toISOString(), asked_at: askedAt, question: text, answer: reply };
         history = { ...history, turns: [...history.turns, turn], total: history.total + 1 };
       } else {
         // #11749 review: no history to append to; never drop the answer.
@@ -211,7 +216,7 @@
                     {:else}
                     {@const turn = row.turn}
                     <li class="turn" data-testid="turn">
-                      <time class="turn-at text-mono text-xs text-muted" datetime={turn.at} title={turn.at} data-testid="turn-time">{row.time}</time>
+                      <time class="turn-at text-mono text-xs text-muted" datetime={row.when} title={timeTitle(row)} data-testid="turn-time">{row.time}</time>
                       <div class="turn-q"><span class="who text-mono">Q</span><p class="text" data-testid="turn-question">{turn.question}</p></div>
                       <div class="turn-a"><span class="who text-mono">A</span><p class="text" data-testid="turn-answer">{turn.answer}</p></div>
                     </li>

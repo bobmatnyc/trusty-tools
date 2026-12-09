@@ -45,6 +45,9 @@ pub const TAIL_WINDOW_BYTES: u64 = 4 * 1024 * 1024;
 struct TurnRecord {
     v: u32,
     at: String,
+    /// #13112: when the ask was received; absent on an older line.
+    #[serde(default)]
+    asked_at: Option<String>,
     question: String,
     answer: String,
     /// #12453: the window-thread key; absent on an unkeyed line.
@@ -57,6 +60,10 @@ struct TurnRecord {
 pub struct Turn {
     /// RFC 3339 time the answer was recorded.
     pub at: String,
+    /// #13112: RFC 3339 time the ask was received; omitted for a line `ta`
+    /// wrote before it recorded one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<String>,
     /// The user's question.
     pub question: String,
     /// The assistant's answer.
@@ -107,8 +114,9 @@ pub fn read_tail(path: &Path, limit: usize) -> std::io::Result<TurnTail> {
 /// through a symlink — is an `InvalidData` error and nothing is read. Then at
 /// most `window` bytes are read from the end; when that cuts the file, the
 /// first, partial line is dropped uncounted and `truncated` is set. Each
-/// `\n`-separated line must parse as a version-1 record with exactly `v`,
-/// `at`, `question` and `answer`; anything else adds one to `skipped`. The
+/// `\n`-separated line must parse as a version-1 record with `v`, `at`,
+/// `question` and `answer`, and optionally `asked_at` and `thread_key`, and no
+/// other field; anything else adds one to `skipped`. The
 /// read takes no lock, so a line `ta` is appending at that moment can be
 /// counted once as skipped. Memory is bounded by `window + 1` bytes.
 ///
@@ -222,6 +230,7 @@ fn parse_lines(raw: &[u8], limit: usize) -> TurnTail {
         }
         kept.push_back(Turn {
             at: record.at,
+            asked_at: record.asked_at,
             question: record.question,
             answer: record.answer,
             thread_key: record.thread_key,

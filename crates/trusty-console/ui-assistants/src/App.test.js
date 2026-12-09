@@ -214,6 +214,20 @@ describe('day separators', () => {
     }
   });
 
+  // #13112 slice 1b: the row shows when the ask was received; the answer time is labelled.
+  test('a turn with asked_at shows the ask time and labels the answer time', async () => {
+    const turn = { asked_at: '2026-11-20T09:59:00Z', at: '2026-11-20T10:01:00Z', question: 'q', answer: 'a' };
+    const old = { at: '2026-11-20T10:05:00Z', question: 'o', answer: 'b' };
+    await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turn, old] })] });
+    const asked = toDate(turn.asked_at);
+    expect(texts('turn-time')).toEqual([timeOfDay(asked), timeOfDay(toDate(old.at))]);
+    const [first, second] = target.querySelectorAll('[data-testid="turn-time"]');
+    expect(first.getAttribute('datetime')).toBe(turn.asked_at);
+    expect(first.getAttribute('title')).toBe('asked 2026-11-20T09:59:00Z, answered 2026-11-20T10:01:00Z');
+    expect(second.getAttribute('datetime')).toBe(old.at);
+    expect(second.getAttribute('title')).toBe(old.at);
+  });
+
   test('an answered ask joins today\'s group without a second separator', async () => {
     await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [{ at: new Date().toISOString(), question: 'q', answer: 'a' }] })] });
     type('later');
