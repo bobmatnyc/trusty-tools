@@ -604,25 +604,58 @@ fn starts_a_word(bytes: &[u8], i: usize) -> bool {
 fn opener_at(bytes: &[u8], i: usize, quote: Quote) -> Option<usize> {
     let next_is_paren = bytes.get(i + 1) == Some(&b'(');
     match bytes[i] {
-        b'$' if next_is_paren => Some(2),
-        b'`' => Some(1),
+        b'$' if next_is_paren && substitutes_in(quote) => Some(2),
+        b'`' if substitutes_in(quote) => Some(1),
         b'<' | b'>' if next_is_paren && quote == Quote::None => Some(2),
         b'(' if quote == Quote::None => Some(1),
         _ => None,
     }
 }
 
+/// Whether a `$(` or backtick opens a substitution in quote state `quote`:
+/// everywhere but inside `'…'` (#13057: the one place [`lift`] and
+/// [`close_of`] decide it).
+fn substitutes_in(quote: Quote) -> bool {
+    quote != Quote::Single
+}
+
+/// How deep [`close_of`] follows substitutions nested in a body before it
+/// gives up and the body counts as unclosed (#13057).
+const MAX_CLOSE_NESTING: usize = 64;
+
 /// The index of the byte closing a body that starts at `start`: the matching
 /// backtick, or the `)` that returns the paren depth to zero outside quotes.
+/// #13057: with `quotes`, a `$(` or backtick inside the body opens a fresh
+/// quoting context whose own close is found first, as bash reads it, so
+/// `$(grep "x$(cut -d'"' -f2)" f)` closes at its last `)`.
 fn close_of(bytes: &[u8], start: usize, backtick: bool, quotes: bool) -> Option<usize> {
+    close_nested(bytes, start, backtick, quotes, 0)
+}
+
+/// [`close_of`] at substitution nesting `level`.
+fn close_nested(
+    bytes: &[u8],
+    start: usize,
+    backtick: bool,
+    quotes: bool,
+    level: usize,
+) -> Option<usize> {
+    if level > MAX_CLOSE_NESTING {
+        return None;
+    }
     let (mut depth, mut quote, mut j) = (1usize, Quote::None, start);
     while j < bytes.len() {
         let b = bytes[j];
+        let nests = quotes && substitutes_in(quote);
         match (quote, b) {
             (Quote::Single, b'\'') => quote = Quote::None,
             (Quote::Single, _) => {}
             (_, b'\\') => j += 1,
             (_, b'`') if backtick => return Some(j),
+            (_, b'$') if nests && bytes.get(j + 1) == Some(&b'(') => {
+                j = close_nested(bytes, j + 2, false, quotes, level + 1)?;
+            }
+            (_, b'`') if nests => j = close_nested(bytes, j + 1, true, quotes, level + 1)?,
             (Quote::None, b'\'') if quotes => quote = Quote::Single,
             (Quote::None, b'"') if quotes => quote = Quote::Double,
             (Quote::Double, b'"') => quote = Quote::None,

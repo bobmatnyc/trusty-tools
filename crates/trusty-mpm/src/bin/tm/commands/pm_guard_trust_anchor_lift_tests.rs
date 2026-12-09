@@ -358,3 +358,48 @@ fn a_write_beside_several_quoted_bodies_is_still_denied_13057() {
         );
     }
 }
+
+/// #13057 C1 (records 50, 57 and 58, sanitised): a `$( … )` inside `"…"`
+/// starts a fresh quoting context, so a here-document framed inside it is
+/// data and an inner `'"'` does not close the outer string.
+#[test]
+fn a_substitution_inside_double_quotes_is_its_own_context_13057() {
+    let fx = main_checkout();
+    for command in [
+        "gh issue comment 1 -R o/r --body \"$(cat <<'EOF'\n[PR #9](https://x/pull/9) merged (the owner's ruling).\n\n1. Met. The `a` link is `https://b/`; test `x` fails on the old code.\nEOF\n)\"",
+        "gh issue comment 2 -R o/r --body \"$(cat <<'EOF'\nPortal answers: the owner's and the peer's (see `q1`).\n- `site/README.md:1` still says \"old\".\nEOF\n)\"",
+        "for c in a b; do v=$(grep -m1 '^version' crates/$c/Cargo.toml); s=$(grep -c \"^## \\[$(echo $v | cut -d'\"' -f2)\\]\" crates/$c/CHANGELOG.md); echo \"$c $s\"; done",
+    ] {
+        assert_eq!(anchor_writes(command).err(), None, "{command}");
+        assert_eq!(verdict(&fx, command), None, "denied: {command}");
+    }
+}
+
+/// #13057 C1: a write inside, beside or after a double-quoted substitution
+/// is still judged, and a substitution or quote that never closes, or a
+/// real parse error (record 75), is still refused.
+#[test]
+fn a_write_in_a_double_quoted_substitution_is_still_denied_13057() {
+    let fx = main_checkout();
+    for command in [
+        "echo \"$(echo x > ~/.trusty-mpm/config.toml)\"", // path-literal: allow (guard input)
+        "echo \"$(echo \")\" > ~/.trusty-mpm/config.toml)\"", // path-literal: allow (guard input)
+        "gh x --body \"$(cat <<'EOF'\nt\nEOF\n)\" > ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "gh x --body \"$(cat <<'EOF'\nit's\nEOF\n)\"; echo x > ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "gh x --body \"$(cat <<'EOF'\nit's\nEOF\necho x > ~/.trusty-mpm/config.toml)\"", // path-literal: allow (guard input)
+        "s=$(grep -c \"^## \\[$(echo x > ~/.trusty-mpm/config.toml)\\]\" f)", // path-literal: allow (guard input)
+    ] {
+        let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+    for command in [
+        "gh x --body \"$(cat <<'EOF'\nit's\nEOF\n",
+        "gh x --body \"$(cat <<'EOF'\nit's\nEOF\n)",
+        "grep -n \"```\" scripts/x.py | head -20; grep -n \"def x\" scripts/x.py",
+    ] {
+        assert!(verdict(&fx, command).is_some(), "allowed: {command}");
+    }
+}
