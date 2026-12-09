@@ -176,12 +176,18 @@ pub fn extract_text_with_cap(path: &Path, cap: u64) -> Result<Extracted, Extract
         return Err(ExtractError::UnsupportedExtension(ext));
     }
 
-    let size = std::fs::metadata(path)
-        .map_err(|source| ExtractError::Io {
+    let meta = std::fs::metadata(path).map_err(|source| ExtractError::Io {
+        path: path.display().to_string(),
+        source,
+    })?;
+    // #13137: opening a cloud-only file makes the provider download it.
+    if crate::core::cloud_file::is_dataless(&meta) {
+        return Err(ExtractError::Io {
             path: path.display().to_string(),
-            source,
-        })?
-        .len();
+            source: std::io::Error::other("cloud-only (not downloaded); not read"),
+        });
+    }
+    let size = meta.len();
     if size > cap {
         return Err(ExtractError::TooLarge {
             path: path.display().to_string(),
@@ -338,11 +344,29 @@ async fn run_extract_with_timeout<F>(f: F, limit: std::time::Duration) -> Result
 where
     F: FnOnce() -> Result<Extracted, ExtractError> + Send + 'static,
 {
-    match tokio::time::timeout(limit, tokio::task::spawn_blocking(f)).await {
-        Err(_elapsed) => Err(format!("extraction timed out after {limit:?}")),
-        Ok(join) => join
-            .map_err(|e| format!("extract task panicked: {e}"))?
-            .map_err(|e| e.to_string()),
+    run_extract_in_slots(crate::core::bounded_io::read_slots(), f, limit).await
+}
+
+/// [`run_extract_with_timeout`] against an explicit slot semaphore.
+///
+/// What: #13137 — extraction holds a read slot until its blocking thread
+/// returns, like a plain-text read, so stalled extractions count against the
+/// same cap.
+/// Test: `stalled_extraction_holds_its_slot_and_a_cloud_only_pdf_is_not_opened`.
+async fn run_extract_in_slots<F>(
+    slots: &std::sync::Arc<tokio::sync::Semaphore>,
+    f: F,
+    limit: std::time::Duration,
+) -> Result<Extracted, String>
+where
+    F: FnOnce() -> Result<Extracted, ExtractError> + Send + 'static,
+{
+    use crate::core::bounded_io::{run_with_slot, BoundedError};
+    match run_with_slot(slots, f, limit).await {
+        Ok(result) => result.map_err(|e| e.to_string()),
+        Err(BoundedError::TimedOut(_)) => Err(format!("extraction timed out after {limit:?}")),
+        Err(BoundedError::Panicked(_)) => Err("extract task panicked".to_string()),
+        Err(BoundedError::Cancelled) => Err("extract task cancelled".to_string()),
     }
 }
 
@@ -590,5 +614,71 @@ mod tests {
         )
         .await;
         assert_eq!(result.expect("fast extraction must succeed").text, "ok");
+    }
+
+    /// #13137: a stalled extraction keeps its read slot after its caller gave
+    /// up, so the next extraction times out without starting; and a cloud-only
+    /// PDF is refused from its metadata, never opened (a FIFO would hang).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stalled_extraction_holds_its_slot_and_a_cloud_only_pdf_is_not_opened() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let short = std::time::Duration::from_millis(100);
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let stalled = run_extract_in_slots(
+            &slots,
+            move || {
+                let _ = release_rx.recv();
+                Err(ExtractError::Pdf("released".into()))
+            },
+            short,
+        )
+        .await;
+        assert!(stalled.expect_err("timed out").contains("timed out"));
+        let started = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&started);
+        let second = run_extract_in_slots(
+            &slots,
+            move || {
+                flag.store(true, Ordering::SeqCst);
+                Err(ExtractError::Pdf("ran".into()))
+            },
+            short,
+        )
+        .await;
+        assert!(second.expect_err("no slot").contains("timed out"));
+        assert!(
+            !started.load(Ordering::SeqCst),
+            "started while the slot was held"
+        );
+        let _ = release_tx.send(());
+
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let pdf = tmp.path().join("cloud.pdf");
+        let c_path = std::ffi::CString::new(pdf.as_os_str().as_bytes()).expect("no NUL");
+        // SAFETY: NUL-terminated path in a private temp dir; creates the node.
+        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+        assert_eq!(rc, 0, "mkfifo: {}", std::io::Error::last_os_error());
+        let _mark = crate::core::cloud_file::mark_dataless_for_test(&pdf);
+        let probe = pdf.clone();
+        let refused = run_extract_in_slots(
+            &slots,
+            move || extract_text_with_cap(&probe, MAX_OFFICE_FILE_BYTES),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        // Release a reader blocked opening the FIFO, if the guard was missing.
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let _ = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&pdf);
+        }
+        let err = refused.expect_err("refused");
+        assert!(err.contains("cloud-only"), "{err}");
     }
 }
