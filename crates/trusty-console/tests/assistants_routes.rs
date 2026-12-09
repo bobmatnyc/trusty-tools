@@ -427,6 +427,41 @@ async fn turns_serves_finished_scheduled_turns_with_origin() {
     assert_eq!(body["turns"][0]["question"], "q1");
 }
 
+/// #13112: more finished plan threads than `limit` keep only the newest
+/// `limit` turns; `total` still counts every finished one read.
+#[tokio::test]
+async fn turns_keeps_only_the_newest_limit_scheduled_turns() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    instance(dir.path(), "izzie");
+    for (n, file) in ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"]
+        .iter()
+        .enumerate()
+    {
+        let done = thread_json(
+            "task",
+            &format!("plan_p{n}@100"),
+            "done",
+            &format!("2026-11-23T00:00:{:02}+00:00", 10 * (n + 1)),
+            Some("ok"),
+        );
+        write_thread(dir.path(), "izzie", &format!("thr_{file}.json"), &done);
+    }
+
+    let (status, body) = get(dir.path(), "/api/console/assistants/izzie/turns?limit=2").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["total"].clone(), body["skipped"].clone()),
+        (json!(3), json!(0))
+    );
+    let questions: Vec<&str> = body["turns"]
+        .as_array()
+        .expect("turns")
+        .iter()
+        .filter_map(|t| t["question"].as_str())
+        .collect();
+    assert_eq!(questions, ["run plan_p1@100", "run plan_p2@100"]);
+}
+
 /// #13112: an unreadable thread file is skipped and counted, never a 500.
 #[tokio::test]
 async fn turns_skips_and_counts_a_malformed_thread_file() {

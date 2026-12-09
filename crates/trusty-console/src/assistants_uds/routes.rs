@@ -131,6 +131,7 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 /// `turns_on_a_fifo_returns_promptly`, `turns_refuses_a_non_regular_log`,
 /// `turns_serves_asked_at_and_reads_a_line_without_it`,
 /// `turns_serves_finished_scheduled_turns_with_origin`,
+/// `turns_keeps_only_the_newest_limit_scheduled_turns`,
 /// `turns_skips_and_counts_a_malformed_thread_file`
 /// (`tests/assistants_routes.rs`).
 pub async fn turns_handler(
@@ -168,7 +169,7 @@ pub async fn turns_handler(
             )
         })?;
         // #13112: finished scheduled runs, from their thread files.
-        Ok(merge(tail, read_scheduled(&home), limit))
+        Ok(merge(tail, read_scheduled(&home, limit), limit))
     })
     .await;
     let tail = match read {
@@ -180,7 +181,7 @@ pub async fn turns_handler(
         warn!(
             instance = id.as_str(),
             skipped = tail.skipped,
-            "assistants: skipped malformed turn-log lines"
+            "assistants: skipped malformed turn-log lines or unusable thread files"
         );
     }
     Json(json!({

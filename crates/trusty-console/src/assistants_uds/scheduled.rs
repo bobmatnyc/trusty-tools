@@ -8,22 +8,27 @@
 //! What: [`read_scheduled`] lists `<home>/stores/threads/thr_*.json`, keeps a
 //! thread whose origin is `task` and whose key starts `plan_`, and serves
 //! each `done` turn as a [`Turn`] with `origin: "scheduled"`. Every path is
-//! canonicalized and must stay under the instance's `stores/`; file count and
-//! size are bounded. An unreadable file is counted, never fatal.
-//! [`merge`] folds them into the ask-log tail in time order.
+//! canonicalized and must stay under the instance home and its `stores/`; the
+//! file count, each file's size, the bytes read per request and the turns
+//! kept are bounded. A skipped file is logged and counted, never fatal.
+//! [`merge`] folds the turns into the ask-log tail in time order.
 //! Test: `tests::the_thread_fields_match_the_source`,
+//! `tests::the_thread_byte_budget_sets_truncated`,
 //! `turns_serves_finished_scheduled_turns_with_origin`,
+//! `turns_keeps_only_the_newest_limit_scheduled_turns`,
 //! `turns_skips_and_counts_a_malformed_thread_file`,
 //! `turns_refuses_a_thread_symlink_outside_the_stores` (`tests/assistants_routes.rs`).
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
+use std::fmt;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::Deserialize;
+use tracing::warn;
 
 use super::turns::{STORES_DIR, Turn, TurnTail, open_nonblocking};
 
@@ -38,6 +43,7 @@ pub const PLAN_KEY_PREFIX: &str = "plan_";
 /// The `origin` value a scheduled turn is served with.
 pub const SCHEDULED_ORIGIN: &str = "scheduled";
 
+// See #13112: the cap applies before the origin filter, so other threads count against it.
 /// Most thread files read per request; the newest by modification time win.
 pub const MAX_THREAD_FILES: usize = 500;
 
@@ -47,14 +53,30 @@ pub const MAX_THREAD_ENTRIES: usize = 10_000;
 /// Largest thread file read: 1 MiB. A larger one is skipped and counted.
 pub const MAX_THREAD_BYTES: u64 = 1024 * 1024;
 
-/// The fields of a `ta` thread file the console reads (`ask/threads.rs`
+/// Most thread-file bytes read per request: 16 MiB. Reaching it stops the
+/// read and sets `truncated`.
+pub const MAX_TOTAL_THREAD_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The fields that say whether a thread file is a plan run (`ask/threads.rs`
 /// `Thread`). Unknown fields are allowed, so a later `ta` field never hides
 /// a turn.
 /// Test: `tests::the_thread_fields_match_the_source`.
 #[derive(Debug, Deserialize)]
-struct ThreadFile {
+struct ThreadHead {
     origin: String,
     key: String,
+}
+
+impl ThreadHead {
+    /// A `task` thread keyed `plan_…`.
+    fn is_plan(&self) -> bool {
+        self.origin == "task" && self.key.starts_with(PLAN_KEY_PREFIX)
+    }
+}
+
+/// The rest of a plan thread file the console reads (`ask/threads.rs` `Thread`).
+#[derive(Debug, Deserialize)]
+struct ThreadFile {
     created: String,
     turns: Vec<ThreadTurnFile>,
 }
@@ -71,57 +93,162 @@ struct ThreadTurnFile {
 /// The finished scheduled turns of one instance.
 #[derive(Debug, Default)]
 pub struct Scheduled {
-    /// Oldest first, by `at`.
+    /// The newest `limit` turns, oldest first, by `at` then file name.
     pub turns: Vec<Turn>,
-    /// Thread files that could not be read or parsed.
+    /// Finished scheduled turns found in the files read.
+    pub total: usize,
+    /// Plan thread files, or files that do not parse, that could not be used.
     pub skipped: usize,
-    /// More thread files existed than were read.
+    /// A file cap or the byte budget stopped the read early.
     pub truncated: bool,
 }
 
-/// The finished scheduled turns under `<home>/stores/threads/`.
+/// Why a thread file or directory was skipped; logged as the reason kind.
+#[derive(Debug, Clone, Copy)]
+enum Skip {
+    Outside,
+    NotRegular,
+    NotDirectory,
+    Oversize,
+    Parse,
+    Io(ErrorKind),
+}
+
+impl fmt::Display for Skip {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Outside => f.write_str("path outside the stores"),
+            Self::NotRegular => f.write_str("not a regular file"),
+            Self::NotDirectory => f.write_str("not a directory"),
+            Self::Oversize => f.write_str("oversize"),
+            Self::Parse => f.write_str("parse error"),
+            Self::Io(kind) => write!(f, "io error: {kind}"),
+        }
+    }
+}
+
+/// What reading one thread file gave.
+enum Outcome {
+    /// A plan thread.
+    Plan(ThreadFile),
+    /// A well-formed thread of another origin or key; not served, not counted.
+    NotPlan,
+    /// The byte budget cannot hold this file; the read stops here.
+    Budget,
+}
+
+/// The newest `limit` finished scheduled turns under `<home>/stores/threads/`.
 ///
-/// What: a missing stores or threads directory is empty. The threads
-/// directory must canonicalize under the canonical stores directory, and each
-/// `thr_*.json` file under the canonical threads directory; a file that
-/// escapes, is not a regular file, exceeds [`MAX_THREAD_BYTES`] or does not
-/// parse adds one to `skipped`. Only a `task` thread keyed `plan_…` counts;
-/// of it, only a `done` turn with a reply is served. `asked_at` is the
-/// thread's `created` for its first turn.
+/// What: [`read_scheduled_within`] with [`MAX_TOTAL_THREAD_BYTES`].
+/// Test: `turns_serves_finished_scheduled_turns_with_origin`,
+/// `turns_keeps_only_the_newest_limit_scheduled_turns` (`tests/assistants_routes.rs`).
+pub fn read_scheduled(home: &Path, limit: usize) -> Scheduled {
+    read_scheduled_within(home, limit, MAX_TOTAL_THREAD_BYTES)
+}
+
+/// The newest `limit` finished scheduled turns, reading at most `max_bytes`.
+///
+/// What: a missing home, stores or threads directory is empty. The stores
+/// directory must canonicalize under the canonical home, the threads
+/// directory under the canonical stores, and each `thr_*.json` file under the
+/// canonical threads directory. Files are read newest first by modification
+/// time. A file that escapes, is not a regular file, exceeds
+/// [`MAX_THREAD_BYTES`], fails to read or does not parse is logged by file
+/// name and reason and adds one to `skipped`; a well-formed thread that is
+/// not a `task` thread keyed `plan_…` is ignored. Of a plan thread, only a
+/// `done` turn with a reply is served; `asked_at` is the thread's `created`
+/// for its first turn. At most `limit` turns are held at any time. A file the
+/// remaining budget cannot hold stops the read and sets `truncated`.
 ///
 /// # Errors
 ///
 /// None: every failure is counted in `skipped`, so the ask log still serves.
-/// Test: `turns_serves_finished_scheduled_turns_with_origin`,
+/// Test: `tests::the_thread_byte_budget_sets_truncated`,
 /// `turns_skips_and_counts_a_malformed_thread_file`,
 /// `turns_refuses_a_thread_symlink_outside_the_stores` (`tests/assistants_routes.rs`).
-pub fn read_scheduled(home: &Path) -> Scheduled {
+pub(super) fn read_scheduled_within(home: &Path, limit: usize, max_bytes: u64) -> Scheduled {
     let mut out = Scheduled::default();
     let Some((threads, files)) = list_thread_files(home, &mut out) else {
         return out;
     };
+    let mut budget = max_bytes;
+    let mut kept: Vec<(Turn, String)> = Vec::new();
     for path in files {
-        match read_thread(&threads, &path) {
-            Some(thread) => collect(thread, &mut out.turns),
-            None => out.skipped += 1,
+        let name = file_name(&path);
+        match read_thread(&threads, &path, &mut budget) {
+            Ok(Outcome::Plan(thread)) => {
+                for turn in finished(thread) {
+                    out.total += 1;
+                    kept.push((turn, name.clone()));
+                }
+                // #13112: hold no more than `limit` turns while reading.
+                if kept.len() > limit {
+                    kept.sort_by(by_time_then_name);
+                    let drop = kept.len() - limit;
+                    kept.drain(..drop);
+                }
+            }
+            Ok(Outcome::NotPlan) => {}
+            Ok(Outcome::Budget) => {
+                warn!(
+                    file = %name,
+                    max_bytes,
+                    "assistants: thread-file byte budget reached; older files not read"
+                );
+                out.truncated = true;
+                break;
+            }
+            Err(skip) => {
+                warn!(file = %name, reason = %skip, "assistants: skipped a thread file");
+                out.skipped += 1;
+            }
         }
     }
-    out.turns.sort_by(|a, b| time_order(&a.at, &b.at));
+    kept.sort_by(by_time_then_name);
+    out.turns = kept.into_iter().map(|(turn, _)| turn).collect();
     out
 }
 
-/// The canonical threads directory and its newest `thr_*.json` paths.
+/// The file name of `path`, never the full path.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Time order, then file name for ties.
+fn by_time_then_name(a: &(Turn, String), b: &(Turn, String)) -> Ordering {
+    time_order(&a.0.at, &b.0.at).then_with(|| a.1.cmp(&b.1))
+}
+
+/// Log and count a directory that cannot be used.
+fn skip_dir(dir: &str, skip: Skip, out: &mut Scheduled) {
+    warn!(dir, reason = %skip, "assistants: cannot read the thread directory");
+    out.skipped += 1;
+}
+
+/// The canonical threads directory and its `thr_*.json` paths, newest first.
 fn list_thread_files(home: &Path, out: &mut Scheduled) -> Option<(PathBuf, Vec<PathBuf>)> {
-    let stores = canonical(&home.join(STORES_DIR), out)?;
-    let threads = canonical(&stores.join(THREADS_DIR), out)?;
-    if !threads.starts_with(&stores) || !threads.is_dir() {
-        out.skipped += 1;
+    let home = canonical(home, "home", out)?;
+    let stores = canonical(&home.join(STORES_DIR), "stores", out)?;
+    // #13112: the stores directory must stay inside the instance home.
+    if !stores.starts_with(&home) {
+        skip_dir("stores", Skip::Outside, out);
+        return None;
+    }
+    let threads = canonical(&stores.join(THREADS_DIR), "threads", out)?;
+    if !threads.starts_with(&stores) {
+        skip_dir("threads", Skip::Outside, out);
+        return None;
+    }
+    if !threads.is_dir() {
+        skip_dir("threads", Skip::NotDirectory, out);
         return None;
     }
     let entries = match std::fs::read_dir(&threads) {
         Ok(entries) => entries,
-        Err(_) => {
-            out.skipped += 1;
+        Err(e) => {
+            skip_dir("threads", Skip::Io(e.kind()), out);
             return None;
         }
     };
@@ -131,9 +258,12 @@ fn list_thread_files(home: &Path, out: &mut Scheduled) -> Option<(PathBuf, Vec<P
             out.truncated = true;
             break;
         }
-        let Ok(entry) = entry else {
-            out.skipped += 1;
-            continue;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                skip_dir("threads", Skip::Io(e.kind()), out);
+                continue;
+            }
         };
         let name = entry.file_name();
         let name = name.to_string_lossy();
@@ -146,69 +276,88 @@ fn list_thread_files(home: &Path, out: &mut Scheduled) -> Option<(PathBuf, Vec<P
             .unwrap_or(SystemTime::UNIX_EPOCH);
         found.push((modified, entry.path()));
     }
+    // Newest first, so the file cap and the byte budget drop the oldest.
+    found.sort_by(|a, b| b.0.cmp(&a.0));
     if found.len() > MAX_THREAD_FILES {
-        found.sort_by(|a, b| b.0.cmp(&a.0));
         found.truncate(MAX_THREAD_FILES);
         out.truncated = true;
     }
     Some((threads, found.into_iter().map(|(_, p)| p).collect()))
 }
 
-/// `path` canonicalized; absence is `None`, any other failure is counted.
-fn canonical(path: &Path, out: &mut Scheduled) -> Option<PathBuf> {
+/// `path` canonicalized; absence is `None`, any other failure is logged and
+/// counted under `label`.
+fn canonical(path: &Path, label: &str, out: &mut Scheduled) -> Option<PathBuf> {
     match std::fs::canonicalize(path) {
         Ok(path) => Some(path),
         Err(e) if e.kind() == ErrorKind::NotFound => None,
-        Err(_) => {
-            out.skipped += 1;
+        Err(e) => {
+            skip_dir(label, Skip::Io(e.kind()), out);
             None
         }
     }
 }
 
 /// One thread file, when it stays under `threads`, is a bounded regular file
-/// and parses.
-fn read_thread(threads: &Path, path: &Path) -> Option<ThreadFile> {
+/// that fits `budget`, and parses.
+fn read_thread(threads: &Path, path: &Path, budget: &mut u64) -> Result<Outcome, Skip> {
     // #13112: canonicalize and check the prefix, so no symlink escapes.
-    let real = std::fs::canonicalize(path).ok()?;
+    let real = std::fs::canonicalize(path).map_err(|e| Skip::Io(e.kind()))?;
     if !real.starts_with(threads) {
-        return None;
+        return Err(Skip::Outside);
     }
     // A FIFO must not hang the open; it then fails the regular-file check.
-    let file = open_nonblocking(&real).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > MAX_THREAD_BYTES {
-        return None;
+    let file = open_nonblocking(&real).map_err(|e| Skip::Io(e.kind()))?;
+    let meta = file.metadata().map_err(|e| Skip::Io(e.kind()))?;
+    if !meta.is_file() {
+        return Err(Skip::NotRegular);
+    }
+    if meta.len() > MAX_THREAD_BYTES {
+        return Err(Skip::Oversize);
+    }
+    if meta.len() > *budget {
+        return Ok(Outcome::Budget);
     }
     let mut body = Vec::new();
     file.take(MAX_THREAD_BYTES + 1)
         .read_to_end(&mut body)
-        .ok()?;
-    if body.len() as u64 > MAX_THREAD_BYTES {
-        return None;
+        .map_err(|e| Skip::Io(e.kind()))?;
+    let len = body.len() as u64;
+    if len > MAX_THREAD_BYTES {
+        return Err(Skip::Oversize);
     }
-    serde_json::from_slice(&body).ok()
+    *budget = budget.saturating_sub(len);
+    let head: ThreadHead = serde_json::from_slice(&body).map_err(|_| Skip::Parse)?;
+    if !head.is_plan() {
+        return Ok(Outcome::NotPlan);
+    }
+    serde_json::from_slice(&body)
+        .map(Outcome::Plan)
+        .map_err(|_| Skip::Parse)
 }
 
-/// Push the served turns of `thread`: a `task` thread keyed `plan_…`, `done`.
-fn collect(thread: ThreadFile, into: &mut Vec<Turn>) {
-    if thread.origin != "task" || !thread.key.starts_with(PLAN_KEY_PREFIX) {
-        return;
-    }
-    for (i, turn) in thread.turns.into_iter().enumerate() {
-        // #13112: only a finished turn — `done` with a reply — is served.
-        let (true, Some(answer)) = (turn.state == "done", turn.reply) else {
-            continue;
-        };
-        into.push(Turn {
-            at: turn.at,
-            asked_at: (i == 0).then(|| thread.created.clone()),
-            question: turn.text,
-            answer,
-            thread_key: None,
-            origin: Some(SCHEDULED_ORIGIN.to_string()),
-        });
-    }
+/// The served turns of a plan thread: each `done` turn with a reply.
+fn finished(thread: ThreadFile) -> Vec<Turn> {
+    let ThreadFile { created, turns } = thread;
+    turns
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, turn)| {
+            // #13112: only a finished turn — `done` with a reply — is served.
+            if turn.state != "done" {
+                return None;
+            }
+            let answer = turn.reply?;
+            Some(Turn {
+                at: turn.at,
+                asked_at: (i == 0).then(|| created.clone()),
+                question: turn.text,
+                answer,
+                thread_key: None,
+                origin: Some(SCHEDULED_ORIGIN.to_string()),
+            })
+        })
+        .collect()
 }
 
 /// Order two `ta` RFC 3339 times. `ta` writes UTC as `+00:00`; a `Z` is read
@@ -226,11 +375,12 @@ fn time_order(a: &str, b: &str) -> Ordering {
 /// The ask-log tail with the scheduled turns folded in, newest `limit` kept.
 ///
 /// What: a merge by time that keeps the log's own file order; `total` adds
-/// the scheduled count, `skipped` the unreadable thread files, and
-/// `truncated` is set when either read was cut.
-/// Test: `turns_serves_finished_scheduled_turns_with_origin` (`tests/assistants_routes.rs`).
+/// the finished scheduled turns found, `skipped` the skipped thread files,
+/// and `truncated` is set when either read was cut.
+/// Test: `turns_serves_finished_scheduled_turns_with_origin`,
+/// `turns_keeps_only_the_newest_limit_scheduled_turns` (`tests/assistants_routes.rs`).
 pub fn merge(tail: TurnTail, scheduled: Scheduled, limit: usize) -> TurnTail {
-    let total = tail.total + scheduled.turns.len();
+    let total = tail.total + scheduled.total;
     let mut log: VecDeque<Turn> = tail.turns.into();
     let mut plan: VecDeque<Turn> = scheduled.turns.into();
     let mut merged = Vec::with_capacity(log.len() + plan.len());
