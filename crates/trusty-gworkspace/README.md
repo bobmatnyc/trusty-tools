@@ -98,6 +98,26 @@ authorized before `gmail.settings.basic` was requested gets
 `403 ACCESS_TOKEN_SCOPE_INSUFFICIENT` from `manage_gmail_filters` and
 `manage_gmail_settings` until it re-runs `setup`.
 
+#### Read-only scope presets
+
+`setup --scopes <preset>` requests a closed set of scopes with no write
+scope. The default profile name is refused: pass `--profile <name>`.
+
+| Preset | Scopes |
+|---|---|
+| `readonly` | `openid`, `userinfo.email`, `gmail.readonly`, `drive.readonly`, `documents.readonly` |
+| `readonly-calendar` | the five above plus `calendar.readonly` |
+
+```sh
+trusty-gworkspace-mcp setup --profile assistant --scopes readonly-calendar
+```
+
+A grant that carries any scope outside the preset, or (for `readonly-calendar`)
+lacks any of its six, is refused and stores nothing. On a `readonly-calendar`
+profile `query_free_busy` and the `list` action of `manage_events` and
+`manage_calendars` run; every write tool fails with an error naming the missing
+scope. Any other `--scopes` value is refused (#13118).
+
 Default-profile rules: the first profile you authorize becomes the default; a
 later `setup` of a *different* profile leaves the existing default untouched.
 Use `--make-default` to switch it deliberately, or `--no-default` to guarantee
