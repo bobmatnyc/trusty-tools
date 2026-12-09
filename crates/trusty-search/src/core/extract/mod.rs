@@ -29,6 +29,7 @@ mod chat_table_bounds;
 pub mod chat_tables;
 pub mod docx;
 mod ooxml;
+pub mod pascal;
 pub mod pdf;
 pub mod pptx;
 pub mod xlsx;
@@ -220,7 +221,7 @@ pub fn extract_text_with_cap(path: &Path, cap: u64) -> Result<Extracted, Extract
 /// extraction warning (e.g. a likely-scanned PDF) is logged via `tracing::warn!`
 /// rather than propagated as an error — the file is still indexed with
 /// whatever text (possibly none) was recovered. Plain-text extensions fall
-/// through to `tokio::fs::read_to_string` unchanged.
+/// through to [`read_text`].
 /// What: returns the text, or a `Display`-able error string (kept as `String`
 /// rather than `std::io::Error` so both read and extraction failures share one
 /// error type for callers' `format!("read: {e}")`-style logging).
@@ -243,9 +244,7 @@ pub async fn read_content_with_cap(path: &Path, cap: u64) -> Result<String, Stri
         .unwrap_or("")
         .to_ascii_lowercase();
     if !is_extractable_ext(&ext) {
-        return tokio::fs::read_to_string(path)
-            .await
-            .map_err(|e| e.to_string());
+        return read_text(path).await.map_err(|e| e.to_string());
     }
 
     let owned = path.to_path_buf();
@@ -257,6 +256,24 @@ pub async fn read_content_with_cap(path: &Path, cap: u64) -> Result<String, Stri
         tracing::warn!(path = %path_str, %warning, "office document extraction warning");
     }
     Ok(extracted.text)
+}
+
+/// Read a plain-text file as the indexer and `grep` see it.
+///
+/// Why: a Delphi source is often Windows-1252, which `read_to_string` refuses,
+/// so the file was dropped from the index and skipped by `grep`. Both callers
+/// read through this one function so they agree on the text.
+/// What: a [`pascal::PASCAL_EXTS`] file (any case) is read as bytes and run
+/// through [`pascal::decode`]; every other file is `read_to_string` unchanged.
+/// Test: `pascal_sources_are_read_as_text`.
+pub async fn read_text(path: &Path) -> std::io::Result<String> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if pascal::is_pascal_ext(ext) {
+        return tokio::fs::read(path)
+            .await
+            .map(|bytes| pascal::decode(ext, bytes));
+    }
+    tokio::fs::read_to_string(path).await
 }
 
 /// Run a synchronous extraction closure on the blocking pool with a wall-clock
@@ -417,6 +434,60 @@ mod tests {
         assert!(
             matches!(err, ExtractError::TooLarge { cap, .. } if cap == MAX_OFFICE_FILE_BYTES),
             "expected TooLarge error, got: {err}"
+        );
+    }
+
+    /// Delphi sources in Windows-1252 were refused by `read_to_string` and so
+    /// never indexed. Drives the shared read path and the chunker: Pascal text
+    /// of either encoding and any extension case yields chunks, a binary form
+    /// yields none and no error, and a non-UTF-8 file of another type is
+    /// still refused as before.
+    #[tokio::test]
+    async fn pascal_sources_are_read_as_text() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let write = |name: &str, bytes: &[u8]| {
+            let p = tmp.path().join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        let ansi = write(
+            "PROJECT.DPR",
+            b"program Project;\n// caf\xE9 \x80\nbegin\nend.\n",
+        );
+        let utf8 = write("Unit1.pas", "unit Unit1;\n// café\nend.\n".as_bytes());
+        let text_form = write(
+            "Main.dfm",
+            b"object Form1: TForm1\r\n  Caption = 'Gr\xFC\xDFe'\r\nend\r\n",
+        );
+        let binary_form = write(
+            "Old.DFM",
+            b"\xFF\x0A\x00TFORM1\x00\x30\x10\x00\x00TPF0\x06TForm1",
+        );
+        let other = write("notes.rs", b"// caf\xE9\n");
+
+        let text = read_content(&ansi).await.expect("cp1252 .DPR must read");
+        assert!(text.contains("caf\u{E9} \u{20AC}"), "{text}");
+        let (chunks, _) = crate::core::chunker::chunk_ast("PROJECT.DPR", &text);
+        assert!(chunks.iter().any(|c| c.content.contains("program Project")));
+
+        let text = read_content(&utf8).await.expect("utf-8 .pas must read");
+        assert!(text.contains("caf\u{E9}"), "{text}");
+
+        let text = read_content(&text_form).await.expect("text .dfm must read");
+        assert!(text.contains("Gr\u{FC}\u{DF}e"), "{text}");
+        let (chunks, _) = crate::core::chunker::chunk_ast("Main.dfm", &text);
+        assert!(chunks.iter().any(|c| c.content.contains("TForm1")));
+
+        let text = read_content(&binary_form)
+            .await
+            .expect("binary .dfm is not an error");
+        assert_eq!(text, "");
+        let (chunks, _) = crate::core::chunker::chunk_ast("Old.DFM", &text);
+        assert!(chunks.is_empty(), "binary form must add no chunks");
+
+        assert!(
+            read_content(&other).await.is_err(),
+            "non-Pascal reads are unchanged"
         );
     }
 

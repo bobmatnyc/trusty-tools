@@ -714,7 +714,8 @@ fn trigger_full_reindex(handle: &Arc<IndexHandle>) {
 ///       `a_partially_failed_reconcile_delta_does_not_stamp_the_sha`,
 ///       `boot_reconcile_delta_honours_the_walker_policy`,
 ///       `boot_reconcile_delta_leaves_an_undetermined_file_alone`,
-///       `every_ingest_path_refuses_a_held_index` and
+///       `every_ingest_path_refuses_a_held_index`,
+///       `boot_reconcile_delta_indexes_a_windows_1252_pascal_source` and
 ///       `a_delete_only_reconcile_after_the_others_full_reindex_resolves_to_it`.
 pub(super) async fn apply_delta(
     handle: &Arc<IndexHandle>,
@@ -753,7 +754,9 @@ pub(super) async fn apply_delta(
 
         if admission == Admission::Included && abs_path.is_file() {
             // Modified or added: reindex the file.
-            let content = match tokio::fs::read_to_string(&abs_path).await {
+            // #13035: Pascal sources decode from Windows-1252 / UTF-16, as at
+            // reindex and watch time; every other type is read_to_string.
+            let content = match crate::core::extract::read_text(&abs_path).await {
                 Ok(s) => s,
                 Err(e) => {
                     tracing::debug!("reconcile[{index_id}]: skip unreadable {rel_path_str}: {e}");
