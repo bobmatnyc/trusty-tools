@@ -36,8 +36,13 @@ pub enum WorktreeOp {
 pub struct ParsedCommand {
     /// The `git worktree` calls, in command order.
     pub ops: Vec<WorktreeOp>,
-    /// Calls that name `git worktree` but could not be resolved.
+    /// Calls that name `git worktree` but could not be resolved, and may have
+    /// made a tree no record names.
     pub errors: Vec<String>,
+    /// `git worktree remove` calls whose path could not be resolved (#12664).
+    /// They made no tree, and the next reconcile records the removal, so a
+    /// later clean record clears them.
+    pub unresolved_removals: Vec<String>,
 }
 
 /// Words that run the next word as the command (`env FOO=1 git …`).
@@ -163,10 +168,17 @@ fn git_call(parsed: &mut ParsedCommand, args: &[String], shell: &Dirs) {
         .collect();
     candidates.dedup();
     if candidates.is_empty() {
-        parsed.errors.push(format!(
+        let error = format!(
             "cannot resolve `git worktree {}` path `{path}` without running a shell",
             verb.unwrap_or_default()
-        ));
+        );
+        // #12664: an unresolved remove made no tree; only an add can leave one
+        // that no record names.
+        if verb == Some("remove") {
+            parsed.unresolved_removals.push(error);
+        } else {
+            parsed.errors.push(error);
+        }
     } else {
         parsed.ops.push(make(candidates));
     }

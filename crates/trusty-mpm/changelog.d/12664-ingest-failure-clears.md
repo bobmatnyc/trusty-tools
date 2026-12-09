@@ -1,0 +1,2 @@
+Fixed
+- A Bash `git worktree remove` whose path cannot be resolved without a shell is recorded as a plain ingest failure, not a sticky one, and the next clean Bash-fed record clears it; an unresolvable `git worktree add` stays sticky until a clean `tm worktrees` backfill. The `worktree_registry` doctor row shows the failure record's age and which of the two clears it ([#12664](https://github.com/bobmatnyc/trusty-tools/issues/12664))
