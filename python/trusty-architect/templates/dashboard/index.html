@@ -3883,8 +3883,10 @@ html.lib-strip.rd-open body { padding-right: 0; }
     inputs.forEach((i) => { if (i.id && i.value && String(i.type || "").toLowerCase() !== "password") drafts[i.id] = i.value; });
     return drafts;
   }
-  function restoreDrafts(drafts, lookup) {   /* lookup(id) -> the rebuilt field; a field the store already filled is left alone */
-    for (const id in drafts) { const i = lookup(id); if (i && !i.value) i.value = drafts[id]; }
+  /* #12717: ids whose text is still what the viewer typed (el.__typed), so a restore keeps them drafts */
+  function typedIds(inputs) { return inputs.filter((i) => i.id && i.value && "__typed" in i && i.value === i.__typed).map((i) => i.id); }
+  function restoreDrafts(drafts, lookup, typed) {   /* lookup(id) -> the rebuilt field; a field the store already filled is left alone */
+    for (const id in drafts) { const i = lookup(id); if (i && !i.value) { i.value = drafts[id]; if (typed && typed.indexOf(id) >= 0) i.__typed = i.value; } }
   }
   /* END keepView */
   document.addEventListener("click", (e) => {
@@ -6434,16 +6436,17 @@ html.lib-strip.rd-open body { padding-right: 0; }
   const DRAFT_KEY = "aq-drafts";
   window.__stashDrafts = function () {
     try {
-      const d = captureDrafts(Array.from(document.querySelectorAll(".wrap input[id], .wrap textarea[id]")));
-      if (Object.keys(d).length) window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ at: Date.now(), drafts: d }));
+      const f = Array.from(document.querySelectorAll(".wrap input[id], .wrap textarea[id]")), d = captureDrafts(f);
+      if (Object.keys(d).length) window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ at: Date.now(), drafts: d, typed: typedIds(f) }));
     } catch (_) {}
   };
+  let stashedTyped = [];
   let stashedDrafts = (function () {
-    try { const v = JSON.parse(window.sessionStorage.getItem(DRAFT_KEY) || "null"); window.sessionStorage.removeItem(DRAFT_KEY); return v && Date.now() - v.at < 120000 ? v.drafts : null; } catch (_) { return null; }
+    try { const v = JSON.parse(window.sessionStorage.getItem(DRAFT_KEY) || "null"); window.sessionStorage.removeItem(DRAFT_KEY); if (!(v && Date.now() - v.at < 120000)) return null; stashedTyped = Array.isArray(v.typed) ? v.typed : []; return v.drafts; } catch (_) { return null; }
   })();
   function restoreStashed() {
     if (!stashedDrafts) return;
-    restoreDrafts(stashedDrafts, $);
+    restoreDrafts(stashedDrafts, $, stashedTyped);
     Object.keys(stashedDrafts).forEach((id) => { if ($(id)) delete stashedDrafts[id]; });
     if (!Object.keys(stashedDrafts).length) stashedDrafts = null;
   }
@@ -6559,8 +6562,6 @@ html.lib-strip.rd-open body { padding-right: 0; }
     /* build runs fn when forced or the key changed; the key is kept only after fn returns, so a build that threw runs again on the same data */
     return { build(name, key, force, fn) { if (!force && last[name] === key) return false; fn(); last[name] = key; return true; } };
   }
-  const ROW_KEY = /^(item|question|goal|prio|sess|wt):/;
-  const rowOpen = (d) => !!d && !!d.open && ROW_KEY.test(d._key || "");
   /* #12717: one draft rule for every editor. A trusted input event records the typed value on the field (el.__typed). A field holds a draft while it is not read-only, not a search or filter box, holds non-blank text, and that text is still the text the viewer typed. A value the page wrote (a repaint, a prefill, a loaded file) is not a draft. */
   const isEditor = (e) => e.tagName === "TEXTAREA" || /^(text|url|email|password|time)$/.test(e.type || "text");   /* a checkbox's "on" is not text */
   const isSearch = (e) => e.type === "search" || /(^q-|find$|filter$)/.test(e.id || "") || !!(e.classList && e.classList.contains("pf-input"));
@@ -6572,10 +6573,8 @@ html.lib-strip.rd-open body { padding-right: 0; }
   function fillField(e, v) { e.value = v; delete e.__typed; }
   if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("input", (ev) => { const t = ev.target; if (ev.isTrusted === true && t && "value" in t) t.__typed = t.value; }, true);
   const hasDraftIn = (doc) => Array.from(doc.querySelectorAll("input, textarea")).some(isDraft);
-  /* While a row is expanded or a field holds a draft, a data refresh leaves the lists alone; the data is kept and lands once both end. */
-  function listsBusy(doc) {
-    return Array.from(doc.querySelectorAll(".wrap details[open]")).some((d) => rowOpen(d) && d.getClientRects().length > 0) || hasDraftIn(doc);
-  }
+  /* #12717: while a field holds a draft, a data refresh leaves the lists alone; the data is kept and lands once the draft ends. An expanded row alone does not hold them. */
+  function listsBusy(doc) { return hasDraftIn(doc); }
   /* The shim's checkRev reload waits on the same rule. */
   if (typeof window !== "undefined") window.__hasDraft = () => hasDraftIn(document);
   /* END listSkip */
@@ -6589,7 +6588,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     renderPending = false;
     const defer = !!data && listsBusy(document);
     listsDeferred = defer;
-    const drafts = captureDrafts(Array.from(document.querySelectorAll(".wrap input[id], .wrap textarea[id]")));
+    const fields = Array.from(document.querySelectorAll(".wrap input[id], .wrap textarea[id]")), drafts = captureDrafts(fields), typed = typedIds(fields);
     const active = document.activeElement && document.activeElement.id ? document.activeElement.id : null;
     const caret = active && document.activeElement.selectionStart != null ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     const sx = window.scrollX, sy = window.scrollY;
@@ -6612,7 +6611,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (window.DocReader && window.DocReader.count) window.DocReader.count();
     if (pendingHash && showRef(pendingHash)) pendingHash = "";
     applyPulses();
-    restoreDrafts(drafts, $);
+    restoreDrafts(drafts, $, typed);
     restoreStashed();
     paintHold();
     if (active) {

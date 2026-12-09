@@ -1,7 +1,7 @@
 """Dashboard list skip (node, no browser): a data refresh rebuilds only the lists whose rows changed.
 
-Before this, every store snapshot rebuilt every list (#12717). A refresh holds the lists while a row is expanded or a
-draft is typed; a saved search or filter box is not a draft.
+Before this, every store snapshot rebuilt every list (#12717). A refresh holds the lists while a draft is typed; an
+expanded row alone does not hold them, and a saved search or filter box is not a draft.
 
 Test: tests/test_dashboard_list_skip.py
 """
@@ -37,7 +37,8 @@ class TestListSkip(unittest.TestCase):
                 self.assertRegex(fn, r'want\("%s", J\([^\n]*\), render%s\);' % (name.lower(), name))
 
     def test_filled_filter_box_is_not_a_draft_and_lists_still_rebuild(self):
-        # #12717: listsBusy reads the typed-value rule; filters carry typed text too and still do not count.
+        # #12717: listsBusy is the typed-value rule alone; filters carry typed text too and still do not count, and an
+        # expanded row with no typed text does not freeze the lists.
         body = FIELDS + """filters.forEach((f) => { f.__typed = f.value; });
         const answer = mk({ tagName: "TEXTAREA", value: "half-typed", row, __typed: "half-typed" });
         const prefilled = mk({ tagName: "TEXTAREA", value: "restored by the page", row });
@@ -46,7 +47,34 @@ class TestListSkip(unittest.TestCase):
         console.log(JSON.stringify([listsBusy(doc(filters, [])), built, listsBusy(doc(filters.concat([answer]), [])), listsBusy(doc([], [row])),
           listsBusy(doc([prefilled], []))]));"""
         for page in PAGES:
-            self.assertEqual(run(page, body, names=("listSkip",)), [False, 1, True, True, False])
+            self.assertEqual(run(page, body, names=("listSkip",)), [False, 1, True, False, False])
+
+    def test_restored_typed_draft_stays_a_draft_across_a_local_render_and_a_reload(self):
+        # #12717: render() and the reload stash rebuild the field empty and write the saved text back; text the
+        # viewer typed must still count as a draft afterwards, and text the page wrote must not.
+        body = FIELDS + """const field = (id) => mk({ tagName: "TEXTAREA", id });
+        const typed = field("note-D01"); typed.value = "half-typed"; typed.__typed = typed.value;
+        const paged = field("other-D01"); paged.value = "prefilled by the page";
+        const before = [typed, paged];
+        /* a local render (render() with no data): capture, rebuild the rows, restore */
+        let rebuilt = { "note-D01": field("note-D01"), "other-D01": field("other-D01") };
+        restoreDrafts(captureDrafts(before), (id) => rebuilt[id], typedIds(before));
+        const afterRender = Object.values(rebuilt);
+        const r1 = [rebuilt["note-D01"].value, listsBusy(doc(afterRender, [])), isDraft(rebuilt["other-D01"])];
+        /* a stash-and-reload: the payload goes through sessionStorage as JSON, then restoreStashed() writes it back */
+        const stash = JSON.parse(JSON.stringify({ drafts: captureDrafts(afterRender), typed: typedIds(afterRender) }));
+        rebuilt = { "note-D01": field("note-D01"), "other-D01": field("other-D01") };
+        restoreDrafts(stash.drafts, (id) => rebuilt[id], stash.typed);
+        const r2 = [rebuilt["note-D01"].value, listsBusy(doc(Object.values(rebuilt), [])), isDraft(rebuilt["other-D01"])];
+        console.log(JSON.stringify([r1, r2]));"""
+        for page in PAGES:
+            self.assertEqual(run(page, body, names=("keepView", "listSkip")),
+                             [["half-typed", True, False], ["half-typed", True, False]])
+            src = open(page, encoding="utf-8").read()
+            fn = re.search(r"\n  function render\(data\) \{(.*?)\n  \}\n", src, re.S).group(1)
+            self.assertIn("restoreDrafts(drafts, $, typed);", fn)
+            self.assertIn("typed: typedIds(f)", src)                       # __stashDrafts keeps the typed ids
+            self.assertIn("restoreDrafts(stashedDrafts, $, stashedTyped);", src)
 
     def test_a_build_that_threw_runs_again_on_the_same_data(self):
         body = """const s = makeListSkip(); let calls = 0, fail = true;
