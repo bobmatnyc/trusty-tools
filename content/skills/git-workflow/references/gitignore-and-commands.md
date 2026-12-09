@@ -73,6 +73,8 @@ git show commit-hash
 
 ## Pre-PR Scripts
 
+Check `command -v tm` first; if `tm` is absent, run these scripts directly before `gh pr create`.
+
 | Step | Script | Nonzero exit means |
 |---|---|---|
 | Before `gh pr create` | `bash scripts/check_changelog_fragment.sh` | Review-gate failure if crate `src/**` changed with no fragment, same tier as a failing test; `tm pr open` runs this itself, so this covers only the hand-assembled fallback |
