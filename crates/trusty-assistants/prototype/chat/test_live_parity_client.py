@@ -56,6 +56,33 @@ STEPS = r"""
   fire(es3, "chunk", { text: "Checked twice." }); fire(es3, "done", {}); await tick();
   const sum3 = fold3.children[0];
   out.fold_after = { shown: fold(evs().pop()) === fold3 && !fold3.hidden, activity: sum3.dataset.activity, label: sum3.attrs["aria-label"] };
+  // 4. A named tool step, a delegation and a handoff, streamed and then saved.
+  const stepsOf = (f) => f.children[1].children.map((li) => li.textContent);
+  byId.text.value = "third"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
+  const es4 = sources[sources.length - 1], fold4 = fold(evs().pop());
+  fire(es4, "tool", { state: "running", name: "search_docs" });
+  out.named_running = stepsOf(fold4);
+  fire(es4, "tool", { state: "done" });
+  const fireIf = (es, k, d) => { if (es.l[k]) fire(es, k, d); }; // an unheard event is dropped, as in a browser
+  fireIf(es4, "delegation", { agent: "research", text: "find the plan" });
+  fireIf(es4, "handoff", { target: "qa" });
+  fire(es4, "chunk", { text: "Handed on." }); fire(es4, "done", {}); await tick();
+  out.live_steps = { steps: stepsOf(fold4), activity: fold4.children[0].dataset.activity };
+  const SAVED = { id: "thr_saved", assistant: "uat", name: "Saved", project: "notes", project_source: "root", parent: null, updated: 9,
+    turns: [{ turn_id: "turn_s", text: "saved question", at: 1764864000, attachments: [], reply: "Done.", viz: null, state: "done",
+      work: [{ kind: "tool", name: "read_file", ms: 1000 }, { kind: "tool", ms: 1000 }, { kind: "delegation", agent: "qa", text: "check it" }, { kind: "handoff" }],
+      result: "Done.", worked_ms: 3000, files: [] }] };
+  const LIST = { threads: [{ id: "thr_saved", assistant: "uat", name: "Saved", project: "notes", parent: null, updated: 9, turn_count: 1 }], assistants: ["uat"] };
+  global.fetch = async (url, opts) => {
+    if (url.startsWith("/api/threads")) return { ok: true, status: 200, json: async () => LIST };
+    if (/\/threads\/thr_saved$/.test(url)) return { ok: true, status: 200, json: async () => SAVED };
+    return realFetch(url, opts);
+  };
+  byId["menu-btn"].onclick(); await tick();
+  find(byId["threads-list"], (x) => x.dataset && x.dataset.threadId === "thr_saved").onclick(); await tick();
+  global.fetch = realFetch;
+  const fold5 = fold(evs().pop());
+  out.saved_steps = { steps: stepsOf(fold5), activity: fold5.children[0].dataset.activity };
 """
 
 
@@ -104,6 +131,17 @@ class LiveParityClientTests(unittest.TestCase):
         a = self.got["fold_after"]
         self.assertEqual((a["shown"], a["activity"]), (True, "2 tool calls"))
         self.assertRegex(a["label"], r"^Worked for \d+s · 2 tool calls$")
+
+    def test_tool_steps_carry_their_names_and_delegations_are_steps(self) -> None:
+        self.assertEqual(self.got["named_running"], ["search_docs \u00b7 running (content hidden)"])
+        live = self.got["live_steps"]
+        self.assertEqual(len(live["steps"]), 3, live)
+        self.assertRegex(live["steps"][0], r"^search_docs \u00b7 done \u00b7 \d+s$")
+        self.assertEqual(live["steps"][1:], ["Delegated to research \u00b7 find the plan", "Delegated to qa"])
+        self.assertEqual(live["activity"], "1 tool call \u00b7 2 delegations")
+        self.assertEqual(self.got["saved_steps"], {
+            "steps": ["read_file \u00b7 done \u00b7 1s", "Tool step 2 \u00b7 done \u00b7 1s", "Delegated to qa \u00b7 check it", "Delegated"],
+            "activity": "2 tool calls \u00b7 2 delegations"})
 
 
 class ActionRowRuleTests(unittest.TestCase):
