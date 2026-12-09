@@ -8,7 +8,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::gh_shim_cooldown_tests::{call_logs, session};
-use super::{SHIM_EXIT_AFTER_REAP, gone_within, holds_within, pid_written_to, spawn_past_etxtbsy};
+use super::{
+    SHIM_EXIT_AFTER_REAP, gone_within, holds_within, pid_written_to, spawn_past_etxtbsy,
+    write_script,
+};
 
 /// The one call-log line under `root`, split on tabs.
 fn only_log_line(root: &Path) -> Vec<String> {
@@ -123,18 +126,34 @@ fn an_int_leaves_gh_its_grace_and_no_term_races_its_handler() {
 
 /// 🔴 #13083 critic item 2: a gh that dies by a signal on its own, with no
 /// signal sent to the shim, still makes the shim die by that signal — on the
-/// `--watch` path and on the failed-`mktemp` path — as under `exec`.
+/// `--watch` path and on the failed-`mktemp` path — as under `exec`. A fake
+/// `mktemp` that fails is first on `PATH`: macOS `mktemp` falls back to the
+/// system temp dir when `TMPDIR` is missing, so a bad `TMPDIR` cannot fail it.
 #[test]
 fn a_gh_killed_by_a_signal_makes_the_shim_die_by_the_same_signal() {
-    let cases: [(&str, &[&str]); 2] = [
-        ("watch", &["pr", "checks", "--watch"]),
-        ("failed mktemp", &["api", "user"]),
+    let cases: [(&str, &[&str], bool); 2] = [
+        ("watch", &["pr", "checks", "--watch"], false),
+        ("failed mktemp", &["api", "user"], true),
     ];
-    for (name, args) in cases {
+    for (name, args, fail_mktemp) in cases {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dir = session(tmp.path(), "a", "exit 1", "kill -TERM $$");
-        let missing = tmp.path().join("no-such-tmpdir");
-        let mut shim = spawn_shim(&dir, args, &missing);
+        let mut cmd = std::process::Command::new(dir.join("gh"));
+        cmd.args(args)
+            .env("TMPDIR", tmp.path())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if fail_mktemp {
+            let bin = tmp.path().join("failing-bin");
+            write_script(&bin.join("mktemp"), "#!/bin/sh\nexit 1\n");
+            let inherited = std::env::var_os("PATH").unwrap_or_default();
+            cmd.env(
+                "PATH",
+                crate::core::gh_session_shim::prefixed_path(bin.as_os_str(), Some(&inherited)),
+            );
+        }
+        let mut shim = spawn_past_etxtbsy(&mut cmd);
         let status = reap(&mut shim);
         assert_eq!(status.signal(), Some(libc::SIGTERM), "{name}: {status:?}");
         assert_eq!(only_log_line(tmp.path())[3], "143", "{name}");

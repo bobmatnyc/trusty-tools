@@ -36,7 +36,8 @@ pub const GRAPHQL_COOLDOWN_MARKER: &str = "tm: GraphQL gh calls are paused by a 
 /// nothing else. For a GraphQL call it then reads the stamp. A future epoch no
 /// more than [`COOLDOWN_SECS`] ahead refuses the call in one line naming the
 /// UTC time and `(epoch N)`, logs exit 1 and exits 1. A stamp that is
-/// unreadable, not digits, or further ahead than that fails closed: the call
+/// unreadable, not digits, over 10 digits (so `test` cannot overflow; #13083
+/// critic), or further ahead than that fails closed: the call
 /// is refused until the stamp's mtime + [`COOLDOWN_SECS`] (now +
 /// [`COOLDOWN_SECS`] when no mtime reads), and the line names the stamp.
 /// `login` must already have passed the shim's login check.
@@ -73,12 +74,12 @@ pub(crate) fn cooldown_head(login: &str, root: &str) -> String {
          if [ \"$class\" = graphql ] && {{ [ -e \"$stamp\" ] || [ -L \"$stamp\" ]; }}; then\n\
          \x20 now=$(date +%s)\n\
          \x20 until=$(cat \"$stamp\" 2>/dev/null) || until=\n\
-         \x20 case \"$until\" in ''|*[!0-9]*) until= ;; esac\n\
+         \x20 case \"$until\" in ''|*[!0-9]*|???????????*) until= ;; esac\n\
          \x20 [ -n \"$until\" ] && [ \"$until\" -gt $((now + {COOLDOWN_SECS})) ] && until=\n\
          \x20 hint=\n\
          \x20 if [ -z \"$until\" ]; then\n\
          \x20   m=$(stat -c %Y \"$stamp\" 2>/dev/null || stat -f %m \"$stamp\" 2>/dev/null)\n\
-         \x20   case \"$m\" in ''|*[!0-9]*) until=$((now + {COOLDOWN_SECS})) ;; *) until=$((m + {COOLDOWN_SECS})) ;; esac\n\
+         \x20   case \"$m\" in ''|*[!0-9]*|???????????*) until=$((now + {COOLDOWN_SECS})) ;; *) until=$((m + {COOLDOWN_SECS})) ;; esac\n\
          \x20   hint=\" The cooldown stamp $stamp is unreadable or corrupt, so tm holds GraphQL calls until {COOLDOWN_SECS} s after its last change; remove it to resume sooner.\"\n\
          \x20 fi\n\
          \x20 if [ \"$now\" -lt \"$until\" ]; then\n\

@@ -219,6 +219,8 @@ pub mod gh_rate_limit;
 pub mod gh_session_shim;
 // #13083: the gh shim's per-login GraphQL cooldown stamp and call log.
 pub mod gh_shim_cooldown;
+// #13083: how the gh shim ends an unbuffered (tty, watch) gh call.
+pub(crate) mod gh_shim_direct;
 // #9750: tm's own gh children run the real gh, not a pinned session's shim.
 pub mod gh_shim_path;
 // #12107: the daemon re-renders every existing gh shim to the current template.

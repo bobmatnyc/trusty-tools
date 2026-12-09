@@ -337,8 +337,10 @@ pub const RATE_LIMIT_UNKNOWN_KIND_MARKER: &str =
 /// What: a tty stdout, `gh run watch` and any `--watch` call run gh unbuffered,
 /// so a terminal and a stream are never held back. Every other call buffers
 /// stdout and stderr in a `mktemp -d` dir (a file, so no size bound;
-/// unbuffered when `mktemp` fails). An unbuffered gh still runs as the reaped
-/// child below, and its exit is logged and passed on (#13083). The
+/// unbuffered when `mktemp` fails). An unbuffered gh still runs as a reaped
+/// child, with [`crate::core::gh_shim_direct::DIRECT_FNS`] as its traps and
+/// exit, so the caller sees gh's exit or signal as under `exec` (#13083).
+/// The HUP, INT and TERM traps below are the buffered path's. The
 /// short-window branch also writes the login's cooldown stamp
 /// ([`crate::core::gh_shim_cooldown::stamp_write`]); every exit is logged. On exit 1 with the rate-limit text and no
 /// `HTTP <status>` (a REST quota, 403 or 429, passes through; #10550) it
@@ -368,7 +370,7 @@ pub const RATE_LIMIT_UNKNOWN_KIND_MARKER: &str =
 /// `a_call_with_no_rate_limit_passes_output_and_status_through_unchanged`,
 /// `a_non_rate_limit_graphql_error_passes_through_unchanged`,
 /// `a_large_buffered_output_passes_through_whole`,
-/// `a_watch_command_keeps_the_exec_path`, `a_tty_stdout_keeps_the_exec_path`.
+/// `a_watch_command_streams_unbuffered`, `a_tty_stdout_streams_unbuffered`.
 fn rate_limit_tail(login: &str, shown: &str, bound_secs: u64) -> String {
     // #10550: gh runs in the background and the traps forward, bound and reap,
     // so a TERM-then-KILL supervisor never orphans gh or leaks the buffer dir.
@@ -379,7 +381,9 @@ fn rate_limit_tail(login: &str, shown: &str, bound_secs: u64) -> String {
     // `retry-after` gh printed (`-i` headers, `GH_DEBUG`) is stated on both
     // non-primary lines.
     // #13083: a tty, a watch or a failed `mktemp` runs gh unbuffered but still
-    // as a reaped child, not `exec`, so its exit code reaches the call log.
+    // as a reaped child, not `exec`, so its exit code reaches the call log;
+    // `reap_direct` and `mirror` keep `exec`'s signals and exit as seen above.
+    use crate::core::gh_shim_direct::DIRECT_FNS;
     let stamp = crate::core::gh_shim_cooldown::stamp_write(login);
     format!(
         "direct=\n\
@@ -391,9 +395,16 @@ fn rate_limit_tail(login: &str, shown: &str, bound_secs: u64) -> String {
          trap '[ -z \"$out\" ] || rm -rf \"$out\"' EXIT\n\
          child=\n\
          {REAP_FN}\
-         trap 'reap 129 HUP' HUP\n\
-         trap 'reap 130 TERM' INT\n\
-         trap 'reap 143 TERM' TERM\n\
+         {DIRECT_FNS}\
+         if [ -n \"$direct\" ]; then\n\
+         \x20 trap 'reap_direct HUP' HUP\n\
+         \x20 trap 'reap_direct INT' INT\n\
+         \x20 trap 'reap_direct TERM' TERM\n\
+         else\n\
+         \x20 trap 'reap 129 HUP' HUP\n\
+         \x20 trap 'reap 130 TERM' INT\n\
+         \x20 trap 'reap 143 TERM' TERM\n\
+         fi\n\
          if [ -n \"$direct\" ]; then\n\
          \x20 {{ \"$real\" \"$@\" <&9 9<&- 2>&8 8>&- & child=$!; }} 8>&2 2>/dev/null 9<&0\n\
          else\n\
@@ -402,7 +413,7 @@ fn rate_limit_tail(login: &str, shown: &str, bound_secs: u64) -> String {
          [ -n \"$child\" ] || {{ [ -z \"$out\" ] || rm -rf \"$out\"; exec \"$real\" \"$@\"; }}\n\
          wait \"$child\"\n\
          status=$?\n\
-         [ -z \"$direct\" ] || {{ logcall \"$status\"; exit \"$status\"; }}\n\
+         [ -z \"$direct\" ] || mirror \"$status\"\n\
          if [ \"$status\" -eq 1 ] && grep -Eq 'API rate limit (already )?exceeded' \"$out/2\" && ! grep -Eq 'HTTP [0-9][0-9][0-9]' \"$out/2\"; then\n\
          \x20 said=$(grep -E -m 1 'API rate limit (already )?exceeded' \"$out/2\")\n\
          \x20 after=$(grep -h -i -o -E 'retry-after:[[:space:]]*[0-9]+' \"$out/1\" \"$out/2\" | head -n 1 | tr -cd '0-9')\n\

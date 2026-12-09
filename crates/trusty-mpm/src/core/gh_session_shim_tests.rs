@@ -1153,11 +1153,12 @@ fn a_large_buffered_output_passes_through_whole() {
     assert!(out.stdout.ends_with(b"000299999\n"));
 }
 
-/// 🔴 #10550 item 4: a watch command keeps the plain `exec` path, so its
-/// streamed stdout is never held back — not even on a rate-limit exit.
+/// 🔴 #10550 item 4: a watch command runs gh unbuffered (#13083: as a reaped
+/// child, no longer `exec`), so its streamed stdout is never held back — not
+/// even on a rate-limit exit.
 #[cfg(unix)]
 #[test]
-fn a_watch_command_keeps_the_exec_path() {
+fn a_watch_command_streams_unbuffered() {
     let (_tmp, dir) = rate_limit_shim("echo 1767225600; exit 0", GRAPHQL_REFUSAL);
     for args in [
         &["run", "watch", "7"][..],
@@ -1172,11 +1173,11 @@ fn a_watch_command_keeps_the_exec_path() {
     }
 }
 
-/// 🔴 #10550 item 3: a tty stdout keeps the plain `exec` path — gh itself sees
-/// the terminal.
+/// 🔴 #10550 item 3: a tty stdout runs gh unbuffered — gh itself sees the
+/// terminal.
 #[cfg(unix)]
 #[test]
-fn a_tty_stdout_keeps_the_exec_path() {
+fn a_tty_stdout_streams_unbuffered() {
     let call = "[ -t 1 ] && echo stdout-is-tty >&2; exit 0";
     let (_tmp, dir) = rate_limit_shim("exit 1", call);
     let (mut master, mut slave) = (0, 0);
