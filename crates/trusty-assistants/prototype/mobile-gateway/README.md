@@ -47,6 +47,13 @@ Rotated files are gzipped to `access-<stamp>.jsonl.gz` and deleted after 30
 days. If a write fails, the request is unaffected and one line goes to
 stderr (`service.log`).
 
+Size bound: at most 300 MB in total (live file + rotated .gz), and nothing
+older than 30 days; whichever limit is reached first. When the total would
+pass 300 MB, the oldest rotated files go first. The limits are checked at
+every rotation and once when the gateway starts. A rotation that fails
+leaves no partial `.gz`; its uncompressed `access-<stamp>.jsonl` falls under
+the same limits.
+
 ```
 python3 -I mobile_gateway.py log --since 24h
 ```

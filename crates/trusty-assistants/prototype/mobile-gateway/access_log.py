@@ -4,7 +4,8 @@ Why: the gateway had no record of who called, from where, or what failed
 (review 2026-12-09, sections 5-7).
 What: ``AccessLog`` appends redacted entries to an owner-only file (0600 in a
 0700 directory), rotates it daily or at 10 MB, gzips rotated files and keeps
-30 days. ``entry`` builds the redacted fields from a finished request. A
+30 days, and holds the live file plus every rotated file under 300 MB in
+total, deleting the oldest rotated files first. ``entry`` builds the redacted fields from a finished request. A
 logging failure never reaches the request: it is reported once to stderr.
 ``read_since`` and ``table`` back the ``mobile_gateway.py log`` subcommand.
 Test: ``test_access_log``.
@@ -31,6 +32,7 @@ import time
 DEFAULT_PATH = Path.home() / "Library/Logs/Trusty Mobile Gateway/access.jsonl"
 MAX_BYTES = 10 * 1024 * 1024
 KEEP_DAYS = 30
+MAX_TOTAL_BYTES = 300 * 1024 * 1024
 FIELDS = (
     "ts", "src_ip", "device", "session", "method", "route", "status",
     "latency_ms", "bytes_in", "bytes_out", "action", "auth_fail",
@@ -124,12 +126,26 @@ def entry(*, headers, method: str, path: str, status: int | None, started: float
 class AccessLog:
     """Owner-only, self-rotating JSON-lines file. Every method is fail-open."""
 
-    def __init__(self, path: Path = DEFAULT_PATH, max_bytes: int = MAX_BYTES, keep_days: int = KEEP_DAYS):
+    def __init__(self, path: Path = DEFAULT_PATH, max_bytes: int = MAX_BYTES, keep_days: int = KEEP_DAYS,
+                 max_total_bytes: int = MAX_TOTAL_BYTES):
+        """Prune once at start, so an idle gateway still ages files out.
+
+        ``max_total_bytes`` bounds the live file plus every rotated file. It must
+        hold the live file and one rotated file, so it is at least ``2 * max_bytes``.
+        """
+        if max_total_bytes < 2 * max_bytes:
+            raise ValueError("max_total_bytes must be at least 2 * max_bytes")
         self.path = Path(path)
         self.max_bytes = max_bytes
         self.keep_days = keep_days
+        self.max_total_bytes = max_total_bytes
         self.lock = threading.Lock()
         self.warned = False
+        try:
+            with self.lock:
+                self.prune()
+        except Exception as error:  # noqa: BLE001 - logging must never stop the gateway
+            self.warn(error)
 
     def write(self, record: dict) -> bool:
         """Append one line; on any error report once to stderr and return False."""
@@ -171,26 +187,67 @@ class AccessLog:
             self.rotate(info.st_mtime)
 
     def rotate(self, mtime: float) -> None:
+        """Move the live file aside and gzip it; a failed gzip leaves no partial ``.gz``.
+
+        The ``.gz`` is written under a ``.tmp`` name and renamed only when complete.
+        On failure the ``.tmp`` is deleted and the moved ``access-<stamp>.jsonl``
+        stays, where ``prune`` counts it against the age and size limits.
+        """
         stamp = dt.datetime.fromtimestamp(mtime, dt.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         target = self.path.with_name(f"{self.path.stem}-{stamp}{self.path.suffix}.gz")
         moved = self.path.with_name(target.name[:-3])
+        temp = target.with_name(target.name + ".tmp")
         os.replace(self.path, moved)
-        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with open(fd, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=int(mtime)) as out, open(moved, "rb") as src:
-            shutil.copyfileobj(src, out)
-        os.chmod(target, 0o600)
-        os.utime(target, (mtime, mtime))
+        # The moved file counts in the total; the reserve holds room for the .tmp.
+        self.prune(keep=moved)
+        try:
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with open(fd, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=int(mtime)) as out, \
+                    open(moved, "rb") as src:
+                shutil.copyfileobj(src, out)
+            os.chmod(temp, 0o600)
+            os.utime(temp, (mtime, mtime))
+            os.replace(temp, target)
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
         moved.unlink()
         self.prune()
 
     def rotated(self) -> list[Path]:
+        """Complete rotated files, the ones ``read_since`` reads."""
         return sorted(self.path.parent.glob(f"{self.path.stem}-*{self.path.suffix}.gz"))
 
-    def prune(self) -> None:
+    def owned(self) -> list[tuple[Path, int, float]]:
+        """(path, size, mtime) of every rotated file, oldest first.
+
+        Covers ``.gz`` files, an uncompressed ``.jsonl`` a failed rotation left,
+        and a ``.gz.tmp`` a killed process left. A file that vanishes is skipped.
+        """
+        stem, suffix = self.path.stem, self.path.suffix
+        found = []
+        for pattern in (f"{stem}-*{suffix}.gz", f"{stem}-*{suffix}", f"{stem}-*{suffix}.gz.tmp"):
+            for path in self.path.parent.glob(pattern):
+                try:
+                    info = path.stat()
+                except FileNotFoundError:
+                    continue
+                found.append((path, info.st_size, info.st_mtime))
+        return sorted(found, key=lambda item: (item[2], item[0].name))
+
+    def prune(self, keep: Path | None = None) -> None:
+        """Delete rotated files older than ``keep_days``, then the oldest until under the cap.
+
+        The cap leaves ``max_bytes`` for the live file, so rotated plus live never
+        pass ``max_total_bytes``. ``keep`` is counted but never deleted.
+        """
         cutoff = time.time() - self.keep_days * 86400
-        for old in self.rotated():
-            if old.stat().st_mtime < cutoff:
-                old.unlink()
+        files = self.owned()
+        total = sum(size for _, size, _ in files)
+        for path, size, mtime in files:
+            if path != keep and (mtime < cutoff or total + self.max_bytes > self.max_total_bytes):
+                path.unlink(missing_ok=True)
+                total -= size
 
 
 def parse_duration(text: str) -> float:
@@ -205,18 +262,24 @@ def read_since(log: AccessLog, seconds: float) -> list[dict]:
     """Records no older than ``seconds``, oldest first, from the live and rotated files."""
     cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=seconds)
     records = []
-    sources = [p for p in log.rotated() if p.stat().st_mtime >= cutoff.timestamp()]
-    for path in sources + ([log.path] if log.path.exists() else []):
+    for path in log.rotated() + [log.path]:
         opener = gzip.open if path.suffix == ".gz" else open
-        with opener(path, "rt", encoding="utf-8") as lines:
-            for raw in lines:
-                try:
-                    record = json.loads(raw)
-                    when = dt.datetime.fromisoformat(record["ts"].replace("Z", "+00:00"))
-                except (ValueError, KeyError, TypeError, AttributeError):
-                    continue
-                if when >= cutoff:
-                    records.append(record)
+        try:
+            if path != log.path and path.stat().st_mtime < cutoff.timestamp():
+                continue
+            with opener(path, "rt", encoding="utf-8") as lines:
+                for raw in lines:
+                    try:
+                        record = json.loads(raw)
+                        when = dt.datetime.fromisoformat(record["ts"].replace("Z", "+00:00"))
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        continue
+                    if when >= cutoff:
+                        records.append(record)
+        except FileNotFoundError:
+            continue  # no live file yet, or rotated away while listing
+        except (OSError, EOFError) as error:  # #12453: a truncated file must not hide the rest
+            print(f"mobile gateway: skipped {path.name}: {type(error).__name__}: {error}", file=sys.stderr)
     return sorted(records, key=lambda r: r["ts"])
 
 

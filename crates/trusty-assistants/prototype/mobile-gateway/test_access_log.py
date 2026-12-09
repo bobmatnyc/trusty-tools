@@ -245,7 +245,9 @@ class ModeTest(GatewayCase):
         self.assertEqual(stat.S_IMODE(self.log_path.parent.stat().st_mode), 0o700)
 
 
-class RotationTest(unittest.TestCase):
+class LogDirCase(unittest.TestCase):
+    """An ``AccessLog`` path in a fresh temp dir; no gateway."""
+
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory(prefix="ta-m50-rot-")
         self.addCleanup(tmp.cleanup)
@@ -264,6 +266,8 @@ class RotationTest(unittest.TestCase):
         os.utime(path, (stamp, stamp))
         return path
 
+
+class RotationTest(LogDirCase):
     def test_d_daily_rotation_gzips_and_keeps_30_days(self) -> None:
         log = access_log.AccessLog(self.path)
         yesterday = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)
@@ -302,6 +306,70 @@ class RotationTest(unittest.TestCase):
         self.assertEqual(out[0].split(), list(access_log.FIELDS))
         self.assertEqual(len(out), 2)
         self.assertIn("read", out[1].split())
+
+
+class BoundTest(LogDirCase):
+    """The total size and age bound holds through failures, idle time and bad files."""
+
+    def blob(self, name: str, days: float, size: int) -> Path:
+        path = self.path.parent / name
+        path.write_bytes(os.urandom(size))
+        stamp = time.time() - days * 86400
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def test_f_gzip_failure_leaves_no_orphan_beyond_retention(self) -> None:
+        log = access_log.AccessLog(self.path)
+        yesterday = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)
+        self.assertTrue(log.write(self.record(yesterday)))
+        os.utime(self.path, (yesterday.timestamp(), yesterday.timestamp()))
+        real = gzip.GzipFile.write
+
+        def broken(self, data):
+            real(self, data)
+            raise OSError(28, "No space left on device")
+
+        with mock.patch.object(gzip.GzipFile, "write", broken), contextlib.redirect_stderr(io.StringIO()):
+            log.write(self.record())
+        left = sorted(p.name for p in self.path.parent.iterdir())
+        self.assertEqual([n for n in left if n.endswith((".gz", ".tmp"))], [], left)
+        old = time.time() - 31 * 86400
+        for name in left:
+            os.utime(self.path.parent / name, (old, old))
+        log.prune()
+        self.assertEqual([p.name for p in self.path.parent.glob("access-*")], [])
+
+    def test_f_size_cap_deletes_the_oldest_rotated_files_first(self) -> None:
+        self.path.parent.mkdir(parents=True)
+        files = [self.blob(f"access-2026120{i}T000000000000Z.jsonl.gz", 10 - i, 400) for i in range(1, 7)]
+        log = access_log.AccessLog(self.path, max_bytes=300, max_total_bytes=1500)
+        self.assertEqual([p for p in files if p.exists()], files[-3:])
+        for _ in range(60):
+            self.assertTrue(log.write(self.record()))
+            total = sum(p.stat().st_size for p in self.path.parent.iterdir())
+            self.assertLessEqual(total, 1500)
+        self.assertFalse(files[-3].exists())
+
+    def test_f_prune_runs_at_start(self) -> None:
+        self.path.parent.mkdir(parents=True)
+        expired = self.aged("access-20200101T000000000000Z.jsonl.gz", 31)
+        kept = self.aged("access-20200102T000000000000Z.jsonl.gz", 29)
+        access_log.AccessLog(self.path)
+        self.assertEqual((expired.exists(), kept.exists()), (False, True))
+
+    def test_f_read_since_skips_a_truncated_gz(self) -> None:
+        log = access_log.AccessLog(self.path)
+        self.assertTrue(log.write(self.record()))
+        broken = self.path.parent / "access-20261208T000000000000Z.jsonl.gz"
+        with gzip.open(broken, "wt") as out:
+            for _ in range(200):
+                out.write(json.dumps(self.record()) + "\n")
+        broken.write_bytes(broken.read_bytes()[:-40])
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            records = access_log.read_since(log, 3600)
+        self.assertGreaterEqual(len(records), 1)
+        self.assertIn(broken.name, stderr.getvalue())
 
 
 class FailOpenTest(GatewayCase):
