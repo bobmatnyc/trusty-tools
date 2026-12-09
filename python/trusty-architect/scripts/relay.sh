@@ -103,8 +103,15 @@ MARKER_RE='^\[([A-Za-z][A-Za-z -]* )?Architect [0-9]{2}:[0-9][0-9x]Z\]'
 LEGACY_RE='^\[[^]]*supervisor[^]]*\]'
 mark="$(printf '%s\n' "$text" | head -n 1 | grep -oE "$MARKER_RE")" || mark=""
 stamped=0
-# Prints the marker for now: `[<Name> Architect HH:MMZ]`, or `[Architect HH:MMZ]` with no name.
-stamp_now() { printf '[%sArchitect %s]' "${owner:+$owner }" "$(date -u +%H:%MZ)"; }
+# Sets mark to the marker for now: `[<Name> Architect HH:MMZ]`, or `[Architect HH:MMZ]` with
+# no name. #13061: a mark that is not a whole marker (a failed `date`) refuses; never typed.
+stamp_now() {
+  mark="$(printf '[%sArchitect %s]' "${owner:+$owner }" "$(date -u +%H:%MZ)")"
+  if ! [[ $mark =~ ${MARKER_RE}$ ]]; then
+    echo "$s STAMP date failed; nothing typed"
+    exit 1
+  fi
+}
 # #13061: stamp only on request, only a markerless text, never over a legacy marker;
 # the owner-name lookup runs only here, so an unstamped relay makes no extra python3 call.
 if [ -z "$mark" ] && [ "$stamp" = 1 ] && ! printf '%s\n' "$text" | head -n 1 | grep -qE "$LEGACY_RE"; then
@@ -116,7 +123,7 @@ if [ -z "$mark" ] && [ "$stamp" = 1 ] && ! printf '%s\n' "$text" | head -n 1 | g
     echo "$s STAMP owner_name is not a marker name ([A-Za-z -]); nothing typed"
     exit 1
   fi
-  mark="$(stamp_now)"
+  stamp_now
   text="$mark $text"
   stamped=1
 fi
@@ -153,23 +160,28 @@ esac
 # the slug from the first words after the marker, -2, -3 ... when the name is taken.
 brief_dir="${RELAY_BRIEF_DIR:-$ROOT/local/briefs}"
 case "$brief_dir" in /*) ;; *) brief_dir="$PWD/$brief_dir" ;; esac
-brief_path() {
-  local slug base n=1
+brief_base() {
+  local slug
   slug="$(printf '%s\n' "${text#"$mark"}" | head -n 1 | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' \
     | sed 's/^-*//' | cut -d- -f1-6 | cut -c1-40 | sed 's/-*$//')"
-  base="$brief_dir/$(date -u +%Y-%m-%d)-${slug:-relay}"
-  local p="$base.md"
-  while [ -e "$p" ]; do n=$((n + 1)); p="$base-$n.md"; done
-  printf '%s' "$p"
+  printf '%s' "$brief_dir/$(date -u +%Y-%m-%d)-${slug:-relay}"
 }
-# rest: what is typed after the marker.
-long=0; brief=""
-if [ "${#text}" -gt "$RELAY_MAX" ]; then
-  long=1; brief="$(brief_path)"
-  rest=" $brief${task:+ Task: $task}"
-else
-  rest="${text#"$mark"}"
-fi
+# #13061: picks the name and creates the file in one step, right before typing:
+# noclobber opens with O_EXCL, so a name another relay took is never overwritten;
+# that name moves on to the next -N. Sets brief; returns 1 on any other failure.
+write_brief() {
+  local base n=1 p
+  mkdir -p "$brief_dir" || return 1
+  base="$(brief_base)" || return 1
+  p="$base.md"
+  while ! (set -C; printf '%s\n' "$text" > "$p") 2>/dev/null; do
+    [ -e "$p" ] && [ "$n" -lt 100 ] || return 1
+    n=$((n + 1)); p="$base-$n.md"
+  done
+  brief="$p"
+}
+long=0
+[ "${#text}" -le "$RELAY_MAX" ] || long=1
 
 # Prints "<state>|<box text>" from input-state.py's "<pane> <state> | <text>".
 box_state() {
@@ -204,20 +216,27 @@ while :; do
   esac
 done
 
+# rest: what is typed after the marker.
+rest="${text#"$mark"}"
 if [ "$check" = 1 ]; then
-  [ "$long" = 0 ] || echo "$s CHECK would write $brief (${#text} characters, limit $RELAY_MAX)"
+  if [ "$long" = 1 ]; then
+    brief="$(brief_base).md"
+    echo "$s CHECK would write $brief (${#text} characters, limit $RELAY_MAX)"
+    rest=" $brief${task:+ Task: $task}"
+  fi
   echo "$s CHECK box=${before%%|*} would send: $mark$rest"
   exit 0
 fi
 # #13061: the stamp carries the time of typing, not of the call.
 if [ "$stamped" = 1 ]; then
-  text="${text#"$mark"}"; mark="$(stamp_now)"; text="$mark$text"
+  text="${text#"$mark"}"; stamp_now; text="$mark$text"
 fi
 if [ "$long" = 1 ]; then
-  if ! mkdir -p "$brief_dir" || ! printf '%s\n' "$text" > "$brief"; then
-    echo "$s BRIEF-WRITE-FAILED $brief; nothing typed"
+  if ! write_brief; then
+    echo "$s BRIEF-WRITE-FAILED $brief_dir; nothing typed"
     exit 1
   fi
+  rest=" $brief${task:+ Task: $task}"
 fi
 send="$mark$rest"
 
