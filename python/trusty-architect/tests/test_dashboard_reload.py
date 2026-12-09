@@ -65,6 +65,35 @@ eval(require("fs").readFileSync(process.argv[1], "utf8"));
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), [[0, 0], 1, 1])
 
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_shim_waits_to_reload_while_a_text_field_holds_a_draft(self):
+        status, body = self.call("GET", "/")
+        shim = re.search(r"<script>(.*?)</script>", body.decode(), re.S).group(1)
+        js = r"""
+let reloads = 0;
+const box = { tagName: "TEXTAREA", type: "textarea", value: "half-typed answer" };
+global.window = { __stashDrafts() {} };
+global.location = { reload() { reloads++; } };
+global.document = { hidden: false, addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [box] };
+global.fetch = async () => ({ ok: true, status: 200, headers: { get: (k) => (k === "X-Page-Rev" ? "ffffffffffffffff" : null) }, json: async () => ({ rev: "r", docs: [] }) });
+eval(require("fs").readFileSync(process.argv[1], "utf8"));
+(async () => {
+  const db = await window.claude.use("db");
+  await db.collection("items").get(); await db.collection("items").get();
+  const held = reloads;
+  box.value = "";
+  await db.collection("items").get();
+  console.log(JSON.stringify([held, reloads]));
+  process.exit(0);
+})();"""
+        base = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"shim-draft-{os.getpid()}.js")
+        with open(base, "w") as f:
+            f.write(shim)
+        self.addCleanup(os.unlink, base)
+        r = subprocess.run(["node", "-e", js, base], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), [0, 1])   # no reload over a draft; one reload once it is empty
+
 
 class TestPageStashesDrafts(unittest.TestCase):
     def test_page_stashes_and_restores_drafts_across_a_reload(self):

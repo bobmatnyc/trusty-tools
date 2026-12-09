@@ -19,7 +19,7 @@ POST /api/media-archive/<id>. Architect mode only: PUT /doc/<project>/<rel> (com
 GET /api/fleet, GET /api/projects (dashboard_projects.py), GET /api/projects/key-names (secret names only;
 dashboard_keynames.py, #10350), GET /api/pane?session=&lines= (a session's masked
 pane tail; dashboard_pane_tail.py, #11065). Read-only: GET /api/il (every Intent
-Ledger; dashboard_il.py), GET /api/harness and /api/harness/diff?id= (the Live snapshot, cached 4 s;
+Ledger; dashboard_il.py), GET /api/harness and /api/harness/diff?id= (the Live snapshot, cached 15 s;
 dashboard_harness.py), GET /live (templates/dashboard/live.html), GET /api/viz[?days=1..14] (dashboard_viz.py).
 Guard: a Host other than 127.0.0.1/localhost:<port> or a tailnet guard name, or a write from another Origin, gets 403.
 The guard names are this host's MagicDNS name from `tailscale status --json` (Self.DNSName) at startup plus any

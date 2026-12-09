@@ -6535,11 +6535,12 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (n.previousElementSibling !== a || !n.parentNode) a.insertAdjacentElement("afterend", n);
   }
   function tickHold() {
+    if (listsDeferred && !hold.pending() && !listsBusy(document)) render(true);   /* lists a data refresh left alone land once no row is expanded and no draft is typed */
     if (!hold.pending()) return;
     const act = document.activeElement, id = act && act.id ? act.id : "";
     const r = hold.settle();
     if (!r.ran) { paintHold(); return; }
-    if (r.render) render();
+    if (r.render) render(true);
     paintHold();
     const a = id ? $(id) : null;   /* the update landed: keep the typed draft, cursor at the end */
     if (a && a.setSelectionRange) { try { if (a !== document.activeElement) a.focus({ preventScroll: true }); a.setSelectionRange(a.value.length, a.value.length); } catch (_) {} }
@@ -6547,25 +6548,50 @@ html.lib-strip.rd-open body { padding-right: 0; }
   setInterval(tickHold, 1000);
   function applyStore(fn, quiet) {   /* a store snapshot: applied now, or queued while an input is open */
     const r = hold.offer(fn, quiet);
-    if (r.ran) { if (r.render) render(); } else paintHold();
+    if (r.ran) { if (r.render) render(true); } else paintHold();
   }
   const live = (fn, quiet) => (snap) => applyStore(() => fn(snap), quiet);
 
+  /* BEGIN listSkip */
+  /* A data refresh rebuilds only the lists whose key changed since their last build (key: the JSON of the rows the list reads). */
+  function makeListSkip() {
+    const last = Object.create(null);
+    return { changed(name, key) { if (last[name] === key) return false; last[name] = key; return true; } };
+  }
+  /* While a row is expanded or a text field holds a draft, a data refresh leaves the lists alone; the data is kept and lands once both end. */
+  function listsBusy(doc) {
+    const rows = Array.from(doc.querySelectorAll(".wrap details[open]")).some((d) => /^(item|question|goal|prio|sess|wt):/.test(d._key || "") && d.getClientRects().length > 0);
+    return rows || Array.from(doc.querySelectorAll(".wrap input, .wrap textarea")).some((e) => (e.tagName === "TEXTAREA" || /^(text|url|email|search|password)$/.test(e.type || "text")) && !/^q-/.test(e.id || "") && String(e.value || "").trim() !== "");
+  }
+  /* END listSkip */
+  const listSkip = makeListSkip();
+  let listsDeferred = false;
   /* ---------- render, keeping unsent drafts and focus across live updates ---------- */
-  function render() {
+  /* data: a store snapshot or poll asked for it; a viewer action calls render() and always rebuilds. */
+  function render(data) {
     hold.settle();   /* a waiting update lands here once its input is closed or its time is up */
     if (drag) { renderPending = true; return; }   /* never rebuild the list under a finger */
     renderPending = false;
+    const defer = !!data && listsBusy(document);
+    listsDeferred = defer;
     const drafts = captureDrafts(Array.from(document.querySelectorAll(".wrap input[id], .wrap textarea[id]")));
     const active = document.activeElement && document.activeElement.id ? document.activeElement.id : null;
     const caret = active && document.activeElement.selectionStart != null ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     const sx = window.scrollX, sy = window.scrollY;
     renderHeader();
+    const prog = [...progress], J = (...a) => JSON.stringify([view, bar, readOnly, loaded, loadFailed, meta].concat(a, [...optimisticRank], [...optimisticKind], [...optimisticRm], [...optimisticSteps]));
+    const want = (name, key) => !defer && (listSkip.changed(name, key) || !data);   /* keys are recorded on every build, so a later data refresh compares with what is shown */
+    const keepRows = new Map(refRows);   /* a skipped list keeps its rows, so its in-page links still resolve */
     buildRefs();
-    renderAsks();
-    renderQuestions();
-    if (!SESSION) { renderSessions(); renderWorktrees(); renderAccounts(); }   /* before goals, so goal rows know which session names have rows */
-    renderGoals();
+    if (want("asks", J(items, questions, goals, sessions, fleet, prog))) renderAsks();
+    if (want("questions", J(items, questions, goals, sessions, prog))) renderQuestions();
+    if (!SESSION) {   /* before goals, so goal rows know which session names have rows */
+      if (want("sessions", J(sessions, fleet, goals, items, prog, wtMap, wtEntries, wtState))) renderSessions();
+      if (want("worktrees", J(wtEntries, wtFormer, wtState, sessions, fleet))) renderWorktrees();
+      if (want("accounts", J(accounts, items))) renderAccounts();
+    }
+    if (want("goals", J(goals, items, sessions, fleet, prog, removals, tunes, reorders, priorities, wtMap, wtEntries, wtState, [...optimisticCmd], [...optimisticTune]))) renderGoals();
+    keepRows.forEach((r, k) => { if (!refRows.has(k) && r.isConnected) refRows.set(k, r); });
     if (window.scrollX !== sx || window.scrollY !== sy) window.scrollTo(sx, sy);   /* a rebuild never moves the page */
     if (window.navView) window.navView.render();
     if (window.DocReader && window.DocReader.count) window.DocReader.count();
@@ -6627,16 +6653,16 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!SESSION) {
       /* Live tmux truth for the Sessions count and the four statuses; the server asks `tmux ls` (cached 4 s). */
       const pollFleet = () => fetch("/api/fleet", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
-        if (d && JSON.stringify(d) !== JSON.stringify(fleet)) { fleet = d; paneCtl.sync(d); render(); }
+        if (d && JSON.stringify(d) !== JSON.stringify(fleet)) { fleet = d; paneCtl.sync(d); render(true); }
       }).catch(() => {});
       /* #12663: each session's own worktree (the `current` row) rides GET /api/harness (the Live data, swr-cached 4 s); a failure keeps the last map. */
       const pollWt = () => fetch("/api/harness", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
         const m = {}; ((d && d.sessions) || []).forEach((x) => { if (!x || !x.name) return; const c = Array.isArray(x.worktrees) ? x.worktrees.filter((w) => w && w.current)[0] : null, ag = Array.isArray(x.agent_worktrees) ? x.agent_worktrees : []; if (c || ag.length) m[x.name] = { cur: c || null, agents: ag }; });
         const f = d && Array.isArray(d.former_sessions) ? d.former_sessions : [], we = d ? worktreeEntries(d) : wtEntries;   /* the Worktrees view reads the same reply */
         const first = wtState === "ok" ? "ok" : d ? "ok" : "failed";   /* a failed first read says so; a later failure keeps the last entries */
-        if (d && (JSON.stringify(m) !== JSON.stringify(wtMap) || JSON.stringify(f) !== JSON.stringify(wtFormer) || JSON.stringify(we) !== JSON.stringify(wtEntries) || wtState !== "ok")) { wtMap = m; wtFormer = f; wtEntries = we; wtState = "ok"; render(); }
-        else if (first !== wtState) { wtState = first; render(); }
-      }).catch(() => { if (wtState === "loading") { wtState = "failed"; render(); } });
+        if (d && (JSON.stringify(m) !== JSON.stringify(wtMap) || JSON.stringify(f) !== JSON.stringify(wtFormer) || JSON.stringify(we) !== JSON.stringify(wtEntries) || wtState !== "ok")) { wtMap = m; wtFormer = f; wtEntries = we; wtState = "ok"; render(true); }
+        else if (first !== wtState) { wtState = first; render(true); }
+      }).catch(() => { if (wtState === "loading") { wtState = "failed"; render(true); } });
       const paneCtl = paneControl(); $("list-q").before(paneCtl);   // #11065: page "Show session" control
       setInterval(() => { const n = Date.now(); paneViews.forEach((v) => { if (v.box.isConnected) v.tick(n); }); }, 5000);
       pollFleet(); setInterval(pollFleet, 15000); pollWt(); setInterval(pollWt, 15000);
