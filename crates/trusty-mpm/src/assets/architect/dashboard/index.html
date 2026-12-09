@@ -6575,8 +6575,10 @@ html.lib-strip.rd-open body { padding-right: 0; }
   function listsBusy(doc) {
     return Array.from(doc.querySelectorAll(".wrap details[open]")).some((d) => rowOpen(d) && d.getClientRects().length > 0) || hasDraftIn(doc);
   }
+  /* The shim's checkRev reload waits on the same draft test, plus any visible typed textarea anywhere (the reader editor #rd-ta and the secrets paste box sit outside .wrap and outside any form). */
+  const typedTextarea = (doc) => Array.from(doc.querySelectorAll("textarea")).some((t) => !t.readOnly && String(t.value || "").trim() !== "" && t.getClientRects().length > 0);
+  if (typeof window !== "undefined") window.__hasDraft = () => hasDraftIn(document) || typedTextarea(document);
   /* END listSkip */
-  window.__hasDraft = () => hasDraftIn(document);   /* the shim's checkRev reload waits on the same draft test */
   const listSkip = makeListSkip();
   let listsDeferred = false;
   /* ---------- render, keeping unsent drafts and focus across live updates ---------- */
