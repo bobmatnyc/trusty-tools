@@ -20,7 +20,7 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::{Context, anyhow};
 use trusty_mpm::client::ManagedSessionSummary;
 use trusty_mpm::session_manager::architect_floor::ARCHITECT_ROLE;
 use trusty_mpm::session_manager::{ManagedSessionId, SessionKind};
@@ -153,10 +153,8 @@ pub(crate) async fn relaunch_printed(
         report.steps.push(register::register(&reg).await);
     }
     print!("{}", report.render());
-    if report.failed() {
-        bail!("tm fleet relaunch failed; see the FAILED step above");
-    }
-    Ok(())
+    // #13045: the error names the first FAILED step, for a reader of stderr only.
+    super::super::failed_verdict("relaunch", &report.steps)
 }
 
 /// What `settle_claim` awaits to bring up a stopped Architect record.

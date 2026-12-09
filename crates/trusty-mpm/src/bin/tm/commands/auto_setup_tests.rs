@@ -580,4 +580,45 @@ fn a_failed_init_step_is_reported_before_a_browser_sign_failure() {
     let text = format!("{err:#}");
     assert!(text.contains("tm fleet init failed"), "{text}");
     assert!(!text.contains("installed but not signed"), "{text}");
+    // #13045: the cause reaches stderr, not only the stdout report.
+    assert!(text.contains("seed the Architect directory"), "{text}");
+}
+
+/// Why (#13045): an installer shows only the last stderr line, so the init
+/// and relaunch errors must name the cause, not only point at stdout.
+/// What: two FAILED steps; each verdict names the first and not the second;
+/// a report with no FAILED step is `Ok`.
+/// Test: This is the test.
+#[test]
+fn the_verdict_names_the_first_failed_step_13045() {
+    use crate::commands::fleet::{InitReport, Step, failed_verdict, init_verdict};
+    let first = "could not create the Intent Ledger in local/il (boom)";
+    let steps = vec![
+        Step::Changed("seeded".to_owned()),
+        Step::Failed(first.to_owned()),
+        Step::Failed("the second failure".to_owned()),
+    ];
+    let report = InitReport {
+        steps: steps.clone(),
+        ..InitReport::default()
+    };
+    let init = format!(
+        "{:#}",
+        init_verdict(&report, Ok(())).expect_err("must fail")
+    );
+    assert!(
+        init.starts_with(&format!("tm fleet init failed: {first}")),
+        "{init}"
+    );
+    assert!(!init.contains("the second failure"), "{init}");
+    let relaunch = format!(
+        "{:#}",
+        failed_verdict("relaunch", &steps).expect_err("must fail")
+    );
+    assert!(
+        relaunch.starts_with(&format!("tm fleet relaunch failed: {first}")),
+        "{relaunch}"
+    );
+    let skipped = [Step::Skipped("python3 not found".to_owned())];
+    assert!(failed_verdict("init", &skipped).is_ok());
 }

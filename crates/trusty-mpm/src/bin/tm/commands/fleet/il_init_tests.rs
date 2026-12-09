@@ -612,3 +612,104 @@ fn notes_that_only_mention_hold_or_merge_are_not_holds() {
         assert!(ses["hold"].as_str().is_none_or(str::is_empty), "{ses}");
     }
 }
+
+/// #13045: an interpreter name no host has, so no test edits the process `PATH`.
+const NO_PYTHON: &str = "trusty-13045-no-such-python3";
+
+/// Why (#13045): a host without python3 must not fail `tm fleet init`.
+/// What: the ledger step with a missing interpreter is `Skipped`, naming it
+/// and the fix, and writes no ledger.
+/// Test: This is the test.
+#[test]
+fn a_missing_python_skips_the_ledger_step_13045() {
+    let tmp = tempfile::tempdir().unwrap();
+    let step = il_init::ledger_step_with(tmp.path(), NO_PYTHON);
+    let Step::Skipped(text) = &step else {
+        panic!("want Skipped, got {step:?}");
+    };
+    assert!(text.contains(&format!("{NO_PYTHON} not found")), "{text}");
+    assert!(text.contains("run `tm fleet init` again"), "{text}");
+    assert!(!state_path(tmp.path()).exists());
+}
+
+/// Why (#13045, fail-open check): the skip is for a missing interpreter only.
+/// What: an interpreter that runs and exits 1 (`false`), and one whose spawn
+/// fails with an error other than NotFound (a directory), both stay `Failed`.
+/// Test: This is the test.
+#[test]
+fn a_datg_failure_with_python_present_still_fails_the_ledger_13045() {
+    let tmp = tempfile::tempdir().unwrap();
+    let step = il_init::ledger_step_with(tmp.path(), "false");
+    assert!(
+        matches!(&step, Step::Failed(t) if t.starts_with("could not create the Intent Ledger")),
+        "{step:?}"
+    );
+    let not_a_program = tmp.path().display().to_string();
+    let step = il_init::ledger_step_with(tmp.path(), &not_a_program);
+    assert!(
+        matches!(&step, Step::Failed(t) if t.contains("could not run")),
+        "{step:?}"
+    );
+}
+
+/// Why (#13045): the hooks run `python3 datg.py hook` on every turn, so on a
+/// host without it they would be installed broken.
+/// What: `steps_with` and a missing interpreter: two `Skipped` lines and no
+/// `Failed`; no ledger, no `.claude/settings.json`, and `local/state.md` and
+/// `local/usage-policy.md` are unchanged.
+/// Test: This is the test.
+#[test]
+fn a_missing_python_skips_the_ledger_and_its_hooks_13045() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("local")).unwrap();
+    let state = "# State\n- task: ship it\n- HOLD: no merges today\n";
+    let policy = "Before a clear, take a pause snapshot or palace note.\n";
+    std::fs::write(dir.join("local/state.md"), state).unwrap();
+    std::fs::write(dir.join("local/usage-policy.md"), policy).unwrap();
+    let steps = il_init::steps_with(dir, "tm-architect", NO_PYTHON);
+    assert_eq!(steps.len(), 2, "{steps:?}");
+    assert!(
+        steps.iter().all(|s| matches!(s, Step::Skipped(_))),
+        "{steps:?}"
+    );
+    let Step::Skipped(hooks) = &steps[1] else {
+        unreachable!("checked above");
+    };
+    assert!(
+        hooks.contains("hooks") && hooks.contains(NO_PYTHON),
+        "{hooks}"
+    );
+    assert!(!dir.join(".claude/settings.json").exists());
+    assert!(!state_path(dir).exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("local/state.md")).unwrap(),
+        state
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("local/usage-policy.md")).unwrap(),
+        policy
+    );
+}
+
+/// Why (#13045): the hold step's own `datg.py` run takes the same typed path.
+/// What: a readable ledger and a missing interpreter: `Skipped`, naming that
+/// the holds stay in local/state.md.
+/// Test: This is the test.
+#[test]
+fn a_missing_python_skips_the_hold_step_13045() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let path = state_path(dir);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, r#"{"session":{}}"#).unwrap();
+    let holds = il_init::Holds {
+        usage: Some("no merges today".to_owned()),
+        merge: None,
+    };
+    let step = il_init::hold_step(dir, NO_PYTHON, &holds, &(None, None));
+    assert!(
+        matches!(&step, Some(Step::Skipped(t)) if t.contains("stay in local/state.md")),
+        "{step:?}"
+    );
+}
