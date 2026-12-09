@@ -375,7 +375,7 @@ fn wait_exit(child: &mut std::process::Child) -> std::process::ExitStatus {
         }
         if Instant::now() > deadline {
             let _ = child.kill();
-            panic!("daemon did not exit after its last connection closed");
+            panic!("daemon did not exit within 30 s");
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -694,6 +694,57 @@ fn sigkill_mid_ask_keeps_state() {
     }
 }
 
+/// Why: #13116 — a SIGTERM'd daemon exits non-zero (143) so a LaunchAgent
+/// with `KeepAlive {SuccessfulExit=false}` brings it back. The signal goes
+/// only to the child this test spawned.
+/// Test: itself.
+#[test]
+fn a_signalled_daemon_exits_143() {
+    let env = Env::new();
+    let mut daemon = env.held_daemon("e2e");
+    let pid = daemon.id().to_string();
+    let sent = Command::new("kill")
+        .args(["-TERM", &pid])
+        .status()
+        .expect("kill");
+    assert!(sent.success());
+    let status = wait_exit(&mut daemon);
+    assert_eq!(status.code(), Some(143), "{status:?}");
+    assert!(!env.socket().exists(), "socket removed on shutdown");
+}
+
+/// Why: #13116 — a stop marker that cannot be parsed still refuses (nothing
+/// bound, reason on stderr) but is not a recorded stop, so the daemon exits
+/// non-zero and launchd retries.
+/// Test: itself.
+#[test]
+fn a_corrupt_stop_marker_refuses_and_exits_non_zero() {
+    let env = Env::new();
+    std::fs::write(env.home_of("e2e").join("stopped.json"), b"not json").expect("marker");
+    let out = env.run(&["ask-daemon", "e2e"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr.contains("is stopped"), "{stderr}");
+    assert!(stderr.contains("unreadable"), "{stderr}");
+    assert!(out.stdout.is_empty(), "no readiness line");
+    assert!(!env.socket().exists(), "no daemon bound");
+}
+
+/// Why: #13116 — idle (stdin released) and busy (a second daemon on a served
+/// socket) stay terminal: exit 0, so launchd does not respawn them.
+/// Test: itself.
+#[test]
+fn a_busy_or_idle_daemon_exits_0() {
+    let env = Env::new();
+    let mut first = env.held_daemon("e2e");
+    let busy = env.run(&["ask-daemon", "e2e"]);
+    assert!(busy.status.success(), "busy exits 0: {busy:?}");
+    assert_eq!(String::from_utf8_lossy(&busy.stdout).trim(), "busy");
+    drop(first.stdin.take());
+    let status = wait_exit(&mut first);
+    assert_eq!(status.code(), Some(0), "idle exits 0: {status:?}");
+}
+
 /// Why: criterion 2 and 3 — the two-step stop, the SIGTERM to a daemon
 /// already running, then a refusal with the reason from every entry point
 /// (CLI ask, MCP chat, `ask-daemon`, handoff and resolve), `list` marking
@@ -730,8 +781,12 @@ fn stopped_stays_stopped() {
     assert_eq!(reply["result"]["isError"], true, "{reply}");
     let text = reply["result"]["content"][0]["text"].as_str().unwrap_or("");
     assert!(text.contains("is stopped"), "{reply}");
+    // #13116: a stopped daemon exits 0 (launchd leaves it down), with the
+    // refusal on stderr; the other entry points keep failing.
     let start = env.run(&["ask-daemon", "e2e"]);
-    refused_as_stopped(&start, "ta ask-daemon");
+    assert!(start.status.success(), "stopped daemon exits 0: {start:?}");
+    let stderr = String::from_utf8_lossy(&start.stderr);
+    assert!(stderr.contains("is stopped"), "ta ask-daemon: {stderr}");
     assert!(start.stdout.is_empty(), "no readiness line");
     assert!(!env.socket().exists(), "no daemon bound");
     refused_as_stopped(

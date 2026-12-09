@@ -107,6 +107,12 @@ pub fn run_to_completion() -> Result<()> {
             "background tasks did not finish within the shutdown grace; exiting anyway"
         );
     }
+    // #13116: a signalled ask daemon exits non-zero; its log line is written.
+    if let Err(e) = &result
+        && let Some(code) = e.downcast_ref::<crate::ask::daemon::DaemonExitCode>()
+    {
+        std::process::exit(code.0);
+    }
     // #12746: a distinct status for "ran, but items failed".
     if let Err(e) = &result
         && let Some(failed) = e.downcast_ref::<crate::okg_ingest_cli::ItemsFailed>()
@@ -232,7 +238,11 @@ pub async fn run() -> Result<()> {
             let Some(id) = args.get(2) else {
                 anyhow::bail!("usage: {BIN_NAME} ask-daemon <instance>");
             };
-            Ok(crate::ask::daemon::run_daemon(id).await?)
+            // #13116: a signalled daemon exits non-zero so launchd restarts it.
+            match crate::ask::daemon::run_daemon(id).await?.exit_code() {
+                0 => Ok(()),
+                code => Err(crate::ask::daemon::DaemonExitCode(code).into()),
+            }
         }
         // #13006: approve and handoff errors can hold a key; escape them for display.
         Command::Handoff => crate::handoff::shown_result(run_handoff(&args[2..]).await),

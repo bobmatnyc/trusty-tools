@@ -79,6 +79,14 @@ daemon (`ta ask-daemon <instance>`), which takes about 10 s; during that start
 asks reuse the running daemon and print no progress line. The daemon exits
 when idle. Each turn is appended to `~/trusty-agents/<id>/stores/ask-turns.jsonl`.
 
+Exit codes of `ta ask-daemon <instance>` (#13116): 0 when idle, when another
+daemon already serves the instance, or when the instance has a recorded stop
+(the refusal is on stderr, nothing is bound); 1 when the stop marker is
+unreadable or corrupt (same refusal, but launchd retries); 143 when SIGTERM or
+SIGINT ends it. Under a LaunchAgent with `KeepAlive {SuccessfulExit=false}`
+only a non-zero exit brings it back, so a recorded stop stays down. To load a new binary,
+run `launchctl kickstart -k gui/<uid>/com.trusty.assistants.ask.<instance>`.
+
 To answer through an AMD Lemonade Server, set a `lemonade/<id>` model and the
 server's API root in the instance's `config.toml`. The address is used as
 written, with `/chat/completions` added; each instance has its own, and no

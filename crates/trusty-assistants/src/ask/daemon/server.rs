@@ -262,7 +262,8 @@ impl BoundDaemon {
                     }
                     Err(e) => {
                         tracing::error!(error = %e, "ask daemon: backlog check failed; exiting");
-                        break ServeExit::Idle;
+                        // #13116: a failure is not a release; non-zero lets launchd restart.
+                        break ServeExit::Shutdown;
                     }
                 }
             }
