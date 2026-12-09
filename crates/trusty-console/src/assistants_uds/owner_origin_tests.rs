@@ -144,7 +144,7 @@ async fn post_loopback(state: AppState, id: &str, body: &str, extra: &[(&str, &s
 const FORGED_OWNER_HEADERS: &[(&str, &str)] = &[
     ("tailscale-user-login", OWNER),
     ("tailscale-user-name", "Owner"),
-    ("x-forwarded-for", "100.64.0.2"),
+    ("x-forwarded-for", "198.51.100.2"),
     ("x-ta-origin", "cli"),
     ("origin-channel", "cli"),
 ];
@@ -237,7 +237,7 @@ async fn an_unset_or_blank_owner_login_marks_nothing() {
 /// the configured owner's is the owner.
 #[test]
 fn the_decision_table() {
-    let peer: SocketAddr = "100.64.0.2:5555".parse().expect("addr");
+    let peer: SocketAddr = "198.51.100.2:5555".parse().expect("addr");
     let tailnet = |login: &str, tagged: bool| AdmittedBy::Tailnet {
         peer,
         identity: Some(PeerIdentity {
