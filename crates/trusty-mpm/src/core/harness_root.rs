@@ -380,9 +380,47 @@ fn git_is_bare(dir: &Path) -> Option<bool> {
 /// Test: covered by every `harness_root_*` test, and
 /// `a_hung_git_probe_is_unobserved_within_its_budget_12689`.
 fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
+    // #13115: test seam; counts the probe and can force a git failure.
+    #[cfg(test)]
+    if probe_seam::observe() {
+        return None;
+    }
     // #12689: no unbounded branch; a killed probe is `None`, "not observed".
     let out = crate::core::doctor_bounded::run_git_probe(git_command(dir, args)).ok()?;
     out.status.success().then_some(out.stdout)
+}
+
+/// Test seam: a per-thread count of `git` probes, and a switch that makes them fail.
+///
+/// Why: #13115 needs "how many git forks did this pass make?" answered without
+/// a `git` on `PATH` the test controls (`PATH` is process-global).
+/// What: `observe` counts one probe and reports whether to fail it. Per-thread,
+/// so a test that runs its pass on its own thread sees only its own probes.
+/// Test: `one_workspace_probes_git_once_per_pass_13115`.
+#[cfg(test)]
+pub(crate) mod probe_seam {
+    use std::cell::Cell;
+
+    thread_local! {
+        static COUNT: Cell<usize> = const { Cell::new(0) };
+        static FAIL: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) fn observe() -> bool {
+        COUNT.with(|c| c.set(c.get() + 1));
+        FAIL.with(Cell::get)
+    }
+
+    /// Zero the count and set whether probes fail.
+    pub(crate) fn reset(fail: bool) {
+        COUNT.with(|c| c.set(0));
+        FAIL.with(|f| f.set(fail));
+    }
+
+    /// Probes run on this thread since the last [`reset`].
+    pub(crate) fn count() -> usize {
+        COUNT.with(Cell::get)
+    }
 }
 
 #[cfg(test)]
