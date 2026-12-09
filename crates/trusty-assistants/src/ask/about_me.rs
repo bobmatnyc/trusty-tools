@@ -32,6 +32,9 @@ use super::conflicts::CONFLICTS_TOOL_NAME;
 use super::gw_scope::SharedBinding;
 use super::invite::COPY_TOOL_NAME;
 use super::mail::SEND_EMAIL_TOOL_NAME;
+use super::memory_write::{
+    MEMORY_FORGET_TOOL_NAME, MEMORY_LIST_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME,
+};
 use super::okg_search::OKG_SEARCH_TOOL_NAME;
 use super::owner_turns::{AskOrigin, AskTurn};
 use super::propose_handoff::PROPOSE_HANDOFF_TOOL_NAME;
@@ -464,11 +467,14 @@ fn listed_class(name: &str) -> Option<&'static str> {
         // #12974: the private invite copy writes only after the owner's yes.
         COPY_TOOL_NAME => Some("writes_after_approval"),
         CALENDAR_TOOL_NAME | TASKS_TOOL_NAME | SAVE_MARKDOWN_TOOL_NAME => Some("write"),
+        // #12453 M47: own-palace memory, owner-channel turns only.
+        MEMORY_REMEMBER_TOOL_NAME | MEMORY_FORGET_TOOL_NAME => Some("write"),
         // #12453 F1: every read is named; the default below is deny.
         ABOUT_ME_TOOL_NAME
         | SERVICE_DIRECTORY_TOOL_NAME
         | OKG_SEARCH_TOOL_NAME
-        | CONFLICTS_TOOL_NAME => Some("read"),
+        | CONFLICTS_TOOL_NAME
+        | MEMORY_LIST_TOOL_NAME => Some("read"),
         _ if is_read_only(name) || NATIVE_TOOLS.contains(&name) => Some("read"),
         _ => None,
     }

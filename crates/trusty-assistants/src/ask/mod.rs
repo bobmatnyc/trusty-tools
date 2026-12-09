@@ -111,6 +111,8 @@ pub mod recall;
 pub mod recall_concepts;
 // #12453 M42: trusty-memory reads held to the own palace.
 pub mod memory_read;
+// #12453 M47: own-palace memory writes on an owner-channel ask.
+pub mod memory_write;
 // #12881: a relayed task's status comes only from the source.
 pub mod relayed_status;
 // #12518: per-request provider usage as JSON Lines.

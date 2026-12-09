@@ -428,16 +428,71 @@ impl ToolExecutor for BoundMemory {
                 Ok(Err(e)) => return ToolResult::err(e.to_string()),
                 Err(e) => return ToolResult::err(e.to_string()),
             };
-        let (method, args) = match arguments(&policy, &self.name, args) {
-            Ok(value) => value,
-            Err(e) => return ToolResult::err(e),
-        };
         let socket = crate::memory::trusty_client::default_trusty_socket();
-        match call(&socket, &policy, &method, args).await {
-            Ok(result) => ToolResult::ok(result.to_string()),
-            Err(e) => ToolResult::err(format!("Durable memory operation failed: {e}")),
-        }
+        run_in_policy(&socket, &policy, &self.name, args).await
     }
+}
+
+/// `tool` with `args` under `policy`'s namespace: [`arguments`], then [`call`].
+/// Test: `fact_key_writes_replace_and_plain_writes_accumulate`.
+async fn run_in_policy(
+    socket: &std::path::Path,
+    policy: &MemoryPolicy,
+    tool: &str,
+    args: Value,
+) -> ToolResult {
+    let (method, args) = match arguments(policy, tool, args) {
+        Ok(value) => value,
+        Err(e) => return ToolResult::err(e),
+    };
+    match call(socket, policy, &method, args).await {
+        Ok(result) => ToolResult::ok(result.to_string()),
+        Err(e) => ToolResult::err(format!("Durable memory operation failed: {e}")),
+    }
+}
+
+/// One memory operation of `assistant` held to `palace`, for an ask turn.
+///
+/// Why: #12453 M47 — the ask path resolves its own palace by
+/// [`crate::assistants::own_palace_for`] and has no agent manifest, so it
+/// cannot use [`BoundMemory`]'s policy lookup; it keeps the same argument
+/// contract and daemon checks.
+/// What: [`arguments`] with `palace` as the namespace and cross-palace reads
+/// off (any other palace is refused, the own one is set on every call), then
+/// [`call`] on `socket`. A null `args` reads as `{}`.
+/// Test: `crate::ask::tests::memory_write_tests` — the whole module.
+pub(crate) async fn execute_in_palace(
+    socket: &std::path::Path,
+    assistant: &str,
+    palace: &str,
+    tool: &str,
+    args: Value,
+) -> ToolResult {
+    let policy = MemoryPolicy {
+        assistant_id: assistant.into(),
+        namespace: palace.into(),
+        revision: String::new(),
+        cross_palace_query: false,
+    };
+    let args = if args.is_null() { json!({}) } else { args };
+    run_in_policy(socket, &policy, tool, args).await
+}
+
+/// [`BoundMemory`]'s schema for `tool` with no palace-selecting argument.
+/// Test: `crate::ask::tests::memory_write_tests::an_owner_channel_turn_remembers_corrects_and_lists_the_new_value`.
+pub(crate) fn own_palace_schema(tool: &str) -> Value {
+    let mut schema = BoundMemory {
+        name: tool.into(),
+        assistant: String::new(),
+        original: None,
+    }
+    .schema();
+    // #12453 M47: the ask sets the palace; the model never names one.
+    if let Some(properties) = schema["function"]["parameters"]["properties"].as_object_mut() {
+        properties.remove("palace");
+        properties.remove("across_palaces");
+    }
+    schema
 }
 
 async fn call(
@@ -551,7 +606,7 @@ pub fn recall_stores(config: &crate::agents::AgentConfig) -> crate::stores::Stor
 
 #[cfg(test)]
 #[path = "assistant_memory_tests.rs"]
-mod m47_tests;
+pub(crate) mod m47_tests;
 
 #[cfg(test)]
 mod tests {

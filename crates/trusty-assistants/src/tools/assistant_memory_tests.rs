@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 /// `(palace, drawer id, fact_key, text)` rows of the mock daemon.
-type Drawers = Arc<Mutex<Vec<(String, String, Option<String>, String)>>>;
+pub(crate) type Drawers = Arc<Mutex<Vec<(String, String, Option<String>, String)>>>;
 
 fn policy(assistant: &str) -> MemoryPolicy {
     MemoryPolicy {
@@ -28,7 +28,7 @@ fn policy(assistant: &str) -> MemoryPolicy {
 
 /// A mock daemon with the real slot and palace rules: a `fact_key` write
 /// replaces the slot's drawer, a forget deletes only within the named palace.
-async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
+pub(crate) async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
     uds_mock::spawn(move |method: &str, params: Value| {
         let drawers = drawers.clone();
         let method = method.to_string();

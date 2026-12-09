@@ -44,6 +44,7 @@ use super::invite::register_invite_tools;
 use super::live_state::ToolCalls;
 use super::mail::{GworkspaceSender, SendEmailTool};
 use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
+use super::memory_write;
 use super::okg_search::OkgSearchTool;
 use super::owner_turns::AskOrigin;
 use super::propose_handoff::ProposeHandoffTool;
@@ -338,6 +339,8 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> 
 /// `service_directory` is registered just before it, over the same registry.
 /// #12453 M24: before both, [`scope_for_turn`] over `turn.origin` and
 /// `turn.thread_origin` may cut the registry to [`reads_only`].
+/// #12453 M47: an owner-channel turn ([`memory_write::owner_may_write`])
+/// also gets the own-palace memory writes.
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
 /// `super::tests::event_turn_tools_tests::an_unknown_origin_gets_the_read_only_set`,
 /// `super::tests::service_directory_tests::the_tool_is_registered_through_the_gate`,
@@ -366,6 +369,8 @@ pub fn build_registry_bound(
     let own = memory_read::own_palace_of(home);
     // #12945: `about_me` names the palace the memory reads are held to.
     let palace = own.clone().ok();
+    // #12453 M47: the memory writes use the palace the reads are held to.
+    let own_for_writes = own.clone();
     let (mut registry, excluded) = read_only_view(&scratch, &loaded, &binding, assistant, own);
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #12832 crit 7: reads this session's saved files; cut where `save_markdown` is.
@@ -395,6 +400,10 @@ pub fn build_registry_bound(
         sender,
     )));
     super::skills::register_skills(&mut registry, home); // #12981: this home's own skills.
+    // #12453 M47: own-palace remember/list/forget, owner-channel turns only.
+    if memory_write::owner_may_write(&turn) {
+        memory_write::register(&mut registry, assistant, own_for_writes);
+    }
     // #12453 M24: before the two listings, so each lists only what stays.
     // #12453 F3: an `event` thread is read-only whatever the request origin.
     let mut registry = match scope_for_turn(turn.origin, turn.thread_origin) {
