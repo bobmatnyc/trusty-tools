@@ -24,6 +24,7 @@
 //! bound in the home's `config.toml`; `workspace_edit` is not registered.
 //! #12921: `own_calendar` and `own_tasks` are registered only when the home's
 //! `[grants]` table grants them ([`WriteGrants`]); the default is neither.
+//! #12453: `send_email` is registered only on `[grants] send_email = "approve"`.
 //! #12945: the read-only [`AboutMe`] is registered last, inside the gate.
 //! #12453 M24: an event or unknown-origin turn, and any turn in an `event`
 //! thread, keeps only the reads ([`scope_for_turn`], [`reads_only`]).
@@ -42,7 +43,7 @@ use super::conflicts::register_conflicts;
 use super::gw_scope::{self, SharedBinding};
 use super::invite::register_invite_tools;
 use super::live_state::ToolCalls;
-use super::mail::{GworkspaceSender, SendEmailTool};
+use super::mail::{GworkspaceSender, SEND_EMAIL_TOOL_NAME, SendEmailTool};
 use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
 use super::memory_write;
 use super::okg_search::OkgSearchTool;
@@ -343,7 +344,8 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet, session: &str) -> 
 /// registers [`OkgSearchTool`] rooted at the home's OKG, [`ProposeHandoffTool`]
 /// bound to the home and [`WebSearchTool`] (#12453).
 /// #12453: the gworkspace reads are wrapped by `gw_scope::wrap` and
-/// [`SendEmailTool`] resolves its sender account, both through `binding`.
+/// [`SendEmailTool`] (only on `[grants] send_email = "approve"`) resolves its
+/// sender account, both through `binding`.
 /// The send goes through the scratch registry's gworkspace `compose_email`,
 /// which stays out of the returned registry. The conflict tool, and the own
 /// calendar and task tools where [`WriteGrants`] grants them (#12921),
@@ -406,13 +408,16 @@ pub fn build_registry_bound(
     if grants.allows(TASKS_TOOL_NAME) {
         register_tasks(&mut registry, home);
     }
-    // See #12453: the send resolves its account through the same binding.
-    let sender = Arc::new(GworkspaceSender::from_loaded(&scratch));
-    registry.register(Arc::new(SendEmailTool::new(
-        home.clone(),
-        Some(binding),
-        sender,
-    )));
+    // #12453: `send_email` only where `[grants] send_email = "approve"` opts in;
+    // it then resolves its account (the primary) through the same binding.
+    if grants.allows(SEND_EMAIL_TOOL_NAME) {
+        let sender = Arc::new(GworkspaceSender::from_loaded(&scratch));
+        registry.register(Arc::new(SendEmailTool::new(
+            home.clone(),
+            Some(binding),
+            sender,
+        )));
+    }
     super::skills::register_skills(&mut registry, home); // #12981: this home's own skills.
     // #12453 M47: own-palace remember/list/forget, owner-channel turns only.
     if memory_write::owner_may_write(&turn) {

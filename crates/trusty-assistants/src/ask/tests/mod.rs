@@ -209,6 +209,15 @@ pub(super) fn instance(tmp: &tempfile::TempDir) -> AssistantHome {
     home
 }
 
+/// #12453: grant `home` the `send_email` tool, as `[grants] send_email =
+/// "approve"`. Call it at most once, and not beside another `[grants]` table.
+pub(super) fn grant_send_email(home: &AssistantHome) {
+    let path = home.config_path();
+    let seeded = std::fs::read_to_string(&path).unwrap_or_default();
+    let grant = "[grants]\nsend_email = \"approve\"\n";
+    std::fs::write(&path, format!("{seeded}\n{grant}")).expect("write config.toml");
+}
+
 /// A temp `servers.toml` declaring no servers.
 pub(super) fn empty_servers(tmp: &tempfile::TempDir) -> PathBuf {
     let path = tmp.path().join("servers.toml");
