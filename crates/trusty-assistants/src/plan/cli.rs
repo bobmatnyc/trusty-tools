@@ -31,7 +31,8 @@ pub const PLAN_USAGE_SHORT: &str = "usage: ta plan add|list|pause|resume|delete|
 pub const PLAN_USAGE: &str = concat!(
     "Usage:\n  ",
     env!("TA_BIN_NAME"),
-    " plan add --assistant <id> --instruction <text> [--title <text>] <rule> [--tz <IANA>] [--monitor] [--json]\n  ",
+    " plan add --assistant <id> --instruction <text> [--title <text>] <rule> [--tz <IANA>]\n",
+    "           [--monitor] [--origin-thread <id>] [--json]\n  ",
     env!("TA_BIN_NAME"),
     " plan list [--assistant <id>] [--json]\n  ",
     env!("TA_BIN_NAME"),
@@ -56,6 +57,8 @@ instruction's first line. With --json each verb prints one JSON object.\n\
 After downtime a recurring plan runs once for the whole gap and counts the\n\
 slots it stood in for as misses; with --monitor the gap is skipped instead.\n\
 A --once plan more than 24 h overdue is marked missed and not run.\n\
+--origin-thread records the chat thread that asked for the plan: 1 to 64 of\n\
+A-Z a-z 0-9 _ -. `plan list --json` shows it as origin_thread.\n\
 A refused request (bad rule, zone or flag, unknown assistant or plan) exits 2.\n\
 A due plan posts one thread turn (origin task, key plan_<id>@<slot>) to its\n\
 assistant. install-agent writes the plist only, with the data dir of the\n\
@@ -73,6 +76,7 @@ const ONE_VALUE: &[&str] = &[
     "--daily",
     "--tz",
     "--data-dir",
+    "--origin-thread",
 ];
 
 /// Flags that take two values.
@@ -208,6 +212,29 @@ pub(crate) fn rule_from(flags: &Flags) -> Result<Rule, PlanError> {
     })
 }
 
+/// The checked `--origin-thread` value, `None` when the flag is absent.
+///
+/// Why: #13112 — ta-chat shows a plan's results in the thread whose card made
+/// it, so the id is stored and compared later; a bounded id keeps arbitrary
+/// text out of the store.
+/// What: 1 to 64 of `[A-Za-z0-9_-]`; anything else is [`PlanError::Usage`].
+/// Test: `super::tests::cli_tests::origin_thread_must_be_a_short_safe_id`.
+pub(crate) fn origin_thread_from(flags: &Flags) -> Result<Option<String>, PlanError> {
+    let Some(raw) = flags.one("--origin-thread") else {
+        return Ok(None);
+    };
+    let safe = (1..=64).contains(&raw.len())
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !safe {
+        return Err(PlanError::Usage(
+            "`--origin-thread` takes 1 to 64 of A-Z a-z 0-9 _ -".to_string(),
+        ));
+    }
+    Ok(Some(raw.to_string()))
+}
+
 /// A plan as `--json` and the console see it: the folded plan plus its
 /// cadence text and its next run in local time.
 /// Test: `add_list_pause_resume_delete_print_one_json_object_each` (`tests/plan_cli.rs`).
@@ -324,6 +351,7 @@ async fn add(flags: &Flags) -> Result<Plan, PlanError> {
         return Err(PlanError::EmptyInstruction);
     }
     let rule = rule_from(flags)?;
+    let origin_thread = origin_thread_from(flags)?;
     // #12837: a monitor is a recurring check; a `once` has no gap to skip.
     let monitor = flags.has("--monitor");
     if monitor && matches!(rule, Rule::Once { .. }) {
@@ -350,6 +378,7 @@ async fn add(flags: &Flags) -> Result<Plan, PlanError> {
         rule,
         tz,
         monitor,
+        origin_thread,
     };
     PlanStore::for_home(&home).add(new, Utc::now()).await
 }

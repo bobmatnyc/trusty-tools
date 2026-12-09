@@ -30,6 +30,7 @@ fn daily(title: &str, at: &str) -> NewPlan {
         },
         tz: Tz::UTC,
         monitor: false,
+        origin_thread: None,
     }
 }
 
@@ -237,4 +238,78 @@ async fn concurrent_writers_lose_no_record() {
     assert_eq!(fold.live().count(), 80);
     assert_eq!(titles.len(), 80);
     assert_eq!(lines(&store), 80);
+}
+
+/// A `created` line as a `ta` without #13112 wrote it: no `origin_thread`.
+const OLD_CREATED: &str = concat!(
+    r#"{"kind":"created","v":1,"id":"a1b2c3d4e5f6","at":"2027-01-01T00:00:00Z","#,
+    r#""assistant":"demo-a","title":"t","instruction":"i","rule":{"kind":"hourly"},"#,
+    r#""tz":"UTC","next_run":"2027-01-01T01:00:00Z"}"#
+);
+
+// See #13112: an old store loads; the link is absent, never invented.
+#[tokio::test]
+async fn a_line_without_origin_thread_loads() {
+    let (_dir, store) = store();
+    std::fs::create_dir_all(store.path().parent().expect("parent")).expect("mkdir");
+    std::fs::write(store.path(), format!("{OLD_CREATED}\n")).expect("write");
+    let fold = store.fold().await.expect("fold");
+    let plan = fold.get("a1b2c3d4e5f6").expect("the old plan");
+    assert_eq!(plan.origin_thread, None);
+    let view = serde_json::to_value(plan).expect("view");
+    assert!(view.get("origin_thread").is_none(), "{view}");
+}
+
+// See #13112: the link is written, read back and shown by the plan view.
+#[tokio::test]
+async fn a_record_with_origin_thread_round_trips() {
+    let (_dir, store) = store();
+    let new = NewPlan {
+        origin_thread: Some("thr_0123456789abcdef".to_string()),
+        ..daily("linked", "09:00")
+    };
+    let added = store.add(new, now()).await.expect("add");
+    let raw = std::fs::read_to_string(store.path()).expect("read");
+    assert!(
+        raw.contains(r#""origin_thread":"thr_0123456789abcdef""#),
+        "{raw}"
+    );
+    let record: PlanRecord = serde_json::from_str(raw.trim_end()).expect("record");
+    let text = serde_json::to_string(&record).expect("ser");
+    let again: PlanRecord = serde_json::from_str(&text).expect("de");
+    assert_eq!(again, record);
+    let fold = store.fold().await.expect("fold");
+    let plan = fold.get(&added.id).expect("plan");
+    assert_eq!(plan.origin_thread.as_deref(), Some("thr_0123456789abcdef"));
+    let view = serde_json::to_value(plan).expect("view");
+    assert_eq!(view["origin_thread"], "thr_0123456789abcdef");
+    // A plan made without the link writes no `origin_thread` key at all.
+    store
+        .add(daily("plain", "10:00"), now())
+        .await
+        .expect("add");
+    let raw = std::fs::read_to_string(store.path()).expect("read");
+    let last = raw.lines().last().expect("line");
+    assert!(!last.contains("origin_thread"), "{last}");
+}
+
+// See #13112: an older `ta` reads a newer file, so `PlanRecord` must ignore a
+// field it does not know (no `deny_unknown_fields`).
+#[test]
+fn a_record_with_an_unknown_field_still_parses() {
+    let mut line: serde_json::Value = serde_json::from_str(OLD_CREATED).expect("json");
+    line["origin_thread"] = "thr_x".into();
+    line["a_field_from_a_later_ta"] = serde_json::json!({ "any": [1, 2] });
+    let created: PlanRecord = serde_json::from_value(line).expect("tolerant");
+    assert_eq!(created.id(), "a1b2c3d4e5f6");
+    let paused = concat!(
+        r#"{"kind":"paused","v":1,"id":"a1b2c3d4e5f6","#,
+        r#""at":"2027-01-01T00:00:00Z","later":true}"#
+    );
+    let paused: PlanRecord = serde_json::from_str(paused).expect("tolerant");
+    let fold = PlanFold::from_records(&[created, paused]);
+    assert_eq!(
+        fold.get("a1b2c3d4e5f6").map(|p| p.state),
+        Some(PlanState::Paused)
+    );
 }

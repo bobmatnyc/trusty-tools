@@ -258,6 +258,38 @@ fn a_monitor_plan_is_marked_and_refused_on_once() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("--monitor"));
 }
 
+// See #13112: `--origin-thread` is stored, listed, and a bad id exits 2.
+#[test]
+fn an_origin_thread_is_listed_and_a_bad_one_exits_2() {
+    let home = home();
+    let base = ["add", "--assistant", "demo-a", "--instruction", "x"];
+    let mut args = base.to_vec();
+    args.extend_from_slice(&["--hourly", "--tz", "UTC", "--json"]);
+    args.extend_from_slice(&["--origin-thread", "thr_0123456789abcdef"]);
+    let plan = json(&ta(&home, &args));
+    assert_eq!(plan["origin_thread"], "thr_0123456789abcdef");
+    let mut plain = base.to_vec();
+    plain.extend_from_slice(&["--daily", "09:00", "--tz", "UTC", "--json"]);
+    let plain = json(&ta(&home, &plain));
+    assert!(plain.get("origin_thread").is_none(), "{plain}");
+    let listed = json(&ta(&home, &["list", "--json"]));
+    let linked: Vec<&Value> = listed["plans"]
+        .as_array()
+        .expect("plans")
+        .iter()
+        .filter(|p| p["origin_thread"] == "thr_0123456789abcdef")
+        .collect();
+    assert_eq!(linked.len(), 1, "{listed}");
+    assert_eq!(linked[0]["id"], plan["id"]);
+    let mut bad = base.to_vec();
+    bad.extend_from_slice(&["--hourly", "--tz", "UTC", "--origin-thread", "thr/../x"]);
+    let out = ta(&home, &bad);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--origin-thread"));
+    let listed = json(&ta(&home, &["list", "--json"]));
+    assert_eq!(listed["plans"].as_array().map(Vec::len), Some(2));
+}
+
 #[test]
 fn plan_help_exits_zero() {
     let home = home();

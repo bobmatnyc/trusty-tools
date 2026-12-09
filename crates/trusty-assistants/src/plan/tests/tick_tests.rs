@@ -70,6 +70,7 @@ fn plan(rule: Rule, tz: Tz) -> NewPlan {
         rule,
         tz,
         monitor: false,
+        origin_thread: None,
     }
 }
 
