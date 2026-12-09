@@ -914,3 +914,26 @@ fn an_echoed_assignment_still_refuses_13020() {
         assert_eq!(pm_bash(&fx, &command), None, "denied: {command}");
     }
 }
+
+/// #13020 fix round 2: a `$NAME` inside single quotes, after a `\` or in a
+/// comment expands nothing, so it does not make a later assignment late. A
+/// real use before the assignment still does.
+#[test]
+fn a_name_in_single_quotes_is_not_a_use_13020() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    for command in [
+        format!("awk '/\\$RD/{{print}}' f > r.py; RD={t}; cp a $RD/b"),
+        format!("echo \\$RD; RD={t}; cp a $RD/b"),
+        format!("# uses $RD\nRD={t}; cp a $RD/b"),
+    ] {
+        assert_eq!(pm_bash(&fx, &command), None, "denied: {command}");
+    }
+    for command in [
+        "cp /tmp/e \"$d\"; d=$(mktemp -d)".to_owned(),
+        format!("echo \"$RD\"; RD={t}; cp a $RD/b"),
+    ] {
+        let reason = pm_bash(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(reason.contains("#12322"), "{command}: {reason}");
+    }
+}

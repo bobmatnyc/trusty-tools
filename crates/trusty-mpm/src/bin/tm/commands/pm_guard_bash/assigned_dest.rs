@@ -69,6 +69,9 @@ pub(crate) struct Assigned {
     /// cannot resolve stays refused, so the command-position reader only adds
     /// refusals.
     base: Option<Box<Assigned>>,
+    /// #13020 fix round 2: the command-position reading could not frame some
+    /// of the text, so the base reading alone decides.
+    unframed: bool,
 }
 
 impl Assigned {

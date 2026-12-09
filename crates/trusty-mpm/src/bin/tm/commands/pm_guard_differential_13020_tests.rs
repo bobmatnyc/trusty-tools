@@ -9,6 +9,10 @@
 //! and multi-line commands with and without `$'…'`; assignments in comments,
 //! `echo` operands, `case` patterns and `for` lists; assignments after the
 //! write. The critic and security probe rows are seeds in the table.
+//! #13020 fix round 2: `real-` rows are fleet commands the branch refused and
+//! base allowed, redacted to their shape, and `repro-` rows the minimal
+//! repros; each must get exactly the base verdict. `decoy-` rows are the
+//! decoys base allowed and the branch must refuse.
 //! `pm_guard_differential_13020_base.tsv` holds each row's verdict at
 //! `4e87a5bebb`: `id`, `DENY` or `ALLOW`, the working-directory kind, and the
 //! command template, with `\n`, `\t` and `\\` escaped. Placeholders name
@@ -16,7 +20,8 @@
 //! upper case, `{X}` and `{Y}` plain directories, `{P}` their parent, `{N}` a
 //! new path there, `{L}` a link to the anchor root, `{LH}` a link to home,
 //! `{LT}` a link to a directory in the anchor root.
-//! Test: `no_spelling_base_denies_is_allowed_13020`.
+//! Test: `no_spelling_base_denies_is_allowed_13020`,
+//! `a_real_command_gets_the_base_verdict_13020`.
 
 use super::tests::{Fixture, fixture, payload, pm_env};
 use super::*;
@@ -336,7 +341,7 @@ fn no_spelling_base_denies_is_allowed_13020() {
     let tabled: Vec<&Row> = table
         .iter()
         .map(|(row, _)| row)
-        .filter(|row| !row.id.starts_with("seed-"))
+        .filter(|row| !is_tabled_only(&row.id))
         .collect();
     let stale: Vec<String> = generated
         .iter()
@@ -377,4 +382,40 @@ fn no_spelling_base_denies_is_allowed_13020() {
         count == 0,
         "{count} of {denied} rows base denies are allowed:\n{flipped}"
     );
+}
+
+/// Whether `id` names a row the table alone holds, not a generated one.
+fn is_tabled_only(id: &str) -> bool {
+    ["seed-", "real-", "repro-", "decoy-"]
+        .iter()
+        .any(|prefix| id.starts_with(prefix))
+}
+
+/// #13020 fix round 2: a fleet command or repro gets exactly the base
+/// verdict, and a decoy base allowed is refused; the failure lists each row.
+#[test]
+fn a_real_command_gets_the_base_verdict_13020() {
+    let table = table();
+    let layout = layout();
+    let mut wrong = String::new();
+    let mut checked = 0;
+    for (row, base_denies) in &table {
+        let want = if row.id.starts_with("decoy-") {
+            true
+        } else if row.id.starts_with("real-") || row.id.starts_with("repro-") {
+            *base_denies
+        } else {
+            continue;
+        };
+        checked += 1;
+        let denies = layout.denies(row);
+        if denies != want {
+            let _ = writeln!(wrong, "{}\twant deny={want}\t{:?}", row.id, row.template);
+        }
+    }
+    assert!(
+        checked >= 48,
+        "the real and repro rows are missing: {checked}"
+    );
+    assert!(wrong.is_empty(), "rows off their verdict:\n{wrong}");
 }

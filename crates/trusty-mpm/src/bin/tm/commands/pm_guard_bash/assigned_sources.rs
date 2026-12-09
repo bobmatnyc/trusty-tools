@@ -181,8 +181,11 @@ impl Assigned {
     /// pair of double quotes, with nothing after it, is a `mktemp` source when
     /// [`mktemp_location`] parses the call, and unreadable otherwise. #13020:
     /// a name the text expands before it first assigns it is late: at that
-    /// point it holds whatever the environment gave it.
+    /// point it holds whatever the environment gave it. Fix round 2: text
+    /// whose quotes the scan cannot frame marks the reading unframed, and
+    /// [`opaque_dest`] then takes the base verdict alone.
     /// Test: `a_line_start_mktemp_after_a_cd_is_allowed_13016`,
+    /// `a_real_command_gets_the_base_verdict_13020`,
     /// `a_decoy_in_a_nested_quote_multiline_string_is_refused_13016`,
     /// `an_assignment_after_the_write_does_not_resolve_it_13020`.
     pub(super) fn add_sources(&mut self, text: &str) {
@@ -191,6 +194,8 @@ impl Assigned {
             let scan = QuoteScan::new(text);
             scan.balanced && !has_live_ansi_c_quoting(text)
         };
+        // #13020 fix round 2: text it cannot frame is left to the base reading.
+        self.unframed |= !framed;
         let found = if framed {
             words::assignments(text)
         } else {
@@ -531,10 +536,15 @@ pub(crate) fn opaque_dest(command: &str) -> Option<String> {
         }
         let assigned = assigned.get_or_insert_with(|| Assigned::of(command));
         // #13020 ruling (b): refused when either reading cannot resolve it.
+        // Fix round 2: text the command-position reading cannot frame is
+        // judged by the base reading alone.
         let base = assigned.base.as_deref();
-        let unresolved = assigned
-            .unresolved_root(&word, 0)
-            .or_else(|| base.and_then(|base| base.unresolved_root(&word, 0)));
+        let unresolved = match base {
+            Some(base) if assigned.unframed => base.unresolved_root(&word, 0),
+            _ => assigned
+                .unresolved_root(&word, 0)
+                .or_else(|| base.and_then(|base| base.unresolved_root(&word, 0))),
+        };
         if let Some((token, why)) = unresolved {
             return Some(reason(&format!("`{token}` in `{word}`"), why.why()));
         }

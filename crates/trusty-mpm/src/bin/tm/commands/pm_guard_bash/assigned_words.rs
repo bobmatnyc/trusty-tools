@@ -24,6 +24,8 @@
 //! `an_assignment_after_the_write_does_not_resolve_it_13020`,
 //! `an_echoed_assignment_still_refuses_13020`).
 
+use crate::commands::pm_guard_bash::shell_lex::QuoteScan;
+
 /// One assignment word in command position.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Assignment<'a> {
@@ -294,6 +296,11 @@ fn split_assignment(word: &str) -> Option<(&str, bool, &str)> {
 
 /// The offset where `text` first expands `name` (`$name` or `${name…}`, a
 /// longer name excluded), or `None`.
+///
+/// #13020 fix round 2: only a real expansion counts. A `$` inside single
+/// quotes, after a `\`, or in a comment expands nothing, so an awk pattern
+/// naming `$RD` is not a use of `RD`.
+/// Test: `a_name_in_single_quotes_is_not_a_use_13020`.
 pub(super) fn first_reference(text: &str, name: &str) -> Option<usize> {
     let ends_name = |rest: &str| {
         !rest
@@ -301,7 +308,11 @@ pub(super) fn first_reference(text: &str, name: &str) -> Option<usize> {
             .next()
             .is_some_and(|c| c == '_' || c.is_ascii_alphanumeric())
     };
+    let live = live_dollars(text);
     text.match_indices('$').find_map(|(at, _)| {
+        if !live.contains(&at) {
+            return None;
+        }
         let after = &text[at + 1..];
         let rest = after
             .strip_prefix('{')
@@ -309,4 +320,31 @@ pub(super) fn first_reference(text: &str, name: &str) -> Option<usize> {
             .strip_prefix(name)?;
         ends_name(rest).then_some(at)
     })
+}
+
+/// The offsets of each `$` in `text` the shell expands: not inside single
+/// quotes, not escaped by a `\`, and not in a comment.
+fn live_dollars(text: &str) -> Vec<usize> {
+    let scan = QuoteScan::new(text);
+    let bytes = text.as_bytes();
+    let mut live = Vec::new();
+    let mut comment = false;
+    for (i, &c) in bytes.iter().enumerate() {
+        if c == b'\n' {
+            comment = false;
+        }
+        let escaped = bytes[..i].iter().rev().take_while(|b| **b == b'\\').count() % 2 == 1;
+        let starts_word = i == 0
+            || matches!(
+                bytes[i - 1],
+                b' ' | b'\t' | b'\n' | b';' | b'&' | b'|' | b'(' | b')'
+            );
+        if c == b'#' && scan.is_unquoted(i) && starts_word {
+            comment = true;
+        }
+        if c == b'$' && !comment && !escaped && scan.allows_substitution(i) {
+            live.push(i);
+        }
+    }
+    live
 }
