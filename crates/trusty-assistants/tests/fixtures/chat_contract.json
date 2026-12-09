@@ -24,26 +24,26 @@
   },
   "child": {
     "assistant": "mock-a",
-    "created": 1796537006.581783,
+    "created": 1796853693.7037902,
     "from_part": "reply",
-    "from_turn": "turn_566aa1fe7e0c059e",
-    "id": "thr_2372ffcd145dc764",
+    "from_turn": "turn_5169fbc44b6ba64e",
+    "id": "thr_b351e0dcc84fad40",
     "name": "Weekly schedule check",
     "name_source": "branch",
     "origin": "branch",
-    "parent": "thr_a07a7f59c58d61ee",
+    "parent": "thr_b7e23c21d96b37ee",
     "project": "Unsorted",
     "project_source": "unsorted",
     "turn_count": 1,
-    "updated": 1796537006.5818062,
+    "updated": 1796853693.703819,
     "waiting": 0
   },
   "project_set": {
     "assistant": "mock-b",
-    "created": 1796537006.5827048,
+    "created": 1796853693.70453,
     "from_part": null,
     "from_turn": null,
-    "id": "thr_dab82d5f3a52876c",
+    "id": "thr_edaf32f54492fb77",
     "name": "Open board cards",
     "name_source": "model",
     "origin": "owner",
@@ -51,7 +51,7 @@
     "project": "notes",
     "project_source": "manual",
     "turn_count": 1,
-    "updated": 1796537006.5852659,
+    "updated": 1796853693.706791,
     "waiting": 0
   },
   "projects": {
@@ -127,7 +127,7 @@
         "name": "weekly-plan.md",
         "preview": "# Weekly plan (synthetic)\n\n- Tuesday: placeholder entry\n- Wednesday: placeholder entry\n- Friday: placeholder entry\n- Note: fixture text only",
         "size": 185,
-        "url": "/api/assistants/mock-a/threads/thr_a07a7f59c58d61ee/files/weekly-plan.md"
+        "url": "/api/assistants/mock-a/threads/thr_b7e23c21d96b37ee/files/weekly-plan.md"
       },
       "event": "file"
     },
@@ -145,7 +145,7 @@
     },
     {
       "data": {
-        "id": "thr_a07a7f59c58d61ee",
+        "id": "thr_b7e23c21d96b37ee",
         "name": "Weekly schedule check",
         "project": "notes",
         "project_source": "root"
@@ -182,7 +182,7 @@
         "kind": "image",
         "name": "board.png",
         "size": 83,
-        "url": "/api/assistants/mock-b/threads/thr_dab82d5f3a52876c/files/board.png",
+        "url": "/api/assistants/mock-b/threads/thr_edaf32f54492fb77/files/board.png",
         "width": 24
       },
       "event": "file"
@@ -201,7 +201,7 @@
     },
     {
       "data": {
-        "id": "thr_dab82d5f3a52876c",
+        "id": "thr_edaf32f54492fb77",
         "name": "Open board cards",
         "project": "Unsorted",
         "project_source": "unsorted"
@@ -215,22 +215,23 @@
   ],
   "thread_a": {
     "assistant": "mock-a",
-    "created": 1796537006.579062,
+    "created": 1796853693.701159,
     "from_part": null,
     "from_turn": null,
-    "id": "thr_a07a7f59c58d61ee",
+    "id": "thr_b7e23c21d96b37ee",
     "name": "Weekly schedule check",
     "name_source": "model",
     "origin": "owner",
     "parent": null,
     "project": "notes",
     "project_source": "root",
+    "scheduled": [],
     "turns": [
       {
-        "at": 1796537006.579378,
+        "at": 1796853693.701478,
         "attachments": [
           {
-            "id": "att_2fdff27d6040e356",
+            "id": "att_2d29f84fd1f7bcb6",
             "name": "agenda.md",
             "root": "notes",
             "size": 35
@@ -242,14 +243,14 @@
             "name": "weekly-plan.md",
             "preview": "# Weekly plan (synthetic)\n\n- Tuesday: placeholder entry\n- Wednesday: placeholder entry\n- Friday: placeholder entry\n- Note: fixture text only",
             "size": 185,
-            "url": "/api/assistants/mock-a/threads/thr_a07a7f59c58d61ee/files/weekly-plan.md"
+            "url": "/api/assistants/mock-a/threads/thr_b7e23c21d96b37ee/files/weekly-plan.md"
           }
         ],
         "reply": "Sure. Let me check the schedule first.\n\nYou have three entries this week. The first one is on Tuesday morning. I also found one note about the weekly plan. Do you want a short summary of it?",
         "result": "I also found one note about the weekly plan. Do you want a short summary of it?",
         "state": "done",
         "text": "What is on this week?",
-        "turn_id": "turn_566aa1fe7e0c059e",
+        "turn_id": "turn_5169fbc44b6ba64e",
         "viz": null,
         "work": [
           {
@@ -272,23 +273,24 @@
         "worked_ms": 0
       }
     ],
-    "updated": 1796537006.581117
+    "updated": 1796853693.703146
   },
   "thread_b": {
     "assistant": "mock-b",
-    "created": 1796537006.5827048,
+    "created": 1796853693.70453,
     "from_part": null,
     "from_turn": null,
-    "id": "thr_dab82d5f3a52876c",
+    "id": "thr_edaf32f54492fb77",
     "name": "Open board cards",
     "name_source": "model",
     "origin": "owner",
     "parent": null,
     "project": "notes",
     "project_source": "manual",
+    "scheduled": [],
     "turns": [
       {
-        "at": 1796537006.583102,
+        "at": 1796853693.704818,
         "attachments": [],
         "files": [
           {
@@ -296,7 +298,7 @@
             "kind": "image",
             "name": "board.png",
             "size": 83,
-            "url": "/api/assistants/mock-b/threads/thr_dab82d5f3a52876c/files/board.png",
+            "url": "/api/assistants/mock-b/threads/thr_edaf32f54492fb77/files/board.png",
             "width": 24
           }
         ],
@@ -304,7 +306,7 @@
         "result": "The board shows two open cards. Shall I list them?",
         "state": "done",
         "text": "Show the board",
-        "turn_id": "turn_3e4c8a56e24a8f9d",
+        "turn_id": "turn_5544d6b824e474d0",
         "viz": null,
         "work": [
           {
@@ -319,7 +321,7 @@
         "worked_ms": 0
       }
     ],
-    "updated": 1796537006.5852659
+    "updated": 1796853693.706791
   },
   "threads": {
     "assistants": [
@@ -341,10 +343,10 @@
     "threads": [
       {
         "assistant": "mock-b",
-        "created": 1796537006.5827048,
+        "created": 1796853693.70453,
         "from_part": null,
         "from_turn": null,
-        "id": "thr_dab82d5f3a52876c",
+        "id": "thr_edaf32f54492fb77",
         "name": "Open board cards",
         "name_source": "model",
         "origin": "owner",
@@ -352,31 +354,31 @@
         "project": "notes",
         "project_source": "manual",
         "turn_count": 1,
-        "updated": 1796537006.5852659,
+        "updated": 1796853693.706791,
         "waiting": 0
       },
       {
         "assistant": "mock-a",
-        "created": 1796537006.581783,
+        "created": 1796853693.7037902,
         "from_part": "reply",
-        "from_turn": "turn_566aa1fe7e0c059e",
-        "id": "thr_2372ffcd145dc764",
+        "from_turn": "turn_5169fbc44b6ba64e",
+        "id": "thr_b351e0dcc84fad40",
         "name": "Weekly schedule check",
         "name_source": "branch",
         "origin": "branch",
-        "parent": "thr_a07a7f59c58d61ee",
+        "parent": "thr_b7e23c21d96b37ee",
         "project": "Unsorted",
         "project_source": "unsorted",
         "turn_count": 1,
-        "updated": 1796537006.5818062,
+        "updated": 1796853693.703819,
         "waiting": 0
       },
       {
         "assistant": "mock-a",
-        "created": 1796537006.579062,
+        "created": 1796853693.701159,
         "from_part": null,
         "from_turn": null,
-        "id": "thr_a07a7f59c58d61ee",
+        "id": "thr_b7e23c21d96b37ee",
         "name": "Weekly schedule check",
         "name_source": "model",
         "origin": "owner",
@@ -384,7 +386,7 @@
         "project": "notes",
         "project_source": "root",
         "turn_count": 1,
-        "updated": 1796537006.581117,
+        "updated": 1796853693.703146,
         "waiting": 0
       }
     ]
@@ -392,7 +394,7 @@
   "turn_started": {
     "attachments": [
       {
-        "id": "att_2fdff27d6040e356",
+        "id": "att_2d29f84fd1f7bcb6",
         "name": "agenda.md",
         "root": "notes",
         "size": 35
@@ -400,10 +402,10 @@
     ],
     "thread": {
       "assistant": "mock-a",
-      "created": 1796537006.579062,
+      "created": 1796853693.701159,
       "from_part": null,
       "from_turn": null,
-      "id": "thr_a07a7f59c58d61ee",
+      "id": "thr_b7e23c21d96b37ee",
       "name": "What is on this week?",
       "name_source": "first-message",
       "origin": "owner",
@@ -411,9 +413,9 @@
       "project": "notes",
       "project_source": "root",
       "turn_count": 1,
-      "updated": 1796537006.579378,
+      "updated": 1796853693.701479,
       "waiting": 0
     },
-    "turn_id": "turn_566aa1fe7e0c059e"
+    "turn_id": "turn_5169fbc44b6ba64e"
   }
 }
