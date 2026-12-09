@@ -178,9 +178,9 @@ pub struct AppState {
     pub(crate) assistants_ask_limits: crate::assistants_uds::ask::AskLimits,
     /// #11748 review: one permit per in-flight ask.
     pub(crate) assistants_ask_permits: Arc<tokio::sync::Semaphore>,
-    /// #12453: the tailnet login whose asks go as the owner's; `None` (the
-    /// default) means no ask is ever the owner's.
-    pub(crate) assistants_owner_login: Option<Arc<str>>,
+    /// #12453, #13070: the owner login and token file; `None` (the default)
+    /// means no ask is ever the owner's.
+    pub(crate) assistants_owner: Option<Arc<crate::assistants_uds::owner_config::OwnerConfig>>,
     /// #9076: what console's `trusty-events` client has seen — its state and
     /// the events it relays. `Starting` until `run_serve` starts the client.
     events: Arc<crate::events_uds::EventsRelay>,
@@ -312,7 +312,7 @@ impl AppState {
             assistants_ask_permits: Arc::new(tokio::sync::Semaphore::new(
                 crate::assistants_uds::ask_route::MAX_CONCURRENT_ASKS,
             )),
-            assistants_owner_login: None,
+            assistants_owner: None,
             events: Arc::new(crate::events_uds::EventsRelay::new()),
             #[cfg(unix)]
             secrets: Arc::new(crate::secrets_uds::SecretsBridge::disabled()),

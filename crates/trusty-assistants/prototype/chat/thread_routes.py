@@ -237,8 +237,8 @@ def cancel_turn(server: Any, assistant: Any, turn_id: str) -> dict[str, Any]:
     if assistant.claim_turn(turn_id) is None:  # never streamed: it never runs now
         assistant.threads.finish_turn(tid, turn_id, "", None, state="interrupted")
         return {"turn_id": turn_id, "state": "interrupted"}
-    if server.backend is not None:
-        server.backend.cancel(turn_id)
+    if server.backend is not None:  # #13070: the loopback or the owner backend, whichever runs it
+        server.owner_route.cancel(turn_id)
     deadline = time.monotonic() + CANCEL_WAIT
     while state == "open" and time.monotonic() < deadline:
         time.sleep(0.05)

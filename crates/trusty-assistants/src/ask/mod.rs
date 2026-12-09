@@ -497,6 +497,9 @@ impl AskEngine {
                 )
                 .await;
         }
+        // #12453: loaded (once per engine) before the prompt, which names an
+        // MCP tool only when this set loaded it (M24).
+        let loaded = self.loaded_mcp(&project_root).await?;
         // #12453 M48: the turn-log load and recall are the pre-model memory read.
         clock.mark(ask_timing::PHASE_MEMORY_RECALL_START, "source=turn_log");
         let recall_started = clock.elapsed_ms();
@@ -510,7 +513,7 @@ impl AskEngine {
         }
 
         // #12453 M24: the prompt offers only what this origin's registry holds.
-        let mut system = turn_prompt(&self.home, &instructions, self.origin);
+        let mut system = turn_prompt(&self.home, &instructions, self.origin, &loaded);
         // #11650: replay only the newest turns that fit the limits.
         let window = replay_window(&turns, limits.max_replay_turns, limits.max_replay_chars);
         // #12453: recall matching turns from before the window into the system

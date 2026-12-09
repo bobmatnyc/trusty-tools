@@ -99,6 +99,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use super::record::{ManagedSessionId, SessionRecord};
+use super::worktree_inventory_scan::{InventoryScan, ScanProgress};
 use super::worktree_ownership::{OWNERLESS_GRACE, SentinelOwner, read_sentinel_owner};
 use super::worktree_registry::{Admission, ScannedWorktree, scan_registered_worktrees_until};
 use super::worktree_safety::{git_command, inspect_dirt};
@@ -403,8 +404,13 @@ pub fn reconcile_worktrees(
     // behaviour exactly.
     adopted: &[PathBuf],
 ) -> ReconcileReport {
-    reconcile_worktrees_until(repos_root, records, live_cwds, now, adopted, &|| false)
-        .expect("a stop test that never fires cannot end the scan early")
+    let p = ScanProgress::default();
+    match reconcile_worktrees_until(repos_root, records, live_cwds, now, adopted, &|| false, &p) {
+        InventoryScan::Complete(report) => report,
+        InventoryScan::Stopped(_) => {
+            unreachable!("a stop test that never fires cannot end the scan early")
+        }
+    }
 }
 
 /// [`reconcile_worktrees`], stopped at the first `stop()` that answers true (#12218).
@@ -413,9 +419,12 @@ pub fn reconcile_worktrees(
 /// past `tm doctor`'s budget, and an outer timeout cannot cancel the blocking
 /// thread doing them, so the scan kept spawning `git` after doctor gave up.
 /// What: asks `stop` before the registry scan, after it, and before each
-/// path's classification. A stop answers `None` — never a partial report,
-/// because partial counts would read as a complete inventory. Reads only.
-/// Test: `a_scan_told_to_stop_returns_no_report_and_classifies_nothing_more`.
+/// path's classification. A stop answers [`InventoryScan::Stopped`] with the
+/// orphans classified so far and the paths left (#12500) — never a report,
+/// because partial counts must not read as a complete inventory. The same
+/// counts are written to `progress` as the scan runs (#12500). Reads only.
+/// Test: `a_scan_told_to_stop_reports_what_it_classified_and_asks_nothing_more`,
+/// `an_inventory_stuck_past_the_outer_limit_keeps_its_recorded_counts`.
 pub(crate) fn reconcile_worktrees_until(
     repos_root: &Path,
     records: &[SessionRecord],
@@ -423,9 +432,12 @@ pub(crate) fn reconcile_worktrees_until(
     now: DateTime<Utc>,
     adopted: &[PathBuf],
     stop: &dyn Fn() -> bool,
-) -> Option<ReconcileReport> {
+    // #12500: what the scan has established, readable while it runs.
+    progress: &ScanProgress,
+) -> InventoryScan {
+    // #12500: before the registry is listed, the unscanned count is unknown.
     if stop() {
-        return None;
+        return progress.stopped();
     }
     // Grouped by path, but every (path, registry root) CLAIM is kept. Collapsing
     // to one entry per path — which this did until the #4382 review — makes a
@@ -434,11 +446,11 @@ pub(crate) fn reconcile_worktrees_until(
     // this whole slice exists to surface. See `classify`'s contested branch.
     let mut scanned: BTreeMap<PathBuf, Vec<ScannedWorktree>> = BTreeMap::new();
     // #12403: the scan checks `stop` per project; it ran `git` past the deadline.
-    for s in scan_registered_worktrees_until(repos_root, adopted, stop)? {
+    let Some(registered) = scan_registered_worktrees_until(repos_root, adopted, stop) else {
+        return progress.stopped();
+    };
+    for s in registered {
         scanned.entry(s.path.clone()).or_default().push(s);
-    }
-    if stop() {
-        return None;
     }
     let mut by_workspace: BTreeMap<PathBuf, Vec<&SessionRecord>> = BTreeMap::new();
     for r in records {
@@ -448,18 +460,24 @@ pub(crate) fn reconcile_worktrees_until(
         }
     }
     let universe: BTreeSet<PathBuf> = scanned.keys().chain(by_workspace.keys()).cloned().collect();
+    // #12500: recorded as it goes, so doctor's outer bound can read it too.
+    progress.listed(universe.len());
+    if !universe.is_empty() && stop() {
+        return progress.stopped();
+    }
 
     let mut entries: Vec<ReconciledWorktree> = Vec::new();
     for path in &universe {
         // #12218: each classification runs `git` per path; check before each.
+        // #12500: a stop reports the orphans found so far and the paths left.
         if stop() {
-            return None;
+            return progress.stopped();
         }
+        let before = entries.len();
         let claims = scanned.get(path).map_or(&[][..], Vec::as_slice);
         let owners = by_workspace.get(path).map_or(&[][..], Vec::as_slice);
         if claims.is_empty() {
             entries.push(classify(path, None, owners, records, live_cwds, now, false));
-            continue;
         }
         // One row per claiming registry. `contested` is computed once for the
         // path and applied to EVERY row, so neither row can be read as the
@@ -476,6 +494,7 @@ pub(crate) fn reconcile_worktrees_until(
                 contested,
             ));
         }
+        progress.classified(&entries[before..]);
     }
 
     // Deepest first (#4288 item 4): a nested worktree must precede the worktree
@@ -496,7 +515,7 @@ pub(crate) fn reconcile_worktrees_until(
 
     let proposed_adoptions = propose_adoptions(&entries, records);
     let counts = count(&entries);
-    Some(ReconcileReport {
+    InventoryScan::Complete(ReconcileReport {
         entries,
         proposed_adoptions,
         counts,
@@ -853,9 +872,15 @@ impl super::manager::SessionManager {
         // doctor entry point resolve them, this layer never does.
         adopted: &[PathBuf],
     ) -> Result<ReconcileReport, anyhow::Error> {
-        self.reconcile_worktree_inventory_until(repos_root, adopted, None)
+        match self
+            .reconcile_worktree_inventory_until(repos_root, adopted, None, Default::default())
             .await?
-            .ok_or_else(|| anyhow::anyhow!("reconcile-worktrees: scan stopped with no deadline"))
+        {
+            InventoryScan::Complete(report) => Ok(report),
+            InventoryScan::Stopped(_) => Err(anyhow::anyhow!(
+                "reconcile-worktrees: scan stopped with no deadline"
+            )),
+        }
     }
 
     /// [`Self::reconcile_worktree_inventory`], ended by the blocking thread
@@ -865,15 +890,20 @@ impl super::manager::SessionManager {
     /// cancel `spawn_blocking`; without a deadline inside the thread the scan
     /// kept running `git` per worktree after doctor printed its timeout row.
     /// What: the same scan, with the deadline checked before each tmux probe
-    /// and before each path's classification. `Ok(None)` means the deadline
-    /// passed first; no partial report is returned. Reads only.
-    /// Test: `an_inventory_past_its_deadline_answers_none`.
+    /// and before each path's classification. [`InventoryScan::Stopped`] means
+    /// the deadline passed first and carries what the scan had established
+    /// (#12500); it is never a report. The scan writes its counts to `progress`
+    /// as it runs, so a caller whose own bound fires first can still read them.
+    /// Reads only.
+    /// Test: `an_inventory_past_its_deadline_answers_a_partial_scan`.
     pub(crate) async fn reconcile_worktree_inventory_until(
         &self,
         repos_root: &Path,
         adopted: &[PathBuf],
         deadline: Option<std::time::Instant>,
-    ) -> Result<Option<ReconcileReport>, anyhow::Error> {
+        // #12500: shared with doctor's outer-timeout path.
+        progress: std::sync::Arc<ScanProgress>,
+    ) -> Result<InventoryScan, anyhow::Error> {
         let records = self.list().await;
         let tmux_driver = std::sync::Arc::clone(&self.tmux);
         let repos_root = repos_root.to_path_buf();
@@ -886,7 +916,8 @@ impl super::manager::SessionManager {
             let mut live_cwds: Vec<PathBuf> = Vec::new();
             for r in &records {
                 if stop() {
-                    return None;
+                    // #12500: no registry listed yet, so nothing is counted.
+                    return progress.stopped();
                 }
                 // #10101: each record's cwd is read on its own tmux server.
                 let Ok(tmux) = super::tmux_route::route(tmux_driver.as_ref(), r) else {
@@ -901,7 +932,7 @@ impl super::manager::SessionManager {
             let now = Utc::now();
             match deadline {
                 // The route and prune callers: no deadline, the full scan.
-                None => Some(reconcile_worktrees(
+                None => InventoryScan::Complete(reconcile_worktrees(
                     &repos_root,
                     &records,
                     &live_cwds,
@@ -915,6 +946,7 @@ impl super::manager::SessionManager {
                     now,
                     &adopted,
                     &stop,
+                    &progress,
                 ),
             }
         })
