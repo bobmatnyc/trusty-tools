@@ -14,6 +14,7 @@
 //! - `ask` and `ask_route`, the #11748 ask client and
 //!   `POST /api/console/assistants/{id}/ask`, with the guards on every route;
 //! - `turns`, the tolerant tail read of `<home>/stores/ask-turns.jsonl`;
+//! - `scheduled`, the finished plan turns in `<home>/stores/threads/` (#13112);
 //! - `handoffs`, the tolerant fold of `<home>/stores/handoffs.jsonl` (#12453);
 //! - `plans` and `plans_cli`, the plan routes that run `ta plan` (#12865);
 //! - `routes`, the two `GET /api/console/assistants…` handlers.
@@ -33,6 +34,8 @@ pub mod owner_origin;
 pub mod plans;
 pub mod plans_cli;
 pub mod routes;
+// #13112: finished `ta plan` runs, read from their thread files.
+pub mod scheduled;
 pub mod turns;
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tracing::warn;
 
+use super::scheduled::{merge, read_scheduled};
 use super::turns::{read_tail, turn_log_path};
 use super::{InstanceId, assistants_root, list_instances};
 use crate::server::AppState;
@@ -113,7 +114,10 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 /// rule). An id `ta list` does not name is `404` with `available`. Otherwise
 /// `{"instance","order":"oldest_first","limit","total","skipped","truncated","turns"}`,
 /// where `turns` holds the last `limit` good records in file order (newest
-/// last); a turn carries `asked_at` when `ta` logged one (#13112). Only the
+/// last); a turn carries `asked_at` when `ta` logged one (#13112). The
+/// finished scheduled runs in the instance's thread files are merged in by
+/// time with `origin: "scheduled"`, counted in `total`, an unreadable thread
+/// file counted in `skipped` (`super::scheduled`, #13112). Only the
 /// last [`super::turns::TAIL_WINDOW_BYTES`] of the log are
 /// read (#11747): `total` counts the good records and `skipped` the bad lines
 /// INSIDE that window, and `truncated` is `true` when older lines were not
@@ -125,7 +129,9 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 /// `turns_counts_a_malformed_line`, `turns_for_an_unknown_id_is_404_with_names`,
 /// `turns_refuses_traversal_before_the_filesystem`, `turns_reads_only_the_tail_window`,
 /// `turns_on_a_fifo_returns_promptly`, `turns_refuses_a_non_regular_log`,
-/// `turns_serves_asked_at_and_reads_a_line_without_it`
+/// `turns_serves_asked_at_and_reads_a_line_without_it`,
+/// `turns_serves_finished_scheduled_turns_with_origin`,
+/// `turns_skips_and_counts_a_malformed_thread_file`
 /// (`tests/assistants_routes.rs`).
 pub async fn turns_handler(
     State(state): State<AppState>,
@@ -152,14 +158,17 @@ pub async fn turns_handler(
         if !available.contains(&work_id) {
             return Err(unknown_instance(&work_id, &available));
         }
-        let log = turn_log_path(&root.join(work_id.as_str()));
-        read_tail(&log, limit).map_err(|e| {
+        let home = root.join(work_id.as_str());
+        let log = turn_log_path(&home);
+        let tail = read_tail(&log, limit).map_err(|e| {
             warn!(log = %log.display(), error = %e, "assistants: cannot read the turn log");
             error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("cannot read the turn log: {e}"),
             )
-        })
+        })?;
+        // #13112: finished scheduled runs, from their thread files.
+        Ok(merge(tail, read_scheduled(&home), limit))
     })
     .await;
     let tail = match read {

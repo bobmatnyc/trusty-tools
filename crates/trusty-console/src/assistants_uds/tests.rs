@@ -690,3 +690,58 @@ fn the_plan_contract_matches_the_source() {
         declares(PLAN_RULE, shape);
     }
 }
+
+const THREADS: &str = "trusty-assistants/src/ask/threads.rs";
+const PLAN_TICK: &str = "trusty-assistants/src/plan/tick.rs";
+
+/// #13112: the thread-file fields and values `scheduled` reads exist in
+/// `ta` with the same names and types.
+#[test]
+fn the_thread_fields_match_the_source() {
+    use super::scheduled::{PLAN_KEY_PREFIX, THREADS_DIR};
+    let (path, text) = source(THREADS);
+    let thread = struct_fields(&path, &text, "Thread");
+    for field in [
+        "origin: Origin",
+        "key: String",
+        "created: String",
+        "turns: Vec<ThreadTurn>",
+    ] {
+        assert!(
+            thread.iter().any(|f| f == field),
+            "`{field}` is not a `Thread` field in {}: {thread:?}",
+            path.display()
+        );
+    }
+    let turn = struct_fields(&path, &text, "ThreadTurn");
+    for field in [
+        "text: String",
+        "at: String",
+        "reply: Option<String>",
+        "state: TurnState",
+    ] {
+        assert!(
+            turn.iter().any(|f| f == field),
+            "`{field}` is not a `ThreadTurn` field in {}: {turn:?}",
+            path.display()
+        );
+    }
+    declares(
+        THREADS,
+        &format!("pub const THREADS_DIR: &str = \"{THREADS_DIR}\";"),
+    );
+    declares(
+        THREADS,
+        "#[serde(rename_all = \"lowercase\")]\npub enum Origin {\n    Owner,\n    Branch,\n    Task,",
+    );
+    declares(
+        THREADS,
+        "#[serde(rename_all = \"lowercase\")]\npub enum TurnState {\n    Open,\n    Done,\n    Failed,\n}",
+    );
+    declares(THREADS, "format!(\"thr_{hex}\")");
+    declares(
+        PLAN_TICK,
+        &format!("format!(\"{PLAN_KEY_PREFIX}{{id}}@{{}}\", slot.timestamp())"),
+    );
+    declares(PLAN_TICK, "origin: Origin::Task,");
+}

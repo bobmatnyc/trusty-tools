@@ -17,6 +17,8 @@
    * which acts on the selected instance. #13112: a date separator opens each
    * local day and each turn shows its local time of day (`lib/day.js`): when
    * it was asked, with the answer time in the tooltip labelled "answered".
+   * A finished scheduled run (`origin: "scheduled"`) carries the text label
+   * "Sent by scheduled task".
    * Test: `src/App.test.js`, `src/Plans.test.js`.
    */
   import { onMount } from 'svelte';
@@ -217,6 +219,9 @@
                     {@const turn = row.turn}
                     <li class="turn" data-testid="turn">
                       <time class="turn-at text-mono text-xs text-muted" datetime={row.when} title={timeTitle(row)} data-testid="turn-time">{row.time}</time>
+                      {#if turn.origin === 'scheduled'}
+                        <p class="turn-origin text-xs text-muted" data-testid="turn-origin">Sent by scheduled task</p>
+                      {/if}
                       <div class="turn-q"><span class="who text-mono">Q</span><p class="text" data-testid="turn-question">{turn.question}</p></div>
                       <div class="turn-a"><span class="who text-mono">A</span><p class="text" data-testid="turn-answer">{turn.answer}</p></div>
                     </li>
@@ -358,6 +363,10 @@
   }
   .turn-at {
     display: block;
+  }
+  .turn-origin {
+    margin: 0;
+    font-style: italic;
   }
   .turn-q,
   .turn-a {
