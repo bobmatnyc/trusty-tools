@@ -117,24 +117,33 @@ async fn lexical_files(handle: &IndexHandle) -> Vec<String> {
 #[serial_test::parallel]
 async fn lexical_search_and_grep_find_an_admitted_sql_function() {
     let (state, handle, _tmp) = stage(&["sql"]).await;
+    let chunks = handle.indexer.read().await.chunk_ids_for_file(SQL).await;
+    assert!(!chunks.is_empty(), "setup: the walk must admit {SQL}");
+    // Search answers absolute paths; grep answers root-relative ones.
+    let files = lexical_files(&handle).await;
     assert!(
-        lexical_files(&handle).await.iter().any(|f| f == SQL),
-        "#12936: lexical search must return the .sql definition"
+        files.iter().any(|f| f.ends_with(SQL)),
+        "#12936: lexical search must return the .sql definition: {files:?}"
     );
     let resp = grep_report(&state, "x12936-search", grep_req(FUNCTION))
         .await
         .expect("grep 200");
     assert!(
-        resp.matches.iter().any(|m| m.file == SQL),
+        resp.matches.iter().any(|m| m.file.ends_with(SQL)),
         "#12936: grep must return the .sql definition: {:?}",
         resp.matches
     );
 
     let (state, handle, _tmp) = stage(&[]).await;
-    assert!(!lexical_files(&handle).await.iter().any(|f| f == SQL));
+    let files = lexical_files(&handle).await;
+    assert!(!files.iter().any(|f| f.ends_with(SQL)), "{files:?}");
+    assert!(
+        files.iter().any(|f| f.ends_with("caller.rs")),
+        "control: {files:?}"
+    );
     let resp = grep_report(&state, "x12936-search", grep_req(FUNCTION))
         .await
         .expect("grep 200");
-    assert!(resp.matches.iter().all(|m| m.file != SQL));
+    assert!(resp.matches.iter().all(|m| !m.file.ends_with(SQL)));
     assert!(!resp.matches.is_empty(), "control: the .rs caller matches");
 }
