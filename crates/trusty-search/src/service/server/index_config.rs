@@ -156,6 +156,10 @@ pub struct PatchIndexConfigRequest {
     /// `None` leaves the current state unchanged.
     #[serde(default)]
     pub vector: Option<bool>,
+    /// #12936: read only to refuse it — the list is set at registration
+    /// (`create_extra_extensions::reject_patch`), never silently dropped.
+    #[serde(default)]
+    pub extra_extensions: Option<serde_json::Value>,
 }
 
 /// The view `GET /indexes/{id}/config` serves, without the transport
@@ -236,6 +240,7 @@ pub(crate) fn reject_invalid_globs(
 /// `setting_include_paths_purges_newly_refused_files`,
 /// `a_valid_patch_catches_up_what_the_hold_refused`,
 /// `patch_updates_only_supplied_fields`, `patch_rejects_zero_cap`,
+/// `a_config_patch_naming_extra_extensions_is_refused` (#12936),
 /// `patch_persists_to_toml`, `patch_persist_failure_returns_500`,
 /// `patch_unknown_index_404` (hygiene); `service::server::tests_components`
 /// for the component-toggle paths;
@@ -249,6 +254,8 @@ pub(crate) async fn patch_index_config_report(
     req: PatchIndexConfigRequest,
 ) -> Result<serde_json::Value, (StatusCode, serde_json::Value)> {
     let index_id = IndexId::new(id);
+    // #12936: refused before anything mutates; see `reject_patch`.
+    super::create_extra_extensions::reject_patch(req.extra_extensions.as_ref())?;
     reject_invalid_globs(req.exclude_globs.as_deref())?;
     // #10532: resolved before anything mutates, so a refusal changes nothing.
     let sanitized_globs = req.exclude_globs.clone().map(sanitize_dirs);

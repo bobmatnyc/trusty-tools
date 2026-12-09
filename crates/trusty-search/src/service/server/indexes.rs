@@ -404,6 +404,8 @@ pub(crate) async fn create_index_report(
         });
         // #11655: caps apply at registration; say so when these were ignored.
         super::create_size_caps::report_unapplied(&req, &registered, &mut body);
+        // #12936: so do the extra extensions.
+        super::create_extra_extensions::report_unapplied(&req, &registered, &mut body);
         return Ok(body);
     }
     // Issue #2336: reject a second live index over the same canonical
