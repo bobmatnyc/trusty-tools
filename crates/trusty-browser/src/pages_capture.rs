@@ -3,7 +3,8 @@
 //! Why: an agent that can only act on element refs cannot reach canvas,
 //! map or custom-drawn controls, and cannot open or close the tabs a task
 //! needs. It still never writes a selector: a coordinate comes from a
-//! screenshot this broker took, and a tab it closes is one it opened.
+//! screenshot this broker took, and a tab it closes is one it opened, lease or
+//! not (#12716).
 //! What: [`route`] runs `open_tab`, `close_tab`, `page_screenshot`,
 //! `page_click_at` and `page_type_at`. A screenshot is stored as a
 //! [`Capture`] on the session; a coordinate action names its `capture_id`,
@@ -16,6 +17,8 @@
 //! `aspect_allows_rounding_and_refuses_a_resize` below;
 //! `close_tab_refuses_a_tab_this_session_does_not_lease`,
 //! `close_tab_refuses_a_selected_user_tab_and_closes_an_opened_one`,
+//! `close_tab_closes_an_opened_tab_after_its_lease_expired`,
+//! `close_tab_refuses_a_foreign_tab_with_a_live_or_expired_lease`,
 //! `a_capture_whose_aspect_disagrees_with_its_region_is_stale`,
 //! `an_unknown_open_tab_is_journaled_and_never_opens_a_second_tab` in
 //! `tests/parity_pages.rs`; the extension side in `tests/js/pages.test.mjs`.
@@ -173,13 +176,16 @@ pub async fn route(
     Some(match op {
         "open_tab" => open_tab(core, session, grant, request).await,
         "close_tab" => close_tab(core, session, grant, request).await,
+        // #12977: close the caller's unleased orphans.
+        "close_orphans" => crate::pages_orphans::close(core, session, grant, request).await,
         "page_screenshot" => screenshot(core, session, grant, request).await,
         "page_click_at" | "page_type_at" => act_at(core, session, grant, op, request).await,
         _ => return None,
     })
 }
 
-fn journal(session: &mut Session, request: &Json, reply: &Json) -> Result<String, Stop> {
+/// Journal `reply` under the request's `request_id`; `SessionFull` at [`JOURNAL_LIMIT`].
+pub(crate) fn journal(session: &mut Session, request: &Json, reply: &Json) -> Result<String, Stop> {
     if session.journal.len() >= JOURNAL_LIMIT {
         return Err(Refusal::new("SessionFull").into());
     }
@@ -190,7 +196,8 @@ fn journal(session: &mut Session, request: &Json, reply: &Json) -> Result<String
     Ok(rid)
 }
 
-fn tab_scope(grant: &Grant, tab: Option<i64>) -> Result<(), Refusal> {
+/// A tab-scope grant answers `OutOfScope` naming `tab`, else the grant's tab.
+pub(crate) fn tab_scope(grant: &Grant, tab: Option<i64>) -> Result<(), Refusal> {
     if grant.scope == "tab" {
         let r = Refusal::new("OutOfScope");
         return Err(match tab.or(grant.tab) {
@@ -280,10 +287,46 @@ fn lease_opened(
             reply.insert(k, v);
         }
     }
+    // #12639: a tab opened without access names the remedy, never a bare `access: false`.
+    crate::refusal::name_access_next(&mut reply);
     Ok((reply, tab, origin))
 }
 
-/// Close a tab only when this session opened it and still holds its lease (#11208).
+/// May `owner` close `tab`? The lease token to drop on success, if it holds one.
+///
+/// Why: a tab belongs to the session that opened it, not to whoever leases it
+/// right now; an idle lease expires after a minute, and its opener must still
+/// be able to close it (#12716). What: a live lease of another session refuses
+/// `TabNotLeased`; a tab `opened` by `owner` is closable with or without its own
+/// lease; a tab it did not open refuses `TabNotOpened` when `owner` leases it
+/// (a user tab taken with `browser_select`), else `TabNotLeased`.
+/// Test: `close_tab_closes_an_opened_tab_after_its_lease_expired`,
+/// `close_tab_refuses_a_foreign_tab_with_a_live_or_expired_lease`,
+/// `close_tab_refuses_a_tab_this_session_does_not_lease`,
+/// `close_tab_refuses_a_selected_user_tab_and_closes_an_opened_one` in `tests/parity_pages.rs`.
+fn may_close(
+    core: &Core,
+    owner: &str,
+    opened: bool,
+    generation: &str,
+    tab: i64,
+) -> Result<Option<String>, Refusal> {
+    let now = core.lease_clock.now();
+    let mut inner = core.lock();
+    let refused = |code| Err(Refusal::new(code).with("tab", tab));
+    match inner.active(generation, tab, now) {
+        // #11208: another session's live lease is never closed under it.
+        Some(c) if c.owner != owner => refused("TabNotLeased"),
+        Some(c) if opened => Ok(Some(c.token.clone())),
+        // #11208: a leased tab this session did not open (a user tab) never closes.
+        Some(_) => refused("TabNotOpened"),
+        // #12716: ownership is by opener; an expired lease does not strand the tab.
+        None if opened => Ok(None),
+        None => refused("TabNotLeased"),
+    }
+}
+
+/// Close a tab this session opened, leased or not, unless another session leases it (#11208, #12716).
 async fn close_tab(
     core: &Arc<Core>,
     session: &mut Session,
@@ -295,24 +338,15 @@ async fn close_tab(
     };
     tab_scope(grant, Some(tab))?;
     let peer = peer_of(core, grant)?;
-    let token = {
-        let now = core.lease_clock.now();
-        let mut inner = core.lock();
-        match inner.active(&peer.generation, tab, now) {
-            Some(c) if c.owner == session.owner => c.token.clone(),
-            // #11208: another session's tab, or no lease at all, is never closed.
-            _ => return Err(Refusal::new("TabNotLeased").with("tab", tab).into()),
-        }
-    };
     let mine = (peer.generation.clone(), tab);
-    // #11208: a leased tab this session did not open (a user tab taken with browser_select) never closes.
-    if !session.opened.contains(&mine) {
-        return Err(Refusal::new("TabNotOpened").with("tab", tab).into());
-    }
+    let opened = session.opened.contains(&mine);
+    let token = may_close(core, &session.owner, opened, &peer.generation, tab)?;
     if session.journal.len() >= JOURNAL_LIMIT {
         return Err(Refusal::new("SessionFull").into());
     }
-    let key = Some((peer.generation.clone(), tab));
+    // #12716: `send` keys a claim only to mark it busy or drop it on failure; with no
+    // lease of ours there is nothing to key, and a claim taken mid-flight is not ours.
+    let key = token.as_ref().map(|_| (peer.generation.clone(), tab));
     let args = vec![("tab", Json::Int(tab))];
     let raw = match send(core, grant, key, &peer, "page_close_tab", args).await {
         Ok(raw) => raw,
@@ -325,7 +359,9 @@ async fn close_tab(
         }
     };
     pages::shaped(&raw, pages::CLOSED)?;
-    core.lock().drop_claim(&token);
+    if let Some(token) = token {
+        core.lock().drop_claim(&token);
+    }
     session.captures.retain(|c| c.tab != tab);
     session.opened.retain(|o| *o != mine);
     let mut reply = Json::object(ok_tab(tab));

@@ -13,10 +13,12 @@
 //! What: A cursor-based reader over the four protobuf wire types plus typed
 //! extraction of exactly the fields the `get_train_schedule` /
 //! `get_train_alerts` tools need — `TripUpdate` (trip descriptor + per-stop
-//! arrival/departure epochs + assigned track) and `Alert` (informed routes +
+//! arrival/departure epochs, delays and schedule relationship (#12981) +
+//! assigned track) and `Alert` (informed routes +
 //! header/description text). Everything else in the feed is skipped.
 //! Test: `decode_feed_reads_trip_updates`, `decode_feed_reads_alerts`,
-//! `read_varint_multibyte`, `decode_feed_skips_unknown_fields`.
+//! `read_varint_multibyte`, `decode_feed_skips_unknown_fields`,
+//! `decode_feed_reads_delay_and_schedule_relationship`.
 
 use anyhow::{Result, bail};
 
@@ -39,8 +41,10 @@ const F_STU_STOP_SEQUENCE: u32 = 1;
 const F_STU_ARRIVAL: u32 = 2;
 const F_STU_DEPARTURE: u32 = 3;
 const F_STU_STOP_ID: u32 = 4;
+const F_STU_SCHEDULE_RELATIONSHIP: u32 = 5;
 const F_STU_STOP_TIME_PROPERTIES: u32 = 6;
 // StopTimeEvent
+const F_STE_DELAY: u32 = 1;
 const F_STE_TIME: u32 = 2;
 // StopTimeProperties
 const F_STP_ASSIGNED_STOP_ID: u32 = 1;
@@ -152,6 +156,39 @@ pub struct StopTimeUpdate {
     pub departure: Option<i64>,
     /// Assigned track, decoded from `StopTimeProperties.assigned_stop_id`.
     pub assigned_track: Option<String>,
+    /// #12981: `arrival.delay` in seconds, when the feed sends one.
+    pub arrival_delay: Option<i32>,
+    /// #12981: `departure.delay` in seconds, when the feed sends one.
+    pub departure_delay: Option<i32>,
+    /// #12981: the stop's `schedule_relationship`; `None` when the feed omits it.
+    pub relationship: Option<StopRelationship>,
+}
+
+/// `StopTimeUpdate.schedule_relationship` (GTFS-RT field 5), as the feed sent it.
+///
+/// Why: #12981 — whether a time is realtime is something only the feed can
+/// say; `NoData` is its explicit "no realtime data for this stop".
+/// What: the four values the spec defines; any other number is kept as `Other`.
+/// Test: `decode_feed_reads_delay_and_schedule_relationship`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopRelationship {
+    Scheduled,
+    Skipped,
+    NoData,
+    Unscheduled,
+    Other(u64),
+}
+
+impl StopRelationship {
+    fn from_wire(value: u64) -> Self {
+        match value {
+            0 => Self::Scheduled,
+            1 => Self::Skipped,
+            2 => Self::NoData,
+            3 => Self::Unscheduled,
+            other => Self::Other(other),
+        }
+    }
 }
 
 /// A real-time update for one scheduled trip.
@@ -249,8 +286,15 @@ fn decode_stop_time_update(bytes: &[u8]) -> Result<StopTimeUpdate> {
         match (field, value) {
             (F_STU_STOP_SEQUENCE, Wire::Varint(v)) => stu.stop_sequence = Some(v as u32),
             (F_STU_STOP_ID, Wire::Bytes(b)) => stu.stop_id = Some(utf8(b)),
-            (F_STU_ARRIVAL, Wire::Bytes(b)) => stu.arrival = decode_stop_time_event(b)?,
-            (F_STU_DEPARTURE, Wire::Bytes(b)) => stu.departure = decode_stop_time_event(b)?,
+            (F_STU_ARRIVAL, Wire::Bytes(b)) => {
+                (stu.arrival, stu.arrival_delay) = decode_stop_time_event(b)?;
+            }
+            (F_STU_DEPARTURE, Wire::Bytes(b)) => {
+                (stu.departure, stu.departure_delay) = decode_stop_time_event(b)?;
+            }
+            (F_STU_SCHEDULE_RELATIONSHIP, Wire::Varint(v)) => {
+                stu.relationship = Some(StopRelationship::from_wire(v));
+            }
             (F_STU_STOP_TIME_PROPERTIES, Wire::Bytes(b)) => {
                 stu.assigned_track = decode_stop_time_properties(b)?;
             }
@@ -260,17 +304,22 @@ fn decode_stop_time_update(bytes: &[u8]) -> Result<StopTimeUpdate> {
     Ok(stu)
 }
 
-/// Extract `StopTimeEvent.time` (field 2, int64 varint) — the epoch seconds.
-fn decode_stop_time_event(bytes: &[u8]) -> Result<Option<i64>> {
+/// Extract `StopTimeEvent.time` (field 2, int64) — the epoch seconds — and
+/// `StopTimeEvent.delay` (field 1, int32 seconds; #12981).
+///
+/// A negative int32 arrives sign-extended to ten varint bytes, so the low 32
+/// bits read as `i32` give the signed delay.
+fn decode_stop_time_event(bytes: &[u8]) -> Result<(Option<i64>, Option<i32>)> {
+    let (mut time, mut delay) = (None, None);
     let mut reader = Reader::new(bytes);
     while let Some((field, value)) = reader.next_field()? {
-        if field == F_STE_TIME
-            && let Wire::Varint(v) = value
-        {
-            return Ok(Some(v as i64));
+        match (field, value) {
+            (F_STE_TIME, Wire::Varint(v)) => time = Some(v as i64),
+            (F_STE_DELAY, Wire::Varint(v)) => delay = Some(v as i32),
+            _ => {}
         }
     }
-    Ok(None)
+    Ok((time, delay))
 }
 
 /// Extract `StopTimeProperties.assigned_stop_id` (field 1) — the track label

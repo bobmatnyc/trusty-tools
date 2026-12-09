@@ -235,7 +235,7 @@ rust-engineer = "opus"
 
 [models.tiers]
 haiku = "claude-haiku-4-5"
-sonnet = "claude-sonnet-4-5"
+sonnet = "claude-sonnet-5-5"
 opus = "claude-opus-4-5"
 
 [skills]
@@ -383,7 +383,7 @@ opus = "claude-opus-4-7"
     // Full model ids pass through unchanged.
     assert_eq!(cfg.expand_model_alias("claude-opus-4-7"), "claude-opus-4-7");
     // "auto" maps to sonnet.
-    assert_eq!(cfg.expand_model_alias("auto"), "claude-sonnet-4-5");
+    assert_eq!(cfg.expand_model_alias("auto"), "claude-sonnet-5-5");
 }
 
 #[test]
@@ -391,7 +391,7 @@ fn tier_alias_defaults_when_not_configured() {
     // Without explicit tier config, built-in defaults must apply.
     let cfg = MpmConfig::default();
     assert_eq!(cfg.expand_model_alias("haiku"), "claude-haiku-4-5");
-    assert_eq!(cfg.expand_model_alias("sonnet"), "claude-sonnet-4-5");
+    assert_eq!(cfg.expand_model_alias("sonnet"), "claude-sonnet-5-5");
     assert_eq!(cfg.expand_model_alias("opus"), "claude-opus-5-5");
     assert_eq!(OPUS_DEFAULT_MODEL_ID, "claude-opus-5-5");
 }
@@ -554,12 +554,12 @@ engineer = "haiku"
     // 4. Config default is the final fallback for unknown agents.
     let m = resolve_agent_model(&cfg, "unknown-agent", None, None);
     // "sonnet" tier default expands.
-    assert_eq!(m, "claude-sonnet-4-5");
+    assert_eq!(m, "claude-sonnet-5-5");
 
     // 5. Built-in fallback when neither config default nor anything else matches.
     let cfg_empty = MpmConfig::default();
     let m = resolve_agent_model(&cfg_empty, "nobody", None, None);
-    assert_eq!(m, "claude-sonnet-4-5");
+    assert_eq!(m, "claude-sonnet-5-5");
 }
 
 // ── default-model layering (#5207) ───────────────────────────────────────────
@@ -680,7 +680,7 @@ fn project_default_model_still_loses_to_more_specific_settings() {
 
     assert_eq!(
         resolve_agent_model(&cfg, "engineer", None, Some("sonnet")),
-        "claude-sonnet-4-5",
+        "claude-sonnet-5-5",
         "an explicit --model must beat the project default"
     );
     assert_eq!(
@@ -756,4 +756,21 @@ fn fable_gate_caps_other_roles_to_opus() {
         resolve_agent_model_for_role(&empty, "code-critic", Some("qa"), Some("fable"), None),
         OPUS_DEFAULT_MODEL_ID
     );
+}
+
+/// Why: #12425 — the retired `claude-sonnet-4-5` default made `tm launch`
+/// fail on a default config, because current Claude Code refuses it.
+/// What: pins the `sonnet` tier, the `auto` arm and the final resolution
+/// fallback to the current Sonnet id.
+/// Test: itself.
+#[test]
+fn default_sonnet_id_is_current_not_retired() {
+    let cfg = MpmConfig::default();
+    assert_eq!(cfg.expand_model_alias("sonnet"), "claude-sonnet-5-5");
+    assert_eq!(cfg.expand_model_alias("auto"), "claude-sonnet-5-5");
+    assert_eq!(
+        resolve_agent_model(&cfg, "nobody", None, None),
+        "claude-sonnet-5-5"
+    );
+    assert_eq!(SONNET_DEFAULT_MODEL_ID, "claude-sonnet-5-5");
 }

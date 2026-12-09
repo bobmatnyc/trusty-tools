@@ -340,7 +340,8 @@ async fn row_with_reads(reads: crate::tools::palace_index::RegistryReads) -> Val
 /// What: describes a real palace with a wing read that fails, and asserts the
 /// row is marked `unreadable` and carries no wing count.
 /// Test: this test.
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn palace_index_reports_a_wing_read_error_instead_of_zero_wings() {
     let reads = crate::tools::palace_index::RegistryReads {
         wing_count: |_| Err(anyhow::anyhow!("#8254 injected wings read fault")),
@@ -365,7 +366,7 @@ async fn palace_index_reports_a_wing_read_error_instead_of_zero_wings() {
 /// What: describes a real palace with a room read that fails, and asserts the
 /// row is marked `unreadable` and carries no room list.
 /// Test: this test.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn palace_index_reports_a_room_read_error_instead_of_no_rooms() {
     let reads = crate::tools::palace_index::RegistryReads {
         wing_count: crate::tools::palace_index::LIVE_REGISTRY.wing_count,

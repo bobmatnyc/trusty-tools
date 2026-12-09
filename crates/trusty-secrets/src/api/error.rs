@@ -367,19 +367,23 @@ pub enum SecretsError {
     // #7524 P2-L7: after `VaultNotVisible`, so no discriminant moves. The
     // call is abandoned, not stopped, so a write it started may still land;
     // until it ends, that item refuses further calls.
+    // #11786: a Keychain time-out names the item's service and the prompt.
     #[error(
         "the {backend} backend did not finish {operation} for {key} in {vault} within \
-         {waited:?}; an abandoned call is not stopped, so a write it started may still land, \
-         and the item refuses further calls until that call ends"
+         {waited:?}; {cause}an abandoned call is not stopped, so a write it started may still \
+         land, and the item refuses further calls until that call ends",
+        cause = keychain_prompt_cause(backend, vault)
     )]
     Timeout {
         /// Backend id, e.g. `keychain`.
         backend: String,
         /// The backend operation that timed out, e.g. `get` or `set`.
         operation: &'static str,
-        /// The vault the call served.
+        /// The vault the call served. #11786: for a Keychain control item, a
+        /// named item or the doctor probe, the item's Keychain service.
         vault: String,
-        /// The key the call served, or `(none)`.
+        /// The key the call served, or `(none)`. #11786: for a Keychain
+        /// control item, a named item or the doctor probe, its account.
         key: String,
         /// The limit that ran out.
         waited: Duration,
@@ -406,4 +410,22 @@ pub enum SecretsError {
         /// The macOS `OSStatus` the Keychain returned.
         status: i32,
     },
+}
+
+/// The cause a Keychain [`SecretsError::Timeout`] names (#11786).
+///
+/// Why: "did not finish" left the caller guessing which item hung and why;
+/// the usual cause is a macOS authorization prompt for one existing item.
+/// What: for the `keychain` backend, a clause naming the Keychain item by
+/// `service` and the console prompt to answer; empty for any other backend.
+/// Built from the service name alone, never a key or value.
+/// Test: `keychain_timeout_text_names_the_item_service_and_the_prompt`.
+fn keychain_prompt_cause(backend: &str, service: &str) -> String {
+    if backend != crate::api::BackendId::KEYCHAIN {
+        return String::new();
+    }
+    format!(
+        "the likely cause is a macOS Keychain authorization prompt for the Keychain item \
+         `{service}` waiting on this Mac's console: answer it there (Always Allow); "
+    )
 }

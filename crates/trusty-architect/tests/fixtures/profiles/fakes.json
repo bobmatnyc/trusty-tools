@@ -1,0 +1,15 @@
+{
+ "git": {
+  "alpha": [0, "ssh://github.com/gh-example/alpha.git\n", ""],
+  "beta": [128, "", "fatal: not a git repository\n"],
+  "gamma": [0, "https://github.com/Acme/gamma-svc/\n", ""]
+ },
+ "checks": {
+  "gh auth status|gh-x": [0, "", "github.com\n  Logged in to github.com account Owner (keyring)\n  - Active account: true\n  Logged in to github.com account owner-alt (keyring)\n  - Active account: false\n"],
+  "neonctl --profile main orgs list --output json": [0, "[{\"name\": \"acme\"}, {\"id\": 1}, {\"name\": \"\"}, {\"name\": \"acme-two\"}]", ""],
+  "neonctl --profile side orgs list --output json": [1, "", "Error: profile side not found\n"],
+  "neonctl --profile old orgs list --output json": [1, "", "Error: session expired\n"],
+  "neonctl --profile gone orgs list --output json": "notfound",
+  "neonctl --profile slow orgs list --output json": "timeout"
+ }
+}

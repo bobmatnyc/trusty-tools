@@ -2,10 +2,34 @@
 
 This directory contains onboarding guides for engineers new to trusty-tools and those migrating from previous platforms.
 
+## Start here
+
+Setup takes two steps. You do not configure any crate by hand.
+
+1. **Run the installer.** It sets up the harness (`trusty-mpm` and the
+   services it needs) and the Architect's files. It does not start a session.
+
+   ```bash
+   curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
+   ```
+
+2. **Start the Architect.** The installer prints this as its next step:
+
+   ```bash
+   tm architect
+   ```
+
+   The Architect configures the rest. It knows which crate does what, and it
+   changes settings for you on request.
+
+The installer does all deterministic installation. The Architect does the
+configuration and optimization that need judgment
+([ADR-0078](../adr/0078-installer-does-deterministic-installation-the-architect-does-configuration-that-needs-judgment.md)).
+
 ## Guides
 
 - **[Install and Run trusty-mpm (tm) on Your Laptop](install-and-run-tm.md)**
-  Progressive guide: quickstart → prerequisites → detailed steps → troubleshooting. Install trusty-mpm in 2 minutes, understand the full installation, and debug any issues.
+  The two-step path, then the manual route (`tctl install trusty-mpm`) → prerequisites → detailed steps → troubleshooting.
 
 - **[claude-mpm vs trusty-mpm — Differences & Install](claude-mpm-vs-trusty-mpm.md)**
   For Python `claude-mpm` users. Explains the structural differences (language, daemons, session model, MCP architecture), what's familiar, and the migration path.
@@ -15,7 +39,7 @@ This directory contains onboarding guides for engineers new to trusty-tools and 
 
 ## Quick Links
 
-- **I want to install:** → [Install and Run trusty-mpm](install-and-run-tm.md)
+- **I want to install:** → the two steps above, then [Install and Run trusty-mpm](install-and-run-tm.md)
 - **I have a flat or legacy checkout:** → [Canonical clones](canonical-clones.md)
 - **I'm coming from claude-mpm:** → [Differences & Install](claude-mpm-vs-trusty-mpm.md)
 - **I want to understand architecture:** → [WHAT-IS-TRUSTY-MPM.md](../../content/instructions/docs/WHAT-IS-TRUSTY-MPM.md) and [ARCHITECTURE-MEMORY-SESSIONS-SEARCH.md](../../content/instructions/docs/ARCHITECTURE-MEMORY-SESSIONS-SEARCH.md)

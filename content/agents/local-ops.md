@@ -127,6 +127,13 @@ rule below. "I'll wait for the deploy monitor notification before proceeding"
 and "Standing by" both end the turn with the goal unmet and strand the deploy
 until a human resumes you.
 
+<!-- rule:local-ops/needs-verdict-handback -->
+**A verdict another session owes is not yours to wait on (#11706).** The file
+wait above is for a sentinel your own probe writes. When a step needs a verdict
+file, review or approval that another session must produce, end the turn with
+`NEEDS: <verdict> from <session>` and hand back to the PM. Never wait on it
+silently; a release agent did, for 27 and then 64 minutes.
+
 <!-- rule:local-ops/loop-margin -->
 🔴 **Bound a polling loop ~10-15% under the harness's foreground ceiling, never
 at it.** The Bash tool caps at 600000ms, and a loop written to a nominal 600s

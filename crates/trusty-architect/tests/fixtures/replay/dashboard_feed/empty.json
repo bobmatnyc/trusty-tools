@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "argv": [],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "dashboard_feed: 0 sessions -> {ROOT}/local/cache/shadow/dashboard-feed.json fleet={\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0, \"agents_sub\": 0, \"agents_main\": 0, \"agents_total\": 0, \"measured_at\": \"2026-11-27T13:00:00Z\"}\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {
+    "local/cache/shadow/dashboard-feed.json": "{\n \"fleet\": {\n  \"agents_active\": 0,\n  \"agents_main\": 0,\n  \"agents_parked\": 0,\n  \"agents_sub\": 0,\n  \"agents_total\": 0,\n  \"measured_at\": \"2026-11-27T13:00:00Z\",\n  \"out_tokens_1h\": 0,\n  \"out_tokens_24h\": 0,\n  \"units_24h\": 0\n },\n \"sessions\": {}\n}"
+  },
+  "clock": 1795784400
+}

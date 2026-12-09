@@ -12,24 +12,31 @@
 //! session store directly and tombstones a record through
 //! [`SessionManager::decommission_record_only`], the one path that is
 //! record-only by construction and cannot kill a process. [`due`] is the
-//! cadence gate the supervisor's tick calls.
+//! cadence gate the supervisor's tick calls. #12409: [`BoundGh`] gives each
+//! repo's reads the identity the PR watch binds.
 //!
 //! Test: the sweep's decisions are covered in
 //! `core::pr_cleanup::sweep::sweep_tests`; the cadence gate is
-//! `pr_cleanup_is_due_only_after_the_interval` in `super::tests`.
+//! `pr_cleanup_is_due_only_after_the_interval` in `super::tests`; the identity
+//! is `pr_cleanup_tick_tests.rs`.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use tracing::warn;
 
+use crate::core::gh_identity::GhEnv;
 use crate::core::pr_cleanup::auth_backoff::AuthBackoff;
+use crate::core::pr_cleanup::sweep::{GhFor, SameGh};
 use crate::core::pr_cleanup::{
     ClaimEnder, ClaimOwnership, CleanupRegistry, Gh, HolderState, RealGh, RealGit, RealLanding,
     auth_backoff, holder_state_of, host_tree_gate, sweep,
 };
 use crate::session_manager::SessionManager;
 use crate::session_manager::worktree_ignored_output::inspect_dirt_with_ignored_output;
+
+// #12409: the PR watch's `IdentityResolver` shape, named here so the sweep imports no PR watch path.
+type IdentityResolver = std::sync::Arc<dyn Fn(&str) -> Result<GhEnv, String> + Send + Sync>;
 
 /// The session claims the daemon can see and end, read straight from the store.
 ///
@@ -138,29 +145,60 @@ pub fn due(interval: Option<Duration>, last: Option<Instant>, now: Instant) -> b
     }
 }
 
+/// The daemon's per-repo `gh` for the cleanup sweep (#12409).
+///
+/// Why: the sweep ran one `gh` under `resolve_gh_env(None)` — the empty
+/// overlay launchd's environment gives — so every read exited 4 (#11673 fixed
+/// the same defect for the PR watch only).
+/// What: resolves each repo through the PR watch's own resolver
+/// ([`daemon_identity`](crate::daemon::services::pr_watch_ports::daemon_identity))
+/// and builds a [`RealGh`] over it. A refusal, or an overlay that selects no
+/// credential, is `Err`: the sweep runs no `gh` without a bound identity.
+/// Test: `a_pinned_repo_sweeps_through_its_bound_identity`,
+/// `an_unbound_repo_is_swept_with_no_gh`.
+pub struct BoundGh {
+    identity: IdentityResolver,
+}
+
+impl BoundGh {
+    /// A `gh` source over `identity`.
+    pub fn new(identity: IdentityResolver) -> Self {
+        Self { identity }
+    }
+}
+
+impl GhFor for BoundGh {
+    type Gh = RealGh;
+
+    fn gh_for(&self, repo: &str) -> Result<RealGh, String> {
+        let env = (self.identity)(repo)?;
+        // #12409: an empty overlay is the launchd environment that exited 4.
+        if !binds_credential(env.vars()) {
+            return Err(env.describe());
+        }
+        Ok(RealGh::new(env.vars().to_vec(), env.unset_vars().to_vec()))
+    }
+}
+
+/// Does an overlay select a credential (`GH_CONFIG_DIR` or `GH_TOKEN`)?
+fn binds_credential(vars: &[(String, String)]) -> bool {
+    vars.iter()
+        .any(|(k, v)| (k == "GH_CONFIG_DIR" || k == "GH_TOKEN") && !v.trim().is_empty())
+}
+
 /// One cleanup sweep, wired to production `gh`, `git` and session store.
 ///
 /// Why: this is the only place the daemon assembles the real drivers, so the
 /// sweep's own logic stays testable against fakes.
-/// What: builds a [`RealGh`] with the ambient GitHub identity, runs
-/// [`sweep::run_sweep`] over the production registry, and returns how many pull
-/// requests it cleaned up. The backoff gate is the process-wide
+/// What: resolves each repo's `gh` through [`BoundGh`] over the project
+/// registry (#12409), runs the sweep over the production registry, and returns
+/// how many pull requests it cleaned up. The backoff gate is the process-wide
 /// [`auth_backoff::shared`] one (#8058) — the strike count has to outlive a
 /// single tick, and `/health` reads that same instance.
 /// Test: the loop is `sweep_stamps_only_a_fully_successful_run`; the gate is
-/// `sweep_stops_calling_gh_after_repeated_auth_failures`.
+/// `sweep_stops_calling_gh_after_repeated_auth_failures`; the identity is
+/// `a_pinned_repo_sweeps_through_its_bound_identity`.
 pub async fn run_sweep(mgr: &SessionManager) -> usize {
-    let (env, unset) = match crate::core::gh_identity::resolve_gh_env(None) {
-        Ok(e) => (e.vars().to_vec(), e.unset_vars().to_vec()),
-        Err(e) => {
-            // No identity overlay is not a reason to skip: `gh` still has the
-            // host's own auth, and `gh pr view` is a read.
-            warn!(
-                "pr cleanup sweep: no GitHub identity overlay resolved ({e}); using ambient auth"
-            );
-            (Vec::new(), Vec::new())
-        }
-    };
     // #11821: the sweep stamps the registry; a broken install.toml skips it.
     let registry = match CleanupRegistry::production() {
         Ok(registry) => registry,
@@ -169,8 +207,17 @@ pub async fn run_sweep(mgr: &SessionManager) -> usize {
             return 0;
         }
     };
-    let gh = RealGh::new(env, unset);
-    run_sweep_with_gh(mgr, &gh, &registry, auth_backoff::shared()).await
+    // #12409: the PR watch's resolver, never the empty launchd overlay.
+    #[cfg(feature = "daemon")]
+    let identity = crate::daemon::services::pr_watch_ports::daemon_identity(
+        crate::project::registry_data_dir(),
+    );
+    // #12409: the resolver lives in the `daemon` feature; without it no identity binds, so no `gh` runs.
+    #[cfg(not(feature = "daemon"))]
+    let identity: IdentityResolver =
+        std::sync::Arc::new(|_: &str| Err("the daemon feature is off".to_string()));
+    let ghs = BoundGh::new(identity);
+    run_sweep_with(mgr, &ghs, &registry, auth_backoff::shared()).await
 }
 
 /// [`run_sweep`] with the `gh` seam, registry and backoff gate passed in.
@@ -187,9 +234,21 @@ pub async fn run_sweep_with_gh<G: Gh>(
     registry: &CleanupRegistry,
     backoff: &AuthBackoff,
 ) -> usize {
+    run_sweep_with(mgr, &SameGh(gh), registry, backoff).await
+}
+
+/// [`run_sweep_with_gh`] with a per-repo `gh` source (#12409).
+///
+/// Test: `a_pinned_repo_sweeps_through_its_bound_identity`.
+pub async fn run_sweep_with<S: GhFor>(
+    mgr: &SessionManager,
+    ghs: &S,
+    registry: &CleanupRegistry,
+    backoff: &AuthBackoff,
+) -> usize {
     let claims = SessionClaims::new(mgr);
     sweep::run_sweep_with(
-        gh,
+        ghs,
         &RealGit,
         &claims,
         &claims,
@@ -203,3 +262,7 @@ pub async fn run_sweep_with_gh<G: Gh>(
     )
     .await
 }
+
+#[cfg(test)]
+#[path = "pr_cleanup_tick_tests.rs"]
+mod tick_tests;

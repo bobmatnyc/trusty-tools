@@ -9,6 +9,13 @@ What: reads the hook input JSON on stdin and decides:
 - tool_name is not "Read", or no file_path          -> allow
 - trusty-summarizer is not on PATH                   -> allow, note on stderr
 - the file does not exist or is not a regular file  -> allow (Read reports it)
+- extension .pdf .docx .pptx .html .htm .eml, and
+  `trusty-summarizer worker` reports worker_missing,
+  worker_protocol or worker_spawn_failed (no worker,
+  one of another build, or one that cannot start)    -> allow, note on stderr
+  (the documented fallback: read the file directly;
+  #12470. Any other outcome — a CLI without `worker`,
+  a timeout, unparseable output — keeps the deny.)
 - extension .pdf .docx .pptx .html .htm .eml         -> deny, with commands
 - extension .txt .text .md .markdown, and
   ceil(characters / 4) >= 15000                      -> deny, with commands
@@ -23,7 +30,9 @@ apply. Deny is exit 0 with
 reason is shown to the agent. Any unexpected failure allows the Read.
 
 The token estimate is the CLI's own rule (characters / 4, rounded up),
-computed here so the hook starts no process and adds no usage-log line.
+computed here so the hook starts no process for a text file and adds no
+usage-log line. A converted document costs one `trusty-summarizer worker`
+call (it starts and stops the worker; no document is read, nothing logged).
 Test: crates/trusty-summarizer/tests/hook.rs
 """
 
@@ -31,10 +40,15 @@ import json
 import os
 import shlex
 import shutil
+import subprocess
 import sys
 
 CLI = "trusty-summarizer"
 THRESHOLD_TOKENS = 15000
+WORKER_CHECK_SECS = 20
+# The probe outcomes that mean no worker can serve on this install, so the
+# Read goes ahead (#12470). Anything else keeps the deny.
+FALLBACK_KINDS = {"worker_missing", "worker_protocol", "worker_spawn_failed"}
 CONVERTED = {".pdf", ".docx", ".pptx", ".html", ".htm", ".eml"}
 TEXT = {".txt", ".text", ".md", ".markdown"}
 
@@ -68,6 +82,35 @@ def tokens_est(path):
         return (len(raw.decode("utf-8", errors="replace")) + 3) // 4, True
     except OSError:
         return None
+
+
+def worker_fallback(cli):
+    """Why the Read may go ahead when no converter worker can serve, else None.
+
+    Asks the CLI itself, so the config, $TRUSTY_SUMMARIZER_CONVERT and the
+    beside-the-binary lookup match a real call exactly. Only a FALLBACK_KINDS
+    record allows; a timeout, a spawn error, a CLI without `worker` or any
+    other output returns None and the deny stays (#12470).
+    """
+    try:
+        out = subprocess.run(
+            [cli, "worker"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=WORKER_CHECK_SECS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 2:
+        return None
+    try:
+        err = json.loads(out.stdout.decode("utf-8", errors="replace"))["error"]
+        kind, message = err["kind"], err["message"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(kind, str) or kind not in FALLBACK_KINDS:
+        return None
+    return f"{kind}: {message}"
 
 
 def requested_range(tool_input):
@@ -120,12 +163,17 @@ def decide(data):
         ext = sorted(exts & TEXT)[0]
     else:
         return None
-    if shutil.which(CLI) is None:
+    cli = shutil.which(CLI)
+    if cli is None:
         note(f"{CLI} is not on PATH; allowing Read of {path}")
         return None
     if not os.path.isfile(path):
         return None
     if ext in CONVERTED:
+        problem = worker_fallback(cli)
+        if problem is not None:
+            note(f"{CLI} cannot convert it ({problem}); allowing Read of {path}")
+            return None
         return reason(
             path,
             f"{os.path.basename(path)} is a {ext[1:].upper()} document.",

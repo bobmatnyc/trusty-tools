@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- #11358: element-finding fixture. An ARIA combobox with its listbox open, and a role-less dropdown whose
+     items take clicks through one listener on their parent. Read by tests/extension/test_element_finding.py. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Dropdown QA</title>
+<style>
+  body { margin: 0; font: 14px sans-serif; }
+  section { margin: 8px; }
+  [role=listbox] { list-style: none; margin: 0; padding: 0; border: 1px solid #888; width: 200px; }
+  .menu { cursor: pointer; border: 1px solid #888; width: 200px; }
+  .menu > div { padding: 2px 4px; }
+</style>
+</head>
+<body>
+<!-- ARIA combobox pattern: the input controls a listbox of options. -->
+<section id="aria">
+  <label for="fruit">Fruit</label>
+  <input id="fruit" role="combobox" aria-expanded="true" aria-controls="fruits" aria-autocomplete="list">
+  <ul id="fruits" role="listbox" aria-label="Fruits">
+    <li role="option" id="apple">Apple</li>
+    <li role="option" id="banana" aria-selected="true">Banana</li>
+    <li role="option" id="cherry">Cherry</li>
+  </ul>
+</section>
+<!-- Role-less dropdown: a trigger with its own cursor, and items that inherit the menu's cursor and carry no
+     handler of their own. -->
+<section id="plain">
+  <div class="trigger" style="cursor:pointer">Choose color</div>
+  <div class="menu" id="colors">
+    <div data-value="red">Red</div>
+    <div data-value="green">Green</div>
+    <div data-value="blue">Blue</div>
+  </div>
+  <output id="picked"></output>
+</section>
+<script>
+  document.getElementById("colors").addEventListener("click", event => {
+    document.getElementById("picked").textContent = event.target.dataset.value || "";
+  });
+</script>
+</body>
+</html>

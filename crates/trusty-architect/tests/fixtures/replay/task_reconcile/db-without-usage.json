@@ -1,0 +1,26 @@
+{
+  "version": 3,
+  "argv": [
+    "rollup",
+    "--db",
+    "local/cache/tasks.db",
+    "--il",
+    "local/il"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/cache/tasks.sql": "CREATE TABLE msgs (id INTEGER PRIMARY KEY, col TEXT, in_tokens INTEGER);\n",
+    "local/il/.trusty-mpm/datg/state.json": "{\n \"code\": \"aq\",\n \"v\": 7,\n \"next\": {\n  \"G\": \"03\",\n  \"D\": \"01\",\n  \"A\": \"01\",\n  \"T\": \"3a\"\n },\n \"goals\": [\n  {\n   \"id\": \"aq-G01\",\n   \"rank\": 1,\n   \"title\": \"parse\",\n   \"finish\": \"\",\n   \"status\": \"active\",\n   \"maps\": \"\"\n  },\n  {\n   \"id\": \"aq-G02\",\n   \"rank\": 2,\n   \"title\": \"ship\",\n   \"finish\": \"\",\n   \"status\": \"active\",\n   \"maps\": \"\"\n  }\n ],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"aq-T0b\",\n   \"status\": \"open\",\n   \"goal\": \"aq-G01\",\n   \"title\": \"parser\",\n   \"est_in\": 20000,\n   \"est_out\": 4000\n  },\n  {\n   \"id\": \"aq-T1c\",\n   \"status\": \"running\",\n   \"goal\": \"aq-G01\",\n   \"title\": \"lexer\",\n   \"est_in\": 25000,\n   \"est_out\": 5000,\n   \"act_in\": 30000,\n   \"act_out\": 6000\n  },\n  {\n   \"id\": \"aq-T2d\",\n   \"status\": \"done\",\n   \"goal\": \"aq-G02\",\n   \"title\": \"docs\"\n  },\n  {\n   \"id\": \"aq-T3e\",\n   \"status\": \"open\",\n   \"goal\": \"\",\n   \"title\": \"spike\",\n   \"to\": \"\",\n   \"outcome\": \"\",\n   \"priority\": 2,\n   \"est_in\": 0\n  }\n ],\n \"session\": {}\n}\n"
+  },
+  "reads": [
+    "local/cache/tasks.sql"
+  ],
+  "stdout": "",
+  "stderr": "task_reconcile: no usage data in local/cache/tasks.db (run task_ingest.py --backfill-usage)\n",
+  "exit": 1,
+  "writes": {},
+  "clock": 1795784400
+}

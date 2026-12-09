@@ -569,6 +569,51 @@ fn test_dedup_reemits_ctx_every_30_minutes_but_not_idle_or_dialog() {
     assert_eq!(seen, Some((0.0, 0.0)));
 }
 
+/// A host `swap` alert carrying `mb`, as `host_alerts` words it.
+fn swap(mb: u32) -> Alert {
+    alert(
+        "swap",
+        "swap",
+        &format!("swap in use: {mb} MB"),
+        "",
+        "",
+        0.0,
+    )
+}
+
+/// #11826: fleet-poll.py REEMIT swap 14400 and SWAP_CHANGE 0.20: a repeat
+/// inside 4 h whose figure moved under 20% is held (the 11-29 case, a 4.6%
+/// fall). Red on origin/main: the 1800 s interval re-emitted it.
+#[test]
+fn swap_repeat_within_four_hours_under_a_fifth_change_is_held() {
+    let mut st = DedupState::default();
+    assert_eq!(dedup(&mut st, &[swap(7494)], 0.0).0.len(), 1);
+    assert_eq!(dedup(&mut st, &[swap(7151)], 7200.0), (vec![], 1));
+    assert_eq!(dedup(&mut st, &[swap(7151)], 14_399.0), (vec![], 1));
+}
+
+/// #11826: a swap figure 20% or more from the last alerted one re-emits at
+/// once. Red on origin/main: no change rule, so it waited out the interval.
+#[test]
+fn swap_figure_change_of_a_fifth_reemits_early() {
+    let mut st = DedupState::default();
+    dedup(&mut st, &[swap(7494)], 0.0);
+    // |5995 - 7494| / 7494 = 0.2000...: at the threshold.
+    let (new, sup) = dedup(&mut st, &[swap(5995)], 60.0);
+    assert_eq!((kinds(&new), sup), (vec!["swap"], 0));
+    // The baseline is now 5995: 5500 is an 8.3% move, held.
+    assert_eq!(dedup(&mut st, &[swap(5500)], 120.0), (vec![], 1));
+    assert_eq!(st.get("||swap|swap").and_then(|s| s.mb), Some(5995.0));
+}
+
+/// #11826: a swap repeat 4 h after the last emission re-emits.
+#[test]
+fn swap_repeat_after_four_hours_reemits() {
+    let mut st = DedupState::default();
+    dedup(&mut st, &[swap(7494)], 0.0);
+    assert_eq!(dedup(&mut st, &[swap(7494)], 14_400.0).0.len(), 1);
+}
+
 #[test]
 fn test_alert_display_and_redaction() {
     let x = alert(

@@ -34,6 +34,7 @@ use super::divert_hooks::{divert_hook_groups, is_divert_hook_command};
 use super::prompt_feedback_hooks::{is_prompt_feedback_hook_command, prompt_feedback_hook_groups};
 use super::settings::{PM_GUARD_SUFFIX, TRUSTY_MEMORY_HOOKS, pm_guard_hook_value};
 // #11398: the PM-only per-turn task stamp.
+use super::prompt_capture_hooks::{is_prompt_capture_hook_command, push_prompt_capture_group};
 use super::shadow_guard_hooks::{is_shadow_guard_hook_command, push_shadow_guard_group};
 use super::turn_task_hooks::{is_turn_task_hook_command, push_turn_task_group};
 // #10575: the PM-only warn-only completion-evidence `Stop` check.
@@ -142,7 +143,6 @@ pub(super) fn project_managed_hook_additions_with_prompt_feedback(
 /// `true` builds exactly what the function above builds.
 /// #8454: the egress-guard group is appended whatever any toggle says.
 /// Test: `a_disabled_guard_is_left_out_of_the_additions`,
-/// `launch_with_the_guard_disabled_removes_an_existing_entry`,
 /// `egress_settings_writer_adds_entry_even_when_pm_guard_disabled`.
 pub(super) fn project_managed_hook_additions_with_pm_guard(
     exe_override: Option<&std::path::Path>,
@@ -175,7 +175,8 @@ pub(super) fn project_managed_hook_additions_with_pm_guard(
 /// and appends [`push_prompt_hook_groups`] then (#10960)
 /// [`push_standing_rules_groups`] last, so every other group keeps its bytes
 /// and position. #11398: `None` (a PM) appends the
-/// [`push_turn_task_group`] `UserPromptSubmit` group last; `Some` never does.
+/// [`push_turn_task_group`] `UserPromptSubmit` group last, after (#9389)
+/// [`push_prompt_capture_group`]; `Some` never does.
 /// #11431: every profile appends [`push_shadow_guard_group`] onto
 /// `PreToolUse` right after the egress guard.
 /// Test: `architect_hook_settings_golden`, `pm_session_registers_no_ticket_handler`.
@@ -292,6 +293,9 @@ pub(super) fn project_managed_hook_additions_for_profile(
     }
     // #11398: the turn-task stamp, PM sessions only, appended last.
     if let (None, Some(hooks_obj)) = (architect, hooks.as_object_mut()) {
+        // #9389: the human-prompt capture, PM only, no toggle; before the
+        // turn-task stamp, which stays the last `UserPromptSubmit` group.
+        push_prompt_capture_group(hooks_obj, &exe);
         push_turn_task_group(hooks_obj, &exe);
         // #10575: appended last onto `Stop`.
         push_completion_evidence_group(hooks_obj, &exe);
@@ -315,6 +319,8 @@ pub(super) fn project_managed_hook_additions_for_profile(
 /// Test: `project_managed_hook_events_is_a_superset_of_every_variant`,
 /// `write_project_hooks_strips_stale_prompt_context_when_disabled`,
 /// `write_project_hooks_strips_stale_divert_when_disabled`.
+// #12077 part 4c: the strip domain of the test-only project writer.
+#[cfg(test)]
 pub(super) fn project_managed_hook_events() -> Vec<String> {
     // #7244: the key SET is a property of the block's SHAPE and must never
     // depend on whether a binary resolves — an empty answer here would narrow
@@ -355,6 +361,7 @@ pub(super) fn project_managed_hook_events() -> Vec<String> {
 /// What: never written anywhere; only the keys of the block built around it
 /// are read.
 /// Test: `project_managed_hook_events_is_a_superset_of_every_variant`.
+#[cfg(test)]
 const EVENT_KEY_PROBE_EXE: &str = "/usr/local/bin/tm";
 
 /// Recognise a hook command belonging to ANY of the three project-tier
@@ -396,6 +403,8 @@ pub(super) fn is_project_managed_hook_command(cmd: &str) -> bool {
         || is_completion_evidence_hook_command(cmd)
         // #11431: replaced on relaunch, never duplicated.
         || is_shadow_guard_hook_command(cmd)
+        // #9389: replaced on relaunch, stripped on a flip to the Architect.
+        || is_prompt_capture_hook_command(cmd)
 }
 
 /// Recognise a hook command only the PROJECT tier ever writes.
@@ -415,6 +424,7 @@ pub(super) fn is_project_managed_hook_command(cmd: &str) -> bool {
 /// contamination classifier needs the same marker.
 /// Test: `the_tier_marker_ignores_a_user_tier_lifecycle_command`,
 /// `the_tier_marker_recognises_the_pm_guard`.
+#[cfg(test)]
 pub(super) use crate::core::standalone::hooks::cleanup::is_project_tier_marker_command;
 
 #[cfg(test)]

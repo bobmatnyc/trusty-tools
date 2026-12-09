@@ -355,8 +355,8 @@ fn cli_parses_session_resume_verb() {
     let cli = Cli::try_parse_from(["trusty-mpm", "session", "resume", "abc"]).unwrap();
     match cli.command.unwrap() {
         Command::Session {
-            action: SessionAction::Resume { id_or_name },
-        } => assert_eq!(id_or_name, "abc"),
+            action: SessionAction::Resume { id_or_name, .. },
+        } => assert_eq!(id_or_name.as_deref(), Some("abc")),
         other => panic!("expected session resume, got {other:?}"),
     }
 }

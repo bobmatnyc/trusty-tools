@@ -1,5 +1,9 @@
 # trusty-console
 
+`trusty-console` is a web console that detects running trusty services and shows them as a home page with one card per service.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 Web dashboard that detects the trusty services running on your machine and
 shows a home page with a card per service.
 
@@ -12,7 +16,7 @@ shows a home page with a card per service.
 - `GET /api/console/services` JSON API
 - Unix socket `{data_dir}/trusty-console.sock` (`0600`, owner uid only):
   JSON-RPC `console.health` and `console.fleet_status` (the same snapshot as
-  `GET /api/console/services`). Types: `trusty_common::console_rpc` (#10902)
+  `GET /api/console/services`). Types: `trusty_common::console_rpc`
 
 ## Usage
 
@@ -27,7 +31,7 @@ trusty-console serve --http 127.0.0.1:9000 --open
 trusty-console serve --tailscale
 ```
 
-Do not bind `0.0.0.0` (ADR-0018). A wildcard listener has no tailnet address
+Do not bind `0.0.0.0`. A wildcard listener has no tailnet address
 of its own, so the peer gate (below) refuses every request on it, local ones
 included. Use `--tailscale` for tailnet access.
 
@@ -59,6 +63,23 @@ and is untagged, the `Host` header names that listener exactly, and any
 `tailscale whois` cannot determine, gets `403`.
 
 Only the primary (loopback) address is written to the discovery file.
+
+### Owner asks (`TRUSTY_CONSOLE_OWNER_LOGIN`)
+
+An assistant ask goes to the ask daemon as the owner's, which lets it propose
+and approve owner-only actions such as sending mail, only when all of these
+hold:
+
+- the tailnet listener's peer gate admitted the request (not loopback);
+- `tailscale whois` reports an untagged node whose login equals
+  `TRUSTY_CONSOLE_OWNER_LOGIN`.
+
+`TRUSTY_CONSOLE_OWNER_LOGIN` is read once at startup. Unset or blank (the
+default) means no ask is ever the owner's. A request on the loopback listener
+is never the owner's, whatever headers it carries; `tailscale serve`
+forwards to that listener, so serve traffic is never the owner's either. The
+console ignores any client-supplied origin and refuses an `origin` field in
+the ask body with `400`.
 
 If `tailscale ip -4` fails (Tailscale not installed / not running), a warning
 is logged and the server falls back to localhost-only — it does **not** crash.

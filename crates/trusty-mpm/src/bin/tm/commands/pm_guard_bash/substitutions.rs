@@ -26,6 +26,10 @@ use super::heredoc_line::{line_names, line_reads_as_data};
 use super::shell_lex::QuoteScan;
 use super::{is_evaluator, split_shell_segments};
 
+// #12361: the path a `$(mktemp …)` substitution prints, for rules outside
+// `pm_guard_bash` (its `mod.rs` sits at the line cap).
+pub(crate) use super::anchor_verbs::mktemp_value;
+
 /// Maximum substitution recursion depth before a caller stops decomposing.
 ///
 /// Why: adversarial deep nesting (`$($($(…`) would otherwise recurse without
@@ -300,6 +304,15 @@ pub(crate) fn command_substitutions(command: &str) -> Vec<Substitution> {
         .flat_map(|segment| segment_substitutions(segment.trim()))
         .collect();
     with_expanded(found, command, heredocs.expanding())
+}
+
+/// Every `$( … )` and backtick body the unquoted here-document bodies of
+/// `command` run, read with each body's quotes as literal text (#12431).
+pub(super) fn expanding_heredoc_substitutions(
+    command: &str,
+    heredocs: &HeredocBodies,
+) -> Vec<Substitution> {
+    with_expanded(Vec::new(), command, heredocs.expanding())
 }
 
 /// `found` extended with the `$( … )` and backtick bodies each `expanding`

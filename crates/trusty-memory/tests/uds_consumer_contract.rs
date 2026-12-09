@@ -33,13 +33,30 @@ use std::time::Duration;
 
 use serde_json::json;
 use tokio::sync::oneshot;
-use trusty_common::memory_rpc::{
-    MemoryRpcError, call_memory_tool_at, call_memory_tool_at_with_timeout,
-};
+use trusty_common::memory_rpc::{MemoryRpcError, call_memory_tool_at_with_timeout};
 use trusty_memory::AppState;
 
 /// Generous enough for a loaded machine; a local socket answers in microseconds.
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// One shared-client call at [`CALL_TIMEOUT`], the budget every test here uses.
+///
+/// Why (#12316): `call_memory_tool_at` carries the production 5 s
+/// `DEFAULT_TIMEOUT`, and a loaded gate host ran the first `palace_create` past
+/// it. The tests prove the client and daemon agree, not how fast the host is;
+/// the 20 s bound still fails fast on a daemon that never answers.
+/// What: `call_memory_tool_at_with_timeout` at [`CALL_TIMEOUT`]; production
+/// callers keep their own budget.
+/// Test: `shared_client_reaches_a_dispatcher_method_through_the_fallback`,
+/// `shared_client_round_trips_a_tagged_drawer_through_the_folded_methods`,
+/// `shared_client_reaches_a_chat_tool_through_the_tools_call_envelope`.
+async fn call(
+    socket: &std::path::Path,
+    method: &str,
+    params: serde_json::Value,
+) -> anyhow::Result<serde_json::Value> {
+    call_memory_tool_at_with_timeout(socket, method, params, CALL_TIMEOUT).await
+}
 
 /// Block until `socket` ANSWERS a real request, not merely until it accepts one.
 ///
@@ -178,7 +195,8 @@ async fn shared_client_reaches_the_health_method_consumers_dial_by_literal() {
 async fn shared_client_reaches_a_dispatcher_method_through_the_fallback() {
     let daemon = Daemon::start().await;
 
-    call_memory_tool_at(
+    // #12316: `call` runs at CALL_TIMEOUT, not the 5 s production default.
+    call(
         &daemon.socket,
         "palace_create",
         json!({ "name": "contract-palace", "force": true }),
@@ -186,7 +204,7 @@ async fn shared_client_reaches_a_dispatcher_method_through_the_fallback() {
     .await
     .expect("palace_create answers through the fallback");
 
-    let listed = call_memory_tool_at(&daemon.socket, "palace_list", json!({}))
+    let listed = call(&daemon.socket, "palace_list", json!({}))
         .await
         .expect("palace_list answers");
 
@@ -214,7 +232,8 @@ async fn shared_client_reaches_a_dispatcher_method_through_the_fallback() {
 async fn shared_client_round_trips_a_tagged_drawer_through_the_folded_methods() {
     let daemon = Daemon::start().await;
 
-    call_memory_tool_at(
+    // #12316: `call` runs at CALL_TIMEOUT, not the 5 s production default.
+    call(
         &daemon.socket,
         "palace_create",
         json!({ "name": "drawer-palace", "force": true }),
@@ -222,7 +241,7 @@ async fn shared_client_round_trips_a_tagged_drawer_through_the_folded_methods() 
     .await
     .expect("palace_create");
 
-    call_memory_tool_at(
+    call(
         &daemon.socket,
         "memory.drawer_create",
         json!({
@@ -235,7 +254,7 @@ async fn shared_client_round_trips_a_tagged_drawer_through_the_folded_methods() 
     .await
     .expect("memory.drawer_create");
 
-    let listed = call_memory_tool_at(
+    let listed = call(
         &daemon.socket,
         "memory.drawers_list",
         json!({ "palace_id": "drawer-palace", "tag": "mem:brief:contract", "limit": 1 }),
@@ -274,7 +293,8 @@ async fn shared_client_round_trips_a_tagged_drawer_through_the_folded_methods() 
 async fn shared_client_reaches_a_chat_tool_through_the_tools_call_envelope() {
     let daemon = Daemon::start().await;
 
-    call_memory_tool_at(
+    // #12316: `call` runs at CALL_TIMEOUT, not the 5 s production default.
+    call(
         &daemon.socket,
         "palace_create",
         json!({ "name": "chat-palace", "force": true }),
@@ -283,7 +303,7 @@ async fn shared_client_reaches_a_chat_tool_through_the_tools_call_envelope() {
     .expect("palace_create");
 
     // Half one: no direct dispatch. `chat_*` is not in `TOOL_METHODS`.
-    let direct = call_memory_tool_at(
+    let direct = call(
         &daemon.socket,
         "chat_session_create",
         json!({ "palace": "chat-palace", "session_id": "persona-izzie" }),
@@ -315,7 +335,7 @@ async fn shared_client_reaches_a_chat_tool_through_the_tools_call_envelope() {
             }),
         ),
     ] {
-        call_memory_tool_at(
+        call(
             &daemon.socket,
             "tools/call",
             json!({ "name": tool, "arguments": arguments }),
@@ -324,7 +344,7 @@ async fn shared_client_reaches_a_chat_tool_through_the_tools_call_envelope() {
         .unwrap_or_else(|e| panic!("{tool} through the tools/call envelope: {e:#}"));
     }
 
-    let read_back = call_memory_tool_at(
+    let read_back = call(
         &daemon.socket,
         "tools/call",
         json!({
@@ -371,7 +391,8 @@ async fn shared_client_reaches_a_chat_tool_through_the_tools_call_envelope() {
 async fn memory_rpc_not_found_code_matches_the_daemon() {
     let daemon = Daemon::start().await;
 
-    let err = call_memory_tool_at(
+    // #12316: `call` runs at CALL_TIMEOUT, not the 5 s production default.
+    let err = call(
         &daemon.socket,
         "memory.palace_get",
         json!({ "palace_id": "no-such-palace" }),

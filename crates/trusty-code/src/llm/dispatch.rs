@@ -175,17 +175,22 @@ impl InferenceAdapter for DispatchingLlmClient {
     ///
     /// Why: the single blocking method every caller (`AgentLoop`, `run_task`,
     /// `task::executor`) invokes through `Arc<dyn InferenceAdapter>`.
-    /// What: `bedrock/*` slugs go through [`Self::bedrock`]; every other slug
+    /// What: the request is first shaped for its provider + model pair
+    /// (`crate::provider::shape_request`, #12518: e.g. no temperature and
+    /// `max_tokens >= 8192` for Ergo). `bedrock/*` slugs go through
+    /// [`Self::bedrock`]; every other slug
     /// (OpenRouter default, `fireworks/*`, and `together/*`) goes through the
     /// `OpenAiCompatClient`, which handles the OpenRouter/Fireworks/Together split
     /// and surfaces a missing credential as `InferenceError::MissingConfig` at this
     /// point.
     /// Test: `dispatch::tests::*`.
     async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        // #12518: shaped for its provider + model pair before either transport.
+        let req = crate::provider::shape_request(req);
         if Self::routes_to_bedrock(&req.model) {
-            self.bedrock().await?.chat(req).await
+            self.bedrock().await?.chat(&req).await
         } else {
-            self.openai_compat.chat(req).await
+            self.openai_compat.chat(&req).await
         }
     }
 
@@ -202,10 +207,12 @@ impl InferenceAdapter for DispatchingLlmClient {
     /// OpenAI-compat transport's, which is native SSE.
     /// Test: `dispatch::tests::stream_routes_like_chat`.
     async fn chat_stream(&self, req: &ChatRequest) -> Result<ChatStream, InferenceError> {
+        // #12518: the same pair shaping as `chat`.
+        let req = crate::provider::shape_request(req);
         if Self::routes_to_bedrock(&req.model) {
-            self.bedrock().await?.chat_stream(req).await
+            self.bedrock().await?.chat_stream(&req).await
         } else {
-            self.openai_compat.chat_stream(req).await
+            self.openai_compat.chat_stream(&req).await
         }
     }
 }
@@ -415,6 +422,38 @@ mod tests {
                 DispatchingLlmClient::routes_to_bedrock(slug),
                 expect_bedrock,
                 "slug {slug} must route identically for chat and chat_stream"
+            );
+        }
+    }
+
+    /// Every required provider + model pair reaches the transport its
+    /// provider names (#12518).
+    ///
+    /// Why: with a provider set, the backend must follow it even for an id
+    /// with no prefix (`us.moonshotai.kimi-k3`) or a prefix that routes
+    /// elsewhere (`bedrock/...` forced to OpenRouter).
+    /// What: `routes_to_bedrock` of each composed slug matches the provider.
+    /// Test: this test.
+    #[test]
+    fn provider_pairs_route_to_the_named_transport() {
+        use crate::provider::{RouteProvider, route_slug};
+        for (provider, model, bedrock) in [
+            (RouteProvider::Bedrock, "us.amazon.ergo-1.0", true),
+            (RouteProvider::Bedrock, "us.moonshotai.kimi-k3", true),
+            (RouteProvider::OpenRouter, "moonshotai/kimi-k3", false),
+            (RouteProvider::Bedrock, "qwen.qwen3-coder-next", true),
+            (RouteProvider::OpenRouter, "z-ai/glm-5.3", false),
+            (
+                RouteProvider::OpenRouter,
+                "bedrock/us.moonshotai.kimi-k3",
+                false,
+            ),
+        ] {
+            let slug = route_slug(Some(provider), model);
+            assert_eq!(
+                DispatchingLlmClient::routes_to_bedrock(&slug),
+                bedrock,
+                "{provider} + {model} -> {slug}"
             );
         }
     }

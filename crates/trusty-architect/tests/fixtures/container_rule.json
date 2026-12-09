@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {
+      "id": "no-local-container-engines",
+      "event": "PreToolUse",
+      "match": {
+        "tool": "Bash",
+        "os": "macos",
+        "tool_input_regex": "\"command\":\"(?:(?:[^\"\\\\]|\\\\.)*(?:[;&|(`]|\\\\n))?\\s*(?:sudo\\s+|exec\\s+|command\\s+|time\\s+|nohup\\s+|\\w+=[^\\s\"\\\\]*\\s+|env\\s+(?:-\\S+\\s+)*|xargs\\s+(?:-\\S+\\s+)*|timeout\\s+(?:-\\S+\\s+)*[\\d.]+[smhd]?\\s+|do\\s+|then\\s+|else\\s+|if\\s+|while\\s+|until\\s+|!\\s+|(?:ba|z)?sh\\s+-\\w*c\\s+(?:\\'|\\\\\")\\s*)*(?:[\\w.~/-]*/)?(?:rdctl\\s+start\\b|colima\\s+start\\b|limactl\\s+start\\b|kind\\s+create\\b|minikube\\s+start\\b|podman\\s+machine\\s+start\\b|docker\\b|kubectl\\b|open\\s(?:[^;&|\"\\\\]|\\\\.)*(?:Rancher|OrbStack|Docker\\.app|com\\.docker\\b|-a\\s+(?:\\\\\"|\\')?Docker\\b))",
+        "tool_input_unless_regex": "\"command\":\"\\s*(?:(?:\\w+=[^\\s\"\\\\]*\\s+)*(?:docker|kubectl)\\s+(?:--context(?:=|\\s+)remote-builder\\b|-c\\s+remote-builder\\b|-H\\s+ssh://(?:\\w+@)?buildhost\\b)(?:[^;&|(`\"\\\\]|\\\\[^n]|>&|&>|\\|\\s*(?:grep|egrep|tail|head|jq|yq|less|wc|sort|uniq|awk|sed|cut|tee|cat|column|tr)\\b)*\"|(?:\\w+=[^\\s\"\\\\]*\\s+)*DOCKER_CONTEXT=remote-builder\\s+(?:\\w+=[^\\s\"\\\\]*\\s+)*docker\\b(?:[^;&|(`\"\\\\]|\\\\[^n]|>&|&>|\\|\\s*(?:grep|egrep|tail|head|jq|yq|less|wc|sort|uniq|awk|sed|cut|tee|cat|column|tr)\\b)*\"|(?:\\w+=[^\\s\"\\\\]*\\s+)*ssh\\s+(?:-\\S+\\s+)*(?:\\w+@)?buildhost\\s+(?:\\'(?:[^\\'\"\\\\]|\\\\.)*\\'|\\\\\"(?:[^\"\\\\]|\\\\[^\"])*\\\\\")\\s*\")",
+        "caller": "any"
+      },
+      "action": "deny",
+      "message": "Refused: no container engine or VM on this host. Run container work on the remote builder: `docker --context remote-builder <args>`, or `ssh buildhost '<command>'`.",
+      "on_error": "fail_open"
+    }
+  ]
+}

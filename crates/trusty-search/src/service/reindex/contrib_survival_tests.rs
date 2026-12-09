@@ -60,6 +60,7 @@ fn make_handle(root: &Path, id: &str) -> Arc<IndexHandle> {
         include_paths: vec![],
         exclude_globs: vec![],
         extensions: vec![],
+        extra_extensions: vec![],
         domain_terms: vec![],
         include_docs: false,
         respect_gitignore: true,

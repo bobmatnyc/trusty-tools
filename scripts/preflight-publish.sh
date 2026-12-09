@@ -35,6 +35,12 @@
 #       from a checkout that was never merged). Only ever set it when you can
 #       point at the specific reason origin/main equality doesn't apply.
 #
+#       --release-sha <sha> (#11706): when other PRs merged after the release
+#       PR, name the release PR's merge SHA and check it out. CHECK 1 then
+#       passes only when HEAD IS that SHA and the SHA is an ancestor of
+#       origin/main, so a later merge no longer fails it. Mechanical, unlike
+#       PREFLIGHT_ALLOW_DETACHED.
+#
 #   CHECK 2 (identity, #10587): `gh api --hostname github.com user` must
 #     answer that the credential gh is using authenticates as `bobmatnyc`. Any
 #     other login (including a valid, logged-in, but wrong, account such as a
@@ -279,6 +285,9 @@
 #   check-publish-ready.sh does, to avoid a second, divergent lookup
 #   convention in this workspace.
 #
+#   --release-sha <sha>  CHECK 1 accepts HEAD == <sha> when <sha> is an
+#                     ancestor of origin/main, instead of HEAD == the tip
+#                     (#11706). See CHECK 1 above.
 #   --check-only     run all 10 checks unconditionally (never short-circuits)
 #                     and print one [PASS]/[FAIL] line per check, then a
 #                     one-line summary. Useful to preview status without
@@ -376,7 +385,7 @@ cd "$REPO_ROOT"
 CRATE_UA="trusty-tools-preflight-publish (github.com/bobmatnyc/trusty-tools)"
 
 usage() {
-  echo "usage: scripts/preflight-publish.sh [--check-only] <crate-name-or-dir> [version]" >&2
+  echo "usage: scripts/preflight-publish.sh [--check-only] [--release-sha SHA] <crate-name-or-dir> [version]" >&2
   echo "       scripts/preflight-publish.sh -h|--help" >&2
   exit 2
 }
@@ -385,18 +394,27 @@ usage() {
 # Argument parsing
 # ---------------------------------------------------------------------------
 CHECK_ONLY=0
+RELEASE_SHA=""
 POSITIONAL=()
-for arg in "$@"; do
-  case "$arg" in
+while [ "$#" -gt 0 ]; do
+  case "$1" in
     --check-only)
       CHECK_ONLY=1
+      shift
+      ;;
+    --release-sha)
+      # #11706: the release PR's merge SHA, passed through to CHECK 1.
+      [ "$#" -ge 2 ] || usage
+      RELEASE_SHA="$2"
+      shift 2
       ;;
     -*)
-      echo "preflight-publish: unknown argument: $arg" >&2
+      echo "preflight-publish: unknown argument: $1" >&2
       usage
       ;;
     *)
-      POSITIONAL+=("$arg")
+      POSITIONAL+=("$1")
+      shift
       ;;
   esac
 done
@@ -485,10 +503,18 @@ FAILURES=0
 check1_merged_main() {
   # D96 (#10388): HEAD must sit AT the tip of origin/main or of a
   # release/<crate>-<semver> branch. The rule lives in check-tag-ancestry.sh.
+  # #11706: --release-sha accepts HEAD == the named merge SHA on main instead.
   local head_sha
+  local -a release_args=()
   head_sha="$(git rev-parse HEAD)"
-  if bash "${SCRIPT_DIR}/check-tag-ancestry.sh" --at-tip --crate "$CRATE_DIR" --version "$VERSION" HEAD; then
-    echo "[PASS] merged-main: HEAD (${head_sha}) is the tip of a releasable ref" >&2
+  [ -n "$RELEASE_SHA" ] && release_args=(--release-sha "$RELEASE_SHA")
+  if bash "${SCRIPT_DIR}/check-tag-ancestry.sh" --at-tip ${release_args[@]+"${release_args[@]}"} \
+      --crate "$CRATE_DIR" --version "$VERSION" HEAD; then
+    if [ -n "$RELEASE_SHA" ]; then
+      echo "[PASS] merged-main: HEAD (${head_sha}) is the named release SHA on origin/main" >&2
+    else
+      echo "[PASS] merged-main: HEAD (${head_sha}) is the tip of a releasable ref" >&2
+    fi
     return 0
   fi
   if [ "${PREFLIGHT_ALLOW_DETACHED:-0}" = "1" ]; then
@@ -500,6 +526,8 @@ check1_merged_main() {
   fi
   echo "[FAIL] merged-main: HEAD (${head_sha}) is not the tip of origin/main or of a" >&2
   echo "       release/<crate>-<semver> branch. Never publish from an unmerged branch." >&2
+  echo "       Later merges on main? Check out the release PR's merge SHA and pass" >&2
+  echo "       --release-sha <sha> (#11706)." >&2
   echo "       Escape hatch (validated release worktrees only): PREFLIGHT_ALLOW_DETACHED=1" >&2
   return 1
 }

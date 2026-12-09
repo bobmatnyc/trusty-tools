@@ -42,8 +42,8 @@ pub struct TmSandboxKey {
 /// Every sandbox key tm wrote into the project tier of `workspace` and into
 /// tm's user tier under `user_tier_dir`.
 ///
-/// Why/What: see the module doc. Nothing in tm calls this to write or delete;
-/// the cleanup mode waits on the owner (#12077).
+/// Why/What: see the module doc. It writes nothing; the one-time cleanup
+/// (`claude_sandbox_cleanup.rs`) shares its record read and matching rule.
 ///
 /// # Errors
 ///
@@ -60,27 +60,67 @@ pub fn detect_tm_sandbox_keys(
     user_tier_dir: &Path,
 ) -> Result<Vec<TmSandboxKey>, SandboxSettingsError> {
     let mut found = Vec::new();
-    let record_path = workspace.join(".trusty-mpm").join(super::ROLE_RECORD_FILE);
-    if let Some(record) = read_object(&record_path)? {
-        // #10102: tm merged every recorded role's policy into the project file.
-        let mut ours = Value::Object(serde_json::Map::new());
-        if let Value::Object(roles) = &record {
-            for policy in roles.values() {
-                super::merge_settings_payload(&mut ours, policy);
-            }
-        }
+    if let Some(ours) = recorded_project_policy(workspace)? {
         for name in ["settings.json", "settings.local.json"] {
             let file = workspace.join(".claude").join(name);
             if let Some(settings) = read_object(&file)? {
-                collect(&file, &settings, &ours, "", &[], &mut found);
+                found.extend(project_keys_in(&file, &settings, &ours));
             }
         }
     }
     let file = user_tier_dir.join("settings.json");
     if let (Some(settings), Some(ours)) = (read_object(&file)?, user_policy(SandboxRole::Pm)) {
-        collect(&file, &settings, &ours, "", &["allowedDomains"], &mut found);
+        found.extend(user_keys_in(&file, &settings, &ours));
     }
     Ok(found)
+}
+
+/// The union of every role policy in `workspace`'s role record; `None` when
+/// there is no record.
+///
+/// Why: #10102 — tm merged every recorded role's policy into the project
+/// file, so the union is what tm wrote there. #12077: the cleanup reads the
+/// same union.
+///
+/// # Errors
+///
+/// [`SandboxSettingsError::Unreadable`] for a record that exists but cannot
+/// be read or is not a JSON object.
+pub(super) fn recorded_project_policy(
+    workspace: &Path,
+) -> Result<Option<Value>, SandboxSettingsError> {
+    let record_path = workspace.join(".trusty-mpm").join(super::ROLE_RECORD_FILE);
+    let Some(record) = read_object(&record_path)? else {
+        return Ok(None);
+    };
+    let mut ours = Value::Object(serde_json::Map::new());
+    if let Value::Object(roles) = &record {
+        for policy in roles.values() {
+            super::merge_settings_payload(&mut ours, policy);
+        }
+    }
+    Ok(Some(ours))
+}
+
+/// Each project-tier key or list entry of `settings` (read from `file`) that
+/// equals the recorded policy `ours`: the one matching rule (#12077).
+pub(super) fn project_keys_in(file: &Path, settings: &Value, ours: &Value) -> Vec<TmSandboxKey> {
+    let mut found = Vec::new();
+    collect(file, settings, ours, "", &[], &mut found);
+    found
+}
+
+/// The user-tier lists that are tm's only as a whole: 1.14.15 replaced
+/// `allowedDomains` outright, so a list that differs at all is the user's.
+pub(super) const USER_WHOLE_LISTS: &[&str] = &["allowedDomains"];
+
+/// Each user-tier key or list entry of `settings` (read from `file`) that
+/// equals tm's exact value set `ours` (#12077): the detector's and the
+/// cleanup's one matching rule for that tier.
+pub(super) fn user_keys_in(file: &Path, settings: &Value, ours: &Value) -> Vec<TmSandboxKey> {
+    let mut found = Vec::new();
+    collect(file, settings, ours, "", USER_WHOLE_LISTS, &mut found);
+    found
 }
 
 /// Record in `out` each leaf of `ours` that `have` holds with the same value.
@@ -139,7 +179,7 @@ fn collect(
 }
 
 /// A list entry's label: an object's `name`, a string's text, else its JSON.
-fn entry_label(entry: &Value) -> String {
+pub(super) fn entry_label(entry: &Value) -> String {
     match entry {
         Value::String(text) => text.clone(),
         Value::Object(map) => match map.get("name") {
@@ -151,7 +191,15 @@ fn entry_label(entry: &Value) -> String {
 }
 
 /// The JSON object in `path`; `None` when the file does not exist.
-fn read_object(path: &Path) -> Result<Option<Value>, SandboxSettingsError> {
+pub(super) fn read_object(path: &Path) -> Result<Option<Value>, SandboxSettingsError> {
+    Ok(read_text_object(path)?.map(|(_, value)| value))
+}
+
+/// [`read_object`] with the text it parsed, for an order-keeping rewrite
+/// (#12077).
+pub(super) fn read_text_object(
+    path: &Path,
+) -> Result<Option<(String, Value)>, SandboxSettingsError> {
     let bad = |why: String| SandboxSettingsError::Unreadable {
         path: path.to_path_buf(),
         why,
@@ -162,7 +210,7 @@ fn read_object(path: &Path) -> Result<Option<Value>, SandboxSettingsError> {
         Err(e) => return Err(bad(e.to_string())),
     };
     match serde_json::from_str::<Value>(&text) {
-        Ok(value) if value.is_object() => Ok(Some(value)),
+        Ok(value) if value.is_object() => Ok(Some((text, value))),
         Ok(_) => Err(bad("not a JSON object".to_owned())),
         Err(e) => Err(bad(e.to_string())),
     }

@@ -1,0 +1,18 @@
+{
+  "version": 3,
+  "argv": [
+    "next",
+    "--request"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "MR0000\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

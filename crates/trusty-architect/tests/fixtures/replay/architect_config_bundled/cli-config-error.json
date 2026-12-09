@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "argv": [
+    "poll-interval"
+  ],
+  "stdin": "",
+  "env": {
+    "ARCHITECT_CONFIG": "{ROOT}/cfg/bad.json"
+  },
+  "files": {
+    "cfg/bad.json": "{\"poll_interval_s\": 0}\n",
+    "cfg/ok.json": "{\"poll_interval_s\": 30, \"owner_name\": \"Sample Owner\"}\n"
+  },
+  "reads": [
+    "cfg/bad.json"
+  ],
+  "stdout": "",
+  "stderr": "architect_config: {ROOT}/cfg/bad.json: poll_interval_s: must be a whole number of seconds, at least 1\n",
+  "exit": 2,
+  "writes": {}
+}

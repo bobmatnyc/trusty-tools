@@ -139,7 +139,9 @@ async fn spawn_search_daemon(indexes: serde_json::Value) -> crate::uds_mock::Moc
 /// directory that cannot exist is refused by the kernel immediately (#6285).
 /// Test: itself.
 #[tokio::test]
+// #12689: the default key, and the search socket it writes.
 #[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn search_unreachable_is_fail() {
     let _override =
         SearchSocketOverride::point_at(std::path::Path::new("/nonexistent/trusty-search/ts.sock"));
@@ -152,7 +154,9 @@ async fn search_unreachable_is_fail() {
 /// `search.health` and lists the project's own index is `Ok`.
 /// Test: itself.
 #[tokio::test]
+// #12689: the default key, and the search socket it writes.
 #[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn search_reports_the_expected_index() {
     let project = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(project.path().join(".git")).unwrap();
@@ -172,7 +176,9 @@ async fn search_reports_the_expected_index() {
 /// nothing in that state.
 /// Test: itself.
 #[tokio::test]
+// #12689: the default key, and the search socket it writes.
 #[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn search_without_the_expected_index_is_warn() {
     let project = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(project.path().join(".git")).unwrap();
@@ -425,7 +431,11 @@ fn an_absent_path_still_matches_the_recorded_spelling_of_itself() {
 }
 
 #[tokio::test]
-async fn run_doctor_produces_eighty_checks() {
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
+async fn run_doctor_produces_eighty_six_checks() {
+    let _env = super::hang_tests::HermeticDoctorEnv::enter();
     // Issue #2158 added the `deployment` probe (nine → ten); issue #2246
     // adds `oauth_token` (ten → eleven); issue #2876 adds `skill_staleness`
     // and `legacy_sources` (eleven → thirteen); DOC-42 / issue #2889 adds
@@ -483,6 +493,12 @@ async fn run_doctor_produces_eighty_checks() {
     // #8928 step 3 adds sccache_socket (seventy-seven → seventy-eight).
     // #10037 adds gh_account_dir_tokens (seventy-eight → seventy-nine).
     // #10041 adds claude_json_secrets (seventy-nine → eighty).
+    // #12267 adds launchd_addr_flag (eighty-one → eighty-two).
+    // #12263 adds summarizer (eighty-two → eighty-three).
+    // #12266 adds architect_sched (eighty-three → eighty-four; the tally above
+    // missed one addition, the list below is the count).
+    // #10184 adds skill_sources (eighty-four → eighty-five).
+    // #12849 adds console_launchd (eighty-five → eighty-six).
     //
     // The test NAME had drifted four additions behind the tally above by the
     // time #6586 landed — it still read `thirty_two`. Renaming it is part of
@@ -513,6 +529,8 @@ async fn run_doctor_produces_eighty_checks() {
         "skill_unmanaged",
         // #6586: a bundled skill an older binary left at a project's own tier.
         "skill_project_tier",
+        // #10184: git skill sources and their freshness.
+        "skill_sources",
         "legacy_sources",
         "legacy_overrides",
         // #8453: the resolved session profile, or why it fell back to PM.
@@ -545,6 +563,8 @@ async fn run_doctor_produces_eighty_checks() {
         "search_project_duplicate_index",
         "search_project_two_checkouts",
         "search_project_map_unreadable",
+        // #10535: stored-state counts from `search.project.health`.
+        "search_index_orphan_parked",
         // #10042: the trusty-events bus socket — serving, absent or stale.
         "events",
         "worktrees",
@@ -566,6 +586,10 @@ async fn run_doctor_produces_eighty_checks() {
         "gh_account",
         // #7311: rtk is an install dependency; never run rtk init.
         "rtk",
+        // #12263: whether trusty-summarizer is on PATH.
+        "summarizer",
+        // #12266: the installed trusty-architect-sched and its release.
+        "architect_sched",
         // #7097: whether the issues opened this week carry the milestone,
         // project and component label the ticketing standard requires.
         "issue_audit_recent",
@@ -577,8 +601,7 @@ async fn run_doctor_produces_eighty_checks() {
         "hooks_contamination",
         "hooks_foreign_conflict",
         "hooks_build_tree_binary",
-        // #7490: the lifecycle event a tm-provisioned file has no group for.
-        "hooks_missing_tm_group",
+        // #12077 part 4c: `hooks_missing_tm_group` is retired.
         // #8454: the egress-guard entry in every tm-provisioned file.
         "egress_guard",
         "tcc_taint",
@@ -611,10 +634,14 @@ async fn run_doctor_produces_eighty_checks() {
         "tmux_options",
         // #8415: the launchd ProcessType of the jobs that start tmux servers.
         "launchd_process_type",
+        // #12267: a daemon plist still passing the deprecated `--addr`.
+        "launchd_addr_flag",
         // #8415: the observed priority of the running tmux server.
         "tmux_priority",
         // #8926: trusty-* TCP listeners against the ADR-0032 allowlist.
         "tcp_listeners",
+        // #12849: the trusty-console launchd job.
+        "console_launchd",
         // #6529: pseudo-terminal headroom — a session leak exhausts it and the
         // next spawn fails with a bare ENXIO.
         "pty_headroom",
@@ -1246,14 +1273,18 @@ fn a_root_with_no_file_name_yields_no_ids_and_no_panic() {
 /// An inventory that never finishes costs the `worktrees` row, which becomes
 /// the timeout row; the outer guard turns a missing bound into a failure.
 #[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn a_never_finishing_inventory_yields_the_worktrees_timeout_row() {
+    let _env = super::hang_tests::HermeticDoctorEnv::enter();
     let root = tempfile::tempdir().expect("repos root");
     let active = LiveClaims::foreign(Vec::new());
     let battery = battery_with_inventory(
         None,
         root.path(),
         &active,
-        std::future::pending::<Option<WorktreeOrphanCounts>>(),
+        std::future::pending::<InventoryOutcome>(),
         std::time::Duration::from_millis(50),
     );
     let checks = tokio::time::timeout(std::time::Duration::from_secs(60), battery)
@@ -1264,6 +1295,84 @@ async fn a_never_finishing_inventory_yields_the_worktrees_timeout_row() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].status, CheckStatus::Unknown);
     assert!(rows[0].message.contains("timed out"), "{}", rows[0].message);
+}
+
+/// #12218: a scan that stopped at its deadline costs only the `worktrees` row,
+/// which reads timed out rather than as a count, and every other check runs.
+#[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
+async fn a_deadline_reached_inventory_yields_the_timeout_row_and_the_rest_still_run() {
+    let _env = super::hang_tests::HermeticDoctorEnv::enter();
+    let root = tempfile::tempdir().expect("repos root");
+    let active = LiveClaims::foreign(Vec::new());
+    let limit = std::time::Duration::from_secs(5);
+    let checks = battery_with_inventory(
+        None,
+        root.path(),
+        &active,
+        async { InventoryOutcome::DeadlineReached },
+        limit,
+    )
+    .await;
+
+    let rows: Vec<&DoctorCheck> = checks.iter().filter(|c| c.name == "worktrees").collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].status, CheckStatus::Unknown);
+    assert!(rows[0].message.contains("timed out"), "{}", rows[0].message);
+    for later in ["worktree_disk", "rust_build_env"] {
+        assert!(
+            checks.iter().any(|c| c.name == later),
+            "`{later}` must still run after a timed-out inventory; got {:?}",
+            checks.iter().map(|c| &c.name).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// #12218: the battery runs with no counts and its row is replaced, so a finished
+/// inventory's counts must still reach the `worktrees` row.
+#[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
+async fn a_finished_inventory_puts_its_counts_in_the_worktrees_row() {
+    let _env = super::hang_tests::HermeticDoctorEnv::enter();
+    let root = tempfile::tempdir().expect("repos root");
+    let active = LiveClaims::foreign(Vec::new());
+    let counts = WorktreeOrphanCounts {
+        total: 7,
+        live: 3,
+        unknown: 4,
+        orphaned: 0,
+    };
+    let checks = battery_with_inventory(
+        None,
+        root.path(),
+        &active,
+        async move { InventoryOutcome::Counts(counts) },
+        std::time::Duration::from_secs(30),
+    )
+    .await;
+    let rows: Vec<&DoctorCheck> = checks.iter().filter(|c| c.name == "worktrees").collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].status, CheckStatus::Ok, "{}", rows[0].message);
+    assert!(
+        rows[0].message.contains("7 worktree(s) examined"),
+        "{}",
+        rows[0].message
+    );
+}
+
+/// #12218: the inventory bound fits the 15 s budget `tm doctor` is held to,
+/// with room for the rest of the battery and the daemon rows.
+#[test]
+fn the_worktree_inventory_bound_fits_the_doctor_budget() {
+    let budget = std::time::Duration::from_secs(15);
+    assert!(
+        WORKTREE_INVENTORY_TIMEOUT * 3 / 2 < budget,
+        "{WORKTREE_INVENTORY_TIMEOUT:?} leaves no room under the {budget:?} doctor budget"
+    );
 }
 
 /// #11885: a timeout row replaces the `worktrees` row that read the missing

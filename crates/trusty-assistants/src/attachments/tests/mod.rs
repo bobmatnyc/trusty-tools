@@ -2,6 +2,8 @@
 
 mod isolation_tests;
 mod manifest_tests;
+// #12832: the markdown write.
+mod markdown_tests;
 mod model_input_tests;
 mod store_tests;
 

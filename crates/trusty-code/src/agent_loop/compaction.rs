@@ -287,6 +287,7 @@ mod tests {
             tool_call_id: None,
             name: None,
             cache_control: None,
+            reasoning: Vec::new(),
         }];
 
         assert_eq!(estimate_total_tokens(&messages), estimate_tokens(arguments));
@@ -330,6 +331,7 @@ mod tests {
                 tool_call_id: None,
                 name: None,
                 cache_control: None,
+                reasoning: Vec::new(),
             });
             messages.push(ChatMessage::tool_result(
                 format!("call_{i}"),
@@ -462,6 +464,7 @@ mod tests {
             tool_call_id: None,
             name: None,
             cache_control: None,
+            reasoning: Vec::new(),
         }];
 
         assert_eq!(

@@ -1,0 +1,2 @@
+Added
+- `il::ready::op_ready`, the port of `datg_ready.op_ready` with Python's exit code, every reason line (remediation hints included) and the `{written_at, hold}` info record (#12298). It takes the readiness rules from the new shared `ledger::fresh::unmet` and the freshness verdict from `il::freshness::fresh`, and reads `state.json` with Python's error text. The golden in `tests/fixtures/ready/` is recorded from the bundled scripts at `30bd7c3ca7` and replayed by `tests/ready_parity.rs`. `ledger::fresh::ready`, which `tm` restart reads, keeps its words.

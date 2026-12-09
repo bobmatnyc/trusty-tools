@@ -481,3 +481,30 @@ fn api_copy_request_without_source_keeps_the_old_wire_shape() {
     );
     assert!(request.source.is_none());
 }
+
+/// Why: #11786 AC8 — a Keychain time-out's text named no item and no cause.
+/// What: the `keychain` time-out text names the item's service and a macOS
+/// Keychain authorization prompt as the likely cause; another backend's
+/// text names neither. Red before the fix: neither was named.
+/// Test: itself.
+#[test]
+fn keychain_timeout_text_names_the_item_service_and_the_prompt() {
+    let timeout = |backend: &str| SecretsError::Timeout {
+        backend: backend.to_owned(),
+        operation: "get",
+        vault: "trusty-secrets.agents-deny-migrated".to_owned(),
+        key: "trusty/acme/web".to_owned(),
+        waited: std::time::Duration::from_secs(5),
+    };
+    let text = timeout("keychain").to_string();
+    assert!(
+        text.contains("Keychain item `trusty-secrets.agents-deny-migrated`"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Keychain authorization prompt") && text.contains("Always Allow"),
+        "{text}"
+    );
+    let text = timeout("onepassword").to_string();
+    assert!(!text.contains("authorization prompt"), "{text}");
+}

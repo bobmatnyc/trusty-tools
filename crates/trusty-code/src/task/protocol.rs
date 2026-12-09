@@ -138,6 +138,16 @@ struct TaskRunRequestParams {
     context: Option<String>,
     #[serde(default)]
     model_override: Option<String>,
+    /// (#12518) Backend for the delegated agents. With `model_override` the
+    /// pair is pinned on every delegation; alone, each delegate keeps its own
+    /// model on this backend. An unknown name is `invalid_params`.
+    #[serde(default)]
+    provider_override: Option<crate::provider::RouteProvider>,
+    /// (#12518) Backend for the top-level agent's model (`pm_model`, else
+    /// the agent's own). An unknown name, or an agent that does not load, is
+    /// `invalid_params`.
+    #[serde(default)]
+    pm_provider: Option<crate::provider::RouteProvider>,
     /// (#8030) Pins the TOP-LEVEL agent's model for this run, the sibling
     /// `model_override` never had — that field only ever rewired the
     /// DELEGATED engineer, so a caller could not repoint the agent that
@@ -171,6 +181,28 @@ struct TaskRunRequestParams {
     /// mode.
     #[serde(default)]
     session_id: Option<String>,
+    /// (#12518) A tm-managed session id (a UUID): mint the session under it
+    /// when unknown, adopt it when known.
+    ///
+    /// Why: tm names the session (`TM_MANAGED_SESSION_ID`) before tcode runs,
+    /// and the name must survive a daemon restart. `session_id` cannot carry
+    /// it: that field is a strict "must exist" contract
+    /// (`task_run_unknown_session_id_errors`) ta, the GUI and the TUI rely on.
+    /// What: `#[serde(default)]` — omitted keeps the pre-#12518 behaviour, and
+    /// an old daemon ignores the field. A non-UUID, or the field set together
+    /// with `session_id`, is `-32003 invalid_argument`. A known id runs the
+    /// reuse arm's project, workstream and shape guards; an unknown one mints
+    /// under exactly that id (`SessionRegistry::create_with_id`). The client
+    /// resolves the env var; the daemon never reads it. Wire surface shared
+    /// with `session.create` and `tcode run-task`.
+    /// Test: `task::protocol::tests::task_run_mints_under_an_unknown_managed_session_id`,
+    /// `task::protocol::tests::task_run_managed_session_id_survives_a_registry_restart`,
+    /// `task::protocol::tests::task_run_adopts_a_known_managed_session_id`,
+    /// `task::protocol::tests::task_run_managed_session_id_adopt_keeps_the_project_guard`,
+    /// `task::protocol::tests::task_run_rejects_a_malformed_managed_session_id`,
+    /// `task::protocol::tests::task_run_rejects_session_id_with_managed_session_id`.
+    #[serde(default)]
+    managed_session_id: Option<String>,
     /// #2059: per-call `HarnessMode` override (vision spec §5.9's tier-2
     /// precedence source, above `.claude/settings.json` and below
     /// `TRUSTY_CODE_MODE`). Leniently parsed by
@@ -234,8 +266,9 @@ struct TaskRunRequestParams {
 }
 
 /// `task.run(task_description, agent_name?, context?, model_override?,
-/// session_id?, mode?, deadline_secs?, project?, workstream_id?,
-/// no_delegate?, pm_model?, max_turns?) -> { session_id, status, mode }`.
+/// session_id?, managed_session_id?, mode?, deadline_secs?, project?, workstream_id?,
+/// no_delegate?, pm_model?, max_turns?, pm_provider?, provider_override?)
+/// -> { session_id, status, mode }`.
 ///
 /// Why: the single entry point that turns a request into a running
 /// background execution.
@@ -368,58 +401,59 @@ async fn task_run_with_permissions(
     let agent_name = p
         .agent_name
         .unwrap_or_else(|| DEFAULT_TASK_RUN_AGENT_NAME.to_string());
+    // #12518: the PM's provider is folded into its model here; a PM that
+    // does not load fails the call rather than pinning the default model.
+    let pm_model =
+        crate::provider::resolve_pinned_route(&agents_dir, &agent_name, p.pm_model, p.pm_provider)
+            .map_err(|e| RpcError::invalid_params(format!("task.run: pm_provider: {e}")))?;
 
     // #8184: the shape this run ACTUALLY executes, which is also the one
     // persisted on the session — the two can never disagree, see the
     // immutability guard on the reuse arm below.
     let mut effective_no_delegate = p.no_delegate;
-    let session_id = match &p.session_id {
-        Some(id) => {
-            let existing = registry.status(id)?; // propagate session_not_found verbatim
-            // HIGH finding (code-critic, PR #3189): a session's persisted
-            // binding is authoritative once created — reject a per-call
-            // `project` that would silently redirect the run to a DIFFERENT
-            // root than `session.status`/`session.list` will keep reporting.
-            if project_given && existing.binding.root() != binding.root() {
-                return Err(RpcError::invalid_argument(format!(
-                    "task.run: project `{}` does not match session `{id}`'s existing binding \
-                     `{}` — a session's persisted binding is authoritative; project may only \
-                     restate it, not change it",
-                    binding
-                        .label()
-                        .unwrap_or_else(|| "<projectless>".to_string()),
-                    existing
-                        .binding
-                        .label()
-                        .unwrap_or_else(|| "<projectless>".to_string()),
-                )));
+    // #12518: a tm-managed id is mint-or-adopt; it never combines with the
+    // strict `session_id`.
+    if p.session_id.is_some() && p.managed_session_id.is_some() {
+        return Err(RpcError::invalid_argument(
+            "task.run: send session_id or managed_session_id, not both",
+        ));
+    }
+    let managed =
+        crate::session::managed_id::parse_param(p.managed_session_id.as_deref(), "task.run")?;
+    // #12518 (S2a): where a minted managed session writes its durable slots.
+    let mut durable_target = None;
+    let existing = match (&p.session_id, &managed) {
+        // Strict: an unknown id propagates `session_not_found` verbatim.
+        // #12518 (S2b): a durable one is restored first; memory down fails closed.
+        (Some(id), _) => Some(registry.restore_strict(id, &binding).await?),
+        // #12518: unknown is restored from memory, else minted below; an
+        // unreadable memory fails closed.
+        (None, Some(id)) => match registry.lookup_managed(id, &binding).await? {
+            crate::session::registry::AdoptLookup::Known(session) => Some(*session),
+            crate::session::registry::AdoptLookup::Mint(target) => {
+                durable_target = target;
+                None
             }
-            // (Issue #3298, DOC-48 §4.1 AC-1.3) A REUSED session's own
-            // persisted `workstream_id` is likewise authoritative — the
-            // exact same rule as the `project` check just above, applied to
-            // the sibling binding. `None` here never rejects: ambient
-            // default-targeting (§4.2) applies only at a session's FIRST
-            // binding, never re-applied on reuse.
-            crate::workstreams::protocol::check_workstream_immutable(
-                existing.workstream_id,
-                p.workstream_id.as_deref(),
+        },
+        (None, None) => None,
+    };
+    let session_id = match existing {
+        Some(existing) => {
+            // Project (PR #3189), workstream (#3298) and agent shape (#8184)
+            // are authoritative on a reused session; see `check_adopt_guards`.
+            crate::session::managed_id::check_adopt_guards(
                 "task.run",
+                &existing,
+                project_given.then_some(&binding),
+                p.workstream_id.as_deref(),
+                if p.no_delegate {
+                    crate::session::managed_id::ShapeRequest::Solo
+                } else {
+                    crate::session::managed_id::ShapeRequest::Unstated
+                },
             )?;
-            // (#8184) A session's agent SHAPE is immutable once set, the same
-            // rule as `binding` and `workstream_id` above and for the same
-            // reason: `session.status`/`session.list` keep reporting the
-            // persisted value, so a call that ran a DIFFERENT shape would be
-            // the silent record-vs-run divergence those two guards exist to
-            // prevent (PR #3189). A run may only restate the session's shape.
-            if p.no_delegate && !existing.no_delegate {
-                return Err(RpcError::invalid_argument(format!(
-                    "task.run: no_delegate does not match session `{id}`'s own delegating shape \
-                     — a session's agent shape is persisted at creation and authoritative; \
-                     create a session with `delegate: false` for a single-agent run"
-                )));
-            }
             effective_no_delegate = existing.no_delegate;
-            id.clone()
+            existing.id
         }
         None => {
             // (PR #3354 code-critic HIGH 2) Validate the workstream target
@@ -436,17 +470,23 @@ async fn task_run_with_permissions(
                 || {
                     // #8184: record THIS call's shape on the session it mints,
                     // so a later turn against the same session inherits it.
-                    registry
-                        .create_with_delegation(
-                            p.task_description.clone(),
-                            Some(agent_name.clone()),
-                            binding.clone(),
-                            p.no_delegate,
-                        )
-                        .id
+                    let task = p.task_description.clone();
+                    let agent = Some(agent_name.clone());
+                    match &managed {
+                        // #12518: mint under the managed id. A concurrent call
+                        // that minted it first is `already_exists`, returned
+                        // before any workstream bind.
+                        Some(id) => registry
+                            .create_with_id(id.clone(), task, agent, binding.clone(), p.no_delegate)
+                            .map(|s| s.id),
+                        None => Ok(registry
+                            .create_with_delegation(task, agent, binding.clone(), p.no_delegate)
+                            .id),
+                    }
                 },
             )
             .await?;
+            registry.track_durable(&session_id, durable_target);
             if let Some(ws_id) = target {
                 registry.bind_workstream(&session_id, ws_id)?;
             }
@@ -456,6 +496,10 @@ async fn task_run_with_permissions(
 
     let mode = crate::mode::resolve_mode(p.mode.as_deref(), binding.root());
     registry.set_mode(&session_id, mode)?;
+    // #12518: the record and a running `/job` are durable before the run.
+    registry
+        .durable_begin_run(&session_id, &p.task_description)
+        .await;
 
     let llm = build_llm_client()?;
     let task_params = TaskRunParams {
@@ -465,9 +509,11 @@ async fn task_run_with_permissions(
         binding: binding.clone(),
         agents_dir,
         model_override: p.model_override,
+        // #12518: applied per delegate by `run_task::pin_delegates`.
+        engineer_provider: p.provider_override,
         // #8030/#8128: both carried straight through — the CLI already
         // applied its flag-then-env tiers before the request was built.
-        pm_model: p.pm_model,
+        pm_model,
         max_turns: p.max_turns,
         mode,
         deadline_secs: p.deadline_secs,
@@ -502,3 +548,7 @@ async fn task_run_with_permissions(
 #[cfg(test)]
 #[path = "protocol_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "protocol_durable_tests.rs"]
+mod durable_tests;

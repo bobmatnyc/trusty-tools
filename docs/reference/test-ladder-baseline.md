@@ -17,9 +17,9 @@ Risk labels map onto the rungs (1–2 Low, 3–4 Normal, 5–6 High).
 
 | # | Change class | Risk | PR gate, in short |
 |---|---|---|---|
-| 1 | Docs, comments, changelog fragments only | Low | Doc gates only (`check_sld.sh`, `check_test_pointers.sh`, plus doc-numbers / line-cap if touched). No Cargo test by default. |
-| 2 | Test-only stabilization — flake fix, fixture, test harness | Low | `fmt --check` + `test -p <crate> --no-fail-fast`, with the flake re-run ~10× |
-| 3 | Localized behavior inside one crate | Normal | `fmt --check` + `check` + `clippy` + `test --no-fail-fast`, all `-p <crate>`, plus one regression test that provably failed before, plus doc gates if a doc comment changed (`check_line_cap.sh`, `check_changelog_fragment.sh`, `check_test_pointers.sh`) |
+| 1 | Docs, comments, changelog fragments only | Low | Doc gates only (`check_sld.sh`, `check_test_pointers.sh`, plus doc-numbers / line-cap if touched), plus `scripts/member-gate-lints.sh --rung 1` (the static CI-only scans). No Cargo test by default. |
+| 2 | Test-only stabilization — flake fix, fixture, test harness | Low | `fmt --check` + `test -p <crate> --no-fail-fast`, with the flake re-run ~10×, plus `scripts/member-gate-lints.sh --rung 2` |
+| 3 | Localized behavior inside one crate | Normal | `fmt --check` + `check` + `clippy` + `test --no-fail-fast`, all `-p <crate>`, plus one regression test that provably failed before, plus doc gates if a doc comment changed (`check_line_cap.sh`, `check_changelog_fragment.sh`, `check_test_pointers.sh`), plus `scripts/member-gate-lints.sh --rung 3` (adds the rustdoc broken-link ratchet and the trusty-okf boundary; rungs 4–6 pass their own number) |
 | 4 | **Cross-crate change** — public API or shared library (`trusty-common`, `trusty-embedderd`, …) | Normal → High | Rung 3 on the library, then `check --workspace` + `test -p <consumer> --no-fail-fast` for **each direct dependent** |
 | 5 | Cross-crate contract, persistence, security, process lifecycle, **release tooling** | High | Rung 4, plus `--include-ignored` integration coverage, failure-path/concurrency tests, and a `code-critic` round |
 | 6 | **UI / API surface** — Svelte UIs, MCP tool schemas, HTTP routes | High | Rung 3 or 4 for the Rust side, plus the UI package's own test/build and one binary smoke run — with direct UI/API evidence, not just crate tests |
@@ -49,6 +49,21 @@ Risk labels map onto the rungs (1–2 Low, 3–4 Normal, 5–6 High).
   (`git grep -n 'intent(demo):' -- <promoted paths>`). Rule:
   `content/skills/tm-workflow/references/completion-standard.md`, "Demo and POC
   Work".
+
+### The CI-only script checks run in the member gate (#12452, #12542)
+
+Thirteen script checks run in CI and nowhere else, so a rollup member, which
+has no PR, reached the rollup without them (#12448, #12538, #12540).
+`scripts/member-gate-lints.sh --rung <N>` runs them locally. Run it before a
+member head is offered to a rollup, and before any PR push. Every failure fails
+the gate; none is a warning. The check list, the CI step each mirrors, and its
+scope: [ci-gates.md](ci-gates.md#running-cis-script-checks-locally-12542).
+
+The static scans run at every rung, as CI runs them on every change set. The
+two checks that build start at rung 3: the rustdoc ratchet (`cargo doc
+--workspace` once per feature lane; it has no per-crate mode, see
+[ci-scripts.md](ci-scripts.md)) and the trusty-okf boundary (`cargo check -p
+trusty-okf`). Self-test: `scripts/member-gate-lints_selftest.sh`.
 
 ## Per-Rung Gate Commands
 

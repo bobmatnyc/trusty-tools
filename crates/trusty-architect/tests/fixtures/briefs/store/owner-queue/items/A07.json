@@ -1,0 +1,17 @@
+{
+  "answer": "Right",
+  "answered_at": "2026-11-23T11:00:00Z",
+  "id": "A07",
+  "kind": "question",
+  "options": [
+    {
+      "label": "Left"
+    },
+    {
+      "label": "Right"
+    }
+  ],
+  "status": "answered",
+  "title": "No rec",
+  "version": 1
+}

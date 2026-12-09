@@ -65,14 +65,16 @@ pub const DEFAULT_LOAD_FACTOR: f64 = 2.0;
 /// Test: `capacity_defaults_match_the_owner_ruling`.
 pub const DEFAULT_FREE_MEMORY_FLOOR_MB: u64 = 8192;
 
-/// Default root for the per-slot build directories (#8261).
+/// Directory name of the default slot pool under the tools dir (#8261).
 ///
-/// Why: deliberately a SIBLING of `~/.trusty-tools/cargo-target` rather than a
-/// child, so a slot directory can never be mistaken for the shared target
-/// directory it was cloned from, and so deleting the pool cannot take the warm
-/// shared cache with it.
-/// Test: `capacity_defaults_match_the_owner_ruling`.
-pub const DEFAULT_SLOT_POOL_ROOT: &str = "~/.trusty-tools/cargo-target-pool";
+/// Why: deliberately a SIBLING of the shared `cargo-target` directory rather
+/// than a child, so a slot directory can never be mistaken for the shared
+/// target directory it was cloned from, and so deleting the pool cannot take
+/// the warm shared cache with it.
+/// What: joined onto the configured `<config dir>/.trusty-tools` (#11821).
+/// Test: `capacity_defaults_match_the_owner_ruling`,
+/// `the_default_slot_pool_root_follows_the_configured_config_dir`.
+pub const SLOT_POOL_SUBDIR: &str = "cargo-target-pool";
 
 /// The widest `load_factor` an operator may set.
 ///
@@ -186,8 +188,9 @@ pub struct BuildersConfig {
 
     /// Where the per-slot build directories live.
     ///
-    /// `None` → [`DEFAULT_SLOT_POOL_ROOT`]. A leading `~` expands against the
-    /// home directory, the same as `build.cargo_target_dir` already does.
+    /// `None` → [`SLOT_POOL_SUBDIR`] under the configured tools dir. A leading
+    /// `~` expands against the home directory, the same as
+    /// `build.cargo_target_dir` already does.
     pub slot_pool_root: Option<String>,
 }
 
@@ -241,15 +244,18 @@ impl BuildersConfig {
     /// type. Expansion uses the same helper `build.cargo_target_dir` does, so
     /// the two keys cannot disagree about what `~` means.
     /// What: `home` is explicit so every test is hermetic and nothing under this
-    /// function can reach the real home directory.
-    /// Test: `the_slot_pool_root_expands_a_leading_tilde`.
+    /// function can reach the real home directory. Unset, the pool is
+    /// [`SLOT_POOL_SUBDIR`] under `home`'s configured tools dir, the same base
+    /// the shared `cargo-target` sibling resolves against.
+    /// Test: `the_slot_pool_root_expands_a_leading_tilde`,
+    /// `the_default_slot_pool_root_follows_the_configured_config_dir`.
     #[must_use]
     pub fn effective_slot_pool_root(&self, home: &std::path::Path) -> std::path::PathBuf {
-        let template = self
-            .slot_pool_root
-            .as_deref()
-            .unwrap_or(DEFAULT_SLOT_POOL_ROOT);
-        trusty_common::workspace_layout::expand_tilde(template, home)
+        match self.slot_pool_root.as_deref() {
+            Some(template) => trusty_common::workspace_layout::expand_tilde(template, home),
+            // #11821: the default follows install.toml's config dir, not `$HOME`.
+            None => crate::core::config_base::tools_root_under(home).join(SLOT_POOL_SUBDIR),
+        }
     }
 
     /// One line per deprecated key this section still carries (#8261).
@@ -434,6 +440,29 @@ mod tests {
         assert_eq!(
             cfg.effective_slot_pool_root(std::path::Path::new("/home/x")),
             std::path::Path::new("/home/x/.trusty-tools/cargo-target-pool"),
+        );
+    }
+
+    /// #11821 P7-f3: with no `slot_pool_root`, the pool sits under the
+    /// configured config dir's `.trusty-tools`, not under `$HOME`.
+    #[test]
+    fn the_default_slot_pool_root_follows_the_configured_config_dir() {
+        let root = tempfile::tempdir().expect("temp root");
+        let home = root.path().join("home");
+        let cfg_dir = root.path().join("elsewhere");
+        let install = trusty_common::install_paths::install_file_path(&home);
+        std::fs::create_dir_all(install.parent().expect("install file has a parent"))
+            .expect("tools dir");
+        std::fs::write(
+            &install,
+            format!("config_dir = {:?}\n", cfg_dir.display().to_string()),
+        )
+        .expect("install file");
+        assert_eq!(
+            BuildersConfig::default().effective_slot_pool_root(&home),
+            cfg_dir
+                .join(trusty_common::install_paths::TOOLS_DIR_NAME)
+                .join("cargo-target-pool"),
         );
     }
 

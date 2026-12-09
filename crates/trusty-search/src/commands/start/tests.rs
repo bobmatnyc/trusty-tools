@@ -1008,13 +1008,14 @@ fn backend_respects_quantized_env_only_ort_and_in_process() {
 /// Why: env vars are global; leaking changes between tests causes flakiness
 /// in parallel runs. Mirrors `embedder_supervisor::tests::EnvGuard` — kept
 /// local here rather than shared, since that one is private to its module.
-struct EnvGuard {
+// #12754: `pub(super)` so the sibling `tests_12365` restores what it sets.
+pub(super) struct EnvGuard {
     key: String,
     old: Option<String>,
 }
 
 impl EnvGuard {
-    fn set(key: &str, value: &str) -> Self {
+    pub(super) fn set(key: &str, value: &str) -> Self {
         let old = std::env::var(key).ok();
         // SAFETY: `#[serial]` guarantees no other test mutates env concurrently.
         unsafe { std::env::set_var(key, value) }
@@ -2537,3 +2538,8 @@ fn lock_holder_is_stale_only_when_the_image_postdates_its_start() {
         LockHolder::HealthyPeer
     );
 }
+
+// #12582: the graceful python embedder re-arms after a fall back to ort. A
+// child of this module so it reuses the private fakes above.
+#[path = "tests_12582.rs"]
+mod tests_12582;

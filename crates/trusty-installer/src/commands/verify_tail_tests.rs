@@ -24,6 +24,7 @@ fn row(member: &str, health: &str) -> VerifyRow {
         budget_exhausted: false,
         down_state: None,
         verify_bootstrapped: false,
+        not_applicable: None,
     }
 }
 
@@ -51,6 +52,7 @@ fn launchd_member(binary: &str) -> StableMember {
         required: true,
         soft: false,
         internal: false,
+        no_contract_verbs: false,
     }
 }
 
@@ -175,6 +177,7 @@ fn verify_one_does_not_kickstart_a_healthy_launchd_daemon() {
         &launchd_member(ts::PROBEABLE_BINARY),
         AGGREGATE_POLL_BUDGET,
         &kicks,
+        true,
     );
     ts::clear_data_dir_override(&dir);
 
@@ -216,6 +219,7 @@ fn verify_one_kickstarts_a_genuinely_down_launchd_daemon() {
         &launchd_member(ts::PROBEABLE_BINARY),
         Duration::from_secs(1),
         &kicks,
+        true,
     );
     ts::clear_data_dir_override(&dir);
 
@@ -235,6 +239,87 @@ fn verify_one_kickstarts_a_genuinely_down_launchd_daemon() {
         !row.verify_bootstrapped,
         "with no plist on disk the #3841 fallback must not run"
     );
+}
+
+/// Why: #12875 — on Linux nothing starts a launchd member or the trusty-mpm
+/// supervisor, so every such daemon read `down` and `tctl install` exited 2
+/// with nothing broken.
+/// What: with `launchd: false`, a refused `Launchd` member and a refused
+/// `OwnVerb` member each get a "not applicable on Linux" row, no kickstart and no
+/// poll, and a report of only those rows verifies.
+/// Test: This is the test.
+#[test]
+fn verify_one_off_macos_excuses_a_refused_launchd_daemon_12875() {
+    use crate::commands::test_support as ts;
+    let _guard = ts::ENV_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = ts::stub_data_dir(ts::PROBEABLE_BINARY, &ts::dead_addr());
+
+    let kicks = FakeKickstarter::default();
+    let launchd = launchd_member(ts::PROBEABLE_BINARY);
+    let own_verb = StableMember {
+        manage: ManageStrategy::OwnVerb,
+        ..launchd_member(ts::PROBEABLE_BINARY)
+    };
+    let rows: Vec<VerifyRow> = [launchd, own_verb]
+        .iter()
+        .map(|m| verify_one_with(m, AGGREGATE_POLL_BUDGET, &kicks, false))
+        .collect();
+    ts::clear_data_dir_override(&dir);
+
+    assert!(
+        kicks.calls.borrow().is_empty(),
+        "{:?}",
+        kicks.calls.borrow()
+    );
+    for row in &rows {
+        assert_eq!(
+            row.not_applicable.as_deref(),
+            Some(crate::commands::not_applicable::NO_LAUNCHD),
+            "{row:?}"
+        );
+        assert_eq!(row.health, health_str::DOWN);
+        assert!(!row.kickstarted && row.down_state.is_none(), "{row:?}");
+        assert!(
+            optional_annotation(row).contains("not applicable on Linux"),
+            "{}",
+            optional_annotation(row)
+        );
+    }
+    assert!(VerifyTailReport::build(true, rows).verified);
+}
+
+/// Why: #12875 Fail-Open Check — the Linux excuse covers "nothing listening"
+/// only. A required daemon that answers with an error is a real failure on
+/// every host.
+/// What: with `launchd: false`, a member whose stub answers HTTP 500 gets no
+/// `not_applicable` reason, and its report does not verify.
+/// Test: This is the test.
+#[test]
+fn verify_one_off_macos_still_fails_a_daemon_that_answers_badly_12875() {
+    use crate::commands::test_support as ts;
+    let _guard = ts::ENV_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let addr = ts::stub_seq_blocking(vec![(
+        "HTTP/1.1 500 Internal Server Error",
+        r#"{"error":"boom"}"#,
+    )]);
+    let dir = ts::stub_data_dir(ts::PROBEABLE_BINARY, &addr);
+
+    let kicks = FakeKickstarter::default();
+    let row = verify_one_with(
+        &launchd_member(ts::PROBEABLE_BINARY),
+        AGGREGATE_POLL_BUDGET,
+        &kicks,
+        false,
+    );
+    ts::clear_data_dir_override(&dir);
+
+    assert_eq!(row.not_applicable, None, "{row:?}");
+    assert_eq!(row.health, health_str::DOWN);
+    assert!(
+        kicks.calls.borrow().is_empty(),
+        "an answer is never kickstarted"
+    );
+    assert!(!VerifyTailReport::build(true, vec![row]).verified);
 }
 
 /// Why: the JSON envelope is a contract; pin its shape.
@@ -608,6 +693,9 @@ impl super::super::service_bootstrap::ServiceEnv for FakeServiceEnv {
     fn is_loaded(&self, _binary: &str) -> bool {
         false
     }
+    fn enable(&self, binary: &str) -> anyhow::Result<()> {
+        anyhow::bail!("verify_tail never enables ({binary})")
+    }
     fn bootstrap_fallback(&self, binary: &str) -> anyhow::Result<()> {
         self.fallback_calls.borrow_mut().push(binary.to_owned());
         if self.fail_fallback {
@@ -950,4 +1038,87 @@ fn root_install_tail_writes_no_mcp_json() {
         "uid 0 wrote .mcp.json from the install tail"
     );
     assert!(ok, "the root skip must not change the install verdict");
+}
+
+/// Selected members for the #12485 tests: two launchd daemons and a non-daemon.
+fn mixed_selection() -> Vec<StableMember> {
+    let tool = StableMember {
+        daemon: false,
+        manage: ManageStrategy::None,
+        ..launchd_member("trusty-review")
+    };
+    vec![
+        launchd_member("trusty-search"),
+        launchd_member("trusty-memory"),
+        tool,
+    ]
+}
+
+/// REGRESSION (#12485): `--no-service` verifies binaries and versions only.
+///
+/// Why: on a remote Linux host the tail polled ~60s for daemons the flag never started, then
+/// started them through its probes, and ended NOT VERIFIED with exit 2.
+/// What: with services disabled, neither the project stages nor any per-daemon
+/// verify (probe, kickstart, poll, fallback) runs, the report verifies, and it
+/// names the skipped daemons and the command that starts them.
+/// Test: This is the test.
+#[test]
+fn no_service_verify_probes_no_daemon_12485() {
+    let stages = std::cell::Cell::new(0u32);
+    let kick = FakeKickstarter::default();
+    let report = run_verify_tail_with(
+        &mixed_selection(),
+        false,
+        || {
+            stages.set(stages.get() + 1);
+            true
+        },
+        |m, _| {
+            kick.kickstart(&m.binary);
+            row(&m.crate_name, health_str::DOWN)
+        },
+    );
+    assert_eq!(stages.get(), 0, "--no-service ran the project stages");
+    assert!(
+        kick.calls.borrow().is_empty(),
+        "--no-service reached a daemon: {:?}",
+        kick.calls.borrow()
+    );
+    assert!(report.verified, "the opt-out must not read as NOT VERIFIED");
+    assert!(report.members.is_empty());
+    let skipped = report
+        .services_skipped
+        .expect("skipped checks are reported");
+    assert_eq!(skipped.daemons, ["trusty-search", "trusty-memory"]);
+    assert_eq!(skipped.run, START_THEN_CHECK);
+    assert!(skipped.then.contains("`tctl ensure`"), "{}", skipped.then);
+}
+
+/// Why (#12485): the opt-out branch must not swallow the default path.
+/// What: with services enabled, the stages run once and every daemon member is
+/// verified; a down daemon still fails the verdict.
+/// Test: This is the test.
+#[test]
+fn service_verify_still_probes_every_daemon_12485() {
+    let stages = std::cell::Cell::new(0u32);
+    let mut verified = Vec::new();
+    let report = run_verify_tail_with(
+        &mixed_selection(),
+        true,
+        || {
+            stages.set(stages.get() + 1);
+            true
+        },
+        |m, _| {
+            verified.push(m.crate_name.clone());
+            row(&m.crate_name, health_str::DOWN)
+        },
+    );
+    assert_eq!(stages.get(), 1);
+    assert_eq!(verified, ["trusty-search", "trusty-memory"]);
+    assert!(
+        !report.verified,
+        "a down daemon still fails with services on"
+    );
+    assert!(report.services_skipped.is_none());
 }

@@ -16,9 +16,13 @@ What: two shapes, one module.
 Structured block (#11133, DOC-89 v1): one fenced `il` block of `key: value` lines; parse_block reads it and
   rejects on the first violation (never repairs, never masks a secret). parse_handback returns the block
   result when a block is present, else parse_pulse: the block wins, the legacy line stays accepted.
-Mode: warn (default) or refuse (config.task_mode in a datg state, $TASK_TAG_MODE, or local/task-mode).
-Misses are appended to inbox/task-compliance.jsonl. CLI: `relay-check` (for a relay wrapper; the shipped relay.sh does not call it yet), `has-tag TEXT`.
-#11101: ported from the Architect prototype; the voice-relay marker matches any name, not one owner's.
+Mode: warn (default) or refuse: `[pm] task_ref_mode` in tm's config.toml, the one setting (#12897); tm's daemon and PM
+  guard read it through the Rust tag_mode::mode_in, whose rules mode_in follows. $TASK_TAG_MODE and local/task-mode
+  are removed: relay-check names each one still present on stderr and ignores it. A config.toml that cannot be read,
+  or a setting mode_in refuses, is warn with one stderr line naming the fault.
+Misses are appended to inbox/task-compliance.jsonl. CLI: `relay-check` (scripts/relay.sh calls it before typing),
+  `has-tag TEXT`, and `mode` (prints warn or refuse; relay.sh asks it when relay-check itself fails). relay-check passes only a ledger id (`Task: zz-T0x@0101`, `Task: zz-T0x`; not `T93`) and exempts by
+  flag only: --urgent, --no-task (a framework cue) and --owner (the owner's own words). No text exempts a relay (#12897).
 Test: tests/test_task_tag.py, tests/test_il_block.py
 """
 import argparse
@@ -31,7 +35,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
-IL_ID = r"[a-z][a-z0-9]{1,7}-T[0-9a-f]{2}"
+IL_ID = r"[a-z][a-z0-9]{1,7}-T[0-9a-km-np-z]{2}"   # #11135: base 34 (ids36.DIGIT_RE); hex ids still match
 DASH_ID = r"T[0-9a-f]{2,4}"
 LOOSE_RE = re.compile(
     rf"(?<![\w-])Task:[ \t]*(?:(?P<il>{IL_ID})(?:@(?P<stamp>\d{{4}}))?|(?P<dash>{DASH_ID}))(?![\w@-])")
@@ -41,10 +45,13 @@ STRICT_RE = re.compile(
     r"(?: \| est: (?P<est>[^|\n]{1,60}?))?"
     r"(?: \| remaining: (?P<remaining>[^|\n]{1,200}?))?"
     r"(?: \| pct: (?P<pct>\d{1,3})%?)?$")
-VOICE_RE = re.compile(r"\[[A-Za-z][A-Za-z .-]{0,39} via Codex")   # #11101: `[<owner name> via Codex ...]`
+# #12897: the relay check's ledger-only token: an IL id, optional @MMDD; never a dashboard id.
+IL_REF_RE = re.compile(rf"(?<![\w-])Task:[ \t]*{IL_ID}(?:@\d{{4}})?(?![\w@-])")
 GRAMMAR = "Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>"
 MODES = ("warn", "refuse")
-REFUSE_EXIT = 3   # relay-check exits 3 only for an explicit refusal; any other failure (usage error, crash) lets the relay send
+DEFAULT_MODE = "warn"   # #12897: TaskRefMode's compiled default in trusty-mpm
+SETTING = "[pm] task_ref_mode"
+REFUSE_EXIT = 3   # relay-check exits 3 only for an explicit refusal; on any other failure relay.sh types nothing in refuse mode
 
 
 def inbox():
@@ -100,21 +107,186 @@ def strip_tags(text):
     return "\n".join(ln for ln in (text or "").splitlines() if not TAGLINE_RE.match(ln.strip()))
 
 
+def mode_in(text):
+    """(mode, None), (None, None) when nothing sets the key, or (None, reason) for a setting the scan cannot trust.
+
+    #12897: the twin of the Rust tag_mode::mode_in, which tm's daemon and PM hook also call, so one file gives one
+    mode everywhere. `#` and blank lines are skipped; a `[a.b]` header opens that table (`[[name]]` opens none); a key
+    line `k.j = v` names `<table>.k.j`. The key is pm.task_ref_mode by a `[pm]` table, a dotted key or a
+    `pm = { ... }` inline table; its value is one basic or literal string, `warn` or `refuse`, then nothing or a `#`
+    comment. A leading BOM is dropped, and the lines a value spans (a multi-line array or a triple-quoted
+    string, see _Open) are skipped, never read as headers or keys. A reason for a bad value, the key set twice, pm defined
+    twice, a header with no closing `]`, or a value still open at the end of the text.
+    """
+    table, pm_defined, found, open_ = [], False, None, _Open()
+    # #12968: a BOM is not whitespace, so it would hide the first `[pm]`.
+    for raw in text.removeprefix("\ufeff").split("\n"):
+        if open_.is_open():
+            open_.feed(raw)
+            continue
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[["):
+            table = None
+            continue
+        if line.startswith("["):
+            name, sep, _ = line[1:].partition("]")
+            if not sep:
+                return None, f"the table header {line} has no closing ]"
+            table = _key_path(name)
+            if table == ["pm"]:
+                if pm_defined:
+                    return None, "the [pm] table is defined more than once"
+                pm_defined = True
+            continue
+        key, sep, value = line.partition("=")
+        if not sep:
+            continue
+        open_.feed(value)
+        if table is None:
+            continue
+        path, value = table + _key_path(key), value.strip()
+        if path == ["pm", "task_ref_mode"]:
+            word = value
+        elif path == ["pm"] and value.startswith("{"):
+            if pm_defined:
+                return None, "the [pm] table is defined more than once"
+            pm_defined = True
+            word = _inline_value(value)
+            if word is None:
+                continue
+        else:
+            continue
+        mode, err = _mode_word(word)
+        if err:
+            return None, err
+        if found:
+            return None, f"{SETTING} is set more than once"
+        found = mode
+    if open_.is_open():
+        return None, "a value (an array or a multi-line string) is not closed"
+    return found, None
+
+
+class _Open:
+    """What a value leaves open at the end of a line: bracket depth and a multi-line string's closing delimiter.
+
+    #12968: a header-looking line inside a multi-line array (`[1, 2],`) or a triple-quoted string (`[pm]`) is value
+    text; read as a header it moves the scan to another table and `refuse` degrades to `warn`. Twin of the Rust
+    tag_mode::Open."""
+
+    def __init__(self):
+        self.depth, self.string = 0, None
+
+    def is_open(self):
+        return self.depth > 0 or self.string is not None
+
+    def feed(self, text):
+        i = 0
+        while i < len(text):
+            c = text[i]
+            if self.string:
+                if self.string == '"' * 3 and c == "\\":
+                    i += 2
+                elif text.startswith(self.string, i):
+                    self.string, i = None, i + 3
+                else:
+                    i += 1
+                continue
+            if c == "#":
+                return
+            if c in "\"'":
+                if text.startswith(c * 3, i):
+                    self.string, i = c * 3, i + 3
+                    continue
+                i += 1
+                while i < len(text) and text[i] != c:
+                    i += 2 if c == '"' and text[i] == "\\" else 1
+            elif c in "[{":
+                self.depth += 1
+            elif c in "]}":
+                self.depth = max(0, self.depth - 1)
+            i += 1
+
+
+def _key_path(key):
+    """A dotted key's parts, each stripped and with one pair of quotes removed."""
+    out = []
+    for part in key.split("."):
+        part = part.strip()
+        if len(part) >= 2 and part[0] == part[-1] and part[0] in "\"'":
+            part = part[1:-1]
+        out.append(part)
+    return out
+
+
+def _inline_value(value):
+    """The task_ref_mode value inside a `{ ... }` inline table, or None."""
+    body = value[1:]
+    end = body.rfind("}")
+    if end >= 0:
+        body = body[:end]
+    for pair in body.split(","):
+        key, sep, val = pair.partition("=")
+        if sep and _key_path(key) == ["task_ref_mode"]:
+            return val.strip()
+    return None
+
+
+def _mode_word(value):
+    bad = (None, f'{SETTING} is {value}, not "warn" or "refuse"')
+    if not value or value[0] not in "\"'":
+        return bad
+    inner, sep, rest = value[1:].partition(value[0])
+    rest = rest.strip()
+    if not sep or (rest and not rest.startswith("#")) or inner not in MODES:
+        return bad
+    return inner, None
+
+
+def _removed(name):
+    return f"task_tag: {name} is removed and ignored; set {SETTING} in tm's config.toml"
+
+
+def mode_read():
+    """(mode, notes): `[pm] task_ref_mode` from tm's config.toml, and the stderr lines the read owes (#12897).
+
+    notes holds one line per removed setting present ($TASK_TAG_MODE non-empty, then local/task-mode), then one line
+    for a config dir that does not resolve, a file that cannot be read or a malformed value; each of those is warn.
+    An absent file or key is warn, silently.
+    """
+    notes = []
+    if os.environ.get("TASK_TAG_MODE"):
+        notes.append(_removed("TASK_TAG_MODE"))
+    if os.path.exists(os.path.join(ROOT, "local", "task-mode")):
+        notes.append(_removed("local/task-mode"))
+    unread = f"task_tag: tm's config.toml could not be read; {SETTING} uses the default ({DEFAULT_MODE})"
+    try:
+        with open(config_file(), encoding="utf-8") as f:
+            text = f.read()
+    except FileNotFoundError:
+        return DEFAULT_MODE, notes
+    except (OSError, ValueError):   # ValueError: architect_config.ConfigError, or bytes that are not UTF-8
+        return DEFAULT_MODE, notes + [unread]
+    word, err = mode_in(text)
+    if err:
+        notes.append(f"task_tag: {err}; using the default ({DEFAULT_MODE})")
+    return word or DEFAULT_MODE, notes
+
+
+def config_file():
+    """tm's config.toml: `<config dir>/.trusty-mpm/config.toml`; raises architect_config.ConfigError."""
+    import architect_config   # lazy: only a mode read pays the import
+    return os.path.join(architect_config.install_mpm_root(), "config.toml")
+
+
 def mode(override=None):
-    """warn (default) or refuse: override, $TASK_TAG_MODE, then the one word in local/task-mode."""
+    """warn (default) or refuse: a caller's override (relay-check passes the mode it already read), else
+    `[pm] task_ref_mode` (mode_read; its notes are dropped here)."""
     if override in MODES:
         return override
-    env = os.environ.get("TASK_TAG_MODE")
-    if env in MODES:
-        return env
-    try:
-        with open(os.path.join(ROOT, "local", "task-mode"), encoding="utf-8") as f:
-            word = f.read().strip()
-        if word in MODES:
-            return word
-    except OSError:
-        pass
-    return "warn"
+    return mode_read()[0]
 
 
 def log_miss(kind, reason, who=""):
@@ -128,14 +300,20 @@ def log_miss(kind, reason, who=""):
         pass
 
 
-def relay_check(text, kind="", urgent=False, no_task=False, session="", mode_override=None):
-    """(exit code, message) for a relay. Refuses only a task-assign relay with no Task token in refuse mode.
+def has_task_ref(text):
+    """A ledger `Task: <id>` token anywhere in text (the Rust task_ref with TaskAnchor::Token); never `T93`."""
+    return bool(IL_REF_RE.search(text or ""))
 
-    Urgent relays, voice-relay turns and every kind but task-assign never refuse and are not logged.
+
+def relay_check(text, kind="", urgent=False, no_task=False, session="", mode_override=None, owner=False):
+    """(exit code, message) for a relay. Refuses only a task-assign relay with no ledger Task token in refuse mode.
+
+    #12897: exemption is by flag only: urgent, no_task (a framework cue), owner (the owner's own words), or a kind
+    other than task-assign. Those never refuse and are not logged. The text never exempts a relay.
     """
-    if urgent or VOICE_RE.search(text or "") or (text or "").lstrip().startswith("URGENT") or kind != "task-assign":
+    if urgent or no_task or owner or kind != "task-assign":
         return 0, ""
-    if no_task or has_task(text):
+    if has_task_ref(text):
         return 0, ""
     log_miss("relay", "task-assign relay without a Task token", session)
     msg = "relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)"
@@ -147,7 +325,7 @@ def relay_check(text, kind="", urgent=False, no_task=False, session="", mode_ove
 # ---- structured IL block (DOC-89 v1, #11133 phase 1) ------------------------------------------------
 # #11133: phase 1 parses the block beside the legacy line; no hook enforces it yet (DOC-89 section 12).
 
-BLOCK_ID = r"[a-z][a-z0-9]{1,7}-[GDAT][0-9a-f]{2}"
+BLOCK_ID = r"[a-z][a-z0-9]{1,7}-[GDAT][0-9a-km-np-z]{2}"   # #11135: base 34; hex ids still match
 BLOCK_ID_RE = re.compile(rf"^{BLOCK_ID}$")
 BLOCK_FENCE_RE = re.compile(r"^(`{3,}|~{3,})[ \t]*il[ \t]*$")
 BLOCK_LINE_RE = re.compile(r"^([a-z]+): (.+)$")
@@ -213,7 +391,7 @@ def _secret_shape(value):
 
 def _check_id(value, letters, key):
     if not BLOCK_ID_RE.match(value) or value.split("-")[1][0] not in letters:
-        return f"{key}: bad id {value!r} (want <code>-<{'|'.join(letters)}><hex2>, code [a-z][a-z0-9]{{1,7}})"
+        return f"{key}: bad id {value!r} (want <code>-<{'|'.join(letters)}><b34x2>, code [a-z][a-z0-9]{{1,7}})"
     return None
 
 
@@ -328,14 +506,25 @@ def main(argv=None):
     rc.add_argument("--kind", default="")
     rc.add_argument("--urgent", action="store_true")
     rc.add_argument("--no-task", action="store_true")
+    rc.add_argument("--owner", action="store_true")
     rc.add_argument("--session", default="")
     rc.add_argument("text")
     ht = sub.add_parser("has-tag")
     ht.add_argument("text")
+    sub.add_parser("mode")   # #12897: relay.sh's failure arm asks the mode alone
     a = ap.parse_args(argv)
     if a.verb == "has-tag":
         return 0 if has_task(a.text) else 1
-    code, msg = relay_check(a.text, a.kind, a.urgent, a.no_task, a.session)
+    if a.verb == "mode":
+        word, notes = mode_read()
+        for note in notes:
+            print(note, file=sys.stderr)
+        print(word)
+        return 0
+    word, notes = mode_read()   # #12897: the one setting; a removed one is named
+    for note in notes:
+        print(note, file=sys.stderr)
+    code, msg = relay_check(a.text, a.kind, a.urgent, a.no_task, a.session, mode_override=word, owner=a.owner)
     if msg:
         print(msg, file=sys.stderr)
     return REFUSE_EXIT if code == 1 else code

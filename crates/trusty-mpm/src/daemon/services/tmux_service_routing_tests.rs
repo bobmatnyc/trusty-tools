@@ -82,3 +82,51 @@ async fn an_unroutable_socket_neither_captures_nor_sends_10101() {
         std::fs::read_to_string(&log)
     );
 }
+
+/// #11090: after a tmux-side rename is followed, a send and a capture for
+/// the session resolved by its NEW name target that name on the session's
+/// own server, never the old one.
+/// Test: this function IS the test.
+#[serial_test::serial]
+#[tokio::test]
+async fn capture_and_send_reach_a_followed_rename_11090() {
+    use crate::session_manager::rename_follow_tests::{PaneTmux, SERVER};
+    let (_dir, bin, log) = fake_tmux();
+    let socket = crate::core::tmux_server::ambient_socket_dir().join("tm-ws-zz-11090");
+    let state = crate::daemon::state::DaemonState::new();
+    let mut session = Session::new(SessionId::new(), "/tmp/p", ControlModel::Tmux, None);
+    session.tmux_name = "tm-alpha".to_owned();
+    session.tmux_socket = Some(socket);
+    session.tmux_identity = Some(crate::core::session::TmuxIdentity {
+        pane_id: "%5".into(),
+        server: SERVER.into(),
+        session_id: "$3".into(),
+    });
+    state.register_session(session);
+    let ws = PaneTmux::new(&["tm-beta"], &[("%5", SERVER, "tm-beta")]);
+    let mut default = PaneTmux::default();
+    default
+        .servers
+        .insert("tm-ws-zz-11090".to_owned(), std::sync::Arc::clone(&ws));
+    assert_eq!(
+        state
+            .follow_legacy_renames_on(&default, &Default::default())
+            .len(),
+        1
+    );
+
+    let renamed = state.find_session("tm-beta").expect("resolves by new name");
+    let captured = crate::core::tmux::with_tmux_binary(bin, async {
+        let _ = TmuxService::send_command(&renamed, "echo hi");
+        TmuxService::capture(&renamed, 10)
+    })
+    .await;
+    assert!(captured.contains("pane line"), "{captured:?}");
+    let lines = std::fs::read_to_string(&log).expect("tmux ran");
+    assert!(lines.contains("tm-beta"), "{lines}");
+    assert!(!lines.contains("tm-alpha"), "{lines}");
+    assert!(
+        lines.lines().all(|l| l.starts_with("-L tm-ws-zz-11090 ")),
+        "{lines}"
+    );
+}

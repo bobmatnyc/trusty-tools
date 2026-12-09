@@ -1122,28 +1122,59 @@ fn a_malformed_resume_id_grants_nothing_8983() {
 
 /// Error arm (Fail-Open Check): a resume on a workspace tmux server reads the
 /// granted pane's `claude` on that server, and the default server is never
-/// asked. The pane's pid is this test process; its child `claude` (the test
-/// binary reached through a link named `claude`) is the one found. Red on
-/// 2df3760494, whose grant had no socket and read the default server.
+/// asked. The pane's pid is a `sh` this test starts; its one child `claude`
+/// (the test binary reached through a link named `claude`) is the one found.
+/// Red on 2df3760494, whose grant had no socket and read the default server.
+/// #12084: red too when the pane pid is this test process, because the decoy
+/// `claude` child of the test process has the lower pid and is found first.
 #[serial_test::serial]
 #[tokio::test]
 async fn a_resume_rebind_reads_the_claude_on_the_grants_own_server() {
+    use std::io::BufRead as _;
     let dir = crate::test_support::hermetic_temp_dir();
     // #11061: not a `/bin/sleep` link, which uutils `sleep` refuses.
     use crate::test_support::fake_claude;
     let link = fake_claude::sleeper_named(dir.path(), "claude");
-    let mut claude = std::process::Command::new(&link)
+    // #12084: a stray `claude` child of the test process, as a parallel test
+    // leaves one; the pane's own `claude` must be read, never this one.
+    let mut decoy = std::process::Command::new(&link)
         .args(fake_claude::argv())
         .env(fake_claude::SECS_ENV, "30")
+        .stdout(std::process::Stdio::null())
         .spawn()
-        .expect("spawn claude");
+        .expect("spawn decoy claude");
+    // #12084: the pane is a `sh` of this test's own, not the shared test
+    // process, so its only `claude` child is the one this test started.
+    let mut pane = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("\"$0\" \"$@\" >/dev/null & echo $!; wait")
+        .arg(&link)
+        .args(fake_claude::argv())
+        .env(fake_claude::SECS_ENV, "30")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn pane shell");
+    let mut first = String::new();
+    std::io::BufReader::new(pane.stdout.take().expect("pane stdout"))
+        .read_line(&mut first)
+        .expect("read the pane's claude pid");
+    let pid: u32 = first.trim().parse().expect("the pane's claude pid");
+    // #12084: `$!` is known at fork, before the exec names the child `claude`.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !crate::core::process::process_name_is_claude(pid) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the pane's child {pid} never ran as claude"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     let log = dir.path().join("calls.log");
     let script = format!(
         "#!/bin/sh\necho \"$*\" >> '{}'\n\
          if [ \"$1\" = -L ] && [ \"$2\" = tm-ws-resume ] && [ \"$3\" = display-message ]; then \
          echo {}; fi\nexit 0\n",
         log.display(),
-        std::process::id()
+        pane.id()
     );
     let bin = dir.path().join("fake-tmux");
     trusty_common::exec_stub::write_executable(&bin, script).expect("fake tmux");
@@ -1167,9 +1198,15 @@ async fn a_resume_rebind_reads_the_claude_on_the_grants_own_server() {
         })
     })
     .await;
-    let pid = claude.id();
-    let _ = claude.kill();
-    let _ = claude.wait();
+    // #12084: end the pane's `claude` first, so the `sh` waiting on it exits.
+    let _ = nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(pid as i32),
+        nix::sys::signal::Signal::SIGKILL,
+    );
+    let _ = pane.kill();
+    let _ = pane.wait();
+    let _ = decoy.kill();
+    let _ = decoy.wait();
 
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(got.map(|c| c.pid), Ok(pid), "{calls}");
@@ -1177,4 +1214,201 @@ async fn a_resume_rebind_reads_the_claude_on_the_grants_own_server() {
         calls.lines().all(|l| l.starts_with("-L tm-ws-resume ")),
         "the default server was asked: {calls}"
     );
+}
+
+/// Run one session through the hook path a `tm prompt` run takes when
+/// `headless`, or an interactive session otherwise: a socket `SessionStart`
+/// that binds a `claude` which has since exited, then a `SessionEnd`. The
+/// last event is then aged past one reap interval, as two reap ticks see it.
+async fn ended_bound_session(state: &std::sync::Arc<DaemonState>, headless: bool) -> SessionId {
+    use crate::daemon::rpc::sessions_legacy_ops::{ingest_hook, ingest_hook_from_socket_with};
+    let session = SessionId::new();
+    let payload = if headless {
+        serde_json::json!({ crate::core::headless_prompt::HEADLESS_PAYLOAD_KEY: true })
+    } else {
+        serde_json::json!({})
+    };
+    let post = |event| crate::daemon::api::HookPost {
+        session_id: session.0.to_string(),
+        event,
+        payload: payload.clone(),
+    };
+    let claude = exited_claude();
+    let bind =
+        move |held: std::sync::Arc<DaemonState>,
+              id: SessionId,
+              _peer: crate::daemon::services::delegation_repair_caller::RepairPeer| async move {
+            held.bind_session_claude(id, claude)
+        };
+    ingest_hook_from_socket_with(state, post(HookEvent::SessionStart), None, bind)
+        .await
+        .expect("SessionStart ingested");
+    assert_eq!(state.session_claudes().get(session), Some(claude), "bound");
+    ingest_hook(state, post(HookEvent::SessionEnd))
+        .await
+        .expect("SessionEnd ingested");
+
+    let window = std::time::Duration::from_secs(crate::daemon::REAP_INTERVAL_SECS + 1);
+    let long_ago = std::time::Instant::now()
+        .checked_sub(window)
+        .expect("the host has been up longer than one reap interval");
+    state
+        .session_claudes()
+        .events
+        .lock()
+        .insert(session, long_ago);
+    session
+}
+
+/// #9879 AC4: a finished `tm prompt` run's record outlives the reaper. Its
+/// bound `claude` is gone and its last event is older than a reap interval,
+/// yet the lookup `tm sessions info` and `tm sessions events` use still finds
+/// it, by id and by name, reading Stopped.
+#[tokio::test]
+async fn a_finished_headless_run_outlives_the_reaper_9879() {
+    use crate::core::session::SessionStatus;
+    let root = tempfile::tempdir().expect("tempdir");
+    let state = std::sync::Arc::new(daemon_at(root.path()));
+    let session = ended_bound_session(&state, true).await;
+
+    for tick in 0..2 {
+        let result = state.reap_against(&std::collections::HashSet::new());
+        assert_eq!(result.reaped, 0, "tick {tick}: {result:?}");
+    }
+
+    let by_id = state
+        .find_session(&session.0.to_string())
+        .expect("tm sessions info finds the run by id");
+    assert_eq!(by_id.status, SessionStatus::Stopped);
+    let by_name = state
+        .find_session(&by_id.tmux_name)
+        .expect("tm sessions info finds the run by name");
+    assert_eq!(by_name.id, session);
+    let events =
+        crate::daemon::rpc::sessions_legacy_ops::session_events(&state, &session.0.to_string())
+            .expect("events");
+    assert!(
+        events.events.len() >= 2,
+        "SessionStart and SessionEnd are kept: {:?}",
+        events.events
+    );
+}
+
+/// #9879 AC4: the exemption is the finished headless run only. An
+/// interactive session that went through the same path, one whose record
+/// reads Stopped but carries no mark, and a headless run whose record no
+/// longer reads Stopped, are all still reaped.
+#[tokio::test]
+async fn the_reaper_still_removes_an_ended_interactive_session_9879() {
+    use crate::core::session::SessionStatus;
+    let root = tempfile::tempdir().expect("tempdir");
+    let state = std::sync::Arc::new(daemon_at(root.path()));
+    let interactive = ended_bound_session(&state, false).await;
+    let stopped = ended_bound_session(&state, false).await;
+    state.update_session(&stopped, |s| s.status = SessionStatus::Stopped);
+    let reopened = ended_bound_session(&state, true).await;
+    state.update_session(&reopened, |s| s.status = SessionStatus::Active);
+
+    let result = state.reap_against(&std::collections::HashSet::new());
+
+    assert_eq!(result.reaped, 3, "{result:?}");
+    assert!(state.session(interactive).is_none(), "interactive reaped");
+    assert!(
+        state.session(stopped).is_none(),
+        "a Stopped record with no mark is reaped"
+    );
+    assert!(
+        state.session(reopened).is_none(),
+        "a live-reading record is reaped"
+    );
+}
+
+/// #9879 AC4: a kept headless run's record stays, but the reaper still
+/// stales its live delegations, as it did before the run was kept.
+#[tokio::test]
+async fn a_kept_headless_run_has_its_delegations_staled_9879() {
+    use crate::core::agent::DelegationStatus;
+    let root = tempfile::tempdir().expect("tempdir");
+    let state = std::sync::Arc::new(daemon_at(root.path()));
+    let session = ended_bound_session(&state, true).await;
+    state.upsert_delegation(Delegation::observed(session, "engineer", "task", None));
+
+    let result = state.reap_against(&std::collections::HashSet::new());
+
+    assert_eq!(result.reaped, 0, "{result:?}");
+    assert!(state.session(session).is_some(), "the record is kept");
+    assert_eq!(delegation_status(&state, session), DelegationStatus::Stale);
+}
+
+/// #9879 AC4: a headless `SessionEnd` for an id the daemon holds no record
+/// of leaves no mark.
+#[tokio::test]
+async fn a_headless_session_end_without_a_record_leaves_no_mark_9879() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let state = std::sync::Arc::new(daemon_at(root.path()));
+    let session = SessionId::new();
+    let post = crate::daemon::api::HookPost {
+        session_id: session.0.to_string(),
+        event: HookEvent::SessionEnd,
+        payload: serde_json::json!({ crate::core::headless_prompt::HEADLESS_PAYLOAD_KEY: true }),
+    };
+
+    crate::daemon::rpc::sessions_legacy_ops::ingest_hook(&state, post)
+        .await
+        .expect("SessionEnd ingested");
+
+    assert!(state.session(session).is_none());
+    assert!(!state.session_claudes().is_finished_headless(session));
+    assert!(state.session_claudes().finished_headless.lock().is_empty());
+}
+
+/// #9879 AC4: removing a kept headless run's record clears its mark.
+#[tokio::test]
+async fn removing_a_kept_headless_run_clears_its_mark_9879() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let state = std::sync::Arc::new(daemon_at(root.path()));
+    let session = ended_bound_session(&state, true).await;
+    assert!(state.session_claudes().is_finished_headless(session));
+
+    assert!(state.remove_session(session).is_some());
+
+    assert!(!state.session_claudes().is_finished_headless(session));
+}
+
+/// #9879 AC4: at most [`MAX_KEPT_HEADLESS_RUNS`] runs are kept. One more
+/// drops the oldest mark, and the reaper removes that record while the
+/// newest is still found Stopped.
+#[tokio::test]
+async fn the_oldest_kept_headless_run_is_reaped_past_the_bound_9879() {
+    use crate::core::session::SessionStatus;
+    let root = tempfile::tempdir().expect("tempdir");
+    let state = std::sync::Arc::new(daemon_at(root.path()));
+    let oldest = ended_bound_session(&state, true).await;
+    for _ in 1..MAX_KEPT_HEADLESS_RUNS {
+        state
+            .session_claudes()
+            .note_finished_headless(SessionId::new());
+    }
+    assert!(
+        state.session_claudes().is_finished_headless(oldest),
+        "within the bound"
+    );
+
+    let newest = ended_bound_session(&state, true).await;
+
+    assert!(
+        !state.session_claudes().is_finished_headless(oldest),
+        "past the bound the oldest mark is cleared"
+    );
+    assert_eq!(
+        state.session_claudes().finished_headless.lock().len(),
+        MAX_KEPT_HEADLESS_RUNS
+    );
+    let result = state.reap_against(&std::collections::HashSet::new());
+    assert_eq!(result.reaped, 1, "{result:?}");
+    assert!(state.find_session(&oldest.0.to_string()).is_none());
+    let kept = state
+        .find_session(&newest.0.to_string())
+        .expect("the newest run is still found");
+    assert_eq!(kept.status, SessionStatus::Stopped);
 }

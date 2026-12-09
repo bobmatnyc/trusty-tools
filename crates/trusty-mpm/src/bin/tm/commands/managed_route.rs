@@ -92,6 +92,8 @@ pub(crate) fn to_command(action: &SessionAction) -> Option<TrustyCommand> {
         SessionAction::Send { id, text } => TrustyCommand::ManagedSend {
             target: id.clone(),
             text: text.clone(),
+            // #12897: always a relay; the CLI offers no way to declare owner.
+            origin: trusty_mpm::client::SendAs::Relay,
         },
         SessionAction::Answer { id, answer } => TrustyCommand::ManagedAnswer {
             target: id.clone(),
@@ -308,8 +310,23 @@ pub(crate) async fn run(
     if let CommandResult::Error(msg) = &result {
         anyhow::bail!("{msg}");
     }
+    if let Some(warning) = cli_warning(&result) {
+        eprintln!("warning: {warning}");
+    }
     println!("{}", render_cli(&result));
     Ok(true)
+}
+
+/// The daemon warning a successful result carries, for stderr (#12897).
+///
+/// Why: `tm session send` installs no tracing subscriber, so a warn-mode
+/// relay notice logged there reached no one.
+/// Test: `cli_warning_reports_the_send_warning`.
+pub(crate) fn cli_warning(result: &CommandResult) -> Option<&str> {
+    match result {
+        CommandResult::ManagedSent { warning, .. } => warning.as_deref(),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -407,7 +424,11 @@ mod tests {
                 id: "x".into(),
                 text: "hi".into()
             }),
-            Some(TrustyCommand::ManagedSend { .. })
+            // #12897: `tm session send` is always a relay.
+            Some(TrustyCommand::ManagedSend {
+                origin: trusty_mpm::client::SendAs::Relay,
+                ..
+            })
         ));
         assert!(matches!(
             to_command(&SessionAction::Answer {
@@ -468,7 +489,9 @@ mod tests {
         );
         assert!(
             to_command(&SessionAction::Resume {
-                id_or_name: "x".into()
+                id_or_name: Some("x".into()),
+                all: false,
+                dry_run: false,
             })
             .is_none()
         );
@@ -530,12 +553,32 @@ mod tests {
         );
     }
 
+    // #12897: the send's warning goes to stderr; stdout stays "sent".
+    #[test]
+    fn cli_warning_reports_the_send_warning() {
+        let warned = CommandResult::ManagedSent {
+            id: "m-1".into(),
+            tmux_name: "tmpm-red-owl".into(),
+            warning: Some("task_id_missing: zz".into()),
+        };
+        assert_eq!(cli_warning(&warned), Some("task_id_missing: zz"));
+        assert_eq!(render_cli(&warned), "sent");
+        let quiet = CommandResult::ManagedSent {
+            id: "m-1".into(),
+            tmux_name: "tmpm-red-owl".into(),
+            warning: None,
+        };
+        assert_eq!(cli_warning(&quiet), None);
+        assert_eq!(cli_warning(&CommandResult::Error("x".into())), None);
+    }
+
     #[test]
     fn render_cli_send_answer_attach() {
         assert_eq!(
             render_cli(&CommandResult::ManagedSent {
                 id: "m-1".into(),
-                tmux_name: "tmpm-red-owl".into()
+                tmux_name: "tmpm-red-owl".into(),
+                warning: None,
             }),
             "sent"
         );

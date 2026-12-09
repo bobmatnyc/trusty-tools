@@ -1,0 +1,295 @@
+{
+ "agent_files": {
+  "a1.jsonl": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Task: aq-T0b@1119\\nGoal: g\\n\\n  Do the thing  \\nmore\"},\"timestamp\":\"2026-11-20T12:00:00.000Z\"}\n{\"type\":\"assistant\",\"message\":{\"id\":\"x\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":1}},\"timestamp\":\"2026-11-20T12:00:00.000Z\"}\n",
+  "a1.meta.json": "{\"toolUseId\": \"tu1\", \"agentType\": \"engineer\", \"description\": \"\"}",
+  "a2.jsonl": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"no task here\"},\"timestamp\":\"2026-11-20T12:00:00.000Z\"}\n",
+  "a2.meta.json": "{\"description\": \"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"}",
+  "a3.jsonl": "{\"message\": {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"pre\\nTask: aq-T1c done\"}]}}\n",
+  "a4.jsonl": "",
+  "a5.jsonl": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Task: aq-T0b@1119x go\"},\"timestamp\":\"2026-11-20T12:00:00.000Z\"}\n"
+ },
+ "data": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Task: aq-T0b do it\"},\"timestamp\":\"2026-11-20T10:00:00.000Z\"}\n{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"usage\":{\"input_tokens\":11,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":10}},\"timestamp\":\"2026-11-20T10:01:40.000Z\"}\n{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"usage\":{\"input_tokens\":16,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":15}},\"timestamp\":\"2026-11-20T10:01:41.000Z\"}\n{\"type\":\"assistant\",\"message\":{\"id\":\"m2\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[{\"type\": \"text\", \"text\": \"Task: T9a here\"}],\"usage\":{\"input_tokens\":5,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":4}},\"timestamp\":\"2026-11-20T10:03:20.000Z\"}\n{\"type\":\"assistant\",\"message\":{\"id\":\"m3\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":6,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":5}},\"timestamp\":\"2026-11-20T10:20:00.000Z\"}\n{\"type\":\"assistant\",\"message\":{\"id\":\"m3\",\"role\":\"assistant\",\"model\":\"claude-y\",\"content\":[],\"usage\":{\"input_tokens\":3,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":2}},\"timestamp\":\"2026-11-20T10:20:01.000Z\"}\n{\"type\":\"assistant\",\"message\":{\"id\":\"m4\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":9}},\"timestamp\":\"2026-08-22T12:00:00.000Z\"}\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Task: zz-T0l no\"},\"timestamp\":\"2026-11-20T10:36:40.000Z\"}\n{\"type\":\"assistant\",\"message\":{\"id\":\"m5\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"usage\":{\"input_tokens\":4,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":3}},\"timestamp\":\"2026-11-20T10:53:20.250Z\"}\n{\"role\":\"assistant\",\"bad json\n{\"type\":\"assistant\",\"message\":{\"id\":\"m6\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"usage\":{\"input_tokens\":7,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":6}},\"timestamp\":\"2026-11-20T11:10:00.000Z\"}",
+ "heads": {
+  "a1": {
+   "head": [
+    "aq-T0b",
+    "engineer",
+    "@1119"
+   ],
+   "stamp": "@1119",
+   "tuid": "tu1"
+  },
+  "a2": {
+   "head": [
+    null,
+    "agent",
+    "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+   ],
+   "stamp": null,
+   "tuid": null
+  },
+  "a3": {
+   "head": [
+    "aq-T1c",
+    "agent",
+    "done"
+   ],
+   "stamp": null,
+   "tuid": null
+  },
+  "a4": {
+   "head": [
+    null,
+    "agent",
+    ""
+   ],
+   "stamp": null,
+   "tuid": null
+  },
+  "a5": {
+   "head": [
+    "aq-T0b",
+    "agent",
+    "@1119x go"
+   ],
+   "stamp": null,
+   "tuid": null
+  },
+  "missing": {
+   "head": [
+    null,
+    "agent",
+    ""
+   ],
+   "stamp": null,
+   "tuid": null
+  }
+ },
+ "last_return": [
+  {
+   "data": "{\"type\":\"assistant\",\"message\":{\"id\":\"a\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[{\"type\": \"text\", \"text\": \"work\\nTask: aq-T0b@1119 | done: shipped\\n\"}],\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":1}},\"timestamp\":\"2026-11-20T12:00:00.000Z\"}\n",
+   "ret": "aq-T0b@1119"
+  },
+  {
+   "data": "{\"type\":\"assistant\",\"message\":{\"id\":\"a\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[{\"type\": \"text\", \"text\": \"Task: aq-T0b@1119 | done: x\"}],\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":1}},\"timestamp\":\"2026-11-20T12:00:00.000Z\"}\n{\"type\":\"assistant\",\"message\":{\"id\":\"b\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[{\"type\": \"text\", \"text\": \"no pulse here\"}],\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":1}},\"timestamp\":\"2026-11-20T12:00:00.000Z\"}\n",
+   "ret": ""
+  },
+  {
+   "data": "{\"type\":\"assistant\",\"message\":{\"id\":\"a\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[{\"type\": \"text\", \"text\": \"Task: aq-T0b@1119 done\"}],\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":1}},\"timestamp\":\"2026-11-20T12:00:00.000Z\"}\n",
+   "ret": "~"
+  },
+  {
+   "data": "{\"type\":\"assistant\",\"message\":{\"id\":\"a\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[{\"type\": \"text\", \"text\": \"Task: T9a@1  |  done:  ok  \"}],\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":1}},\"timestamp\":\"2026-11-20T12:00:00.000Z\"}\n",
+   "ret": "T9a@1"
+  },
+  {
+   "data": "{\"type\":\"assistant\",\"message\":{\"id\":\"a\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":1}},\"timestamp\":\"2026-11-20T12:00:00.000Z\"}\n",
+   "ret": null
+  },
+  {
+   "data": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"},\"timestamp\":\"2026-11-20T12:00:00.000Z\"}\n",
+   "ret": null
+  },
+  {
+   "data": "{\"type\":\"assistant\",\"message\":{\"id\":\"a\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[{\"type\": \"text\", \"text\": \"Task: aq-T0bl@1119 | done: x\"}],\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":3,\"output_tokens\":1}},\"timestamp\":\"2026-11-20T12:00:00.000Z\"}\n",
+   "ret": "~"
+  }
+ ],
+ "now": 1795176000.0,
+ "scan": [
+  {
+   "agent_task": null,
+   "kind": "main",
+   "rows": [
+    [
+     "m1",
+     1795168900.0,
+     15,
+     "aq-T0b",
+     "sticky",
+     16,
+     7,
+     3,
+     "claude-x"
+    ],
+    [
+     "m2",
+     1795169000.0,
+     4,
+     "T9a",
+     "line",
+     5,
+     7,
+     3,
+     "claude-x"
+    ],
+    [
+     "m3",
+     1795170000.0,
+     5,
+     "T9a",
+     "sticky",
+     6,
+     7,
+     3,
+     "claude-y"
+    ],
+    [
+     "m5",
+     1795172000.25,
+     3,
+     "T9a",
+     "sticky",
+     4,
+     7,
+     3,
+     "claude-x"
+    ]
+   ],
+   "sticky_in": {
+    "sticky_task": null,
+    "sticky_ts": null
+   },
+   "sticky_out": {
+    "sticky_task": "T9a",
+    "sticky_ts": 1795169000.0
+   },
+   "used": 1945
+  },
+  {
+   "agent_task": null,
+   "kind": "main",
+   "rows": [
+    [
+     "m1",
+     1795168900.0,
+     15,
+     "aq-T0b",
+     "sticky",
+     16,
+     7,
+     3,
+     "claude-x"
+    ],
+    [
+     "m2",
+     1795169000.0,
+     4,
+     "T9a",
+     "line",
+     5,
+     7,
+     3,
+     "claude-x"
+    ],
+    [
+     "m3",
+     1795170000.0,
+     5,
+     "T9a",
+     "sticky",
+     6,
+     7,
+     3,
+     "claude-y"
+    ],
+    [
+     "m5",
+     1795172000.25,
+     3,
+     "T9a",
+     "sticky",
+     4,
+     7,
+     3,
+     "claude-x"
+    ]
+   ],
+   "sticky_in": {
+    "sticky_task": "T5x",
+    "sticky_ts": 1795168000.0
+   },
+   "sticky_out": {
+    "sticky_task": "T9a",
+    "sticky_ts": 1795169000.0
+   },
+   "used": 1945
+  },
+  {
+   "agent_task": "aq-T1c",
+   "kind": "agent",
+   "rows": [
+    [
+     "m1",
+     1795168900.0,
+     15,
+     "aq-T1c",
+     "prompt",
+     16,
+     7,
+     3,
+     "claude-x"
+    ],
+    [
+     "m2",
+     1795169000.0,
+     4,
+     "aq-T1c",
+     "prompt",
+     5,
+     7,
+     3,
+     "claude-x"
+    ],
+    [
+     "m3",
+     1795170000.0,
+     5,
+     "aq-T1c",
+     "prompt",
+     6,
+     7,
+     3,
+     "claude-y"
+    ],
+    [
+     "m5",
+     1795172000.25,
+     3,
+     "aq-T1c",
+     "prompt",
+     4,
+     7,
+     3,
+     "claude-x"
+    ]
+   ],
+   "sticky_in": {
+    "sticky_task": null,
+    "sticky_ts": null
+   },
+   "sticky_out": {
+    "sticky_task": "T9a",
+    "sticky_ts": 1795169000.0
+   },
+   "used": 1945
+  }
+ ],
+ "task_b": {
+  "Task:\taq-Tzzz_": null,
+  "Task: AR-T0b": null,
+  "Task: ab-T0o": null,
+  "Task: aq-T0bl and Task: T12 ok": "T12",
+  "Task:T9a.": "T9a",
+  "x \"Task: aq-T0b\" y": "aq-T0b"
+ },
+ "ts": {
+  "2026-02-30T25:61:00.000Z": 1772503260.0,
+  "2026-11-20": null,
+  "2026-11-20T08:00:00.12": 1795161600,
+  "2026-11-20T08:00:00.123Z": 1795161600.123,
+  "2026-11-20T08:00:00Z": 1795161600,
+  "2026-13-01T00:00:00.000Z": null,
+  "x026-11-20T08:00:00.000Z": null
+ }
+}

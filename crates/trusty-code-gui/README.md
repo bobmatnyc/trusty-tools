@@ -1,5 +1,9 @@
 # trusty-code-gui
 
+`trusty-code-gui` is the Tauri desktop shell for trusty-code (`tcode`), bridging HTTP and SSE onto the daemon's Unix socket.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 Desktop GUI shell for `trusty-code` (tcode), built with Tauri.
 
 **License**: MIT
@@ -8,23 +12,23 @@ Desktop GUI shell for `trusty-code` (tcode), built with Tauri.
 
 ## Status
 
-This is a **minimal scaffold** (issue #2983, `docs/specs/trusty-code-harness-ui.md`
+This is a **minimal scaffold** (`docs/specs/trusty-code-harness-ui.md`
 DOC-39): a compiling, runnable shell with one placeholder view. It is not the
 full DOC-39 UI — later slices add the session/activity screens as the tcode
-REST gateway (#2983) lands.
+REST gateway lands.
 
 ## Architecture — thin client (DOC-39 §2.1)
 
 The `tcode serve` daemon owns all logic. It serves JSON-RPC on its Unix
-socket only and binds no TCP port (#6637). The GUI does no client-side
+socket only and binds no TCP port. The GUI does no client-side
 computation and no Tauri-native filesystem/privileged access — web and Tauri
 builds must be behaviorally identical:
 
 - **Bridge**: a webview cannot dial a Unix socket, so this app's Rust side runs
   an HTTP+SSE bridge (`src/bridge/`). It dials the daemon's socket and serves
   the webview on an ephemeral loopback port, `127.0.0.1:0`, with a credential
-  minted per launch (`src/bridge/serve.rs`). #10166 tracks replacing this
-  remaining loopback listener with a non-TCP transport.
+  minted per launch (`src/bridge/serve.rs`). It is the one
+  remaining loopback listener.
 - **Data fetching**: the Svelte frontend calls the bridge via `fetch()` and
   `EventSource`, whether it runs inside Tauri's webview or a plain browser tab.
 - **Tauri IPC**: `get_daemon_url` and `get_daemon_token` hand the webview the
@@ -61,10 +65,9 @@ cd crates/trusty-code-gui
 cargo tauri build
 ```
 
-**macOS signing (the #2951 pattern; restored here after being
-intentionally omitted at scaffold time):** `tauri.conf.json` pins
+**macOS signing:** `tauri.conf.json` pins
 `bundle.macOS.signingIdentity` to Bob's Developer ID
-cert (`Developer ID Application: Bob Matsuoka (4JH68XUHC5)`) — the same
+cert (`Developer ID Application: owner (4JH68XUHC5)`) — the same
 identity the retired `trusty-mpm-gui` used — so the `.app` bundle gets a stable TCC
 identity instead of a fresh ad-hoc one per rebuild. On a machine without that
 exact certificate in the login keychain, `cargo tauri build` will fail to

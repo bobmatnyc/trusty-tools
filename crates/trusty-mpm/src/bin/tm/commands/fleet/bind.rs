@@ -11,13 +11,17 @@
 //! above the Bash shell. It then asks for presence ([`prompt`]), records the
 //! `claude` through `bind_architect` (the one record writer), and mints its
 //! grant with the same answer. An already-bound session changes nothing.
+//! #12430: the project is `CLAUDE_PROJECT_DIR`, else the one recorded
+//! Architect ([`with_project_dir`]), because a Bash tool call has no
+//! `CLAUDE_PROJECT_DIR`.
 //! Test: `bind_tests.rs` beside this file.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
 use trusty_mpm::core::architect_launch::LaunchRefusal;
 use trusty_mpm::core::architect_session::bind_architect;
+use trusty_mpm::core::architect_store::recorded_architects;
 use trusty_mpm::core::config::MpmConfig;
 use trusty_mpm::core::presence_key::KeySource;
 use trusty_mpm::core::presence_local::Authenticator;
@@ -41,7 +45,8 @@ pub(crate) struct Pane {
 /// `root` is `~/.trusty-mpm`. Returns the line to print.
 /// Test: `a_pm_calling_fleet_bind_is_refused_before_any_prompt_8878`,
 /// `fleet_bind_records_and_grants_after_presence_8878`,
-/// `fleet_bind_refuses_a_claude_that_is_not_the_panes_8878`.
+/// `fleet_bind_refuses_a_claude_that_is_not_the_panes_8878`,
+/// `fleet_bind_without_claude_project_dir_binds_the_recorded_architect_12430`.
 pub(crate) fn bind(
     env: &HookEnv,
     config: impl FnOnce() -> MpmConfig,
@@ -50,7 +55,10 @@ pub(crate) fn bind(
     root: &Path,
     pane: impl FnOnce() -> anyhow::Result<Pane>,
 ) -> anyhow::Result<String> {
-    match session_binding(env, config) {
+    // #12430: a Bash tool call has no `CLAUDE_PROJECT_DIR`; resolve it first.
+    let config = config();
+    let env = &with_project_dir(env, &config)?;
+    match session_binding(env, || config) {
         Ok(()) => return Ok("This session's `claude` is already bound; nothing changed.".into()),
         Err(NotArchitect::Launch(
             LaunchRefusal::NoLaunchRecord | LaunchRefusal::StartTimeMismatch,
@@ -66,12 +74,14 @@ pub(crate) fn bind(
         );
     }
     let project = hook_project_dir(env.project_dir.clone())
-        .context("`CLAUDE_PROJECT_DIR` is unset or empty")?;
+        .context("refused: no project directory was resolved")?;
     prompt(
         auth,
         &format!(
-            "bind claude pid {} in tmux session {} as the Architect",
-            claude.pid, pane.session
+            "bind claude pid {} in tmux session {} as the Architect of {}",
+            claude.pid,
+            pane.session,
+            project.display()
         ),
     )?;
     bind_architect(root, claude.pid, &project, &pane.session).map_err(anyhow::Error::msg)?;
@@ -82,6 +92,43 @@ pub(crate) fn bind(
         pane.session,
         grant.display()
     ))
+}
+
+/// `env` with its project directory resolved (#12430).
+///
+/// Why: `CLAUDE_PROJECT_DIR` is set only in hook processes, so `tm fleet
+/// bind` run from the Architect's Bash tool had no project and was refused.
+/// What: a non-empty `CLAUDE_PROJECT_DIR` is kept as is. Otherwise the one
+/// Architect `config` records ([`recorded_architects`]) is the project. None
+/// or several recorded is an error naming how to supply the directory; there
+/// is no default directory, so the bind never targets a guessed project. The
+/// result still passes every [`session_binding`] check.
+/// Test: `fleet_bind_without_claude_project_dir_binds_the_recorded_architect_12430`,
+/// `fleet_bind_refuses_when_no_project_resolves_12430`,
+/// `claude_project_dir_wins_over_the_recorded_architect_12430`.
+pub(crate) fn with_project_dir(env: &HookEnv, config: &MpmConfig) -> anyhow::Result<HookEnv> {
+    if hook_project_dir(env.project_dir.clone()).is_some() {
+        return Ok(env.clone());
+    }
+    let project = match recorded_architects(config).as_slice() {
+        [one] => one.clone(),
+        [] => bail!(
+            "refused: `CLAUDE_PROJECT_DIR` is unset and no Architect is recorded in \
+             `[architect] projects`; run `CLAUDE_PROJECT_DIR=<architect dir> tm fleet bind`"
+        ),
+        many => bail!(
+            "refused: `CLAUDE_PROJECT_DIR` is unset and more than one Architect is recorded \
+             ({}); run `CLAUDE_PROJECT_DIR=<architect dir> tm fleet bind`",
+            many.iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    Ok(HookEnv {
+        project_dir: Some(PathBuf::into_os_string(project)),
+        ..env.clone()
+    })
 }
 
 /// The live pane: `TMUX_PANE`'s session and the `claude` under its shell.

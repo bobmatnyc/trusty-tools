@@ -125,27 +125,29 @@ pub enum HookInstall {
 /// caller's cwd.
 /// Test: `hooks_dir_resolves_to_common_dir`, `hooks_dir_errs_on_custom_hookspath`.
 pub fn effective_hooks_dir(repo_path: &Path) -> Result<PathBuf, String> {
-    let custom = git_config_get(repo_path, "core.hooksPath");
+    // #12689: a `git config` that did not answer is `Err`, never "no hooksPath".
+    let custom = git_config_get(repo_path, "core.hooksPath")?;
     if let Some(custom) = custom {
         return Err(format!(
             "core.hooksPath is set to {custom:?}; another hook manager owns this repository"
         ));
     }
 
-    let out = std::process::Command::new("git")
-        .arg("-C")
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
         .arg(repo_path)
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .output()
-        .map_err(|e| format!("git rev-parse --git-common-dir failed to spawn: {e}"))?;
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    // #12689: bounded; a timeout is `Err` and, in a doctor row, `Unknown`.
+    let out = crate::core::doctor_bounded::run_git_probe(cmd)
+        .map_err(|e| format!("git rev-parse --git-common-dir {e}"))?;
     if !out.status.success() {
         return Err(format!(
             "git rev-parse --git-common-dir failed ({}): {}",
             out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
+            out.stderr.trim()
         ));
     }
-    let common = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let common = out.stdout.trim().to_string();
     if common.is_empty() {
         return Err("git rev-parse --git-common-dir returned nothing".to_string());
     }
@@ -374,24 +376,27 @@ fn install_one_and_log(repo_path: &Path, hook: &BundledHook, label: &str) {
     }
 }
 
-/// Read a single git config value, returning `None` when unset.
+/// Read a single git config value, returning `Ok(None)` when unset.
 ///
 /// Why: `git config --get` exits 1 for "not set", which is not an error here.
-/// What: runs `git -C <repo> config --get <key>` and maps a non-zero exit or
-/// blank output to `None`.
-/// Test: exercised indirectly by `hooks_dir_errs_on_custom_hookspath`.
-fn git_config_get(repo_path: &Path, key: &str) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo_path)
-        .args(["config", "--get", key])
-        .output()
-        .ok()?;
+/// A `git` that never answered is not "unset" (#12689): reading it as unset
+/// would let the installer write into a directory a hook manager owns.
+/// What: runs `git -C <repo> config --get <key>` through
+/// [`crate::core::doctor_bounded::run_git_probe`]; a non-zero exit or blank
+/// output is `Ok(None)`, a spawn failure or timeout is `Err`.
+/// Test: exercised indirectly by `hooks_dir_errs_on_custom_hookspath` and
+/// `run_doctor_in_a_project_returns_timeout_rows_when_git_hangs_12689`.
+fn git_config_get(repo_path: &Path, key: &str) -> Result<Option<String>, String> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(repo_path).args(["config", "--get", key]);
+    // #12689: bounded; a timeout is `Err` and, in a doctor row, `Unknown`.
+    let out = crate::core::doctor_bounded::run_git_probe(cmd)
+        .map_err(|e| format!("git config --get {key} {e}"))?;
     if !out.status.success() {
-        return None;
+        return Ok(None);
     }
-    let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if value.is_empty() { None } else { Some(value) }
+    let value = out.stdout.trim().to_string();
+    Ok(if value.is_empty() { None } else { Some(value) })
 }
 
 /// Give the installed hook file the executable bit git requires.

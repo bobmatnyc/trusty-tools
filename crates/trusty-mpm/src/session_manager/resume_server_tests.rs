@@ -172,3 +172,76 @@ fn a_failed_listing_on_an_answering_socket_keeps_the_record() {
     record.tmux_socket = None;
     assert!(!rehome_with(&tmux, &mut record, None).expect("no socket"));
 }
+
+/// #12077 AC3: resuming a record that opted in to the sandbox without
+/// `TM_WORKSPACE_TMUX=1` is refused naming the workspace server; the record
+/// keeps its server and no tmux call is made, so no pane lands on the default
+/// server.
+#[serial_test::serial]
+#[tokio::test]
+async fn resuming_an_opted_in_record_off_the_workspace_server_is_refused_12077() {
+    let _env = EnvVarGuard::unset(WORKSPACE_TMUX_ENV);
+    let dir = crate::test_support::hermetic_temp_dir();
+    let workdir = std::fs::canonicalize(dir.path()).expect("canonical");
+    let (log, tmux) = driver(dir.path(), &workdir, "");
+    let data = dir.path().join(".trusty-mpm").join("session-manager");
+    std::fs::create_dir_all(&data).expect("data dir");
+    let mgr = SessionManager::new(&data, Arc::new(tmux))
+        .await
+        .expect("manager");
+    let id = ManagedSessionId::new();
+    let mut seeded = stopped_record(&id, dir.path(), &workdir);
+    seeded.claude_sandbox = true;
+    mgr.store.write().await.upsert(seeded).await.expect("seed");
+
+    let err = mgr.resume(&id).await.expect_err("refused");
+
+    let text = err.to_string();
+    let server = crate::session_manager::launch_server::server_name_for(&workdir);
+    assert!(text.contains("TM_WORKSPACE_TMUX"), "{text}");
+    assert!(text.contains(&server), "{text}");
+    let kept = mgr.get(&id).await.expect("record");
+    assert_eq!(kept.tmux_socket, Some(dir.path().join(SERVER)));
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(!calls.contains("new-session"), "{calls}");
+}
+
+/// #12077 AC3: an opted-in record that stores no tmux server, resumed with
+/// `TM_WORKSPACE_TMUX=1`, is refused naming the workspace server; no tmux
+/// session is created and the record is unchanged, so its pane never lands on
+/// the default server.
+#[serial_test::serial]
+#[tokio::test]
+async fn resuming_an_opted_in_record_with_no_server_is_refused_12077() {
+    let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let _env = EnvVarGuard::set(WORKSPACE_TMUX_ENV, "1");
+    let dir = crate::test_support::hermetic_temp_dir();
+    let workdir = std::fs::canonicalize(dir.path()).expect("canonical");
+    let (log, tmux) = driver(dir.path(), &workdir, "");
+    let data = dir.path().join(".trusty-mpm").join("session-manager");
+    std::fs::create_dir_all(&data).expect("data dir");
+    let mgr = SessionManager::new(&data, Arc::new(tmux))
+        .await
+        .expect("manager");
+    let id = ManagedSessionId::new();
+    let mut seeded = stopped_record(&id, dir.path(), &workdir);
+    seeded.claude_sandbox = true;
+    seeded.tmux_socket = None;
+    seeded.tmux_server = None;
+    mgr.store.write().await.upsert(seeded).await.expect("seed");
+
+    let err = mgr.resume(&id).await.expect_err("refused");
+
+    let text = err.to_string();
+    let server = crate::session_manager::launch_server::server_name_for(&workdir);
+    assert!(text.contains("stores no tmux server"), "{text}");
+    assert!(text.contains(&server), "{text}");
+    let kept = mgr.get(&id).await.expect("record");
+    assert_eq!(kept.tmux_socket, None);
+    assert_eq!(
+        kept.state,
+        crate::session_manager::ManagedSessionState::Stopped
+    );
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(!calls.contains("new-session"), "{calls}");
+}

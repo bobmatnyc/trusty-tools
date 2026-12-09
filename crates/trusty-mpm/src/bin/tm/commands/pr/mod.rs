@@ -46,6 +46,8 @@ pub(crate) mod phase_title;
 pub(crate) mod queue_check;
 // #8638: one latest-run rule for every rollup reader (queue-check, wait).
 pub(crate) mod rollup;
+// #12404: `tm pr merge` refuses a single merge while reviewed PRs wait.
+pub(crate) mod rollup_gate;
 // Dr4: the `rung:N` label `tm pr open` writes and `tm pr queue-check` reads.
 pub(crate) mod rung_label;
 // #11673: `tm pr watch add|ls|rm`, the daemon PR watch's table verbs.

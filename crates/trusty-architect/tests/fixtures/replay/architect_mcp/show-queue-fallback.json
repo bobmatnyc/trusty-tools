@@ -1,0 +1,26 @@
+{
+  "version": 3,
+  "argv": [
+    "show",
+    "78beba932854"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "inbox/mcp-messages.jsonl": "{\"id\": \"ba5459af89c0\", \"ts\": \"2026-11-27T10:00:00Z\", \"sender\": \"codex\", \"kind\": \"question\", \"text\": \"Which   branch\\tshould the release use?\\nsecond line of the full body\"}\n{\"id\": \"564b10bb266b\", \"ts\": \"2026-11-27T12:50:00Z\", \"sender\": \"pm-proj-01\", \"kind\": \"fyi\", \"text\": \"build is green on main xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}\n{\"id\": \"0f90db4f4b4d\", \"ts\": \"2026-11-27T12:00:00Z\", \"sender\": \"script-a\", \"kind\": \"blocker\", \"text\": \"blocked on the fixture\"}\n[\"not\", \"a\", \"row\"]\n",
+    "inbox/mcp-replies.jsonl": "{\"ts\": \"2026-11-27T12:58:00Z\", \"id\": \"0f90db4f4b4d\", \"from\": \"architect\", \"text\": \"The fixture is fixed; rerun the suite.\"}\n{bad\n{\"ts\": \"2026-11-27T12:59:00Z\", \"id\": \"0f90db4f4b4d\", \"from\": \"architect\", \"text\": \"Second note: no further action.\"}\n{\"id\": \"ba5459af89c0\"}\n",
+    "inbox/pm-acks.jsonl": "{\"ts\": \"2026-11-27T12:55:00Z\", \"id\": \"0f90db4f4b4d\", \"outcome\": \"no-reply-needed: seen\"}\n",
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-11-27T10:00:00Z\", \"session\": \"mcp:codex\", \"kind\": \"decision\", \"source\": \"mcp\", \"sender\": \"codex\", \"nonce\": \"0000000a\", \"text\": \"Which   branch\\tshould the release use?\"}\n{\"ts\": \"2026-11-27T12:50:00Z\", \"session\": \"mcp:pm-proj-01\", \"kind\": \"fyi\", \"source\": \"mcp\", \"sender\": \"pm-proj-01\", \"nonce\": \"0000000b\", \"text\": \"build is green on main xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}\n{\"ts\": \"2026-11-27T11:00:00Z\", \"session\": \"pm-proj-02\", \"kind\": \"head\", \"head\": \"abcdef1234567\", \"text\": \"a PM message, not MCP\"}\n{\"ts\": \"2026-11-27T12:00:00Z\", \"session\": \"mcp:script-a\", \"kind\": \"blocker\", \"source\": \"mcp\", \"sender\": \"script-a\", \"nonce\": \"0000000c\", \"text\": \"blocked on the fixture\"}\n{\"ts\": \"not a time\", \"session\": \"mcp:legacy\", \"kind\": \"fyi\", \"nonce\": \"0000000d\", \"text\": \"queued before the body store\"}\nnot json\n"
+  },
+  "reads": [
+    "inbox/mcp-messages.jsonl",
+    "inbox/pm-messages.jsonl"
+  ],
+  "stdout": "id=78beba932854 ts=not a time sender=None kind=fyi\nqueued before the body store\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

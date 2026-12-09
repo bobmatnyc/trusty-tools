@@ -11,12 +11,12 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use trusty_mpm::core::build_lease::keep_guard::{CheckoutLock, lock_for_checkout};
+use trusty_mpm::core::build_lease::keep_guard::{CheckoutLock, lock_dir, lock_for_checkout};
 use trusty_mpm::core::build_lease::marker_seal::seal_marker;
 use trusty_mpm::core::build_lease::stale_guard::{
     Invalidation, checkout_root, invalidate_if_checkout_changed, workspace_packages,
 };
-use trusty_mpm::core::build_lease::target_dir::TargetPlan;
+use trusty_mpm::core::build_lease::target_dir::{TargetPlan, cargo_own_target_dir};
 use trusty_mpm::core::builder_slot_pool::SlotPool;
 
 /// Name the slot directory that replaced a shared `CARGO_TARGET_DIR`.
@@ -37,6 +37,15 @@ use trusty_mpm::core::builder_slot_pool::SlotPool;
 /// Test: `a_subagents_leased_build_runs_in_its_slot_directory`,
 /// `an_unset_target_dir_in_a_linked_worktree_builds_in_a_slot_10215`.
 pub(super) fn announce_slot(plan: &TargetPlan, slot: u32, target: Option<&str>) {
+    // #12656: the install lane names its private directory.
+    if let (TargetPlan::Install, Some(dir)) = (plan, target) {
+        eprintln!(
+            "tm build-lease: slot {slot} — this install has no slot pool (no checkout), so it \
+             builds in the private directory CARGO_TARGET_DIR={dir}, which the lease removes \
+             when the build ends (#12656)."
+        );
+        return;
+    }
     let replaced = matches!(plan, TargetPlan::Slot { .. } | TargetPlan::UnsetSlot { .. });
     if let (true, Some(dir)) = (replaced, target) {
         eprintln!(
@@ -86,9 +95,40 @@ pub(super) fn target_dir(
                 .ok());
         }
         TargetPlan::Refuse(why) => return Err(why.clone()),
+        // #12656: a source install builds in a private directory of its own.
+        TargetPlan::Install => return install_dir().map(Some),
         _ => return Ok(None),
     };
     slot_dir(pool, clone_from, slot, cwd, seed_wait, SHARED_CLAUSE).map(Some)
+}
+
+/// A fresh private target directory for a [`TargetPlan::Install`] build.
+///
+/// Why: a git or registry `cargo install` has no slot pool, and the inherited
+/// shared directory must not be its target (#12656).
+/// What: a new, empty directory under the system temp dir, which no other
+/// build names; [`discard_install_dir`] removes it once the build ends.
+/// `Err` names why it could not be made, and the caller refuses.
+/// Test: `a_cargo_install_git_outside_a_workspace_takes_the_install_lane_12656`.
+pub(super) fn install_dir() -> Result<String, String> {
+    tempfile::Builder::new()
+        .prefix("tm-build-lease-install-")
+        .tempdir()
+        .map(|dir| dir.keep().display().to_string())
+        .map_err(|err| format!("could not make a private install directory: {err}"))
+}
+
+/// Remove the [`install_dir`] an install-lane build ran in (#12656).
+///
+/// What: a no-op for every other plan; a failed removal is named on stderr
+/// and never changes the build's exit status.
+pub(super) fn discard_install_dir(plan: &TargetPlan, target: Option<&str>) {
+    let (TargetPlan::Install, Some(dir)) = (plan, target) else {
+        return;
+    };
+    if let Err(err) = std::fs::remove_dir_all(dir) {
+        eprintln!("tm build-lease: WARNING could not remove the install directory {dir}: {err}");
+    }
 }
 
 /// Appended to a seed failure when the build inherited a SHARED directory.
@@ -138,29 +178,46 @@ fn slot_dir(
     Ok(dir.display().to_string())
 }
 
-/// Lock a kept `CARGO_TARGET_DIR` for this checkout and clear another
-/// checkout's fingerprints in it (#11661).
+/// Own the directory a non-slot build runs in, exclusively, for its life.
 ///
-/// Why: a slot is guarded in [`slot_dir`]; a [`TargetPlan::Keep`] directory
-/// was not, so two worktrees pinning one directory could hand each other's
-/// test binaries to a gate. What: `Ok(None)` for every other plan;
-/// `Ok(Some(lock))` holds the directory until the build exits; `Err` names
-/// why the build must not run there.
-/// Test: `a_kept_target_dir_last_built_by_another_checkout_rebuilds_11661`.
-pub(super) fn guard_kept_dir(
+/// Why: a slot is guarded in [`slot_dir`] and owned by its flock; a kept
+/// directory (#11661) or cargo's own `target/` (#8692, #9223) was not, so a
+/// second build could replace binaries the first's tests run, or hand another
+/// checkout's test binaries to a gate.
+/// What: a [`TargetPlan::Keep`] directory is locked by [`lock_for_checkout`],
+/// which also clears another checkout's fingerprints. An `Unset` plan, or an
+/// `UnsetSlot` that fell back to cargo's own directory (`target` is `None`),
+/// locks [`cargo_own_target_dir`] with [`lock_dir`]; no `Cargo.toml` above
+/// `cwd` owns nothing. `Ok(Some((dir, lock)))` holds `dir` until the build
+/// exits; `Ok(None)` for every other plan; `Err` names why the build must not
+/// run there, an unreadable lock or manifest included (#8692 Q1).
+/// Test: `a_kept_target_dir_last_built_by_another_checkout_rebuilds_11661`,
+/// `an_unreadable_target_dir_lock_refuses_the_build_8692`.
+pub(super) fn guard_owned_dir(
     plan: &TargetPlan,
+    target: Option<&str>,
     cwd: &Path,
     wait: Duration,
-) -> Result<Option<CheckoutLock>, String> {
-    let TargetPlan::Keep(dir) = plan else {
-        return Ok(None);
-    };
-    let root = checkout_root(cwd);
-    let (lock, invalidation) = tokio::task::block_in_place(|| {
-        lock_for_checkout(Path::new(dir), &root, wait, || workspace_packages(&root))
-    })?;
-    report_cleared(Path::new(dir), &invalidation);
-    Ok(Some(lock))
+) -> Result<Option<(String, CheckoutLock)>, String> {
+    match plan {
+        TargetPlan::Keep(dir) => {
+            let root = checkout_root(cwd);
+            let (lock, invalidation) = tokio::task::block_in_place(|| {
+                lock_for_checkout(Path::new(dir), &root, wait, || workspace_packages(&root))
+            })?;
+            report_cleared(Path::new(dir), &invalidation);
+            Ok(Some((dir.clone(), lock)))
+        }
+        // #8692: cargo's own `target/` is owned like a kept directory.
+        TargetPlan::Unset | TargetPlan::UnsetSlot { .. } if target.is_none() => {
+            let Some(dir) = cargo_own_target_dir(cwd)? else {
+                return Ok(None);
+            };
+            let lock = tokio::task::block_in_place(|| lock_dir(&dir, wait))?;
+            Ok(Some((dir.display().to_string(), lock)))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Seal the target directory's last-checkout marker once the build ended.
@@ -224,4 +281,35 @@ fn guard_against_stale_builds(slot_dir: &Path, cwd: &Path) -> Result<(), String>
     });
     report_cleared(slot_dir, &result?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// #12656 (fail-open check): an install directory under a read-only
+    /// parent cannot be removed; discarding it returns (a warning, never a
+    /// panic or an error the build status could take), and the directory
+    /// stays. Another plan's directory is never touched. The WARNING line and
+    /// the kept status are asserted end to end by
+    /// `an_unremovable_install_dir_warns_and_keeps_the_build_status_12656`.
+    #[test]
+    fn an_unremovable_install_dir_is_only_warned_about_12656() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let dir = tmp.path().join("install");
+        let locked = dir.join("locked");
+        std::fs::create_dir_all(&locked).expect("dir");
+        std::fs::write(locked.join("artifact"), "x").expect("file");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+        let dir_str = dir.display().to_string();
+        discard_install_dir(&TargetPlan::Install, Some(&dir_str));
+        let survived = locked.join("artifact").exists();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("restore");
+        assert!(survived, "the read-only parent kept the artifact");
+        discard_install_dir(&TargetPlan::Unset, Some(&dir_str));
+        assert!(dir.exists(), "only the install lane's directory is removed");
+        discard_install_dir(&TargetPlan::Install, Some(&dir_str));
+        assert!(!dir.exists(), "a removable install directory is removed");
+    }
 }

@@ -1,0 +1,5 @@
+crate   trusty-installer
+version 0.17.5
+reason  Auto-recorded by preflight-publish.sh CHECK 5 under the internal numbering policy: a public-API break never forces a major version. See docs/reference/semver-gate.md.
+accept  constructible_struct_adds_field field StableMember.no_contract_verbs
+accept  enum_variant_added variant SignTargetArg:Architect

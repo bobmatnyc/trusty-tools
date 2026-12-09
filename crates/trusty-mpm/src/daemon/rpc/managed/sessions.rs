@@ -111,6 +111,9 @@ pub struct SendParams {
     pub id: String,
     /// The text to inject.
     pub text: String,
+    /// #12897: the HTTP body's optional `origin`.
+    #[serde(default)]
+    pub origin: Option<String>,
 }
 
 /// `mpm.managed.answer` parameters: the id plus the HTTP body.
@@ -382,9 +385,11 @@ fn register_per_session(router: RpcRouter, state: &Arc<DaemonState>) -> RpcRoute
         .typed("mpm.managed.send", move |req: SendParams| {
             let state = Arc::clone(&send_s);
             async move {
-                cores::send_core(&state, &req.id, SendInputRequest { text: req.text })
-                    .await
-                    .into_rpc()
+                let body = SendInputRequest {
+                    text: req.text,
+                    origin: req.origin,
+                };
+                cores::send_core(&state, &req.id, body).await.into_rpc()
             }
         })
         .typed("mpm.managed.provision_status", move |req: SessionParams| {
@@ -448,6 +453,9 @@ fn register_per_session(router: RpcRouter, state: &Arc<DaemonState>) -> RpcRoute
                 outcome.into_rpc()
             }
         })
+        // #12019: a socket hang-up drops the route, which rolls the record back
+        // off Active; `reactivate_core` is cancel-safe at every await.
+        .mark_cancel_on_hangup("mpm.managed.reactivate")
         .typed(
             "mpm.managed.decommission",
             move |req: DecommissionParams| {

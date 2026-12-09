@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "argv": [],
+  "stdin": "",
+  "env": {
+    "SUPERVISOR_INBOX_DIR": "{ROOT}/inbox",
+    "TM_BIN": "/bin/sh",
+    "USAGE_CLAUDE_JSON": "{ROOT}/cfg/claude.json"
+  },
+  "files": {
+    "cfg/claude.json": "{\n  \"numStartups\": 3,\n  \"oauthAccount\": {\n    \"accountUuid\": \"00000000-0000-4000-8000-000000000002\",\n    \"emailAddress\": \"owner@example.com\"\n  }\n}\n",
+    "inbox/statusline-usage.json": "old@example.com\n{\"rate_limits\": {}}\n",
+    "statusline": "cat > stdin-seen-by-tm\nprintf 'Sample | ctx 12%%'\nfor a in \"$@\"; do printf ' [%s]' \"$a\"; done\nprintf '\\n'\n"
+  },
+  "reads": null,
+  "stdout": "Sample | ctx 12%\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {
+    "stdin-seen-by-tm": ""
+  }
+}

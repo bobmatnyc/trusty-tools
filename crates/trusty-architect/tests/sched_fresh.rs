@@ -57,4 +57,54 @@ fn stamp_freshness_reads_the_at_field() {
         check(&check_job("jsonl_event", "x").jobs[0], &l, T0),
         Freshness::Unsupported
     );
+    // #12294: `ids_headroom` is the store verdict; no store yet is every prefix free.
+    assert_eq!(
+        check(&check_job("ids_headroom", "").jobs[0], &l, T0),
+        Freshness::Fresh(0)
+    );
+}
+
+/// `items` docs `<prefix><01..=used>` (open, never retirable) under the layout's store.
+fn fill_store(root: &std::path::Path, prefix: char, used: i64) {
+    let items = root.join("local/owner-queue/items");
+    std::fs::create_dir_all(&items).unwrap();
+    for n in 1..=used {
+        let id = format!("{prefix}{}", trusty_architect::ids36::enc(n).unwrap());
+        let doc = r#"{"status": "open", "created": "2023-11-01T00:00:00Z", "updated": "2023-11-01T00:00:00Z", "version": 1}"#;
+        std::fs::write(items.join(format!("{id}.json")), doc).unwrap();
+    }
+}
+
+// #12294: the M09 alarm fires for a low prefix and names it; freeing ids makes the check fresh.
+#[test]
+fn ids_headroom_check_fails_a_low_prefix_and_escalates() {
+    use trusty_architect::sched::fresh::evaluate;
+    use trusty_architect::sched::state::JobState;
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path());
+    let job = &check_job("ids_headroom", "").jobs[0];
+    fill_store(dir.path(), 'D', 1155 - 40);
+    assert_eq!(check(job, &l, T0), Freshness::Missing, "40 free is a miss");
+    let mut js = JobState {
+        last_slot: T0 - 7200,
+        ..JobState::default()
+    };
+    assert!(evaluate(job, &mut js, &l, T0).is_none(), "first miss");
+    js.last_slot = T0 - 3600;
+    let alert = evaluate(job, &mut js, &l, T0).expect("the second miss escalates");
+    assert_eq!(
+        (alert.kind.as_str(), alert.fingerprint.as_str()),
+        ("meta_miss", "job1")
+    );
+    assert!(
+        alert
+            .detail
+            .contains("D: 40 free now (under the hard margin 100")
+            && alert.detail.contains("retire --apply"),
+        "{}",
+        alert.detail
+    );
+    std::fs::remove_dir_all(dir.path().join("local/owner-queue/items")).unwrap();
+    fill_store(dir.path(), 'D', 300);
+    assert_eq!(check(job, &l, T0), Freshness::Fresh(0));
 }

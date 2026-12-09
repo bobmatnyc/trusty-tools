@@ -543,3 +543,44 @@ fn project_list_row_marks_a_trusted_local_path() {
     );
     assert!(!crate::commands::project::project_list_row(&p, false).contains("plugin-trusted"));
 }
+
+/// AC 3 (#12216): `tm project list` still shows an `auto` row the new-session
+/// picker hides, beside a legacy row with no origin.
+#[tokio::test]
+async fn project_list_shows_every_origin_12216() {
+    let app = axum::Router::new().route(
+        "/api/v1/projects",
+        axum::routing::get(|| async {
+            axum::Json(serde_json::json!({ "projects": [
+                {
+                    "name": "stray",
+                    "repo_url": "https://github.com/acme/stray",
+                    "default_branch": "main",
+                    "registered_via": "auto"
+                },
+                {
+                    "name": "legacy",
+                    "repo_url": "https://github.com/acme/legacy",
+                    "default_branch": "main"
+                }
+            ] }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind loopback port");
+    let addr = listener.local_addr().expect("resolve bound addr");
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let rows =
+        crate::commands::project::list_rows(&reqwest::Client::new(), &format!("http://{addr}"))
+            .await
+            .expect("list_rows against the registry route");
+    handle.abort();
+
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.iter().any(|r| r.starts_with("stray\t")), "{rows:?}");
+    assert!(rows.iter().any(|r| r.starts_with("legacy\t")), "{rows:?}");
+}

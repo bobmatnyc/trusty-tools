@@ -1,0 +1,18 @@
+{
+  "version": 3,
+  "argv": [
+    "reply",
+    "--help"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "usage: architect-mcp.py reply [-h] [--force] id text\n\npositional arguments:\n  id\n  text\n\noptions:\n  -h, --help  show this help message and exit\n  --force     allow a short reply or a second reply to the same id\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

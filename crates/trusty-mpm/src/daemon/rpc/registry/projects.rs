@@ -230,7 +230,8 @@ fn origin_url_for_init(path: &Path) -> Result<String, DaemonError> {
 /// `project_init_with_ssh_origin_keeps_the_https_record_10586`,
 /// `project_init_registry_write_failure_names_the_cause_10586`,
 /// `project_init_reports_the_kept_record_for_a_different_origin_10586`,
-/// `project_init_kept_record_url_carries_no_userinfo_10586`.
+/// `project_init_kept_record_url_carries_no_userinfo_10586`,
+/// `explicit_routes_record_explicit_origin_12216`.
 async fn persist_registry_record(
     state: &Arc<DaemonState>,
     name: &str,
@@ -253,6 +254,9 @@ async fn persist_registry_record(
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        // #12216: `tm project init` is an operator command; a kept `auto` row
+        // is upgraded to explicit.
+        registered_via: Some(crate::project::RegistrationSource::Explicit),
     };
     // #10586: check and insert under one lock, so no writer lands between them.
     // #10586: a kept record is reported, never a silent success; the

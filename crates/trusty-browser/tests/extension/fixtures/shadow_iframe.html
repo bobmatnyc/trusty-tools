@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- #11358: element-finding fixture. Controls inside an open shadow root, a closed shadow root, and a same-origin
+     srcdoc iframe that holds its own open shadow root. Read by tests/extension/test_element_finding.py. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Shadow and iframe QA</title>
+<style>body { margin: 0; font: 14px sans-serif; } section { margin: 8px; }</style>
+</head>
+<body>
+<section>
+  <button>Light button</button>
+  <div id="open-host"><template shadowrootmode="open">
+    <button>Shadow save</button><input aria-label="Shadow search">
+  </template></div>
+  <div id="closed-host"><template shadowrootmode="closed"><button>Closed shadow button</button></template></div>
+</section>
+<section>
+  <iframe title="Embedded form" style="width:400px;height:120px" srcdoc='<!doctype html><title>Inner</title>
+<button>Frame submit</button><a href="#more">Frame link</a>
+<div><template shadowrootmode="open"><button>Frame shadow button</button></template></div>'></iframe>
+</section>
+</body>
+</html>

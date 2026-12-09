@@ -451,6 +451,68 @@ async fn assign_to_another_owner_is_refused() {
     assert_eq!(stored(&h.keychain, "trusty/other/thing", "GH_PAT"), None);
 }
 
+/// Put `value` under `key` in `vault` of the memory keychain, bypassing the
+/// server so a vault of another project or owner can be seeded.
+fn seed_vault(h: &Harness, vault: &str, key: &str, value: &str) {
+    let vault = VaultName::new(vault).expect("vault");
+    let key = SecretKey::new(key).expect("key");
+    h.keychain
+        .set(&vault, &key, &trusty_secrets::SecretValue::new(value))
+        .expect("seed vault");
+}
+
+/// #11148, #10998 copy ruling: a sibling project's vault under the same
+/// owner (`trusty/acme/other`) is a valid source, in both SRC forms, and the
+/// value lands in the destination project's vault.
+#[tokio::test]
+async fn assign_accepts_a_same_owner_sibling_vault_source_11148() {
+    let h = harness().await;
+    seed_vault(&h, "trusty/acme/other", "K", VALUE);
+    let r = resolver(&h);
+    for (src, dest) in [
+        ("trusty/acme/other:K", "FROM_VAULT"),
+        ("secret://acme/other/K", "FROM_REF"),
+    ] {
+        let args = ["assign", src, "--project", "acme/api", "--as", dest];
+        let outcome = assign_run(&h, &r, person, &args).await;
+        assert_eq!(outcome.err, None, "{src}");
+        assert!(
+            outcome.out.starts_with("assign to trusty/acme/api\n"),
+            "{}",
+            outcome.out
+        );
+        assert_eq!(stored(&h.keychain, API_VAULT, dest).as_deref(), Some(VALUE));
+    }
+    // The source is copied, never moved.
+    assert_eq!(
+        stored(&h.keychain, "trusty/acme/other", "K").as_deref(),
+        Some(VALUE)
+    );
+}
+
+/// #11148, D2: a source vault under another owner than the destination's is
+/// refused for every caller, in both vault forms, and nothing is written.
+#[tokio::test]
+async fn assign_refuses_a_cross_owner_source_11148() {
+    let h = harness().await;
+    seed_vault(&h, "trusty/other", "K", VALUE);
+    seed_vault(&h, "trusty/other/thing", "K", VALUE);
+    let r = resolver(&h);
+    for src in ["trusty/other:K", "trusty/other/thing:K"] {
+        let args = ["assign", src, "--project", "acme/api"];
+        for caller in [person as fn() -> Caller, architect] {
+            let outcome = assign_run(&h, &r, caller, &args).await;
+            assert!(
+                outcome.err().starts_with(OTHER_OWNER),
+                "{src}: {}",
+                outcome.err()
+            );
+            assert_eq!(outcome.out, "", "{src}");
+        }
+    }
+    assert_eq!(stored(&h.keychain, API_VAULT, "K"), None);
+}
+
 /// A resolver answer the server cannot resolve — a directory with no
 /// checkout — is the server's fixed refusal, and nothing is written.
 #[tokio::test]

@@ -1,0 +1,22 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "architect-communication",
+	"version": "0.1.0",
+	"description": "Discover running Architect instances, read fleet status, send messages, and retrieve replies over local MCP.",
+	"author": {
+		"name": "Robert Matsuoka"
+	},
+	"extensions": {
+		"com.openai": {
+			"interface": {
+				"displayName": "Architect Communication",
+				"shortDescription": "Talk to your local Architect",
+				"longDescription": "Discover running Architect instances, read fleet status, send messages, and retrieve replies over local MCP.",
+				"developerName": "Robert Matsuoka",
+				"category": "Productivity",
+				"capabilities": ["Interactive"],
+				"defaultPrompt": "Find my local Architect and show its status."
+			}
+		}
+	}
+}

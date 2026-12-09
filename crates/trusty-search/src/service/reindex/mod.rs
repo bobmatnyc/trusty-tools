@@ -42,6 +42,8 @@
 //! `reindex_walks_directory_and_emits_events`.
 
 // ── new submodules (issue #1175 split) ──────────────────────────────────────
+// #10664 D3b: the forced reindex an automatic embedder rebuild runs.
+pub(crate) mod auto_launch;
 mod batch;
 // Issue #3979: resume-from-checkpoint — durable "which run is building this
 // staging corpus" record plus the pure adopt/discard decision.
@@ -268,6 +270,8 @@ pub use orchestrator::{spawn_reindex, spawn_reindex_with_cleanup};
 /// Test: `a_second_claim_is_refused_and_names_the_running_job`,
 /// `a_second_reindex_request_is_refused_while_the_first_runs`.
 pub use claim::{try_claim_reindex, ReindexClaim, ReindexClaimError, RunningReindex};
+// #10664: the automatic rebuild waits while another run holds the claim.
+pub(crate) use claim::claim_slot;
 pub(crate) use orchestrator::spawn_claimed_reindex;
 
 // ── internal re-exports used by tests (via `use super::*` in tests.rs) ───────
@@ -307,6 +311,12 @@ mod hash_withhold_tests;
 // #10738: a force reindex raises the index generation.
 #[cfg(test)]
 mod identity_10738_tests;
+// #12064: a write or a delete in the carryover window stops the run.
+#[cfg(test)]
+mod carryover_window_12064_tests;
+// #12064: the runner reports that stop as a stop.
+#[cfg(test)]
+mod carryover_stop_reason_12064_tests;
 
 // #6524: the embedding pause, end to end.
 #[cfg(test)]
@@ -318,6 +328,9 @@ mod root_hijack_tests;
 // #7434: the multi-root walk and the per-root corpus-path encoding.
 #[cfg(test)]
 mod multi_root_tests;
+// #12936: opt-in per-index extra extensions on every ingest path.
+#[cfg(test)]
+mod extra_extensions_12936_tests;
 // #11651: the walk records files the size cap refused.
 #[cfg(test)]
 mod size_skip_11651_tests;

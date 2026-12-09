@@ -256,8 +256,10 @@ pub(crate) fn set(state: &State, caller: Caller, params: Value) -> Result<Value,
         }
         // #7524: the `file` posture check every value write passes.
         let backend = project.open_for_write(state, &project.resolved_config().backend)?;
-        let store =
-            SecretStore::new(backend, state.index.clone()).with_deny_audit(gate.deny_audit());
+        // #11429: a late index row that cannot be written gets a record.
+        let store = SecretStore::new(backend, state.index.clone())
+            .with_deny_audit(gate.deny_audit())
+            .with_late_row_audit(gate.late_row_audit());
         gate.admit()?;
         let response = match writer {
             Writer::Agent => store.set_for_agent(&request.vault, &request.key, &request.value),
@@ -527,8 +529,10 @@ pub(crate) fn copy(state: &State, caller: Caller, params: Value) -> Result<Value
                     .collect(),
             };
             // #9065: write through `set`'s index lock and compensation, never around it.
+            // #11429: a late index row that cannot be written gets a record.
             let store = SecretStore::new(destination, state.index.clone())
-                .with_deny_audit(gate.deny_audit());
+                .with_deny_audit(gate.deny_audit())
+                .with_late_row_audit(gate.late_row_audit());
             // #10386: the source's deny travels with each key it denies.
             let source_store = SecretStore::new(Arc::clone(&source), state.index.clone())
                 .with_deny_audit(gate.deny_audit());

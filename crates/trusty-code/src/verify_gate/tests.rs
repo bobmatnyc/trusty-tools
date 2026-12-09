@@ -53,6 +53,7 @@ fn assistant_with_tool_calls(calls: Vec<ToolCall>) -> ChatMessage {
         tool_call_id: None,
         name: None,
         cache_control: None,
+        reasoning: Vec::new(),
     }
 }
 
@@ -177,6 +178,7 @@ fn seed_text_joins_system_and_user() {
             tool_call_id: None,
             name: None,
             cache_control: None,
+            reasoning: Vec::new(),
         },
     ];
     let joined = seed_text(&messages);

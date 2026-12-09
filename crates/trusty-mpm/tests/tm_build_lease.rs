@@ -909,7 +909,7 @@ fn home_with_ceiling_and_cargo(ceiling: u32) -> tempfile::TempDir {
             "[builders]\nmax_concurrent = {ceiling}\ncount_foreign_builds = false\n\
              memory_pressure_max = \"critical\"\nmin_available_pct = 0\nload_factor = 64\n\
              heavy_build_commands = [\"sleep\", \"true\", \"sh\", \"touch\", \"cargo test\", \
-             \"cargo run\"]\n"
+             \"cargo run\", \"cargo install\"]\n"
         ),
     )
     .expect("config");
@@ -922,17 +922,25 @@ fn home_with_ceiling_and_cargo(ceiling: u32) -> tempfile::TempDir {
 /// named by `FAKE_CARGO_TARGET_OUT` and `FAKE_CARGO_ARGV_OUT` (#8261 round 7,
 /// supervisor acceptance criterion 2).
 fn fake_cargo_bin(dir: &Path) {
+    fake_cargo_bin_then(dir, "");
+}
+
+/// [`fake_cargo_bin`], with `then` appended as the script's last lines, for
+/// a fake build that exits non-zero or leaves files behind (#12656).
+fn fake_cargo_bin_then(dir: &Path, then: &str) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).expect("fake bin dir");
     let script = dir.join("cargo");
     std::fs::write(
         &script,
-        "#!/bin/sh\n\
-         printf '%s' \"$CARGO_TARGET_DIR\" > \"$FAKE_CARGO_TARGET_OUT\"\n\
-         : > \"$FAKE_CARGO_ARGV_OUT\"\n\
-         for a in \"$@\"; do\n\
-         printf '%s\\n' \"$a\" >> \"$FAKE_CARGO_ARGV_OUT\"\n\
-         done\n",
+        format!(
+            "#!/bin/sh\n\
+             printf '%s' \"$CARGO_TARGET_DIR\" > \"$FAKE_CARGO_TARGET_OUT\"\n\
+             : > \"$FAKE_CARGO_ARGV_OUT\"\n\
+             for a in \"$@\"; do\n\
+             printf '%s\\n' \"$a\" >> \"$FAKE_CARGO_ARGV_OUT\"\n\
+             done\n{then}"
+        ),
     )
     .expect("write fake cargo");
     let mut perms = std::fs::metadata(&script).expect("meta").permissions();
@@ -1006,6 +1014,171 @@ fn a_target_dir_after_the_double_dash_is_never_read_as_cargos_own_flag() {
         got_argv, want_argv,
         "the argv handed to the child must be byte-identical to the input argv: {err}"
     );
+}
+
+/// The ADR-0043 install command the #12656 cases run.
+const GIT_INSTALL: [&str; 8] = [
+    "cargo",
+    "install",
+    "--git",
+    "https://github.com/acme/widget",
+    "--rev",
+    "0123456789abcdef",
+    "widget",
+    "--locked",
+];
+
+/// What one outside-workspace install run under the lease left behind.
+struct InstallRun {
+    out: Output,
+    err: String,
+    /// The `CARGO_TARGET_DIR` the fake cargo was given.
+    target: String,
+    /// The fake cargo's argv, one argument per line.
+    argv: Vec<String>,
+    /// The machine's shared target root under the scratch home.
+    shared_root: PathBuf,
+}
+
+/// Run [`GIT_INSTALL`] under `tm build-lease --expect-cwd <dir>` from a
+/// directory with no git origin and no `Cargo.toml`, the shared
+/// `CARGO_TARGET_DIR` inherited, and a fake cargo whose script ends `then`
+/// (#12656).
+fn install_outside_a_workspace(home: &Path, then: &str) -> InstallRun {
+    let outside = home.join("outside");
+    std::fs::create_dir_all(&outside).expect("outside dir");
+    let shared_root = home.join(TOOLS_DIR_NAME).join("cargo-target");
+    let fakebin = home.join("fakebin");
+    fake_cargo_bin_then(&fakebin, then);
+    let target_out = home.join("target-out");
+    let argv_out = home.join("argv-out");
+    let path = format!(
+        "{}:{}",
+        fakebin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = build_lease(home)
+        .current_dir(&outside)
+        .env("PATH", path)
+        .env("CARGO_TARGET_DIR", shared_root.join("acme/widget"))
+        .env("FAKE_CARGO_TARGET_OUT", &target_out)
+        .env("FAKE_CARGO_ARGV_OUT", &argv_out)
+        .args(["--wait-secs", "3", "--expect-cwd"])
+        .arg(&outside)
+        .arg("--")
+        .args(GIT_INSTALL)
+        .output()
+        .expect("run");
+    let err = stderr(&out);
+    let target = std::fs::read_to_string(&target_out)
+        .unwrap_or_else(|e| panic!("the build recorded its CARGO_TARGET_DIR ({e}): {err}"));
+    let argv = std::fs::read_to_string(&argv_out)
+        .expect("the build recorded its argv")
+        .lines()
+        .map(str::to_string)
+        .collect();
+    InstallRun {
+        out,
+        err,
+        target,
+        argv,
+        shared_root,
+    }
+}
+
+/// The install ran in a private directory, never the shared one, and the
+/// lease removed that directory afterwards (#12656).
+fn assert_private_and_removed(run: &InstallRun) {
+    let (target, err) = (&run.target, &run.err);
+    assert!(!target.is_empty(), "the install gets a directory: {err}");
+    assert!(
+        !Path::new(target).starts_with(&run.shared_root),
+        "never the shared directory: {target:?} {err}"
+    );
+    assert!(
+        !Path::new(target).exists(),
+        "the lease removes its install directory: {target:?} {err}"
+    );
+}
+
+/// #12656: `tm build-lease --expect-cwd <dir> -- cargo install --git <url>
+/// --rev <sha> <crate> --locked`, run outside any workspace (no git origin, no
+/// `Cargo.toml`) with the shared `CARGO_TARGET_DIR` inherited, was refused
+/// with exit 75. It now builds in a private directory the lease makes and
+/// removes, never the shared one, with argv untouched.
+#[test]
+fn a_cargo_install_git_outside_a_workspace_takes_the_install_lane_12656() {
+    let home = home_with_ceiling_and_cargo(2);
+    let run = install_outside_a_workspace(home.path(), "");
+    let err = &run.err;
+    assert_eq!(
+        run.out.status.code(),
+        Some(0),
+        "the install is admitted: {err}"
+    );
+    assert_private_and_removed(&run);
+    assert!(err.contains("#12656"), "the lane is named: {err}");
+    assert_eq!(run.argv, GIT_INSTALL[1..], "argv is untouched: {err}");
+}
+
+/// #12656 (fail-open check): a failed install still has its private
+/// directory removed, and the build's own non-zero status is the lease's.
+#[test]
+fn a_failed_install_still_removes_its_install_dir_12656() {
+    let home = home_with_ceiling_and_cargo(2);
+    let run = install_outside_a_workspace(home.path(), "exit 3\n");
+    assert_eq!(run.out.status.code(), Some(3), "{}", run.err);
+    assert_private_and_removed(&run);
+}
+
+/// #12656 (fail-open check): an install directory the lease cannot remove
+/// costs a WARNING line, never the build's own status.
+#[test]
+fn an_unremovable_install_dir_warns_and_keeps_the_build_status_12656() {
+    let home = home_with_ceiling_and_cargo(2);
+    let run = install_outside_a_workspace(
+        home.path(),
+        "mkdir \"$CARGO_TARGET_DIR/locked\"\n\
+         : > \"$CARGO_TARGET_DIR/locked/artifact\"\n\
+         chmod 500 \"$CARGO_TARGET_DIR/locked\"\n\
+         exit 4\n",
+    );
+    let locked = Path::new(&run.target).join("locked");
+    let survived = locked.join("artifact").exists();
+    // Restore write access so the directory can be cleaned up.
+    if locked.exists() {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("restore");
+        std::fs::remove_dir_all(&run.target).expect("clean up");
+    }
+    let err = &run.err;
+    assert_eq!(
+        run.out.status.code(),
+        Some(4),
+        "the build's status stands: {err}"
+    );
+    assert!(survived, "the removal failed, as staged: {err}");
+    assert!(
+        err.contains("WARNING could not remove the install directory"),
+        "the failed removal is named: {err}"
+    );
+}
+
+/// #12656: unleased (the lease store is unusable), the install lane still
+/// builds in its own private directory, removes it, and keeps the status.
+#[test]
+// #8692: the unleased census counts every live `tm build-lease` thread on
+// Linux, so these never overlap the long-lived 8692 leases.
+#[serial_test::serial(lease_processes)]
+fn an_unleased_install_still_takes_the_install_lane_12656() {
+    let home = home_with_ceiling_and_cargo(64);
+    let store = home.path().join(MPM_DIR_NAME).join("build-slots");
+    std::fs::create_dir_all(store.join("admission.lock")).expect("mkdir");
+    let run = install_outside_a_workspace(home.path(), "exit 5\n");
+    let err = &run.err;
+    assert!(err.contains("running UNLEASED"), "unleased: {err}");
+    assert_eq!(run.out.status.code(), Some(5), "{err}");
+    assert_private_and_removed(&run);
 }
 
 /// The socket a test daemon under `home` serves: its data-dir override is
@@ -1373,16 +1546,33 @@ fn second_build_while_the_first_runs(
     verb: &str,
     phase_secs: u64,
 ) -> (Output, std::process::ExitStatus, bool, bool) {
+    let mut second = build_lease(home);
+    second.args(["--wait-secs", "5", "--", "true"]);
+    let (mut outs, status, running, run_phase) =
+        builds_while_the_first_runs(home, krate, target, verb, phase_secs, vec![second]);
+    (outs.remove(0), status, running, run_phase)
+}
+
+/// [`second_build_while_the_first_runs`] with `builds` run in order, once the
+/// first's program runs and before it is released (#8692).
+fn builds_while_the_first_runs(
+    home: &Path,
+    krate: &Path,
+    target: Option<&Path>,
+    verb: &str,
+    phase_secs: u64,
+    builds: Vec<Command>,
+) -> (Vec<Output>, std::process::ExitStatus, bool, bool) {
     let first = leased_cargo(home, krate, target, verb);
     let running = wait_for_file(&home.join("running"), 180);
     let run_phase = wait_for_run_phase(home, 0, phase_secs);
-    let second = build_lease(home)
-        .args(["--wait-secs", "5", "--", "true"])
-        .output()
-        .expect("a second build");
+    let outs = builds
+        .into_iter()
+        .map(|mut build| build.output().expect("a build beside the first"))
+        .collect();
     std::fs::write(home.join("release"), "").expect("release");
     let status = first.wait_with_output().expect("the first exits").status;
-    (second, status, running, run_phase)
+    (outs, status, running, run_phase)
 }
 
 /// The canonical scratch home, as a lease records it for its checkout.
@@ -1421,32 +1611,146 @@ fn a_second_build_is_admitted_while_the_first_ones_test_binary_runs_8692() {
     );
 }
 
-/// #8692 (fix round, #9223): a `Keep` or `Unset` lease builds in a directory
-/// another build can share, so it stays `compile` through its test run: at
-/// ceiling 1 a second build waits and exits 75, as before #8692, and can never
-/// rebuild binaries those tests use. PR B (#9223) lifts this with a dir lock.
+/// #8692 PR B (#9223): a `Keep` or `Unset` lease owns its directory by an
+/// exclusive dir lock, so once its test binary runs it frees compile capacity
+/// like a slot: at ceiling 1 a build elsewhere is admitted. A build into the
+/// SAME directory — the same checkout too — still waits and exits 75 naming
+/// the lock, so nothing rebuilds binaries those tests use. Before PR B the
+/// first lease kept its capacity and the build elsewhere exited 75.
 #[test]
 // #8692: the unleased census counts every live `tm build-lease` thread on
 // Linux, so these never overlap the long-lived 8692 leases.
 #[serial_test::serial(lease_processes)]
-fn a_shared_dir_lease_keeps_its_capacity_while_its_test_binary_runs_8692() {
+fn a_kept_or_unset_dir_lease_frees_capacity_while_its_test_binary_runs_8692() {
     for plan in [Plan::Keep, Plan::Unset] {
         let home = home_with_ceiling_and_cargo(1);
         let (krate, target) = crate_for(home.path(), plan, slow_test_crate);
-        let (second, first, running, run_phase) =
-            second_build_while_the_first_runs(home.path(), &krate, target.as_deref(), "test", 3);
-        let err = stderr(&second);
-        assert!(running, "{plan:?}: the test binary never ran");
-        assert_eq!(
-            second.status.code(),
-            Some(75),
-            "{plan:?}: a lease outside a slot must keep its capacity: {err}"
+        let mut elsewhere = build_lease(home.path());
+        elsewhere.args(["--wait-secs", "5", "--", "true"]);
+        let mut same_dir = build_lease(home.path());
+        same_dir
+            .current_dir(&krate)
+            .args(["--wait-secs", "3", "--", "true"]);
+        if let Some(dir) = target.as_deref() {
+            same_dir.env("CARGO_TARGET_DIR", dir);
+        }
+        let (outs, first, running, run_phase) = builds_while_the_first_runs(
+            home.path(),
+            &krate,
+            target.as_deref(),
+            "test",
+            15,
+            vec![elsewhere, same_dir],
         );
-        assert!(!run_phase, "{plan:?}: the record must stay phase compile");
+        let (elsewhere, same_dir) = (&outs[0], &outs[1]);
+        assert!(running, "{plan:?}: the test binary never ran");
+        assert!(run_phase, "{plan:?}: the record never read phase run");
+        assert_eq!(
+            elsewhere.status.code(),
+            Some(0),
+            "{plan:?}: a run-phase dir-lock holder must not hold capacity: {}",
+            stderr(elsewhere)
+        );
+        let err = stderr(same_dir);
+        assert_eq!(
+            same_dir.status.code(),
+            Some(75),
+            "{plan:?}: a build into the owned directory must wait: {err}"
+        );
+        assert!(
+            err.contains(".trusty-checkout.lock")
+                && err.contains("held by another lease")
+                && err.contains("--wait-secs")
+                && err.contains("builders.lease_wait_secs"),
+            "{plan:?}: the refusal names the lock: {err}"
+        );
         assert!(
             first.success(),
             "{plan:?}: the first build exits: {first:?}"
         );
+    }
+}
+
+/// #8692 Q1 (owner ruling: refuse when the lock cannot be read): an `Unset`
+/// lease whose dir lock cannot be opened — a directory planted at
+/// `target/.trusty-checkout.lock` — refuses with exit 75 naming the lock file,
+/// and the build never runs. Before PR B the `Unset` plan took no lock and ran.
+#[test]
+fn an_unreadable_target_dir_lock_refuses_the_build_8692() {
+    let home = home_with_ceiling(2, "");
+    let krate = home.path().join("probe");
+    std::fs::create_dir_all(&krate).expect("crate dir");
+    std::fs::write(
+        krate.join("Cargo.toml"),
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    )
+    .expect("manifest");
+    let lock = krate.join("target/.trusty-checkout.lock");
+    std::fs::create_dir_all(&lock).expect("a directory where the lock file goes");
+    let ran = home.path().join("ran");
+    let out = build_lease(home.path())
+        .current_dir(&krate)
+        .args(["--wait-secs", "3", "--", "touch"])
+        .arg(&ran)
+        .output()
+        .expect("run");
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(75), "{err}");
+    assert!(
+        err.contains(".trusty-checkout.lock") && err.contains("cannot be read"),
+        "the refusal names the lock file: {err}"
+    );
+    assert!(!ran.exists(), "the build never runs on a guess: {err}");
+}
+
+/// #8692 (Architect condition 2): an `Unset` lease whose `target/` dir lock
+/// another process holds waits `--wait-secs`, then exits 75 naming the lock
+/// file and the holder's pid and command — or `holder unknown` when the lock
+/// file records no live holder. The build never runs.
+#[test]
+fn a_held_target_dir_lock_exits_75_naming_its_holder_8692() {
+    use std::os::fd::AsRawFd;
+    let me = std::process::id();
+    for (record, want) in [
+        (
+            format!("pid={me}\ncommand=tm build-lease -- cargo test -p held\n"),
+            format!("holder pid {me} running `tm build-lease -- cargo test -p held`"),
+        ),
+        (String::new(), "holder unknown".to_string()),
+    ] {
+        let home = home_with_ceiling(2, "");
+        let krate = home.path().join("probe");
+        std::fs::create_dir_all(krate.join("target")).expect("target dir");
+        std::fs::write(
+            krate.join("Cargo.toml"),
+            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        )
+        .expect("manifest");
+        let lock = krate.join("target/.trusty-checkout.lock");
+        std::fs::write(&lock, &record).expect("holder record");
+        let held = std::fs::File::open(&lock).expect("open the lock");
+        // SAFETY: valid descriptor; stands in for the holding lease.
+        assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
+        let ran = home.path().join("ran");
+        let started = Instant::now();
+        let out = build_lease(home.path())
+            .current_dir(&krate)
+            .args(["--wait-secs", "1", "--", "touch"])
+            .arg(&ran)
+            .output()
+            .expect("run");
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(75), "{err}");
+        assert!(
+            started.elapsed() >= Duration::from_secs(1),
+            "it waits for the bound"
+        );
+        assert!(
+            err.contains(".trusty-checkout.lock") && err.contains(&want),
+            "the refusal names the lock and {want:?}: {err}"
+        );
+        assert!(!ran.exists(), "the build never runs: {err}");
+        drop(held);
     }
 }
 

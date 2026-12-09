@@ -324,6 +324,8 @@ fn survey_scanned(
             verdict,
         });
     }
+    // #12640: one count line per pass, not one log line per branch.
+    super::worktree_pr_rest::log_rest_lookup_counts("worktree-reclaim survey");
     // The measurement deadline starts HERE, when the phase does — not when the
     // survey did. See `SurveyBudget::measure`.
     let measure_deadline = budget.measure.map(|d| Instant::now() + d);
@@ -995,6 +997,9 @@ pub(crate) fn reclaim_scoped_with_cancel(
 #[path = "worktree_reclaim_entry.rs"]
 mod entry;
 pub(crate) use entry::reclaim_merged_pr_worktrees;
+// #12224: the reclaim's cwd gate, for the test that proves its tmux read.
+#[cfg(test)]
+pub(crate) use entry::RECLAIM_CWD_HOLDER;
 
 #[cfg(test)]
 #[path = "worktree_reclaim_sweep_tests.rs"]

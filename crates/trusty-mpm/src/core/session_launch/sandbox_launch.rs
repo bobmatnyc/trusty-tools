@@ -32,7 +32,8 @@ pub fn sandbox_role_for(profile: SessionProfile) -> SandboxRole {
 
 /// The paths a policy for `workspace` under `home` names.
 ///
-/// What: the workspace's private tmux socket (#10101), the daemon's
+/// What: the private tmux socket of the project root that owns `workspace`
+/// (#10101; #12077: a worktree shares its project's server), the daemon's
 /// `trusty-mpm.sock` when it resolves, the [`client_daemon_sockets`]
 /// (#12077), an absolute `CARGO_TARGET_DIR`, and the sccache socket when
 /// `home`'s config opts in (`build.sccache: true`). A config that cannot be
@@ -41,7 +42,8 @@ pub fn sandbox_role_for(profile: SessionProfile) -> SandboxRole {
 /// `a_launch_allows_exactly_the_client_daemon_sockets`.
 pub fn launch_sandbox_inputs(workspace: &Path, home: &Path) -> SandboxInputs {
     let mut inputs = SandboxInputs::new(workspace, home);
-    let server = crate::core::tmux_server::workspace_server_name(workspace);
+    // #12077: the project root's server, the one the launch creates the pane on.
+    let server = crate::session_manager::launch_server::server_name_for(workspace);
     inputs.tmux_socket = Some(crate::core::tmux_server::server_socket_path(
         &crate::core::tmux_server::ambient_socket_dir(),
         &server,
@@ -84,12 +86,19 @@ fn client_daemon_sockets() -> Vec<std::path::PathBuf> {
     .collect()
 }
 
-/// The launch-time sandbox step: a no-op while enforcement is off (#12077).
+/// The launch-time sandbox step: writes no sandbox policy (#12077).
 ///
 /// Why: #12077 — tm never writes the sandbox into a Claude settings file; an
 /// opted-in launch carries it inline (`crate::core::claude_sandbox`).
-/// What: returns `Ok` before any write or refusal. It writes no project tier,
-/// no user tier and no role record, and refuses no config dir. Every launch
+/// What: runs the one-time cleanup pass
+/// ([`crate::core::claude_sandbox::clean_tm_sandbox_keys_on_launch`]) over the
+/// project tier, tm's user tier under `config_dir`, and the role record when
+/// the launch's own `opted_in` is false; then returns `Ok`. It writes no
+/// sandbox policy into any tier and no role record, and refuses no config
+/// dir. #12077: `opted_in` is the value the caller holds (a request, a
+/// persisted record or this process's switch), never read here from the env,
+/// so a daemon whose env lacks the switch cannot delete an opted-in record.
+/// Every launch
 /// path (`tm launch`/`tm connect`, `tm run`, the managed spawn, resume and
 /// relaunch, the divert worker) reaches the sandbox only through here.
 ///
@@ -98,12 +107,27 @@ fn client_daemon_sockets() -> Vec<std::path::PathBuf> {
 /// None while enforcement is off; the `Result` keeps the callers unchanged.
 ///
 /// Test: `a_default_launch_writes_no_sandbox_key_12077`,
-/// `a_launch_with_no_config_dir_is_not_refused_12077`.
+/// `a_launch_with_no_config_dir_is_not_refused_12077`,
+/// `the_shared_launch_step_runs_the_cleanup_and_never_refuses_12077`.
 pub fn apply_launch_sandbox(
     role: SandboxRole,
     inputs: &SandboxInputs,
-    _config_dir: Option<&Path>,
+    config_dir: Option<&Path>,
+    opted_in: bool,
 ) -> Result<(), SandboxSettingsError> {
+    // #12077 slice 3: remove tm's 1.14.14/1.14.15 keys once; a failure is
+    // logged and never refuses the launch. Runs whatever the opt-in switch.
+    // #12077 slice 3b: `config_dir` is the user tier 1.14.15 wrote; the switch
+    // decides only whether the role record is deleted.
+    crate::core::claude_sandbox::clean_tm_sandbox_keys_on_launch(
+        &inputs.workspace,
+        config_dir,
+        &inputs.home,
+        // #12077 (PR #12133): the role decides which record is this launch's.
+        role,
+        // #12077: the caller's opt-in, not this process's env.
+        opted_in,
+    );
     tracing::debug!(
         ?role,
         workspace = %inputs.workspace.display(),

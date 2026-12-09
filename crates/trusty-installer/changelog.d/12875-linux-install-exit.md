@@ -1,0 +1,4 @@
+Fixed
+
+- On Linux, `tctl install` no longer exits 2 when nothing failed. Each launchd-only bootstrap step now reads "not applicable on Linux", and a daemon that only launchd starts (trusty-search, trusty-memory, trusty-console, the trusty-mpm supervisor) is reported "not applicable on Linux" by the verify step instead of failing it, with no kickstart wait. Only a daemon with nothing listening is excused; one that answers with an error still fails the install ([#12875](https://github.com/bobmatnyc/trusty-tools/issues/12875))
+- While trusty-search is not reachable, `tctl install` no longer starts trusty-analyze to read its version: the check is reported as not checked, names trusty-search as the reason, and does not fail the install. A trusty-analyze failure while trusty-search is reachable still fails the install and is named ([#12875](https://github.com/bobmatnyc/trusty-tools/issues/12875))

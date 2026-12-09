@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "argv": [
+    "poll-interval",
+    "extra"
+  ],
+  "stdin": "",
+  "env": {},
+  "files": {},
+  "reads": [],
+  "stdout": "",
+  "stderr": "usage: architect_config.py poll-interval|owner-name\n",
+  "exit": 2,
+  "writes": {}
+}

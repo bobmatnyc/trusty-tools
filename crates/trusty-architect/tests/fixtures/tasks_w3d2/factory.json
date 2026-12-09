@@ -1,0 +1,901 @@
+{
+ "now": 1795176000.0,
+ "docs": {
+  "items": [
+   {
+    "id": "T01",
+    "version": 2,
+    "data": {
+     "kind": "task",
+     "status": "open",
+     "title": "tm-a: no run reported yet",
+     "factory": {
+      "session": "tm-a",
+      "cadence": "daily",
+      "last_run_at": null,
+      "next_due": "2026-11-20T08:00:00Z"
+     }
+    }
+   },
+   {
+    "id": "T02",
+    "version": 2,
+    "data": {
+     "kind": "task",
+     "status": "open",
+     "title": "x",
+     "factory": {
+      "session": "tm-b",
+      "cadence": "2x-daily",
+      "last_run_at": "2026-11-19T08:00:00Z",
+      "next_due": "2026-11-19T20:00:00Z",
+      "state": "moving"
+     },
+     "progress": {
+      "pct": 100
+     }
+    }
+   },
+   {
+    "id": "T03",
+    "version": 2,
+    "data": {
+     "kind": "task",
+     "status": "open",
+     "title": "Factory run (6h): tm-c",
+     "factory": {
+      "session": "tm-c",
+      "cadence": "6h",
+      "last_run_at": "2026-11-20T09:00:00Z",
+      "next_due": "2026-11-20T15:00:00Z",
+      "state": "moving"
+     },
+     "progress": {
+      "pct": 100
+     }
+    }
+   },
+   {
+    "id": "T04",
+    "version": 2,
+    "data": {
+     "kind": "task",
+     "status": "open",
+     "title": "x",
+     "factory": {
+      "session": "tm-d",
+      "cadence": "weekly",
+      "next_due": "2026-11-01T00:00:00Z"
+     }
+    }
+   },
+   {
+    "id": "T05",
+    "version": 2,
+    "data": {
+     "kind": "task",
+     "status": "open",
+     "title": "x",
+     "factory": {
+      "session": "tm-park",
+      "cadence": "daily",
+      "last_run_at": "2026-11-10T00:00:00Z",
+      "next_due": "2026-11-11T00:00:00Z"
+     }
+    }
+   },
+   {
+    "id": "T06",
+    "version": 2,
+    "data": {
+     "kind": "task",
+     "status": "open",
+     "title": "x",
+     "factory": {
+      "session": "tm-e",
+      "cadence": "0h"
+     }
+    }
+   },
+   {
+    "id": "T07",
+    "version": 1,
+    "data": {
+     "kind": "task",
+     "status": "done",
+     "factory": {
+      "session": "tm-a",
+      "cadence": "daily"
+     }
+    }
+   },
+   {
+    "id": "T08",
+    "version": 1,
+    "data": {
+     "kind": "decision",
+     "status": "open"
+    }
+   },
+   {
+    "id": "T09",
+    "version": 2,
+    "data": {
+     "kind": "task",
+     "status": "open",
+     "title": "x",
+     "factory": {
+      "session": "tm-f",
+      "cadence": "daily",
+      "last_run_at": "2026-11-18T00:00:00.500000Z",
+      "next_due": "2026-11-19T00:00:00Z"
+     }
+    }
+   }
+  ],
+  "sessions": [
+   {
+    "id": "S1",
+    "version": 1,
+    "data": {
+     "name": "tm-park",
+     "status": "Parked since 11-12"
+    }
+   },
+   {
+    "id": "S2",
+    "version": 1,
+    "data": {
+     "name": "tm-b",
+     "status": "Active",
+     "goal": "G02 factory"
+    }
+   },
+   {
+    "id": "S3",
+    "version": 1,
+    "data": {
+     "name": "tm-c",
+     "status": null,
+     "goal": "G2"
+    }
+   },
+   {
+    "id": "S4",
+    "version": 1,
+    "data": {
+     "name": "tm-exit",
+     "status": "Exited"
+    }
+   }
+  ],
+  "goals": [
+   {
+    "id": "G01",
+    "version": 1,
+    "data": {
+     "kind": "factory",
+     "lifecycle": "active",
+     "sessions": [
+      "tm-new",
+      "tm-b",
+      5,
+      "tm-exit"
+     ]
+    }
+   },
+   {
+    "id": "G02",
+    "version": 1,
+    "data": {
+     "kind": "factory",
+     "lifecycle": "done",
+     "sessions": [
+      "tm-gone"
+     ]
+    }
+   },
+   {
+    "id": "G03",
+    "version": 1,
+    "data": {
+     "kind": "directed",
+     "lifecycle": "active",
+     "sessions": [
+      "tm-mon",
+      "tm-new"
+     ]
+    }
+   }
+  ]
+ },
+ "pm": "{\"ts\": \"2026-11-20T09:30:00Z\", \"kind\": \"done\", \"session\": \"mcp:tm-a\", \"text\": \"Factory run: 3 issues, 1 PR. More text.\"}\n{\"ts\": \"2026-11-20T10:30:00Z\", \"kind\": \"done\", \"session\": \"tm-a-old\", \"text\": \"summary: factory pass clean\\nsecond line\"}\n{\"ts\": \"2026-11-20T11:30:00Z\", \"kind\": \"done\", \"session\": \"mcp:tm-a\", \"text\": \"spec PR merged\"}\n{\"ts\": \"2026-11-20T13:30:00Z\", \"kind\": \"done\", \"session\": \"mcp:tm-a\", \"text\": \"factory from the future\"}\n{\"ts\": \"2026-11-20T10:00:00Z\", \"kind\": \"progress\", \"session\": \"tm-b\", \"text\": \"factory\"}\n{\"ts\": \"2026-11-20T07:00:00.250000Z\", \"kind\": \"done\", \"sender\": \"tm-b\", \"text\": \"the factoryline is long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long \"}\n{\"ts\": \"bad\", \"kind\": \"done\", \"session\": \"tm-c\", \"text\": \"factory\"}\n{\"ts\": \"2026-11-20T10:00:00Z\", \"kind\": \"done\", \"session\": \"tm-c\", \"text\": \"   \\n  \"}\n{\"ts\": \"2026-11-20T10:01:00Z\", \"kind\": \"done\", \"session\": \"tm-c\", \"text\": \"  \"}\n{\"ts\": \"2026-11-20T11:00:00Z\", \"kind\": \"done\", \"session\": \"tm-c\", \"text\": \"FACTORY! all green; ok\"}\n{\"ts\": \"2026-11-19T11:00:00Z\", \"kind\": \"done\", \"session\": \"tm-mon\", \"text\": \"factory_run done\"}\n{\"ts\": \"2026-11-19T12:00:00Z\", \"kind\": \"done\", \"session\": \"tm-new\", \"text\": \"summary   :   a Factory  pass. next\"}\nnot json tm-a\n",
+ "cadence": [
+  [
+   "daily",
+   {
+    "ok": 24
+   }
+  ],
+  [
+   "2x-daily",
+   {
+    "ok": 12
+   }
+  ],
+  [
+   "12h",
+   {
+    "ok": 12
+   }
+  ],
+  [
+   "0h",
+   {
+    "error": "bad factory cadence '0h'"
+   }
+  ],
+  [
+   "h",
+   {
+    "error": "bad factory cadence 'h'"
+   }
+  ],
+  [
+   "-3h",
+   {
+    "error": "bad factory cadence '-3h'"
+   }
+  ],
+  [
+   "weekly",
+   {
+    "error": "bad factory cadence 'weekly'"
+   }
+  ],
+  [
+   5,
+   {
+    "error": "bad factory cadence 5"
+   }
+  ],
+  [
+   "07h",
+   {
+    "ok": 7
+   }
+  ]
+ ],
+ "summaries": [
+  [
+   "",
+   ""
+  ],
+  [
+   "  \n ",
+   ""
+  ],
+  [
+   "summary: x",
+   "x"
+  ],
+  [
+   "Summary :  y.  ",
+   "y."
+  ],
+  [
+   "First sentence. Second",
+   "First sentence"
+  ],
+  [
+   "Ends here!  more",
+   "Ends here!"
+  ],
+  [
+   "no stop here",
+   "no stop here"
+  ],
+  [
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ",
+   "word word word word word word word word word word word word word word word word word\u2026"
+  ],
+  [
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u2026"
+  ],
+  [
+   "aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, ",
+   "aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa, aaaa\u2026"
+  ],
+  [
+   "Hi.\tthere",
+   "Hi"
+  ],
+  [
+   "dots... and more",
+   "dots"
+  ],
+  [
+   "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.",
+   "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x\u2026"
+  ]
+ ],
+ "reports": [
+  [
+   "factory",
+   true
+  ],
+  [
+   "Factory run",
+   true
+  ],
+  [
+   "factory_run",
+   false
+  ],
+  [
+   "the factoryline",
+   false
+  ],
+  [
+   "pre-factory-post",
+   true
+  ],
+  [
+   "FACTORY.",
+   true
+  ],
+  [
+   "factor",
+   false
+  ],
+  [
+   "",
+   false
+  ],
+  [
+   null,
+   false
+  ],
+  [
+   "\u00e9factory",
+   false
+  ]
+ ],
+ "last_done": {
+  "tm-a": [
+   1795181400.0,
+   "factory from the future"
+  ],
+  "tm-b": null,
+  "tm-c": [
+   1795172400.0,
+   "FACTORY! all green; ok"
+  ],
+  "tm-mon": null,
+  "tm-zz": null,
+  "tm-a-old": [
+   1795170600.0,
+   "summary: factory pass clean\nsecond line"
+  ]
+ },
+ "check": {
+  "overdue": [
+   [
+    "T01",
+    "tm-a",
+    "2026-11-20T08:00:00Z"
+   ],
+   [
+    "T02",
+    "tm-b",
+    "2026-11-19T20:00:00Z"
+   ],
+   [
+    "T09",
+    "tm-f",
+    "2026-11-19T00:00:00Z"
+   ]
+  ],
+  "writes": [
+   {
+    "op": "update",
+    "coll": "items",
+    "id": "T01",
+    "if_version": 2,
+    "data": {
+     "progress": {
+      "pct": 0,
+      "estimated_at": "2026-11-20T12:00:00Z",
+      "confidence": "high",
+      "basis": "no factory run reported yet"
+     },
+     "factory": {
+      "session": "tm-a",
+      "cadence": "daily",
+      "last_run_at": null,
+      "next_due": "2026-11-20T08:00:00Z",
+      "state": "waiting"
+     },
+     "updated": "2026-11-20T12:00:00Z"
+    }
+   },
+   {
+    "op": "update",
+    "coll": "items",
+    "id": "T02",
+    "if_version": 2,
+    "data": {
+     "progress": {
+      "pct": 0,
+      "estimated_at": "2026-11-20T12:00:00Z",
+      "confidence": "high",
+      "basis": "run overdue"
+     },
+     "factory": {
+      "session": "tm-b",
+      "cadence": "2x-daily",
+      "last_run_at": "2026-11-19T08:00:00Z",
+      "next_due": "2026-11-19T20:00:00Z",
+      "state": "overdue"
+     },
+     "updated": "2026-11-20T12:00:00Z"
+    }
+   },
+   {
+    "op": "update",
+    "coll": "items",
+    "id": "T03",
+    "if_version": 2,
+    "data": {
+     "progress_at": "2026-11-20T12:00:00Z",
+     "title": "FACTORY!",
+     "factory": {
+      "session": "tm-c",
+      "cadence": "6h",
+      "last_run_at": "2026-11-20T11:00:00Z",
+      "next_due": "2026-11-20T17:00:00Z",
+      "state": "moving"
+     },
+     "updated": "2026-11-20T12:00:00Z"
+    }
+   },
+   {
+    "op": "update",
+    "coll": "items",
+    "id": "T05",
+    "if_version": 2,
+    "data": {
+     "progress": {
+      "pct": 0,
+      "estimated_at": "2026-11-20T12:00:00Z",
+      "confidence": "high",
+      "basis": "run overdue"
+     },
+     "factory": {
+      "session": "tm-park",
+      "cadence": "daily",
+      "last_run_at": "2026-11-10T00:00:00Z",
+      "next_due": "2026-11-11T00:00:00Z",
+      "state": "overdue"
+     },
+     "updated": "2026-11-20T12:00:00Z"
+    }
+   },
+   {
+    "op": "update",
+    "coll": "items",
+    "id": "T09",
+    "if_version": 2,
+    "data": {
+     "progress": {
+      "pct": 0,
+      "estimated_at": "2026-11-20T12:00:00Z",
+      "confidence": "high",
+      "basis": "run overdue"
+     },
+     "factory": {
+      "session": "tm-f",
+      "cadence": "daily",
+      "last_run_at": "2026-11-18T00:00:00.500000Z",
+      "next_due": "2026-11-19T00:00:00Z",
+      "state": "overdue"
+     },
+     "updated": "2026-11-20T12:00:00Z"
+    }
+   }
+  ]
+ },
+ "check_nowrite": {
+  "overdue": [
+   [
+    "T01",
+    "tm-a",
+    "2026-11-20T08:00:00Z"
+   ],
+   [
+    "T02",
+    "tm-b",
+    "2026-11-19T20:00:00Z"
+   ],
+   [
+    "T09",
+    "tm-f",
+    "2026-11-19T00:00:00Z"
+   ]
+  ],
+  "writes": []
+ },
+ "alert": [
+  "9c6589acc4e9",
+  "3 factory tasks overdue: tm-a (T01, due 2026-11-20T08:00:00Z), tm-b (T02, due 2026-11-19T20:00:00Z), tm-f (T09, due 2026-11-19T00:00:00Z)"
+ ],
+ "alert_one": [
+  "061c2d1be6f1",
+  "1 factory task overdue: tm-a (T01, due 2026-11-20T08:00:00Z)"
+ ],
+ "alert_none": null,
+ "seed": {
+  "made": [
+   [
+    "T10",
+    "tm-new"
+   ],
+   [
+    "T11",
+    "tm-extra"
+   ]
+  ],
+  "writes": [
+   {
+    "op": "set",
+    "coll": "items",
+    "id": "T10",
+    "version": 0,
+    "data": {
+     "kind": "task",
+     "status": "open",
+     "session": "tm-new",
+     "goal": "G01",
+     "projects": [
+      "architect"
+     ],
+     "rank": 0,
+     "title": "a Factory  pass. next",
+     "created": "2026-11-20T12:00:00Z",
+     "updated": "2026-11-20T12:00:00Z",
+     "detail": "Standing factory task (Owner IN0035). The Architect checks it runs on its cadence; it never closes.",
+     "factory": {
+      "session": "tm-new",
+      "actions": [
+       "Review every open issue and open PR on its boards and repos; drive each to Done or raise it to the Architect",
+       "Adversarially review issues it did not file before working them (confirmed: work it; uncertain: raise it)",
+       "Check issue milestone, relationships and status on each item it touches",
+       "Review open GitHub Discussions and raise new ones in its IL",
+       "Post the daily GitHub Project status update on each board it works (or report it has none)",
+       "Send the Architect one `done` line with the counts"
+      ],
+      "cadence": "daily",
+      "last_run_at": "2026-11-19T12:00:00Z",
+      "next_due": "2026-11-20T12:00:00Z",
+      "state": "moving"
+     },
+     "progress_at": "2026-11-20T12:00:00Z",
+     "progress": {
+      "pct": 100,
+      "estimated_at": "2026-11-20T12:00:00Z",
+      "confidence": "high",
+      "basis": "this cadence's factory run reported"
+     }
+    }
+   },
+   {
+    "op": "set",
+    "coll": "items",
+    "id": "T11",
+    "version": 0,
+    "data": {
+     "kind": "task",
+     "status": "open",
+     "session": "tm-extra",
+     "goal": null,
+     "projects": [
+      "architect"
+     ],
+     "rank": 0,
+     "title": "tm-extra: no run reported yet",
+     "created": "2026-11-20T12:00:00Z",
+     "updated": "2026-11-20T12:00:00Z",
+     "detail": "Standing factory task (Owner IN0035). The Architect checks it runs on its cadence; it never closes.",
+     "factory": {
+      "session": "tm-extra",
+      "actions": [
+       "Review every open issue and open PR on its boards and repos; drive each to Done or raise it to the Architect",
+       "Adversarially review issues it did not file before working them (confirmed: work it; uncertain: raise it)",
+       "Check issue milestone, relationships and status on each item it touches",
+       "Review open GitHub Discussions and raise new ones in its IL",
+       "Post the daily GitHub Project status update on each board it works (or report it has none)",
+       "Send the Architect one `done` line with the counts"
+      ],
+      "cadence": "daily",
+      "last_run_at": null,
+      "next_due": "2026-11-21T12:00:00Z",
+      "state": "waiting"
+     },
+     "progress": {
+      "pct": 0,
+      "estimated_at": "2026-11-20T12:00:00Z",
+      "confidence": "high",
+      "basis": "no factory run reported yet"
+     }
+    }
+   }
+  ]
+ },
+ "auto": {
+  "cycles": [
+   {
+    "now": 1795176000.0,
+    "band": "open",
+    "idle": {
+     "tm-a": true,
+     "tm-d": false
+    },
+    "out": [
+     [
+      "tm-a",
+      "sent"
+     ],
+     [
+      "tm-b",
+      "sent"
+     ],
+     [
+      "tm-d",
+      "busy"
+     ],
+     [
+      "tm-e",
+      "failed"
+     ],
+     [
+      "tm-f",
+      "sent"
+     ]
+    ],
+    "state": "{\"tm-a\": {\"due\": \"2026-11-20T08:00:00Z\", \"sends\": 1, \"last\": 1795176000.0}, \"tm-b\": {\"due\": \"2026-11-19T20:00:00Z\", \"sends\": 1, \"last\": 1795176000.0}, \"tm-d\": {\"due\": \"2026-11-01T00:00:00Z\", \"sends\": 0, \"last\": 0}, \"tm-e\": {\"due\": null, \"sends\": 1, \"last\": 1795176000.0}, \"tm-f\": {\"due\": \"2026-11-19T00:00:00Z\", \"sends\": 1, \"last\": 1795176000.0}}"
+   },
+   {
+    "now": 1795176600.0,
+    "band": "open",
+    "idle": {},
+    "out": [
+     [
+      "tm-a",
+      "wait"
+     ],
+     [
+      "tm-b",
+      "wait"
+     ],
+     [
+      "tm-d",
+      "sent"
+     ],
+     [
+      "tm-e",
+      "wait"
+     ],
+     [
+      "tm-f",
+      "wait"
+     ]
+    ],
+    "state": "{\"tm-a\": {\"due\": \"2026-11-20T08:00:00Z\", \"sends\": 1, \"last\": 1795176000.0}, \"tm-b\": {\"due\": \"2026-11-19T20:00:00Z\", \"sends\": 1, \"last\": 1795176000.0}, \"tm-d\": {\"due\": \"2026-11-01T00:00:00Z\", \"sends\": 1, \"last\": 1795176600.0}, \"tm-e\": {\"due\": null, \"sends\": 1, \"last\": 1795176000.0}, \"tm-f\": {\"due\": \"2026-11-19T00:00:00Z\", \"sends\": 1, \"last\": 1795176000.0}}"
+   },
+   {
+    "now": 1795180000.0,
+    "band": "closed",
+    "idle": {},
+    "out": [
+     [
+      "tm-a",
+      "hold"
+     ],
+     [
+      "tm-b",
+      "hold"
+     ],
+     [
+      "tm-d",
+      "wait"
+     ],
+     [
+      "tm-e",
+      "hold"
+     ],
+     [
+      "tm-f",
+      "hold"
+     ]
+    ],
+    "state": "{\"tm-a\": {\"due\": \"2026-11-20T08:00:00Z\", \"sends\": 1, \"last\": 1795176000.0}, \"tm-b\": {\"due\": \"2026-11-19T20:00:00Z\", \"sends\": 1, \"last\": 1795176000.0}, \"tm-d\": {\"due\": \"2026-11-01T00:00:00Z\", \"sends\": 1, \"last\": 1795176600.0}, \"tm-e\": {\"due\": null, \"sends\": 1, \"last\": 1795176000.0}, \"tm-f\": {\"due\": \"2026-11-19T00:00:00Z\", \"sends\": 1, \"last\": 1795176000.0}}"
+   },
+   {
+    "now": 1795180000.0,
+    "band": "open",
+    "idle": {},
+    "out": [
+     [
+      "tm-a",
+      "sent"
+     ],
+     [
+      "tm-b",
+      "sent"
+     ],
+     [
+      "tm-d",
+      "wait"
+     ],
+     [
+      "tm-e",
+      "failed"
+     ],
+     [
+      "tm-f",
+      "sent"
+     ]
+    ],
+    "state": "{\"tm-a\": {\"due\": \"2026-11-20T08:00:00Z\", \"sends\": 2, \"last\": 1795180000.0}, \"tm-b\": {\"due\": \"2026-11-19T20:00:00Z\", \"sends\": 2, \"last\": 1795180000.0}, \"tm-d\": {\"due\": \"2026-11-01T00:00:00Z\", \"sends\": 1, \"last\": 1795176600.0}, \"tm-e\": {\"due\": null, \"sends\": 2, \"last\": 1795180000.0}, \"tm-f\": {\"due\": \"2026-11-19T00:00:00Z\", \"sends\": 2, \"last\": 1795180000.0}}"
+   },
+   {
+    "now": 1795184000.0,
+    "band": "open",
+    "idle": {},
+    "out": [
+     [
+      "tm-a",
+      "maxed_alert"
+     ],
+     [
+      "tm-b",
+      "maxed_alert"
+     ],
+     [
+      "tm-d",
+      "sent"
+     ],
+     [
+      "tm-e",
+      "maxed_alert"
+     ],
+     [
+      "tm-f",
+      "maxed_alert"
+     ]
+    ],
+    "state": "{\"tm-a\": {\"due\": \"2026-11-20T08:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-b\": {\"due\": \"2026-11-19T20:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-d\": {\"due\": \"2026-11-01T00:00:00Z\", \"sends\": 2, \"last\": 1795184000.0}, \"tm-e\": {\"due\": null, \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-f\": {\"due\": \"2026-11-19T00:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}}"
+   },
+   {
+    "now": 1795188000.0,
+    "band": "open",
+    "idle": {},
+    "out": [
+     [
+      "tm-a",
+      "maxed"
+     ],
+     [
+      "tm-b",
+      "maxed"
+     ],
+     [
+      "tm-c",
+      "sent"
+     ],
+     [
+      "tm-d",
+      "maxed_alert"
+     ],
+     [
+      "tm-e",
+      "maxed"
+     ],
+     [
+      "tm-f",
+      "maxed"
+     ]
+    ],
+    "state": "{\"tm-a\": {\"due\": \"2026-11-20T08:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-b\": {\"due\": \"2026-11-19T20:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-d\": {\"due\": \"2026-11-01T00:00:00Z\", \"sends\": 2, \"last\": 1795184000.0, \"alerted\": true}, \"tm-e\": {\"due\": null, \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-f\": {\"due\": \"2026-11-19T00:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-c\": {\"due\": \"2026-11-20T15:00:00Z\", \"sends\": 1, \"last\": 1795188000.0}}"
+   },
+   {
+    "now": 1795192000.0,
+    "band": null,
+    "idle": {},
+    "out": [
+     [
+      "tm-a",
+      "maxed"
+     ],
+     [
+      "tm-b",
+      "maxed"
+     ],
+     [
+      "tm-c",
+      "hold"
+     ],
+     [
+      "tm-d",
+      "maxed"
+     ],
+     [
+      "tm-e",
+      "maxed"
+     ],
+     [
+      "tm-f",
+      "maxed"
+     ]
+    ],
+    "state": "{\"tm-a\": {\"due\": \"2026-11-20T08:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-b\": {\"due\": \"2026-11-19T20:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-d\": {\"due\": \"2026-11-01T00:00:00Z\", \"sends\": 2, \"last\": 1795184000.0, \"alerted\": true}, \"tm-e\": {\"due\": null, \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-f\": {\"due\": \"2026-11-19T00:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-c\": {\"due\": \"2026-11-20T15:00:00Z\", \"sends\": 1, \"last\": 1795188000.0}}"
+   }
+  ],
+  "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"item\": \"T01\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-a.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-b\", \"item\": \"T02\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-b.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-e\", \"item\": \"T06\", \"ok\": false, \"result\": \"refused\", \"text\": \"[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-e.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-f\", \"item\": \"T09\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-f.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T12:10:00Z\", \"session\": \"tm-d\", \"item\": \"T04\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 12:10Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-d.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T13:06:40Z\", \"session\": \"tm-a\", \"item\": \"T01\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-a.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T13:06:40Z\", \"session\": \"tm-b\", \"item\": \"T02\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-b.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T13:06:40Z\", \"session\": \"tm-e\", \"item\": \"T06\", \"ok\": false, \"result\": \"refused\", \"text\": \"[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-e.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T13:06:40Z\", \"session\": \"tm-f\", \"item\": \"T09\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-f.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T14:13:20Z\", \"session\": \"tm-d\", \"item\": \"T04\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 14:13Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-d.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T15:20:00Z\", \"session\": \"tm-c\", \"item\": \"T03\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 15:20Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-c.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n",
+  "sends": [
+   [
+    "tm-a",
+    "[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-a.md - Reply with one `done` line saying 'factory run' with the counts."
+   ],
+   [
+    "tm-b",
+    "[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-b.md - Reply with one `done` line saying 'factory run' with the counts."
+   ],
+   [
+    "tm-e",
+    "[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-e.md - Reply with one `done` line saying 'factory run' with the counts."
+   ],
+   [
+    "tm-f",
+    "[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-f.md - Reply with one `done` line saying 'factory run' with the counts."
+   ],
+   [
+    "tm-d",
+    "[Owner Architect 12:10Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-d.md - Reply with one `done` line saying 'factory run' with the counts."
+   ],
+   [
+    "tm-a",
+    "[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-a.md - Reply with one `done` line saying 'factory run' with the counts."
+   ],
+   [
+    "tm-b",
+    "[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-b.md - Reply with one `done` line saying 'factory run' with the counts."
+   ],
+   [
+    "tm-e",
+    "[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-e.md - Reply with one `done` line saying 'factory run' with the counts."
+   ],
+   [
+    "tm-f",
+    "[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-f.md - Reply with one `done` line saying 'factory run' with the counts."
+   ],
+   [
+    "tm-d",
+    "[Owner Architect 14:13Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-d.md - Reply with one `done` line saying 'factory run' with the counts."
+   ],
+   [
+    "tm-c",
+    "[Owner Architect 15:20Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-c.md - Reply with one `done` line saying 'factory run' with the counts."
+   ]
+  ],
+  "actions": {
+   "tm-a.md": "# Standing factory actions for tm-a\n\n1. Review every open issue and open PR on its boards and repos; drive each to Done or raise it to the Architect\n2. Adversarially review issues it did not file before working them (confirmed: work it; uncertain: raise it)\n3. Check issue milestone, relationships and status on each item it touches\n4. Review open GitHub Discussions and raise new ones in its IL\n5. Post the daily GitHub Project status update on each board it works (or report it has none)\n6. Send the Architect one `done` line with the counts\n",
+   "tm-b.md": "# Standing factory actions for tm-b\n\n1. Review every open issue and open PR on its boards and repos; drive each to Done or raise it to the Architect\n2. Adversarially review issues it did not file before working them (confirmed: work it; uncertain: raise it)\n3. Check issue milestone, relationships and status on each item it touches\n4. Review open GitHub Discussions and raise new ones in its IL\n5. Post the daily GitHub Project status update on each board it works (or report it has none)\n6. Send the Architect one `done` line with the counts\n",
+   "tm-c.md": "# Standing factory actions for tm-c\n\n1. Review every open issue and open PR on its boards and repos; drive each to Done or raise it to the Architect\n2. Adversarially review issues it did not file before working them (confirmed: work it; uncertain: raise it)\n3. Check issue milestone, relationships and status on each item it touches\n4. Review open GitHub Discussions and raise new ones in its IL\n5. Post the daily GitHub Project status update on each board it works (or report it has none)\n6. Send the Architect one `done` line with the counts\n",
+   "tm-d.md": "# Standing factory actions for tm-d\n\n1. Review every open issue and open PR on its boards and repos; drive each to Done or raise it to the Architect\n2. Adversarially review issues it did not file before working them (confirmed: work it; uncertain: raise it)\n3. Check issue milestone, relationships and status on each item it touches\n4. Review open GitHub Discussions and raise new ones in its IL\n5. Post the daily GitHub Project status update on each board it works (or report it has none)\n6. Send the Architect one `done` line with the counts\n",
+   "tm-e.md": "# Standing factory actions for tm-e\n\n1. Review every open issue and open PR on its boards and repos; drive each to Done or raise it to the Architect\n2. Adversarially review issues it did not file before working them (confirmed: work it; uncertain: raise it)\n3. Check issue milestone, relationships and status on each item it touches\n4. Review open GitHub Discussions and raise new ones in its IL\n5. Post the daily GitHub Project status update on each board it works (or report it has none)\n6. Send the Architect one `done` line with the counts\n",
+   "tm-f.md": "# Standing factory actions for tm-f\n\n1. Review every open issue and open PR on its boards and repos; drive each to Done or raise it to the Architect\n2. Adversarially review issues it did not file before working them (confirmed: work it; uncertain: raise it)\n3. Check issue milestone, relationships and status on each item it touches\n4. Review open GitHub Discussions and raise new ones in its IL\n5. Post the daily GitHub Project status update on each board it works (or report it has none)\n6. Send the Architect one `done` line with the counts\n"
+  }
+ }
+}

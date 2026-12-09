@@ -40,6 +40,16 @@ pub(crate) enum Unread {
     /// #11276: a segment, or an assignment its script word reads, whose shell
     /// operators the tokenizer cannot place, so which script runs is unknown.
     Unplaceable,
+    /// #10567: a text the bash parser cannot read in full — no tree, a
+    /// syntax error, a tree past its depth bound, or scripts nested too deep.
+    Unparsed,
+    /// Why: #10567 — `sh -c "$S/gate-log …"` refused with the generic parse
+    /// text, which sent the agent to the Architect for a one-word rewrite.
+    /// What: a `-c`/`eval` string whose command word is an expansion
+    /// (`ParseFailure::ComputedCommand`); its refusal names the word and the
+    /// rewrite.
+    /// Test: `a_computed_command_word_refusal_names_the_rewrite_10567`.
+    ComputedCommand,
 }
 
 /// What [`read_script`] found at a path.
@@ -109,12 +119,13 @@ pub(crate) fn read_script(path: &Path) -> Result<Body, Unread> {
 }
 
 /// The rule class that refused a script body.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Rule {
     /// The credential-print rule (#8596, #8248).
     CredentialCommand,
-    /// The secret-bearing file rule (#7266).
-    SecretFile,
+    /// The secret-bearing file rule (#7266), with the body word that matched
+    /// (#12361).
+    SecretFile(String),
     /// A nested command or a pod/process environment dump (#7648, #8756).
     NestedOrDump,
     /// A credential-bearing launchd plist (#8523).
@@ -124,14 +135,26 @@ pub(crate) enum Rule {
 }
 
 /// The refusal: the script word from the command, the rule class, and the
-/// ruling-263 remedy. No byte of the body is quoted.
+/// ruling-263 remedy. No byte of the body is quoted beyond a matched file
+/// word. A computed script path read no body, so its remedy is a literal path
+/// (#12361).
+/// Test: `an_unresolvable_script_refusal_says_its_real_cause_12361`,
+/// `a_secret_file_script_refusal_names_the_matched_word_12361`.
 pub(crate) fn deny_reason(word: &str, inner: Option<&str>, rule: Rule) -> String {
-    let what = match rule {
+    let secret_file;
+    let what = match &rule {
         Rule::CredentialCommand => {
             "its body, or a script it runs, runs a credential-reading command (a Keychain, \
              token or secret CLI; #8596, #8248)"
         }
-        Rule::SecretFile => "its body, or a script it runs, names a secret-bearing file (#7266)",
+        // #12361: name the word that matched, so the agent can find it.
+        Rule::SecretFile(found) => {
+            secret_file = format!(
+                "its body, or a script it runs, names a secret-bearing file (#7266) by the \
+                 word `{found}`"
+            );
+            secret_file.as_str()
+        }
         Rule::NestedOrDump => {
             "its body, or a script it runs, reads a credential through a nested command or an \
              environment dump (#8756)"
@@ -166,18 +189,63 @@ pub(crate) fn deny_reason(word: &str, inner: Option<&str>, rule: Rule) -> String
                 "the guard cannot place the shell operators of the command that runs it, so it \
                  cannot tell which script runs and fails closed"
             }
+            // #10567: every parse failure kind refuses; a computed command
+            // word's text is written below, with its rewrite.
+            Unread::Unparsed | Unread::ComputedCommand => {
+                "the guard's bash parser cannot read the command that runs it in full, so it \
+                 cannot tell which script runs and fails closed"
+            }
         },
     };
+    // #10567: a computed command word names its rewrite, not the Architect.
+    if matches!(rule, Rule::Unread(Unread::ComputedCommand)) {
+        return computed_command_reason(word, inner);
+    }
     // #10548: a nested refusal says which script it was about, not the outer one.
     let what = match (inner, what.strip_prefix("it ")) {
         (Some(inner), Some(rest)) => format!("it runs the script `{inner}`, which {rest}"),
         (Some(inner), None) => format!("it runs the script `{inner}`: {what}"),
         (None, _) => what.to_string(),
     };
+    // #12361: no body was read, so no credential read was found; say the cause.
+    if matches!(rule, Rule::Unread(Unread::Unresolvable)) {
+        return format!(
+            "`tm hook --pm-guard` refused running the script `{word}` (#8879): {what}. No \
+             credential read was found: the guard read no body at all. Write the script path \
+             literally (for example `python3 -I /tmp/work/scan.py`, not `$D/scan.py`) and run \
+             it again."
+        );
+    }
     format!(
         "`tm hook --pm-guard` refused running the script `{word}` (#8879): {what}. A script \
          gets the same credential-read refusal as the command written inline (owner rulings \
          263 and 268), so moving a refused read into a script does not change the answer. \
          Stop and report this refusal to the Architect; do not retry the read in another form."
+    )
+}
+
+/// The audit label of a computed-command refusal (#10567 phase 2): policy
+/// GP-056, not GP-007, because no secret read was found.
+pub(crate) const COMPUTED_COMMAND_RULE: &str = "computed-command";
+
+/// The refusal for a computed command word in a `-c`/`eval` string (#10567).
+///
+/// Why: the guard cannot see what such a string runs, but the agent can fix
+/// that itself by spelling the word literally, so the text says how instead
+/// of "stop and report". What: `computed` is the word as written; `word` is
+/// the script that runs the string, when `inner` carries the word from a
+/// script body.
+/// Test: `a_computed_command_word_refusal_names_the_rewrite_10567`.
+fn computed_command_reason(word: &str, inner: Option<&str>) -> String {
+    let (refused, whose, computed) = match inner {
+        Some(inner) => (format!("running the script `{word}`"), "a", inner),
+        None => ("this command".to_string(), "its", word),
+    };
+    format!(
+        "`tm hook --pm-guard` refused {refused} (#10567): the command word inside {whose} \
+         sh -c/bash -c/eval string is computed (`{computed}`), so the guard cannot see what \
+         runs and fails closed. No credential read was found: the guard read no body at all. \
+         Write that path literally in the string, or put the command in a script file and run \
+         that file."
     )
 }

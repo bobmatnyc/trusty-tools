@@ -1,0 +1,412 @@
+//! The recording calendar and tasks fakes, the assistant-home fixture, and the
+//! shared helpers' tests (#12453).
+//!
+//! Why: the calendar, conflict and task tool tests assert which account and
+//! which calendar or task list every backend call named, so the fakes record
+//! both, and nothing
+//! here reaches a network or a real token store. All names are synthetic.
+//! Test: this module IS the test.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use super::*;
+use crate::channels::accounts::{SignInCheck, SignInProbe};
+
+/// One call the fake received.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Call {
+    pub op: &'static str,
+    pub account: String,
+    pub calendar_id: String,
+    pub event_id: Option<String>,
+    pub fields: Value,
+}
+
+/// A calendar backend that records every call and answers from fixtures.
+#[derive(Default)]
+pub(crate) struct RecordingCalendar {
+    // #12453: visible so sibling tests can write `..RecordingCalendar::default()`
+    // (E0451 otherwise); read it through `calls()`.
+    pub(crate) calls: Mutex<Vec<Call>>,
+    /// Listing answers by calendar id; an absent id answers no events.
+    pub lists: HashMap<String, Result<Value, BackendError>>,
+    /// The answer to every create and update; `None` echoes an event.
+    pub write: Option<Result<Value, BackendError>>,
+    /// The answer to every delete.
+    pub delete: Option<BackendError>,
+    /// #12453: the answer to every event read; `None` is an event the bound
+    /// account organizes.
+    pub get: Option<Result<Value, BackendError>>,
+}
+
+/// An event as Google returns it to its organizer's calendar.
+pub(crate) fn organized_event(id: &str, organizer_self: bool) -> Value {
+    json!({"id": id, "status": "confirmed",
+           "organizer": {"email": "organizer@example.com", "self": organizer_self}})
+}
+
+impl RecordingCalendar {
+    pub(crate) fn calls(&self) -> Vec<Call> {
+        self.calls.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    fn record(&self, op: &'static str, account: &str, calendar: &str, id: Option<&str>, f: Value) {
+        if let Ok(mut calls) = self.calls.lock() {
+            calls.push(Call {
+                op,
+                account: account.to_string(),
+                calendar_id: calendar.to_string(),
+                event_id: id.map(str::to_string),
+                fields: f,
+            });
+        }
+    }
+
+    fn written(&self) -> Result<Value, BackendError> {
+        match &self.write {
+            Some(answer) => answer.clone(),
+            None => Ok(json!({"id": "evt001", "status": "confirmed", "summary": "Synthetic"})),
+        }
+    }
+}
+
+#[async_trait]
+impl CalendarBackend for RecordingCalendar {
+    async fn list_events(
+        &self,
+        account: &str,
+        calendar_id: &str,
+        time_min: &str,
+        time_max: &str,
+    ) -> Result<Value, BackendError> {
+        let range = json!({"time_min": time_min, "time_max": time_max});
+        self.record("list", account, calendar_id, None, range);
+        match self.lists.get(calendar_id) {
+            Some(answer) => answer.clone(),
+            None => Ok(json!({"timeZone": "UTC", "items": []})),
+        }
+    }
+
+    async fn get_event(&self, account: &str, cal: &str, id: &str) -> Result<Value, BackendError> {
+        self.record("get", account, cal, Some(id), json!({}));
+        match &self.get {
+            Some(answer) => answer.clone(),
+            None => Ok(organized_event(id, true)),
+        }
+    }
+
+    async fn create_event(
+        &self,
+        account: &str,
+        cal: &str,
+        f: Value,
+    ) -> Result<Value, BackendError> {
+        self.record("create", account, cal, None, f);
+        self.written()
+    }
+
+    async fn update_event(
+        &self,
+        account: &str,
+        cal: &str,
+        event_id: &str,
+        f: Value,
+    ) -> Result<Value, BackendError> {
+        self.record("update", account, cal, Some(event_id), f);
+        self.written()
+    }
+
+    async fn delete_event(&self, account: &str, cal: &str, id: &str) -> Result<(), BackendError> {
+        self.record("delete", account, cal, Some(id), json!({}));
+        match &self.delete {
+            Some(e) => Err(e.clone()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// One call the tasks fake received.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TaskCall {
+    pub op: &'static str,
+    pub account: String,
+    pub task_list: String,
+    pub task_id: Option<String>,
+    pub fields: Value,
+}
+
+/// A tasks backend that records every call and answers from fixtures.
+#[derive(Default)]
+pub(crate) struct RecordingTasks {
+    // #12453: visible for `..RecordingTasks::default()`; read it through `calls()`.
+    pub(crate) calls: Mutex<Vec<TaskCall>>,
+    /// The answer to every listing; `None` answers no tasks.
+    pub list: Option<Result<Value, BackendError>>,
+    /// The answer to every create, update and complete; `None` echoes a task.
+    pub write: Option<Result<Value, BackendError>>,
+    /// The answer to every delete.
+    pub delete: Option<BackendError>,
+}
+
+impl RecordingTasks {
+    pub(crate) fn calls(&self) -> Vec<TaskCall> {
+        self.calls.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    fn record(&self, op: &'static str, account: &str, list: &str, id: Option<&str>, f: Value) {
+        if let Ok(mut calls) = self.calls.lock() {
+            calls.push(TaskCall {
+                op,
+                account: account.to_string(),
+                task_list: list.to_string(),
+                task_id: id.map(str::to_string),
+                fields: f,
+            });
+        }
+    }
+
+    fn written(&self) -> Result<Value, BackendError> {
+        match &self.write {
+            Some(answer) => answer.clone(),
+            None => Ok(json!({"id": "task001", "title": "Synthetic", "status": "needsAction"})),
+        }
+    }
+}
+
+#[async_trait]
+impl TasksBackend for RecordingTasks {
+    async fn list_tasks(&self, account: &str, list: &str) -> Result<Value, BackendError> {
+        self.record("list", account, list, None, json!({}));
+        match &self.list {
+            Some(answer) => answer.clone(),
+            None => Ok(json!({"items": []})),
+        }
+    }
+
+    async fn create_task(
+        &self,
+        account: &str,
+        list: &str,
+        f: Value,
+    ) -> Result<Value, BackendError> {
+        self.record("create", account, list, None, f);
+        self.written()
+    }
+
+    async fn update_task(
+        &self,
+        account: &str,
+        list: &str,
+        task_id: &str,
+        f: Value,
+    ) -> Result<Value, BackendError> {
+        self.record("update", account, list, Some(task_id), f);
+        self.written()
+    }
+
+    async fn complete_task(
+        &self,
+        account: &str,
+        list: &str,
+        id: &str,
+    ) -> Result<Value, BackendError> {
+        self.record("complete", account, list, Some(id), json!({}));
+        self.written()
+    }
+
+    async fn delete_task(&self, account: &str, list: &str, id: &str) -> Result<(), BackendError> {
+        self.record("delete", account, list, Some(id), json!({}));
+        match &self.delete {
+            Some(e) => Err(e.clone()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A probe with one fixed answer.
+pub(crate) struct FixedProbe(pub Result<bool, &'static str>);
+
+impl SignInProbe for FixedProbe {
+    fn signed_in(&self, _check: &SignInCheck<'_>) -> Result<bool, &'static str> {
+        self.0
+    }
+}
+
+/// The home of assistant `alpha` under `root`, with `config` as its
+/// `config.toml`.
+pub(crate) fn alpha_home(root: &std::path::Path, config: &str) -> AssistantHome {
+    let id = crate::assistants::AssistantInstanceId::new("alpha").expect("id");
+    let home = AssistantHome::under(root, id);
+    std::fs::create_dir_all(home.path()).expect("home dir");
+    std::fs::write(home.config_path(), config).expect("config.toml");
+    home
+}
+
+/// One assistant `alpha` whose `config.toml` is `config`.
+pub(crate) fn alpha_source(
+    config: &str,
+    probe: Result<bool, &'static str>,
+) -> (tempfile::TempDir, AccountSource) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = alpha_home(dir.path(), config);
+    let binding = ConfigAccountBinding::with_probe(&home, Arc::new(FixedProbe(probe)));
+    (dir, AccountSource::new(binding))
+}
+
+/// The connector profile the tool tests bind.
+pub(crate) const ALPHA_ACCOUNT: &str = "alpha-cal";
+
+/// A `config.toml` binding [`ALPHA_ACCOUNT`], plus `extra` lines of the
+/// `[gworkspace]` table.
+pub(crate) fn alpha_row(extra: &str) -> String {
+    format!("id = \"alpha\"\n\n[gworkspace]\naccount = \"{ALPHA_ACCOUNT}\"\n{extra}")
+}
+
+/// #12453 B: an empty account never reaches trusty-gworkspace.
+#[test]
+fn an_empty_account_is_refused_before_any_request() {
+    assert_eq!(require_account(""), Err(BackendError::NoAccount));
+    assert_eq!(require_account("  "), Err(BackendError::NoAccount));
+    assert_eq!(require_account(ALPHA_ACCOUNT), Ok(ALPHA_ACCOUNT));
+}
+
+/// #12453 D, fail-closed: a 403/404 returned as data is a refusal.
+#[test]
+fn a_rejected_response_is_an_error_never_a_result() {
+    let refused = json!({"error": "synthetic body", "status": 404});
+    assert_eq!(rejected_status(&refused), Some(404));
+    assert_eq!(accepted(refused), Err(BackendError::Rejected(404)));
+    assert_eq!(rejected_status(&json!({"id": "evt001"})), None);
+    let text = BackendError::Rejected(403).to_string();
+    assert!(!text.contains("synthetic body"), "{text}");
+}
+
+/// #12453 B: the three keys the backend sets win over anything in `fields`.
+#[test]
+fn write_arguments_always_carry_the_bound_account() {
+    let stray = json!({"account": "other", "calendar_id": "other-cal", "summary": "S"});
+    let args = event_args("create", ALPHA_ACCOUNT, "primary", stray);
+    assert_eq!(args["account"], ALPHA_ACCOUNT);
+    assert_eq!(args["calendar_id"], "primary");
+    assert_eq!(args["action"], "create");
+    assert_eq!(args["summary"], "S");
+}
+
+/// Query and path components cannot add a parameter or a path segment.
+#[test]
+fn components_are_percent_encoded() {
+    assert_eq!(
+        encode_component("2026-12-06T05:00:00+00:00"),
+        "2026-12-06T05%3A00%3A00%2B00%3A00"
+    );
+    assert_eq!(encode_component("a/b&c=d"), "a%2Fb%26c%3Dd");
+    assert_eq!(encode_component("cal@example.com"), "cal%40example.com");
+}
+
+/// #12453 B, C: the account, list and task id the backend sets win over
+/// anything in `fields`; a call with no task id carries none.
+#[test]
+fn task_arguments_always_carry_the_bound_account_and_list() {
+    let stray = json!({"account": "other", "tasklist_id": "other-list",
+                       "task_id": "other-task", "title": "T"});
+    let args = task_args(
+        "update",
+        ALPHA_ACCOUNT,
+        "@default",
+        Some("task001"),
+        stray.clone(),
+    );
+    assert_eq!(args["account"], ALPHA_ACCOUNT);
+    assert_eq!(args["tasklist_id"], "@default");
+    assert_eq!(args["task_id"], "task001");
+    assert_eq!(args["action"], "update");
+    assert_eq!(args["title"], "T");
+    let args = task_args("create", ALPHA_ACCOUNT, "@default", None, stray);
+    assert!(args.get("task_id").is_none(), "{args}");
+}
+
+/// #12453 E, fail-closed: only a task listing may lack `items`; any other
+/// body is an error, never an empty list.
+#[test]
+fn a_task_page_without_items_is_empty_only_for_a_task_listing() {
+    let page = json!({"kind": "tasks#tasks", "items": [{"id": "task001"}],
+                      "nextPageToken": "page-2"});
+    let (items, next) = task_page(&page).expect("a page");
+    assert_eq!(items.len(), 1);
+    assert_eq!(next.as_deref(), Some("page-2"));
+    let (items, next) = task_page(&json!({"kind": "tasks#tasks"})).expect("empty list");
+    assert!(items.is_empty() && next.is_none());
+    for body in [
+        json!({}),
+        json!(null),
+        json!({"kind": "tasks#task"}),
+        json!({"items": {}}),
+    ] {
+        assert_eq!(task_page(&body), Err(BackendError::Unexpected), "{body}");
+    }
+}
+
+/// #12453, fail-closed: only `organizer.self == true` is own; another
+/// organizer is not, and missing or malformed organizer data is not either.
+#[test]
+fn organizer_self_alone_makes_an_event_own() {
+    assert_eq!(own_event(&organized_event("evt001", true)), Ok(()));
+    let cases = [
+        (organized_event("evt001", false), BackendError::NotOwnEvent),
+        (
+            json!({"id": "evt001", "organizer": {"email": "someone@example.com"}}),
+            BackendError::NotOwnEvent,
+        ),
+        (json!({"id": "evt001"}), BackendError::NoOrganizer),
+        (
+            json!({"id": "evt001", "organizer": "organizer@example.com"}),
+            BackendError::NoOrganizer,
+        ),
+        (
+            json!({"id": "evt001", "organizer": {"self": "true"}}),
+            BackendError::NoOrganizer,
+        ),
+        (json!(null), BackendError::NoOrganizer),
+    ];
+    for (event, want) in cases {
+        assert_eq!(own_event(&event), Err(want), "{event}");
+    }
+}
+
+/// #12453: the events-list URL encodes every component, carries
+/// `singleEvents=true`, and holds no query key beyond its own.
+#[test]
+fn the_events_list_url_is_encoded_and_carries_only_its_keys() {
+    let url = events_list_url(
+        "cal@example.com",
+        "2026-12-07T00:00:00+01:00",
+        "2026-12-08T00:00:00+01:00",
+        None,
+    );
+    let (path, query) = url.split_once('?').expect("a query");
+    assert_eq!(
+        path,
+        format!("{CALENDAR_API_BASE}/calendars/cal%40example.com/events")
+    );
+    let pairs: Vec<&str> = query.split('&').collect();
+    assert_eq!(
+        pairs,
+        [
+            "timeMin=2026-12-07T00%3A00%3A00%2B01%3A00",
+            "timeMax=2026-12-08T00%3A00%3A00%2B01%3A00",
+            "singleEvents=true",
+            "orderBy=startTime",
+            "maxResults=250",
+        ]
+    );
+    let paged = events_list_url("primary", "a", "b", Some("tok/en=1&x"));
+    let (_, query) = paged.split_once('?').expect("a query");
+    let pairs: Vec<&str> = query.split('&').collect();
+    assert_eq!(pairs.len(), 6, "{paged}");
+    assert_eq!(pairs[5], "pageToken=tok%2Fen%3D1%26x");
+    assert_eq!(
+        event_url("cal@example.com", "evt001"),
+        format!("{CALENDAR_API_BASE}/calendars/cal%40example.com/events/evt001")
+    );
+}
