@@ -20,7 +20,7 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 
-use anyhow::{Context, anyhow};
+use anyhow::{Context, anyhow, bail};
 use trusty_mpm::client::ManagedSessionSummary;
 use trusty_mpm::session_manager::architect_floor::ARCHITECT_ROLE;
 use trusty_mpm::session_manager::{ManagedSessionId, SessionKind};
