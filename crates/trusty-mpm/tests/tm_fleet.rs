@@ -563,9 +563,11 @@ fn tmux_on_socket(tmux_dir: &Path, args: &[&str]) -> std::process::ExitStatus {
 
 /// The pid of the tmux server on `tmux_dir`'s socket (#11631).
 fn tmux_server_pid(tmux_dir: &Path) -> libc::pid_t {
+    // See #8443: display-message is pane-typed, so the target is `=name:`.
+    let target = trusty_common::tmux::exact_window_target("hold-11631");
     let out = tmux_cmd(
         tmux_dir,
-        &["display-message", "-p", "-t", "hold-11631", "#{pid}"],
+        &["display-message", "-p", "-t", &target, "#{pid}"],
     )
     .output()
     .expect("run tmux display-message");
