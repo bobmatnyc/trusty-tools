@@ -35,6 +35,8 @@ What:
   from its file, so it opens after a restart of the server or the console;
   its finished turns are known to the assistant again, so clips work (#12616).
   A ``thread-name:`` line a saved text still holds is stripped (``hide_names``).
+  #13112: ``scheduled`` lists the finished scheduled runs of the plans this
+  thread's schedule card made (``drawer_routes.scheduled_turns``); never stored.
 - ``POST <prefix>/chat/cancel/<turn_id>`` (#12453 I7, ``ta tui``'s Ctrl-C):
   a turn never streamed is saved ``interrupted`` and never runs; a running
   live ask has its console connection closed, so the console drops its daemon
@@ -57,6 +59,7 @@ import urllib.parse
 from http import HTTPStatus
 from typing import Any, Optional
 
+import drawer_routes
 import pending_action
 import project_registry
 from app_dirs import check_assistant_id
@@ -174,9 +177,13 @@ def serve_get(handler: Any, assistant: Any, path: str) -> bool:
     if m is None:
         return False
     try:
-        handler._json(HTTPStatus.OK, open_thread(assistant, m.group(1)))
+        item = open_thread(assistant, m.group(1))
     except ThreadError as e:
         handler._json(e.status, {"error": str(e)})
+        return True
+    # See #13112: the scheduled runs of the plans this thread's card made; shown, never stored.
+    scheduled = drawer_routes.scheduled_turns(handler.server.backend, assistant.id, item["id"])
+    handler._json(HTTPStatus.OK, {**item, "scheduled": scheduled})
     return True
 
 

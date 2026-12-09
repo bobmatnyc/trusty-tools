@@ -315,6 +315,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .sched-actions .sched-create { background: var(--trusty-accent); border-color: var(--trusty-accent); color: var(--trusty-card-bg); }
 .sched-actions button:disabled { opacity: 0.6; cursor: default; }
 .sched-note { margin: var(--trusty-space-2) 0 0; font-size: 13px; font-style: italic; color: var(--trusty-text-muted); }
+/* A scheduled run shown in the thread whose card made its plan. */
+.sched-sent { margin: 0 0 var(--trusty-space-1); font-family: var(--trusty-mono); font-size: 12px; color: var(--trusty-text-muted); }
 /* issue 12453 (MB183c): at 820 px and below a tab shows its icon only; its name stays for assistive tech. */
 @media (max-width: 820px) {
   .ab-tab { padding: 0 4px; }
@@ -729,9 +731,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
 
   // See #13112 slice 4: one ```schedule JSON block in an owner turn's final answer becomes a confirm card. Create
-  // posts {instruction, rule, title?, tz} to POST <prefix>/plans with the browser's zone; nothing is made without
-  // the click, and never when GET <prefix>/plans already lists an active plan with the same instruction and rule
-  // ("Already scheduled"). The rules repeat ui-assistants lib/scheduleBlock.js; change both together. Fails closed: a thread
+  // posts {instruction, rule, title?, tz, origin_thread} to POST <prefix>/plans with the browser's zone; nothing is
+  // made without the click, and never when GET <prefix>/plans already lists a plan in any state but deleted with the
+  // same instruction and rule (the card names its status). The rules repeat ui-assistants lib/scheduleBlock.js; change both together. Fails closed: a thread
   // whose origin is not owner or branch, a plan_ thread, or a turn naming another origin gets no card.
   const SCHED_RULES = { once: ["at"], every: ["secs"], hourly: [], daily: ["at"], weekly: ["weekday", "at"], monthly: ["day", "at"] };
   const SCHED_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -811,16 +813,44 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (r.kind === "weekly") return "Every " + SCHED_DAY.get(r.weekday.toLowerCase()) + " at " + r.at;
     return "On the " + nth(r.day) + " of every month at " + r.at;
   }
-  const SCHED_MESSAGES = /\b(e-?mails?|e-?mailing|mail\w*|messag\w*|send\w*|texts?|texting|slack\w*|repl(?:y|ies|ied|ying)|forward(?:s|ed|ing)?|notif(?:y|ies|ied|ying|ications?)|dms?|post(?:s|ed|ing)?|whatsapp|sms)\b/i;
+  // #13112: a reply counts only as "reply to <someone>", a post only with where it goes ("post ... to|in|on").
+  const SCHED_MESSAGES = /\b(e-?mails?|e-?mailing|mail\w*|messag\w*|send\w*|texts?|texting|slack\w*|repl(?:y|ies|ied|ying)\s+to|forward(?:s|ed|ing)?|notif(?:y|ies|ied|ying|ications?)|dms?|post(?:s|ed|ing)?(?:\s+\S+){0,4}?\s+(?:to|in|on)|whatsapp|sms)\b/i;
   const mentionsMessages = (s) => SCHED_MESSAGES.test(String(s));
-  // An active plan holding the same instruction and an equal rule (a weekday compares by its first three letters).
+  // #13112: a plan in any state but deleted holding the same instruction and an equal rule (a weekday compares by its
+  // first three letters); an active one first, then paused, complete, missed, then any other state.
   const schedDayKey = (d) => String(d).trim().toLowerCase().slice(0, 3);
   function sameRule(a, b) {
     const keys = isObj(a) && isObj(b) && a.kind === b.kind && ownValue(SCHED_RULES, a.kind);
     return !!keys && keys.every((k) => (k === "weekday" ? schedDayKey(a[k]) === schedDayKey(b[k]) : a[k] === b[k]));
   }
-  const findScheduled = (plans, plan) => (Array.isArray(plans) ? plans : []).find((p) => isObj(p) && p.state === "active"
-    && typeof p.instruction === "string" && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule)) || null;
+  const SCHED_RANK = ["active", "paused", "complete", "missed"];
+  const schedRank = (s) => (SCHED_RANK.includes(s) ? SCHED_RANK.indexOf(s) : SCHED_RANK.length);
+  const findScheduled = (plans, plan) => (Array.isArray(plans) ? plans : []).filter((p) => isObj(p)
+    && typeof p.state === "string" && p.state !== "deleted" && typeof p.instruction === "string"
+    && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule))
+    .sort((a, b) => schedRank(a.state) - schedRank(b.state))[0] || null;
+  // `iso` as "YYYY-MM-DD HH:MM" in zone `tz`; in UTC, marked so, when the zone is unknown.
+  function schedRunTime(iso, tz) {
+    const d = typeof iso === "string" ? new Date(iso) : null;
+    if (!d || Number.isNaN(d.getTime())) return null;
+    try {
+      const opts = { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+      const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", opts).formatToParts(d).map((x) => [x.type, x.value]));
+      return p.year + "-" + p.month + "-" + p.day + " " + p.hour + ":" + p.minute;
+    } catch (e) { return d.toISOString().slice(0, 16).replace("T", " ") + " UTC"; }
+  }
+  // What the card says instead of Create when `found` already holds the block.
+  function scheduledStatus(found) {
+    const id = "(plan " + String(found.id) + ")";
+    if (found.state === "active") return "Already scheduled " + id;
+    if (found.state === "paused") return "Already scheduled, paused " + id;
+    if (found.state === "complete") {
+      const when = schedRunTime(found.last_slot, typeof found.tz === "string" ? found.tz : "UTC");
+      return when ? "Ran on " + when + " " + id : "Already ran " + id;
+    }
+    if (found.state === "missed") return "Missed its run time " + id;
+    return "Already exists, " + String(found.state) + " " + id;
+  }
   const schedOf = new WeakMap(); // a reply's entry -> its card or note, so a redraw replaces it
   function placeSchedule(aid, tid, ev, text, turn) {
     const old = schedOf.get(ev);
@@ -845,7 +875,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const create = el("button", "sched-create"), dismiss = el("button", "sched-dismiss");
     create.type = dismiss.type = "button"; create.textContent = "Create"; dismiss.textContent = "Dismiss";
     dismiss.onclick = () => { box.remove(); schedOf.delete(ev); };
-    // #13112: Create stays off until the plan list shows no active plan holding this one; a failed read keeps it off.
+    // #13112: Create stays off until the plan list shows no plan holding this one; a failed read keeps it off.
     let ready = false, busy = false;
     create.disabled = true; create.textContent = "Checking…";
     getJson(route(aid, "/api/plans")).then((d) => {
@@ -853,7 +883,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       const found = findScheduled(d.plans, plan);
       if (found) {
         row.remove(); err.remove();
-        line("sched-done", "Already scheduled (plan " + String(found.id) + ")").setAttribute("role", "status");
+        line("sched-done", scheduledStatus(found)).setAttribute("role", "status");
         return;
       }
       ready = true; create.disabled = false; create.textContent = "Create";
@@ -866,6 +896,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       busy = true;
       const body = { instruction: plan.instruction, rule: plan.rule, tz: zone };
       if (plan.title) body.title = plan.title;
+      if (safeId(tid)) body.origin_thread = tid; // #13112: the plan's results show in this thread
       create.disabled = dismiss.disabled = true; create.textContent = "Creating…"; err.hidden = true;
       try {
         const d = await api(aid, "/api/plans", body);
@@ -1460,6 +1491,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     setThread(aid, t);
     if (Array.isArray(t.turns)) remember(threadURL(aid, t.id), t); // #12453
     (t.turns || []).forEach((turn) => renderTurn(aid, t.id, turn));
+    (Array.isArray(t.scheduled) ? t.scheduled : []).forEach((s) => renderScheduled(aid, s)); // #13112: after its own turns
     if (aid === current) remember("selected", { aid, tid: t.id });
     if (aid === current) { paintThread(); scrollEnd(v.thread); }
   }
@@ -1494,6 +1526,18 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (turn.state === "done") placeSchedule(aid, tid, a.ev, savedText(turn), turn); // #13112: the final answer only
     if (turn.reply) { addCopyButton(aid, a.ev, a.bubble); addClipButton(aid, a.ev, a.bubble, turn.turn_id); }
     addBranchButton(aid, tid, a.ev, turn.turn_id, "reply"); // #12616: every assistant turn, failed ones too
+  }
+  // See #13112: a finished run of a plan this thread's card made, as the server read it from the console
+  // (thread_routes.py). Shown with its label and run time, never stored, never a card, a branch or a clip.
+  function renderScheduled(aid, s) {
+    if (!isObj(s) || typeof s.at !== "string" || typeof s.answer !== "string") return;
+    const v = view(aid);
+    daySep(v.thread, s.at);
+    const { ev, bubble } = addEvent(v.thread, "assistant scheduled", v.info ? v.info.name : aid, "", s.at);
+    const label = el("div", "sched-sent"); label.textContent = "Sent by scheduled task · " + clock(s.at);
+    ev.replaceChildren(label, bubble, ev.extra, ev.actions);
+    renderReply(bubble, s.answer);
+    addCopyButton(aid, ev, bubble);
   }
   // #12985: a turn still open when its thread is shown (a reload mid-turn). A turn this page streams keeps
   // its live entry; any other is streamed if the server never streamed it, else followed through its saved state.

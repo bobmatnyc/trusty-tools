@@ -274,7 +274,10 @@ class ConsoleBackend:
         return Answer(answer, files)
 
     def turns(self, limit: int = 50, instance: str = INSTANCE) -> list[dict[str, str]]:
-        """The newest turns of ``instance``, oldest first, as ``{at, question, answer}``."""
+        """The newest turns of ``instance``, oldest first, as ``{at, question, answer}``.
+
+        #13112: a turn's ``origin`` and ``plan`` are kept when they are strings (a scheduled run).
+        """
         path = f"/api/console/assistants/{check_instance(instance)}/turns?limit={int(limit)}"
         body = self._call("GET", path, None, TURNS_TIMEOUT)
         turns = body.get("turns")
@@ -284,7 +287,8 @@ class ConsoleBackend:
         for t in turns:
             if not isinstance(t, dict) or not all(isinstance(t.get(k), str) for k in ("at", "question", "answer")):
                 raise BackendError("console turns: a turn is not {at, question, answer}")
-            out.append({"at": t["at"], "question": t["question"], "answer": t["answer"]})
+            kept = {k: t[k] for k in ("origin", "plan") if isinstance(t.get(k), str)}
+            out.append({"at": t["at"], "question": t["question"], "answer": t["answer"], **kept})
         return out
 
 

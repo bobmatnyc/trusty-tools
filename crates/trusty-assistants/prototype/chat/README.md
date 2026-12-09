@@ -124,17 +124,29 @@ Four actions sit inside the same chat screen:
   one fenced `schedule` JSON block (`{instruction, rule, title?}`, the
   console's rule shape), a card under the answer shows the instruction, the
   schedule in plain words, `Times are in <browser zone>`, "Drafts only, never
-  sends" when the instruction mentions mail or messages, and Create and
-  Dismiss. Create stays off until `GET /api/plans` is read: an active plan
-  with the same instruction and an equal rule shows "Already scheduled (plan
-  <id>)" with no Create, so a reloaded card never makes a second plan, and a
-  list that cannot be read keeps Create off. Create is off while its POST runs.
-  Create posts `{instruction, rule, title?, tz}` to `POST /api/plans`
-  with the browser's zone; a 400 shows `ta`'s message in the card, and success
+  sends" when the instruction mails or messages someone (email, mail,
+  message, send, forward, notify, DM, text, WhatsApp, SMS, Slack, "post ...
+  to", "reply to ..."; not "reply with ..." or "reply only ..."), and Create
+  and Dismiss. Create stays off until `GET /api/plans` is read: a plan in any
+  state but deleted with the same instruction and an equal rule shows its
+  status with no Create ("Already scheduled (plan <id>)", "Already scheduled,
+  paused", "Ran on <time> (plan <id>)", "Missed its run time"), so a reloaded
+  card never makes a second plan, and a list that cannot be read keeps Create
+  off. Create is off while its POST runs. Create posts `{instruction, rule,
+  title?, tz, origin_thread}` to `POST /api/plans` with the browser's zone and
+  the card's thread id; a 400 shows `ta`'s message in the card, and success
   names the new plan's id. A block that does not parse shows a short note; a
   request for several days a week is refused with a note. A thread whose
   origin is not `owner` or `branch`, or a turn naming another origin, gets no
   card. The rules repeat the console page's `lib/scheduleBlock.js`.
+- **Scheduled results in their thread** (#13112). Opening a thread reads the
+  plans once and the console's turns once, server side
+  (`drawer_routes.scheduled_turns`): after the thread's own turns it shows
+  each finished scheduled run (`origin: "scheduled"`) whose `plan` was made by
+  this thread's card (`origin_thread`), labelled "Sent by scheduled task ·
+  <run time>". Nothing is written to the thread store. A console error shows
+  no scheduled runs and no error. A plan made before the link, or anywhere
+  else, shows nowhere new.
 - **Turn activity.** While a turn is in flight the tools row shows its state,
   each set by one step of the real request: `waiting` (turn posted, no reply
   bytes), `working` (stream open, or a tool step whose content stays hidden),
@@ -982,7 +994,7 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `POST /api/threads/<id>/name` `{"name"}` | the thread's summary, `name_source` `manual`; a later model name never replaces it; 400 for a blank, multi-line or over-200-character title. The page's header title is a button that opens an inline editor: Enter saves, Escape cancels |
 | `POST /api/threads/<id>/delete` `{}` | `{"deleted": "<id>"}`; the file becomes `<id>.json.deleted` and is not loaded again; a child thread keeps its copied turns; 409 while a turn is open, 404 for an unknown thread |
 | `POST /api/threads` `{"parent"?, "from_turn"?, "from_part"?, "origin"?}` | a new thread's summary; a parent makes it a child (`branch` by default, or `task`); a branch with `from_turn` holds the parent's turns up to and including it (`from_part` `reply`, the default, or `message`: the owner's message only, state `unanswered`); 404 for another assistant's parent or a turn it lacks, 400 for another `from_part` |
-| `GET /api/threads/<id>` | the whole thread with its turns, from its file; 404 for an unknown or another assistant's thread. A turn may carry `request` (see "Requests for a response") |
+| `GET /api/threads/<id>` | the whole thread with its turns, from its file; 404 for an unknown or another assistant's thread. A turn may carry `request` (see "Requests for a response"). `scheduled` (#13112): `[{at, answer, plan}]`, the finished scheduled runs of the plans this thread's card made, `[]` in mock mode or on any console error |
 | `POST /api/threads/<id>/turns/<turn id>/request/answer` `{"id", "values"}` | the answer turn's `{"turn_id", "attachments", "thread", "request"}`; see "Requests for a response" for the refusals |
 | `POST /api/threads/<id>/turns/<turn id>/request/dismiss` `{"id"}` | `{"request", "thread"}`; no turn is posted |
 | `GET /api/threads/<id>/files/<name>` | a file the thread's turns produced; images as images, text as `text/plain`, else `application/octet-stream`, with `nosniff` and a sandbox CSP; 404 for a symlink, a hidden or unsafe name, or another thread's file |
@@ -994,8 +1006,8 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /api/briefs` | `{"briefs": [{"id", "title", "source", "url"}]}`, newest first |
 | `GET /api/briefs/<id>` | the stored brief; 404 for another assistant's brief |
 | `GET /api/tasks` | console mode: the console's `GET /api/console/assistants/<id>/handoffs` 200 answer passed through with `"source": "console"` (`ok` with `tasks` and optional `skipped`, `incomplete`, `unavailable`); a bad 200 body is `{"state": "unavailable", "reason"}`. A non-200 or refused connection reads the ledger when an assistants dir is set (`"source": "ledger"`, `ok` with `tasks`, `skipped`, `truncated`, or `incomplete`), else is unavailable. Mock mode: always unavailable |
-| `GET /api/plans` | console mode: the console's `GET /api/console/assistants/<id>/plans` list as `{"state": "ok", "source": "console", "plans": [{"id", "title", "cadence", "tz", "state", "next_run_local"}]}`, the title cut to 60, plus `instruction` and `rule` when the plan has them (#13112, the schedule card's duplicate check); a non-200 (503 when the console finds no `ta`), a refused connection or a bad body is `{"state": "unavailable", "reason"}`. Mock mode: always unavailable |
-| `POST /api/plans` `{"instruction", "rule", "title"?, "tz"}` | #13112, the schedule card's Create: the body, with no other field, to the console's `POST /api/console/assistants/<id>/plans`; `201` with the console's `{"plan"}`. A missing or blank `tz` or `instruction`, a non-object `rule` or any other field is `400` with no console call; a console `4xx` keeps its status and `error` text (`400` is `ta`'s message), any other failure is `502`. Mock mode: `503` |
+| `GET /api/plans` | console mode: the console's `GET /api/console/assistants/<id>/plans` list as `{"state": "ok", "source": "console", "plans": [{"id", "title", "cadence", "tz", "state", "next_run_local"}]}`, the title cut to 60, plus `instruction`, `rule`, `last_slot` and `origin_thread` when the plan has them (#13112, the schedule card and the thread view); a non-200 (503 when the console finds no `ta`), a refused connection or a bad body is `{"state": "unavailable", "reason"}`. Mock mode: always unavailable |
+| `POST /api/plans` `{"instruction", "rule", "title"?, "tz", "origin_thread"?}` | #13112, the schedule card's Create: the body, with no other field, to the console's `POST /api/console/assistants/<id>/plans`; `201` with the console's `{"plan"}`. A missing or blank `tz` or `instruction`, a non-object `rule`, an `origin_thread` that is not 1 to 64 of `[A-Za-z0-9_-]` or any other field is `400` with no console call; a console `4xx` keeps its status and `error` text (`400` is `ta`'s message), any other failure is `502`. Mock mode: `503` |
 | `GET /assistants/<id>/briefs/<brief id>` | an HTML page showing that assistant's stored brief |
 | `GET /api/docs/roots` | `{"roots": [{"id", "name"}]}`; empty without `--doc-root`. Not per assistant |
 | `GET /api/docs/list?root=<id>&path=<rel>` | `{"root", "path", "entries": [{"name", "dir", "size"}]}`, folders first, no dotfiles; 400 or 403 on a refusal (see "Document roots") |
