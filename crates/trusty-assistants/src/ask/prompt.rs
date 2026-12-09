@@ -59,6 +59,41 @@ pub fn current_time_line(now: &chrono::DateTime<chrono::FixedOffset>) -> String 
     )
 }
 
+/// `now` in the zone an ask's date line uses.
+///
+/// Why: #13138 — the line followed the daemon host's zone, not the owner's
+/// profile `timezone`.
+/// What: `zone` parsed as an IANA name (`America/New_York`); blank or absent
+/// is host-local time. A name that does not parse is warned about and gives
+/// host-local time, never a panic.
+/// Test: `super::tests::event_turn_tools_tests::the_date_line_uses_the_profile_zone_and_falls_back_to_local`.
+pub fn prompt_now(
+    zone: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> chrono::DateTime<chrono::FixedOffset> {
+    // #13138: the profile zone when it parses; a bad name is logged, then local.
+    if let Some(name) = zone.map(str::trim).filter(|z| !z.is_empty()) {
+        match name.parse::<chrono_tz::Tz>() {
+            Ok(tz) => return now.with_timezone(&tz).fixed_offset(),
+            Err(e) => tracing::warn!(
+                zone = name,
+                error = %e,
+                "ask: profile timezone is not an IANA zone; the date line uses host-local time",
+            ),
+        }
+    }
+    now.with_timezone(&chrono::Local).fixed_offset()
+}
+
+/// The date line for this ask: now, in the user profile's `timezone`
+/// (`~/.trusty-agents/user.toml`), else host-local ([`prompt_now`]).
+/// Test: `super::tests::event_turn_tools_tests::the_current_time_line_names_weekday_date_time_and_offset`.
+pub fn profile_time_line() -> String {
+    // #13138: the profile zone, not the host's.
+    let zone = crate::identity::user_profile::UserProfile::load().and_then(|p| p.timezone);
+    current_time_line(&prompt_now(zone.as_deref(), chrono::Utc::now()))
+}
+
 /// The system prompt: the instance's instructions, then a note naming its
 /// primary OKG and the read-only tool scope. #12453 M22: it steers coding
 /// requests to the Architect. #12832: the reply says the request is proposed

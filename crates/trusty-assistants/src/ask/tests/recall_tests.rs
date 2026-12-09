@@ -17,6 +17,7 @@ fn turn(i: usize, question: &str, answer: &str) -> TurnRecord {
         question: question.to_string(),
         answer: answer.to_string(),
         thread_key: None,
+        origin: None,
     }
 }
 

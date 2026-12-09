@@ -123,6 +123,154 @@ async fn run(
     call(daemon.socket(), policy, &method, args).await
 }
 
+/// One plain `text` write for `policy`, returning the stored drawer id.
+async fn stored_id(
+    daemon: &uds_mock::MockMemoryDaemon,
+    policy: &MemoryPolicy,
+    text: &str,
+) -> String {
+    let stored = run(daemon, policy, "memory_remember", json!({ "text": text }))
+        .await
+        .expect("stored");
+    stored["result"]["id"].as_str().expect("an id").to_string()
+}
+
+/// `(palace, text)` of every drawer the mock holds.
+fn texts(drawers: &Drawers) -> Vec<(String, String)> {
+    drawers
+        .lock()
+        .expect("lock")
+        .iter()
+        .map(|r| (r.0.clone(), r.3.clone()))
+        .collect()
+}
+
+/// Why: #13138 review (HIGH) — `replaces` deletes drawers, so a caller
+/// granted `memory_remember` but not `memory_forget` is refused before any
+/// write and the old drawer survives; with forget granted it replaces.
+#[tokio::test]
+async fn replaces_needs_the_forget_grant_and_is_refused_before_any_write() {
+    let drawers: Drawers = Arc::default();
+    let daemon = slot_daemon(drawers.clone()).await;
+    let one = policy("one");
+    let old = stored_id(&daemon, &one, "Marker is A").await;
+    let correction = json!({"text": "Marker is B", "replaces": [old]});
+
+    let refused = run_in_policy(
+        daemon.socket(),
+        &one,
+        "memory_remember",
+        correction.clone(),
+        false,
+    )
+    .await;
+    assert!(refused.is_error(), "{}", refused.content());
+    assert!(
+        refused.content().contains("memory_forget"),
+        "{}",
+        refused.content()
+    );
+    assert!(
+        refused.content().contains("nothing was saved"),
+        "{}",
+        refused.content()
+    );
+    assert_eq!(
+        texts(&drawers),
+        [(one.namespace.clone(), "Marker is A".to_string())]
+    );
+
+    let replaced = run_in_policy(daemon.socket(), &one, "memory_remember", correction, true).await;
+    assert!(!replaced.is_error(), "{}", replaced.content());
+    assert_eq!(
+        texts(&drawers),
+        [(one.namespace.clone(), "Marker is B".to_string())]
+    );
+}
+
+/// Why: #13138 review — a remember-only grant (the built-in `memory-write`
+/// skill) does not grant `memory_forget`; adding it does. This is the grant
+/// [`BoundMemory`] checks before a `replaces`.
+#[test]
+fn a_remember_only_grant_does_not_grant_forget() {
+    let config = |allow: &str| {
+        let raw = format!(
+            "[agent]\nname='fixture'\nrole='assistant'\nmodel='fixture'\ndescription='Synthetic'\n[llm]\nmax_tokens=128\ntemperature=0.0\n[system_prompt]\ncontent='Synthetic'\n[tools]\nallow={allow}\nscopes=['memory.write']\n"
+        );
+        toml::from_str::<crate::agents::AgentConfig>(&raw).expect("config")
+    };
+    let only = config("['memory_remember']");
+    assert!(operation_granted(&only, "memory_remember"));
+    assert!(!forget_granted(&only, "memory_remember"));
+    assert!(!forget_granted(&only, "mcp__ta__memory_remember"));
+    let both = config("['memory_remember', 'memory_forget']");
+    assert!(forget_granted(&both, "memory_remember"));
+}
+
+/// Why: #13138 review (MEDIUM) — a drawer id in `replaces` that is not in the
+/// own palace cannot be removed: the call is an error saying both facts are
+/// stored, the new fact is stored, and the other palace's drawer survives.
+#[tokio::test]
+async fn a_foreign_drawer_in_replaces_is_an_error_naming_both_stored() {
+    let drawers: Drawers = Arc::default();
+    let daemon = slot_daemon(drawers.clone()).await;
+    let (one, two) = (policy("one"), policy("two"));
+    let foreign = stored_id(&daemon, &two, "Two's fact").await;
+    let result = run_in_policy(
+        daemon.socket(),
+        &one,
+        "memory_remember",
+        json!({"text": "One's fact", "replaces": [foreign]}),
+        true,
+    )
+    .await;
+    assert!(result.is_error(), "{}", result.content());
+    assert!(
+        result.content().contains("both are stored"),
+        "{}",
+        result.content()
+    );
+    assert_eq!(
+        texts(&drawers),
+        [
+            (two.namespace.clone(), "Two's fact".to_string()),
+            (one.namespace.clone(), "One's fact".to_string())
+        ]
+    );
+}
+
+/// Why: #13138 review (MEDIUM) — a `replaces` of more than 10 ids, or of a
+/// blank id, is refused before any write; the stored drawers are unchanged.
+#[tokio::test]
+async fn an_oversized_or_blank_replaces_is_refused_before_any_write() {
+    let drawers: Drawers = Arc::default();
+    let daemon = slot_daemon(drawers.clone()).await;
+    let one = policy("one");
+    let old = stored_id(&daemon, &one, "Marker is A").await;
+    let eleven: Vec<String> = (0..11).map(|n| format!("d{n}")).collect();
+    for replaces in [json!(eleven), json!([" "])] {
+        let result = run_in_policy(
+            daemon.socket(),
+            &one,
+            "memory_remember",
+            json!({"text": "Marker is B", "replaces": replaces}),
+            true,
+        )
+        .await;
+        assert!(result.is_error(), "{replaces}: {}", result.content());
+        assert!(
+            result.content().contains("nothing was saved"),
+            "{}",
+            result.content()
+        );
+        assert_eq!(
+            texts(&drawers),
+            [(one.namespace.clone(), "Marker is A".to_string())]
+        );
+    }
+    assert!(!old.is_empty());
+}
+
 fn contents(recalled: &Value) -> Vec<String> {
     recalled["result"]["results"]
         .as_array()

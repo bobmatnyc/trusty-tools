@@ -275,7 +275,8 @@ fn the_turn_record_fields_match_the_source() {
             "asked_at: Option<String>",
             "question: String",
             "answer: String",
-            "thread_key: Option<String>"
+            "thread_key: Option<String>",
+            "origin: Option<AskOrigin>"
         ]
     );
     // #13112: a line without `asked_at` keeps its old bytes, both ways.
@@ -285,6 +286,10 @@ fn the_turn_record_fields_match_the_source() {
     // #12453: an unkeyed line keeps its old bytes.
     assert!(text.contains(
         "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub thread_key: Option<String>,"
+    ));
+    // #13138: a line without `origin` keeps its old bytes, both ways.
+    assert!(text.contains(
+        "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub origin: Option<AskOrigin>,"
     ));
 }
 
@@ -552,6 +557,28 @@ fn a_bad_line_is_counted_not_fatal() {
     let ats: Vec<_> = tail.turns.iter().map(|t| t.at.as_str()).collect();
     assert_eq!(ats, ["t1", "t2"]);
     assert_eq!((tail.total, tail.skipped), (2, 5));
+}
+
+/// #13138: a line `ta` wrote with `origin` is kept, not skipped as an
+/// unknown field. #13112: an ordinary turn is served with no `origin`, so
+/// neither line carries one.
+#[test]
+fn a_line_with_an_origin_is_kept_not_skipped() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let log = dir.path().join(TURN_LOG_FILE);
+    let body = format!(
+        "{}\n{}\n",
+        line(1),
+        r#"{"v":1,"at":"t2","question":"q","answer":"a","origin":"cli"}"#
+    );
+    std::fs::write(&log, body).expect("write");
+    let tail = read_tail(&log, 10).expect("read");
+    assert_eq!((tail.total, tail.skipped), (2, 0));
+    let origins: Vec<_> = tail.turns.iter().map(|t| t.origin.as_deref()).collect();
+    assert_eq!(origins, [None, None]);
+    let served = serde_json::to_value(&tail.turns).expect("serialize");
+    assert!(served[1].get("origin").is_none(), "{served}");
+    assert_eq!(served[1]["at"], "t2", "{served}");
 }
 
 /// #11747: a cut window drops its first, partial line uncounted, and a window

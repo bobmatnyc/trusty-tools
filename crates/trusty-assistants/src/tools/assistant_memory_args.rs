@@ -165,7 +165,11 @@ const FACT_SLOT_DAYS: i64 = 3650;
 fn fact_slot(map: &mut serde_json::Map<String, Value>) -> Result<(), String> {
     let Some(key) = map.get("fact_key") else {
         if map.contains_key("expires_at") {
-            return Err("expires_at needs a fact_key".into());
+            // #13138: refused, so an expiry is never silently dropped.
+            return Err(
+                "refused: expires_at needs a fact_key; nothing was saved and no expiry was set"
+                    .into(),
+            );
         }
         return Ok(());
     };
@@ -190,4 +194,88 @@ fn fact_slot(map: &mut serde_json::Map<String, Value>) -> Result<(), String> {
         map.insert("expires_at".into(), json!(until.to_rfc3339()));
     }
     Ok(())
+}
+
+/// Most earlier drawers one correction may remove (#13138).
+const MAX_REPLACES: usize = 10;
+
+/// What a remember call asked for, read from its raw arguments, so its
+/// result can say exactly what was done (#13138 item 5).
+#[derive(Debug, Default)]
+pub(super) struct WritePlan {
+    /// The slot the write goes to, if any.
+    slot: Option<String>,
+    /// The expiry the caller named; `None` when it named none.
+    expiry: Option<String>,
+    /// Earlier drawers to remove once the new fact is stored.
+    pub(super) replaces: Vec<String>,
+}
+
+/// The [`WritePlan`] of remember arguments `raw`.
+///
+/// Why: #13138 item 5 — a correction of a fact stored without a slot added a
+/// second drawer and the old one stayed current.
+/// What: `replaces` must be 1 to [`MAX_REPLACES`] non-blank drawer ids;
+/// anything else is refused before any write. Ids are trimmed and deduplicated.
+/// Test: `crate::ask::tests::memory_write_tests::a_correction_naming_the_old_drawer_leaves_one_fact`.
+pub(super) fn write_plan(raw: &Value) -> Result<WritePlan, String> {
+    let text = |key: &str| raw.get(key).and_then(Value::as_str).map(str::to_string);
+    let mut replaces: Vec<String> = Vec::new();
+    if let Some(value) = raw.get("replaces") {
+        let bad = || {
+            format!(
+                "refused: replaces must list 1 to {MAX_REPLACES} drawer_ids from memory_list; \
+                 nothing was saved"
+            )
+        };
+        for id in value.as_array().ok_or_else(bad)? {
+            let id = id.as_str().map(str::trim).filter(|id| !id.is_empty());
+            let id = id.ok_or_else(bad)?.to_string();
+            if !replaces.contains(&id) {
+                replaces.push(id);
+            }
+        }
+        if replaces.is_empty() || replaces.len() > MAX_REPLACES {
+            return Err(bad());
+        }
+    }
+    Ok(WritePlan {
+        slot: text("fact_key"),
+        expiry: text("expires_at"),
+        replaces,
+    })
+}
+
+impl WritePlan {
+    /// The plain statement of what a stored write did, for the tool result.
+    ///
+    /// What: names the new drawer, the slot (a slot write replaces that
+    /// slot's earlier fact) or "no earlier fact was replaced", the removed
+    /// drawers, and the expiry the caller named or "no expiry was set".
+    /// Test: `crate::ask::tests::memory_write_tests::a_write_result_states_what_was_replaced_and_whether_it_expires`.
+    pub(super) fn outcome(&self, drawer: &str) -> String {
+        let mut out = match &self.slot {
+            Some(slot) => format!(
+                "Stored as drawer {drawer} in slot `{slot}`; it replaces any earlier fact in \
+                 that slot."
+            ),
+            None if self.replaces.is_empty() => format!(
+                "Added as new drawer {drawer}. No earlier fact was replaced; any earlier \
+                 version is still stored beside it."
+            ),
+            None => format!("Added as new drawer {drawer}."),
+        };
+        if !self.replaces.is_empty() {
+            out.push_str(&format!(
+                " Removed earlier drawer {}.",
+                self.replaces.join(", ")
+            ));
+        }
+        match &self.expiry {
+            Some(at) => out.push_str(&format!(" Expires at {at}.")),
+            None => out.push_str(" No expiry was set."),
+        }
+        out.push_str(" Tell the user only what this result states.");
+        out
+    }
 }

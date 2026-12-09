@@ -727,9 +727,11 @@ async fn each_tool_call_is_logged_with_name_server_and_outcome() {
 
     let out = capture.contents();
     for line in [
-        "ask: tool call name=mcp__gworkspace__list_tasks server=gworkspace result=ok",
+        // #13138: a gworkspace call names the account it ran as, after scoping.
+        "ask: tool call name=mcp__gworkspace__list_tasks server=gworkspace result=ok account=personal-test\n",
         "ask: engine read tool=mcp__gworkspace__list_tasks result=ok",
-        "ask: tool call name=okg_search server=ta result=error",
+        // #13138: a call that is not gworkspace names no account.
+        "ask: tool call name=okg_search server=ta result=error\n",
         "ask: tool calls=2",
     ] {
         assert!(out.contains(line), "missing `{line}` in: {out}");

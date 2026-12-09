@@ -300,6 +300,153 @@ async fn another_assistants_palace_is_refused() {
     assert_eq!(rows(&drawers), vec![(palace_a, "A's fact".into())]);
 }
 
+/// Why: #13138 — an assistant forgets its own fact: after `memory_forget` by
+/// the drawer id it was stored as, neither the ask's `memory_list` nor a
+/// recall in its own palace returns it. The recall before the forget is the
+/// control that it was there.
+#[tokio::test]
+async fn an_assistant_forgets_its_own_fact_and_recall_no_longer_returns_it() {
+    use crate::tools::assistant_memory::execute_in_palace;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let cli = Some(AskOrigin::Cli);
+    let recall = || async {
+        let query = json!({"query": "parking spot"});
+        match execute_in_palace(daemon.socket(), "home-a", &own, "memory_recall", query).await {
+            trusty_agents_common::ToolResult::Success(text) => text,
+            other => panic!("recall failed: {other:?}"),
+        }
+    };
+
+    let (_, saved) = ask(
+        &tmp,
+        &a,
+        cli,
+        false,
+        daemon.socket(),
+        &[("memory_remember", json!({"text": "Parking spot is B12"}))],
+    )
+    .await;
+    assert!(saved[0].contains("stored"), "{saved:?}");
+    let drawer = drawers.lock().expect("lock")[0].1.clone();
+    assert!(recall().await.contains("Parking spot is B12"));
+
+    let (_, results) = ask(
+        &tmp,
+        &a,
+        cli,
+        false,
+        daemon.socket(),
+        &[
+            ("memory_forget", json!({"drawer_id": drawer})),
+            ("memory_list", json!({})),
+        ],
+    )
+    .await;
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert!(results[0].contains("deleted"), "{results:?}");
+    assert!(!results[1].contains("Parking spot is B12"), "{results:?}");
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+    let after = recall().await;
+    assert!(!after.contains("Parking spot is B12"), "{after}");
+}
+
+/// Why: #13138 item 5 — a correction of a fact stored without a slot added a
+/// second drawer beside the old one. A write that names the old drawer in
+/// `replaces` leaves one fact, the new value, and its result says so.
+#[tokio::test]
+async fn a_correction_naming_the_old_drawer_leaves_one_fact() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let cli = Some(AskOrigin::Cli);
+    let old = [(
+        "memory_remember",
+        json!({"text": "Test marker is CEDAR-OTTER-1209-A"}),
+    )];
+    ask(&tmp, &a, cli, false, daemon.socket(), &old).await;
+    let old_id = drawers.lock().expect("lock")[0].1.clone();
+
+    let correction = json!({"text": "Test marker is CEDAR-OTTER-1209-B", "replaces": [old_id]});
+    let (_, results) = ask(
+        &tmp,
+        &a,
+        cli,
+        false,
+        daemon.socket(),
+        &[("memory_remember", correction)],
+    )
+    .await;
+
+    assert_eq!(
+        rows(&drawers),
+        vec![(own, "Test marker is CEDAR-OTTER-1209-B".into())]
+    );
+    assert!(
+        results[0].contains(&format!("Removed earlier drawer {old_id}")),
+        "{results:?}"
+    );
+}
+
+/// Why: #13138 item 5 — the model replied "updated, expiring tonight" over
+/// a write that replaced nothing and set no expiry. Each write result says
+/// whether it added or replaced and whether an expiry was set; an
+/// `expires_at` without a `fact_key` is refused and saves nothing.
+#[tokio::test]
+async fn a_write_result_states_what_was_replaced_and_whether_it_expires() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let (_, results) = ask(
+        &tmp,
+        &a,
+        Some(AskOrigin::Cli),
+        false,
+        daemon.socket(),
+        &[
+            (
+                "memory_remember",
+                json!({"text": "Marker expires tonight", "expires_at": "2026-12-10T05:00:00Z"}),
+            ),
+            ("memory_remember", json!({"text": "Marker is OAK"})),
+            (
+                "memory_remember",
+                json!({"text": "Marker is PINE", "fact_key": "test:marker/value",
+                       "expires_at": "2026-12-10T05:00:00Z"}),
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(results.len(), 3, "{results:?}");
+    // Refused, never stored without its expiry.
+    assert!(results[0].contains("nothing was saved"), "{results:?}");
+    assert!(results[0].contains("no expiry was set"), "{results:?}");
+    // A plain write adds and does not expire.
+    assert!(results[1].contains("Added as new drawer"), "{results:?}");
+    assert!(
+        results[1].contains("No earlier fact was replaced"),
+        "{results:?}"
+    );
+    assert!(results[1].contains("No expiry was set"), "{results:?}");
+    // A slot write replaces the slot's fact and expires when asked.
+    assert!(
+        results[2].contains("in slot `test:marker/value`"),
+        "{results:?}"
+    );
+    assert!(
+        results[2].contains("Expires at 2026-12-10T05:00:00Z"),
+        "{results:?}"
+    );
+    let texts: Vec<_> = rows(&drawers).into_iter().map(|r| r.1).collect();
+    assert_eq!(texts, ["Marker is OAK", "Marker is PINE"]);
+}
+
 /// Why: #12453 M47 — a home copied from `izzie` to `izzie2` carries izzie's
 /// pinned `state.json`. The ask path refuses that pin, so izzie2 neither
 /// reads, writes nor forgets in izzie's palace; izzie's fact survives.
