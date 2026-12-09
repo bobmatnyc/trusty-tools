@@ -332,8 +332,10 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   the selected thread in `sessionStorage` (key `trusty.chat.session.v1`, this
   origin and tab only). A reload draws the selected thread from it at once,
   then the server's answers replace it; a snapshot holding a turn still
-  `open` is never drawn. A thread opened with no snapshot holds Send until it
-  has loaded.
+  `open` is never drawn. Send stays held until the server's read of the
+  thread lands, a drawn snapshot included. A 404 clears the snapshot's thread
+  from view and from storage; any other read failure keeps Send held over the
+  snapshot and says the open failed.
 - Project titles (#12453): each project in the Projects view and in the
   project dialog shows a formal title and, under it, its home folder. Both
   come from the `ta` project registry, `~/.trusty-agents/projects.json`,

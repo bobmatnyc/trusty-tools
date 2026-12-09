@@ -2,8 +2,9 @@
 
 Why: a reload must paint the last open thread from ``sessionStorage`` before
 the server answers, then replace it with the server's answer; a snapshot
-holding a turn still open must never be shown, and a thread opened with no
-snapshot must hold the composer until it has loaded.
+holding a turn still open must never be shown, and Send stays held until the
+server confirms the thread: a 404 drops a drawn snapshot from view and storage,
+any other read failure keeps Send held over it.
 What: runs the page under the ``test_threads_client`` stand-in DOM with a
 stub ``sessionStorage`` and ``requestAnimationFrame``; fetch answers from a
 test-only table. Skipped when ``node`` is not installed.
@@ -34,8 +35,23 @@ global.sessionStorage = { getItem: () => data, setItem: (_, value) => { data = v
 let afterPaint = null, releaseOther = null;
 global.requestAnimationFrame = (fn) => { afterPaint = fn; };
 const plain = global.fetch;
+// "early": the server holds a turn the snapshot lacks, and its first read waits until released.
+const server = { ...saved, turns: [{ ...done, reply: "Updated answer" },
+  { turn_id: "turn2", state: "done", text: "Asked elsewhere", attachments: [], reply: "Server-only answer" }] };
+let releaseFresh = null;
+const held = mode === "early" ? new Promise((r) => { releaseFresh = r; }) : null;
 global.fetch = async (path, opts) => {
   calls.push({ url: path });
+  if (path === url && (mode === "gone" || mode === "down")) {
+    const status = mode === "gone" ? 404 : 503;
+    return { ok: false, status, json: async () => ({ error: mode === "gone" ? "no such thread" : "unavailable" }) };
+  }
+  if (path === url && mode === "early") { await held; return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(server)) }; }
+  if (mode === "early" && /chat\/turn$/.test(path)) {
+    const body = JSON.parse(opts.body), id = "turn" + (server.turns.length + 1);
+    server.turns.push({ turn_id: id, state: "done", text: body.text, attachments: [], reply: "Fresh reply" });
+    return { ok: true, status: 200, json: async () => ({ turn_id: id, attachments: [], thread: THREAD }) };
+  }
   if (path === url) return { ok: true, status: 200, json: async () => ({ ...saved, turns: [{ ...done, state: "done", reply: "Updated answer" }] }) };
   if (path === otherUrl) { await new Promise((r) => { releaseOther = r; }); return { ok: true, status: 200, json: async () => ({ ...OTHER, turns: [] }) }; }
   if (path.startsWith("/api/threads")) return new Promise(() => {}); // the list never answers: only its snapshot paints
@@ -46,6 +62,25 @@ global.fetch = async (path, opts) => {
   out.restored = { fetches: calls.length, text: (byId.events || { textContent: "" }).textContent, title: byId["thread-title"].textContent, streams: sources.length };
   if (mode === "open") { console.log(JSON.stringify(out)); return; }
   afterPaint(); await tick(); await tick();
+  const stored = () => (JSON.parse(data).find(([k]) => k === url) || [null, null])[1];
+  if (mode === "gone" || mode === "down") {
+    out.failed = { send: byId.send.disabled, text: byId.events.textContent, title: byId["thread-title"].textContent,
+      stored: !!stored(), status: byId.status.textContent };
+    console.log(JSON.stringify(out)); return;
+  }
+  if (mode === "early") {
+    const submit = () => { byId.text.value = "Asked here"; byId.compose.onsubmit({ preventDefault() {} }); };
+    const posts = () => calls.filter((c) => /chat\/turn$/.test(c.url)).length;
+    out.early = { held: byId.send.disabled };
+    submit(); await tick();
+    out.early.before = posts();
+    releaseFresh(); await tick();
+    if (!posts()) { submit(); await tick(); }
+    const es = sources[sources.length - 1];
+    fire(es, "chunk", { text: "Fresh reply" }); fire(es, "done", {}); await tick(); await tick();
+    Object.assign(out.early, { text: byId.events.textContent, stored: stored().turns.map((t) => t.reply) });
+    console.log(JSON.stringify(out)); return;
+  }
   out.refreshed = { text: byId.events.textContent, stored: JSON.parse(data).find(([k]) => k === url)[1].turns[0].reply };
   byId["menu-btn"].onclick(); await tick();
   out.list = byId["threads-list"].textContent;
@@ -99,3 +134,23 @@ class ChatCacheTests(unittest.TestCase):
     def test_a_snapshot_with_an_open_turn_is_never_shown(self) -> None:
         r = run("open")["restored"]
         self.assertEqual((r["title"], r["streams"]), ("", 0))  # no thread drawn, no turn resumed from the snapshot
+
+    def test_a_snapshot_the_server_does_not_confirm_never_takes_a_send(self) -> None:
+        # #12453: 404 drops the stale thread from view and storage; any other failure keeps Send held over it.
+        gone = run("gone")["failed"]
+        self.assertNotIn("Saved answer", gone["text"])
+        self.assertEqual((gone["title"], gone["stored"], gone["send"]), ("Untitled thread", False, False))
+        self.assertIn("thread open failed: 404", gone["status"])
+        down = run("down")["failed"]
+        self.assertIn("Saved answer", down["text"])
+        self.assertTrue(down["send"], "Send must stay held over a snapshot the server did not confirm")
+        self.assertIn("thread open failed: 503", down["status"])
+
+    def test_a_send_on_a_restored_snapshot_waits_for_the_server_and_lands_in_it(self) -> None:
+        # #12453: no turn is posted before the fresh read lands; the view and the snapshot then hold every turn.
+        e = run("early")["early"]
+        self.assertTrue(e["held"])
+        self.assertEqual(e["before"], 0, "a send went out before the server's read landed")
+        self.assertIn("Server-only answer", e["text"])
+        self.assertIn("Fresh reply", e["text"])
+        self.assertEqual(e["stored"], ["Updated answer", "Server-only answer", "Fresh reply"])

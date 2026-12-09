@@ -985,7 +985,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // Header and composer reflect the assistant on screen only.
   function refreshHeader() {
     const v = current && views.get(current);
-    const busy = !v || v.inflight > 0 || !!v.opening; // #12453: no send before an uncached thread has opened
+    const busy = !v || v.inflight > 0 || !!v.opening || !!v.unconfirmed; // #12453: no send before the server confirms the thread
     $("send").disabled = busy; $("attach-btn").disabled = busy; $("docs-btn").disabled = busy;
     $("stop-btn").hidden = !v || !v.running.size; // #12984: only while a known turn of this assistant runs
     const answering = !!v && (v.inflight > 0 || (v.info && v.info.answering > 0));
@@ -1195,10 +1195,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   $("tab-threads").onclick = () => { tv.tab = "threads"; paintThreads(); };
 
   // Show one thread in its assistant's view: the transcript from the server, never the console.
-  function showThread(aid, t) {
+  // #12453: `snapshot` marks a sessionStorage copy; Send stays held over it until the server's read lands.
+  function showThread(aid, t, snapshot) {
     const v = view(aid);
     v.thread.replaceChildren();
     v.threadId = null; v.threadInfo = null; v.bubbles = new Map(); // #12453
+    v.unconfirmed = !!snapshot;
     setThread(aid, t);
     if (Array.isArray(t.turns)) remember(threadURL(aid, t.id), t); // #12453
     (t.turns || []).forEach((turn) => renderTurn(aid, t.id, turn));
@@ -1240,23 +1242,33 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     setActivity(aid, "working", "working · turn still running on the server");
     streamTurn(aid, turn.turn_id, tid, Date.now(), true);
   }
-  async function openThread(aid, tid) {
-    showThreads(false);
+  // #12453: Send is held until the server's read lands, a snapshot drawn first included, so a send never
+  // goes out against turns the server did not confirm. `background` (the reload's refresh) keeps the tab and screen.
+  async function openThread(aid, tid, background) {
+    if (!background) showThreads(false);
     const v = view(aid);
     const request = v.openRequest = (v.openRequest || 0) + 1; // #12453: a later open, or a send, wins
     const url = threadURL(aid, tid), saved = snapshots.get(url);
     const cached = !v.running.size && restorable(saved, aid, tid); // never over a turn this page streams
     v.loaded = true; // an opened thread replaces the console history view
-    v.opening = !cached;
-    if (cached) showThread(aid, saved);
+    v.opening = true;
+    if (cached) showThread(aid, saved, true);
     refreshHeader();
-    if (aid !== current) select(aid);
+    if (!background && aid !== current) select(aid);
     let fresh = null, failed = null;
     try { fresh = await getJson(url); } catch (e) { failed = e; }
     if (v.openRequest !== request) return;
-    v.opening = false; refreshHeader(); // the composer frees before the thread draws, as a plain open leaves it
+    v.opening = false;
+    if (failed && failed.status === 404) { // #12453: the thread is gone; its snapshot goes with it
+      remember(url, undefined);
+      if (v.threadId === tid && v.unconfirmed) {
+        v.thread.replaceChildren(); v.threadId = null; v.threadInfo = null; v.bubbles = new Map(); v.unconfirmed = false;
+        if (aid === current) paintThread();
+      }
+    }
+    refreshHeader(); // a snapshot the server did not confirm keeps Send held (v.unconfirmed)
     if (failed) { say("thread open failed: " + failed.message, aid); return; }
-    if (fresh.id === tid && fresh.assistant === aid) showThread(aid, fresh);
+    if (fresh.id === tid && fresh.assistant === aid) { showThread(aid, fresh); refreshHeader(); }
     say("opened thread", aid);
   }
   async function startThread(aid, body) {
@@ -1265,9 +1277,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       // #12616: a branch holds the parent's transcript; read it back so its turns are known for clips.
       if (t.turn_count) t = await getJson(route(aid, "/api/threads/" + encodeURIComponent(t.id)));
       showThreads(false);
-      view(aid).loaded = true;
+      const v = view(aid);
+      v.loaded = true;
+      v.openRequest = (v.openRequest || 0) + 1; v.opening = false; // #12453: an open still loading does not replace it
       if (aid !== current) select(aid);
-      showThread(aid, t);
+      showThread(aid, t); refreshHeader();
       say(body.parent ? "branched into a new thread" : "new thread", aid);
     } catch (e) { say("new thread failed: " + e.message, aid); }
   }
@@ -1709,10 +1723,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   async function getJson(url) {
     const r = await fetch(url);
     const d = await r.json();
-    if (!r.ok) throw new Error(r.status + " " + (d.error || ""));
+    if (!r.ok) throw Object.assign(new Error(r.status + " " + (d.error || "")), { status: r.status }); // #12453: 404 is told apart
     return d;
   }
-  const line = (tag, text) => { const n = document.createElement(tag); n.textContent = text; return n; };
+  const line =(tag, text) => { const n = document.createElement(tag); n.textContent = text; return n; };
   // The links are built here from the assistant id and brief id, so a link can only be same-origin.
   function renderBriefLinks(aid, d) {
     const list = $("brief-links");
@@ -2031,7 +2045,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     ev.preventDefault();
     const v = current && views.get(current);
     const text = $("text").value.trim();
-    if (!v || (!text && !v.pending.length) || v.inflight || v.opening) return;
+    if (!v || (!text && !v.pending.length) || v.inflight || v.opening || v.unconfirmed) return;
     const atts = v.pending;
     v.pending = [];
     renderPending();
@@ -2100,14 +2114,14 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       agents.forEach((a) => { view(a.id).info = a; });
       view(last.aid).loaded = true;
       select(last.aid);
-      showThread(last.aid, history);
+      showThread(last.aid, history, true); refreshHeader(); // Send held until the server's read lands
       restored = true;
     }
   }
   function start() {
     loadAssistants().then(() => {
-      if (restored && current === last.aid && view(current).threadId === last.tid && !view(current).inflight &&
-          !view(current).openRequest) openThread(last.aid, last.tid);
+      const v = restored && views.get(last.aid); // #12453: the snapshot is always re-read; only a later open replaces it
+      if (v && v.threadId === last.tid && !v.openRequest) openThread(last.aid, last.tid, true);
     });
     loadDocRoots();
   }
