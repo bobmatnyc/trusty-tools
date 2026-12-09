@@ -416,7 +416,8 @@ fn stubs_exec_while_sibling_threads_fork() {
         urgent: true,
     };
     // ETXTBSY on exec is a Linux race: pre-fix, 200 rounds failed 3 runs of
-    // 3 on EVO and 630 rounds never failed on macOS, where a round is slower.
+    // 3 on a Linux host and 630 rounds never failed on macOS, where a round
+    // is slower.
     let rounds = if cfg!(target_os = "linux") { 200 } else { 30 };
     let mut failed = Vec::new();
     for round in 0..rounds {
