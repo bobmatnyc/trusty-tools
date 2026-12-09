@@ -64,8 +64,10 @@ use trusty_mpm::core::guard_policy;
 use trusty_mpm::core::session_profile;
 
 /// The deny reason printed when the guard panics.
-const PANIC_REASON: &str = "tm hook --egress-guard failed while deciding this tool call, so \
-     it denies it (#8454). A repeat is a bug in the guard; report it.";
+// #12467: say the guard itself panicked, name GP-048, and point at the bug-report tool.
+const PANIC_REASON: &str = "tm hook --egress-guard panicked while deciding this tool call. \
+     This is an internal guard error, not a policy match; policy GP-048 denies the call \
+     (#8454). A repeat is a bug in the guard: report it with the `report_bug` MCP tool.";
 
 /// Claude Code's built-in MCP resource tools, which name their server in
 /// `tool_input.server` rather than in `tool_name` (#8454 fix round).
