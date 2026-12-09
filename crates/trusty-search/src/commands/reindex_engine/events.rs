@@ -126,6 +126,10 @@ pub(super) fn handle_event(
             // elapsed time (walk is a fast synchronous scan on the daemon).
             ui.set_position(total);
             ui.mark_stage_done(0, 0);
+            // #13137: say why an index of a cloud-storage folder is small or empty.
+            if let Some(line) = cloud_only_note(evt) {
+                ui.stats_bar().println(line);
+            }
             // Issue #823 Bug 2: prime the Embed bar (slot 2) with the correct
             // total_files denominator NOW, before any batch event arrives.
             // Without this, slot 2 starts at new(1) and shows "0/1" throughout
@@ -355,5 +359,37 @@ pub(super) fn handle_event(
         // Unknown events (future daemon-side additions) are silently ignored
         // so older CLIs stay backward-compatible.
         _ => {}
+    }
+}
+
+/// The line the CLI prints when the walk skipped cloud-only files (#13137).
+///
+/// Why: a cloud-storage folder whose files are not downloaded indexes as
+/// empty; the count tells the user why.
+/// What: `Some(text)` when `walk_complete.skipped_cloud_only` is above zero.
+/// Test: `cloud_only_note_reports_the_count`.
+fn cloud_only_note(evt: &serde_json::Value) -> Option<String> {
+    let n = evt.get("skipped_cloud_only").and_then(|v| v.as_u64())?;
+    (n > 0).then(|| {
+        format!(
+            "{}  skipped {n} cloud-only file(s) that are not downloaded to this Mac; \
+             they were not read. Download them in Finder to index them.",
+            "\u{2139}".cyan()
+        )
+    })
+}
+
+#[cfg(test)]
+mod cloud_only_tests {
+    use super::cloud_only_note;
+
+    #[test]
+    fn cloud_only_note_reports_the_count() {
+        let evt = serde_json::json!({"event": "walk_complete", "skipped_cloud_only": 3});
+        let line = cloud_only_note(&evt).expect("a note");
+        assert!(line.contains("skipped 3 cloud-only file(s)"), "{line}");
+        let none = serde_json::json!({"event": "walk_complete", "skipped_cloud_only": 0});
+        assert!(cloud_only_note(&none).is_none());
+        assert!(cloud_only_note(&serde_json::json!({"event": "walk_complete"})).is_none());
     }
 }

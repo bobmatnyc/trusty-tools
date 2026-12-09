@@ -198,11 +198,13 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
     let mut walked_files: Vec<PathBuf> = Vec::new();
     let mut total_skipped_dirs: usize = 0;
     let mut oversized: Vec<(PathBuf, u64)> = Vec::new();
+    let mut cloud_only = 0usize;
     let walk_opts = walk_options(handle);
     for subtree in &include_paths {
         let w = walk_source_files_with_options(subtree, &walk_opts);
         walked_files.extend(w.files);
         oversized.extend(w.oversized);
+        cloud_only += w.cloud_only;
         total_skipped_dirs = total_skipped_dirs.saturating_add(w.skipped_dirs);
     }
 
@@ -220,6 +222,7 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
         files: walked_files,
         skipped_dirs: total_skipped_dirs,
         oversized,
+        cloud_only,
     };
     (walked, missing)
 }

@@ -3,6 +3,8 @@ pub mod bm25;
 pub mod chunk_id;
 pub mod chunker;
 pub mod classifier;
+// #13137: cloud-only (dataless) file detection for the walker and reads.
+pub mod cloud_file;
 #[cfg(feature = "clustering")]
 pub mod concept_cluster;
 pub mod corpus;

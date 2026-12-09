@@ -627,6 +627,9 @@ pub struct WalkDiagnostics {
     /// past the `skipped_files` cap.
     #[serde(default)]
     pub skipped_for_size_total: u64,
+    /// #13137: cloud-only (dataless) files the last walk skipped unread.
+    #[serde(default)]
+    pub skipped_cloud_only_total: u64,
 }
 
 /// #11651: most `WalkDiagnostics::skipped_files` entries kept per walk.

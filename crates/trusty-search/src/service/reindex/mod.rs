@@ -76,6 +76,8 @@ mod semaphore;
 // #5024: coarse per-stage wall-clock accumulator threaded runner → finish.
 mod stage_timings;
 mod stages;
+// #13137: the walk runs off the async workers under a deadline.
+mod walk_bound;
 
 // ── pre-existing sibling modules ─────────────────────────────────────────────
 mod defer_embed;

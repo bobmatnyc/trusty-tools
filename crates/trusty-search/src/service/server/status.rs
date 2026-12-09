@@ -517,6 +517,8 @@ pub(crate) async fn index_status_report(
     // embed pass has run yet, or the embedder reports none (nothing counted).
     let embed_window = indexer.embed_window_stats();
     body["walk_refused"] = walk_refused.into();
+    // #13137: cloud-only (dataless) files skipped without being read.
+    body["skipped_cloud_only_total"] = walk_diag.skipped_cloud_only_total.into();
     // #12159: watcher writes refused by the index budget, and why.
     let (budget_skipped, budget_reason) = crate::service::watch_budget::skipped(&index_id);
     body["watcher"]["budget_skipped_total"] = budget_skipped.into();

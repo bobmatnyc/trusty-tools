@@ -258,22 +258,53 @@ pub async fn read_content_with_cap(path: &Path, cap: u64) -> Result<String, Stri
     Ok(extracted.text)
 }
 
+/// Longest a plain-text read may take before it is abandoned (#13137).
+pub const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Read a plain-text file as the indexer and `grep` see it.
 ///
 /// Why: a Delphi source is often Windows-1252, which `read_to_string` refuses,
 /// so the file was dropped from the index and skipped by `grep`. Both callers
-/// read through this one function so they agree on the text.
-/// What: a [`pascal::PASCAL_EXTS`] file (any case) is read as bytes and run
-/// through [`pascal::decode`]; every other file is `read_to_string` unchanged.
-/// Test: `pascal_sources_are_read_as_text`.
+/// read through this one function so they agree on the text. #13137: a read
+/// in a cloud-storage folder can stall or trigger a download, so the read is
+/// bounded and a cloud-only file is never opened.
+/// What: [`read_text_within`] with [`READ_TIMEOUT`].
+/// Test: `pascal_sources_are_read_as_text`, `stalled_read_times_out`.
 pub async fn read_text(path: &Path) -> std::io::Result<String> {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if pascal::is_pascal_ext(ext) {
-        return tokio::fs::read(path)
-            .await
-            .map(|bytes| pascal::decode(ext, bytes));
-    }
-    tokio::fs::read_to_string(path).await
+    read_text_within(path, READ_TIMEOUT).await
+}
+
+/// [`read_text`] with an explicit deadline.
+///
+/// What: refuses a dataless (cloud-only) file from its metadata, then reads.
+/// A [`pascal::PASCAL_EXTS`] file (any case) is read as bytes and run through
+/// [`pascal::decode`]; every other file is `read_to_string` unchanged. Past
+/// `limit` the read answers `ErrorKind::TimedOut`; the blocking-pool thread is
+/// abandoned.
+/// Test: `stalled_read_times_out`.
+pub async fn read_text_within(path: &Path, limit: std::time::Duration) -> std::io::Result<String> {
+    let read = async {
+        // #13137: opening a cloud-only file makes the provider download it.
+        if crate::core::cloud_file::is_dataless(&tokio::fs::metadata(path).await?) {
+            return Err(std::io::Error::other(format!(
+                "{} is cloud-only (not downloaded); not read",
+                path.display()
+            )));
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if pascal::is_pascal_ext(ext) {
+            return tokio::fs::read(path)
+                .await
+                .map(|bytes| pascal::decode(ext, bytes));
+        }
+        tokio::fs::read_to_string(path).await
+    };
+    tokio::time::timeout(limit, read).await.unwrap_or_else(|_| {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("read of {} timed out after {limit:?}", path.display()),
+        ))
+    })
 }
 
 /// Run a synchronous extraction closure on the blocking pool with a wall-clock
@@ -306,6 +337,32 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #13137: a read that never answers ends at its deadline. A FIFO with no
+    /// writer blocks `open` the way a stalled cloud read does.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stalled_read_times_out() {
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("stall.txt");
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("no NUL");
+        // SAFETY: NUL-terminated path in a private temp dir; creates the node.
+        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+        assert_eq!(rc, 0, "mkfifo: {}", std::io::Error::last_os_error());
+
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            read_text_within(&path, std::time::Duration::from_millis(200)),
+        )
+        .await;
+        // Release the abandoned reader so the runtime can shut down.
+        drop(std::fs::OpenOptions::new().write(true).open(&path));
+        let err = outcome
+            .expect("the read must end at its deadline")
+            .expect_err("a stalled read is an error");
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut, "{err}");
+    }
 
     #[test]
     fn test_is_extractable_ext() {

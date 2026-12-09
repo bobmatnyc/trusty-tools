@@ -192,47 +192,17 @@ pub(super) async fn run_reindex(
     }
     // Issue #744: stamp the walk end time.
     //
-    // #4356 (review): the walk and the budget check both run `std::fs::metadata`
-    // over the same paths — `walker::should_skip_path`'s size guard stats every
-    // candidate, then `IndexBudget::check` sums the survivors. On a network
-    // mount a stalled `stat()` blocks for as long as the kernel takes, so
-    // neither belongs on a tokio worker thread; `spawn_blocking` puts both on
-    // the blocking pool, where a stall costs a pool thread and the runtime keeps
-    // scheduling. One hop covers both because they are adjacent and both purely
-    // synchronous.
-    //
-    // No wall-clock deadline, unlike `warm_boot::probe`: that one only needs a
-    // yes/no about a volume, so it can abandon a frozen thread and answer
-    // "inaccessible". This path needs the file list itself — there is nothing to
-    // return on a timeout, and refusing on one would turn a slow mount into a
-    // failed reindex.
-    let walk_task = {
-        let handle = Arc::clone(&handle);
-        tokio::task::spawn_blocking(move || {
-            let walk = super::orchestrator::collect_files_to_index(&handle);
-            // #4356: refuse a tree too large to index completely, rather than
-            // letting `TRUSTY_MAX_CHUNKS` truncate it into a corpus that
-            // reports success. Checked on the POST-FILTER list, so narrowing
-            // the index (`exclude_globs`, `extra_skip_dirs`, `include_paths`,
-            // `extensions`) is what clears it; the env ceilings are the blunt
-            // override.
-            let budget = crate::service::index_budget::IndexBudget::from_env().check(&walk.files);
-            (walk, budget)
-        })
-    };
-    let (walk, budget) = match walk_task.await {
+    // #4356 (review): the walk and the budget check stat every candidate, so
+    // both run on the blocking pool, never on a tokio worker. #13137: the walk
+    // is also bounded by `TRUSTY_WALK_DEADLINE_SECS`, so a stalled listing in
+    // a cloud-storage folder fails this reindex instead of holding its permits
+    // forever; the timeout arrives as a budget refusal. See `walk_bound`.
+    let (walk, budget) = match super::walk_bound::walk_and_budget(Arc::clone(&handle)).await {
         Ok(pair) => pair,
-        Err(join_err) => {
-            // Before the walk moved onto the blocking pool a panic in it unwound
-            // `run_reindex` directly and fired `ReindexTerminationGuard::drop`.
-            // Re-raise so that stays exactly true.
-            if join_err.is_panic() {
-                std::panic::resume_unwind(join_err.into_panic());
-            }
-            // Runtime shutdown. Returning drops `term_guard`, which emits the
-            // terminal frame — the same path a cancelled `.await` took before.
-            return;
-        }
+        // Re-raise so `ReindexTerminationGuard::drop` fires as before.
+        Err(super::walk_bound::BoundedError::Panicked(p)) => std::panic::resume_unwind(p),
+        // Runtime shutdown: dropping `term_guard` emits the terminal frame.
+        Err(_) => return,
     };
     let walk_ms = started.elapsed().as_millis() as u64;
     let total = walk.files.len();
@@ -246,8 +216,10 @@ pub(super) async fn run_reindex(
             } else {
                 format!(
                     "walk produced zero files under {}; check gitignore rules, \
-                     path_filter, and extension allow-list",
-                    handle.root_path.display()
+                     path_filter, and extension allow-list ({} cloud-only file(s) \
+                     skipped, #13137)",
+                    handle.root_path.display(),
+                    walk.cloud_only
                 )
             };
             diag.last_walk_error = Some(reason);
@@ -389,6 +361,8 @@ pub(super) async fn run_reindex(
         .push(serde_json::json!({
             "event": "walk_complete",
             "total_files": total,
+            // #13137: dataless files the walk skipped without reading.
+            "skipped_cloud_only": walk.cloud_only,
             "index_id": index_id.0,
         }))
         .await;

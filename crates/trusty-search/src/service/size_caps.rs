@@ -6,7 +6,7 @@
 //! per index in project config, and keep a hard ceiling so the #3373 DoS bound
 //! still holds.
 //! What: [`FileSizeCaps`] carries the two resolved caps. Every size gate reads
-//! it: the walk and single-file admission (`walker::oversize_len`), pushed
+//! it: the walk and single-file admission (`walker::stat_admission`), pushed
 //! writes (`walker::len_exceeds_caps`), the watcher
 //! (`walker::should_skip_path_with_caps`) and office extraction
 //! (`core::extract::read_content_with_cap`). [`validate_size_cap`] refuses 0

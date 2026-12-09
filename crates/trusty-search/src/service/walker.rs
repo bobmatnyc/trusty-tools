@@ -571,7 +571,7 @@ pub fn should_skip_path_with_caps(
     path: &Path,
     caps: crate::service::size_caps::FileSizeCaps,
 ) -> bool {
-    skip_by_name(path) || oversize_len(path, caps, u64::MAX).is_some()
+    skip_by_name(path) || !matches!(stat_admission(path, caps, u64::MAX), Admission::Admitted)
 }
 
 /// The name/extension half of [`should_skip_path`]; never touches the disk.
@@ -631,20 +631,29 @@ fn skip_by_name(path: &Path) -> bool {
     false
 }
 
-/// #11651: the file's size when it exceeds its size cap, else `None`.
+/// #11651: the verdict of the one `stat` the walker spends per file.
 ///
 /// Why: the walker reports what the size gate refused, so the gate must say
-/// how large the file was, from one `stat`.
-/// What: the cap is `caps.for_ext` (office documents get `caps.office`,
-/// #2923; #11655 made both caps per-index), lowered to `data_cap` for
-/// [`DATA_EXTS`] (#1372). A failed `stat` is not oversize.
+/// how large the file was, from one `stat`. #13137: the same `stat` tells a
+/// cloud-only (dataless) file, which is never opened or read.
+/// What: `CloudOnly` when `st_flags` has `SF_DATALESS`; else `TooLarge(len)`
+/// over the cap `caps.for_ext` (office documents get `caps.office`, #2923;
+/// #11655 made both caps per-index), lowered to `data_cap` for [`DATA_EXTS`]
+/// (#1372). A failed `stat` is admitted, as before.
 /// Test: `oversized_file_is_recorded_with_reason_and_size`,
-/// `raised_source_cap_indexes_a_file_over_the_old_default`.
-fn oversize_len(
+/// `raised_source_cap_indexes_a_file_over_the_old_default`,
+/// `dataless_flag_bit_is_detected`.
+fn stat_admission(
     path: &Path,
     caps: crate::service::size_caps::FileSizeCaps,
     data_cap: u64,
-) -> Option<u64> {
+) -> Admission {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Admission::Admitted;
+    };
+    if crate::core::cloud_file::is_dataless(&meta) {
+        return Admission::CloudOnly;
+    }
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -654,8 +663,10 @@ fn oversize_len(
     if DATA_EXTS.contains(&ext.as_str()) {
         cap = cap.min(data_cap);
     }
-    let len = std::fs::metadata(path).ok()?.len();
-    (len > cap).then_some(len)
+    match meta.len() {
+        len if len > cap => Admission::TooLarge(len),
+        _ => Admission::Admitted,
+    }
 }
 
 /// Whether `len` bytes of content at `path` exceed a size cap the walker
@@ -816,6 +827,8 @@ pub struct WalkResult {
     pub skipped_dirs: usize,
     /// #11651: files refused only for size, with their length in bytes.
     pub oversized: Vec<(PathBuf, u64)>,
+    /// #13137: cloud-only (dataless) files skipped without being read.
+    pub cloud_only: usize,
 }
 
 /// Walk `root` recursively and return every source file under it.
@@ -886,7 +899,7 @@ pub fn walk_source_files(root: &Path) -> WalkResult {
 pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkResult {
     let mut files = Vec::new();
     let mut skipped_dirs = 0usize;
-    let mut oversized = Vec::new();
+    let (mut oversized, mut cloud_only) = (Vec::new(), 0usize);
 
     // Resolve any symlink components so emitted file paths never carry a
     // symlink alias the caller didn't intend. Falls back to the input on
@@ -929,6 +942,7 @@ pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkRe
         match path_admission(&canonical_root, path, opts) {
             Admission::Admitted => files.push(path.to_path_buf()),
             Admission::TooLarge(len) => oversized.push((path.to_path_buf(), len)),
+            Admission::CloudOnly => cloud_only += 1,
             Admission::Rejected => {}
         }
     }
@@ -937,6 +951,7 @@ pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkRe
         files,
         skipped_dirs,
         oversized,
+        cloud_only,
     }
 }
 
@@ -951,6 +966,8 @@ enum Admission {
     Rejected,
     /// Refused only by a size cap; carries the file's length.
     TooLarge(u64),
+    /// #13137: content not on this disk (`SF_DATALESS`); never read.
+    CloudOnly,
 }
 
 /// [`path_admitted`] with the refusal reason the walk records (#11651).
@@ -1006,10 +1023,7 @@ fn path_admission(root: &Path, path: &Path, opts: &WalkOptions) -> Admission {
     // Size caps: global/office (#2923) and the tighter data cap (#1372).
     // #11651: checked last so the refusal is reported as a size skip only.
     // #11655: the index's own caps, not the constants.
-    match oversize_len(path, opts.size_caps, opts.data_file_max_bytes) {
-        Some(len) => Admission::TooLarge(len),
-        None => Admission::Admitted,
-    }
+    stat_admission(path, opts.size_caps, opts.data_file_max_bytes)
 }
 
 /// Use the same ignore sources for walking and single-file admission.
