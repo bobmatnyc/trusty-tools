@@ -154,7 +154,7 @@ impl TestGate {
 
 /// One call a fake saw, with its exact arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Seen {
+pub(crate) enum Seen {
     New {
         repo: PathBuf,
         task: String,
@@ -174,7 +174,7 @@ pub(super) enum Seen {
 
 /// A tm that mints `tm-1`, `tm-2`, … and reports states from a map.
 #[derive(Default)]
-pub(super) struct FakeTm {
+pub(crate) struct FakeTm {
     pub seen: Mutex<Vec<Seen>>,
     pub states: Mutex<HashMap<String, TmSessionState>>,
     /// Queued failures for the next `session_new` / `session_send`.
@@ -242,7 +242,7 @@ impl TmClient for FakeTm {
 /// A tc whose `task.run` answers `tc-<n>`, after an optional delay, or a
 /// queued failure.
 #[derive(Default)]
-pub(super) struct FakeTc {
+pub(crate) struct FakeTc {
     pub seen: Mutex<Vec<Seen>>,
     pub fail: Mutex<VecDeque<CallError>>,
     pub delay: Option<Duration>,

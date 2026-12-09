@@ -28,7 +28,8 @@ use tracing::{info, warn};
 
 use super::ask::{AskFailure, AskLimits, ask_socket_with_surface};
 use super::routes::{
-    blocking, error, instances_or_500, list_handler, turns_handler, unknown_instance,
+    blocking, error, instances_or_500, list_handler, stopped_refusal, turns_handler,
+    unknown_instance,
 };
 use super::{AGENTS_APP_NAME, FilesSession, InstanceId, ReplyErrorKind, plans, socket_path_in};
 use crate::routes::origin_guard::WriteOrigins;
@@ -242,7 +243,8 @@ struct AskLog {
 /// body over [`MAX_ASK_BODY_BYTES`] or question over [`MAX_QUESTION_BYTES`];
 /// `400` malformed body, blank question, a `thread_id` that is not a thread
 /// id, bad `thread_key` or bad `client_surface` (before any dial); `404` an id `ta list` does not
-/// name, with `available`; `503` with a `ta ask-daemon` hint when no daemon serves
+/// name, with `available`; `409` `{"error","kind":"stopped","reason"}` when the
+/// instance was stopped with `ta stop` (#12453), before any dial; `503` with a `ta ask-daemon` hint when no daemon serves
 /// the socket (the console never starts one); `504` on a connect or ask
 /// timeout; `502` with a `kind` for a daemon error or a bad reply; `500` when
 /// the root or data directory cannot be resolved. No body names a path. One
@@ -351,6 +353,7 @@ async fn ask(
             return error(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
     };
+    let home = root.join(id.as_str());
     let work_id = id.clone();
     let listed = blocking(move || {
         let available = instances_or_500(&root)?;
@@ -367,6 +370,11 @@ async fn ask(
         } else {
             "list_failed"
         };
+        return resp;
+    }
+    // #12453: a stopped instance is refused before its socket is dialed.
+    if let Some(resp) = stopped_refusal(home, &id).await {
+        log.outcome = "stopped";
         return resp;
     }
     let data_dir = match state.assistants_data_dir() {

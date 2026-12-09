@@ -24,7 +24,9 @@ const _: () =
 /// Run the ask daemon for `raw_id` until it is idle or signalled.
 ///
 /// Why: the process the `ta ask` client starts on demand.
-/// What, in order: refuse an unknown instance; install SIGTERM/SIGINT
+/// What, in order: refuse an unknown instance, then a stopped one (#12453:
+/// an error before the bind, so the exit is non-zero and the reason is on
+/// stderr, the instance log when spawned); install SIGTERM/SIGINT
 /// handlers; bind the instance socket ([`super::bind`]). `busy` on stdout
 /// means another daemon serves it, and this one exits 0. Otherwise start the
 /// MCP servers every ask shares (#12655; each is bounded by the 10 s
@@ -36,11 +38,14 @@ const _: () =
 /// spawned. A bind failure is an error before `ready`, which the client
 /// reports with the log path.
 /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle`,
-/// `a_second_ask_reuses_the_running_daemon` (`tests/ask_daemon.rs`); the
-/// shared MCP set is `engines_sharing_the_set_spawn_each_server_once`.
+/// `a_second_ask_reuses_the_running_daemon`, `stopped_stays_stopped` (`tests/ask_daemon.rs`);
+/// the shared MCP set is `engines_sharing_the_set_spawn_each_server_once`.
 pub async fn run_daemon(raw_id: &str) -> Result<(), AskDaemonError> {
     init_tracing();
     let home = resolve_home(None, raw_id)?;
+    if let Some(reason) = crate::lifecycle::refusal(&home) {
+        return Err(AskDaemonError::Stopped(reason));
+    }
     let id = home.id().to_string();
     let socket = instance_socket_in(&data_dir()?, home.id());
     let health_socket = match trusty_agents_common::health::agents_socket() {

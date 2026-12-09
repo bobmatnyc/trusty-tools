@@ -44,6 +44,8 @@ mod mcp_startup_tests;
 // #12981: the `metro-north` read-only MCP server, exactly two tools.
 mod metro_north_scope_tests;
 mod recall_tests;
+// #12453 R11: the persistent state block.
+mod state_tests;
 // #12881: a relayed task's status comes only from the source.
 mod relayed_status_tests;
 // #12518: the per-request usage log.

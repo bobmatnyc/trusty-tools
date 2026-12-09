@@ -127,6 +127,11 @@ fn the_mirrored_constants_match_the_source() {
         INSTANCE,
         "c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.')",
     );
+    // #12453: the stop marker the ask route refuses on.
+    declares(
+        "trusty-assistants/src/lifecycle/mod.rs",
+        &format!("pub const STOPPED_FILE: &str = \"{STOPPED_FILE}\";"),
+    );
     // #11748: the reply cap is the daemon's own line cap, 1 MiB.
     assert_eq!(ask::MAX_REPLY_BYTES, 1024 * 1024);
     declares(DAEMON, "pub const MAX_LINE_BYTES: u64 = 1024 * 1024;");
@@ -603,7 +608,12 @@ fn the_ledger_mirror_matches_the_source() {
         "    Failed { error: String },",
         "    OutcomeUnknown { error: String },",
         // The fold: the first intent keeps target and task; a later one reopens.
-        ".and_modify(|e| e.outcome = open.clone())",
+        ".and_modify(|e| {",
+        "e.outcome = open.clone();",
+        // #12453 R11: a resolution is a third record kind; the console reads it
+        // and ignores it, since it serves dispatch state only.
+        "    Resolved {\n        v: u32,\n        key: String,\n        at: String,\n        #[serde(default, skip_serializing_if = \"Option::is_none\")]\n        note: Option<String>,\n    },",
+        "Self::Intent { v, .. } | Self::Done { v, .. } | Self::Resolved { v, .. } => *v,",
         // #12453 (critic): an open intent reads `OutcomeUnknown` in `ta`.
         "let open = Outcome::OutcomeUnknown {",
         "A completion with no intent before it is\n    /// ignored.",
