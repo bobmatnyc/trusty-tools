@@ -472,6 +472,8 @@ impl AskEngine {
     ) -> Result<(String, Vec<String>), AskError> {
         // #12453: checked on every ask, so a daemon already running when the
         // instance was stopped refuses its next ask.
+        // #13112: when the ask was received, before recall and the model call.
+        let asked_at = chrono::Utc::now().to_rfc3339();
         if let Some(reason) = crate::lifecycle::refusal(&self.home) {
             return Err(AskError::Stopped(reason));
         }
@@ -586,7 +588,10 @@ impl AskEngine {
         let session = self.file_session();
         let answer = writing_flow::settled(&answer, question, &turn.calls, &self.home, &session);
         let answer = self.with_pending_action(answer, pending_turn).await?;
-        log.append(&TurnRecord::now(question, &answer).with_thread_key(self.thread_key.clone()))?;
+        let record = TurnRecord::now(question, &answer)
+            .with_asked_at(asked_at)
+            .with_thread_key(self.thread_key.clone());
+        log.append(&record)?;
         Ok((answer, save_markdown::saved_names(&turn.calls)))
     }
 

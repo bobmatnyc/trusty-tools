@@ -64,6 +64,29 @@ async fn a_second_ask_sees_the_first_turn() {
     assert_eq!(turns[1].answer, "Your name is Ann.");
 }
 
+/// #13112: the log records when the ask arrived, before the model answered.
+#[tokio::test]
+async fn an_ask_records_when_it_was_asked_before_the_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    // The model call takes at least 50 ms, so the two times must differ.
+    let llm = Arc::new(
+        Scripted::new(vec![text("Done.")])
+            .on_call(|| std::thread::sleep(std::time::Duration::from_millis(50))),
+    );
+    engine(&home, &llm, &tmp).ask("Is it late?").await.unwrap();
+
+    let turns = TurnLog::for_home(&home).read().unwrap();
+    assert_eq!(turns.len(), 1);
+    let parse = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap();
+    let asked = parse(turns[0].asked_at.as_deref().expect("asked_at is written"));
+    let answered = parse(&turns[0].at);
+    assert!(
+        answered - asked >= chrono::Duration::milliseconds(50),
+        "asked {asked}, answered {answered}"
+    );
+}
+
 #[tokio::test]
 async fn cancel_stops_at_the_next_turn_boundary() {
     let tmp = tempfile::tempdir().unwrap();

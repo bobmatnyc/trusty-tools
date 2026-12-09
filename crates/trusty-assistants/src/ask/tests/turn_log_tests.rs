@@ -128,3 +128,41 @@ fn mid_file_corruption_is_not_recovered() {
         assert_eq!(std::fs::read_to_string(log.path()).unwrap(), body);
     }
 }
+
+/// #13112: `asked_at` is written and read back unchanged.
+#[test]
+fn a_record_with_asked_at_round_trips() {
+    let tmp = tempfile::tempdir().unwrap();
+    let log = TurnLog::for_home(&instance(&tmp));
+    let record = TurnRecord::now("q1", "a1").with_asked_at("2026-12-09T04:59:00+00:00".into());
+    log.append(&record).unwrap();
+    let line = std::fs::read_to_string(log.path()).unwrap();
+    assert!(
+        line.contains(r#""asked_at":"2026-12-09T04:59:00+00:00""#),
+        "{line}"
+    );
+    let read = log.read().unwrap();
+    assert_eq!(read, vec![record]);
+    assert_eq!(
+        read[0].asked_at.as_deref(),
+        Some("2026-12-09T04:59:00+00:00")
+    );
+}
+
+/// #13112: a line written before `asked_at` existed still reads, without one.
+#[test]
+fn a_line_without_asked_at_still_reads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let log = TurnLog::for_home(&home);
+    std::fs::create_dir_all(home.stores_dir()).unwrap();
+    std::fs::write(
+        log.path(),
+        "{\"v\":1,\"at\":\"2026-12-01T10:00:00+00:00\",\"question\":\"q\",\"answer\":\"a\"}\n",
+    )
+    .unwrap();
+    let turns = log.load().unwrap().turns;
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].at, "2026-12-01T10:00:00+00:00");
+    assert_eq!(turns[0].asked_at, None);
+}

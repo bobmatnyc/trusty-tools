@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { dayKey, dayLabel, dayRows, timeOfDay, toDate } from './day.js';
+import { askedAt, dayKey, dayLabel, dayRows, timeOfDay, toDate } from './day.js';
 
 // #13112: a fixed zone and a fixed "now", so the labels never depend on the host.
 const opts = { timeZone: 'America/New_York', locale: 'en-US', now: new Date('2026-12-09T15:00:00Z') };
@@ -41,6 +41,35 @@ describe('day grouping', () => {
     expect(toDate('not a time')).toBeNull();
     expect(toDate(undefined)).toBeNull();
     const rows = dayRows([{ at: '', question: 'x' }], opts);
-    expect(rows).toEqual([{ turn: { at: '', question: 'x' }, time: '' }]);
+    expect(rows).toEqual([{ turn: { at: '', question: 'x' }, time: '', when: '' }]);
+  });
+
+  // #13112 slice 1b: an ask at 23:59 answered after midnight belongs to the day it was asked.
+  test('grouping and time use asked_at when the turn carries one', () => {
+    const turns = [
+      { asked_at: '2026-12-09T04:59:00Z', at: '2026-12-09T05:01:00Z', question: 'late' },
+      { asked_at: '2026-12-09T14:00:00Z', at: '2026-12-09T14:00:05Z', question: 'next' },
+    ];
+    const rows = dayRows(turns, opts);
+    expect(rows.map((r) => r.sep ?? r.turn.question + ' ' + r.time)).toEqual([
+      'Yesterday',
+      'late 11:59 PM',
+      'Today',
+      'next 9:00 AM',
+    ]);
+    expect(rows[1].when).toBe('2026-12-09T04:59:00Z');
+  });
+
+  test('a turn without a readable asked_at falls back to at', () => {
+    const old = { at: '2026-12-09T05:01:00Z', question: 'old' };
+    const bad = { asked_at: 'garbage', at: '2026-12-09T05:02:00Z', question: 'bad' };
+    expect(askedAt(old)).toBe(old.at);
+    expect(askedAt(bad)).toBe(bad.at);
+    const rows = dayRows([old, bad], opts);
+    expect(rows.map((r) => r.sep ?? r.turn.question + ' ' + r.time)).toEqual([
+      'Today',
+      'old 12:01 AM',
+      'bad 12:02 AM',
+    ]);
   });
 });

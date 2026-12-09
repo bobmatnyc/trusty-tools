@@ -13,6 +13,7 @@ fn turn(i: usize, question: &str, answer: &str) -> TurnRecord {
     TurnRecord {
         v: 1,
         at: format!("2026-12-01T00:00:{:02}+00:00", i % 60),
+        asked_at: None,
         question: question.to_string(),
         answer: answer.to_string(),
         thread_key: None,

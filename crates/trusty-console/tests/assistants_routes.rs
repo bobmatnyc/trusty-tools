@@ -134,6 +134,35 @@ async fn turns_returns_the_last_n_oldest_first() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }
 
+/// #13112: a logged `asked_at` is served; an older line without one still
+/// reads and is served without the key.
+#[tokio::test]
+async fn turns_serves_asked_at_and_reads_a_line_without_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    instance(dir.path(), "izzie");
+    let new = r#"{"v":1,"at":"2026-11-23T05:01:00Z","asked_at":"2026-11-23T04:59:00Z","question":"q2","answer":"a2"}"#;
+    write_log(dir.path(), "izzie", &format!("{}\n{new}\n", turn(1)));
+
+    let (status, body) = get(dir.path(), "/api/console/assistants/izzie/turns").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (body["total"].clone(), body["skipped"].clone()),
+        (json!(2), json!(0))
+    );
+    assert_eq!(
+        body["turns"],
+        json!([
+            { "at": "2026-11-23T00:00:01Z", "question": "q1", "answer": "a1" },
+            {
+                "at": "2026-11-23T05:01:00Z",
+                "asked_at": "2026-11-23T04:59:00Z",
+                "question": "q2",
+                "answer": "a2",
+            },
+        ])
+    );
+}
+
 #[tokio::test]
 async fn turns_on_a_missing_log_is_empty() {
     let dir = tempfile::tempdir().expect("tempdir");

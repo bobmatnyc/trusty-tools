@@ -370,6 +370,7 @@ impl OpenTurn {
                 t.reply.as_ref().map(|reply| TurnRecord {
                     v: TURN_RECORD_VERSION,
                     at: t.at.clone(),
+                    asked_at: None,
                     question: t.text.clone(),
                     answer: reply.clone(),
                     thread_key: None,

@@ -272,11 +272,16 @@ fn the_turn_record_fields_match_the_source() {
         [
             "v: u32",
             "at: String",
+            "asked_at: Option<String>",
             "question: String",
             "answer: String",
             "thread_key: Option<String>"
         ]
     );
+    // #13112: a line without `asked_at` keeps its old bytes, both ways.
+    assert!(text.contains(
+        "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub asked_at: Option<String>,"
+    ));
     // #12453: an unkeyed line keeps its old bytes.
     assert!(text.contains(
         "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub thread_key: Option<String>,"

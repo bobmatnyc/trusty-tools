@@ -113,7 +113,8 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 /// rule). An id `ta list` does not name is `404` with `available`. Otherwise
 /// `{"instance","order":"oldest_first","limit","total","skipped","truncated","turns"}`,
 /// where `turns` holds the last `limit` good records in file order (newest
-/// last). Only the last [`super::turns::TAIL_WINDOW_BYTES`] of the log are
+/// last); a turn carries `asked_at` when `ta` logged one (#13112). Only the
+/// last [`super::turns::TAIL_WINDOW_BYTES`] of the log are
 /// read (#11747): `total` counts the good records and `skipped` the bad lines
 /// INSIDE that window, and `truncated` is `true` when older lines were not
 /// read. A log path that is not a regular file (directory, FIFO, device, even
@@ -123,7 +124,8 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 /// Test: `turns_returns_the_last_n_oldest_first`, `turns_on_a_missing_log_is_empty`,
 /// `turns_counts_a_malformed_line`, `turns_for_an_unknown_id_is_404_with_names`,
 /// `turns_refuses_traversal_before_the_filesystem`, `turns_reads_only_the_tail_window`,
-/// `turns_on_a_fifo_returns_promptly`, `turns_refuses_a_non_regular_log`
+/// `turns_on_a_fifo_returns_promptly`, `turns_refuses_a_non_regular_log`,
+/// `turns_serves_asked_at_and_reads_a_line_without_it`
 /// (`tests/assistants_routes.rs`).
 pub async fn turns_handler(
     State(state): State<AppState>,

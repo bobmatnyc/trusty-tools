@@ -25,7 +25,9 @@ pub const TURN_LOG_FILE: &str = "ask-turns.jsonl";
 pub const TURN_RECORD_VERSION: u32 = 1;
 
 /// One answered question.
-/// Test: `super::tests::turn_log_tests::appended_turns_read_back_in_order`.
+/// Test: `super::tests::turn_log_tests::appended_turns_read_back_in_order`,
+/// `super::tests::turn_log_tests::a_record_with_asked_at_round_trips`,
+/// `super::tests::turn_log_tests::a_line_without_asked_at_still_reads`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnRecord {
@@ -33,6 +35,10 @@ pub struct TurnRecord {
     pub v: u32,
     /// RFC 3339 time the answer was recorded.
     pub at: String,
+    /// #13112: RFC 3339 time the ask was received, before recall and the
+    /// model call; absent on a line written before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<String>,
     /// The user's question.
     pub question: String,
     /// The assistant's final answer.
@@ -44,15 +50,26 @@ pub struct TurnRecord {
 }
 
 impl TurnRecord {
-    /// A record stamped with the current time.
+    /// A record answered now; asked at the same instant until
+    /// [`TurnRecord::with_asked_at`] says otherwise (#13112).
     pub fn now(question: &str, answer: &str) -> Self {
+        let at = chrono::Utc::now().to_rfc3339();
         Self {
             v: TURN_RECORD_VERSION,
-            at: chrono::Utc::now().to_rfc3339(),
+            asked_at: Some(at.clone()),
+            at,
             question: question.to_string(),
             answer: answer.to_string(),
             thread_key: None,
         }
+    }
+
+    /// This record asked at RFC 3339 time `asked_at` (#13112).
+    /// Test: `super::tests::engine_tests::an_ask_records_when_it_was_asked_before_the_answer`.
+    #[must_use]
+    pub fn with_asked_at(mut self, asked_at: String) -> Self {
+        self.asked_at = Some(asked_at);
+        self
     }
 
     /// This record with window-thread key `key` (#12453).

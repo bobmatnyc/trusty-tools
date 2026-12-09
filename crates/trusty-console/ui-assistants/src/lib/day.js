@@ -1,11 +1,14 @@
 /*
  * Why: #13112 — the history shows a date separator before each local calendar
- * day and a local time on each turn, drawn from the stored `at` alone, so a
- * reload shows the same thing.
+ * day and a local time on each turn, drawn from the stored turn alone, so a
+ * reload shows the same thing. Slice 1b: the time is when the ask was
+ * received (`asked_at`), not when the answer was recorded (`at`).
  * What: `dayKey`, `dayLabel` and `timeOfDay` over an RFC 3339 string or epoch
  * seconds, in `timeZone` (default: the browser's zone); `dayRows(turns)`
- * interleaves `{ sep }` rows with `{ turn, time }` rows. A turn with no
- * readable `at` keeps its place, shows no time and opens no day.
+ * interleaves `{ sep }` rows with `{ turn, time, when }` rows, where `when`
+ * is `askedAt(turn)`: a readable `asked_at`, else `at` (a turn logged before
+ * `asked_at` existed). A turn with neither readable keeps its place, shows no
+ * time and opens no day.
  * Test: `src/lib/day.test.js`, `src/App.test.js` ("day separators").
  */
 
@@ -42,18 +45,24 @@ export function timeOfDay(date, { timeZone, locale } = {}) {
   return date.toLocaleTimeString(locale, { timeZone, hour: 'numeric', minute: '2-digit' });
 }
 
+/** #13112: when the turn was asked — a readable `asked_at`, else `at`. */
+export function askedAt(turn) {
+  return toDate(turn?.asked_at) ? turn.asked_at : turn?.at;
+}
+
 /** Turns in order, with a `{ sep, key }` row before the first turn of each day. */
 export function dayRows(turns, opts = {}) {
   const rows = [];
   let last = null;
   for (const turn of turns) {
-    const date = toDate(turn?.at);
+    const when = askedAt(turn);
+    const date = toDate(when);
     if (date) {
       const key = dayKey(date, opts.timeZone);
       if (key !== last) rows.push({ sep: dayLabel(date, opts), key });
       last = key;
     }
-    rows.push({ turn, time: date ? timeOfDay(date, opts) : '' });
+    rows.push({ turn, time: date ? timeOfDay(date, opts) : '', when });
   }
   return rows;
 }
