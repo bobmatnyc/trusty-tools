@@ -386,6 +386,7 @@ trusty-console crates/trusty-analyze/src # linux_lifecycle/tests.rs joins a bare
 trusty-console crates/trusty-memory/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-console crates/trusty-mpm/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-console crates/trusty-search/src # linux_lifecycle/tests.rs joins a bare crate name
+trusty-assistants crates/trusty-console/ui-assistants/src/lib/scheduleBlock.js # prototype/chat/test_schedule_parity.py imports it
 "
 # The crates ci.yml's detect-ui step asks ci-crate-relevance.sh about. Same
 # list as that step's UI_CRATES and ci-affected-test-plan.sh's UI_CRATES.

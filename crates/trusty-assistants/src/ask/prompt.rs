@@ -21,6 +21,27 @@ use super::{
 };
 use crate::assistants::{AssistantHome, own_index_id};
 
+/// How the assistant proposes a scheduled task.
+///
+/// Why: #13112 — the owner asks for a task on a schedule; the chat page shows
+/// a confirm card for one fenced `schedule` block and creates the plan only on
+/// the owner's click, with the browser's time zone.
+/// What: when to write the block, its JSON shape (the console's plan rule
+/// shape), one block at most and no time zone.
+/// Test: `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`.
+const SCHEDULE_BLOCK: &str = "When the owner asks you to schedule something (a reminder, a \
+     recurring check, a task at a set time), end your reply with one fenced block whose info \
+     string is `schedule`, holding one JSON object: {\"instruction\": the task in the owner's \
+     words, \"rule\": the schedule, \"title\": an optional short name}. The rule is one of \
+     {\"kind\": \"once\", \"at\": \"YYYY-MM-DDTHH:MM\"}, {\"kind\": \"every\", \"secs\": \
+     whole minutes in seconds}, {\"kind\": \"hourly\"}, {\"kind\": \"daily\", \"at\": \
+     \"HH:MM\"}, {\"kind\": \"weekly\", \"weekday\": \"mon\", \"at\": \"HH:MM\"} or \
+     {\"kind\": \"monthly\", \"day\": 1, \"at\": \"HH:MM\"}. Times are the owner's local \
+     time; never add a time zone. A weekly rule takes one weekday; for several days, say that \
+     is not supported yet and write no block. The block only proposes the task: say it is \
+     scheduled only once the owner confirms it. Write no block unless the owner asked to \
+     schedule something, and never more than one.\n";
+
 /// The prompt line that tells the model the current local date and time.
 ///
 /// Why: #12453 — the prompt carried no date, so the model guessed one (it said
@@ -270,6 +291,8 @@ pub(super) fn prompt_offering(
          example live train times), say plainly 'I have no tool for that' before offering \
          alternatives. A web search is not a substitute for live data.\n",
     );
+    // See #13112: the owner creates the plan from a confirm card; no tool.
+    out.push_str(SCHEDULE_BLOCK);
     // #12981: the instructions of this home's own skills; empty when none.
     out.push_str(&skills::skills_prompt(home));
     out

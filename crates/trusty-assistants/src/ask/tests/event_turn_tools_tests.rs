@@ -667,11 +667,24 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          link a file under the OKG's `sources/` as the result: those are read-only ingested copies.\n\
          Name as a source only a document, file or URL a tool returned in this turn. A fact the \
          user stated or corrected in this conversation is credited to that message, never to a \
-         document.\n{no_tool}{skills}",
+         document.\n{no_tool}{schedule}{skills}",
         // #12981: say plainly when a request needs a tool the assistant lacks.
         no_tool = "When the user asks for something that needs a dedicated tool you do not \
          have (for example live train times), say plainly 'I have no tool for that' before \
          offering alternatives. A web search is not a substitute for live data.\n",
+        // See #13112: when and how to write the one `schedule` block.
+        schedule = "When the owner asks you to schedule something (a reminder, a recurring \
+         check, a task at a set time), end your reply with one fenced block whose info string \
+         is `schedule`, holding one JSON object: {\"instruction\": the task in the owner's \
+         words, \"rule\": the schedule, \"title\": an optional short name}. The rule is one of \
+         {\"kind\": \"once\", \"at\": \"YYYY-MM-DDTHH:MM\"}, {\"kind\": \"every\", \"secs\": \
+         whole minutes in seconds}, {\"kind\": \"hourly\"}, {\"kind\": \"daily\", \"at\": \
+         \"HH:MM\"}, {\"kind\": \"weekly\", \"weekday\": \"mon\", \"at\": \"HH:MM\"} or \
+         {\"kind\": \"monthly\", \"day\": 1, \"at\": \"HH:MM\"}. Times are the owner's local \
+         time; never add a time zone. A weekly rule takes one weekday; for several days, say \
+         that is not supported yet and write no block. The block only proposes the task: say \
+         it is scheduled only once the owner confirms it. Write no block unless the owner \
+         asked to schedule something, and never more than one.\n",
         // #12981: the instructions of this home's own skills; empty when none.
         skills = crate::ask::skills::skills_prompt(home),
         instructions = instructions.trim_end(),

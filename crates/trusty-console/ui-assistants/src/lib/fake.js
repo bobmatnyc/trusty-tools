@@ -8,7 +8,8 @@
  * overridable per test. The default plan handlers keep a per-fake store,
  * `plans`, keyed by instance, in the JSON shape of the #12865 routes
  * (`tests/assistants_plans.rs`). `hold(route)` holds the next call of that
- * route until the returned `release()` runs.
+ * route until the returned `release()` runs. `scheduleAnswer(block)` builds
+ * an answer carrying one ```schedule block (#13112).
  */
 
 export const TURNS = {
@@ -145,6 +146,23 @@ export function defaultHandlers(plans = initialPlans()) {
 }
 
 export { turnsBody };
+
+/**
+ * #13112 slice 4: an answer that proposes a scheduled task, its block written
+ * as the assistant is told to write it (`ask/prompt.rs` `SCHEDULE_BLOCK`).
+ * `block` is the JSON value, or a string placed in the fence as is.
+ */
+export function scheduleAnswer(block, lead = 'I can set that up. Confirm it below.') {
+  const body = typeof block === 'string' ? block : JSON.stringify(block, null, 2);
+  return `${lead}\n\n\`\`\`schedule\n${body}\n\`\`\``;
+}
+
+/** A valid block: a daily mail summary (synthetic). */
+export const DAILY_BLOCK = {
+  instruction: 'Summarize my unread email',
+  rule: { kind: 'daily', at: '08:00' },
+  title: 'Morning mail',
+};
 
 const ROUTE = /^\/api\/console\/assistants(?:\/([^/]+)\/(turns|ask|plans)(?:\/([^/]+)(?:\/(pause|resume))?)?)?$/;
 

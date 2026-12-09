@@ -8,7 +8,8 @@ instances the console serves); ``ask`` makes one
 ``POST /api/console/assistants/<id>/ask`` with ``{"question": ...}`` (plus
 ``"thread_key"`` when the window has a thread id, #12453) and the
 console's own ``Origin``; ``turns`` reads
-``GET /api/console/assistants/<id>/turns``. The id defaults to ``uat``.
+``GET /api/console/assistants/<id>/turns``; ``create_plan`` (#13112) makes one
+``POST /api/console/assistants/<id>/plans``. The id defaults to ``uat``.
 #12453 I7: an ask made with a ``key`` (the chat turn id) can be stopped from
 another thread with ``cancel(key)``: its socket is shut down, the console
 drops its daemon stream (the daemon's cancel signal), and ``ask`` raises
@@ -40,6 +41,7 @@ CONSOLE_PORT = 17954
 INSTANCE = "uat"
 ASK_TIMEOUT = 180.0  # uat's own ask timeout is 120 s; the console adds a little
 TURNS_TIMEOUT = 10.0
+PLAN_TIMEOUT = 30.0  # #13112: the console's `ta plan add` runs under a 20 s limit
 MAX_REPLY_BYTES = 1024 * 1024
 INSTANCE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # #12453: the console's thread_key rule; ASCII only, matched with fullmatch (``$`` accepts a trailing newline).
@@ -52,6 +54,15 @@ class BackendError(Exception):
 
 class Cancelled(BackendError):
     """#12453 I7: the ask was stopped by ``ConsoleBackend.cancel``."""
+
+
+class ConsoleStatus(BackendError):
+    """A console answer outside 2xx: its ``status`` and its own ``error`` text, if any (#13112)."""
+
+    def __init__(self, text: str, status: int, error: Optional[str]) -> None:
+        super().__init__(text)
+        self.status = status
+        self.error = error
 
 
 class Answer(str):
@@ -203,7 +214,9 @@ class ConsoleBackend:
         except ValueError:
             parsed = None
         if not 200 <= resp.status < 300:
-            raise BackendError(_failure_text(method, path, resp.status, parsed, raw))
+            error = parsed.get("error") if isinstance(parsed, dict) else None
+            raise ConsoleStatus(_failure_text(method, path, resp.status, parsed, raw), resp.status,
+                                error if isinstance(error, str) else None)
         if not isinstance(parsed, dict):
             raise BackendError(f"console {method} {path}: HTTP {resp.status} with a body that is not a JSON object")
         return parsed
@@ -290,6 +303,15 @@ class ConsoleBackend:
         """
         path = f"/api/console/assistants/{check_instance(instance)}/plans"
         return self._call("GET", path, None, TURNS_TIMEOUT)
+
+    def create_plan(self, body: dict[str, Any], instance: str = INSTANCE) -> dict[str, Any]:
+        """One ``POST /api/console/assistants/<id>/plans`` with ``body`` as given (#13112).
+
+        ``drawer_routes.plan_body`` builds the body; a non-2xx answer raises ``ConsoleStatus``.
+        Test: ``test_plan_create.PlanCreateTests``.
+        """
+        path = f"/api/console/assistants/{check_instance(instance)}/plans"
+        return self._call("POST", path, body, PLAN_TIMEOUT)
 
 def _failure_text(method: str, path: str, status: int, parsed: Any, raw: bytes) -> str:
     """``HTTP <status>`` plus the console's error, kind and hint fields."""
