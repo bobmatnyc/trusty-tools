@@ -130,6 +130,8 @@ fn approve_destination(
             exclude: Vec::new(),
             extensions: Vec::new(),
             skip_kg: false,
+            allow_sensitive_path: false,
+            sensitive_classes: Vec::new(),
         },
         allowlist_path,
     )
@@ -217,6 +219,9 @@ mod tests_767 {
             exclude: vec!["target/".into()],
             extensions: vec!["rs".into()],
             skip_kg: true,
+            // #13137: the opt-in survives a relocate as well.
+            allow_sensitive_path: true,
+            sensitive_classes: vec![crate::allowlist::SensitiveClass::HomeTopDir],
         });
         cfg.save_to(&file).expect("seed");
 
@@ -232,6 +237,8 @@ mod tests_767 {
         assert_eq!(cfg.entries[0].exclude, vec!["target/".to_string()]);
         assert_eq!(cfg.entries[0].extensions, vec!["rs".to_string()]);
         assert!(cfg.entries[0].skip_kg);
+        assert!(cfg.entries[0].allow_sensitive_path);
+        assert_eq!(cfg.entries[0].sensitive_classes.len(), 1);
     }
 
     /// The strict denylist still applies — relocate cannot approve `~/.ssh`.

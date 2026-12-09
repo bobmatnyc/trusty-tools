@@ -42,10 +42,10 @@ use crate::core::registry::{IndexHandle, IndexId};
 ///
 /// What: in order — (1) rejects empty/non-absolute paths (no I/O); (2)
 /// checks `is_dir` via `tokio::fs::metadata`; (3) canonicalizes via
-/// `tokio::fs::canonicalize`; (4) calls `crate::allowlist::is_denied` (or, when
-/// `allow_sensitive_path` is `true`, `crate::allowlist::is_denied_allowing_sensitive_path`
-/// — see that function's doc comment for exactly what is and is not skipped)
-/// on the canonical path and returns 400 with the denial reason when matched.
+/// `tokio::fs::canonicalize`; (4) calls `crate::allowlist::denial_for_root` on
+/// the canonical path (`allow_sensitive_path` skips the prefix class only; a
+/// flagged exact `Explicit` entry overrides every class, #13137) and returns
+/// 400 with the denial reason when matched.
 /// `allow_sensitive_path` should be `true` ONLY for an explicit, single-root
 /// create-index request that opted in (`CreateIndexRequest::allow_sensitive_path`);
 /// every other caller (reindex/relocate root validation) passes `false` to
@@ -138,11 +138,10 @@ pub(super) async fn validate_root_path(
     // temp-dir/app-support PREFIX check is skippable, and only when the caller
     // opted in — see `allowlist::is_denied_allowing_sensitive_path`'s doc
     // comment.
-    let denial = if allow_sensitive_path {
-        crate::allowlist::is_denied_allowing_sensitive_path(&canonical)
-    } else {
-        crate::allowlist::is_denied(&canonical)
-    };
+    // #13137: the root's own flagged `Explicit` entry overrides every class;
+    // the request-body flag still relaxes the prefix class only.
+    let denial =
+        crate::allowlist::denial_for_root(&canonical, allowlist_paths, allow_sensitive_path);
     if let Some(reason) = denial {
         tracing::warn!(
             path = %canonical.display(),

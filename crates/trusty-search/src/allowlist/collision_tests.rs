@@ -28,6 +28,8 @@ fn entry(path: &std::path::Path) -> AllowlistEntry {
         exclude: vec![],
         extensions: vec![],
         skip_kg: false,
+        allow_sensitive_path: false,
+        sensitive_classes: Vec::new(),
     }
 }
 
@@ -204,6 +206,8 @@ fn migration_skipped_when_new_path_exists() {
             exclude: vec![],
             extensions: vec![],
             skip_kg: false,
+            allow_sensitive_path: false,
+            sensitive_classes: Vec::new(),
         }],
     };
     existing.save_to(&new_path).unwrap();

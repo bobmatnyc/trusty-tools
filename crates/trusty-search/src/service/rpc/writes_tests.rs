@@ -90,6 +90,8 @@ fn allowlist(dir: &Path, approved: &[&Path]) -> AllowlistPaths {
                 exclude: Vec::new(),
                 extensions: Vec::new(),
                 skip_kg: false,
+                allow_sensitive_path: false,
+                sensitive_classes: Vec::new(),
             })
             .collect(),
     }

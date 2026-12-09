@@ -154,7 +154,9 @@ pub fn grandfather_existing_indexes(
         let root = super::canonicalise(&entry.root_path);
         // #767: a root registered before the gate existed is still re-checked —
         // grandfathering must never launder a sensitive path into an approval.
-        if let Some(reason) = super::is_denied(&root) {
+        // #13137: a root the user approved despite the denylist is already
+        // approved, not denied; the resolve below skips it.
+        if let Some(reason) = super::denial_for_root(&root, paths, false) {
             outcome.denied.push((root, reason));
             continue;
         }
@@ -186,6 +188,8 @@ pub fn grandfather_existing_indexes(
             exclude: Vec::new(),
             extensions: Vec::new(),
             skip_kg: false,
+            allow_sensitive_path: false,
+            sensitive_classes: Vec::new(),
         });
         outcome.seeded.push(root);
     }
@@ -230,6 +234,8 @@ pub fn grandfather_existing_indexes(
                         exclude: Vec::new(),
                         extensions: Vec::new(),
                         skip_kg: false,
+                        allow_sensitive_path: false,
+                        sensitive_classes: Vec::new(),
                     });
                 }
                 if !outcome.seeded.is_empty() {

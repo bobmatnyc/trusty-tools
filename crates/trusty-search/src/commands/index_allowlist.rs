@@ -14,9 +14,11 @@
 
 use anyhow::{Context, Result};
 use colored::Colorize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::allowlist::{add_to_allowlist, AllowlistConfig, AllowlistEntry};
+use crate::allowlist::{
+    add_to_allowlist, sensitive_classes, AllowlistConfig, AllowlistEntry, SensitiveClass,
+};
 
 /// Typed error returned by `add_to_allowlist_checked`, replacing the previous
 /// string-match heuristic.
@@ -57,41 +59,59 @@ impl std::error::Error for AllowlistAddError {}
 ///
 /// Why: extracted from `handle_allowlist_add` to provide a typed error that
 /// callers can match without inspecting message strings (issue #795).
-/// What: checks `is_denied` first; on a match returns `AllowlistAddError::Denied`.
-/// On any other failure from `add_to_allowlist`, wraps the error as
-/// `AllowlistAddError::Io`.
-/// Test: `handle_allowlist_add` is the primary call site; the `Denied` branch
-/// is exercised when a sensitive path is supplied.
+/// #13137: `allow_sensitive_path` is the user's per-root approval and now
+/// overrides EVERY denylist class, so it is stored on the entry together with
+/// the classes it overrode. Every later gate honours it for this exact root.
+/// What: without the opt-in, a denied path returns `Denied` with a reason that
+/// names the flag. With it, the matched classes are recorded on the entry
+/// (`allow_sensitive_path` is set only when at least one class matched) and
+/// the entry is written. Returns the matched classes. `allowlist_path` is
+/// injectable for tests; `None` uses the real path.
+/// Test: `add_with_opt_in_records_credential_class`,
+/// `add_without_opt_in_refuses_library_and_names_flag`.
 fn add_to_allowlist_checked(
-    entry: AllowlistEntry,
+    mut entry: AllowlistEntry,
     allow_sensitive_path: bool,
-) -> std::result::Result<(), AllowlistAddError> {
-    // Pre-check the denylist so we get a typed Denied variant rather than an
-    // anyhow error whose message we'd have to string-match.
-    //
-    // #767: `--allow-sensitive-path` relaxes ONLY the ephemeral-prefix rows —
-    // see `is_denied_allowing_sensitive_path`. Without it nothing could approve
-    // a scratch root under `/var/folders`, which left the daemon's own
-    // `allow_sensitive_path` opt-in unreachable by any supported path.
-    let denial = if allow_sensitive_path {
-        crate::allowlist::is_denied_allowing_sensitive_path(&entry.path)
-    } else {
-        // #10364: `index add` is the one caller that can act on the flag hint.
-        crate::allowlist::is_denied_hinting_flag(&entry.path)
-    };
-    if let Some(reason) = denial {
-        return Err(AllowlistAddError::Denied(reason));
+    allowlist_path: Option<&Path>,
+) -> std::result::Result<Vec<SensitiveClass>, AllowlistAddError> {
+    if !allow_sensitive_path {
+        // #10364, #13137: every refusal names `--allow-sensitive-path`.
+        if let Some(reason) = crate::allowlist::is_denied_hinting_flag(&entry.path) {
+            return Err(AllowlistAddError::Denied(reason));
+        }
+        add_to_allowlist(entry, allowlist_path).map_err(AllowlistAddError::Io)?;
+        return Ok(Vec::new());
     }
-    // `add_to_allowlist` re-applies the STRICT denylist, so the relaxed path
-    // writes the config directly rather than routing through it.
-    if allow_sensitive_path {
-        let path = crate::allowlist::AllowlistConfig::default_path();
-        let mut cfg =
-            crate::allowlist::AllowlistConfig::load_from(&path).map_err(AllowlistAddError::Io)?;
-        cfg.upsert(entry);
-        return cfg.save_to(&path).map_err(AllowlistAddError::Io);
-    }
-    add_to_allowlist(entry, None).map_err(AllowlistAddError::Io)
+    // #13137: `add_to_allowlist` re-applies the strict denylist, so the opt-in
+    // path writes the config directly.
+    let classes = sensitive_classes(&entry.path);
+    entry.allow_sensitive_path = !classes.is_empty();
+    entry.sensitive_classes = classes.clone();
+    let path = allowlist_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(AllowlistConfig::default_path);
+    let mut cfg = AllowlistConfig::load_from(&path).map_err(AllowlistAddError::Io)?;
+    cfg.upsert(entry);
+    cfg.save_to(&path).map_err(AllowlistAddError::Io)?;
+    Ok(classes)
+}
+
+/// The warning `index add --allow-sensitive-path` prints for the credential class.
+///
+/// Why (#13137): a credential-style folder can hold secrets, and search
+/// results from it can be sent to a model provider by an MCP client or chat.
+/// What: `Some(text)` naming the class when `classes` holds
+/// [`SensitiveClass::CredentialName`], else `None`.
+/// Test: `add_with_opt_in_records_credential_class`.
+fn credential_warning(classes: &[SensitiveClass]) -> Option<String> {
+    classes.contains(&SensitiveClass::CredentialName).then(|| {
+        format!(
+            "this folder matches the {} class of the sensitive-path denylist. \
+             Search results from this folder can leave this machine through the \
+             model provider (an MCP client or chat).",
+            SensitiveClass::CredentialName.label()
+        )
+    })
 }
 
 /// Handle `trusty-search index add <path>`.
@@ -102,10 +122,9 @@ fn add_to_allowlist_checked(
 /// step (`trusty-search index <path>`).
 /// What: resolves the path to an absolute form, calls `add_to_allowlist_checked`
 /// (which uses the typed `AllowlistAddError` instead of string-matching),
-/// prints a confirmation to stdout.
-/// Test: run `trusty-search index add /tmp/my-project` and verify a denial;
-/// run with a safe path and verify the file is updated and a confirmation is
-/// printed.
+/// prints a confirmation to stdout, plus the overridden classes and the
+/// credential warning when the opt-in applied (#13137).
+/// Test: `add_with_opt_in_records_credential_class` covers the write.
 pub async fn handle_allowlist_add(
     path: PathBuf,
     name: Option<String>,
@@ -127,15 +146,13 @@ pub async fn handle_allowlist_add(
     let entry = AllowlistEntry {
         path: canonical.clone(),
         name: name.clone(),
-        exclude: vec![],
-        extensions: vec![],
-        skip_kg: false,
+        ..AllowlistEntry::default()
     };
 
     // `add_to_allowlist_checked` validates against the denylist before writing
     // and returns a typed error (issue #795: replaces string-match heuristic).
-    match add_to_allowlist_checked(entry, allow_sensitive_path) {
-        Ok(()) => {
+    match add_to_allowlist_checked(entry, allow_sensitive_path, None) {
+        Ok(classes) => {
             let basename = canonical
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -147,6 +164,16 @@ pub async fn handle_allowlist_add(
                 display_name.bold(),
                 canonical.display()
             );
+            if !classes.is_empty() {
+                let labels: Vec<&str> = classes.iter().map(|c| c.label()).collect();
+                println!(
+                    "  Sensitive-path approval stored for this exact folder (overrides: {}).",
+                    labels.join(", ")
+                );
+            }
+            if let Some(warning) = credential_warning(&classes) {
+                eprintln!("{} {warning}", "warning:".yellow());
+            }
             println!(
                 "  Run {} to register and index it.",
                 format!("trusty-search index {}", canonical.display()).cyan()
@@ -184,6 +211,9 @@ pub async fn handle_allowlist_list(json: bool) -> Result<()> {
                     "exclude": e.exclude,
                     "extensions": e.extensions,
                     "skip_kg": e.skip_kg,
+                    // #13137: the per-root opt-in and the classes it overrode.
+                    "allow_sensitive_path": e.allow_sensitive_path,
+                    "sensitive_classes": e.sensitive_classes,
                 })
             })
             .collect();
@@ -221,6 +251,9 @@ pub async fn handle_allowlist_list(json: bool) -> Result<()> {
             if entry.skip_kg {
                 v.push("skip_kg".into());
             }
+            if entry.allow_sensitive_path {
+                v.push("allow_sensitive_path".into());
+            }
             if !entry.exclude.is_empty() {
                 v.push(format!("exclude: {}", entry.exclude.join(",")));
             }
@@ -238,3 +271,7 @@ pub async fn handle_allowlist_list(json: bool) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "index_allowlist_tests.rs"]
+mod tests;

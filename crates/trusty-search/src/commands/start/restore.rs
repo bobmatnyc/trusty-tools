@@ -92,7 +92,8 @@ async fn collect_colocated_for_warmboot(
 ///   via `allow_sensitive_path: true` — which is how a bake-off root under
 ///   `/var/folders` legitimately gets indexed. Re-applying the strict form at
 ///   boot would revoke, on the next restart, an approval the caller explicitly
-///   asked for. The credential and home-directory checks are never relaxed.
+///   asked for. The other classes relax only for a root whose own `Explicit`
+///   entry carries `allow_sensitive_path` (#13137, `denial_for_root`).
 /// - An allowlist that cannot be READ keeps every entry. That is a different
 ///   failure from one that denies: un-indexing the whole fleet because a TOML
 ///   file got corrupted would be a self-inflicted outage.
@@ -102,7 +103,7 @@ async fn collect_colocated_for_warmboot(
 /// Test: `warmboot_drops_unapproved_entries`,
 /// `warmboot_keeps_entries_when_allowlist_unreadable`,
 /// `warmboot_counts_every_entry_the_allowlist_excluded`.
-fn retain_approved_entries(
+pub(super) fn retain_approved_entries(
     entries: Vec<PersistedIndex>,
     paths: &crate::allowlist::AllowlistPaths,
 ) -> RetainOutcome {
@@ -115,7 +116,8 @@ fn retain_approved_entries(
             // before either check), so testing the raw stored path here would
             // let a symlinked root answer differently than it does at creation.
             let canonical = crate::service::warm_boot::canonicalize_best_effort(&entry.root_path);
-            if let Some(reason) = crate::allowlist::is_denied_allowing_sensitive_path(&canonical) {
+            // #13137: a flagged exact `Explicit` entry survives restore.
+            if let Some(reason) = crate::allowlist::denial_for_root(&canonical, paths, true) {
                 tracing::warn!(
                     id = %entry.id,
                     root = %canonical.display(),
@@ -165,9 +167,9 @@ fn retain_approved_entries(
 /// the allowlist union. An entry kept because the allowlist was UNREADABLE is
 /// not counted — nothing was excluded in that case.
 /// Test: `warmboot_counts_every_entry_the_allowlist_excluded`.
-struct RetainOutcome {
-    kept: Vec<PersistedIndex>,
-    excluded: usize,
+pub(super) struct RetainOutcome {
+    pub(super) kept: Vec<PersistedIndex>,
+    pub(super) excluded: usize,
 }
 
 /// Restore every index recorded in `indexes.toml` and in colocated roots by
@@ -907,6 +909,8 @@ mod tests {
                 exclude: Vec::new(),
                 extensions: Vec::new(),
                 skip_kg: false,
+                allow_sensitive_path: false,
+                sensitive_classes: Vec::new(),
             },
             Some(&paths.allowlist_file()),
         )
@@ -1019,6 +1023,8 @@ mod tests {
             exclude: Vec::new(),
             extensions: Vec::new(),
             skip_kg: false,
+            allow_sensitive_path: false,
+            sensitive_classes: Vec::new(),
         });
         existing
             .save_to(&paths.allowlist_file())
