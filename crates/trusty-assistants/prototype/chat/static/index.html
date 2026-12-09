@@ -234,6 +234,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 #hdr-project[hidden], #project-row[hidden] { display: none; }
 #project-row { display: flex; align-items: center; gap: var(--trusty-space-1); }
 #project-btn { all: unset; cursor: pointer; font-size: 13px; padding: 1px var(--trusty-space-2); border: 1px solid var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); color: var(--trusty-text-secondary); background: var(--trusty-card-bg); }
+/* issue 12453: the title is a button that opens an inline editor; Enter saves, Escape cancels. */
+#thread-heading { margin: 0; min-width: 0; font: inherit; }
+#thread-title { display: block; max-width: 100%; text-align: start; cursor: pointer; color: inherit; border: 0; background: transparent; padding: 0; }
+#thread-name-edit { max-width: 100%; min-width: 0; width: 28ch; font: inherit; color: inherit; }
 #thread-title { margin: 0; font-family: var(--trusty-font); font-size: 17px; font-weight: 700; line-height: 1.3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* issue 12615: the header shows the thread title and, beneath it, the host and the thread's project. */
 #hdr-thread { flex: 1; display: flex; flex-direction: column; min-width: 0; margin-left: var(--trusty-space-1); }
@@ -301,7 +305,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 <header>
   <button type="button" class="icon-btn" id="menu-btn" aria-label="Threads" title="All threads" aria-controls="threads-screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
   <button type="button" class="icon-btn" id="back-btn" aria-label="Back to threads" title="Back to threads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg></button>
-  <div id="hdr-thread"><div id="hdr-line"><h1 id="thread-title"></h1></div><span id="thread-sub"><span id="hdr-host"></span><span id="hdr-project" hidden></span></span></div>
+  <div id="hdr-thread"><div id="hdr-line"><h1 id="thread-heading"><button type="button" id="thread-title" title="Rename thread"></button></h1><input id="thread-name-edit" aria-label="Thread title" maxlength="200" hidden></div><span id="thread-sub"><span id="hdr-host"></span><span id="hdr-project" hidden></span></span></div>
   <div class="hdr-pill">
     <button type="button" class="icon-btn" id="new-btn" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
     <button type="button" class="icon-btn" id="more-btn" aria-label="More" title="More" aria-haspopup="true" aria-expanded="false" aria-controls="more"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
@@ -961,9 +965,50 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const UNTITLED = "Untitled thread";
   const threadName = (t) => (!t.name || t.name_source === "new" ? UNTITLED : t.name);
   const HOW = { root: "from a document folder", "assistant-default": "the assistant's default", manual: "chosen by you", unsorted: "no folder or default" };
+  // #12453: a tap on the title edits it in place; Enter saves it as the owner's title, Escape cancels.
+  let titleEdit = null;
+  function closeTitleEditor() {
+    titleEdit = null;
+    $("thread-name-edit").hidden = true;
+    $("thread-heading").hidden = false;
+  }
+  $("thread-title").onclick = () => {
+    const v = current && views.get(current);
+    if (!v || !v.threadInfo) return;
+    titleEdit = { aid: current, id: v.threadId };
+    const field = $("thread-name-edit");
+    field.disabled = false;
+    field.value = $("thread-title").textContent;
+    field.setCustomValidity("");
+    $("thread-heading").hidden = true;
+    field.hidden = false;
+    field.focus();
+    field.select();
+  };
+  $("thread-name-edit").onkeydown = async (e) => {
+    if (e.isComposing || !titleEdit) return;
+    if (e.key === "Escape") { closeTitleEditor(); $("thread-title").focus(); return; }
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const edit = titleEdit, field = e.currentTarget, name = field.value.trim();
+    if (!name) { field.setCustomValidity("Enter a thread title."); field.reportValidity(); return; }
+    field.disabled = true;
+    try {
+      const saved = await api(edit.aid, "/api/threads/" + encodeURIComponent(edit.id) + "/name", { name });
+      updateThread(edit.aid, saved);
+      if (titleEdit === edit) { closeTitleEditor(); $("thread-title").focus(); }
+      await loadThreads();
+    } catch (err) {
+      if (titleEdit !== edit) return;
+      field.disabled = false; field.focus(); field.setCustomValidity(err.message); field.reportValidity();
+    }
+  };
+  $("thread-name-edit").oninput = (e) => e.currentTarget.setCustomValidity("");
   function paintThread() {
     const v = current && views.get(current);
     const t = v && v.threadInfo;
+    if (titleEdit && (titleEdit.aid !== current || titleEdit.id !== (t && t.id))) closeTitleEditor();
+    $("thread-title").disabled = !t;
     $("thread-title").textContent = t ? threadName(t) : v ? UNTITLED : "";
     $("hdr-host").textContent = typeof location !== "undefined" && location.hostname ? location.hostname : ""; // #12615
     $("hdr-project").hidden = !t; $("hdr-project").textContent = t ? t.project : ""; // #12453: "host \u2022 project"
