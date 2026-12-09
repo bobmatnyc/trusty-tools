@@ -14,13 +14,13 @@
 //! string or a shell here-document, or keep it in a data here-document. A write is a `~`
 //! write when its destination is `~` or starts with `~/`.
 //! `pm_guard_differential_13068_base.tsv` holds each row's verdict at
-//! `507702e6d3`: `id`, `DENY` or `ALLOW` (`RECORD` for a row not yet
+//! `aa407476e5`: `id`, `DENY` or `ALLOW` (`RECORD` for a row not yet
 //! recorded, which fails the gate), the working-directory kind, and the
 //! command template, with `\n`, `\t` and `\\` escaped. With
 //! `TM_13068_RECORD_BASE=<path>` set, the test instead writes every generated
 //! row's verdict under the code it runs on to `<path>`, in table form, and
 //! fails if a recorded `DENY`/`ALLOW` in the table differs; run it on the
-//! production code of `507702e6d3` to record the base. `{X}` names a plain
+//! production code of `aa407476e5` to record the base. `{X}` names a plain
 //! directory beside the fixture home.
 //! Test: `a_home_binding_only_refuses_tilde_writes_13068`.
 
@@ -29,7 +29,7 @@ use super::*;
 use serde_json::json;
 use std::fmt::Write as _;
 
-/// The verdict of each row at `507702e6d3`.
+/// The verdict of each row at `aa407476e5`.
 const BASE: &str = include_str!("pm_guard_differential_13068_base.tsv");
 
 /// One command: its id, working-directory kind and template, and whether it
@@ -374,7 +374,7 @@ fn a_home_binding_only_refuses_tilde_writes_13068() {
         .collect();
     assert!(
         unrecorded.is_empty(),
-        "rows with no base verdict (run with TM_13068_RECORD_BASE at 507702e6d3): {unrecorded:?}"
+        "rows with no base verdict (run with TM_13068_RECORD_BASE at aa407476e5): {unrecorded:?}"
     );
     let layout = layout();
     let (mut loosened, mut wrong, mut tightened, mut missed) =
