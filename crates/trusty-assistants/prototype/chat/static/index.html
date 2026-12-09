@@ -150,6 +150,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 /* issue 12453: copy, branch and clip as icons under each message, then the time. */
 .actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; color: var(--trusty-text-muted); }
 .actions:empty { display: none; }
+/* issue 12453: a reply's row shows on hover or keyboard focus (the reply is focusable, addEvent). */
+.ev.assistant .actions { opacity: 0; pointer-events: none; }
+.ev.assistant:focus-within .actions { opacity: 1; pointer-events: auto; }
+@media (hover: hover) { .ev.assistant:hover .actions { opacity: 1; pointer-events: auto; } }
 .act-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: var(--trusty-text-muted); cursor: pointer; }
 .act-btn svg { width: 22px; height: 22px; }
 .act-btn:hover { color: var(--trusty-text-primary); }
@@ -485,6 +489,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const ev = el("div", "ev " + kind), bubble = el("div", "bubble");
     const reply = /\bassistant\b/.test(kind);
     if (reply) {
+      ev.tabIndex = 0; // #12453: focus shows the hidden action row to keyboard users
       ev.acts = {}; ev.actions = el("div", "actions"); ev.extra = el("div", "extra");
       ev.actTime = el("span", "act-time"); ev.actTime.textContent = clock(at); paintActs(ev);
       ev.append(bubble, ev.extra, ev.actions);
