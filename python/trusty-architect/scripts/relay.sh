@@ -43,7 +43,9 @@
 # `busy` box at once (text typed mid-turn queues until the turn ends).
 # --kind raw sends text that is not a relay: no marker is required or
 # confirmed and no task check runs. Every other --kind (and none) is checked
-# as task-assign. --urgent skips the task check. After Enter, best effort and
+# as task-assign. --urgent skips the task check; URGENT in the text does not.
+# A body (after any marker) that starts with `[<owner> via Codex` (the voice
+# relay tag; <owner> is owner_name, never a fixed name) skips it too. After Enter, best effort and
 # never failing the relay: one JSON line {ts, session, kind: relay, text (first
 # 400 characters), task (the last Task id, or null)} is appended to
 # <inbox>/relays.jsonl (ARCHITECT_INBOX_DIR, else <root>/inbox) for the
@@ -157,7 +159,16 @@ esac
 # #12897: the task reference, before the box is touched. The check's own
 # stderr (a WARN line, a removed setting) reaches the caller as it is.
 # #13061: --kind raw is not a relay and is never checked; every other kind is.
-if [ "$kind" = raw ]; then
+# The Architect's C3 ruling: the owner's voice tag leading the body is exempt.
+voice=0
+body="${text#"$mark"}"; body="${body#"${body%%[! ]*}"}"
+case "$body" in
+  "["*" via Codex"*)
+    # A failed owner-name read leaves owner empty, and the check runs.
+    [ -n "${owner+x}" ] || owner="$(python3 "$HERE/architect_config.py" owner-name 2>/dev/null)" || owner=""
+    [ -n "$owner" ] && case "$body" in "[$owner via Codex"*) voice=1 ;; esac ;;
+esac
+if [ "$kind" = raw ] || [ "$voice" = 1 ]; then
   trc=0
 else
   python3 "$HERE/task_tag.py" relay-check --kind task-assign --session "$s" \

@@ -8,6 +8,13 @@ task item whose id, `il` or `task` is `ref`, skipping a repeat of the newest ent
 (`DASHBOARD_ROOT` picks the store). Best effort: an error goes to stderr and never reaches the caller.
 CLI: task_steer.py add <ref> <text> [--by NAME]; prints `ok` or `skipped`.
 Test: tests/test_task_steer.py; the relay.sh call in tests/test_relay_architect_parity.py.
+
+Extension point (#13061, the Architect's 2026-12-09 ruling):
+Why: an instance may also log the owner's answers onto tasks, which needs its own item kinds and owner name, so
+  the shipped file carries `append` only.
+What: an instance adds `plan_answers(items)` and `sweep_answers(items, env, dry_run)` below `append`, in its own
+  copy, and calls them from its own sync script; both build on `find_task`, `list_items` and `append`. That copy
+  is instance-only: an install must not overwrite an instance's task_steer.py with this file.
 """
 import json
 import os
