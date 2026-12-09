@@ -156,7 +156,11 @@ async fn a_foreign_palace_is_refused_on_the_bound_registry_path() {
 
     assert_eq!(
         received(&memory.calls()),
-        [("memory_recall".to_string(), Some("home-a".to_string()))]
+        // #12453 M47: the derived palace the memory tools use too.
+        [(
+            "memory_recall".to_string(),
+            Some(crate::assistants::derived_palace("home-a"))
+        )]
     );
 }
 
